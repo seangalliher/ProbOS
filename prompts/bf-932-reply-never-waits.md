@@ -9,12 +9,15 @@
 **Revised by:** claude-architect, D1 repair after review round 3 and the round-three brake decision (2026-11-27). B3: Step 7g compares each member's file bytes (a sha256 fingerprint taken before the read) instead of the loaded document (R3-F1, R3-F2); a containment test (R3-F3); the `.nan` claim and the alias residue withdrawn (R3-F4). Changed: the header's test-count line, sections 3 (D1d), 3a (two rows), 4 (commit 1's pair list), 6.2 (P2's helper; P38 new), 6.3 (P39, P40 new), 6.5 (whole), 7 (the `read_entry` row replaced), 8.1-8.3 (D1 text; M16 and M19 retired, M20-M24 new), 9 (property 11), 10 (D1 round-3 entries), 11 (one bullet), 13 (D1 bullets), 14. D2 and S1 text, P33 and P34 are unchanged.
 **Revised by:** claude-architect, D2 repair after review round 3 and the round-three brake decision (2026-11-27). R3-F1: the DEBUG-handler test fails its setup when its held handler's guard expires (`_Signals.gate_expired`). Changed: section 6.13 (`_Signals.__init__` and `emit`, one assertion in the DEBUG-handler test), 8.1 (D2), 8.3 (the D2 round-4 note), 9 (property 5), 13 (one D2 bullet). The header's test count, D1 and S1 text, `loop_stall.py`'s fence, P33 and P34 are unchanged.
 **Revised by:** claude-architect, S1 deferred to batch 2 after review round 2 (2026-11-27). S1's round-2 delta review asked for changes (R2-F1 P2, R2-F2 P3, R2-F3 P3), so under the cutoff of 21:15Z batch 1 is D1 + D2. Changed: the title, this header, sections 2, 3 (S1 label, S1c, S1e), 4, 6 (a scope note; P33 and P34's REPLACE), 7-11 (scope notes), 12, 13 (a new S1 round-2 subsection with the batch-2 design), 14, 15. No D1 or D2 fence, no other pair, no M or N row, section 5 and 4a are unchanged.
-**Status:** batch 1 lands D1 and D2 (ready to build: commits 1, 2, the contract-only commit and the trackers commit of section 4). S1 is specified and built but deferred to batch 2 (section 13, "S1, review round 2 and the batch-2 design"; S1e); the S1 sections (6.14-6.20a, P19, P20, P23-P28, P37, 4b) describe batch 2 and are not applied in batch 1. **Owning issue:** #1670 (stays open until the Captain's live re-measurement). Commit bodies say `Refs #1670.`
+**Revised by:** claude-architect, S1 batch 2 with design C (2026-11-27). R2-F1: the group round waits for the background refreshes still running before its own describe, inside one 4 s deadline (P19's new `await_scene_refreshes`, P41 and P42 in `thread_fanout.py`); R2-F2: V5's comment narrowed, no accounting case added; batch 2 is ready to build. Changed: the header's Status and batch-2 test-count lines, sections 2 (the S1 bullet and two rejected lines), 3 (S1, S1c, S1d), 4 (commit 3, the batch-2 commits, 4b, Shared trackers), 6 (the scope note, P19, 6.16 with P41 and P42, 6.20 rewritten, P43 and P44 new in 6.21 and 6.22), 7 (S1 rows), 8.1-8.4 (batch-2 notes, the batch-2 A/B, S1M11-S1M18), 9 (the S1 claim, property 17, property 19 new), 10 (batch-2 entries), 11, 12 (batch-2 issue text), 13 (the S1 round-2 subsection), 14, 15 (the batch-2 live check). No D1 or D2 fence, pair, row or P-label changes; P20, P23-P28 and P37 are unchanged.
+**Revised by:** claude-architect, S1 batch 2 round four (2026-11-27), the Architect's brake decision "continue" on review round 3's F1 and F2. F1: W1 holds the DM's describe on an `asyncio.Event` and asserts its premises in order (6.20); W1c new, the inline-describe control. F2: P19's and P42's docstrings claim only the already-running refresh race within the deadline and name S1d's two residuals. Counts corrected: 29 items measured on the round-3 candidate, 30 with W1c. Changed: the header's batch-2 test-count line, 6.14 (P19's docstring), 6.16 (P42's docstring and note), 6.20 (W1, W1c, the seam helpers, the notes), 7 (one row), 8.1 (the batch-2 A/B), 8.3 (S1M1, S1M3, S1M11, S1M12 and the round-four note), 9 (property 19), 13 (the W1 bullet, the round-3 record). No P-label, D1, D2, M or N row, section 5 or tracker text changes.
+**Revised by:** claude-architect, S1 batch 2 after review round 4 and the round-four brake decision "rescope" (2026-11-28), applied by the orchestrator. R4-F2: W1's `_watched_wait` creates its inner task with `asyncio.create_task`, as docs/development/engineering-principles.md:84 requires (the scheduling adapter it replaces is the one that line prohibits; the semantics are identical for a coroutine argument). R4-F1 (`ChatThreadStore`'s database stays locked on Windows until garbage collection; pre-existing, outside S1's files) is a follow-up. Changed: 6.20 (one token in W1's `_watched_wait`). No other text changes.
+**Status:** batch 1 lands D1 and D2 (ready to build: commits 1, 2, the contract-only commit and the trackers commit of section 4). **Batch 2 is S1 with section 13's design C: ready to build once batch 1 has merged**, on main as it is then (none of S1's source or test files is touched by batch 1; batch 1 adds one row and one baseline field to the generated docs and entries to the shared trackers). Batch 2 applies 6.14-6.20a (P19, P20, P41, P42, P23-P28, the new file 6.20, P37), the 4b generators, and P43, P44 (section 4, "Batch 2"). **Owning issue:** #1670 (stays open until the Captain's live re-measurement). Commit bodies say `Refs #1670.`
 **Base:** main `63c536b34042e81a1eadea4b457c572bf341d9e7`, branch `fix/bf932-reply-never-waits-20261127`. **Number:** BF-932 (existing; no new AD or BF number).
 **License posture:** standard library only, no third-party component.
 **Line endings:** the working copies may be CRLF and the blocks below are LF; match after normalising. Every SEARCH starts at the beginning of a line and occurs once in its file at its turn on the clean base. All new hand-written text is ASCII. Generated files are exempt: `scripts/gen_config_reference.py`:132 renders a `ge` bound as U+2265 and an `le` bound as U+2264, so the new `loop_stall_warn_seconds` row of `docs/development/config-reference.md` carries those two characters, as its 264 existing `ge` renderings do.
 **Estimated tests (batch 1):** 49 new items in 2 new files (D1 22, D2 27); changed in place: 1 pin each in `tests/test_ad1270e1_config_facade.py`, `tests/test_ad1270e2_config_models.py`, `tests/test_ad1152_agentic_correlation.py`; 1 autouse fixture in `tests/conftest.py`; 0 removed.
-**Estimated tests (batch 2, S1 as specified here):** 4 new items in 1 new file; changed in place: 3 tests and 1 helper in `tests/test_bf932_reply_path_timing.py`, 1 in `tests/test_dm_camera_hook_deadline.py`; plus the R2-F1 tests of section 13 (drafted with batch 2).
+**Estimated tests (batch 2):** 11 new items in 1 new file (`tests/test_bf932_s1_scene_refresh_background.py`: V1, V3, V4, V5, W1, W1c, W2-W4, H1, H2); the three S1 files then collect 30 items (the new file 11, `tests/test_bf932_reply_path_timing.py` 11, `tests/test_dm_camera_hook_deadline.py` 8: t7 is parametrized twice); changed in place: 3 tests and 1 helper in `tests/test_bf932_reply_path_timing.py`, 1 in `tests/test_dm_camera_hook_deadline.py`; 0 removed. `tests/test_ad978_group_perception.py` is unchanged (a control).
 **Scope boundary:** no edit to `src/probos/routers/avatars.py`, `src/probos/audio/`, `src/probos/attachments/`, `ui/src/audio/`, `src/probos/utils/step_timing.py` (shared with the voice track) or `config/system.yaml`.
 
 ## 1. Problem (premise table)
@@ -36,7 +39,7 @@
 - **D1.** A counter `LoopYield(every)` (new `utils/loop_yield.py`) says when a synchronous loop should `await asyncio.sleep(0)`. Step 7g yields every 16 reads or word sets and every 2,000 pair iterations, and builds each note's word set once instead of once per pair. `list_entries` yields every 16 files in its default mode; the strict mode keeps one uninterrupted pass. The AD-873 sweep yields every 8 episodes. The budgets are counts, not times. Because those turns let a writer run between Step 7g's reads and its writes, Step 7g writes a consolidation only when every member of the cluster still reads as it did when loaded, and archives a member only when that member still does; nothing between each check and its write or rename awaits. When no note changes during the step, clusters, convergence events and reports are the base's. The BFS, the final intersection and the checks themselves stay unpaced (3a).
 - **D2.** New `utils/loop_stall.py`: `LoopStallSampler` beats on the loop every quarter of the threshold. A daemon thread reads the beat. When the beat is older than the threshold, the thread logs one WARNING with the loop thread's innermost frames as `dir/file.py:line function`. The first beat after that stall records its own gap, and the thread logs that gap in one INFO (D2f). At most 10 WARNINGs per 60 s (`suppressed=N` on the next). `ProbOSRuntime.start` spawns it last through `_spawn_background`; it stops watching when `shutdown()` begins, and the AD-824 sweep cancels its heartbeat, which stops the thread (D2e states exactly what that guarantees). One config field: `system.loop_stall_warn_seconds` (default 1.0; 0 starts nothing).
 - **Batch 1 is D1 and D2.** Commits in this PR, in order: 1 (D1), 2 (D2), the contract-only commit (this file), 4 (trackers). Commit 3 (S1) and the 4b generators are batch 2, not in this PR. In batch 1 the DM route and the group round are byte-identical to the base: both still await the describe (BF-977's 4 s bound).
-- **S1 (batch 2, deferred; built and reviewed twice).** New `refresh_scene_in_background(consumer, *, timeout_s)` in `perception/consumer.py` starts `force_describe_current_frame` as a task held in a module set and returns. The DM route calls it instead of awaiting the describe; the group round (`thread_fanout.py`) is not changed in batch 1 and still awaits it (BF-977's 4 s bound, once per round). BF-977's deadline and single-flight permit run unchanged inside the call. The route line writes `hook=scheduled` once the task is started and `hook=failed` when starting it raised. The fresh description is present once the describe lands in working memory; an immediate second DM may still get the sentinel. The `dm_force_describe_enabled` description says so (P37).
+- **S1 (batch 2, after batch 1 merges; built and reviewed twice under design A, repaired with section 13's design C).** New `refresh_scene_in_background(consumer, *, timeout_s)` in `perception/consumer.py` starts `force_describe_current_frame` as a task held in a module set and returns. The DM route calls it instead of awaiting the describe. New `await_scene_refreshes(*, timeout_s)` beside it waits, without cancelling, for the refreshes still running on the loop and returns the seconds left of `timeout_s`; the group round (`thread_fanout.py` `_maybe_force_describe_frame`) calls it before its own describe, which gets only the time left of the same 4 s and is skipped when none is left. So a refresh a DM started lands in working memory before the round composes its prompts, and the round's episodes bind the frame those prompts carried (review round 2, R2-F1). BF-977's deadline and single-flight permit run unchanged inside each describe. The route line writes `hook=scheduled` once the task is started and `hook=failed` when starting it raised. The fresh description is present once the describe lands in working memory; an immediate second DM may still get the sentinel. The `dm_force_describe_enabled` description says so (P37).
 
 Rejected, one line each:
 - D1 in a worker thread (`asyncio.to_thread`): the pure-Python kernel holds the GIL, but CPython forces a switch every `sys.getswitchinterval()` (5 ms), so the loop would get its turns and the output would stay identical over a snapshot. It is still rejected: it needs the kernel extracted into a pure function (a larger diff), a running thread cannot be cancelled (a dream cancelled at shutdown would wait for it), and it holds a default-executor thread that the records store's git calls share (the consult's H-pool).
@@ -47,8 +50,9 @@ Rejected, one line each:
 - D2 through `TimingLines` (`step_timing.py`): it writes at INFO, and that file is shared with the voice track (scope boundary). `_WarningBudget` repeats its rule (about 20 lines).
 - A new config model for D2: it would add a public name, a model and a section to every frozen consumer. One field on `SystemInfo` adds only a field.
 - S1 with a shorter deadline, or waiting only when the message mentions vision: either still spends the wait on a reply.
-- S1 with a bounded wait (about 1 s) before rendering (the consult's design C): still a delay on every DM, which the Captain's rule forbids; it helps only agents with no profile and only when the vision call ends inside the bound.
-- S1 in the group round now (the consult's design B, for the round): the round's episode reads `latest()` after the reply (`thread_fanout.py`:1079-1141), so a frame landing after dispatch is bound to an episode whose prompt never saw it (the round-1 review's F1). Fixing that means carrying a dispatch-time snapshot into the episode and its embedding (`cognitive/episodic.py`:4551): memory provenance, batch 2.
+- S1 with a bounded wait (about 1 s) on the DM before rendering (the S1 consult's design C, not section 13's design C, which waits in the group round): still a delay on every DM, which the Captain's rule forbids; it helps only agents with no profile and only when the vision call ends inside the bound.
+- The group round's describe started in the background too (the round-1 candidate): the round's episode reads `latest()` after the reply (`thread_fanout.py`:1079-1141), so a frame landing after dispatch is bound to an episode whose prompt never saw it (the round-1 review's F1). Fixing that means carrying a dispatch-time snapshot into the episode and its embedding (`cognitive/episodic.py`:4551): memory provenance, the #1670 follow-up (design B).
+- R2-F1 answered by binding a dispatch-time snapshot to the group episode (design B) or by binding no frame when the observation changed (D): section 13. Both change episode construction; C changes only the order of two waits the round already makes.
 
 ## 3. Decisions
 
@@ -64,10 +68,10 @@ Rejected, one line each:
 | D2d | `tests/conftest.py` makes `LoopStallSampler.run` a no-op, in the pytest process, unless the test requests `bf932_live_loop_stall_sampler`. A runtime a test boots in a child process runs the real sampler: `tests/fixtures/federation_cluster_node.py`:182-184 (the six `tests/test_ad1198_*_gate.py` files) and the `python -m probos` children of `tests/test_ad1137_quickstart_chain.py`:221 | a loaded test host pauses a process for over a second now and then, and many booted tests assert that no WARNING was written (96 files match `levelno >= logging.WARNING`-style checks). The real sampler runs in the D2 tests, including a booted runtime. The child processes are left alone on purpose: a child writes a sampler line only if its own loop stalls past 1 s, and the parents read a child's output only for named markers (`federation_cluster.py`:590, :597, :777-790: `marker in line`, `_REFUSAL`, `_TRANSPORT_FAILED`; `test_ad1137_quickstart_chain.py`: named phrases and `_assert_no_key`), none of which a sampler line contains, and never for the absence of a WARNING. Turning the sampler off in the children would need a config written for each child (six files and a fixture), for no observed failure (the Diff Reviewer saw none) |
 | D2e | Shutdown, exactly: (1) the thread checks the stop event, the loop and `active` (`_ended`) at the start of every check and again after reading the frames, just before the WARNING; a WARNING whose frames were read after any of them said stop is not written, so the sampler never names its own join or shutdown's steps. (2) The heartbeat's cancellation sets the stop event and joins the thread for at most `_JOIN_TIMEOUT_S` (1 s) and then returns, whether or not the thread has ended. Nothing on the cancellation path logs before the stop event is set (review round 2, R2-F1: a DEBUG line there waited, in the verbose configuration, for the handler lock the thread's WARNING held, so the stop event was not set and the join bound did not apply until the handler returned). The thread ends at once unless it is inside a logging call; then it ends when that call returns (its next statement is the stop check), and it writes no further line. (3) A WARNING whose logging call began before shutdown can be delivered by a slow handler after the join returned; it names the blocker it sampled. (4) The thread is a daemon, so the interpreter does not wait for the thread's own code at exit. The sampler adds no wait of its own to the loop thread except that join. Its log calls go through the same handlers as everyone else's: while it writes a line, a log call from the loop thread (shutdown's INFO lines, for example) that reaches the same handler waits for that handler's lock, and so does `logging.shutdown()` at a normal interpreter exit (an `atexit` hook that takes every handler's lock), exactly as either waits for any other thread's write. The CLI ends with `os._exit()` and skips that hook (review round 2, R2-F2) | the bounded outcome rather than a stronger ownership rule. Waiting until the thread has really ended would make shutdown wait on an arbitrary log handler, the one thing the join timeout exists to bound; a non-blocking hand-off (a queue and a second thread) adds a moving part to deliver lines that can only be late, never wrong, once (1) holds. The thread holds no resource that shutdown releases: it reads the loop's state and writes log lines |
 | D2f | The resume INFO carries the gap of the first heartbeat after the stall. When the thread finds a stall it records the stalled stamp (under a `threading.Lock` it shares with the heartbeat, held only to read or write the stamps: no logging, no frame reading, no wait under it); the heartbeat, under the same lock, records `now - stamp` at the first beat whose previous stamp is that one. The thread logs the recorded gap at its next check and clears both | the base read the latest stamp at the thread's next check, so a late check (a slow handler) reported a gap that included later beats (the Diff Reviewer measured 531 ms for a 109 ms gap). The lock makes the arming and the latch atomic with respect to the beat: without it, a beat that lands between the thread's read and its arm is missed, and the gap is lost or overstated. The loop thread waits on the lock only while the thread holds it for a few statements; no log call is made under it, so the heartbeat never waits on logging through this lock (the loop thread's own log calls can still wait for a handler lock the thread holds while it writes: D2e (4)). The log formats are unchanged |
-| S1 (rows S1-S1e: batch 2, deferred; not applied in batch 1) | Module helper `refresh_scene_in_background` returning the `asyncio.Task` (never `None`; the caller checks the consumer first). Called only by the DM route, inside its existing `try`. `_hook = "scheduled"` is assigned after the helper returns; the `except` branch assigns `_hook = "failed"`; the default stays `"skipped"` (`agents.py`:2967) | the 7 test files that fake only `force_describe_current_frame` keep working; a consumer whose method does not return a coroutine makes `create_task` raise `TypeError` inside the same `try`, as `await` did, and the route line then says `hook=failed`, not `scheduled` (the round-1 review's F3: the first candidate assigned `scheduled` before the call). Held in `_SCENE_REFRESH_TASKS` until done (no fire-and-forget); a failure is logged once at WARNING by the done callback |
+| S1 (rows S1-S1e: batch 2) | Module helper `refresh_scene_in_background` returning the `asyncio.Task` (never `None`; the caller checks the consumer first). Called only by the DM route, inside its existing `try`. A second module helper, `await_scene_refreshes(*, timeout_s) -> float`, is called only by the group round (S1d). `_hook = "scheduled"` is assigned after the helper returns; the `except` branch assigns `_hook = "failed"`; the default stays `"skipped"` (`agents.py`:2967) | the 7 test files that fake only `force_describe_current_frame` keep working; a consumer whose method does not return a coroutine makes `create_task` raise `TypeError` inside the same `try`, as `await` did, and the route line then says `hook=failed`, not `scheduled` (the round-1 review's F3: the first candidate assigned `scheduled` before the call). Held in `_SCENE_REFRESH_TASKS` until done (no fire-and-forget); a failure is logged once at WARNING by the done callback |
 | S1b | The live-frame-aware freshness check is deferred; readiness is a reply that shows the current scene | the reply renders the working memory as it is. The fresh description is present once the describe lands in working memory; an immediate second DM may still get the sentinel (the round-1 review's F4 measured the first and an immediate second DM both getting it while one refresh ran). After more than `prompt_freshness_seconds` (120 s, `config.py`:2320) with no new described observation, a reply gets the AD-1055 sentinel "Camera not active..." (`working_memory.py`:124-134) although the camera is on: the Captain was idle and the scene is still (the supervisor drops low-novelty frames). The zero-code procedure (section 15): send a warm-up DM, wait about 5 s, and confirm a reply describes the scene; if the scene is still and the sentinel keeps coming back, raise `perception.prompt_freshness_seconds` in his own config. The four profile-bound agents behave as today: a forced describe never reaches them (S1e). If a recording shows the sentinel anyway, that is the trigger to build the check |
-| S1c | F2 accepted: the DM's background describe now starts after `note_dm_activity()` (`agents.py`:3514); pinned by V5, which proves the ordering only. Narrowed in round 2 (R2-F2): the describe runs in the primary controller's mode at that moment, so it is charged as ENGAGED only when the primary is engaged (a DORMANT primary describes in AMBIENT; a non-primary DM target turns ENGAGED while cap enforcement reads the primary), and the counters aggregate successful calls whatever the mode. Batch 2 rewrites V5's comment to match | AD-733c-2's intent is that a DM engages the agent; at most one call per DM moves from the AMBIENT to the ENGAGED budget, and the difference is visible only at the caps (200 per session, 2,000 per day: `consumer.py`:331-342, :374-375 at the base; :347-390 on the candidate). The reviewer's probe used a cap of 10. Restoring describe-before-notify would need the route to wait for the task to start a vision call, which is a wait |
-| S1d | The group round is not changed in batch 1: `_maybe_force_describe_frame` (`thread_fanout.py`:386-410, called once per round at :1022) still awaits the describe, bounded by BF-977's 4 s | the round's episode reads `latest()` after the reply (:1079-1088) and binds that frame (`visual_attachment_ref=` :1141, the only such assignment in `src`); a describe that lands after dispatch binds a frame the prompt never saw (the round-1 review's F1, a possible data-integrity defect). The awaited describe keeps the base's ordering for the round. The late read predates S1 (an ambient update can land there too) and goes on #1670's follow-up list as the batch-2 item that carries design B (a dispatch-time snapshot). F1 cannot happen on the DM route: a DM reply binds no frame |
+| S1c | F2 accepted: the DM's background describe now starts after `note_dm_activity()` (`agents.py`:3514); pinned by V5, which proves the ordering only. Narrowed in round 2 (R2-F2): the describe runs in the primary controller's mode at that moment, so it is charged as ENGAGED only when the primary is engaged (a DORMANT primary describes in AMBIENT; a non-primary DM target turns ENGAGED while cap enforcement reads the primary), and the counters aggregate successful calls whatever the mode. V5's comment says exactly that (6.20). The second reviewer's real-controller accounting case beside V5 is not added: it would pin AD-733c-6's budget rule, which S1 does not change (`tests/test_ad733c6_engaged_budget_enforcement.py` builds a real `VisionConsumer` for that rule), and it would kill no mutant V5 does not (S1M1, S1M10) | AD-733c-2's intent is that a DM engages the agent; at most one call per DM moves from the AMBIENT to the ENGAGED budget, and the difference is visible only at the caps (200 per session, 2,000 per day: `consumer.py`:331-342, :374-375 at the base; :347-390 on the candidate). The reviewer's probe used a cap of 10. Restoring describe-before-notify would need the route to wait for the task to start a vision call, which is a wait |
+| S1d | (Batch 2, section 13's design C.) Before its own describe the group round waits for the background refreshes still running on its loop: `_maybe_force_describe_frame` (`thread_fanout.py`:386-410, called once per round at :1022, before the dispatch at :1023) awaits `await_scene_refreshes(timeout_s=_GROUP_DESCRIBE_DEADLINE_S)` (4.0; P19, P41, P42), then runs its own describe with the seconds returned, and skips it when they are 0. The helper never cancels a refresh and returns 0.0 exactly when one is still running at the timeout | without the wait, a DM's refresh still running at dispatch holds BF-977's permit, the round's own describe returns `None` at once (`consumer.py`:782), the prompts (composed in `_send_one`, :702) carry the older frame, and the refresh then lands before the episode's late `latest()` read (:1086) binds the newer one (`visual_attachment_ref=` :1141, the only such assignment in `src`): review round 2, R2-F1, P2, reproduced by both reviewers on real controllers. The wait restores the base's order for every DM-started describe in flight at dispatch; the round's whole describe stage stays within the base's 4 s; the DM path still never waits. Residual, the base's own class: an observation that starts landing after dispatch (an ambient update, a refresh started during the round) can still reach the late read, and so can a refresh whose storage step outlives the round's deadline (R2-E1's case, injected-only). Design B (a dispatch-time snapshot carried to the episode) closes both and stays a #1670 follow-up. F1 cannot happen on the DM route: a DM reply binds no frame |
 | S1e | Recorded, not changed here: (1) a cancelled refresh is not bounded by `timeout_s`: BF-977 waits for its describe step through further cancellations (`consumer.py`:801-811), so a refresh cancelled at shutdown stays pending, holding its permit and its `_SCENE_REFRESH_TASKS` entry, until the storage thread returns; (2) forced describes carry `source: "force_describe"` (`consumer.py`:905), and `_filter_by_bound_sources` (:1209) drops them for an agent whose profile keeps the default `bound_sources` (`["camera", "screen"]`; the orchestrator's probe `probe_force_describe_filter.py`) | (1) is BF-977's design and an existing test pins it; S1 adds no new owner and no new bound; on #1670's follow-up list. (2) is a production defect reachable without S1 (filing policy criterion 2, `orchestrator.agent.md`:83): its own issue after the merge, after a duplicate search. Neither is repaired here: each changes BF-977's or the consumer's contract. Review round 2 (R2-F1 to R2-F3), the deferral and the batch-2 design that answers R2-F1: section 13, "S1, review round 2 and the batch-2 design" |
 | S2/S3 | Not in this contract | the slot and priority (S2) and the recall budget (S3) bound `await` waits. The consult ranked them on evidence from a window that section 1 shows was not a loop block. After batch 1, the live `BF-932: dm turn` fields (`perceive_ms`, `recall_ms`), the `AD-672: Promoted queued intent ... waited_ms` lines and D2's lines show which of them is needed. Batch 2 is drafted from those numbers |
 
@@ -105,8 +109,16 @@ Apply in this order; one commit per slice, then the trackers. Stage explicit pat
 | 1 (D1) | 6.1-6.5 (P1-P12, P35, P36, P38-P40 and the two new files) | `The dream cycle's notebook and decay passes give the event loop a turn after every stated number of units` |
 | 2 (D2) | 6.6-6.13, then the generators of 4a | `A loop-stall sampler logs the stack of whatever holds the event loop past a configured threshold` |
 | contract-only (batch 1) | none: `prompts/bf-932-reply-never-waits.md` only, the file as revised for batch 1 (it replaces the stale in-tree copy at C1, R2-F3) | `The reply-path contract keeps the dream yields and the stall sampler in batch 1 and moves the background scene refresh to batch 2` |
-| 3 (S1): **batch 2, not in this PR** | 6.14, 6.15, 6.17, 6.18, 6.20, 6.20a (P19, P20, P23-P28, P37 and the new file), then the generators of 4b. Files: `perception/consumer.py`, `routers/agents.py`, `config.py`, `tests/test_bf932_reply_path_timing.py`, `tests/test_dm_camera_hook_deadline.py`, `tests/test_bf932_s1_scene_refresh_background.py`, `docs/development/config-reference.md`, `docs/development/config-facade-baseline.yaml`. Not `routers/thread_fanout.py` or `tests/test_ad978_group_perception.py` (byte-identical to the base) | `The Captain's DM starts the camera describe in the background; the reply no longer waits for it` |
-| 4 (trackers) | 6.21-6.22, then `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py` (no `--online`); stage `docs/development/ad-ledger-snapshot.json` and `docs/development/open-ads-report.md` when they change | `Reply-path trackers: PROGRESS and DECISIONS entries for the dream yields and the loop-stall sampler` |
+| 3 (S1): **batch 2, not in this PR** | see "Batch 2" below | |
+| 4 (trackers) | 6.21-6.22 (P33, P34), then `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py` (no `--online`); stage `docs/development/ad-ledger-snapshot.json` and `docs/development/open-ads-report.md` when they change | `Reply-path trackers: PROGRESS and DECISIONS entries for the dream yields and the loop-stall sampler` |
+
+**Batch 2 (its own PR, branch `fix/bf932-scene-refresh-batch2` or the orchestrator's name, cut from main after batch 1's merge), in this order:**
+
+| Commit | Sections | Subject |
+|---|---|---|
+| 3 (S1) | 6.14, 6.15, 6.16, 6.17, 6.18, 6.20, 6.20a (P19, P20, P41, P42, P23-P28, the new file, P37), then the generators of 4b. Files: `perception/consumer.py`, `routers/agents.py`, `routers/thread_fanout.py`, `config.py`, `tests/test_bf932_reply_path_timing.py`, `tests/test_dm_camera_hook_deadline.py`, `tests/test_bf932_s1_scene_refresh_background.py`, `docs/development/config-reference.md`, `docs/development/config-facade-baseline.yaml`. Not `tests/test_ad978_group_perception.py` (unchanged; a control) | `The Captain's DM starts the camera describe in the background, and a group round first waits for describes already running` |
+| contract-only (batch 2) | none: `prompts/bf-932-reply-never-waits.md` only, as revised for batch 2 | `The reply-path contract specifies the background scene refresh with the group round waiting for refreshes in flight` |
+| 5 (trackers, batch 2) | 6.21-6.22 (P43, P44), then `gen_ad_ledger.py` as in commit 4; stage the ledger pair when it changes | `Reply-path trackers: PROGRESS and DECISIONS entries for the background scene refresh` |
 
 No subject carries an `AD-` or `BF-` token or the words close, fix or resolve. Each body says `Refs #1670.`
 
@@ -127,12 +139,12 @@ Expected diff (the orchestrator measures it; any other file, model or row is a h
 
 **Batch 2, not in this PR.** In batch 1 the generated files carry only 4a's diff.
 
-Expected diff against commit 2 (the orchestrator measures it; any other file, model, row or hash is a hard stop for the Architect):
-- `docs/development/config-reference.md`: the one `dm_force_describe_enabled` row (`config-reference.md`:2154 at the base) carries P37's description; no other line.
+Expected diff against main after batch 1's merge (the generated files then carry 4a's diff; the orchestrator measures it; any other file, model, row or hash is a hard stop for the Architect). P41 and P42 change no config model, so they add nothing here:
+- `docs/development/config-reference.md`: the one `dm_force_describe_enabled` row (`config-reference.md`:2154 at `63c536b3`; 4a's lines in the `system` table, :22 onward, move it down, so find it by the field name) carries P37's description; no other line.
 - `docs/development/config-facade-baseline.yaml`: `schema_sha256` moves for `PerceptionConfig` and for `SystemConfig` (which nests it, `config.py`:4033), and for no other model. Reason: `model_record` digests the whole `model_json_schema()` (`check_config_facade.py`:976, :981, `digest` :376-379), and a Field `description` is part of that schema. (The consult said the reference only; that was wrong for the baseline. The baseline's own header comment, :249-251, says the digest catches type and constraint changes; the code digests the full schema.) No field line, no default, no count (`field_definitions`, `canonical_dump_leaves`) and no `canonical_dump_sha256` changes: the canonical dump is `SystemConfig()`'s values (:1058-1059, :1083), not its schema.
 - No `config-profiles.yaml` change (no field added).
 
-**Shared trackers.** Another orchestrator merges into `PROGRESS.md`, `DECISIONS.md` and the ledger pair. At build time, anchor P33 on whatever `# ProbOS Progress` heading is there, and P34 on the newest `### ` heading of `DECISIONS.md` (read it with `rg -n "^### " DECISIONS.md | head -3`); regenerate the ledger after the merge rather than resolving it by hand.
+**Shared trackers.** Another orchestrator merges into `PROGRESS.md`, `DECISIONS.md` and the ledger pair. At build time, anchor P33 on whatever `# ProbOS Progress` heading is there, and P34 on the newest `### ` heading of `DECISIONS.md` (read it with `rg -n "^### " DECISIONS.md | head -3`); regenerate the ledger after the merge rather than resolving it by hand. Batch 2 uses the same rule: P43 anchors on the `# ProbOS Progress` heading, so batch 2's entry lands directly under it and above batch 1's; P44 anchors on the newest `### ` heading of `DECISIONS.md` at batch 2's build time (batch 1's `### BF-932 -- the dream cycle gives ...` heading unless another entry has merged since), so batch 2's entry lands above it.
 
 ## 5. Builder: may and may not
 
@@ -141,7 +153,7 @@ Expected diff against commit 2 (the orchestrator measures it; any other file, mo
 
 ## 6. The pairs
 
-**Batch 1 applies:** 6.1 (new file), P1-P7, P35, P36, P38 (6.2), P8-P10, P39, P40 (6.3), P11, P12 (6.4), 6.5 (new file); 6.6 (new file), P13 (6.7), P14 (6.8), P15 (6.9), P16 (6.10), P17 (6.11), P18 (6.12), 6.13 (new file); P33 (6.21), P34 (6.22). **Batch 2 (deferred; not applied in batch 1):** 6.14-6.20a (P19, P20, P23-P28, the new file 6.20, P37); 6.16 and 6.19 are empty (removed in the S1 repair). Headings and labels are unchanged so batch 2 can apply them as written, after the R2-F1 pairs of section 13 are added.
+**Batch 1 applies:** 6.1 (new file), P1-P7, P35, P36, P38 (6.2), P8-P10, P39, P40 (6.3), P11, P12 (6.4), 6.5 (new file); 6.6 (new file), P13 (6.7), P14 (6.8), P15 (6.9), P16 (6.10), P17 (6.11), P18 (6.12), 6.13 (new file); P33 (6.21), P34 (6.22). **Batch 2 (not applied in batch 1):** P19 (6.14), P20 (6.15), P41, P42 (6.16), P23-P27 (6.17), P28 (6.18), 6.20 (new file), P37 (6.20a); then P43 (6.21), P44 (6.22). 6.19 stays empty (removed in the S1 repair). P21, P22 and P29-P32 are retired and their labels are not reused.
 
 ### 6.1 New file `src/probos/utils/loop_yield.py`
 
@@ -2021,14 +2033,14 @@ async def test_d2_a_failing_wait_ends_the_thread_at_debug_and_nothing_escapes(
 
 ### 6.14 `src/probos/perception/consumer.py`
 
-**P19** (S1 repair: the comment names the DM route only, and the docstring's freshness sentence is F4's wording; the code lines are unchanged). SEARCH:
+**P19** (S1 repair: the comment names the DM route only, and the docstring's freshness sentence is F4's wording. Batch 2, design C: the comment names the group round's wait, and `await_scene_refreshes` is new after `refresh_scene_in_background`; the other code lines are unchanged). SEARCH:
 ```python
 # Per-(runtime, agent) WorkingMemory instances keyed by agent_id.
 ```
 REPLACE:
 ```python
 # BF-932 (#1670): the scene refreshes that the DM route started and did not wait for. Each task is held here until it
-# ends, so none is garbage collected while it runs.
+# ends, so none is garbage collected while it runs; the group round waits for them (await_scene_refreshes).
 _SCENE_REFRESH_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -2057,10 +2069,32 @@ def refresh_scene_in_background(consumer: Any, *, timeout_s: float = 4.0) -> asy
     return task
 
 
+async def await_scene_refreshes(*, timeout_s: float) -> float:
+    """BF-932 (#1670): wait up to ``timeout_s`` for the scene refreshes still running on this loop; return the time left.
+
+    The group round calls it before its own describe, so it waits, up to its deadline, for any refresh already running
+    when it dispatches (one a DM started), and that race cannot give the round's prompts and its episodes different
+    frames (review round 2, R2-F1). Two residuals stay (design B, #1670): an observation that starts landing after the
+    round has dispatched can still reach the episode's late ``latest()`` read in ``routers/thread_fanout.py``, and a
+    refresh, or its storage write, that overruns the deadline is not waited for past it. Returns all of ``timeout_s`` when no refresh is running, 0.0 when one is still running at the timeout,
+    otherwise the seconds left. It never cancels a refresh (each stays held until it ends) and raises nothing of its
+    own; a refresh's failure is logged once by its done callback. A refresh of another loop is not waited for.
+    """
+    loop = asyncio.get_running_loop()
+    running = [task for task in list(_SCENE_REFRESH_TASKS) if not task.done() and task.get_loop() is loop]
+    if not running:
+        return timeout_s
+    started = loop.time()
+    _done, pending = await asyncio.wait(running, timeout=timeout_s)
+    if pending:
+        return 0.0
+    return max(0.0, timeout_s - (loop.time() - started))
+
+
 # Per-(runtime, agent) WorkingMemory instances keyed by agent_id.
 ```
 
-`asyncio` is imported at `consumer.py`:20, `Any` at :26, `logger` at :39.
+`asyncio` is imported at `consumer.py`:20, `Any` at :26, `logger` at :39. `asyncio.wait` does not cancel what is still pending at its timeout and does not raise a task's exception; it raises `ValueError` for an empty set, which the `if not running:` return prevents (S1M18). A caller that is itself cancelled gets the `CancelledError`; the refreshes keep running. The 0.0 return when a refresh is still pending does not depend on the loop's clock resolution, so the round's skip (P42) is exact (W2).
 
 ### 6.15 `src/probos/routers/agents.py`
 
@@ -2113,9 +2147,78 @@ REPLACE:
 
 The lines after the SEARCH (`_t_hook1 = time.perf_counter()`, the AD-733c-2 notification) are unchanged; no line between the helper's return and `_mode_ctrl.note_dm_activity()` awaits, so the started task first runs after the notification (S1c, V5).
 
-### 6.16 `src/probos/routers/thread_fanout.py`: removed (S1 repair)
+### 6.16 `src/probos/routers/thread_fanout.py` (batch 2, design C; P21 and P22 of the first S1 candidate stay retired)
 
-P21 and P22 are removed. `routers/thread_fanout.py` stays byte-identical to the base: `_maybe_force_describe_frame` (:386-410) still awaits `force_describe_current_frame(timeout_s=4.0)` at :406, called once per round at :1022 (S1d).
+**P41** (the round's one deadline, a module constant). SEARCH:
+```python
+async def _maybe_force_describe_frame(runtime: Any) -> None:
+```
+REPLACE:
+```python
+# BF-932 (#1670): one deadline for a group round's whole describe stage: the wait for the scene refreshes already
+# running and the round's own describe together, the bound the base gave its one describe.
+_GROUP_DESCRIBE_DEADLINE_S = 4.0
+
+
+async def _maybe_force_describe_frame(runtime: Any) -> None:
+```
+
+**P42** (wait for the refreshes in flight, then describe with the time left). The SEARCH starts at the docstring's last two lines (its earlier lines carry a non-ASCII dash and stay untouched). SEARCH:
+```python
+    any failure logs at debug and the round proceeds with whatever the ambient
+    describe last left in the rings.
+    """
+    try:
+        _cfg = getattr(getattr(runtime, "config", None), "perception", None)
+        if _cfg is None or not getattr(_cfg, "enabled", False):
+            return
+        _consumer = getattr(runtime, "vision_consumer", None)
+        if _consumer is not None and getattr(_cfg, "dm_force_describe_enabled", True):
+            try:
+                await _consumer.force_describe_current_frame(timeout_s=4.0)
+            except Exception:
+                logger.debug("AD-978: force_describe raised; round proceeds", exc_info=True)
+    except Exception:
+        logger.debug("AD-978: force-describe gate failed", exc_info=True)
+```
+REPLACE:
+```python
+    any failure logs at debug and the round proceeds with whatever the ambient
+    describe last left in the rings.
+
+    BF-932 (#1670): the DM route starts its describe in the background and does
+    not wait for it. Before its own describe the round waits, up to its
+    deadline, for any refresh already running on this loop when it
+    dispatches, so that refresh is in working memory before the prompts are
+    composed and that race cannot give the prompts and the episodes
+    different frames (review round 2, R2-F1). Two residuals stay (design B,
+    #1670): an observation that starts landing after dispatch can still
+    reach the episode's late ``latest()`` read, and a refresh, or its
+    storage write, that overruns the deadline is not waited for past it.
+    Both waits share ``_GROUP_DESCRIBE_DEADLINE_S``; the round's own describe gets
+    only the time left and is skipped when none is left.
+    """
+    try:
+        _cfg = getattr(getattr(runtime, "config", None), "perception", None)
+        if _cfg is None or not getattr(_cfg, "enabled", False):
+            return
+        _consumer = getattr(runtime, "vision_consumer", None)
+        if _consumer is not None and getattr(_cfg, "dm_force_describe_enabled", True):
+            try:
+                from probos.perception.consumer import await_scene_refreshes
+
+                _left = await await_scene_refreshes(timeout_s=_GROUP_DESCRIBE_DEADLINE_S)
+                if _left > 0:
+                    await _consumer.force_describe_current_frame(timeout_s=_left)
+                else:
+                    logger.debug("BF-932: a scene refresh outlasted the round's describe deadline; round proceeds")
+            except Exception:
+                logger.debug("AD-978: force_describe raised; round proceeds", exc_info=True)
+    except Exception:
+        logger.debug("AD-978: force-describe gate failed", exc_info=True)
+```
+
+The import is function-local, as this file's other `probos.perception.consumer` imports are (:452, :1083); W1 relies on it (its wrapper is read at call time). The docstring claims only the race of a refresh already running at dispatch, within the deadline (round 3's F2), and names S1d's two residuals: the late `latest()` read (`thread_fanout.py`:1105 on the candidate, :1086 at the base) and a refresh or storage write that overruns the deadline. P19's docstring says the same; neither docstring changes an executable line. With no refresh running the helper returns 4.0 itself, so the round's own describe gets `timeout_s=4.0` exactly as at the base (W4, `test_ad978_group_perception.py`). The call site (:1022) and every other line of the file are unchanged.
 
 ### 6.17 `tests/test_bf932_reply_path_timing.py`
 
@@ -2205,27 +2308,49 @@ P29-P32 are removed. `tests/test_ad978_group_perception.py` stays byte-identical
 
 ### 6.20 New file `tests/test_bf932_s1_scene_refresh_background.py`
 
-New file (S1 repair: G1 and the group imports removed; V4 and V5 new; V1 and V3 unchanged):
+New file (S1 repair: G1 and the group imports removed; V4 and V5 new; V1 and V3 unchanged. Batch 2, design C: V5's comment narrowed (R2-F2); W1-W4, H1 and H2 new, with their helpers and imports; V1, V3, V4 and V5's code unchanged. Round four, review round 3's F1: W1 rewritten on an event gate, W1c new (the inline-describe control), the seam's set-up and checks shared by both (`_seam`, `_upload`, `_dm_turn`, `_group_round`, `_in_flight`, `_assert_bound_to_the_new_frame`, `_close_seam`), `_reply` gains its `built` event, `_VISION_S` removed; W2-W4, H1, H2 unchanged):
 
 ```python
-"""BF-932 (#1670) S1: the Captain's DM starts the camera describe and does not wait for it.
+"""BF-932 (#1670) S1: the Captain's DM starts the camera describe and does not wait for it; a group round waits for it.
 
 The stand-in consumers have the real method name and signature. The stuck describe waits on an Event that the test
 sets only in ``finally``: a describe that ignores its own deadline. The route is the real ``agent_chat`` over the
-BF-932 timing harness. A guard timeout fails a hung test; no assertion bounds a duration. The group round is not
-changed in batch 1 (it still awaits the describe), so it has no case here.
+BF-932 timing harness. A guard timeout fails a hung test; no assertion bounds a duration.
+
+W1 crosses the seam review round 2 found broken (R2-F1): the real DM route, one real ``VisionConsumer`` over a real
+attachment store, the real group fan-out with visual binding on, and the real embedding text of each episode; the
+DM's describe is held by a gate the test opens once the round is waiting. W1c is its control: a DM whose describe has
+ended before the round. W2-W4 pin the group round's wait for refreshes in flight and its one deadline; H1 and H2 pin
+the helper itself.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import time
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from PIL import Image
 
+from probos.cognitive.episodic import EpisodicMemory
+from probos.config import CommunicationsConfig, GroupChatConfig, MemoryConfig, PerceptionConfig
+from probos.mesh.intent import IntentBus
+from probos.mesh.signal import SignalManager
 from probos.perception import consumer as consumer_module
+from probos.perception.consumer import VisionConsumer, get_or_create_working_memory, reset_working_memories_for_tests
+from probos.perception.working_memory import VisionObservation
+from probos.routers import thread_fanout
 from probos.routers.agents import agent_chat
+from probos.routers.chat import _ATTACHMENT_STORE_CACHE, _get_attachment_store, close_attachment_store
+from probos.routers.thread_fanout import _maybe_force_describe_frame, group_chat_fanout
+from probos.threads import ChatThreadStore
+from probos.types import IntentMessage, IntentResult, LLMResponse
 from tests.test_bf932_reply_path_timing import (
     _CREW_PATCH,
     _ROUTE,
@@ -2341,10 +2466,11 @@ async def test_v4_a_describe_that_cannot_be_started_says_hook_failed_and_the_rep
 
 @pytest.mark.asyncio
 async def test_v5_the_background_describe_starts_after_the_dms_engagement_notification() -> None:
-    # BF-932 S1 (round-1 F2, accepted by the Architect, 2026-11-27): the describe a DM starts runs after
-    # note_dm_activity(), so it is charged to the ENGAGED budget, as AD-733c-2 intends for a DM. At most one call per DM
-    # moves from the AMBIENT budget; the difference shows only at the caps (200 per session, 2,000 per day). This pins
-    # the order: a change that describes before the notification again must revisit that decision.
+    # BF-932 S1 (round-1 F2, accepted by the Architect, 2026-11-27; narrowed in round 2, R2-F2): the describe a DM
+    # starts runs after note_dm_activity(). This test pins that order and nothing else. Which budget the call counts
+    # against is AD-733c-6's unchanged rule: the caps are enforced on the primary controller only, so the call is ENGAGED
+    # accounting only when the primary controller is engaged, and the counters add up successful calls in any mode.
+    # A change that describes before the notification again must revisit that decision.
     order: list[str] = []
     runtime = _runtime(order)
     runtime.perception_engagement_registry = None
@@ -2353,9 +2479,352 @@ async def test_v5_the_background_describe_starts_after_the_dms_engagement_notifi
     assert answer["response"] == "Acknowledged."
     assert order.count("notify") == 1 and order.count("consumer") == 1, order
     assert order.index("notify") < order.index("consumer"), order
+
+
+# ----- the group round waits for the refreshes in flight (batch 2, design C; review round 2, R2-F1) -----
+
+_OLD = "Old blue mug."
+_NEW = "New green book."
+_AGENTS = {"scout1": SimpleNamespace(agent_type="scout"), "bones1": SimpleNamespace(agent_type="diagnostician")}
+_CALLSIGNS = {"scout": "Scout", "diagnostician": "Bones"}
+
+
+class _RecordingConsumer:
+    """The round's own describe: records each deadline it is given and returns at once."""
+
+    def __init__(self) -> None:
+        self.timeouts: list[float] = []
+
+    async def force_describe_current_frame(self, session_id: str | None = None, *, timeout_s: float = 4.0) -> None:
+        self.timeouts.append(timeout_s)
+
+
+class _RecordingEM:
+    """The episodic store's boundary: records each stored Episode (no MagicMock)."""
+
+    def __init__(self) -> None:
+        self.stored: list[Any] = []
+
+    async def store(self, episode: Any) -> None:
+        self.stored.append(episode)
+
+
+def _gate_runtime(consumer: Any) -> SimpleNamespace:
+    """The group round's describe gate open (perception on, the DM describe enabled), as test_ad978 builds it."""
+    return SimpleNamespace(config=SimpleNamespace(perception=PerceptionConfig(enabled=True)), vision_consumer=consumer)
+
+
+def _seq_clock():
+    n = {"t": 0}
+
+    def _c() -> float:
+        n["t"] += 1
+        return float(n["t"])
+
+    return _c
+
+
+def _jpeg(color: tuple[int, int, int]) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (16, 16), color=color).save(buf, "JPEG", quality=80)
+    return buf.getvalue()
+
+
+def _group_runtime(tmp_path: Path, complete: Any) -> SimpleNamespace:
+    """A two-agent group room (test_ad978's construction) with visual binding on and a vision LLM stand-in."""
+    (tmp_path / "attachments").mkdir(parents=True, exist_ok=True)
+    return SimpleNamespace(
+        chat_thread_store=ChatThreadStore(tmp_path / "threads.db", clock=_seq_clock()),
+        intent_bus=IntentBus(SignalManager(reap_interval=1.0)),
+        registry=SimpleNamespace(get=_AGENTS.get),
+        ontology=None,
+        callsign_registry=SimpleNamespace(get_callsign=_CALLSIGNS.get),
+        project_store=None,
+        vision_consumer=None,  # set once the consumer is built over this runtime
+        perception_mode_controller=None,
+        perception_engagement_registry=None,
+        episodic_memory=_RecordingEM(),
+        llm_client=SimpleNamespace(complete=complete),
+        config=SimpleNamespace(
+            group_chat=GroupChatConfig(max_speakers_per_turn=0, agent_reactivity_enabled=False),
+            communications=CommunicationsConfig(),
+            attachments=SimpleNamespace(enabled=False, attachments_dir=str(tmp_path / "attachments")),
+            perception=PerceptionConfig(enabled=True),
+            memory=MemoryConfig(episode_visual_binding_enabled=True),
+        ),
+    )
+
+
+def _reply(agent_id: str, consumer: VisionConsumer, prompts: dict[str, str], built: asyncio.Event):
+    async def _handle(intent: IntentMessage) -> IntentResult:
+        prompts[agent_id] = intent.params.get("text") or ""
+        built.set()  # W1 watches for the first prompt the round composes
+        # The reply lasts as long as any describe still running (BF-977's set of them; there is no public view), so
+        # one the round did not wait for lands before the episode is written: the round-2 candidate's order. On the
+        # base and on design C none is running here.
+        running = [task for task in list(consumer._force_describe_work) if not task.done()]
+        if running:
+            await asyncio.wait(running, timeout=_GUARD_S)
+        return IntentResult(intent_id=intent.id, agent_id=agent_id, success=True, result=f"reply::{agent_id}")
+
+    return _handle
+
+
+def _seam(tmp_path: Path, complete: Any) -> SimpleNamespace:
+    """W1 and W1c's world: one real consumer that the DM route and the group round share; both rings hold _OLD."""
+    reset_working_memories_for_tests()
+    group_rt = _group_runtime(tmp_path, complete)
+    consumer = VisionConsumer(group_rt, min_interval_seconds=0.0)
+    group_rt.vision_consumer = consumer
+    prompts: dict[str, str] = {}
+    built = asyncio.Event()
+    for agent_id in _AGENTS:
+        consumer.register_observer(agent_id)
+        handler = _reply(agent_id, consumer, prompts, built)
+        group_rt.intent_bus.subscribe(agent_id, handler, intent_names=["direct_message"])
+        get_or_create_working_memory(agent_id).append(
+            VisionObservation(timestamp=time.time() - 5.0, attachment_ref="sha-old", description=_OLD, novelty_score=0.9)
+        )
+    dm_rt = _runtime([])
+    dm_rt.vision_consumer = consumer  # the one consumer both routes share, as on the vessel
+    return SimpleNamespace(rt=group_rt, consumer=consumer, prompts=prompts, built=built, dm_rt=dm_rt)
+
+
+async def _upload(seam: SimpleNamespace) -> str:
+    """Store the new frame and make it the latest; return its sha256."""
+    frame = _jpeg((30, 160, 60))
+    sha_new = hashlib.sha256(frame).hexdigest()
+    await _get_attachment_store(seam.rt).write(sha_new, frame, "image/jpeg")
+    seam.consumer.record_uploaded_frame(sha_new, "s1", time.time())
+    return sha_new
+
+
+async def _dm_turn(seam: SimpleNamespace) -> None:
+    with _CREW_PATCH:
+        answer = await asyncio.wait_for(agent_chat("test-id", _req(), seam.dm_rt), _GUARD_S)
+    assert answer["response"] == "Acknowledged."  # premise: the DM finished before the round starts
+
+
+async def _group_round(seam: SimpleNamespace) -> None:
+    rooms = seam.rt.chat_thread_store
+    thread = rooms.create_thread(title="room", participants=list(_AGENTS))
+    message = rooms.append_message(thread.id, author_id="captain", role="captain", body="what am I holding?")
+    await group_chat_fanout(seam.rt, thread.id, captain_body="what am I holding?", captain_msg=message)
+
+
+def _in_flight(consumer: VisionConsumer) -> list[asyncio.Future[Any]]:
+    """The describes running on this loop; base-safe (the base has no _SCENE_REFRESH_TASKS, BF-977's set it has)."""
+    loop = asyncio.get_running_loop()
+    started = [*getattr(consumer_module, "_SCENE_REFRESH_TASKS", ()), *consumer._force_describe_work]
+    return [task for task in started if task.get_loop() is loop and not task.done()]
+
+
+def _assert_bound_to_the_new_frame(seam: SimpleNamespace, sha_new: str) -> None:
+    episodes = {e.agent_ids[0]: e for e in seam.rt.episodic_memory.stored if e.source == "group_chat_fanout"}
+    assert sorted(seam.prompts) == sorted(_AGENTS) and sorted(episodes) == sorted(_AGENTS)  # premise: both spoke, both stored
+    for agent_id, episode in episodes.items():
+        seen = episode.anchors.visual_description
+        assert episode.anchors.visual_attachment_ref == sha_new and seen == _NEW, (agent_id, seen)  # premise: bound
+        assert seen in seam.prompts[agent_id] and _OLD not in seam.prompts[agent_id], (agent_id, seam.prompts[agent_id])
+        assert f"[saw: {seen}]" in EpisodicMemory._prepare_document(episode)
+
+
+async def _close_seam(seam: SimpleNamespace) -> None:
+    leftover = _in_flight(seam.consumer)
+    if leftover:
+        await asyncio.wait(leftover, timeout=_GUARD_S)
+    close_attachment_store(seam.rt)
+    _ATTACHMENT_STORE_CACHE.pop(id(seam.rt), None)
+    reset_working_memories_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_w1_a_group_round_after_a_dm_binds_to_each_episode_the_frame_its_prompt_saw(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # BF-932 S1 (review round 2, R2-F1; review round 3, F1): a DM's background refresh still running when a group round
+    # starts must land before the round composes its prompts, so each episode's visual binding and its embedded
+    # [saw: ...] text are the frame its prompt carried. The describe the DM starts is held by a gate the test opens only
+    # once the round is waiting, so no premise depends on timing: the refresh is pending and holds BF-977's permit when
+    # the round starts, and no prompt is composed while the gate is closed. Red on the round-2 sources and under S1M11
+    # (a prompt composed from the old frame), under S1M12 (the round's wait returned while the refresh ran), and where
+    # the DM awaits its describe inline (the base, B19, S1M1: no refresh is pending). W1c is the inline case's control.
+    release = asyncio.Event()  # the gate: a describe cannot end until the test opens it
+    in_vision = asyncio.Event()
+
+    async def _complete(request: Any) -> LLMResponse:
+        in_vision.set()
+        await release.wait()
+        return LLMResponse(content=_NEW, model="vision-fake")
+
+    seam = _seam(tmp_path, _complete)
+    real_wait = getattr(consumer_module, "await_scene_refreshes", None)  # absent on the base and the round-2 sources
+    round_waiting = asyncio.Event()
+    waits: list[asyncio.Future[float]] = []
+
+    async def _watched_wait(*, timeout_s: float) -> float:
+        inner = asyncio.create_task(real_wait(timeout_s=timeout_s))
+        waits.append(inner)
+        round_waiting.set()
+        return await inner
+
+    # P42 imports the helper from its module at call time, so the round awaits this wrapper. Where the helper is absent
+    # nothing calls it; raising=False only lets the base and the round-2 sources reach the assertions below.
+    monkeypatch.setattr(consumer_module, "await_scene_refreshes", _watched_wait, raising=False)
+    round_task: asyncio.Task[None] | None = None
+    watchers: list[asyncio.Task[Any]] = []
+    try:
+        sha_new = await _upload(seam)
+        await _dm_turn(seam)
+        await asyncio.wait_for(in_vision.wait(), _GUARD_S)  # premise: the DM's describe reached the vision call
+        loop = asyncio.get_running_loop()
+        refreshes = [
+            task for task in getattr(consumer_module, "_SCENE_REFRESH_TASKS", ())
+            if task.get_loop() is loop and not task.done()
+        ]
+        # Premise: the DM's refresh is still running. Red where the DM awaited its describe inline (BF-977's 4 s
+        # deadline cancelled it; no refresh task exists: the base, B19, S1M1) or where the task is not held (S1M3).
+        assert len(refreshes) == 1, refreshes
+        assert seam.consumer._force_describe_lock.locked()  # premise: the refresh holds BF-977's permit
+        round_task = asyncio.create_task(_group_round(seam))
+        watchers = [asyncio.create_task(round_waiting.wait()), asyncio.create_task(seam.built.wait())]
+        await asyncio.wait(watchers, timeout=_GUARD_S, return_when=asyncio.FIRST_COMPLETED)
+        # The round has entered its wait or composed a prompt. asyncio runs ready callbacks in the order they were
+        # scheduled, so the wait's first step has run before this test resumes: a wait that returns at once is done.
+        assert seam.prompts == {}, seam.prompts  # no prompt composed while the gate is closed (R2-F1: R2, S1M11)
+        assert len(waits) == 1 and not waits[0].done(), waits  # the round is waiting for the refresh (S1M12)
+        assert not refreshes[0].done() and not release.is_set()  # premise unchanged: the refresh is still running
+        release.set()
+        await asyncio.wait_for(round_task, _GUARD_S)
+        _assert_bound_to_the_new_frame(seam, sha_new)
+    finally:
+        release.set()
+        for watcher in watchers:
+            watcher.cancel()
+        await asyncio.gather(*watchers, return_exceptions=True)
+        if round_task is not None:
+            if not round_task.done():
+                await asyncio.wait({round_task}, timeout=_GUARD_S)
+                round_task.cancel()
+            await asyncio.gather(round_task, return_exceptions=True)
+        await _close_seam(seam)
+
+
+@pytest.mark.asyncio
+async def test_w1c_a_dm_whose_describe_ended_before_the_round_gives_prompts_and_episodes_the_same_frame(
+    tmp_path: Path,
+) -> None:
+    # A control (review round 3, F1): the base's inline-describe case. The DM's describe has ended before the round
+    # starts (inline on the base and B19; drained here where it runs in the background, R2 and C), so nothing is in
+    # flight and every tree binds the new frame to the prompts and the episodes alike.
+    vision_calls: list[str] = []
+
+    async def _complete(request: Any) -> LLMResponse:
+        vision_calls.append(request.tier)
+        return LLMResponse(content=_NEW, model="vision-fake")
+
+    seam = _seam(tmp_path, _complete)
+    try:
+        sha_new = await _upload(seam)
+        await _dm_turn(seam)
+        started = _in_flight(seam.consumer)
+        if started:  # the DM's background refresh (R2, C): let it end before the round starts
+            await asyncio.wait(started, timeout=_GUARD_S)
+        assert vision_calls  # premise: the DM's describe ran
+        assert _in_flight(seam.consumer) == []  # premise: no describe is in flight when the round starts
+        await asyncio.wait_for(_group_round(seam), _GUARD_S)
+        _assert_bound_to_the_new_frame(seam, sha_new)
+    finally:
+        await _close_seam(seam)
+
+
+@pytest.mark.asyncio
+async def test_w2_a_refresh_that_never_ends_costs_the_round_its_deadline_and_skips_the_rounds_own_describe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from probos.perception.consumer import refresh_scene_in_background  # here, so the base fails this test alone
+
+    monkeypatch.setattr(thread_fanout, "_GROUP_DESCRIBE_DEADLINE_S", 0.2)  # the production 4.0, shortened
+    stuck = _StuckConsumer()
+    recorder = _RecordingConsumer()
+    task = refresh_scene_in_background(stuck, timeout_s=4.0)
+    try:
+        await asyncio.wait_for(stuck.entered.wait(), _GUARD_S)
+        assert not task.done()  # premise: the refresh is running when the round starts
+        await asyncio.wait_for(_maybe_force_describe_frame(_gate_runtime(recorder)), _GUARD_S)
+        assert recorder.timeouts == []  # no time left: the round's own describe is skipped
+        assert not task.done() and task.cancelling() == 0  # the round neither ended nor cancelled the refresh
+    finally:
+        stuck.release.set()
+        await drain_scene_refreshes()
+
+
+@pytest.mark.asyncio
+async def test_w3_after_a_refresh_ends_the_rounds_own_describe_gets_only_the_time_left() -> None:
+    from probos.perception.consumer import refresh_scene_in_background  # here, so the base fails this test alone
+
+    stuck = _StuckConsumer()
+    recorder = _RecordingConsumer()
+    refresh_scene_in_background(stuck, timeout_s=4.0)
+    try:
+        await asyncio.wait_for(stuck.entered.wait(), _GUARD_S)
+        assert not stuck.release.is_set()  # premise: the refresh is running when the round starts
+        asyncio.get_running_loop().call_later(0.05, stuck.release.set)  # it ends while the round waits for it
+        await asyncio.wait_for(_maybe_force_describe_frame(_gate_runtime(recorder)), _GUARD_S)
+    finally:
+        stuck.release.set()
+        await drain_scene_refreshes()
+    deadline = thread_fanout._GROUP_DESCRIBE_DEADLINE_S
+    assert deadline == 4.0  # the base's bound for the round's describe
+    assert len(recorder.timeouts) == 1, recorder.timeouts
+    assert 0 < recorder.timeouts[0] < deadline, recorder.timeouts  # the time left, not the whole deadline again
+
+
+@pytest.mark.asyncio
+async def test_w4_with_no_refresh_running_the_round_describes_once_with_the_whole_deadline() -> None:
+    # A control: green on the base, which passes 4.0 too; no refresh is started on this test's loop.
+    recorder = _RecordingConsumer()
+    await asyncio.wait_for(_maybe_force_describe_frame(_gate_runtime(recorder)), _GUARD_S)
+    assert recorder.timeouts == [4.0]
+
+
+@pytest.mark.asyncio
+async def test_h1_the_helper_returns_at_its_timeout_and_leaves_the_refresh_running_and_held() -> None:
+    from probos.perception.consumer import await_scene_refreshes, refresh_scene_in_background
+
+    stuck = _StuckConsumer()
+    task = refresh_scene_in_background(stuck, timeout_s=4.0)
+    try:
+        await asyncio.wait_for(stuck.entered.wait(), _GUARD_S)
+        left = await asyncio.wait_for(await_scene_refreshes(timeout_s=0.05), _GUARD_S)
+        assert left == 0.0  # still running at the timeout: no time left
+        assert not task.done() and task.cancelling() == 0  # not ended, not cancelled
+        assert task in consumer_module._SCENE_REFRESH_TASKS  # still held
+        stuck.release.set()
+        assert await asyncio.wait_for(await_scene_refreshes(timeout_s=_GUARD_S), _GUARD_S) > 0  # one that ends
+        assert task.done()
+    finally:
+        stuck.release.set()
+        await drain_scene_refreshes()
+
+
+@pytest.mark.asyncio
+async def test_h2_the_helper_does_not_wait_for_a_refresh_of_another_loop() -> None:
+    from probos.perception.consumer import await_scene_refreshes
+
+    other = asyncio.new_event_loop()
+    foreign = other.create_future()  # stands in for a refresh another loop started and never ended
+    consumer_module._SCENE_REFRESH_TASKS.add(foreign)
+    try:
+        assert not foreign.done() and foreign.get_loop() is other  # premise
+        assert await asyncio.wait_for(await_scene_refreshes(timeout_s=0.05), _GUARD_S) == 0.05
+    finally:
+        consumer_module._SCENE_REFRESH_TASKS.discard(foreign)
+        other.close()
 ```
 
-The new file imports `_dm` (which drains the started refreshes in its `finally`, P24) for V4 and V5; V1 keeps its own guarded call because it must observe the describe still blocked after the reply.
+The new file imports `_dm` (which drains the started refreshes in its `finally`, P24) for V4 and V5; V1 keeps its own guarded call because it must observe the describe still blocked after the reply, and W1 and W1c make their own call (`_dm_turn`) because the DM's refresh must still be running when W1's round starts and W1c drains it itself. Their DM runtime is the timing harness's `_runtime` (a `MagicMock` runtime whose mode controller is a stand-in); only its `vision_consumer` is replaced, by the real consumer the group runtime owns. Neither has a real mode controller: the property is provenance, not accounting (S1c). Review round 3 (F1): with the round-2 test's 0.3 s describe, a 0.5 s delay in delivering the DM's result let the refresh end before the round started (`pending_when_test_resumes=0`), and W1 passed under S1M11. W1 now holds every describe on an `asyncio.Event` (`release`) and asserts each premise before it acts: after the DM, the refresh is pending (one not-done task of `_SCENE_REFRESH_TASKS` on the loop) and BF-977's permit is held (`_force_describe_lock.locked()`, a test-side read of a private name, as `_reply`'s read of `_force_describe_work`); then the round starts as a task; once it has entered `await_scene_refreshes` (a wrapper set with `monkeypatch`, which P42's call-time import reaches) or composed a prompt, no prompt exists and the wait has not returned; only then is the gate opened. No wall-clock timing decides a result: the one ordering it relies on is asyncio's first-in, first-out ready queue (the wrapper's inner task is scheduled before the event that wakes the test), and the 10 s `_GUARD_S` only fails a hung test. Where the DM awaits its describe inline (B, B19, S1M1), BF-977's 4 s deadline cancels the gated describe and W1 is red at its pending premise after about 4 s; W1c, the base's inline case with an ungated describe, is the control that is green on every tree.
 
 ### 6.20a `src/probos/config.py` (S1 repair, F4)
 
@@ -2398,6 +2867,17 @@ REPLACE:
 **BF-932 (2026-11-27), #1670 batch 1 -- the dream cycle gives the event loop turns and a loop-stall sampler names any blocker.** The vessel's log shows the event loop silent for 18 s at the same point of two dream cycles (2026-10-25 19:28:56-19:29:14 and 2026-10-30 23:40:49-23:41:07, after Step 7f and before Step 7h), with a TTS store write of 17.6 s inside the second. Step 7g (AD-551) read every notebook (about 2,700) three times and compared every pair of them with no await, and Step 7f2 (AD-873) made up to 1,000 synchronous Chroma calls with none. Those loops now give the loop a turn every fixed count of units: `RecordsStore.list_entries` every 16 files in its default mode (the strict mode keeps one pass), Step 7g every 16 reads or word sets and every 2,000 pair iterations (each note's word set is built once, not once per pair), and the decay sweep every 8 episodes. Step 7g now writes a consolidation only when every member still reads as it did when loaded (a stale cluster waits for the next dream) and archives a member only when it still does, so a note revised during the step keeps its revision. With no concurrent writer the step's clusters, convergence events and reports are unchanged. New `probos.utils.loop_stall.LoopStallSampler` (a heartbeat on the loop and a daemon thread): when the loop goes `system.loop_stall_warn_seconds` (default 1.0; 0 starts none) without a heartbeat, it logs one WARNING `BF-932: event loop blocked for <ms> ms ...; loop thread at: <dir/file:line function> <- ...`, and one INFO `BF-932: event loop resumed after <ms> ms` with the gap of the first heartbeat after the stall; at most 10 WARNINGs a minute. It starts at the end of `ProbOSRuntime.start` and stops watching when shutdown begins (no WARNING whose stack was read after that is written); in the pytest process tests get it only on request (`tests/conftest.py`), and a runtime a test boots in a child process runs it. The DM's background camera describe (S1) was built and reviewed twice and is deferred to batch 2: a describe that outlives the DM reply can land during a group round and give that round's episode a newer frame than its prompt saw. In batch 1 the Captain's DM still waits up to 4 s for the camera describe (the `BF-932: dm route` line's `hook=ran` and `hook_ms` show it). The Captain-DM concurrency slot and the recall budget are batch 2, chosen by what the sampler and the BF-932 lines show live. #1670 stays open until the Captain's live re-measurement. New `tests/test_bf932_d1_dream_yields.py`, `tests/test_bf932_d2_loop_stall_sampler.py`. Contract `prompts/bf-932-reply-never-waits.md`.
 ```
 
+**P43** (batch 2; same anchor rule, section 4's "Shared trackers": the entry lands directly under the heading, above batch 1's). The date is the contract's; the orchestrator writes the commit date instead when they differ, and changes nothing else. SEARCH:
+```markdown
+# ProbOS Progress
+```
+REPLACE:
+```markdown
+# ProbOS Progress
+
+**BF-932 (2026-11-27), #1670 batch 2 -- the Captain's DM no longer waits for the camera describe, and a group round first waits for describes already running.** The DM route now starts `VisionConsumer.force_describe_current_frame` as a background task (`probos.perception.consumer.refresh_scene_in_background`, each task held in a module set until it ends; a failure is logged once at WARNING) instead of awaiting it for up to 4 s, and the reply renders the working memory as it is: the fresh description is present once the describe lands there, and an immediate second DM may still get the "Camera not active" sentinel. The `BF-932: dm route` line says `hook=scheduled` when the task started, `hook=failed` when starting it raised, `skipped` when the hook did not run; `hook_ms` is now the time to start the task. Review round 2 found that a DM's refresh still running when a group round started held BF-977's single-flight permit, so the round's own describe returned at once, its prompts carried the older frame, and the refresh then landed before the round's episodes read working memory: the episodes bound a frame (and `[saw: ...]` text in recall) that their prompts never saw. The round now waits for the refreshes still running on its loop (`await_scene_refreshes`, which never cancels them) before its own describe, inside the one 4 s deadline the base gave that describe (`thread_fanout._GROUP_DESCRIBE_DEADLINE_S`); its own describe gets the time left and is skipped when none is left. The describe a DM starts now runs after the DM's engagement notification; it is ENGAGED accounting only when the primary mode controller is engaged (AD-733c-6's rule, unchanged). The `perception.dm_force_describe_enabled` description says the reply never waits. Follow-ups on #1670: a group episode still binds the frame it reads after the reply, so an observation that starts landing after dispatch (an ambient update, a refresh started during the round) can still differ from the prompt's (design B, a dispatch-time snapshot); a refresh cancelled at shutdown is not bounded by `timeout_s` (BF-977's design); AD-563's same-topic pair pass; Step 7g's unused `_doc` key. Own issues after the merge: forced describes are dropped for agents whose perception profile keeps the default `bound_sources`, and two convergence reports in one second share a file. New `tests/test_bf932_s1_scene_refresh_background.py`. Contract `prompts/bf-932-reply-never-waits.md`.
+```
+
 ### 6.22 `DECISIONS.md`
 
 **P34.** SEARCH (the newest entry's heading at build time; at HEAD `63c536b3` it is this one; see section 4, Shared trackers):
@@ -2418,9 +2898,27 @@ REPLACE:
 ### BF-1002 -- a full dream's dream_complete event reaches its listeners; one helper builds the payload for both emit sites (2026-11-27, #1820)
 ```
 
+**P44** (batch 2; the newest entry's heading at batch 2's build time, section 4's "Shared trackers"; after batch 1's merge it is this one unless another entry has merged since). The date rule of P43 applies. SEARCH:
+```markdown
+### BF-932 -- the dream cycle gives the event loop turns and a loop-stall sampler names any blocker (2026-11-27, #1670)
+```
+REPLACE:
+```markdown
+### BF-932 -- the Captain's DM starts the camera describe in the background; a group round first waits for describes already running (2026-11-27, #1670)
+
+- *Scope.* #1670 batch 2 (S1). `perception/consumer.py` (`refresh_scene_in_background`, `await_scene_refreshes`, `_SCENE_REFRESH_TASKS`); `routers/agents.py` (the DM hook); `routers/thread_fanout.py` (`_maybe_force_describe_frame`, `_GROUP_DESCRIBE_DEADLINE_S`); `config.py` (the `dm_force_describe_enabled` description). Contract `prompts/bf-932-reply-never-waits.md`.
+- *Decision.* The DM reply never waits for the camera describe (the Captain's rule: no camera or background work delays a reply). The describe runs as a task held until it ends; the route line says `hook=scheduled` only after the task started and `hook=failed` when starting it raised. Not a shorter deadline, a vision-keyword gate or a bounded wait of about 1 s on the DM: each still spends a wait on the reply.
+- *R2-F1 and design C.* A refresh a DM started can still hold BF-977's permit when a group round starts; at the first candidate the round's describe returned at once, its prompts carried the older frame, and the refresh landed before the episode's late working-memory read bound the newer one (false visual provenance in recall; both reviewers reproduced it). The round now waits, without cancelling, for the refreshes still running on its loop, then describes with the time left of the base's one 4 s deadline, skipping its own describe when none is left. Not design B (a dispatch-time snapshot bound to the episode: it changes episode construction and is the fix for the pre-existing late read, a follow-up) and not D (binding no frame when it changed: it loses the binding in the race).
+- *Accounting.* The DM's describe now runs after its engagement notification; it is ENGAGED accounting only when the primary mode controller is engaged, since AD-733c-6 enforces the caps on the primary controller and counts successful calls in any mode. A test pins the order only.
+- *Follow-ups.* #1670: the group episode's late read (design B); a refresh cancelled at shutdown is not bounded by `timeout_s` (BF-977's design, R2-E1); AD-563's same-topic pair pass (R-c); Step 7g's unused `_doc` key on intra-agent items (R4-F2). Own issues after a duplicate search: forced describes dropped by the default `bound_sources` filter (R2-E2); the convergence report path collision (R-e).
+- *Reversal.* Revert the commits; no persisted format changes.
+
+### BF-932 -- the dream cycle gives the event loop turns and a loop-stall sampler names any blocker (2026-11-27, #1670)
+```
+
 ## 7. Consumers
 
-Batch 1: the rows from `the DM route line` to `_SCENE_REFRESH_TASKS at shutdown` are S1's, batch 2 (deferred). In batch 1 the DM route line, the engagement notification order, `_maybe_force_describe_frame` and the `dm_force_describe_enabled` description are byte-identical to the base.
+Batch 1: the rows from `the DM route line` to `_SCENE_REFRESH_TASKS at shutdown` are S1's, batch 2. In batch 1 the DM route line, the engagement notification order, `_maybe_force_describe_frame` and the `dm_force_describe_enabled` description are byte-identical to the base.
 
 | Contract | Consumer | After the change |
 |---|---|---|
@@ -2435,8 +2933,9 @@ Batch 1: the rows from `the DM route line` to `_SCENE_REFRESH_TASKS at shutdown`
 | `ProbOSRuntime.start` in a child process | `tests/fixtures/federation_cluster_node.py`:182-184 (the six `test_ad1198_*_gate.py` files); `test_ad1137_quickstart_chain.py`:221 (`python -m probos`) | the real sampler runs (D2d). Parents read child output only for named markers (`federation_cluster.py`:590, :597, :777-790) and the exit code (:644); a sampler line matches none of them |
 | `run()`'s cancellation | the AD-824 sweep (`startup/shutdown.py`:1373-1399) | the task ends after at most a 1 s join, as before; the stop event is set before anything on the cancellation path logs, so a handler the thread holds cannot delay it (round 2, R2-F1); the thread then ends at once, or when a logging call it is inside returns (D2e) |
 | the DM route line | `test_bf932_reply_path_timing.py` (P24-P27), `test_dm_camera_hook_deadline.py` (P28), V1, V4, the Captain's live check | `hook=scheduled` once the task is started, `hook=failed` when starting it raised, `skipped` as before; `hook_ms` is the time to start the task |
-| the DM's engagement notification | `perception_mode_controller` / the per-agent controller (`agents.py`:3504-3518); the ENGAGED call caps (`consumer.py`:331-342, :374-375) | the notification now precedes the describe the DM started, so that describe is charged to the ENGAGED budget (S1c, V5) |
-| `_maybe_force_describe_frame` | `group_chat_fanout`; `test_ad978_group_perception.py` | unchanged: `thread_fanout.py` and its test file are byte-identical to the base; the round still awaits the describe (S1d) |
+| the DM's engagement notification | `perception_mode_controller` / the per-agent controller (`agents.py`:3504-3518); the ENGAGED call caps (`consumer.py`:331-342, :374-375) | the notification now precedes the describe the DM started; that describe is ENGAGED accounting only when the primary controller is engaged (S1c; V5 pins the order only) |
+| `_maybe_force_describe_frame` | `_fan_one_round` (:1022, before the dispatch at :1023), reached from `group_chat_fanout` (callers `routers/threads.py`:594, `proactive.py`:4769, as the round-2 reviewers traced); `test_ad978_group_perception.py` (unchanged); `test_ad986a_987_group_memory_enrichment.py` (visual binding; its runtime has no perception config, so the gate returns before any wait); W1, W1c, W2-W4 | first waits for the refreshes still running on the loop, then describes with the time left of 4 s, skipped when none is left; with none running the describe gets 4.0 as before. The round's whole describe stage stays within 4 s (S1d) |
+| `await_scene_refreshes` (new, P19) | `_maybe_force_describe_frame` only; H1, H2 | returns the seconds left of `timeout_s` (all of it with none running, 0.0 with one still running at the timeout); never cancels, never raises its own error; ignores another loop's refreshes |
 | `PerceptionConfig.dm_force_describe_enabled` description | `docs/development/config-reference.md`, the facade baseline (4b), HXI config API (`routers/config.py`) | the new text; name, type and default unchanged |
 | `_SCENE_REFRESH_TASKS` at shutdown | `asyncio.run`'s final cancellation of leftover tasks; BF-977's cancellation path (`consumer.py`:801-811) | a refresh still running is cancelled with the loop's leftovers and waits for BF-977's step to end; not bounded by `timeout_s` (S1e) |
 | scanners of the edited files | each file the `rg` command of 8.2 lists | must pass unchanged |
@@ -2444,6 +2943,8 @@ Batch 1: the rows from `the DM route line` to `_SCENE_REFRESH_TASKS at shutdown`
 ## 8. Gates (the orchestrator runs all of them)
 
 Batch 1 runs the D1 and D2 parts only: in 8.1 the D1 and D2 bullets (the two S1 bullets and their table are batch 2, deferred; "the five new files" are four in batch 1, since 6.20 is batch 2, and 8.1's last line, "the three new files", means the two new test files of D1 and D2); in 8.2 lines 1, 2 and 4-9 (line 3 and the "S1 repair" sentence are batch 2; the `rg` list still runs in full, since batch 1 changes none of S1's files); in 8.3 the M and N rows (S1M1-S1M10 and the "S1 repair (round 1)" note are batch 2); 8.4 as written.
+
+Batch 2 runs: in 8.1 the first bullet and the "S1, batch 2 (design C)" A/B (the D1, D2 and earlier S1 bullets are history; "the five new files" means the one new file 6.20); in 8.2 line 3 with its batch-2 additions, the `rg` line and its `pytest` line, the three `--check` lines and the preflight with `--label bf-932-batch2`; in 8.3 S1M1 and S1M3-S1M18 as the "S1, batch 2 (design C)" note says; 8.4 with the batch-2 label.
 
 ### 8.1 Oracle tree, before the Builder starts
 
@@ -2479,7 +2980,28 @@ Batch 1 runs the D1 and D2 parts only: in 8.1 the D1 and D2 bullets (the two S1 
     | c1, c2, a1, a2, t1-t3, t5-t7 | green | green | green | green |
     | `test_ad978_group_perception.py::test_force_describe_called_once_when_enabled` | green | green | red at `force_calls == 1` (U's round starts the describe and returns before it runs) | green |
 
-    Totals over the three S1 files: B 12 red (V1, V3, V4, V5, r1-r6, r1b, t4); B19 6 red (V1, V4, V5, r1, r3, t4); U 1 red (V4), plus the `test_ad978` row; R 0. The other two `force_describe` tests of `test_ad978_group_perception.py` on U are recorded as measured, not a criterion (one degrades with no assertion on timing; the end-to-end one awaits later steps of the round).
+    Totals over the three S1 files: B 12 red (V1, V3, V4, V5, r1-r6, r1b, t4); B19 6 red (V1, V4, V5, r1, r3, t4); U 1 red (V4), plus the `test_ad978` row; R 0. The other two `force_describe` tests of `test_ad978_group_perception.py` on U are recorded as measured, not a criterion (one degrades with no assertion on timing; the end-to-end one awaits later steps of the round). The table above is the round-1 repair's, kept as history; batch 2's is below.
+  - S1, batch 2 (design C; expected, the orchestrator measures). Trees, each with this revision's S1 test pairs (P23-P28) and new file (6.20): **B** = main after batch 1's merge without P19, P20, P41, P42, P37; **B19** = B plus this revision's P19 (both helpers; no call site changed); **R2** = the round-2 candidate's sources (staged tree `54669d8a`: its P19 without `await_scene_refreshes`, P20, P37; `thread_fanout.py` at the base); **C** = the candidate. The three S1 files hold 30 collected items (the new file 11, the timing file 11, the deadline file 8: `test_t7_...` is parametrized over `deadline` and `cancelled`). Round 3 collected 29 on its candidate (the new file then had 10); this revision's earlier "28" was a miscount. Round four (review round 3, F1) rewrites W1 on an event gate and adds W1c; the other rows are unchanged.
+
+    | Test | B | B19 | R2 | C |
+    |---|---|---|---|---|
+    | V1 | red: guard timeout, then `AttributeError` in its `finally` | red: guard timeout | green | green |
+    | V3 | red: `ImportError` | green | green | green |
+    | V4 | red: `AttributeError` in `_dm`'s drain | red at `hook == "failed"` (`ran`) | green | green |
+    | V5 | red: `AttributeError` in `_dm`'s drain | red at the order assertion | green | green |
+    | W1 (seam, gated) | red at the pending premise `len(refreshes) == 1` (`[]`), after about 4 s: the DM awaits its describe inline and BF-977's 4 s deadline cancels the gated describe; the base has no `_SCENE_REFRESH_TASKS` | red at the same premise (P19's set exists, but the DM's call site is the base's, so nothing is added) | **red** at `seam.prompts == {}`: the round's own describe finds BF-977's permit held and returns at once, and a prompt carrying "Old blue mug." is composed while the gate is closed (R2-F1) | green |
+    | W1c (control: the DM's describe ended before the round) | green (inline; the describe is ungated) | green (inline) | green (the test drains the refresh first) | green (drained; the round's wait returns 4.0 at once) |
+    | W2 (stuck refresh) | red: `ImportError` | red: `AttributeError` from `monkeypatch.setattr` (no `_GROUP_DESCRIBE_DEADLINE_S`) | red: the same `AttributeError` | green |
+    | W3 (time left) | red: `ImportError` | red: `AttributeError` at `thread_fanout._GROUP_DESCRIBE_DEADLINE_S` (the base's round describes once with 4.0 first) | red: the same | green |
+    | W4 (control) | green | green | green | green |
+    | H1 | red: `ImportError` | green | red: `ImportError` (`await_scene_refreshes`) | green |
+    | H2 | red: `ImportError` | green | red: `ImportError` | green |
+    | r1, r3, t4 | red: `AttributeError` in `_dm`'s drain | red at `hook == "scheduled"` (`ran`) | green | green |
+    | r2, r4, r5, r6, r1b | red: `AttributeError` in `_dm`'s drain | green | green | green |
+    | c1, c2, a1, a2, t1-t3, t5-t7 | green | green | green | green |
+    | `test_ad978_group_perception.py` (3 `force_describe` tests) | green | green | green | green |
+
+    Totals over the three S1 files (30 items): B 17 red (V1, V3, V4, V5, W1, W2, W3, H1, H2, r1-r6, r1b, t4); B19 9 red (V1, V4, V5, W1, W2, W3, r1, r3, t4); R2 5 red (W1, W2, W3, H1, H2); C 0. (Round 3 measured the round-2 test on its 29 items: B 16, B19 8, R2 5, C 0; W1 was then green on B and B19.) W1's red on R2 at `seam.prompts == {}` is the criterion that the seam test discriminates R2-F1; a red at a premise there instead, or a green, is a stop: report the premise and the measured `refreshes`, `waits` and prompts. W1's reds on B and B19 are at its pending premise, by design; W1c carries the base's inline case and must be green on all four trees.
 - On the candidate: every item of the three new files passes.
 
 ### 8.2 Focused checks on the candidate
@@ -2495,7 +3017,7 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_config_reference.py --check
 d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py --check
 d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --preflight-only --label bf-932-batch1
 ```
-S1 repair: line 3 is unchanged; `tests/test_ad978_group_perception.py` stays in it as a control (its source and test file are base-identical), and `test_ad733c1_force_describe.py` mirrors the hook block without reading `agents.py`'s text (:227-238). The config tests of line 2 and the two `--check` lines cover P37's generated files. The `rg` pattern listed 117 files on the base (the Grep tool, same pattern, glob `test_*.py`, over `tests/`). The three `pytest` lines name the consumers it does not list. Retriage a parallel failure at `-n 0`. The D2 repair adds no consumer file: the child-process consumers of D2d (the six `test_ad1198_*_gate.py` files, `test_ad1137_quickstart_chain.py`) ran the real sampler on the first D2 candidate as well, and they run in the gate (8.4).
+S1 repair: line 3 is unchanged; `tests/test_ad978_group_perception.py` stays in it as a control (its source and test file are base-identical), and `test_ad733c1_force_describe.py` mirrors the hook block without reading `agents.py`'s text (:227-238). Batch 2 (design C): line 3 also runs `tests/test_ad986a_987_group_memory_enrichment.py` (the group round's visual binding, the consumer R2-F1 broke; W1 crosses it with a real consumer); `tests/test_ad978_group_perception.py`'s test file stays base-identical while `thread_fanout.py` changes (P41, P42), so its three `force_describe` tests are the controls of S1d (with no refresh running the round describes once, with 4.0, and degrades on a raise). The `rg` pattern already lists `thread_fanout\.py`, so the source scans of that file (among them `test_ad1346_admission_service.py`, `test_bf791_bf792_bypass_egress.py`, `test_ad933_group_chat_escalation.py` and `test_ad1343`'s seam registry, which names `_fan_one_round._send_one_impl`, not `_maybe_force_describe_frame`) run in the `rg` line's `pytest` command; the preflight label is `bf-932-batch2`. The config tests of line 2 and the two `--check` lines cover P37's generated files. The `rg` pattern listed 117 files on the base (the Grep tool, same pattern, glob `test_*.py`, over `tests/`). The three `pytest` lines name the consumers it does not list. Retriage a parallel failure at `-n 0`. The D2 repair adds no consumer file: the child-process consumers of D2d (the six `test_ad1198_*_gate.py` files, `test_ad1137_quickstart_chain.py`) ran the real sampler on the first D2 candidate as well, and they run in the gate (8.4).
 
 D1, Step 7g's load-site fingerprint and publication checks (P38, P2, P35, P36): only two test files reach them, `tests/test_ad551_notebook_consolidation.py` (mock store) and the new D1 file (a real `RecordsStore` driven through `dream_cycle`, and the mock store of `_run_dream`, which is AD-551's). The mock store is `AsyncMock()` (`test_ad551_notebook_consolidation.py`:27) with no `entry_fingerprint` of its own, so the attribute is an auto-created `AsyncMock` child: awaited, it returns the same `return_value` object on every call, so the load's `fp` is not `None` and every check finds `fp == item["_fp"]` (identity equality), and the AD-551 suite and the D1 output and turns tests read every note as unchanged with no edit. No Step 7g-reaching store is a plain `MagicMock` (whose `entry_fingerprint` would not be awaitable): the step 7e and 7f tests set `_records_store = None` (`test_dream_step_7e.py`:108, `test_dream_step_7f.py`:69), so Step 7g does not run there; the `MagicMock()` stores of `test_bf106_dreaming_di.py`, `test_procedure_store.py`, `test_ad594c_parallel_dispatch.py` and `test_ad562_finalize_wirer.py` are not driven through `dream_cycle`'s Step 7g (and on such a store `await list_entries(...)` would already raise into the whole-step handler at the base, :932). The brake decision's premise that the D1 file holds mock-driven staleness tests (at its :95 and :112) does not hold: those lines are `_run_dream`'s turn-counting wrapper (`reader = store.read_entry.side_effect`, `store.read_entry.side_effect = _read`), which simulates no revision; every staleness test was already on the real store. `tests/test_ad1341_s5_continuous_promotion.py` stays in the first line as a `dream_cycle` consumer only: its engine is built with `DreamingEngine.__new__` and no records store (:432-438), two calls replay no episode and the third raises at the prune (:455-459), so it never enters Step 7g (round 2, F2). No booted-runtime test is added for the checks: D1 changes neither how the records store is wired into the engine nor any startup file, and the on-disk tests run the real Step 7g over a real store.
 
@@ -2550,9 +3072,9 @@ Each locator is a whole stripped line of the candidate. Where a line occurs more
 | N19 | `loop_stall.py`: `_drop(error)` (2nd of 2, the outer guard) | `raise` | D2 failing wait (`escaped` is not empty) |
 | N20 | `loop_stall.py`: `self._last_beat = now` | `pass` | D2 turning loop (a WARNING), D2 resume gap (guard) |
 | N21 | `loop_stall.py`: `finally:  # nothing on the cancellation path logs before the stop event is set` | the same line with three lines inserted before it at its indentation: `except asyncio.CancelledError:`, then one level deeper `logger.debug("AD-824: loop-stall heartbeat cancelled")` and `raise` (round 2's arm) | D2 DEBUG handler at cancel (`[False]`, after `_HELD_S`) |
-| S1M1 | `agents.py`: `refresh_scene_in_background(_consumer, timeout_s=4.0)` | `await _consumer.force_describe_current_frame(timeout_s=4.0)` | V1 (guard), V5 (consumer before notify) |
+| S1M1 | `agents.py`: `refresh_scene_in_background(_consumer, timeout_s=4.0)` | `await _consumer.force_describe_current_frame(timeout_s=4.0)` | V1 (guard), V5 (consumer before notify), W1 (its pending premise: no refresh task) |
 | S1M2 | removed (the group call site is no longer changed) | | |
-| S1M3 | `consumer.py`: `_SCENE_REFRESH_TASKS.add(task)` | (line deleted) | V3 |
+| S1M3 | `consumer.py`: `_SCENE_REFRESH_TASKS.add(task)` | (line deleted) | V3, W1 (its pending premise: the task is not held) |
 | S1M4 | `consumer.py`: `_SCENE_REFRESH_TASKS.discard(task)` | (line deleted) | V3 |
 | S1M5 | `consumer.py`: `logger.warning("BF-932: background scene refresh failed: %r", error, exc_info=error)` | the same with `logger.debug(` | V3 |
 | S1M6 | `consumer.py`: `task = asyncio.get_running_loop().create_task(consumer.force_describe_current_frame(timeout_s=timeout_s))` | the same with `timeout_s=4.0` | V3 (`seen == [2.5]`) |
@@ -2560,6 +3082,14 @@ Each locator is a whole stripped line of the candidate. Where a line occurs more
 | S1M8 | `agents.py`: `_hook = "failed"  # BF-932: log-only; starting the describe raised, nothing runs` | `pass` | V4 (`skipped`) |
 | S1M9 | same line | `_hook = "scheduled"` | V4 (`scheduled`: the first candidate's F3) |
 | S1M10 | `consumer.py`: `task = asyncio.get_running_loop().create_task(consumer.force_describe_current_frame(timeout_s=timeout_s))` | `task = asyncio.eager_task_factory(asyncio.get_running_loop(), consumer.force_describe_current_frame(timeout_s=timeout_s))` | V5 (the describe runs to its first await inside the call, before the notification) |
+| S1M11 | `thread_fanout.py`: `_left = await await_scene_refreshes(timeout_s=_GROUP_DESCRIBE_DEADLINE_S)` | `_left = _GROUP_DESCRIBE_DEADLINE_S` (the wait deleted) | W1 (`seam.prompts == {}`: a prompt composed while the gate is closed, R2-F1; also with the DM's result delivered 0.5 s late), W2 (`[0.2]`) |
+| S1M12 | `consumer.py`: `if not running:` | `if True:` (the helper returns before waiting) | W1 (`not waits[0].done()`: the round's wait returned while the refresh ran), W2 (`[0.2]`), H1 (`left == 0.05`) |
+| S1M13 | `consumer.py`: `_done, pending = await asyncio.wait(running, timeout=timeout_s)` | the same with `timeout=None` | W2 and H1 (guard timeout) |
+| S1M14 | `thread_fanout.py`: `await _consumer.force_describe_current_frame(timeout_s=_left)` | the same with `timeout_s=_GROUP_DESCRIBE_DEADLINE_S` | W3 (`4.0`, not less than the deadline) |
+| S1M15 | `consumer.py`: `return 0.0` | the same line with two lines inserted before it at its indentation: `for task in pending:`, then one level deeper `task.cancel()` | H1 and W2 (`task.cancelling() == 0`) |
+| S1M16 | `consumer.py`: `running = [task for task in list(_SCENE_REFRESH_TASKS) if not task.done() and task.get_loop() is loop]` | the same without ` and task.get_loop() is loop` | H2 (returns 0.0, not 0.05) |
+| S1M17 | `thread_fanout.py`: `if _left > 0:` | `if True:` | W2 (`[0.0]`: the own describe is not skipped) |
+| S1M18 | `consumer.py`: `if not running:` and the next line, `return timeout_s` | both lines deleted (an empty set reaches `asyncio.wait`, which raises `ValueError`; the round's `except` skips its describe) | W4 (`[]`), `test_ad978_group_perception.py::test_force_describe_called_once_when_enabled` |
 
 Mark the run that executes this table as the campaign of record (base tree and each edited file's sha256); a later candidate whose edited files match does not repeat it.
 
@@ -2571,6 +3101,10 @@ D2 repair (round 4, R3-F1): only the test file changes (`_Signals` gains `gate_e
 
 S1 repair (round 1): `agents.py`, `consumer.py` (comment and docstring only) and the S1 test files change, so the S1 rows run on the repaired candidate as one campaign. Removed: S1M2 (its file is base-identical). Changed: S1M1 (second killer V5), S1M7 (its locator: the assignment moved after the call and its comment changed). Unchanged lines and killers: S1M3-S1M6. New: S1M8 and S1M9 (the `failed` label), S1M10 (the post-notification order of F2). The post-return position of `_hook = "scheduled"` has no row of its own: with S1M8 and S1M9 killed, an assignment of `scheduled` before the call is overwritten by the `except` branch, so moving it is an equivalent mutant. Expected: every S1 row killed.
 
+S1, batch 2 (design C; the campaign of record for S1): `consumer.py` (P19 gains `await_scene_refreshes` and one comment line), `thread_fanout.py` (P41, P42) and the new test file change; `agents.py`, `config.py` and the two edited timing test files are as in round 2. Run S1M1 and S1M3-S1M18 on the candidate as one campaign. S1M1-S1M10's lines and killers are unchanged (V5's comment changed, not its code); the new tests do not kill S1M1 by W1 (with the DM awaiting inline, W1 is green, as on the base). (Superseded by round four, below: the gated W1 kills S1M1 and S1M3 at its pending premise.) New: S1M11-S1M18 (`if not running:` carries two rows, as S1M8 and S1M9 share a line). Not rows, recorded as equivalent: deleting `if pending:` with its `return 0.0` (the `max(0.0, ...)` that follows also returns 0.0 for a refresh still running at the timeout, except when the loop's timer fires within its clock resolution of the deadline; W2 and H1 pass either way, so the explicit return is kept for exactness, not for a test); the `else` DEBUG line of P42 (log only). Expected: every S1 row killed; N10 and N17 stay the table's recorded survivors.
+
+S1 repair (round four, review round 3's F1 and F2): the new test file changes (W1 rewritten, W1c new, the shared seam helpers, `_VISION_S` removed), and `consumer.py` and `thread_fanout.py` change by docstring text only (P19, P42; check with `git diff` against the round-3 candidate that every changed line of those two files is inside a docstring). Rerun the rows whose killers include W1: S1M1, S1M3, S1M11, S1M12. The other S1 rows (S1M4-S1M10, S1M13-S1M18) stand from the batch-2 campaign of record: their executable lines are unchanged and their killers are not W1 (the sha256 of `consumer.py` and `thread_fanout.py` differs only by the docstrings). W1's extra check, after S1M11: apply S1M11 together with the round-3 reviewer's delayed-delivery probe (the DM's result reaches the test 0.5 s late); W1 must still be red at `seam.prompts == {}`, because the gate keeps the refresh pending however late the DM returns. Expected: all four rows killed by W1 at the assertion each row names; W1c is a control and is no row's killer of record. Mark this run as the campaign of record for those four rows.
+
 D1 repair (round 1): `dreaming.py` and `tests/test_bf932_d1_dream_yields.py` change, so rerun M1-M10 and M15-M18 on the repaired candidate. M11-M14 carry over from the first D1 campaign when `records_store.py`, `episodic.py` and `loop_yield.py` match its sha256 (their killers, the listing, decay and `LoopYield` tests, are byte-identical in the new test file). Expected: every D1 row killed (M3 now included); N10 stays the one recorded survivor of the table.
 
 D1 repair (round 2): `dreaming.py` changes only in P2's helper and the test file gains two tests, three constants and `_seed_notes`'s and `_consolidate_on_disk`'s optional parameters (each defaulting to the round-1 behaviour). Rerun M16-M19 on the repaired candidate. M1-M10 and M15 carry over from the round-1 campaign when `git diff` between the two candidates' `dreaming.py` shows only P2's helper hunk and their killers (`_fixture`, `_run_dream`, the 7g turns and output tests) are byte-identical; M11-M14 carry over as before. The round-2 candidate itself (comparison after the `try`) is not a row: it is 8.1's A/B. The helper's `except` arm (`return False`) is unchanged from round 1 and has no row: under `repr` it runs only when the re-read raises (the round-2 reviewer probed it: (0, 0) before publication, (1, 1) at a member check). Expected: every D1 row killed. (Corrected in round 4, R3-F3: under `repr` the arm also ran when `repr` raised, an accepted alias chain's `RecursionError`, and no D1 item failed when the comparison was moved out of the `try`. Round 4's containment test and M23 pin the containment.)
@@ -2579,13 +3113,13 @@ D1 repair (round 3, B3; the campaign of record for D1): `dreaming.py` (P2's help
 
 ### 8.4 The gate
 
-`d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-932-batch1 --receipt logs/gates/bf-932-batch1.receipt.json` once on the committed head, after merging the base.
+`d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-932-batch1 --receipt logs/gates/bf-932-batch1.receipt.json` once on the committed head, after merging the base. Batch 2: the same command with `bf-932-batch2` in the label and the receipt name, once on batch 2's committed head after merging main (which then holds batch 1).
 
 ## 9. Diff Reviewer: properties to verify
 
-Batch 1: properties 1-14 apply, with the (S1) clause of the change claim and properties 7 and 15-18 deferred to batch 2. In their place, for batch 1: `perception/consumer.py`, `routers/agents.py`, `routers/thread_fanout.py`, `config.py`, `tests/test_bf932_reply_path_timing.py`, `tests/test_dm_camera_hook_deadline.py` and `tests/test_ad978_group_perception.py` are byte-identical to the base, and `docs/development/config-reference.md` and `docs/development/config-facade-baseline.yaml` carry only 4a's diff.
+Batch 2: the (S1, batch 2) clause of the change claim and properties 7-10 and 15-19 apply; D1 and D2's files are not in batch 2's diff. Batch 1: properties 1-14 apply, with the (S1) clause of the change claim and properties 7 and 15-19 deferred to batch 2. In their place, for batch 1: `perception/consumer.py`, `routers/agents.py`, `routers/thread_fanout.py`, `config.py`, `tests/test_bf932_reply_path_timing.py`, `tests/test_dm_camera_hook_deadline.py` and `tests/test_ad978_group_perception.py` are byte-identical to the base, and `docs/development/config-reference.md` and `docs/development/config-facade-baseline.yaml` carry only 4a's diff.
 
-The change claims: (D1) the dream's notebook and decay loops await `asyncio.sleep(0)` every fixed count of units, with identical output when no note changes during the step, and Step 7g overwrites or archives no note revised after its read; (D2) a heartbeat and a daemon thread log one WARNING naming the loop thread's frames per stall and one INFO per resume, on by default, off at 0; (S1) the DM route starts the describe without awaiting it and says `hook=failed` when it could not; the group round is unchanged. Consumers that must accept it: `DreamingEngine.dream_cycle`'s report and events; `RecordsStore.list_entries`'s callers (strict and default); `ProbOSRuntime.start` and `shutdown()`; the DM route's `BF-932: dm route` line and the agent's reply.
+The change claims: (D1) the dream's notebook and decay loops await `asyncio.sleep(0)` every fixed count of units, with identical output when no note changes during the step, and Step 7g overwrites or archives no note revised after its read; (D2) a heartbeat and a daemon thread log one WARNING naming the loop thread's frames per stall and one INFO per resume, on by default, off at 0; (S1, batch 2) the DM route starts the describe without awaiting it and says `hook=failed` when it could not; the group round first waits, without cancelling, for the refreshes still running on its loop, then describes with the time left of its one 4 s deadline, so each group episode binds the frame its prompt carried when the refresh was started before the round. Consumers that must accept it (batch 2 adds the group round's prompts, its episodes' visual binding and their embedding text): `DreamingEngine.dream_cycle`'s report and events; `RecordsStore.list_entries`'s callers (strict and default); `ProbOSRuntime.start` and `shutdown()`; the DM route's `BF-932: dm route` line and the agent's reply.
 
 1. In Step 7g every comparison, read and word set of the base still happens, in the base's order; the additions are the counters, the `await asyncio.sleep(0)` lines, the precomputed word sets (per agent and cross-agent, each built in a loop paced by `read_pacer`) and the publication checks of property 11; `member_words[ci]` equals `text_to_words(cluster_entries[ci]["_content"])`.
 2. `list_entries(strict=True)` executes no `await`; the default mode returns the same list.
@@ -2603,8 +3137,9 @@ The change claims: (D1) the dream's notebook and decay loops await `asyncio.slee
 14. Every D2 test that starts a heartbeat ends it inside the test on every path (`_stop` or `rt.stop()` in a `finally`; the closed-loop test destroys its pending task with `gc.collect()` in its `finally`, reported to its own loop's handler); each new or changed D2 test fails on the unrepaired candidate as 8.1 says, or is named there as a control.
 15. S1, the route line: `_hook` is `scheduled` only on the path where `refresh_scene_in_background` returned, `failed` on every path where the `try` raised (the import included), and `skipped` when the hook did not run; no other assignment of `_hook` exists between :2967 and the route line.
 16. S1, ordering: between the helper's return and `_mode_ctrl.note_dm_activity()` no statement awaits, so the started task first runs after the notification (S1c, accepted); V5 pins it.
-17. S1, scope: `routers/thread_fanout.py` and `tests/test_ad978_group_perception.py` are byte-identical to the base; the group round still awaits the describe. No visual binding is added to the DM path (`visual_attachment_ref=` stays only at `thread_fanout.py`:1141).
+17. S1, scope (batch 2): in `routers/thread_fanout.py` only P41 (the constant) and P42 (`_maybe_force_describe_frame`'s docstring and body) change; the call at :1022 and the episode code (:1079-1144) are byte-identical to the base. `tests/test_ad978_group_perception.py` is byte-identical to the base and passes. No visual binding is added to the DM path (`visual_attachment_ref=` stays only at `thread_fanout.py`:1141). No episode, anchor, embedding or recall format changes.
 18. S1, wording: no comment, docstring, config description or tracker line says the fresh description is there "for the next turn"; each says it is present once the describe lands in working memory, or that an immediate second DM may still get the sentinel. P37 changes only the comment and `description` of `dm_force_describe_enabled`, and the generated files change as 4b says.
+19. S1, the group round's wait (batch 2, R2-F1): `await_scene_refreshes` waits only for not-done tasks of `_SCENE_REFRESH_TASKS` on the running loop, never cancels one (`asyncio.wait` leaves pending tasks running), returns `timeout_s` itself with none running, 0.0 with one still pending at the timeout, else `max(0.0, timeout_s - elapsed)`; it raises no error of its own (the empty set never reaches `asyncio.wait`). `_maybe_force_describe_frame` calls it once, inside the existing gate and `try`, before its own describe, which gets the returned seconds and is skipped at 0; so the round's describe stage is bounded by 4 s in all. W1 crosses the seam (real DM route, one real `VisionConsumer` over a real attachment store, real group fan-out with visual binding, the real `_prepare_document`) with the DM's describe held on an `asyncio.Event`: it asserts, before the round starts, that the refresh is pending and holds BF-977's permit, then that no prompt is composed and the round's wait has not returned while the gate is closed, and only then opens it; no `skip`, `xfail`, retry or sleep, and no timing decides a result. It fails on the round-2 candidate, under S1M11 (also with the DM's result delivered 0.5 s late) and S1M12 as 8.1 and 8.3 say. W1c, the base's inline-describe case, is green on every tree. The docstrings of `await_scene_refreshes` (P19) and `_maybe_force_describe_frame` (P42) claim only that the round waits, up to its deadline, for a refresh already running at dispatch, so that race cannot give prompts and episodes different frames; both name S1d's two residuals (an observation that starts landing after dispatch reaching the late `latest()` read, `thread_fanout.py`:1105 on the candidate; a refresh or its storage write that overruns the deadline). No text claims the episodes cannot bind a frame the prompts never saw.
 
 ## 10. Verified Against Codebase (2026-11-27, tree `63c536b3`)
 
@@ -2658,6 +3193,7 @@ Added for the S1 repair (2026-11-27, worktree at `e535fd60` with the D1- and D2-
 - `docs/development/config-reference.md`:2154 (the row with the old text); `config-facade-baseline.yaml`:2677 (`PerceptionConfig:`), :2702 (the field line, default only, no description).
 - `scripts/check_config_facade.py`: `_NormalisedJsonSchema` :334-336 (overrides only `encode_default`); `digest` :376-379 (`json.dumps` of the whole value); `model_record` :935-1012 (`model_json_schema(...)` :976, `digest(schema)` :981, record :1006-1011); canonical dump `SystemConfig()` values :1058-1059, :1083; header comment :249-251.
 - `thread_fanout.py`: `_maybe_force_describe_frame` :386-410 (gate on `dm_force_describe_enabled` :404, `await` :406); call :1022; `_visual_ref` :1079, `latest()` :1086, `visual_attachment_ref=` :1141. Grep `_maybe_force_describe_frame|force_describe_current_frame\(` over `src/probos`: `consumer.py`:755, `agents.py`:3494, `thread_fanout.py`:386, :406, :1022. (The orchestrator's :1028 is the first candidate's line.)
+- Round four (2026-11-27, Read and Grep at the base): `perception/consumer.py` `_force_describe_lock = asyncio.Lock()` :203 and `_force_describe_work` :206 (W1's permit and drain reads); `_force_describe_permit` :481-496 (`wait_for(... acquire(), timeout=0.001)`, `yield False` when not acquired: why the round-2 round's own describe returns at once); `_force_describe_owned` :829-836 (the dropped concurrent call returns `None`); `force_describe_current_frame` :800 (`asyncio.wait((work,), timeout=timeout_s)`) and :814 (`work.cancel()` at the deadline: why the inline DM's gated describe ends at 4 s on B and B19). Grep `^(async )?def test_` over the two existing S1 test files: 11 in `test_bf932_reply_path_timing.py`, 7 in `test_dm_camera_hook_deadline.py`; Grep `parametrize`: only `test_dm_camera_hook_deadline.py`:346 (`["deadline", "cancelled"]`, on t7 at :347), so 11 + 8 + the new file's 11 = 30 items.
 - `perception/consumer.py`: ENGAGED caps :331-332 and :374-375 (200, 2000), `budget_exhausted` :342 (the consult's :347-390 are the candidate's lines, after P19's insertion); BF-977's cancellation path :801-811 (waits for the work task through further cancellations, then re-raises); `"source": "force_describe"` :905; `_filter_by_bound_sources` :1209. `crew_profile.py`:354-356 (`bound_sources` default `["camera", "screen"]`).
 - `cognitive/episodic.py`:4550-4551 (`[saw: ...]` from `anchors.visual_description`).
 - `tests/test_bf932_reply_path_timing.py`: `_Consumer` :76-88 (appends `consumer` first), `_runtime` :91-124 (a `MagicMock` runtime; `perception` :116), `_dm` :127-129, r1 :134 (:143), r2 :152, r3 :164 (:171), r4 :175 (:180), r5 :187, r6 :195, r1b :290. `tests/test_dm_camera_hook_deadline.py`:41 (imports `_dm`, `_runtime` from the timing file), t4 :286-299 (:298). `tests/test_ad978_group_perception.py`: `_RecordingConsumer` :99-106 (no `await`), `test_force_describe_called_once_when_enabled` :259-266, degrade test :270-280, per-round test :306-318. `tests/test_ad733c1_force_describe.py`:227-238 (mirrors the hook block; does not read `agents.py`).
@@ -2675,6 +3211,15 @@ Added for the D1 repair after review round 3 (2026-11-27, worktree at `e535fd60`
 - `tests/test_ad551_notebook_consolidation.py`:14 (`AsyncMock, MagicMock`), :27 (`store = AsyncMock()`), :28-44 (`list_entries`, `read_entry`, `write_entry`, `_safe_path`, `_git` set; no `entry_fingerprint`).
 - `utils/frontmatter.py`:91 (`load_frontmatter(block, loader=yaml.SafeLoader)`); no duplicate-key refusal (Grep `duplicate` over the file: none), so `{1: one, true: two}` loads.
 - Live census (orchestrator, `probe_live_frontmatter_types.py`, output `probe-live-frontmatter-types.txt`): 2,784 markdown files under `ship-records`; 2,778 notebook documents and 6 others loaded; 0 unparsed; no set, tuple, bytes, NaN, infinity, giant integer, shared container, cycle, datetime or other non-plain type in any frontmatter. Its positive control detected bytes, datetime, infinity, NaN, giant integer, set and shared container (cycle and tuple are not in the control's list).
+
+Added for batch 2, design C (2026-11-27, worktree at C1 `e535fd60`; `git diff --stat 63c536b3 HEAD` over `thread_fanout.py`, `consumer.py`, `agents.py`, `config.py`, `test_ad978_group_perception.py` and `test_bf932_reply_path_timing.py` prints nothing, so these lines are main's; inputs `review-s1-round2.txt`, `review-s1-round2b.txt`):
+- `routers/thread_fanout.py`: `import asyncio` :19, `from typing import Any` :24; two blank lines :384-385, then `async def _maybe_force_describe_frame(runtime: Any) -> None:` :386; docstring :387-398 (a non-ASCII dash on :392; the last two lines :396-397, ASCII); gate :399-404; `await _consumer.force_describe_current_frame(timeout_s=4.0)` :406; `except` :407-410; `_render_agent_scene_block` :413 (function-local `from probos.perception.consumer import get_or_create_working_memory` :452; shared observation :468-477; `render_for_prompt(freshness_s=...)` :480-482); `_fan_one_round` :488; the prompt's scene block `_scene_block = _render_agent_scene_block(runtime, agent_id)` :702, `params["text"] = ...` :704; `await _maybe_force_describe_frame(runtime)` :1022, `raw = await asyncio.gather(` :1023; `_mem_cfg` :1055, `_bind_visual` :1058; `_visual_ref` :1079, function-local import :1083-1085, `latest()` :1086, `visual_attachment_ref=_visual_ref` :1141, `visual_description=_visual_desc` :1142, `episodic_memory.store(episode)` :1145; `group_chat_fanout` :1497. Grep `group_chat_fanout\(` over `src/probos`: `proactive.py`:4769, `routers/threads.py`:594.
+- `perception/consumer.py`: `get_or_create_working_memory` :90, `reset_working_memories_for_tests` :102, `class VisionConsumer` :116, `__init__` :122-216 (`_force_describe_work` :206, `_last_observation` :216), `latest_shared_observation` :223-257, `register_observer` :259, `_maybe_enforce_budget` :319-358 (returns when `perception_mode_controller` is `None`, :324-326), `_record_latest_frame` :397-427, `_force_describe_permit` :481, `_process` :534-753 (the forced path :623-627, `_describe_lock` :648-662, the observation :676-683, `_last_observation = obs` :687, the fan-out to observers :711-713 after `_filter_by_bound_sources`, which passes everyone when the runtime has no `profile_store`, :1224-1226), `force_describe_current_frame` :755-821 (`asyncio.wait((work,), timeout=timeout_s)` :800; the cancellation path :801-811; timeout :814-821), `_force_describe_owned` :823-955 (permit :829-836), `record_uploaded_frame` :957-970, `_describe` :972-1058 (`self._runtime.llm_client.complete(request)` :1045; `getattr(self._runtime.config, "cognitive", None)` :987).
+- `perception/working_memory.py`: `render_for_prompt` :100-153 renders only the latest observation's description (:136-148); `latest` :92-94.
+- `routers/chat.py`: `_ATTACHMENT_STORE_CACHE` :1060, `_get_attachment_store` :1066-1080 (reads `runtime.config.attachments.attachments_dir`), `close_attachment_store` :1083-1098. `attachments/store.py`:107-120 (`_resolve_attachments_dir`; an absolute path stays itself). `attachments/filesystem_store.py`: `close` :199, `write` :318, `mime_for` :559.
+- `cognitive/episodic.py`:4551 (`parts.append(f"[saw: {episode.anchors.visual_description}]")`). `perception/mode_controller.py`: `current_mode` :154, `note_dm_activity` :229.
+- Tests reused: `test_ad978_group_perception.py`:32-50 (imports), :56-61 (WM reset), :99-106 (`_RecordingConsumer`), :119-158 (`_CALLSIGNS`, `_make_handler`, `_build_env`: `GroupChatConfig(max_speakers_per_turn=0, agent_reactivity_enabled=False)`, `CommunicationsConfig()`, two agents dispatched), :259-266, :270-280, :306-318 (two dispatched, `force_calls == 1`); `test_ad986a_987_group_memory_enrichment.py`:58-66 (`_RecordingEM`), :193-208 (visual binding through `group_chat_fanout`), :242-252 (`EpisodicMemory._prepare_document`, `[saw: ...]`); `test_ad733c1_force_describe.py`:37-40 (`_make_jpeg` with PIL), :43-65 (a real `VisionConsumer` over a real `FilesystemAttachmentStore`, `LLMResponse(content=..., model=...)`), :68-74 (`store.write(sha, bytes, "image/jpeg")`); `test_bf932_reply_path_timing.py`:30 (`_CREW_PATCH`), :91-124 (`_runtime`: `perception=SimpleNamespace(enabled=..., dm_force_describe_enabled=True)`, `vision_consumer` replaceable).
+- CPython 3.12.13 (`d:/ProbOS/.venv/pyvenv.cfg`), `Lib/asyncio/tasks.py`: `wait` :435, `ValueError('Set of Tasks/Futures is empty.')` :453-454, no loop check before `_wait` (:458-464), `_wait` :522 adds its callback to each future (:547) and removes it (:555), cancelling nothing, so a future of another loop is waited for until the timeout (H2's mutant S1M16); `Task.cancelling` :252.
 
 ### Absence Verified (2026-11-27)
 
@@ -2701,6 +3246,9 @@ Added for the D1 repair after review round 3 (2026-11-27, worktree at `e535fd60`
 - CLAIM (S1 repair): no JSON file and no test pins the `dm_force_describe_enabled` description. RUN: Grep `dm_force_describe_enabled|synchronously describe` over `tests` and over `docs/development`. FOUND: tests set the field or read its value only (`test_ad733c1_force_describe.py`:231, :236; `SimpleNamespace(..., dm_force_describe_enabled=...)` in six files); docs: `config-reference.md`:2154 and the baseline's field line :2702 (default only), plus `roadmap.md` prose. HOLDS.
 - CLAIM (S1 repair): no test pins a model's `schema_sha256` value from the baseline other than through `--check`. RUN: Grep `schema_sha256` over `tests`. FOUND: `test_ad1270e1_config_facade.py`:215-216 (Windows vs POSIX equality), :820 (`None` for an unavailable schema), :1086, :1148 (`SensoriumConfig` set to zeros in a fixture). HOLDS.
 - CLAIM (S1 repair): the DM path binds no frame to an episode. RUN: Grep `visual_attachment_ref=` over `src/probos`. FOUND: `thread_fanout.py`:1141 only. HOLDS.
+- CLAIM (batch 2): `await_scene_refreshes`, `_GROUP_DESCRIBE_DEADLINE_S`, `_SCENE_REFRESH_TASKS` and `refresh_scene_in_background` are new names. RUN: Grep (count) of the four names over `*.py` in the worktree. FOUND: 0. HOLDS; the new mutation locators (`if not running:`, `return timeout_s`, `return 0.0`, `if pending:` in `consumer.py`; `_left = `, `if _left > 0:` in `thread_fanout.py`) match nothing at the base (Grep), and P19, P42 add each once.
+- CLAIM (batch 2): no test pins `_maybe_force_describe_frame`'s source text or the timeout it passes. RUN: Grep `thread_fanout\.py|_maybe_force_describe_frame` over `tests`. FOUND: `test_ad978_group_perception.py` (calls it; counts calls, :254, :265, :280), source scans keyed on other functions (`ad1343_seam_registry.py`:28, :53, :103, :215 name `_fan_one_round._send_one_impl`; `test_ad1156_plan_mode_learning.py`:946 and `test_ad1248_slice_b.py`:261-267 name `_fan_one_round`, `_send_one`, `_dispatch_intent`), file lists (`test_ad1346_admission_service.py`:648, :661, :681; `test_bf791_bf792_bypass_egress.py`:348; `test_ad933_group_chat_escalation.py`:313, :744, :829) and docstrings (`test_bf868_erasure_declared_fields.py`:279, `test_storage_gate_owner_scope.py`:155). HOLDS; the `rg` line of 8.2 runs every such file.
+- CLAIM (batch 2): the group episode's visual binding is set in one place, after the reply. RUN: Grep `visual_attachment_ref=` over `src/probos`. FOUND: `thread_fanout.py`:1141 only. HOLDS.
 - CLAIM (S1 repair): `note_dm_activity` is called in the DM route once. RUN: Grep `note_dm_activity\(` over `src/probos`. FOUND: `agents.py`:3514, `thread_fanout.py`:447, the definition `mode_controller.py`:229. HOLDS (V5 counts one `notify`).
 
 - CLAIM (D2 repair, round 2): nothing on `run()`'s cancellation path logs before `self._stop.set()`. RUN: Grep `logger\.` over this contract's 6.6 block. FOUND: `_drop`'s DEBUG (the thread's failure path), `_WarningBudget.emit`'s WARNING and `_watch`'s INFO (the thread), and `run()`'s "already running" DEBUG, which returns before the `try`; inside `run()`'s `try` there is no log call, and its `finally` begins with `self._stop.set()`. HOLDS.
@@ -2714,14 +3262,15 @@ Added for the D1 repair after review round 3 (2026-11-27, worktree at `e535fd60`
 
 ## 11. What this does NOT change
 
-Batch 1 changes none of S1's files: the DM route still awaits the describe (`hook=ran`), and the bullets below about the `hook` value, the group round, the source-tag filter, the budget caps and `prompt_freshness_seconds` describe batch 2.
+Batch 1 changes none of S1's files: the DM route still awaits the describe (`hook=ran`), and the bullets below about the `hook` value, the group round, the source-tag filter, the budget caps and `prompt_freshness_seconds` describe batch 2. Batch 2 changes none of D1's or D2's files.
 
 - The voice path (`routers/avatars.py`, `audio/`, `attachments/`, `ui/src/audio/`), `step_timing.py` and `config/system.yaml` (the Captain may raise `dreaming.idle_threshold_seconds` himself).
 - The Captain-DM concurrency slot and priority, and the recall budget (the consult's S2 and S3): batch 2, drafted from the live `dm turn` and `AD-672 ... waited_ms` lines and what the sampler names. The consult ranked them on the 19:29:38-49 window, which was not a loop block (section 1); whether they are needed is now a measurement.
 - Synchronous Chroma calls on the loop outside Step 7f2: Step 12's bulk calls, the recall path (`count_for_agent`, `recall_weighted`), and `records_store.py`'s other synchronous scans (:443, :1760).
 - BF-977's `force_describe_current_frame`, its deadline, permit and cancellation. A cancelled refresh is not bounded by `timeout_s` (BF-977's design, `consumer.py`:801-811); recorded on #1670's follow-up list (S1e).
 - The BF-932 route and turn line names and fields (only the `hook` value changes: `scheduled` or `failed` where it said `ran`).
-- The group round: `routers/thread_fanout.py` and `tests/test_ad978_group_perception.py` are byte-identical to the base. `_maybe_force_describe_frame` still awaits the describe (BF-977's 4 s bound, once per round). The round's late `latest()` read for the episode's visual binding (`thread_fanout.py`:1079-1141, the review's F1 trigger) is on #1670's follow-up list as the batch-2 item that carries design B (S1d).
+- The group round outside `_maybe_force_describe_frame` (batch 2 changes only that function and adds one constant, P41, P42): the call site (:1022), the dispatch, the prompts' rendering, and the episode's late `latest()` read and visual binding (`thread_fanout.py`:1079-1145) are unchanged, and `tests/test_ad978_group_perception.py` is byte-identical to the base. The late read stays the #1670 follow-up (design B): an observation that starts landing after dispatch can still reach it (S1d).
+- The group round's total describe bound: 4 s, as at the base (the wait for refreshes and the round's own describe share it).
 - The forced describe's source tag and `_filter_by_bound_sources` (`consumer.py`:905, :1209): the four profile-bound agents still never receive a forced describe. Filed as its own issue after the merge (S1e).
 - The perception budget caps and mode transitions (`consumer.py`:331-342, :374-375); only the DM describe's position relative to the notification moves (S1c).
 - `perception.prompt_freshness_seconds` and the Captain's config: the live instruction may raise it in his own config; nothing here edits it.
@@ -2740,7 +3289,7 @@ Batch 1 of BF-932 merged (PR #<PR>, contract prompts/bf-932-reply-never-waits.md
 - D1: those loops now give the event loop a turn every fixed count of units (2,000 pair iterations, 16 reads or word sets, 16 listed files, 8 episodes). Step 7g writes a consolidation only when no member changed since it was read, so a note revised during the dream keeps its revision; with no concurrent writer the step's output is unchanged.
 - D2: a loop-stall sampler (system.loop_stall_warn_seconds, default 1.0, 0 = off) logs "BF-932: event loop blocked for <ms> ms ...; loop thread at: <frames>" and "BF-932: event loop resumed after <ms> ms".
 - Not in batch 1: the Captain's DM still waits up to 4 s for the camera describe (BF-977's bound); the "BF-932: dm route" line shows it as hook=ran and hook_ms. The background describe for the DM (S1) was built and reviewed twice and is deferred to batch 2: a describe that outlives the DM reply can land during a group round, so that round's episode binds a newer frame than its prompt saw ([saw: ...] in recall; reproduced by the reviewer on real controllers). Batch 2 makes the group round wait for an in-flight background describe (same 4 s bound) before its own, then lands S1.
-- Next: the live numbers below decide S1's priority and the rest of batch 2 (the Captain-DM slot and the recall budget).
+- Next: batch 2 (S1 with the group round's wait) follows this merge; the live numbers below decide what comes after it (the Captain-DM slot and the recall budget).
 - Follow-up (batch 2, design B): a group round's episode binds the frame it reads from working memory after the reply (thread_fanout.py, the visual_attachment_ref path), so an ambient description that lands during the reply can be bound to an episode whose prompt never saw it. Pre-existing at the base; possible data-integrity defect (false visual provenance); reproduce it on the real visual-binding path before promoting it to its own issue. The fix carries a dispatch-time snapshot to the episode.
 - Follow-up: BF-977's cancellation is not bounded by timeout_s: a describe cancelled at shutdown stays pending, with its permit, until the storage thread returns. BF-977's design; lifecycle handling to schedule with S1.
 - Separate issue (filed after the merge): forced describes carry source "force_describe", which the default profile bound_sources ["camera", "screen"] filter drops, so an agent with a perception profile never receives a forced describe (for those agents the DM's 4 s wait is pure latency).
@@ -2748,6 +3297,20 @@ Batch 1 of BF-932 merged (PR #<PR>, contract prompts/bf-932-reply-never-waits.md
 ```
 
 PR title: `The dream cycle stops holding the event loop and a stall sampler names any blocker`.
+
+Batch 2 (#1670, on its merge; batch 1's comment above stays as posted):
+
+```text
+Batch 2 of BF-932 merged (PR #<PR>, contract prompts/bf-932-reply-never-waits.md). The issue stays open for the Captain's live re-measurement.
+- S1: the Captain's DM no longer waits for the camera describe. The route starts it as a background task (held until it ends; a failure is logged once) and the reply renders what working memory holds. The "BF-932: dm route" line says hook=scheduled (started), hook=failed (starting it raised) or hook=skipped; hook_ms is now only the time to start it. The fresh description is there once the describe lands; an immediate second DM may still get "Camera not active".
+- Review round 2 (R2-F1, reproduced by both reviewers on real controllers): a DM's describe still running when a group round started held the single-flight permit, so the round's own describe returned at once, its prompts carried the older frame, and the newer frame then reached the round's episodes ([saw: ...] in recall). The round now waits, without cancelling, for describes already running before its own, inside the one 4 s deadline it had before; its own describe gets the time left. A permanent test crosses that seam (real DM route, vision consumer, attachment store, group fan-out, episode text).
+- The DM's describe now runs after its engagement notification; it counts as ENGAGED only when the primary mode controller is engaged (AD-733c-6's rule, unchanged).
+- Still open here (follow-ups): a group episode binds the frame it reads after the reply, so an observation that starts landing after dispatch (an ambient update, a describe started during the round) can still differ from the prompt's; the fix carries a dispatch-time snapshot to the episode (design B). BF-977's cancellation is not bounded by timeout_s (a describe cancelled at shutdown waits for its storage step). AD-563's same-topic pair pass. Step 7g's unused _doc key on intra-agent items.
+- Own issues (after a duplicate search): forced describes are dropped for agents whose perception profile keeps the default bound_sources ["camera", "screen"]; two convergence reports in one second share a file.
+- Next: the Captain's live check (section 15 of the contract) decides the rest of batch 3 (the Captain-DM slot, the recall budget).
+```
+
+Batch 2 PR title: `The Captain's DM stops waiting for the camera, and a group round waits for describes already running`.
 
 ## 13. Prior art and blind spots
 
@@ -2764,11 +3327,11 @@ PR title: `The dream cycle stops holding the event loop and a stall sampler name
   - D1's counts bound units, not time. A unit that is itself slow (one Chroma update) can still exceed the threshold, and D2 names it.
   - S1: the reply describes the scene working memory holds; "what am I holding up?" gets the last description that landed, and an immediate second DM may still get the sentinel (round 1, F4). Readiness for a recording is a reply that shows the scene (section 15).
   - S1, round 1 F3: the first candidate printed `hook=scheduled` when starting the task raised. The label is now assigned after the helper returns, `failed` in the `except` branch (V4, S1M8, S1M9).
-  - S1, round 1 F2: the describe runs after the DM's engagement notification and is charged to the ENGAGED budget; accepted (S1c) and pinned (V5, S1M10).
-  - S1, round 1 F1: a background describe in the group round could bind a frame to an episode whose prompt never saw it. Avoided by not changing the round (S1d); the late read it exposed predates S1 and is batch 2's design B.
+  - S1, round 1 F2: the describe runs after the DM's engagement notification; accepted (S1c) and pinned (V5, S1M10). Round 2 (R2-F2) narrowed the consequence: ENGAGED accounting only when the primary controller is engaged.
+  - S1, round 1 F1: a background describe in the group round could bind a frame to an episode whose prompt never saw it. Round 1 avoided it by not changing the round; round 2 showed that a DM's background describe reaches the same late read (R2-F1), and batch 2 makes the round wait for it (design C, S1d). The late read itself predates S1 and stays design B's.
   - S1, shutdown: the first draft implied the 4 s deadline bounds a refresh; it bounds a describe a caller waits on. A refresh cancelled at shutdown waits for BF-977's step (S1e), as BF-977 specifies and tests; on #1670's follow-up list, not changed here.
   - S1, profiles: the forced describe's source tag is dropped for agents with the default `bound_sources` (S1e; the orchestrator's probe and the reviewer's both reproduce it), so for those four agents the awaited describe was pure latency. Its own issue after the merge.
-  - S1, prior art: none searched for the repair. A task held in a set until its done callback is asyncio's documented pattern for `create_task` (keep a reference); the rest is ProbOS plumbing.
+  - S1, prior art: none searched for the repair. A task held in a set until its done callback is asyncio's documented pattern for `create_task` (keep a reference); the rest is ProbOS plumbing. Batch 2's wait is the same: `asyncio.wait` with a timeout over a snapshot of the held tasks, the standard library's own non-cancelling bounded wait; no external search (ProbOS-specific ordering of two waits).
   - D1's turns opened a lost-update window in Step 7g (read, turn, publish from the cache): the round-1 review's P1. D1d closes it with an optimistic check whose validation and write share one run of the loop (optimistic concurrency control: validate, then write, with no interleaving point between; here asyncio's run-until-await gives that for free, so no lock and no version column). Since round 4 the validation compares a content hash of the stored bytes (the same idea as an HTTP entity tag or a content-addressed version), not the parsed document. No external search: the pattern is textbook and the plumbing is ProbOS-specific.
   - A writer that rewrites a note with the same text still bumps `revision` and `updated`, so the bytes change and the cluster is skipped once; the next dream consolidates it. Any byte change that does not matter to the dream (a whitespace edit, the same document written in other bytes) does the same: one dream's postponement, nothing lost or overwritten.
   - A note revised in every dream keeps its cluster from consolidating; nothing is lost, the consolidation is only postponed.
@@ -2786,25 +3349,48 @@ PR title: `The dream cycle stops holding the event loop and a stall sampler name
 
 ### S1, review round 2 and the batch-2 design (S1e; recorded 2026-11-27)
 
-Round 2's first reviewer (gpt-6.1-sol, staged tree `54669d8a`, `logs/architect/inputs/review-s1-round2.txt`) asked for changes; under the cutoff of 21:15Z S1 leaves batch 1. A second reviewer of the same candidate was still running at the deferral; its findings go to batch 2.
+Round 2's first reviewer (gpt-6.1-sol, staged tree `54669d8a`, `logs/architect/inputs/review-s1-round2.txt`) asked for changes; under the cutoff of 21:15Z S1 leaves batch 1. A second reviewer of the same candidate (gpt-6.1-sol, `review-s1-round2b.txt`, returned about 23:08Z) found the same R2-F1 to R2-F3 and recorded R2-E1 and R2-E2; its one addition (a real-controller accounting case beside V5) is declined in S1c.
 
 | Finding | Severity, reach | Status |
 |---|---|---|
-| R2-F1: a DM's background refresh outlives the reply and still holds BF-977's permit when a group round dispatches; the round's own describe returns `None` (`consumer.py`:782), the refresh then lands in working memory, and the episode's late `latest()` read (`thread_fanout.py`:1086, bound at :1141) binds the newer frame. Executed on real controllers: prompts "Old blue mug", episodes `[saw: New green book.]`, base "New green book" throughout | P2, ordinary (a DM followed within about 4 s by a group round); an S1 regression: design A's "unchanged group path is safe" premise is disproved | open; S1 deferred to batch 2; closed there by design C below |
-| R2-F2: V5's comment and S1c said post-notification ordering means ENGAGED accounting; the describe runs in the primary controller's mode (a DORMANT primary describes in AMBIENT; a non-primary DM target turns ENGAGED while enforcement reads the primary) | P3, ordinary; wording, no behaviour | S1c narrowed in this revision; batch 2 rewrites V5's comment (6.20) and the S1 tracker wording to "the describe starts after the notification; ENGAGED accounting holds only when the primary controller is engaged" |
+| R2-F1: a DM's background refresh outlives the reply and still holds BF-977's permit when a group round dispatches; the round's own describe returns `None` (`consumer.py`:782), the refresh then lands in working memory, and the episode's late `latest()` read (`thread_fanout.py`:1086, bound at :1141) binds the newer frame. Executed on real controllers: prompts "Old blue mug", episodes `[saw: New green book.]`, base "New green book" throughout | P2, ordinary (a DM followed within about 4 s by a group round); an S1 regression: design A's "unchanged group path is safe" premise is disproved | S1 deferred to batch 2; repaired there by design C (P19's `await_scene_refreshes`, P41, P42); W1 is the reviewers' probe made permanent; S1M11-S1M18 |
+| R2-F2: V5's comment and S1c said post-notification ordering means ENGAGED accounting; the describe runs in the primary controller's mode (a DORMANT primary describes in AMBIENT; a non-primary DM target turns ENGAGED while enforcement reads the primary) | P3, ordinary; wording, no behaviour | S1c narrowed; V5's comment rewritten (6.20); P43 and P44 say "ENGAGED accounting only when the primary mode controller is engaged". The second reviewer's real-controller accounting case is declined (S1c) |
 | R2-F3: the in-tree copy of this contract at C1 was stale ("ready to build", the rejected group change, a one-message warm-up) | P3, ordinary; documentation | closed by batch 1's contract-only commit (this revision replaces the C1 copy; sections 12 and 15 describe batch 1) |
 
 Recorded by the reviewer, not new: R2-E1 (BF-977's cancellation not bounded by `timeout_s`; S1e (1)) and R2-E2 (the forced describe's source tag dropped by a default profile; S1e (2)).
 
-**Design for batch 2 (chosen: C).** The group round waits for the background refreshes in flight at its dispatch before its own describe, inside one shared 4 s deadline:
-- `perception/consumer.py`: a public module helper next to `refresh_scene_in_background`, `async def await_scene_refreshes(*, timeout_s: float) -> None`. It snapshots the not-done tasks of `_SCENE_REFRESH_TASKS` that belong to the running loop and, if any, `await asyncio.wait(tasks, timeout=timeout_s)`. It neither cancels nor raises (a failure is already logged once by the done callback).
-- `routers/thread_fanout.py` `_maybe_force_describe_frame` (:386-410): one call to the helper before the describe at :406, then the round's own describe with the time left of the same 4 s (skipped when none is left). The round's wait stays bounded by 4 s in all, as at the base.
+**Design for batch 2 (chosen: C; specified in P19, P41, P42).** The group round waits for the background refreshes in flight at its dispatch before its own describe, inside one shared 4 s deadline:
+- `perception/consumer.py`: a public module helper next to `refresh_scene_in_background`, `async def await_scene_refreshes(*, timeout_s: float) -> float`. It snapshots the not-done tasks of `_SCENE_REFRESH_TASKS` that belong to the running loop and, if any, `await asyncio.wait(tasks, timeout=timeout_s)`. It neither cancels nor raises its own error (a failure is already logged once by the done callback). Changed from the outline's `-> None`: it returns the seconds left (all of `timeout_s` with none running, exactly 0.0 with one still pending, else the remainder), so the caller does not keep a second clock and the skip at 0 is exact rather than subject to the loop's clock resolution (W2).
+- `routers/thread_fanout.py` `_maybe_force_describe_frame` (:386-410): one call to the helper before the describe at :406, then the round's own describe with the time left of the same 4 s (skipped when none is left; one DEBUG line then). The deadline is a module constant, `_GROUP_DESCRIBE_DEADLINE_S = 4.0` (P41), so W2 can shorten it. The round's wait stays bounded by 4 s in all, as at the base.
 - Why C: it restores the base's ordering for every DM-started describe in flight at dispatch (the R2-F1 trigger: the refresh lands before the prompt is composed, and the round's own describe then runs with the permit free), in about ten lines across two files, with no change to the DM path (still no wait) or to the episode, embedding or recall format. It is also better than the base for a DM and group round that overlap: at the base the DM's inline describe held the permit and the round composed its prompt from the older frame (by reading `consumer.py`:782 and `thread_fanout.py`:1086; not measured); under C every DM describe is a task the round waits for.
 - Rejected: (B) bind a dispatch-time snapshot of the observation to the group episode (the reviewer's fix): it changes memory provenance (episode construction and `cognitive/episodic.py`:4551's embedding) and is the fix for the pre-existing late read, which is not S1's regression; it stays the #1670 follow-up (section 12). (D) bind no frame when the observation changed between dispatch and the episode: it also needs a dispatch-time read, and it loses the visual binding in the race instead of keeping it right.
 - Residual after C, the base's own class: an observation that starts landing after dispatch (an ambient update, or a second DM's refresh started during the round) can still reach the late read, as at the base; and a refresh whose storage step overruns BF-977's deadline past the round's 4 s (R2-E1's case, injected-only). Design B closes both; not S1's scope.
-- Consequences for batch 2's text: S1d, section 9 property 17, section 11 and acceptance item 3 no longer say `thread_fanout.py` is byte-identical; `tests/test_ad978_group_perception.py` stays base-identical and green as a control.
+- Consequences for batch 2's text (done in this revision): S1d, section 9 property 17, section 11 and acceptance item 3 no longer say `thread_fanout.py` is byte-identical; `tests/test_ad978_group_perception.py` stays base-identical and green as a control.
 
-Tests (outline; the pairs are drafted with batch 2):
+Tests (6.20; 8.1 gives each one's A/B):
+- W1, the seam test (the reviewers' probe made permanent): the real `agent_chat` DM route (the timing harness's runtime) and the real `group_chat_fanout` share one real `VisionConsumer` over a real `FilesystemAttachmentStore`; both group agents are registered observers whose rings hold "Old blue mug."; the latest frame is a stored JPEG that the vision stand-in describes as "New green book."; visual binding is on; each reply lasts as long as any describe still running. Each episode's `visual_description` must be in its prompt, with "Old blue mug." absent, and its `_prepare_document` text must carry `[saw: New green book.]`. No real mode controllers (the group runtime has none and the DM harness's is a stand-in; the property is provenance, and accounting is S1c's). Round four (review round 3, F1) reverses the batch-2 choice of a 0.3 s describe over a gate: the reviewer showed a 0.5 s delay in delivering the DM's result let the refresh end first, so W1 passed under S1M11. The stand-in now waits on an `asyncio.Event`; W1 asserts the refresh pending and the permit held after the DM, starts the round as a task, asserts no prompt and an unreturned wait once the round has entered the wait or composed a prompt, then opens the gate. The cost is that W1 is red at its premise where the DM awaits inline (B, B19: BF-977's deadline cancels the gated describe after 4 s); W1c keeps that inline case as a control, green on every tree.
+- W2 (bound, stuck refresh: the deadline shortened to 0.2 s; the round returns, skips its own describe, and neither ends nor cancels the refresh), W3 (time left: the refresh ends after 0.05 s; the round's own describe gets more than 0 and less than 4.0), W4 (control: no refresh running, one describe with 4.0, green on the base), H1 (the helper alone: 0.0 at its timeout with the refresh pending, not cancelled, still held; positive once it ends), H2 (control: a future of another loop is not waited for).
+- Mutation rows: S1M11-S1M18 (8.3): the six of the outline (the wait deleted, the helper returning before it waits, `timeout=None`, the full deadline after the wait, cancelling the pending, the loop filter dropped) plus the skip (`if _left > 0:`) and the empty-set guard.
+
+**S1, review round 3 (design C's first review; recorded 2026-11-27).** Verdict REQUEST CHANGES on two P3 regressions, both repaired in round four (the Architect's brake decision: continue, scope F1, F2 and the test count). R2-F1's runtime scenario was confirmed closed by execution, and 17 of 17 mutants were killed; no executable defect was found, so design C stands and design B stays the follow-up.
+
+| Finding | Class | Repair |
+|---|---|---|
+| F1: W1's 0.3 s describe stood in for asserting the refresh unfinished at group entry; with S1M11 and the DM's result delivered 0.5 s late, W1 passed (`pending_when_test_resumes=0`) | P3, ordinary; test validity, no code defect | W1 on an `asyncio.Event` gate with ordered premises (6.20); W1c the inline control; S1M1, S1M3, S1M11, S1M12 rerun, plus the delayed-delivery probe (8.3) |
+| F2: the P19 and P42 docstrings said the episodes "cannot bind a frame" their prompts never saw, while S1d accepts the late read (`thread_fanout.py`:1105) as a residual; a probe with an observation starting after both prompts gave an old prompt and a new episode on the candidate and the base | P3, ordinary; wording | both docstrings narrowed to the already-running refresh race within the deadline, naming S1d's two residuals (P19, P42, property 19) |
+| The external contract's total said 28; pytest collected 29 | count | header, 8.1: 30 with W1c (11, 11, 8) |
+
+Retained, not repaired here (their filing as before): design B (P2, ordinary, non-regression; the post-dispatch observation mismatch), R2-E1 (P2, injected-only; BF-977's cancellation and storage-overrun ownership), R2-E2 (P2, ordinary; forced-source filtering).
+
+Recorded follow-ups (each written into P43, P44 and section 12's batch-2 text; none is repaired in batch 2):
+- R2-E1 (P2, injected-only): BF-977's cancellation is not bounded by `timeout_s` (S1e (1)); the #1670 lifecycle follow-up.
+- R2-E2 (P2, ordinary): forced describes carry `source: "force_describe"`, which the default `bound_sources` filter drops (S1e (2)); its own issue after a duplicate search.
+- The group episode's late `latest()` read (design B, a dispatch-time snapshot): the residual of S1d; #1670.
+- R-c: AD-563's same-topic pair pass (3a); #1670.
+- R-e: the convergence report path collision; its own issue.
+- R4-F2 (batch 1's D1 review): Step 7g's intra-agent `loaded` items carry an unused `"_doc"` key; #1670.
+
+The outline as recorded before batch 2 was drafted (history):
 - Seam test (the reviewer's probe made permanent): real controllers, registry, `VisionConsumer`, attachment store, group dispatch and embedding formatter; a DM completes with its refresh gated in flight (old frame to new); a group round dispatches; the gate opens. Assert each group prompt's frame equals its episode's `[saw: ...]` frame, and both are the new frame. Red on the round-2 candidate (prompts old, episodes new), green on the base and on C.
 - Bound: a refresh that never ends; the round's describe stage returns within the shared deadline (fake clock or a module constant), and its own describe gets only the time left. The helper on its own: with `timeout_s=0.05` and a pending task it returns, and the task is still pending and still held.
 - Controls: no refresh in flight, the round's own describe runs once with 4.0 (`test_ad978_group_perception.py::test_force_describe_called_once_when_enabled` unchanged); a task of another loop is ignored.
@@ -2812,21 +3398,29 @@ Tests (outline; the pairs are drafted with batch 2):
 
 ## 14. Acceptance criteria
 
-Batch 1 (D1 and D2) is accepted on items 1-8 read with section 8's batch-1 note: the S1 parts of items 1, 3 and 7 are batch 2's. In batch 1 the S1 files of section 9's note are byte-identical to the base.
+Batch 1 (D1 and D2) is accepted on items 1-8 read with section 8's batch-1 note: the S1 parts of items 1, 3 and 7 are batch 2's. In batch 1 the S1 files of section 9's note are byte-identical to the base. Batch 2 (S1) is accepted on items 1-6, 8 and 9 read with section 8's batch-2 note, on main after batch 1's merge.
 
-1. The A/B of 8.1 holds (on the base and, for D1 and D2, on the unrepaired candidate); M1 to M15, M17, M18, M20 to M24, N1 to N21 (batch 1) and S1M1 and S1M3 to S1M10 (batch 2) are killed as 8.3 says (S1M2 is removed; M16 and M19 are retired with their reasons), except N10 and N17, which are recorded as not killed with their reasons.
+1. The A/B of 8.1 holds (on the base and, for D1 and D2, on the unrepaired candidate; for S1 batch 2, the "S1, batch 2 (design C)" table, W1 red on the round-2 candidate included); M1 to M15, M17, M18, M20 to M24, N1 to N21 (batch 1) and S1M1 and S1M3 to S1M18 (batch 2) are killed as 8.3 says (S1M2 is removed; M16 and M19 are retired with their reasons), except N10 and N17, which are recorded as not killed with their reasons.
 2. The focused checks of 8.2 pass, the `rg` list included; the pre-existing tests in those files pass unchanged except the in-place edits of section 6.
-3. The generators of 4a and 4b produce only the expected diffs, and `check_config_facade.py --check` passes. `routers/thread_fanout.py` and `tests/test_ad978_group_perception.py` are byte-identical to the base.
+3. The generators of 4a and 4b produce only the expected diffs, and `check_config_facade.py --check` passes. In batch 2 `routers/thread_fanout.py` changes only by P41 and P42, and `tests/test_ad978_group_perception.py` is byte-identical to the base and passes.
 4. `git diff --check` is clean, the new hand-written text is ASCII (generated files are exempt: the `loop_stall_warn_seconds` row of `config-reference.md` carries U+2265 and U+2264, rendered by `gen_config_reference.py`:132; nobody hand-edits that row), and no file outside section 6 (plus the generated files and the ledger pair) changes.
 5. The Diff Reviewer approves against section 9.
 6. One receipted broad gate on the committed head is green.
 7. After the merge: section 12's lines (S1 deferred to batch 2 with design C; AD-563's pair pass; the group episode's late visual read as design B; BF-977's cancellation bound) are on #1670; the convergence report path collision and the forced-describe source-tag filter are each filed as their own issue after a duplicate search (section 13, S1e).
 8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+9. Batch 2, after its merge: section 12's batch-2 text is on #1670 (the follow-ups listed there included), and the forced-describe source-tag filter (R2-E2) and the convergence report path collision (R-e) are each filed as their own issue after a duplicate search, unless batch 1's closure already filed them.
 
 ## 15. The Captain's live check (after the merge)
 
 1. Restart the vessel on main with this merge, camera on. In batch 1 the DM still waits for the camera describe as before (up to 4 s, BF-977's bound), and so do group rounds; the background describe is batch 2 (section 13). The four crew members with a perception profile behave as they do today: a forced describe never reaches them (a separate issue), so for them that wait buys nothing.
 2. Record as usual and note the start minute. Afterwards run: `Select-String -Path "$env:LOCALAPPDATA\ProbOS\data\logs\probos.log*" -Pattern 'BF-932: dm route','BF-932: dm turn','BF-932: event loop blocked','BF-932: event loop resumed',"AD-672: Promoted queued intent 'direct_message'"`
-3. Measure, per message: each `dm route` line says `hook=ran` (the describe ran and the reply waited for it) or `hook=skipped`; `hook_ms` is that wait. Total `thread_ms + prep_ms + hook_ms + dispatch_ms` (route) plus `waited_ms` (a promoted line, if any) plus `perceive_ms + recall_ms` (turn), and post the p95 (the largest value if fewer than 20 messages) and the p95 of `hook_ms` alone. These numbers decide batch 2: a large `hook_ms` share puts S1 (with design C) first; large `waited_ms` or `recall_ms` puts the Captain-DM slot or the recall budget first.
+3. Measure, per message: each `dm route` line says `hook=ran` (the describe ran and the reply waited for it) or `hook=skipped`; `hook_ms` is that wait. Total `thread_ms + prep_ms + hook_ms + dispatch_ms` (route) plus `waited_ms` (a promoted line, if any) plus `perceive_ms + recall_ms` (turn), and post the p95 (the largest value if fewer than 20 messages) and the p95 of `hook_ms` alone. S1 (batch 2) is built next whatever they show; they are the baseline for its check below, and large `waited_ms` or `recall_ms` puts the Captain-DM slot or the recall budget next after it.
 4. Pass: no `event loop blocked` line inside the recording window. Any that appear: post them as they are. The frames after `loop thread at:` name the blocker; a first frame in `selectors.py` or `windows_events.py` means the process was paused, not blocked by code.
 5. Post the count of `event loop blocked` lines and whether any reply said "camera not active".
+
+After batch 2's merge (S1):
+
+1. Restart the vessel on main with batch 2, camera on. The DM no longer waits for the camera describe at all: the route starts it in the background and the reply goes out with whatever working memory holds. A group round still waits up to 4 s in all: for a describe a DM started that is still running, then for its own describe. The four crew members with a perception profile behave as before (a forced describe never reaches them; separate issue).
+2. Before recording: send a warm-up DM, wait about 5 s, then send a DM that asks about the scene and confirm the reply describes it. Readiness is a reply that shows the current scene, not one warm-up reply. If the scene is still and "Camera not active" keeps coming back, raise `perception.prompt_freshness_seconds` in your own config (default 120); no code change is needed.
+3. Record and run the same `Select-String` as above. In each `BF-932: dm route` line look for `hook=scheduled` (the describe was started and the reply did not wait for it); `hook_ms` should now be a few milliseconds at most, since it times only the start of the task. `hook=failed` means starting the describe raised (the reply still went out; post the line); `hook=skipped` means the hook did not run (camera describe off or perception off). Post the p95 of the route total as before (it should drop by about the old `hook_ms`) and the p95 of `hook_ms`.
+4. Pass: every DM line inside the window says `hook=scheduled`, no `event loop blocked` line appears, and no group reply describes a scene older than the one the camera showed when the round started. Post any `BF-932: background scene refresh failed` WARNING and any reply that said "camera not active", with the time.
