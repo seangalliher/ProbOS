@@ -10,6 +10,33 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### Gate reliability -- four test-only repairs for failures seen under gate load (2026-11-28, #1820 bf-983 F1, #1876 G2, G3, G4)
+
+- *Scope.* Tests only:
+  - `tests/fixtures/ad1328_argv_probe.py` and `tests/test_ad1328_s1_shell_oracle.py` (F1);
+  - `tests/fixtures/federation_cluster.py`, `tests/fixtures/federation_cluster_node.py`, five `tests/test_ad1198_*_gate.py` files and the new `tests/test_ad1198_cluster_harness_seams.py` (G4);
+  - `tests/test_ad822b_hnsw_validation.py` (G3);
+  - `tests/test_bf986_recursion_limit_gc_guard.py` (G2).
+
+  Contract `prompts/gate-reliability-f1-g2-g3-g4.md`.
+- *D1 (F1).* One probe file per process, `<log>.<pid>`, read back as `<log>.*`. The new test pins it directly: one file per probe, one record each. That check does not depend on the race: the lost-record check alone failed only 3 of 30 trial runs of 10 to 40 rounds. The comparisons already ignored order. Not a lock around the append: it would coordinate the very processes under test. The test's parent and probes meet through files, not pipes: POSIX `Popen.communicate()` flushes stdin first and raises on a closed one, and a pipe read has no portable deadline.
+- *D2 (G4).*
+  - Assertions carry a text explanation, built when they fail. Reading it before every assertion would add control ops on the green path, and the instant is the same.
+  - The partition test reads its exact lane counts only after a bounded wait for the relay to record the partitioned request: a sender's timeout does not prove the relay thread has recorded it. Each part of `explain` is read and rendered in its own guard and rendered as unavailable if it fails, by a fallback that quotes nothing that can raise, so the rest is still assembled. The node-free seam tests sit in an unmarked module: a module-level `pytestmark` marks every test in its module.
+  - The 10 s budget is given per test, not raised harness-wide. An unanswered forward waits its whole budget, and the squatter test's 2 s is what its comment pins (BF-981 D1: a bound under test keeps its value).
+  - The no-commit-flush hook in the node runner is not adopted without a storm measurement showing that mint and boot times drop.
+- *D3 (G3).* Criterion 7 keeps its 50 ms (BF-981 D1), judged on the median of 7 calls. The header-only read is pinned directly by a spy on `open`, which the single clock never did at the test's file size (a read of `data_level0.bin` survived it).
+- *D4 (G2).* A bounded rerun of the nested pytest, only on `WinError 10055`. Not the retry in `tests/fixtures/abortive_self_pipe.py`: the nested run's conftest boundary is its temp directory (`--rootdir` and `--confcutdir`; `--rootdir` alone left the boundary at an ancestor `pyproject.toml`'s directory when the temp directory lay inside the repository), so it never loads the repository's `tests/conftest.py`, and that retry never reaches its loops. With `collector_off` it loads only the temp directory's own one-line `conftest.py`.
+- *D5.* This does not reverse BF-981 D3. The gate stays at the default 12 workers, and none of these repairs is a lower count. G2 and G3 were seen only at 16 workers, and their tests cannot reproduce that condition. What they prove:
+  - G3's seam test: one stalled call cannot fail the median.
+  - G3's spy: the header-only property holds without a clock.
+  - G2's seam tests: the rerun fires only on `WinError 10055`, at most 3 times, and returns the last attempt's report and output.
+
+  Neither is claimed cured at 16 workers.
+- *Numbering.* No number: these are filed items of #1820 and #1876, and each repair is test-only.
+- *Proof.* One mutation row per property (the contract's table). F1's shared-file mutant fails the new test in 20 of 20 runs at 3 rounds, in round 0 on the file count; its lost-record check alone failed 2 of 5 runs even at 40 rounds. The repairs of review rounds 1 to 3 have their own rows (F1-M3 to F1-M6, G4-M6 to G4-M16, G2-M4).
+- *Reversal.* Revert the batch's commits. Nothing persisted changes.
+
 ### BF-1006 slice 2 -- the canonical gate defaults to 12 workers, the count measured on this host (2026-11-28, #1870)
 
 - *Scope.* `scripts/run_test_gate.py` (`DEFAULT_WORKERS`, the `--workers` default), `tests/test_run_test_gate.py` (one test), three sentences of `.github/agents/orchestrator.agent.md` (the batch rationale, the gate duration, the Gate workers default and its fallback counts). Contract `prompts/bf-1006-s2-measured-worker-default.md`.
