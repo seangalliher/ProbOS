@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1006 slice 2 -- the canonical gate defaults to 12 workers, the count measured on this host (2026-11-28, #1870)
+
+- *Scope.* `scripts/run_test_gate.py` (`DEFAULT_WORKERS`, the `--workers` default), `tests/test_run_test_gate.py` (one test), three sentences of `.github/agents/orchestrator.agent.md` (the batch rationale, the gate duration, the Gate workers default and its fallback counts). Contract `prompts/bf-1006-s2-measured-worker-default.md`.
+- *D1.* The default is 12. It took as long as 16 (23.5 to 24.5 min in four runs against 23.7-25.4 min) and kept the commit charge at 83.8% to 86.2% of the 130,354 MiB limit against 93.6% and 95.6% observed at 16, the host's nearest limit. Not 8: 12 left at least 17,969 MiB of commit headroom and at least 12,877 MiB of available memory.
+- *D2.* This does not reverse BF-981 D3. Its rule stands: a failure seen only at the default count is triaged from evidence first, and a canonical gate at another count advances a change only with a measured reason on record; only the number of the default changes. The two 16-worker reds of BF-1006's head were triaged and filed (#1876 G2 and G3); the lower count is not their repair, and they stay open.
+- *D3.* It supersedes slice 1's "Not done: ... a lower default worker count" (the BF-1006 entry of 2026-11-28): slice 1 found and repaired the cause of the lost workers first, as the Gate workers order requires, and slice 2 lowers the default on a measured reason, not in place of a cause.
+- *D4.* A count above the default needs the same recorded reason as a lower one. Receipts written at 16 before this merged were valid under the order of their time.
+- *D5.* The gate step states a measured duration with its count and date (#1820 item bf-981 L2).
+- *Considered.* `pyproject.toml`'s `-n 16` (plain pytest, CI, focused runs; the gate passes `-n` itself): unchanged, unmeasured. A default derived from the host's cores or commit limit: unmeasured elsewhere, and it would make the receipt's count depend on the host silently. A required `--workers`: every caller would restate the order.
+- *Reversal.* Set `DEFAULT_WORKERS` back to 16 and revert the three sentences; nothing persisted changes, and receipts record their count either way.
+
 ### BF-932 -- the Captain's DM starts the camera describe in the background; a group round first waits for describes already running (2026-11-27, #1670)
 
 - *Scope.* #1670 batch 2 (S1). `perception/consumer.py` (`refresh_scene_in_background`, `await_scene_refreshes`, `_SCENE_REFRESH_TASKS`); `routers/agents.py` (the DM hook); `routers/thread_fanout.py` (`_maybe_force_describe_frame`, `_GROUP_DESCRIBE_DEADLINE_S`); `config.py` (the `dm_force_describe_enabled` description). Contract `prompts/bf-932-reply-never-waits.md`.
