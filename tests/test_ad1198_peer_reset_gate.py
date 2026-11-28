@@ -57,7 +57,7 @@ def test_s2c_an_operator_reset_over_http_lets_a_re_incepted_peer_back_in_between
         ready = cluster.boot()
         assert all(ready[name]["identity_exchange"] is True for name in NODES), ready  # armed: both exchanges wired
         path, _ = cluster.write_token("node-2")
-        assert cluster.forward(path)["ok"]  # node-2 holds node-1 at its minted key
+        cluster.forward_ok(path)  # node-2 holds node-1 at its minted key
         first = cluster.transfer("node-1", "node-2")  # node-2's identity.db now stores node-1's chain
         assert first["accepted"] is True, first
         stored = cluster.foreign("node-2", first["agent_uuid"], first["did"], first["origin_ship_did"])
@@ -86,7 +86,9 @@ def test_s2c_an_operator_reset_over_http_lets_a_re_incepted_peer_back_in_between
         arrived = cluster.foreign("node-2", second["agent_uuid"], second["did"], second["origin_ship_did"])
         cluster.stop(*NODES)
 
-        assert (refused["ok"], still["ok"], after["ok"]) == (False, False, True)
+        assert (refused["ok"], still["ok"], after["ok"]) == (False, False, True), "\n".join(
+            cluster.explain(event) for event in (refused, still, after)
+        )
         assert (unauthorised.status_code, wrong.status_code) == (401, 422)
         assert reset.status_code == 200, reset.text
         assert reset.json() == {

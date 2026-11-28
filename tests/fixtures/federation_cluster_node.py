@@ -67,12 +67,29 @@ async def _answer(command: dict[str, Any], runtime: Any) -> tuple[str, dict[str,
     op = command.get("op")
     if op == "forward":
         began = time.monotonic()
-        outcome = await asyncio.wait_for(
-            bridge.forward_intent(IntentMessage(intent=command["intent"], params=command.get("params", {}))),
-            timeout=float(command.get("timeout", 30)),
+        # #1876 G4: the forward's start and end, with its seconds, in the run log (the parent sends stderr there); a
+        # forward that raises is logged too, then answered ``error`` by ``main``.
+        print(f"cluster node: forward {command['intent']} began", file=sys.stderr, flush=True)
+        try:
+            outcome = await asyncio.wait_for(
+                bridge.forward_intent(IntentMessage(intent=command["intent"], params=command.get("params", {}))),
+                timeout=float(command.get("timeout", 30)),
+            )
+        except BaseException as error:
+            print(
+                f"cluster node: forward {command['intent']} raised after {round(time.monotonic() - began, 2)} s: "
+                f"{type(error).__name__}: {error}",
+                file=sys.stderr, flush=True,
+            )
+            raise
+        seconds = round(time.monotonic() - began, 2)
+        print(
+            f"cluster node: forward {command['intent']} ended in {seconds} s (attempted {outcome.peers_attempted}, "
+            f"answered {outcome.peers_answered}, admitted {outcome.peers_admitted}, unknown {outcome.peers_unknown})",
+            file=sys.stderr, flush=True,
         )
         return "forwarded", {
-            "seconds": round(time.monotonic() - began, 2),
+            "seconds": seconds,
             "results": [{"success": result.success, "result": result.result, "error": result.error} for result in outcome],
             "attempted": outcome.peers_attempted, "answered": outcome.peers_answered,
             "admitted": outcome.peers_admitted, "unknown": outcome.peers_unknown,

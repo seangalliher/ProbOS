@@ -63,6 +63,7 @@ STOP_TIMEOUT_S = 120.0
 EXIT_TIMEOUT_S = 60.0
 FORWARD_TIMEOUT_S = 30.0
 OP_TIMEOUT_S = 60.0
+_EXPLAIN_LOG_LINES = 40  # #1876 G4: the run-log lines an explained forward carries per node
 
 _STRIPPED_PREFIXES = ("PROBOS_", "PYTEST_", "OPENAI_", "OPENROUTER_", "ANTHROPIC_")
 _STRIPPED_NAMES = frozenset({"PYTHONPATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"})
@@ -353,6 +354,22 @@ class WireProxy:
         with self._lock:
             payloads = list(self._seen[lane])
         return payloads if topic is None else [payload for payload in payloads if _topic(payload) == topic]
+
+    def alive(self) -> bool:
+        """Whether the relay thread still runs and has recorded no failure (read by ``ClusterHarness.explain``)."""
+        return self._thread.is_alive() and not self._failure
+
+    def wait_seen(self, lane: str, topic: str, count: int, timeout: float) -> int:
+        """How many payloads of JSON ``type`` ``topic`` the configured ``lane`` has recorded: as soon as that reaches
+        ``count``, or at ``timeout`` s if it never does (#1876 G4). A bounded poll that does not raise on timeout; an
+        unconfigured ``lane`` raises ``KeyError``, as ``seen`` does. A sender's timeout does not prove that this
+        thread has recorded the sender's payload, so a test reads an exact count only after this wait."""
+        deadline = time.monotonic() + timeout
+        while True:
+            seen = len(self.seen(lane, topic))
+            if seen >= count or time.monotonic() >= deadline:
+                return seen
+            time.sleep(0.05)
 
     def inject(self, lane: str, payload: bytes) -> None:
         """Send ``payload`` down ``lane``'s back socket; returns once the proxy thread has sent it."""
@@ -686,6 +703,12 @@ class ClusterHarness:
         event["ok"] = any(result.get("result") == token for result in event["results"])
         return event
 
+    def forward_ok(self, path: str, sender: str = "node-1", *, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """``forward``, asserting that a result is the token; a failure carries ``explain`` in full (#1876 G4)."""
+        event = self.forward(path, sender, params=params)
+        assert event["ok"], self.explain(event)
+        return event
+
     def status(self, name: str) -> dict[str, Any]:
         self.control.send(name, op="status")
         return self.control.wait(name, "status", OP_TIMEOUT_S)
@@ -788,6 +811,56 @@ class ClusterHarness:
     def refusal_lines(self, name: str, run: int | None = None) -> list[str]:
         """Every AD-1197 envelope rejection and AD-1198 refusal ``name`` logged."""
         return [line for line in self.log(name, run).splitlines() if _REFUSAL.search(line)]
+
+    def explain(self, out: Mapping[str, Any]) -> str:
+        """A forward's whole outcome as text, which pytest never shortens (a dict message is cut to 240 characters),
+        and the state that splits a missing reply three ways (#1876 G4): no ``intent_request`` on the 1to2 lane
+        (node-1 or the proxy thread), a request node-2 did not receive (the proxy or the ROUTER), or a request
+        received with no ``intent_response`` (node-2's loop or its reply). The lane counts run from the proxy's start.
+        Then the tail of each node's current run log, which holds the node runner's forward lines. Each part is read
+        and rendered inside its own guard: one that raises an ``Exception`` (a circular outcome, a failed status or
+        run read) is rendered as unavailable in its place, and the other parts are still assembled. The exception is
+        rendered with its type name and text; if that raises, with its name alone; if that raises too, as a fixed
+        text. So no ``Exception`` raised while reading or rendering a part masks the assertion it explains. (The
+        harness's own ``proxy`` and ``_runs``, which choose the parts, are read as they are.)"""
+
+        def unavailable(error: Exception) -> str:
+            try:
+                return f"unavailable ({type(error).__name__}: {error})"
+            except Exception:  # noqa: BLE001 -- its text (or its formatting) raises: try its name alone
+                pass
+            try:
+                return f"unavailable ({type(error).__name__}: its text could not be rendered)"
+            except Exception:  # noqa: BLE001 -- nor its name: a constant, which cannot raise
+                return "unavailable (an exception whose name and text could not be rendered)"
+
+        try:
+            outcome = json.dumps(out, sort_keys=True, default=str)
+        except Exception as error:  # noqa: BLE001 -- rendered in place of the outcome, never raised over the assertion
+            outcome = unavailable(error)
+        parts = [f"forward outcome {outcome}"]
+        if self.proxy is not None:
+            try:
+                parts.append(
+                    f"proxy alive {self.proxy.alive()}: "
+                    f"1to2 intent_request {len(self.proxy.seen('1to2', 'intent_request'))}, "
+                    f"2to1 intent_response {len(self.proxy.seen('2to1', 'intent_response'))}"
+                )
+            except Exception as error:  # noqa: BLE001 -- rendered in place of the lane counts
+                parts.append(f"proxy {unavailable(error)}")
+        if "node-2" in self._runs:
+            try:
+                parts.append(f"node-2 intents_received {self.status('node-2')['federation']['intents_received']}")
+            except Exception as error:  # noqa: BLE001 -- rendered in place of the read, never raised over the assertion
+                parts.append(f"node-2 intents_received {unavailable(error)}")
+        for name in NODES:
+            try:
+                run = self.run_of(name)
+                tail = self.log(name, run).splitlines()[-_EXPLAIN_LOG_LINES:]
+                parts.append(f"{name} run {run} log, last {len(tail)} lines:\n" + "\n".join(tail))
+            except Exception as error:  # noqa: BLE001 -- rendered in place of the run number and the tail
+                parts.append(f"{name} log {unavailable(error)}")
+        return "\n".join(parts)
 
     def store_rows(self, name: str) -> list[tuple[Any, ...]]:
         """``name``'s held senders ``(source_node, did, key_seq, key_ids_json)``; read after ``stop``."""

@@ -89,7 +89,7 @@ def test_s3_pinned_peer_fetches_an_attachment_over_real_http_with_no_bearer_toke
 
         out = cluster.forward(token_path, params={"attachment_ref": sha})
 
-        assert out["ok"], out
+        assert out["ok"], cluster.explain(out)
         assert cluster.has_attachment("node-2", sha)
         cluster.stop(*NODES)
         for name in NODES:
