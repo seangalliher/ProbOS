@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-932 -- the Captain's DM starts the camera describe in the background; a group round first waits for describes already running (2026-11-27, #1670)
+
+- *Scope.* #1670 batch 2 (S1). `perception/consumer.py` (`refresh_scene_in_background`, `await_scene_refreshes`, `_SCENE_REFRESH_TASKS`); `routers/agents.py` (the DM hook); `routers/thread_fanout.py` (`_maybe_force_describe_frame`, `_GROUP_DESCRIBE_DEADLINE_S`); `config.py` (the `dm_force_describe_enabled` description). Contract `prompts/bf-932-reply-never-waits.md`.
+- *Decision.* The DM reply never waits for the camera describe (the Captain's rule: no camera or background work delays a reply). The describe runs as a task held until it ends; the route line says `hook=scheduled` only after the task started and `hook=failed` when starting it raised. Not a shorter deadline, a vision-keyword gate or a bounded wait of about 1 s on the DM: each still spends a wait on the reply.
+- *R2-F1 and design C.* A refresh a DM started can still hold BF-977's permit when a group round starts; at the first candidate the round's describe returned at once, its prompts carried the older frame, and the refresh landed before the episode's late working-memory read bound the newer one (false visual provenance in recall; both reviewers reproduced it). The round now waits, without cancelling, for the refreshes still running on its loop, then describes with the time left of the base's one 4 s deadline, skipping its own describe when none is left. Not design B (a dispatch-time snapshot bound to the episode: it changes episode construction and is the fix for the pre-existing late read, a follow-up) and not D (binding no frame when it changed: it loses the binding in the race).
+- *Accounting.* The DM's describe now runs after its engagement notification; it is ENGAGED accounting only when the primary mode controller is engaged, since AD-733c-6 enforces the caps on the primary controller and counts successful calls in any mode. A test pins the order only.
+- *Follow-ups.* #1670: the group episode's late read (design B); a refresh cancelled at shutdown is not bounded by `timeout_s` (BF-977's design, R2-E1); AD-563's same-topic pair pass (R-c); Step 7g's unused `_doc` key on intra-agent items (R4-F2). Own issues after a duplicate search: forced describes dropped by the default `bound_sources` filter (R2-E2); the convergence report path collision (R-e).
+- *Reversal.* Revert the commits; no persisted format changes.
+
 ### BF-1006 -- Test runs open SQLite with commit flushes off by default; the scheduler and the gate handle a lost worker (2026-11-28, #1870)
 
 - *Scope.* #1870 (F-757). `tests/fixtures/no_commit_flush.py` (new) and `tests/conftest.py`; `tests/fixtures/duration_scheduler.py`; `scripts/run_test_gate.py`, `scripts/_gate_pytest_plugin.py`, `scripts/wave-orchestrator.ps1`; the Gate workers line of `.github/agents/orchestrator.agent.md`. No production code. Contract `prompts/bf-1006-1870-test-runs-without-commit-flushes.md`.
