@@ -107,6 +107,11 @@ _RELEASE_TEST_FILE_EXCLUSIONS = frozenset(
     }
 )
 _DURATION_BUDGET_ERROR_LIMIT = 500
+# BF-1006 slice 2 (#1870): the measured default on the Captain's host (Ryzen 9 7950X3D, 16 cores,
+# 63.6 GB RAM, 2026-11-28). 12 workers took as long as 16 and kept the commit charge at 83.8-86.2%
+# of the limit against 93.6-95.6% observed at 16. The Gate workers standing order in
+# .github/agents/orchestrator.agent.md governs any other count.
+DEFAULT_WORKERS = 12
 
 
 @dataclass(frozen=True)
@@ -1840,7 +1845,7 @@ def _parse_args(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).parents[1])
     parser.add_argument("--receipt", type=Path)
-    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     parser.add_argument(
         "--dist", choices=("loadfile", "loadscope", "worksteal"), default="loadfile"
     )

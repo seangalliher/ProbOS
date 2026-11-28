@@ -248,6 +248,32 @@ def test_full_command_uses_stable_parallelism_and_timing_artifacts(
     assert f"--junitxml={junit}" in command
 
 
+def test_the_default_worker_count_is_the_measured_twelve(
+    gate: ModuleType, tmp_path: Path
+) -> None:
+    """BF-1006 slice 2 (#1870): the wrapper's default is the count the Gate workers order names.
+
+    The order's text is read here because the default and the order must change together; a
+    measured reason for a new count goes into both.
+    """
+    assert gate.DEFAULT_WORKERS == 12
+    assert gate._parse_args([]).workers == gate.DEFAULT_WORKERS
+    assert gate._parse_args(["--workers", "16"]).workers == 16, "an explicit count still wins"
+    command = gate._build_full_command(
+        repo_root=tmp_path,
+        junit_path=tmp_path / "result.xml",
+        workers=gate._parse_args([]).workers,
+        distribution="loadfile",
+    )
+    assert command[command.index("-n") + 1] == str(gate.DEFAULT_WORKERS), "the default must reach pytest's -n"
+    order = (REPO_ROOT / ".github" / "agents" / "orchestrator.agent.md").read_text(encoding="utf-8")
+    assert "the wrapper's default of 12 workers" in order, "the Gate workers order names another count"
+    # A root that is not a Git worktree: if the refusal ever regressed, main would end in another
+    # SystemExit instead of reaching the gate lock, the logs or the pytest run.
+    with pytest.raises(SystemExit, match="at least 1"):
+        gate.main(["--repo-root", str(tmp_path), "--workers", "0"])
+
+
 def test_preflight_contains_import_origin_generated_and_compile_checks(
     gate: ModuleType, tmp_path: Path
 ) -> None:
