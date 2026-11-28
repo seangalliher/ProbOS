@@ -11,7 +11,9 @@ and, where the row says so, the argv the real shell hands the probe (``live``). 
 * ``test_live_shell_agrees``: where the shell exists, the shell started the way its consumer starts it (``/bin/sh -c``
   off Windows, ``cmd.exe /c`` through ``shell=True``, ``powershell`` and ``pwsh`` with ``-NoProfile -Command``) runs
   the row's real text; what the probe received is admitted by the policy's reading of that same text and, where the
-  row records it, equals the recorded argv.
+  row records it, equals the recorded argv;
+* ``test_probes_started_at_once_each_leave_their_record``: probes released at one instant against one log path each
+  leave their record (#1820 bf-983 F1: each probe appends to its own ``<log>.<pid>``).
 
 A live row that fails is a finding for the Architect (the expectations are authored from each shell's documented
 grammar): the failure prints the observed argv lists, and no row is ever edited, xfailed or weakened to make it pass.
@@ -28,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -321,10 +324,15 @@ def _run_shell(shell: str, text: str, env: dict[str, str], cwd: Path) -> subproc
 
 
 def _read_log(log: Path) -> list[list[str]]:
-    """The argv lists the probe appended, one JSON line per invocation; none when no probe ran."""
-    if not log.exists():
-        return []
-    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    """The argv lists the probes recorded, one JSON line per invocation, read from every ``<log>.<pid>`` file (each
+    probe appends to its own: #1820 bf-983 F1); none when no probe ran. Files are read in name order, which is not the
+    start order; no comparison depends on order (``_distinct_admission`` and the sorted ``live`` check)."""
+    return [
+        json.loads(line)
+        for path in sorted(log.parent.glob(f"{log.name}.*"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def _expected_live(row: dict[str, Any], shell: str) -> list[list[str]] | None:
@@ -527,6 +535,150 @@ def test_live_shell_agrees(row: dict[str, Any], shell: str, tmp_path: Path) -> N
     expected = _expected_live(row, shell)
     if expected is not None:
         assert sorted(observed) == sorted(expected), f"the row records the argv lists {expected!r}: {context}"
+
+
+# #1820 bf-983 F1: each child marks itself ready with a file, waits for the parent's release file, spins to the instant
+# it holds and runs the probe's own code, so the probes' appends meet as a pipeline's do. Files, not pipes: a pipe read
+# has no portable deadline (Windows cannot select() a pipe), and POSIX Popen.communicate() flushes stdin first, which
+# raises once stdin is closed. A child released as "abort", or not released within its wait argument, exits by itself
+# whatever its process tree; the spin is capped at 1 s, so nothing depends on perf_counter() agreeing across processes.
+_RELEASED_PROBE = """\
+import os
+import runpy
+import sys
+import time
+
+probe, tag, ready, release_file, wait_s = sys.argv[1:6]
+deadline = time.monotonic() + float(wait_s)
+open(ready, "w").close()
+while not os.path.exists(release_file):
+    if time.monotonic() > deadline:
+        sys.exit(f"probe {tag}: not released within {wait_s} s")
+    time.sleep(0.001)
+with open(release_file, encoding="ascii") as handle:
+    instant = handle.read()
+if instant == "abort":
+    sys.exit(f"probe {tag}: the round was abandoned")
+release = float(instant)
+spin_cap = time.monotonic() + 1.0
+while time.perf_counter() < release and time.monotonic() < spin_cap:
+    pass
+sys.argv = [probe, tag]
+runpy.run_path(probe, run_name="__main__")
+"""
+_CONCURRENT_PROBES = 8
+# Chosen by measurement (2026-11-28, with the earlier stdin barrier): with one shared file, the lost-record check
+# failed 0 of 20 runs at 10 rounds, 1 of 5 at 20 and 2 of 5 at 40, so rounds cannot carry the kill. The per-round
+# file count fails the shared file in round 0. Three rounds keep the symptom check short (a 10-round run took 4.6 s).
+_CONCURRENT_ROUNDS = 3
+_RELEASE_LEAD_S = 0.05
+# Per round: every probe ready within _PROBE_READY_S of the last spawn, every probe exited within _PROBE_FINISH_S of
+# the release, every child reaped within _PROBE_REAP_S of the round's end; a probe never released exits by itself
+# after _PROBE_WAIT_S. Two slow passing rounds and one failing round stay under 100 s, inside the 180 s test timeout.
+_PROBE_READY_S = 20.0
+_PROBE_FINISH_S = 10.0
+_PROBE_REAP_S = 5.0
+_PROBE_WAIT_S = 30.0
+
+
+def _publish(path: Path, text: str) -> None:
+    """``text`` written to ``path`` atomically (``os.replace``), so a probe that sees the file reads all of it."""
+    pending = path.with_name(f"{path.name}.tmp")
+    pending.write_text(text, encoding="ascii")
+    os.replace(pending, path)
+
+
+def _probe_stderr(barrier: Path, tag: str) -> str:
+    path = barrier / f"stderr.{tag}"
+    return path.read_text(encoding="utf-8", errors="replace")[-500:] if path.exists() else ""
+
+
+def _abandon(children: Sequence[subprocess.Popen[bytes]], release_file: Path) -> None:
+    """End a round's probes within ``_PROBE_REAP_S`` once its ``try`` exits. An unreleased round is released as
+    ``abort`` first, so a waiting probe exits by itself whatever its process tree; then every child still running is
+    killed and waited for. Each step is guarded on its own: an ``Exception`` while releasing the round or ending one
+    child is swallowed and the next child is still ended, so none replaces the failure being reported. A child left
+    running that way still exits by itself: on its release, or at its own deadline (``_PROBE_WAIT_S``)."""
+    try:
+        if not release_file.exists():
+            _publish(release_file, "abort")
+    except Exception:  # noqa: BLE001 -- swallowed: the kills below and each probe's own deadline still end the round
+        pass
+    deadline = time.monotonic() + _PROBE_REAP_S
+    for child in children:
+        try:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except Exception:  # noqa: BLE001 -- swallowed per child: raising here would replace the failure being reported
+            pass
+
+
+def test_probes_started_at_once_each_leave_their_record(tmp_path: Path) -> None:
+    """#1820 bf-983 F1: ``_CONCURRENT_PROBES`` probes released at one instant against one log path each write their
+    own file holding one record, and ``_read_log`` returns one record per probe, in every one of
+    ``_CONCURRENT_ROUNDS`` rounds. The file count does not depend on the race: probes sharing one file fail it in
+    round 0. When the probes shared one file, two-process trials lost a line in 5 of 120 on Windows (the item's
+    reproduction). Every wait is bounded. A round's cleanup ends each probe in its own guard, so one that cannot be
+    ended neither stops the others nor replaces the failure reported, and it still exits by itself."""
+    for round_number in range(_CONCURRENT_ROUNDS):
+        round_dir = tmp_path / f"round{round_number}"
+        barrier = round_dir / "barrier"
+        barrier.mkdir(parents=True)
+        log = round_dir / "ad1328_probe.log"
+        release_file = barrier / "release"
+        tags = [f"r{round_number}p{index}" for index in range(_CONCURRENT_PROBES)]
+        env = {**os.environ, "AD1328_PROBE_LOG": str(log)}
+        children: list[subprocess.Popen[bytes]] = []
+        sinks: list[Any] = []
+        try:
+            for tag in tags:
+                sinks.append(open(barrier / f"stderr.{tag}", "wb"))
+                children.append(subprocess.Popen(
+                    [sys.executable, "-c", _RELEASED_PROBE, str(_PROBE_PATH), tag, str(barrier / f"ready.{tag}"),
+                     str(release_file), str(_PROBE_WAIT_S)],
+                    cwd=round_dir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=sinks[-1],
+                ))
+            ready_by = time.monotonic() + _PROBE_READY_S
+            while missing := [tag for tag in tags if not (barrier / f"ready.{tag}").exists()]:
+                exited = [
+                    (tag, child.returncode, _probe_stderr(barrier, tag))
+                    for tag, child in zip(tags, children) if child.poll() is not None
+                ]
+                assert not exited, f"round {round_number}: premise: a probe exited before its release: {exited}"
+                assert time.monotonic() < ready_by, (
+                    f"round {round_number}: premise: probes not ready within {_PROBE_READY_S:g} s: {missing}"
+                )
+                time.sleep(0.005)
+            _publish(release_file, repr(time.perf_counter() + _RELEASE_LEAD_S))
+            finish_by = time.monotonic() + _PROBE_FINISH_S
+            for tag, child in zip(tags, children):
+                try:
+                    child.wait(timeout=max(0.0, finish_by - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    raise AssertionError(
+                        f"round {round_number}: probe {tag} did not exit within {_PROBE_FINISH_S:g} s of its release"
+                    ) from None
+        finally:
+            try:
+                _abandon(children, release_file)
+            finally:
+                for sink in sinks:
+                    sink.close()
+        failed = [
+            (tag, child.returncode, _probe_stderr(barrier, tag)) for tag, child in zip(tags, children) if child.returncode
+        ]
+        assert not failed, f"round {round_number}: a probe failed: {failed}"
+        files = sorted(log.parent.glob(f"{log.name}.*"))
+        per_file = [path.read_text(encoding="utf-8").splitlines() for path in files]
+        assert len(files) == len(tags) and all(len(lines) == 1 for lines in per_file), (
+            f"round {round_number}: one file per probe, one record each, from {len(tags)} probes: "
+            f"{[(path.name, len(lines)) for path, lines in zip(files, per_file)]!r}"
+        )
+        observed = _read_log(log)
+        assert sorted(observed) == [[tag] for tag in sorted(tags)], (
+            f"round {round_number}: {len(observed)} records from {len(tags)} probes released at one instant: {observed!r}"
+        )
 
 
 @pytest.mark.parametrize("row_id", ["P11", "P17"])

@@ -45,7 +45,7 @@ def test_s2a_a_key_history_gap_heals_by_resync_between_two_real_nodes_and_stays_
         ready = cluster.boot()
         assert all(ready[name]["identity_exchange"] is True for name in NODES), ready  # armed: both exchanges wired
         path, _ = cluster.write_token("node-2")
-        assert cluster.forward(path)["ok"]  # node-2 holds node-1 at its minted key, and node-1 holds node-2
+        cluster.forward_ok(path)  # node-2 holds node-1 at its minted key, and node-1 holds node-2
         for _ in range(_GAP):
             cluster.rotate("node-1")
         assert cluster.status("node-1")["key_seq"] == minted["node-1"].key_seq + _GAP  # premise: 33 unseen key events
@@ -58,14 +58,14 @@ def test_s2a_a_key_history_gap_heals_by_resync_between_two_real_nodes_and_stays_
         again = cluster.forward(path)
 
         assert (missed["ok"], missed["unknown"]) == (False, 1), missed
-        assert again["ok"] is True, again
+        assert again["ok"] is True, cluster.explain(again)
         restarted = cluster.restart("node-2")  # A-1: the resynchronised hold is judged at start on identity.db's chain
         assert restarted["identity_exchange"] is True, restarted
         cluster.wait_for_log(
             "node-2", f"the key history held for it satisfies its identity pin (key seq {_GAP}); it is held",
         )
         after = cluster.forward(path)
-        assert after["ok"] is True, after
+        assert after["ok"] is True, cluster.explain(after)
         cluster.stop(*NODES)
         assert all(cluster.last_stopped[name]["identity_exchange_released"] is True for name in NODES)
         ((_, did, key_seq, key_ids),) = [row for row in cluster.store_rows("node-2") if row[0] == "node-1"]

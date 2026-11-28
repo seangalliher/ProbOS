@@ -9,11 +9,17 @@ the preserved corrupted dir on 2026-05-23 \u2014 see
 
 from __future__ import annotations
 
+import builtins
+import io
+import os
+import statistics
 import struct
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -89,17 +95,71 @@ def _write_valid_hnsw_dir(
     return seg
 
 
+_BUDGET_MS = 50  # AD-822b acceptance criterion 7, kept; judged on the median of _TIMED_CALLS calls (#1876 G3)
+_TIMED_CALLS = 7
+
+
+def _median_ms(call: Callable[[], object], calls: int = _TIMED_CALLS) -> tuple[float, list[float]]:
+    """The median wall time of ``calls`` calls of ``call`` in ms, and every time: a call stalled by gate load (a
+    descheduled worker) moves the median by one rank only."""
+    times: list[float] = []
+    for _ in range(calls):
+        start = time.perf_counter()
+        call()
+        times.append((time.perf_counter() - start) * 1000)
+    return statistics.median(times), times
+
+
 def test_validate_healthy_dir_returns_ok(tmp_path: Path) -> None:
     _write_valid_hnsw_dir(tmp_path)
-    # Acceptance criterion 7: validation runs in <50ms on healthy dir.
-    start = time.perf_counter()
     result = validate_hnsw_files(tmp_path)
-    elapsed_ms = (time.perf_counter() - start) * 1000
-    print(f"validate_hnsw_files elapsed: {elapsed_ms:.2f}ms")
     assert result.ok
     assert result.errors == ()
     assert result.dirs_checked == 1
-    assert elapsed_ms < 50, f"validation took {elapsed_ms:.2f}ms (>50ms budget)"
+    # Acceptance criterion 7: validation runs in <50ms on healthy dir -- judged on the median, so one call stalled by
+    # gate load cannot fail it (#1876 G3: one call took 58.75 ms in a 16-worker gate).
+    median, times = _median_ms(lambda: validate_hnsw_files(tmp_path))
+    print(f"validate_hnsw_files median {median:.2f}ms of {[round(t, 2) for t in times]}")
+    assert median < _BUDGET_MS, f"validation took a median {median:.2f}ms (>{_BUDGET_MS}ms budget): {times}"
+
+
+def test_validate_reads_only_the_header_and_never_opens_data_level0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What criterion 7's budget stands for, pinned without a clock (#1876 G3; ``validate_hnsw_files``' docstring):
+    a healthy-dir validation opens one file, the 100-byte ``header.bin``. The sizes of ``data_level0.bin`` and
+    ``length.bin`` come from ``stat``, and ``link_lists.bin`` is checked for existence only."""
+    seg = _write_valid_hnsw_dir(tmp_path)
+    assert (seg / "data_level0.bin").stat().st_size > 0  # premise: there is data a read would touch
+    opened: set[str] = set()
+    real_open = io.open
+
+    def recording_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(file, (str, os.PathLike)):
+            path = Path(os.fspath(file))
+            if tmp_path in path.parents:
+                opened.add(path.relative_to(tmp_path).as_posix())
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", recording_open)  # Path.open (so read_bytes) calls io.open
+    monkeypatch.setattr(builtins, "open", recording_open)
+    result = validate_hnsw_files(tmp_path)
+
+    assert result.ok and result.dirs_checked == 1, result
+    assert opened == {f"{seg.name}/header.bin"}, opened
+
+
+def test_one_stalled_call_cannot_fail_the_median_budget() -> None:
+    """#1876 G3's seam: one call stalled past the budget, as gate load stalls a descheduled worker, moves the median by
+    one rank only. The 16-worker condition is not reproduced here: this proves the measure, not the host."""
+    stalls = iter([3 * _BUDGET_MS / 1000])
+
+    def call() -> None:
+        time.sleep(next(stalls, 0.0))
+
+    median, times = _median_ms(call)
+    assert max(times) >= 2 * _BUDGET_MS, times  # premise: the stall was measured
+    assert median < _BUDGET_MS, times
 
 
 def test_validate_truncated_data_level0_returns_error(tmp_path: Path) -> None:

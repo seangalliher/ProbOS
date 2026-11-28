@@ -113,7 +113,7 @@ def test_s2biii_a_recovery_re_anchors_a_held_fork_and_marks_its_transfer_between
         keys = _api(cluster, tokens, "node-1", "GET", "/api/identity/keys")
         assert keys.status_code == 200 and keys.json()["recovery_committed"] is True, keys.text  # premise: committed at mint
         path, _ = cluster.write_token("node-2")
-        assert cluster.forward(path)["ok"]  # node-2 holds node-1 at its minted key
+        cluster.forward_ok(path)  # node-2 holds node-1 at its minted key
 
         cluster.stop("node-1")
         copy = cluster.fork("node-1", tmp_path / "fork")
@@ -168,7 +168,7 @@ def test_s2biii_a_recovery_re_anchors_a_held_fork_and_marks_its_transfer_between
     assert ledger.status_code == 200 and ledger.json()["valid"] is True and ledger.json()["block_count"] == len(chain)
     # node-2: one refusal and one resync; identity.db moved first and marked the transfer in its unit, then the hold moved
     assert (refused["ok"], refused["unknown"]) == (False, 1), refused
-    assert served["ok"] is True and again["ok"] is True, (served, again)
+    assert served["ok"] is True and again["ok"] is True, cluster.explain(served) + "\n" + cluster.explain(again)
     assert node_2_refusals == [held_history] and node_1_refusals == []
     replaced = _lines(resync_log, f"AD-1198: the chain stored for {origin} is replaced by one whose recovery at key seq 1 ")
     marked_lines = _lines(resync_log, (
