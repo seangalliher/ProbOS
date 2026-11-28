@@ -18,7 +18,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -154,22 +156,45 @@ _GUARDED = (  # every test function whose passing path overflows the Python stac
     ("tests.test_ad1127_crew_session_lifecycle_recovery", "test_install_recovery_plan_rejects_hostile_metadata_before_await"),
 )
 
+_NO_BUFFER_SPACE = "WinError 10055"  # #1876 G2: Windows lacked buffer space for the socketpair() of an asyncio loop
+_NESTED_ATTEMPTS = 3
+_RETRY_PAUSE_S = 2.0
 
-def _run(tmp: Path, source: str, *, collector_off: bool) -> tuple[str, dict[str, Any]]:
+
+def _run(
+    tmp: Path, source: str, *, collector_off: bool, pause_s: float = _RETRY_PAUSE_S,
+) -> tuple[str, dict[str, Any]]:
+    """Run ``source`` as a nested real pytest under the guard plugin; its output and its JUnit cases by name.
+
+    #1876 G2: a nested run whose output holds ``WinError 10055`` (seen once in a 16-worker gate) is run again, at
+    most ``_NESTED_ATTEMPTS`` times in all, ``pause_s`` apart. Its root and its conftest boundary are both ``tmp``
+    (``--rootdir``, ``--confcutdir``; without the second an ancestor ``pyproject.toml`` sets the boundary), so it
+    loads no conftest above ``tmp`` wherever ``tmp`` lies: never the repository's ``tests/conftest.py``, whose
+    abortive self-pipe so never reaches its loops, and with ``collector_off`` only ``tmp``'s own one. Any other
+    output is returned as it is, so a rerun never hides a failure of the guard. The output returned is the last
+    attempt's, after one note line per rerun attempt; dive lines of earlier attempts are never mixed in."""
     (tmp / "test_nested.py").write_text(source, encoding="utf-8")
     if collector_off:
         (tmp / "conftest.py").write_text("import gc\n\ngc.disable()  # nothing collects between tests\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_XDIST", "PYTEST_CURRENT"))}
     env["PYTHONPATH"] = os.pathsep.join([str(REPO_ROOT), env.get("PYTHONPATH", "")])
     report = tmp / "report.xml"
-    completed = subprocess.run(
-        [sys.executable, "-m", "pytest", "test_nested.py", "-q", "-s", "-n", "0", "-p", "no:cacheprovider",
-         "-p", "no:randomly", "-o", "addopts=", "-o", "timeout=120", "-o", "timeout_method=thread",
-         "-p", "tests.fixtures.recursion_limit_gc", "-W", "error::pytest.PytestUnraisableExceptionWarning",
-         "--junitxml", str(report), "--rootdir", str(tmp)],
-        cwd=tmp, env=env, capture_output=True, text=True, timeout=300, check=False,
-    )
-    output = completed.stdout + completed.stderr
+    notes: list[str] = []
+    for attempt in range(1, _NESTED_ATTEMPTS + 1):
+        report.unlink(missing_ok=True)  # an attempt never reads the report of the one before
+        completed = subprocess.run(
+            [sys.executable, "-m", "pytest", "test_nested.py", "-q", "-s", "-n", "0", "-p", "no:cacheprovider",
+             "-p", "no:randomly", "-o", "addopts=", "-o", "timeout=120", "-o", "timeout_method=thread",
+             "-p", "tests.fixtures.recursion_limit_gc", "-W", "error::pytest.PytestUnraisableExceptionWarning",
+             "--junitxml", str(report), "--rootdir", str(tmp), "--confcutdir", str(tmp)],
+            cwd=tmp, env=env, capture_output=True, text=True, timeout=300, check=False,
+        )
+        output = completed.stdout + completed.stderr
+        if _NO_BUFFER_SPACE not in output or attempt == _NESTED_ATTEMPTS:
+            break
+        notes.append(f"[nested attempt {attempt} of {_NESTED_ATTEMPTS} hit {_NO_BUFFER_SPACE}; run again]\n")
+        time.sleep(pause_s)
+    output = "".join(notes) + output
     assert report.exists(), output
     cases = {case.get("name"): case for case in ET.parse(report).getroot().iter("testcase")}
     return output, cases
@@ -290,3 +315,61 @@ def test_every_test_that_overflows_the_python_stack_asks_for_the_guard(module: s
     function = getattr(importlib.import_module(module), name)
     marks = [mark for mark in getattr(function, "pytestmark", []) if mark.name == "usefixtures"]
     assert any(guard.GUARD_FIXTURE in mark.args for mark in marks), f"{module}::{name} runs to the recursion limit without the guard"
+
+
+# #1876 G2's seam: the nested pytest replaced by a fake that writes a one-case report per attempt. The 16-worker
+# condition is not reproduced; these prove when the rerun fires, how often, and what it returns.
+_BUFFER_SPACE_OUTPUT = (
+    "E   OSError: [WinError 10055] An operation on a socket could not be performed because the system lacked "
+    "sufficient buffer space or because a queue was full\n"
+)
+_ADDRESS_IN_USE_OUTPUT = "E   OSError: [WinError 10048] Only one usage of each socket address is normally permitted\n"
+
+
+def _fake_nested(outputs: list[str]) -> tuple[list[list[str]], Callable[..., subprocess.CompletedProcess[str]]]:
+    calls: list[list[str]] = []
+
+    def run(args: list[str], *, cwd: Path, **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        output = outputs[min(len(calls), len(outputs)) - 1]
+        (Path(cwd) / "report.xml").write_text(
+            f'<testsuites><testsuite><testcase name="attempt_{len(calls)}"/></testsuite></testsuites>', encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 1, output, "")
+
+    return calls, run
+
+
+def test_a_nested_run_that_ran_out_of_socket_buffer_space_is_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, run = _fake_nested([_BUFFER_SPACE_OUTPUT, "1 passed\n"])
+    monkeypatch.setattr(subprocess, "run", run)
+    output, cases = _run(tmp_path, "def test_x():\n    pass\n", collector_off=False, pause_s=0.0)
+    assert len(calls) == 2
+    # Every attempt's conftest boundary is the temp directory (an in-repository tmp would otherwise take the repo's).
+    assert all(call[-2:] == ["--confcutdir", str(tmp_path)] for call in calls), calls
+    assert set(cases) == {"attempt_2"}
+    assert output.endswith("1 passed\n") and output.count("[nested attempt") == 1, output
+
+
+def test_a_nested_run_that_keeps_running_out_of_socket_buffer_space_stops_after_three_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, run = _fake_nested([_BUFFER_SPACE_OUTPUT])
+    monkeypatch.setattr(subprocess, "run", run)
+    output, cases = _run(tmp_path, "def test_x():\n    pass\n", collector_off=False, pause_s=0.0)
+    assert len(calls) == 3
+    assert set(cases) == {"attempt_3"}
+    assert output.endswith(_BUFFER_SPACE_OUTPUT), output  # the failure stays visible to the test that reads it
+
+
+def test_a_nested_run_that_fails_for_another_reason_is_not_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, run = _fake_nested([_ADDRESS_IN_USE_OUTPUT, "1 passed\n"])
+    monkeypatch.setattr(subprocess, "run", run)
+    output, cases = _run(tmp_path, "def test_x():\n    pass\n", collector_off=False, pause_s=0.0)
+    assert len(calls) == 1
+    assert set(cases) == {"attempt_1"}
+    assert "[nested attempt" not in output and output == _ADDRESS_IN_USE_OUTPUT, output
