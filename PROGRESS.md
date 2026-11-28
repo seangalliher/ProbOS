@@ -2,7 +2,7 @@
 
 **Design check at the round-three brake (2026-11-14) -- the brake now also asks whether the contract's design is the cause, and offers a fourth option, redesign; no AD or BF number.**
 - **Base.** The round-three brake (2026-10-15) asked the Architect for one of continue, rescope or split. BF-940 (#1686) took four slices and two brakes, both decided `continue`. The brakes settled the contract's text and deferred the code options for its two readings of a document to #1754. Neither recorded a design check.
-- **Change.** In `.github/agents/orchestrator.agent.md`, **Review Rounds and Progress**, every brake answer starts with `Design: holds` or `Design: suspect: …`, recorded in the owning issue.
+- **Change.** In `.github/agents/orchestrator.agent.md`, **Review Rounds and Progress**, every brake answer starts with `Design: holds: <one line of evidence>` or `Design: suspect: …`, recorded in the owning issue.
   - **redesign** is allowed only after a suspect line. It lands nothing at the brake; a separate drafting bridge call writes the amendment.
   - The rebuilt candidate, the converged work plus the amended design, gets one more round as a continue does, never a fresh count.
   - Redesign is removed from the options when it would meet a Captain condition, reverse a Captain decision, or be a contract's second redesign. The issue is parked only when no option remains.

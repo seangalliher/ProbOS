@@ -142,7 +142,7 @@ SHARED_RULES = (
 ARCHITECT_PROFILE = _REPO_ROOT / ".claude" / "agents" / "claude-architect.md"
 REVIEW_ROUNDS = "Review Rounds and Progress"
 BRAKE_OPTIONS = ("**continue**", "**rescope**", "**split**", "**redesign**")
-BRAKE_DESIGN_LINES = ("`Design: holds`", "`Design: suspect:")
+BRAKE_DESIGN_LINES = ("`Design: holds: <one line of evidence>`", "`Design: suspect:")
 
 _POINTER = re.compile(r"`((?:\.github|\.claude|docs|scripts)/[^`\s]*\.(?:md|py))`")
 # Local role profiles that exist only in a developer's checkout (.claude/ is gitignored).
@@ -515,12 +515,13 @@ def test_brake_states_the_redesign_rules() -> None:
     assert not missing, f"options the brake paragraph does not list: {missing}"
     assert "**redesign** (only after a `Design: suspect:` line" in brake
     assert "the first review of a redesign's rebuilt candidate allows one more round; any later round needs a new decision" in brake
-    assert "Ask for the design line first" in brake, "the brake request no longer asks for the design line"
+    assert "Ask for the design line first (`Design: holds: <one line of evidence>` or `Design: suspect:" in brake, "the brake request no longer asks for the design line with its evidence"
     marker = "**Design check at the brake (Captain, 2026-11-14).**"
     assert orchestrator.count(marker) == 1, "the design check moved or was duplicated"
     check = orchestrator.split(marker, 1)[1].split("\nWhy: ", 1)[0]
     for rule in (
-        "The answer starts with one line, `Design: holds` or `Design: suspect:",
+        "The answer starts with one line, `Design: holds: <one line of evidence>` or `Design: suspect:",
+        "a bare `Design: holds` is incomplete",
         "must say why that option does not repeat the suspect choice",
         "redesign lands nothing now",
         "without `--read-only`",
@@ -532,6 +533,7 @@ def test_brake_states_the_redesign_rules() -> None:
         assert rule in check, f"the design check no longer says: {rule!r}"
     for rule in (
         "Start the answer with the design line",
+        "A bare `Design: holds` without its evidence line is incomplete",
         "Choose **redesign** only after `Design: suspect:`",
         "say why that option does not repeat the suspect choice",
         "Redesign is not an option when it would meet a Captain condition, reverse a recorded Captain decision, "
