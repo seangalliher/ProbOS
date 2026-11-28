@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1896
-  field_definitions: 1886
+  canonical_dump_leaves: 1893
+  field_definitions: 1888
   incidental: 13
   own_models: 229
-  owned: 297
-  public_names: 310
-canonical_dump_sha256: 5658987ad1ad4a36ec30227ac0788ea77a10aa3e47a483c6d7fc8eb5f81776aa
+  owned: 298
+  public_names: 311
+canonical_dump_sha256: 1902a2bfc3c9ac1f0858a4c9b54d45b8653cb8720514b6c78e35e7efaaa2629c
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -269,7 +269,6 @@ names:
   GroundTruthConfig: {kind: model, tier: owned}
   GroundingConfig: {kind: model, tier: owned}
   GroupChatConfig: {kind: model, tier: owned}
-  HolodeckBirthChamberConfig: {kind: model, tier: owned}
   HolodeckScenarioConfig: {kind: model, tier: owned}
   HolodeckTeamSimulationConfig: {kind: model, tier: owned}
   HooksConfig: {kind: model, tier: owned}
@@ -281,6 +280,7 @@ names:
   KnowledgeEdgeClassificationConfig: {kind: model, tier: owned}
   KnowledgeEdgesConfig: {kind: model, tier: owned}
   KnowledgeLoadingConfig: {kind: model, tier: owned}
+  KokoroTTSConfig: {kind: model, tier: owned}
   LIFECYCLE_ARCHIVE_DAYS: {kind: constant, tier: owned}
   LIFECYCLE_DECAY_DAYS: {kind: constant, tier: owned}
   LIFECYCLE_DEDUP_MAX_CANDIDATES: {kind: constant, tier: owned}
@@ -440,6 +440,7 @@ names:
   WorkstationsConfig: {kind: model, tier: owned}
   WriteClaimGuardConfig: {kind: model, tier: owned}
   annotations: {kind: other, removable_in: e3, tier: incidental}
+  drop_null_sections: {kind: function, tier: owned}
   field_validator: {kind: function, removable_in: e3, tier: incidental}
   format_trust: {kind: function, tier: owned}
   load_config: {kind: function, tier: owned}
@@ -2090,21 +2091,6 @@ models:
     - {default: 'False', name: scale_aware_facilitation_enabled}
     - {default: '5', name: facilitation_gate_threshold}
     - {default: '0', name: force_facilitation_min}
-  HolodeckBirthChamberConfig:
-    qualname: HolodeckBirthChamberConfig
-    bases:
-    - BaseModel
-    - object
-    schema_sha256: 8169314c573b9b8b3bd5cf7eb0c59cad38a8e5c2b94416b2984a35ba149ac7d8
-    fields:
-    - {default: 'False', name: enabled}
-    - {default: 'True', name: bypass_for_existing_agents}
-    - {default: <required>, has_default_factory: true, name: department_order}
-    - {default: '5', name: calibration_min_episodes}
-    - {default: 'True', name: affective_baseline_check_enabled}
-    - {default: 'True', name: auto_advance_enabled}
-    - {default: '2.0', name: auto_advance_poll_interval_seconds}
-    - {default: '3', name: max_self_discovery_probe_attempts}
   HolodeckScenarioConfig:
     qualname: HolodeckScenarioConfig
     bases:
@@ -2242,6 +2228,22 @@ models:
     - {default: '60.0', name: contextual_max_age_seconds}
     - {default: '0.0', name: on_demand_max_age_seconds}
     - {default: <required>, has_default_factory: true, name: intent_knowledge_map}
+  KokoroTTSConfig:
+    qualname: KokoroTTSConfig
+    bases:
+    - BaseModel
+    - object
+    schema_sha256: 7c22971875b1ddbe60fc28b6c32d0cfe9b1631c14d0b17a92917d645db5d6759
+    fields:
+    - {default: '''tools/kokoro/venv/Scripts/python''', name: python_path}
+    - {default: '''tools/kokoro/kokoro-v1.0.onnx''', name: model_path}
+    - {default: '''tools/kokoro/voices-v1.0.bin''', name: voices_path}
+    - {default: '''af_heart''', name: voice}
+    - {default: '1.0', name: speed}
+    - {default: '4', name: threads}
+    - {default: '30.0', name: timeout_seconds}
+    - {default: <required>, has_default_factory: true, name: agent_voices}
+    - {default: 'True', name: prewarm}
   LLMRateConfig:
     qualname: LLMRateConfig
     bases:
@@ -2283,7 +2285,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: d5adee563ab41080001fdcb8b20360072647629e1589fab0e1d6ec8bd7e58dc6
+    schema_sha256: f07fcef579cb75e70621d9e9520aec7d0add0dfedc8edea88760173cfc4b516c
     fields:
     - {default: 'True', name: enabled}
     - {default: '''heuristic''', name: backend}
@@ -2448,13 +2450,14 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: b1a049076915eca40b6a21b2e29db5c710ad921cf1911e2ff2856601c2e704f2
+    schema_sha256: 1b476f7be575004007890fb10eb38c4db4156bafbc3867aefb135a7320adca5f
     fields:
     - {default: 'False', name: enforce_recall}
     - {default: 'False', name: enforce_provenance}
     - {default: 'False', name: enforce_store}
     - {default: '0.7', name: anchor_mismatch_threshold}
     - {default: '3', name: dp_min_cohort_size}
+    - {default: '0.0', name: correlation_cutoff}
   MeshConfig:
     qualname: MeshConfig
     bases:
@@ -2658,7 +2661,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 25d606acaf314c60af02bf54b68530f2176a4d54797ad499d872ff94c06a78ae
+    schema_sha256: fa60253c54b0997339cec5744a0b69880d0596a98a69610672304910312307b3
     fields:
     - {default: 'True', name: enabled}
     - {default: '600.0', name: orientation_window_seconds}
@@ -2666,7 +2669,6 @@ models:
     - {default: 'True', name: warm_boot_orientation}
     - {default: 'True', name: proactive_supplement}
     - {default: 'True', name: populate_watch_section}
-    - {default: 'True', name: populate_ward_room_department}
     - {default: 'True', name: populate_event_log_window}
   PacksConfig:
     qualname: PacksConfig
@@ -2694,7 +2696,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3535f3f4bf32ed1c4b22050b8bd7f2f1118127031391371f59d4865b716e183f
+    schema_sha256: d51055165ba248fc674a45ffbf772dd2431cc5ab64d3c43067d9b7d354df9ca1
     fields:
     - {default: 'False', name: enabled}
     - {default: <required>, has_default_factory: true, name: camera}
@@ -3168,7 +3170,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 18e16a784ae309fb2e60b55c75e4b50ba7eb380820e14211e45653847f235438
+    schema_sha256: 4eb3286f547df4abd49b1b8d380246ee166e7a090b45a0401c151a5a14b6391f
     fields:
     - {default: 'True', name: enabled}
     - {default: '65536', name: max_payload_bytes}
@@ -3427,7 +3429,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: a20888ca2c68e0e8b4d8b4259644b8aacdc526e605a37f805041a8525ae6ccb4
+    schema_sha256: 6597e68ea9baeeb0dd9694c688d4fa017a24511b37e0a6cdfe91f731b8874b8f
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3462,7 +3464,6 @@ models:
     - {default: QualityTriggerConfig(...), name: quality_trigger}
     - {default: QualityRouterConfig(...), name: quality_router}
     - {default: OnboardingConfig(...), name: onboarding}
-    - {default: HolodeckBirthChamberConfig(...), name: holodeck_birth_chamber}
     - {default: HolodeckScenarioConfig(...), name: holodeck_scenarios}
     - {default: HolodeckTeamSimulationConfig(...), name: team_simulations}
     - {default: SkillRequestConfig(...), name: skill_requests}
@@ -3629,17 +3630,18 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: ea745c2758ece4a25b87e9020b7be3b7a6f5ab90d8bc09cc859896376b710b0a
+    schema_sha256: 6a89fd5663afdb96b550325d2fd45f13a09fd7b850d8f9c7fd9682e99de4d3bc
     fields:
     - {default: '''ProbOS''', name: name}
     - {default: '''0.1.0''', name: version}
     - {default: '''INFO''', name: log_level}
+    - {default: '1.0', name: loop_stall_warn_seconds}
   TTSConfig:
     qualname: TTSConfig
     bases:
     - BaseModel
     - object
-    schema_sha256: ad694b104fd603a3f87564fbf42f62c3fb9f158ed1dc36a0d9996feb43b41728
+    schema_sha256: 630f4c4fc8cac1e6be8e1da8868b789d549247c3039f2fc4a602bd9eb4469023
     fields:
     - {default: 'True', name: enabled}
     - {default: '''browser''', name: backend}
@@ -3652,6 +3654,7 @@ models:
     - {default: '1.0', name: noise_w}
     - {default: '0.35', name: sentence_silence}
     - {default: 'False', name: sentence_pipelining_enabled}
+    - {default: <required>, has_default_factory: true, name: kokoro}
   TaskContextConfig:
     qualname: TaskContextConfig
     bases:
@@ -3943,6 +3946,6 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f52a9886550b551b13497f79179c9135be1b9f16bf00c682f44de468ac229b51
+    schema_sha256: ecb38aa280253b905dcd571501141521cc287120c5becb39090f10513edfd561
     fields:
     - {default: 'True', name: enabled}

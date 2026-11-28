@@ -272,7 +272,7 @@ SECTIONS: tuple[SectionDescriptor, ...] = (
                 "tts.backend",
                 "TTS backend",
                 "enum",
-                enum_values=("browser", "piper"),
+                enum_values=("browser", "piper", "kokoro"),
             ),
             FieldDescriptor("tts.voice_model", "Piper voice model", "text"),
             FieldDescriptor("tts.length_scale", "Speech length scale", "float"),
@@ -282,7 +282,7 @@ SECTIONS: tuple[SectionDescriptor, ...] = (
                 "lipsync.backend",
                 "Lip-sync backend",
                 "enum",
-                enum_values=("heuristic", "rhubarb"),
+                enum_values=("heuristic", "rhubarb", "synthesizer"),
             ),
             FieldDescriptor("lipsync.binary_path", "Rhubarb binary path", "text"),
             FieldDescriptor(

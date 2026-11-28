@@ -256,9 +256,36 @@ let _speakGeneration = 0;
 let _activeUtteranceId: number | null = null;
 
 /** BF-918 (#1626): sentences synthesized ahead of the one playing under AD-1071
- *  pipelining. One hides a sentence's synthesis behind the previous one's
- *  playback, and caps what a stopped reply can have spent at one sentence. */
-const TTS_PREFETCH_LOOKAHEAD = 1;
+ *  pipelining. BF-930 (#1668): three (was one), so a stall of one sentence's synthesis
+ *  or storage no longer than the audio already held (up to three sentences, about
+ *  10-14 s) is not heard; a longer stall still pauses. A stop discards what was
+ *  prepared and not played: up to four sentences while the first waits for the start
+ *  buffer (that sentence and three ahead), and up to three ahead while a sentence
+ *  plays, each with its stored WAV and any viseme request it started. */
+const TTS_PREFETCH_LOOKAHEAD = 3;
+
+/** BF-930 (#1668): audio the queue holds before the first sentence plays. A first
+ *  sentence at least this long plays at once, as before; a shorter one waits for the
+ *  next (at most TTS_PREFETCH_LOOKAHEAD more syntheses). */
+const TTS_START_BUFFER_MS = 3000;
+
+/** BF-930: `startWhen` of the AD-1071 queue. It counts how long each ready sentence
+ *  plays (`playMs`, at the profile's rate). A sentence of unknown duration (0 or
+ *  missing) or one whose preparation failed (`null`) counts as a full buffer, so it
+ *  starts exactly as before. */
+function _startBufferFilled(ready: Array<PreparedSpeech | null>): boolean {
+  let held = 0;
+  for (const prepared of ready) {
+    held += prepared !== null && prepared.playMs > 0 ? prepared.playMs : TTS_START_BUFFER_MS;
+  }
+  return held >= TTS_START_BUFFER_MS;
+}
+
+/** BF-930 A1: the <audio> playbackRate for a profile rate: 0.95 when unset, clamped to
+ *  [0.25, 4.0]. The play half sets it; the start buffer divides durations by it. */
+function _playbackRate(rate: number | undefined): number {
+  return Math.max(0.25, Math.min(4.0, rate ?? 0.95));
+}
 
 /** BF-918 (review round 1, D7a): the `dropped` reason of a dispatched utterance that
  *  lost the device (a stop, or a newer dispatch) before any of its audio started.
@@ -546,25 +573,27 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
   _sentenceEndedAt = null;
 
   // Fast synchronous path: if fetch is unavailable OR the cached probe
-  // already says "not piper", run the browser fallback synchronously.
+  // already says "browser" (AD-738g: any other backend is a server one), run
+  // the browser fallback synchronously.
   if (typeof (globalThis as any).fetch !== 'function') {
     _ttsStatus = { enabled: false, backend: 'browser', sentence_pipelining_enabled: false };
     _speakBrowserFallback(text, profile, agent_id, utterance_id);
     return true;
   }
-  if (_ttsStatus !== null && (!_ttsStatus.enabled || _ttsStatus.backend !== 'piper')) {
+  if (_ttsStatus !== null && (!_ttsStatus.enabled || _ttsStatus.backend === 'browser')) {
     _speakBrowserFallback(text, profile, agent_id, utterance_id);
     return true;
   }
 
   void (async () => {
     // ZERO-HTTP guarantee for default config (Captain decision #9):
-    // probe once, cache, and skip the POST entirely when backend != "piper".
+    // probe once, cache, and skip the POST entirely when backend == "browser"
+    // (AD-738g: piper and kokoro both take the server path, as the server's gate does).
     const status = await _fetchTtsStatus();
     // BF-918 (review round 1, D7a): each await between dispatch and audio re-checks
     // that this utterance still owns the device. Stopped during the probe: speak nothing.
     if (_activeUtteranceId !== utterance_id) { _fireDropped(entry, CANCELLED_BEFORE_AUDIO); return; }
-    if (status === null || !status.enabled || status.backend !== 'piper') {
+    if (status === null || !status.enabled || status.backend === 'browser') {
       _speakBrowserFallback(text, profile, agent_id, utterance_id);
       return;
     }
@@ -587,11 +616,12 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
         try {
           played = await runPrefetchQueue<PreparedSpeech>(
             sentences,
-            (sentence) => _prepareServerSpeech(sentence, profile, emotion),
+            (sentence) => _prepareServerSpeech(sentence, profile, emotion, agent_id),
             (prepared, sentence, index) => _playPreparedSpeech(prepared, sentence, profile, agent_id, utterance_id, index === last),
             () => _activeUtteranceId === utterance_id,
             TTS_PREFETCH_LOOKAHEAD,
             _discardPreparedSpeech,
+            _startBufferFilled,
           );
         } finally {
           if (_endSentenceQueueWait === endWait) _endSentenceQueueWait = null;
@@ -619,6 +649,10 @@ interface PreparedSpeech {
   audio: HTMLAudioElement;
   visemes: LipSyncFrame[] | null;
   deferredVisemes: Promise<LipSyncFrame[]> | null;
+  /** BF-930 A1: how long it plays: the server's `duration_ms` divided by the profile's
+   *  playback rate (`_playbackRate`); 0 when the duration is absent or not a positive
+   *  number. Emotional modulation at play time can change the rate (a stated limit). */
+  playMs: number;
 }
 
 /** AD-738 / AD-1071: synthesize ONE utterance via the server Piper backend, play
@@ -636,7 +670,7 @@ async function _synthesizeAndPlay(
   emotion: string | undefined,
   utterance_id: number,
 ): Promise<boolean> {
-  const prepared = await _prepareServerSpeech(text, profile, emotion);
+  const prepared = await _prepareServerSpeech(text, profile, emotion, agent_id);
   if (_activeUtteranceId !== utterance_id) { _discardPreparedSpeech(prepared); return false; }
   await _playPreparedSpeech(prepared, text, profile, agent_id, utterance_id);
   return true;
@@ -649,6 +683,7 @@ async function _prepareServerSpeech(
   text: string,
   profile: VoiceProfile | undefined,
   emotion: string | undefined,
+  agent_id: string | undefined,
 ): Promise<PreparedSpeech | null> {
   try {
     // AD-738e-1: pass v1 emotion name (resolved server-side) so the TTS
@@ -658,7 +693,7 @@ async function _prepareServerSpeech(
     // to the configured tts.voice_model on miss. BF-918: ask for the visemes
     // separately (POST /api/avatars/lipsync), so first audio does not wait for
     // rhubarb.
-    const _body: { text: string; defer_visemes: boolean; emotion?: string; voice_name?: string } = {
+    const _body: { text: string; defer_visemes: boolean; emotion?: string; voice_name?: string; agent_id?: string } = {
       text,
       defer_visemes: true,
     };
@@ -667,6 +702,11 @@ async function _prepareServerSpeech(
     }
     if (profile && typeof profile.voice_name === 'string' && profile.voice_name.length > 0) {
       _body.voice_name = profile.voice_name;
+    }
+    // AD-738f (#1868): the speaking crew member's id; the server resolves it to a role for a
+    // per-role voice (Kokoro) and ignores an id it does not know.
+    if (typeof agent_id === 'string' && agent_id.length > 0) {
+      _body.agent_id = agent_id;
     }
     const resp = await fetch('/api/avatars/tts', {
       method: 'POST',
@@ -693,6 +733,9 @@ async function _prepareServerSpeech(
       audio: new Audio(`/api/chat/attachments/${data.audio_attachment_id}`),
       visemes: deferred ? null : (Array.isArray(data.visemes) ? data.visemes : []),
       deferredVisemes: deferred ? _fetchDeferredVisemes(data.audio_attachment_id) : null,
+      playMs: typeof data.duration_ms === 'number' && Number.isFinite(data.duration_ms) && data.duration_ms > 0
+        ? data.duration_ms / _playbackRate(profile?.rate)
+        : 0,
     };
   } catch {
     _invalidateTtsStatus();
@@ -743,7 +786,7 @@ async function _playPreparedSpeech(
     _activeAudio = audio;
     const effective = _resolveEffectiveProfile(profile, agent_id);
     audio.volume = Math.max(0, Math.min(1, effective.volume ?? 0.8));
-    audio.playbackRate = Math.max(0.25, Math.min(4.0, effective.rate ?? 0.95));
+    audio.playbackRate = _playbackRate(effective.rate);
     try { (audio as any).preservesPitch = false; } catch { /* not supported */ }
     await new Promise<void>((resolve) => {
       let _settled = false;

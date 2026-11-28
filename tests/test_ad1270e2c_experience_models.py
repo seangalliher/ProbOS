@@ -205,7 +205,20 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {
                      'length_scale': 1.0,
                      'noise_w': 1.0,
                      'sentence_silence': 0.35,
-                     'sentence_pipelining_enabled': False},
+                     'sentence_pipelining_enabled': False,
+                     # AD-738g S1 (#1662) adds the nested Kokoro section after the
+                     # pre-move fields; these are KokoroTTSConfig's own defaults.
+                     'kokoro': {   'python_path': 'tools/kokoro/venv/Scripts/python',
+                                   'model_path': 'tools/kokoro/kokoro-v1.0.onnx',
+                                   'voices_path': 'tools/kokoro/voices-v1.0.bin',
+                                   'voice': 'af_heart',
+                                   'speed': 1.0,
+                                   'threads': 4,
+                                   'timeout_seconds': 30.0,
+                                   # AD-738f S1 (#1868): the Captain's per-role voices, empty by default.
+                                   'agent_voices': {},
+                                   # AD-738g S2 (#1662): the boot warm-up, on by default, inert unless the backend is kokoro.
+                                   'prewarm': True}},
     'WakeWordConfig': {   'wake_word_trainer_enabled': False,
                           'custom_model_filename': 'captain.onnx',
                           'retain_training_samples': False,
@@ -390,7 +403,9 @@ def test_approval_inbox_exclusive_lower_bound_survived_the_move() -> None:
 
 @pytest.mark.parametrize(
     ("model_name", "value"),
-    [("TTSConfig", "piper"), ("LipSyncConfig", "rhubarb")],
+    # AD-738g S1 (#1662): "kokoro" joins the TTS backend Literal; "espeak" stays rejected below.
+    # AD-738g S3a: "synthesizer" joins the lip-sync backend Literal.
+    [("TTSConfig", "piper"), ("TTSConfig", "kokoro"), ("LipSyncConfig", "rhubarb"), ("LipSyncConfig", "synthesizer")],
 )
 def test_backend_literals_accept_their_declared_alternative(
     model_name: str, value: str

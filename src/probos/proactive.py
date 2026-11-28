@@ -33,6 +33,7 @@ from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.crew_profile import Rank
 from probos.crew_utils import is_crew_agent
+from probos.cycle_trace import cycle_scope, result_cycle_id  # AD-1360 (#1828)
 from probos.cognitive.cognitive_agent import CognitiveAgent
 from probos.duty_schedule import DutySchedule
 from probos.event_persistence import ROUTED_CATEGORY
@@ -42,6 +43,7 @@ from probos.earned_agency import AgencyLevel, agency_from_rank, can_think_proact
 from probos.cognitive.circuit_breaker import CognitiveCircuitBreaker
 from probos.cognitive.dm_sanity_gate import apply_dm_sanity
 from probos.cognitive.action_accounting import settle_intended_actions  # BF-934
+from probos.cognitive.action_billets import withdrawal_reason  # BF-976
 from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_block  # BF-934
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
@@ -242,6 +244,23 @@ def carries_actionable_block(text: str) -> bool:
 
     An output that withdraws the observation with ``[NO_RESPONSE]`` but still carries one is read for its blocks, not discarded as silence."""
     return parse_proposal_block(text).valid or bool(split_notebook_blocks(text)[1])
+
+
+_BLOCK_BREAK = "\f"  # whitespace, not a line break: what a removed block leaves while the blocks are found (withdrawal_outside_blocks)
+
+
+def withdrawal_outside_blocks(text: str) -> str | None:
+    """BF-976 (#1807): the reason of the first ``[WITHDRAWN]`` line in *text* outside its notebook and proposal blocks, or None.
+
+    A marker inside one of those blocks is that block's own text and is carried out with it, as it was before the line existed: only a line the model wrote outside
+    them withdraws the observation. The blocks come out with the patterns the extractor takes them out with: the notebook blocks, then every strict proposal block,
+    filed or refused (it also removes ``[READ_NOTEBOOK]`` tags and ``[NOTE]`` blocks between the two, which this does not). The extractor joins the text around a removed
+    notebook block, so while the blocks are found each removed block is a form feed: whitespace, which the proposal pattern passes over as it passes over the join, and not
+    a line break, which could close a block early or make a closer that the joined text lacks. Then each becomes a line break for the parser, so that no marker forms across
+    a removed block and no reason runs on past one. A form feed in the text itself is a space first, as the parser reads it. A proposal tag that only the removal of a
+    notebook block completes is one the extractor finds and this does not (contract L7)."""
+    view = re.sub(PROPOSAL_PATTERN, _BLOCK_BREAK, _NOTEBOOK_PATTERN.sub(_BLOCK_BREAK, text.replace(_BLOCK_BREAK, " ")), flags=re.DOTALL)
+    return withdrawal_reason(view.replace(_BLOCK_BREAK, "\n"))
 
 
 def _as_read(text: Any) -> str:
@@ -1111,12 +1130,6 @@ class ProactiveCognitiveLoop:
             shadow_at(_admission, presented_id=agent.id, work_kind="proactive_cycle", seam=SEAM_PROACTIVE, origin="system", origin_id="proactive_cycle", refused=_stopped is not None)
             if _stopped is not None:
                 continue
-            # AD-486: Skip agents still in Birth Chamber (pre-graduation).
-            # Default-disabled chamber (no runtime.birth_chamber) treats
-            # all agents as graduated → zero behavior change.
-            chamber = getattr(rt, "birth_chamber", None)
-            if chamber is not None and not chamber.is_graduated(agent.id):
-                continue
             eligible_agents.append(agent)
 
         # AD-636: Calculate stagger delay
@@ -1423,6 +1436,9 @@ class ProactiveCognitiveLoop:
             # AD-1228 (A-6): a think that raised, or whose settle did not finish, returns its notices.
             if not standing_settled:
                 self._standing_interests.restore_notices(agent.id, standing_taken)
+        # AD-1360 (#1828): the think's cycle has ended; what this method posts for it below runs with the cycle's id
+        # bound again (cycle_scope), so the Ward Room records each post's episode against that cycle.
+        _cycle_id = result_cycle_id(result)
         if not result or not result.success or not result.result:
             # BF-228: Only count actual LLM errors toward LLM failure status,
             # not empty responses or chain-level issues.
@@ -1456,8 +1472,11 @@ class ProactiveCognitiveLoop:
         # BF-199: Extract text from leaked chain JSON
         from probos.utils.text_sanitize import sanitize_ward_room_text
         response_text = sanitize_ward_room_text(response_text)
-        # BF-934: a withdrawn observation that still carries a valid block is not silence.
-        if not response_text or ("[NO_RESPONSE]" in response_text and not carries_actionable_block(response_text)):
+        # BF-934: a withdrawn observation that still carries a valid block is not silence. BF-976 (#1807): a [WITHDRAWN] line outside those blocks withdraws the
+        # observation as [NO_RESPONSE] does, with or without the token, so that its reason is recorded and not posted; inside one it is that block's own text.
+        _withdrawal = withdrawal_outside_blocks(response_text)
+        _silenced = "[NO_RESPONSE]" in response_text or _withdrawal is not None
+        if not response_text or (_silenced and not carries_actionable_block(response_text)):
             # Record duty execution even if agent had nothing to report
             if duty and self._duty_tracker:
                 self._duty_tracker.record_execution(agent.agent_type, duty.duty_id)
@@ -1514,6 +1533,7 @@ class ProactiveCognitiveLoop:
                         }],
                         reflection=f"{callsign or agent.agent_type} reviewed context but had nothing to report.",
                         source=MemorySource.DIRECT,
+                        correlation_id=_cycle_id,  # AD-1360 S2b (#1828): the think's cycle (should_store rejects this shape)
                         anchors=AnchorFrame(
                             channel="duty_report",
                             duty_cycle_id=duty.duty_id if duty else "",
@@ -1530,10 +1550,13 @@ class ProactiveCognitiveLoop:
                     logger.debug("Failed to store no-response episode for %s", agent.agent_type, exc_info=True)
             # AD-488: Record no-response as event (rapid no-responses can also indicate loops)
             self._circuit_breaker.record_event(agent.id, "no_response", "")
-            await settle_intended_actions(self._runtime, agent, intent.id, getattr(result, "metadata", None), [], "no_response")
+            await settle_intended_actions(
+                self._runtime, agent, intent.id, getattr(result, "metadata", None), [],
+                "withdrawn" if _withdrawal is not None else "no_response", withdrawal=_withdrawal,
+            )
             return
 
-        _withdrawn = "[NO_RESPONSE]" in response_text  # BF-934: true only when the output carries a valid block (the gate above); see below
+        _withdrawn = _silenced  # BF-934: true only when the output carries a valid block (the gate above); see below. BF-976: or a [WITHDRAWN] line
 
         # BF-172: Suppress raw JSON intent payloads leaking from LLM mode-confusion
         stripped = response_text.lstrip()
@@ -1550,9 +1573,10 @@ class ProactiveCognitiveLoop:
         # AD-437: Extract and process structured actions from proactive response. BF-934: before the similarity (BF-032) and novelty
         # (AD-493) gates, which judge the observation that is left, as the Ward Room pipeline's order already does: a block attached
         # to a repeated observation is carried out, and the repeat is still not posted.
-        cleaned_text, actions_taken = await self._extract_and_execute_actions(
-            agent, response_text
-        )
+        with cycle_scope(_cycle_id):  # AD-1360: a reply, thread or DM a block posts is the cycle's
+            cleaned_text, actions_taken = await self._extract_and_execute_actions(
+                agent, response_text
+            )
         if cleaned_text != response_text:
             response_text = cleaned_text
         if _withdrawn:
@@ -1566,7 +1590,8 @@ class ProactiveCognitiveLoop:
             )
             if duty and self._duty_tracker:
                 self._duty_tracker.record_execution(agent.agent_type, duty.duty_id)
-            await settle_intended_actions(self._runtime, agent, intent.id, getattr(result, "metadata", None), actions_taken, "no_response" if _withdrawn else "empty_after_extraction")
+            _settle_reason = "withdrawn" if _withdrawal is not None else ("no_response" if _withdrawn else "empty_after_extraction")
+            await settle_intended_actions(self._runtime, agent, intent.id, getattr(result, "metadata", None), actions_taken, _settle_reason, withdrawal=_withdrawal)
             return
 
         # BF-032: Skip if too similar to agent's recent posts
@@ -1609,7 +1634,9 @@ class ProactiveCognitiveLoop:
             logger.debug("AD-573: Working memory observation record failed", exc_info=True)
 
         # Post to Ward Room — find agent's department channel
-        if await self._post_to_ward_room(agent, response_text):  # BF-934: True once a thread was created
+        with cycle_scope(_cycle_id):  # AD-1360: the observation's thread is the cycle's
+            _posted = await self._post_to_ward_room(agent, response_text)
+        if _posted:  # BF-934: True once a thread was created
             actions_taken.append({"type": "ward_room_post"})
         await settle_intended_actions(self._runtime, agent, intent.id, getattr(result, "metadata", None), actions_taken, "not_posted")
         self._last_proactive[agent.id] = time.monotonic()
@@ -1787,6 +1814,7 @@ class ProactiveCognitiveLoop:
                     }],
                     reflection=f"{callsign or agent.agent_type} observed: {thought_summary}",
                     source=MemorySource.DIRECT,
+                    correlation_id=_cycle_id,  # AD-1360 S2b (#1828): the think's cycle (branch unreachable, DECISIONS S2b)
                     anchors=AnchorFrame(
                         channel="duty_report",
                         duty_cycle_id=duty.duty_id if duty else "",

@@ -493,6 +493,7 @@ async def set_agent_voice_profile(
         try:
             import time as _time
             from probos.cognitive.episodic import resolve_sovereign_id
+            from probos.cycle_trace import issue_entry_id  # AD-1360 S2b (#1828)
             from probos.types import AnchorFrame, Episode
             sovereign_id = resolve_sovereign_id(agent)
             new_voice_dict = new_profile.to_dict()
@@ -516,6 +517,8 @@ async def set_agent_voice_profile(
                     f"{agent_id}; rationale recorded for learning."
                 ),
                 source="direct",
+                # AD-1360 S2b (#1828): the Captain's approval is an HXI request outside any cycle; its own id.
+                correlation_id=issue_entry_id(getattr(runtime, "cycle_registry", None), kind="hxi_request"),
                 anchors=AnchorFrame(
                     channel="hxi_profile",
                     trigger_type="voice_profile_change",
@@ -3476,20 +3479,24 @@ async def _agent_chat_impl(
     try:
         _perception_cfg = getattr(getattr(runtime, "config", None), "perception", None)
         if _perception_cfg is not None and getattr(_perception_cfg, "enabled", False):
-            # AD-733c-1: force-describe the latest captured frame before
-            # rendering the scene block. Best-effort + bounded (4s timeout
-            # via VisionConsumer.force_describe_current_frame). When the
-            # cache is empty or the LLM is slow, we silently fall back to
-            # whatever the WM already contains.
+            # AD-733c-1: force-describe the latest captured frame. BF-932
+            # (#1670): the describe is started, not awaited (bounded at 4 s
+            # inside VisionConsumer.force_describe_current_frame); this reply
+            # renders whatever the WM already contains. The fresh description
+            # is present once the describe lands in working memory; an
+            # immediate second DM may still get the sentinel.
             _consumer = getattr(runtime, "vision_consumer", None)
             if _consumer is not None and getattr(
                 _perception_cfg, "dm_force_describe_enabled", True,
             ):
-                _hook = "ran"  # BF-932: log-only
                 _t_hook0 = time.perf_counter()
                 try:
-                    await _consumer.force_describe_current_frame(timeout_s=4.0)
+                    from probos.perception.consumer import refresh_scene_in_background
+
+                    refresh_scene_in_background(_consumer, timeout_s=4.0)
+                    _hook = "scheduled"  # BF-932: log-only; set once the describe is started
                 except Exception:
+                    _hook = "failed"  # BF-932: log-only; starting the describe raised, nothing runs
                     logger.debug(
                         "AD-733c-1: force_describe raised for %s",
                         agent_id, exc_info=True,
@@ -3692,20 +3699,26 @@ async def _agent_chat_impl(
     # costume. The app-wide handler renders 403; the only ``except Exception``
     # below this point wraps the thread append, so the denial reaches it.
     _t_send0 = time.perf_counter()  # BF-932: log-only
-    result = None if _held_notice else await runtime.intent_bus.send(
-        intent, raise_on_denial=True,
-    )
-    _t_send1 = time.perf_counter()
-    # BF-932: one line per Captain DM: where its time went before the agent's turn and during it (milliseconds, monotonic
-    # clock). ``intent`` is the id the agent's own ``BF-932: dm turn`` line carries.
-    emit_line(
-        logger,
-        "BF-932: dm route intent=%s agent=%s thread_ms=%.0f prep_ms=%.0f hook=%s hook_ms=%.0f dispatch_ms=%.0f "
-        "send_ms=%.0f total_ms=%.0f sent=%s",
-        intent.id[:8], agent_id[:12], ms_between(_t_entry, _t_thread), ms_between(_t_thread, _t_vision), _hook,
-        ms_between(_t_hook0, _t_hook1), ms_between(_t_vision, _t_send0) - ms_between(_t_hook0, _t_hook1),
-        ms_between(_t_send0, _t_send1), ms_between(_t_entry, _t_send1), "no" if _held_notice else "yes",
-    )
+    # BF-977: the line is written whether the send returns or raises. ``sent`` is yes, no (a held thread: nothing
+    # sent) or raised (a denial or any other exception, which propagates unchanged).
+    _sent = "raised"
+    try:
+        result = None if _held_notice else await runtime.intent_bus.send(
+            intent, raise_on_denial=True,
+        )
+        _sent = "no" if _held_notice else "yes"
+    finally:
+        _t_send1 = time.perf_counter()
+        # BF-932: one line per Captain DM: where its time went before the agent's turn and during it (milliseconds,
+        # monotonic clock). ``intent`` is the id the agent's own ``BF-932: dm turn`` line carries.
+        emit_line(
+            logger,
+            "BF-932: dm route intent=%s agent=%s thread_ms=%.0f prep_ms=%.0f hook=%s hook_ms=%.0f dispatch_ms=%.0f "
+            "send_ms=%.0f total_ms=%.0f sent=%s",
+            intent.id[:8], agent_id[:12], ms_between(_t_entry, _t_thread), ms_between(_t_thread, _t_vision), _hook,
+            ms_between(_t_hook0, _t_hook1), ms_between(_t_vision, _t_send0) - ms_between(_t_hook0, _t_hook1),
+            ms_between(_t_send0, _t_send1), ms_between(_t_entry, _t_send1), _sent,
+        )
 
     callsign = ""
     if hasattr(runtime, 'callsign_registry'):
@@ -3767,6 +3780,7 @@ async def _agent_chat_impl(
     # see the same instance via ``self.ctx.sanity_gate``.
     sanity_gate = getattr(runtime, "dm_sanity_gate", None)
     from probos.cognitive.dm import DmReplyContext, DmReplyPipeline
+    from probos.cycle_trace import issue_entry_id, result_cycle_id  # AD-1360 (#1828)
     from probos.dm_reply import DmReply, ToolInvocations, require_rendered  # AD-1248
     _owned_steps_view = None
     _owned_steps_views: dict[
@@ -3839,6 +3853,9 @@ async def _agent_chat_impl(
         owned_steps_views=_owned_steps_views,
         owned_steps_feedback=_owned_steps_capture_feedback,
         plan_mode_gate=_plan_mode_gate,  # AD-1156
+        # AD-1360 (#1828): the agent cycle this reply came from; S2b: the route's own id when no cycle's id came back
+        # (a held turn, no reply, or a non-cognitive result).
+        cycle_id=result_cycle_id(result) or issue_entry_id(getattr(runtime, "cycle_registry", None), kind="hxi_dm"),
     ))
     await pipeline.run()
     response = pipeline.build_response()

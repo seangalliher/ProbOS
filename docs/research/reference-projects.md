@@ -31,7 +31,7 @@ Projects appear here only as technical design references. Positioning against th
 | GitHub Copilot coding agent | 2026-10-15 | checked | AD-1336 (#1558) Prior art |
 | GitHub Agentic Workflows (gh-aw; runs Copilot, Claude Code, Codex, Gemini or Pi in Actions) | 2026-10-30 | absorption | `gh-aw-absorption.md` (job architecture, safe outputs, threat detection, protected files, `min-integrity`, MCP gateway, audit and cost docs; `sandbox.md`, `permissions.md`; not `engines.md` or the ADRs); drove BF-943 (#1707), the protected-paths floor for the runtime writers |
 | OpenCode (magic context) | 2026-11-02 | absorption | `opencode-magic-context-absorption.md`; BF-946 (#1723) Prior Art, `prompts/bf-946-read-only-delivery-failure-continues.md` (checked: tool output over the configurable 2,000-line / 50 KB limits is truncated and saved to a file; the shell tool shows a truncated part and the saved file's path) |
-| SWE-agent | 2026-11-02 | checked | BF-946 (#1723) Prior Art, `prompts/bf-946-read-only-delivery-failure-continues.md` (the ACI file viewer works best showing 100 lines per turn; the editor has scroll and search commands); AD-360 builder guardrails (container-scoped isolation) |
+| SWE-agent | 2026-11-18 | checked | AD-1361 (#1743) Prior Art, `prompts/ad-1361-tool-results-state-the-whole-and-refusals-name-the-next-action.md` (the ACI page states the 100-line window, not whether the viewer gives a total); BF-946 (#1723) Prior Art, `prompts/bf-946-read-only-delivery-failure-continues.md` (the ACI file viewer works best showing 100 lines per turn; the editor has scroll and search commands); AD-360 builder guardrails (container-scoped isolation) |
 | Aider | 2026-10-18 | checked | AD-360 (pre-edit dirty commit, edit-lint-test-reflect); AD-989 (lexical search); BF-904a (#1585) Prior Art, `prompts/bf-904a-native-build-git-hardening.md` (`--git-commit-verify` default False) |
 | Cline | 2026-10-16 | checked | command auto-approval for AD-1328 (#1530), `prompts/ad-1328-s1-command-policy-core.md` (model-flagged `requires_approval`, no fixed allowlist); AD-360 (shadow git checkpoints, workspace access tiers) |
 | Cursor | 2026-11-02 | checked | AD-1356 S2 (#1722) Prior Art, `prompts/ad-1356-s2-tool-effect-table.md` (Auto-review: allowlisted calls run, calls that can be sandboxed run in a sandbox, all other calls go to a classifier subagent; its docs say Auto-review is not a security boundary); AD-989 (lexical search); also named as an AgentSkills.io adopter |
@@ -55,10 +55,11 @@ Projects appear here only as technical design references. Positioning against th
 
 | Project | Last reviewed | Depth | Where recorded |
 |---|---|---|---|
-| RAGFlow | 2026-05-08 | absorption | `ragflow-absorption.md` |
-| LoCoMo benchmark | 2026-05-08 | absorption | `locomo-benchmark-absorption.md` |
+| RAGFlow | 2026-11-20 | checked | `ragflow-absorption.md`; BF-984 (#1830) Prior Art, `prompts/bf-984-recall-gate-every-read.md` (a search found nothing on RAGFlow retrieval-time filtering; nothing new) |
+| LoCoMo benchmark | 2026-11-26 | passing | `memo-memory-as-a-model-absorption.md` Prior art (from search summaries, not verified against the paper: the adversarial category tests abstention on false premises, already covered by `MemoryAbstentionProbe`; it has no hard-negative distractor arm, so nothing new for AD-1362); first absorbed in `locomo-benchmark-absorption.md` (2026-05-08) |
 | Memvid | 2026-10-22 | absorption | `memvid-evaluation.md`; AD-1341 S1 (#1569) Prior Art (append-only frames match the content-hash key; nothing new) |
 | AI Meets Brain memory survey (arXiv 2512.23343) | 2026-10-24 | absorption | `agent-memory-survey-absorption.md`; AD-1341 S2 (#1569) Prior Art, `prompts/ad-1341-s2-inherited-label.md` (abstract only; nothing on inheritance labelling) |
+| MeMo, Memory as a Model (Quek et al., arXiv 2605.15156; arunv3rma/MeMo, MIT) | 2026-11-26 | absorption | `memo-memory-as-a-model-absorption.md` (the paper HTML, the README, the structured multi-turn loop and its prompts, the synthesis prompts and the negative-sampling scripts, at `a679d322cf77`); drafts for AD-1362 (hard-negative recall trial) and AD-1363 (structured recall protocol). Memory in weights rejected for crew memory (the Captain, 2026-11-26) |
 | Governed Collaborative Memory (Cuadros et al., arXiv 2605.04264; selection regimes for shared memory) | 2026-10-25 | absorption | `coral-governed-memory-absorption.md` (read in full); draft amendments for the AD-1336 (#1558) child 8 graduation rule and for keeping declined proposals at intake |
 
 ## Protocols and standards (interval: 180 days)
@@ -79,7 +80,7 @@ Projects appear here only as technical design references. Positioning against th
 
 | Project | Last reviewed | Depth | Where recorded |
 |---|---|---|---|
-| Kokoro / misaki / HeadTTS / mlx-audio | 2026-10-25 | checked | AD-738g (#1662) Prior Art |
+| Kokoro / misaki / HeadTTS / mlx-audio | 2026-11-28 | checked | AD-738g (#1662) Prior Art; S1 contract `prompts/ad-738g-s1-local-kokoro-voice.md`: kokoro-onnx 0.6.1 and its dependencies (phonemizer GPL-3; espeakng-loader bundles espeak-ng with no licence file), model-files-v1.0 hashes from the Hugging Face LFS ids, and that release's `kokoro-v1.0.onnx` has no `duration` output. S3a contract `prompts/ad-738g-s3a-synthesizer-timed-lipsync.md`: release `model-files-v1.1` re-exports the same weights with a `duration` output that kokoro-onnx 0.6.1 reads (`has_timings`, `create_timed`); its asset digests from the GitHub API; HeadTTS's viseme timing offsets (`deltaStart` -10 ms, `deltaEnd` +10 ms) |
 
 ## Research lines (interval: 180 days)
 

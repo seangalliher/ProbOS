@@ -1522,10 +1522,16 @@ def test_committed_baseline_records_the_measured_surface(
     # owned 297 -> 296, own_models 229 -> 228, and the check prints names=309.
     # AD-1346 M3c (#1604) adds the owned model AdmissionConfig: public_names 309 -> 310, owned 296 -> 297,
     # own_models 228 -> 229, and the check prints names=310.
-    assert counts["public_names"] == 310  # AD-1346 M3c (#1604): AdmissionConfig
-    assert counts["owned"] == 297  # AD-1346 M3c (#1604): AdmissionConfig is owned
+    # AD-1355 S1 (#1700) removes the owned model HolodeckBirthChamberConfig: public_names 310 -> 309,
+    # owned 297 -> 296, own_models 229 -> 228, and the check prints names=309.
+    # #1414 A3 adds the owned function drop_null_sections, which load_config and the HXI config save share:
+    # public_names 309 -> 310, owned 296 -> 297, and the check prints names=310.
+    # AD-738g S1 (#1662) adds the owned model KokoroTTSConfig: public_names 310 -> 311, owned 297 -> 298,
+    # own_models 228 -> 229, and the check prints names=311.
+    assert counts["public_names"] == 311  # AD-738g S1 (#1662): KokoroTTSConfig
+    assert counts["owned"] == 298  # AD-738g S1 (#1662): KokoroTTSConfig is owned
     assert counts["incidental"] == 13
-    assert counts["own_models"] == 229  # AD-1346 M3c (#1604): AdmissionConfig
+    assert counts["own_models"] == 229  # AD-738g S1 (#1662): KokoroTTSConfig
     # AD-1152 adds only the default-False event_correlation_enabled leaf.
     # AD-1190 adds the four default-None delegation_tree_max_* ceilings (1787 -> 1791).
     # AD-1189 adds the default-0 deferred_tool_schema_threshold_bytes (1791 -> 1792).
@@ -1568,11 +1574,21 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1346 M3c (#1604) adds AdmissionConfig.shadow_enabled and SystemConfig.admission (1878 -> 1880).
     # AD-1356 S4 (#1722) adds ApprovalInboxConfig's three agent_work_*_decider fields (1880 -> 1883).
     # BF-957 (#1760) adds RecordsConfig's three git_* doctor thresholds (1883 -> 1886).
-    assert counts["field_definitions"] == 1886  # AD-1206 intentionally adds github_repository.
+    # BF-962 (#1792) removes orientation.populate_ward_room_department, which nothing read (1886 -> 1885).
+    # AD-1360 (#1828) adds security.memory.correlation_cutoff (1885 -> 1886).
+    # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig's eight fields and SystemConfig.holodeck_birth_chamber (1886 -> 1877).
+    # AD-738g S1 (#1662) adds KokoroTTSConfig's seven fields and TTSConfig.kokoro (1877 -> 1885).
+    # AD-738f S1 (#1868) adds KokoroTTSConfig.agent_voices (1885 -> 1886).
+    # BF-932 (#1670) adds system.loop_stall_warn_seconds (1886 -> 1887).
+    # AD-738g S2 (#1662) adds KokoroTTSConfig.prewarm (1887 -> 1888).
+    assert counts["field_definitions"] == 1888  # AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
-    assert len(baseline["names"]) == 310  # AD-1346 M3c (#1604): AdmissionConfig (309 -> 310)
-    assert len(baseline["models"]) == 230  # AD-1346 M3c (#1604): AdmissionConfig (229 -> 230)
+    # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).
+    # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig (310 -> 309).
+    # AD-738g S1 (#1662) adds KokoroTTSConfig (310 -> 311, 229 -> 230).
+    assert len(baseline["names"]) == 311  # AD-738g S1 (#1662): KokoroTTSConfig (310 -> 311)
+    assert len(baseline["models"]) == 230  # AD-738g S1 (#1662): KokoroTTSConfig (229 -> 230)
 
 
 def test_committed_baseline_records_the_awkward_models(
@@ -1808,7 +1824,10 @@ def test_check_is_green_on_the_committed_baseline() -> None:
     assert proc.returncode == 0, proc.stderr
     assert "config facade check passed" in proc.stdout
     # AD-1270 (#1324) slice 4c removes BootCampPhaseConfig (names=310 -> names=309).
-    assert "names=310" in proc.stdout  # AD-1346 M3c (#1604): AdmissionConfig (names=309 -> names=310)
+    # AD-1346 M3c (#1604) adds AdmissionConfig (names=309 -> names=310).
+    # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig (names=310 -> names=309).
+    # AD-738g S1 (#1662) adds KokoroTTSConfig (names=310 -> names=311).
+    assert "names=311" in proc.stdout  # AD-738g S1 (#1662): KokoroTTSConfig (names=310 -> names=311)
 
 
 def test_config_facade_runs_between_the_other_two_config_phases() -> None:

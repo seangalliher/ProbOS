@@ -47,6 +47,7 @@ from probos.config_models.experience import (
     DiscordConfig,
     GroupChatConfig,
     KnowledgeBrowserConfig,
+    KokoroTTSConfig,
     LipSyncConfig,
     OnboardingConfig,
     ScreenStreamConfig,
@@ -134,7 +135,6 @@ from probos.config_models.crew import (
     DutyDefinition,
     EPSDepartmentConfig,
     FirewallConfig,
-    HolodeckBirthChamberConfig,
     HolodeckScenarioConfig,
     HolodeckTeamSimulationConfig,
     MemorySecurityConfig,
@@ -2304,13 +2304,14 @@ class PerceptionConfig(BaseModel):
         description="AD-742a (Wave 174): LLM tier for per-frame supervisor-flagged describe calls. Falls back to vision_tier when unconfigured (which itself honest-degrades).",
     )
 
-    # AD-733c-1 (Wave 172): DM-receive force-describe of the latest cached frame
-    # before the agent's reply is composed. 4s wall-clock timeout enforced by
-    # VisionConsumer.force_describe_current_frame. Default True so the
-    # subsystem benefits from fresh-frame grounding out of the box; operator
-    # can disable for cost-discipline experiments.
+    # AD-733c-1 (Wave 172): DM-receive force-describe of the latest cached frame.
+    # BF-932 (#1670): the DM route starts it in the background and the reply
+    # never waits for it; 4s wall-clock deadline enforced by
+    # VisionConsumer.force_describe_current_frame. A group round still awaits
+    # it. Default True so the subsystem benefits from fresh-frame grounding out
+    # of the box; operator can disable for cost-discipline experiments.
     dm_force_describe_enabled: bool = Field(default=True,
-        description="On every DM, synchronously describe the latest captured frame before composing the reply (4s timeout floor).",
+        description="On every DM, start a describe of the latest captured frame in the background; the reply never waits for it (4s deadline). A group round still awaits it.",
     )
 
     # AD-1055 (Wave): prompt-injection freshness window. A latest vision
@@ -3944,7 +3945,6 @@ class SystemConfig(BaseModel):
     quality_trigger: QualityTriggerConfig = QualityTriggerConfig()  # AD-564
     quality_router: QualityRouterConfig = QualityRouterConfig()  # AD-565
     onboarding: OnboardingConfig = OnboardingConfig()
-    holodeck_birth_chamber: HolodeckBirthChamberConfig = HolodeckBirthChamberConfig()
     holodeck_scenarios: HolodeckScenarioConfig = HolodeckScenarioConfig()
     team_simulations: HolodeckTeamSimulationConfig = HolodeckTeamSimulationConfig()
     skill_requests: SkillRequestConfig = SkillRequestConfig()  # AD-906
@@ -4154,6 +4154,16 @@ class SystemConfig(BaseModel):
         return v
 
 
+def drop_null_sections(document: dict[str, Any]) -> dict[str, Any]:
+    """Return ``document`` without its top-level ``None`` values.
+
+    YAML sections with all values commented out parse as key: None; dropping them lets pydantic use
+    the section's defaults instead of failing validation. load_config and the HXI config save
+    (routers/config.py, #1414 item 3) share this rule.
+    """
+    return {k: v for k, v in document.items() if v is not None}
+
+
 def load_config(path: str | Path) -> SystemConfig:
     """Load and validate system config from a YAML file."""
     path = Path(path)
@@ -4161,7 +4171,4 @@ def load_config(path: str | Path) -> SystemConfig:
         return SystemConfig()
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
-    # YAML sections with all values commented out parse as key: None.
-    # Remove these so pydantic uses defaults instead of failing validation.
-    raw = {k: v for k, v in raw.items() if v is not None}
-    return SystemConfig.model_validate(raw)
+    return SystemConfig.model_validate(drop_null_sections(raw))

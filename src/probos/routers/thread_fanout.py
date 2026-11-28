@@ -383,6 +383,11 @@ def _resolve_callsigns(runtime: Any, agent_ids: list[str]) -> dict[str, str]:
     return out
 
 
+# BF-932 (#1670): one deadline for a group round's whole describe stage: the wait for the scene refreshes already
+# running and the round's own describe together, the bound the base gave its one describe.
+_GROUP_DESCRIBE_DEADLINE_S = 4.0
+
+
 async def _maybe_force_describe_frame(runtime: Any) -> None:
     """AD-978: describe the latest captured frame ONCE for a group round.
 
@@ -395,6 +400,18 @@ async def _maybe_force_describe_frame(runtime: Any) -> None:
     ``dm_force_describe_enabled`` (mirrors the 1:1 gate). Tier-2 honest-degrade:
     any failure logs at debug and the round proceeds with whatever the ambient
     describe last left in the rings.
+
+    BF-932 (#1670): the DM route starts its describe in the background and does
+    not wait for it. Before its own describe the round waits, up to its
+    deadline, for any refresh already running on this loop when it
+    dispatches, so that refresh is in working memory before the prompts are
+    composed and that race cannot give the prompts and the episodes
+    different frames (review round 2, R2-F1). Two residuals stay (design B,
+    #1670): an observation that starts landing after dispatch can still
+    reach the episode's late ``latest()`` read, and a refresh, or its
+    storage write, that overruns the deadline is not waited for past it.
+    Both waits share ``_GROUP_DESCRIBE_DEADLINE_S``; the round's own describe gets
+    only the time left and is skipped when none is left.
     """
     try:
         _cfg = getattr(getattr(runtime, "config", None), "perception", None)
@@ -403,7 +420,13 @@ async def _maybe_force_describe_frame(runtime: Any) -> None:
         _consumer = getattr(runtime, "vision_consumer", None)
         if _consumer is not None and getattr(_cfg, "dm_force_describe_enabled", True):
             try:
-                await _consumer.force_describe_current_frame(timeout_s=4.0)
+                from probos.perception.consumer import await_scene_refreshes
+
+                _left = await await_scene_refreshes(timeout_s=_GROUP_DESCRIBE_DEADLINE_S)
+                if _left > 0:
+                    await _consumer.force_describe_current_frame(timeout_s=_left)
+                else:
+                    logger.debug("BF-932: a scene refresh outlasted the round's describe deadline; round proceeds")
             except Exception:
                 logger.debug("AD-978: force_describe raised; round proceeds", exc_info=True)
     except Exception:
