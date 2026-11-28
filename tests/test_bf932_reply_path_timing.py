@@ -18,6 +18,7 @@ from probos.cognitive.cognitive_agent import CognitiveAgent
 from probos.cognitive.concurrency_manager import ConcurrencyManager
 from probos.cognitive.llm_client import MockLLMClient
 from probos.config import CognitiveConfig
+from probos.perception import consumer as consumer_module
 from probos.routers import agents as agents_router
 from probos.routers.agents import agent_chat
 from probos.security.pii_redaction import PIIRedactor
@@ -124,9 +125,19 @@ def _runtime(order: list[str], *, perception: bool = True, fail: bool = False, f
     return runtime
 
 
+async def drain_scene_refreshes() -> None:
+    """BF-932 S1: end the scene refreshes started on this loop that nothing waited for (the DM route's)."""
+    loop = asyncio.get_running_loop()
+    started = [task for task in list(consumer_module._SCENE_REFRESH_TASKS) if task.get_loop() is loop]
+    await asyncio.gather(*started, return_exceptions=True)
+
+
 async def _dm(runtime):
-    with _CREW_PATCH:
-        return await agent_chat("test-id", _req(), runtime)
+    try:
+        with _CREW_PATCH:
+            return await agent_chat("test-id", _req(), runtime)
+    finally:
+        await drain_scene_refreshes()  # BF-932 S1: the route no longer waits for the describe it starts
 
 
 @built
@@ -140,9 +151,11 @@ async def test_r1_a_captain_dm_writes_one_route_line_with_each_step_and_the_inte
     line = _one(_lines(caplog, _ROUTE))
     sent = runtime.intent_bus.send.call_args.args[0]
     assert _field(line, "intent") == sent.id[:8] and _field(line, "agent") == "test-id"
-    assert _field(line, "hook") == "ran" and _field(line, "sent") == "yes"
-    assert float(_field(line, "hook_ms")) >= 25 and float(_field(line, "send_ms")) >= 25
-    assert float(_field(line, "total_ms")) >= 50
+    # BF-932 S1: the route starts the describe and does not wait for it, so hook says scheduled and the stub's 30 ms
+    # sleep is no longer inside hook_ms or total_ms; only the send's 30 ms sleep is on the route.
+    assert _field(line, "hook") == "scheduled" and _field(line, "sent") == "yes"
+    assert float(_field(line, "hook_ms")) >= 0 and float(_field(line, "send_ms")) >= 25
+    assert float(_field(line, "total_ms")) >= 25
     for name in ("thread_ms", "prep_ms", "dispatch_ms"):
         float(_field(line, name))
 
@@ -168,7 +181,9 @@ async def test_r3_a_hook_that_raises_is_still_timed_and_the_reply_still_goes_out
     answer = await _dm(runtime)
     runtime.intent_bus.send.assert_awaited_once()
     line = _one(_lines(caplog, _ROUTE))
-    assert _field(line, "hook") == "ran" and answer["response"] == "Acknowledged."
+    # BF-932 S1: starting the describe succeeded, so hook says scheduled; the describe's own failure ends its background
+    # task (the done callback logs it) and the reply goes out. A failure to start it says failed (V4).
+    assert _field(line, "hook") == "scheduled" and answer["response"] == "Acknowledged."
 
 
 @pytest.mark.asyncio
@@ -177,7 +192,8 @@ async def test_r4_the_routes_order_cap_and_reply_are_unchanged() -> None:
     runtime = _runtime(order)
     answer = await _dm(runtime)
     runtime.intent_bus.send.assert_awaited_once()
-    assert order == ["consumer", "send"] and runtime.vision_consumer.timeouts == [4.0]
+    # BF-932 S1: the describe runs as its own task, so the route no longer orders it before the send; _dm ends it.
+    assert sorted(order) == ["consumer", "send"] and runtime.vision_consumer.timeouts == [4.0]
     assert runtime.intent_bus.send.call_args.kwargs == {"raise_on_denial": True}
     assert answer["response"] == "Acknowledged."
 

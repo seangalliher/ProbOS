@@ -2696,7 +2696,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3535f3f4bf32ed1c4b22050b8bd7f2f1118127031391371f59d4865b716e183f
+    schema_sha256: d51055165ba248fc674a45ffbf772dd2431cc5ab64d3c43067d9b7d354df9ca1
     fields:
     - {default: 'False', name: enabled}
     - {default: <required>, has_default_factory: true, name: camera}
@@ -3429,7 +3429,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: e976640a4b3ebd5c384a3ccbba93d72461b181875fc3dec52e0c65b2a0b651b0
+    schema_sha256: 6597e68ea9baeeb0dd9694c688d4fa017a24511b37e0a6cdfe91f731b8874b8f
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

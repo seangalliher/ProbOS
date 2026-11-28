@@ -295,7 +295,7 @@ async def test_t4_denied_send_writes_one_route_line_with_sent_raised(caplog: pyt
     lines = _lines(caplog, _ROUTE)
     assert len(lines) == 1, lines
     assert _field(lines[0], "sent") == "raised"
-    assert _field(lines[0], "hook") == "ran"
+    assert _field(lines[0], "hook") == "scheduled"  # BF-932 S1: the describe was started; a denied send does not change it
     assert float(_field(lines[0], "send_ms")) >= 0.0
 
 

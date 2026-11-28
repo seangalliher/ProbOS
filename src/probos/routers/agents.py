@@ -3479,20 +3479,24 @@ async def _agent_chat_impl(
     try:
         _perception_cfg = getattr(getattr(runtime, "config", None), "perception", None)
         if _perception_cfg is not None and getattr(_perception_cfg, "enabled", False):
-            # AD-733c-1: force-describe the latest captured frame before
-            # rendering the scene block. Best-effort + bounded (4s timeout
-            # via VisionConsumer.force_describe_current_frame). When the
-            # cache is empty or the LLM is slow, we silently fall back to
-            # whatever the WM already contains.
+            # AD-733c-1: force-describe the latest captured frame. BF-932
+            # (#1670): the describe is started, not awaited (bounded at 4 s
+            # inside VisionConsumer.force_describe_current_frame); this reply
+            # renders whatever the WM already contains. The fresh description
+            # is present once the describe lands in working memory; an
+            # immediate second DM may still get the sentinel.
             _consumer = getattr(runtime, "vision_consumer", None)
             if _consumer is not None and getattr(
                 _perception_cfg, "dm_force_describe_enabled", True,
             ):
-                _hook = "ran"  # BF-932: log-only
                 _t_hook0 = time.perf_counter()
                 try:
-                    await _consumer.force_describe_current_frame(timeout_s=4.0)
+                    from probos.perception.consumer import refresh_scene_in_background
+
+                    refresh_scene_in_background(_consumer, timeout_s=4.0)
+                    _hook = "scheduled"  # BF-932: log-only; set once the describe is started
                 except Exception:
+                    _hook = "failed"  # BF-932: log-only; starting the describe raised, nothing runs
                     logger.debug(
                         "AD-733c-1: force_describe raised for %s",
                         agent_id, exc_info=True,
