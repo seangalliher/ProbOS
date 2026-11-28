@@ -71,6 +71,58 @@ def _log_abandoned_force_describe(work: asyncio.Task[str | None]) -> None:
         )
 
 
+# BF-932 (#1670): the scene refreshes that the DM route started and did not wait for. Each task is held here until it
+# ends, so none is garbage collected while it runs; the group round waits for them (await_scene_refreshes).
+_SCENE_REFRESH_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _end_scene_refresh(task: asyncio.Task[Any]) -> None:
+    """BF-932: the done callback of a background scene refresh: release the task and log its failure once."""
+    _SCENE_REFRESH_TASKS.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        logger.warning("BF-932: background scene refresh failed: %r", error, exc_info=error)
+
+
+def refresh_scene_in_background(consumer: Any, *, timeout_s: float = 4.0) -> asyncio.Task[Any]:
+    """BF-932 (#1670): start ``consumer.force_describe_current_frame`` and return without waiting for it.
+
+    The caller renders the working memory as it is. The fresh description is present once the describe lands in
+    working memory; an immediate second DM may still get the sentinel. BF-977's deadline and single-flight permit
+    apply inside the call, unchanged: a refresh started while another holds the permit returns ``None`` at once. The
+    deadline bounds the describe, not a cancellation: a cancelled refresh waits for BF-977's step to end. Call it on
+    the running loop.
+    """
+    task = asyncio.get_running_loop().create_task(consumer.force_describe_current_frame(timeout_s=timeout_s))
+    _SCENE_REFRESH_TASKS.add(task)
+    task.add_done_callback(_end_scene_refresh)
+    return task
+
+
+async def await_scene_refreshes(*, timeout_s: float) -> float:
+    """BF-932 (#1670): wait up to ``timeout_s`` for the scene refreshes still running on this loop; return the time left.
+
+    The group round calls it before its own describe, so it waits, up to its deadline, for any refresh already running
+    when it dispatches (one a DM started), and that race cannot give the round's prompts and its episodes different
+    frames (review round 2, R2-F1). Two residuals stay (design B, #1670): an observation that starts landing after the
+    round has dispatched can still reach the episode's late ``latest()`` read in ``routers/thread_fanout.py``, and a
+    refresh, or its storage write, that overruns the deadline is not waited for past it. Returns all of ``timeout_s`` when no refresh is running, 0.0 when one is still running at the timeout,
+    otherwise the seconds left. It never cancels a refresh (each stays held until it ends) and raises nothing of its
+    own; a refresh's failure is logged once by its done callback. A refresh of another loop is not waited for.
+    """
+    loop = asyncio.get_running_loop()
+    running = [task for task in list(_SCENE_REFRESH_TASKS) if not task.done() and task.get_loop() is loop]
+    if not running:
+        return timeout_s
+    started = loop.time()
+    _done, pending = await asyncio.wait(running, timeout=timeout_s)
+    if pending:
+        return 0.0
+    return max(0.0, timeout_s - (loop.time() - started))
+
+
 # Per-(runtime, agent) WorkingMemory instances keyed by agent_id.
 # Module-scoped because the consumer is runtime-singleton — one runtime
 # owns one camera and dispatches to N agents.

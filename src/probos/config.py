@@ -2303,13 +2303,14 @@ class PerceptionConfig(BaseModel):
         description="AD-742a (Wave 174): LLM tier for per-frame supervisor-flagged describe calls. Falls back to vision_tier when unconfigured (which itself honest-degrades).",
     )
 
-    # AD-733c-1 (Wave 172): DM-receive force-describe of the latest cached frame
-    # before the agent's reply is composed. 4s wall-clock timeout enforced by
-    # VisionConsumer.force_describe_current_frame. Default True so the
-    # subsystem benefits from fresh-frame grounding out of the box; operator
-    # can disable for cost-discipline experiments.
+    # AD-733c-1 (Wave 172): DM-receive force-describe of the latest cached frame.
+    # BF-932 (#1670): the DM route starts it in the background and the reply
+    # never waits for it; 4s wall-clock deadline enforced by
+    # VisionConsumer.force_describe_current_frame. A group round still awaits
+    # it. Default True so the subsystem benefits from fresh-frame grounding out
+    # of the box; operator can disable for cost-discipline experiments.
     dm_force_describe_enabled: bool = Field(default=True,
-        description="On every DM, synchronously describe the latest captured frame before composing the reply (4s timeout floor).",
+        description="On every DM, start a describe of the latest captured frame in the background; the reply never waits for it (4s deadline). A group round still awaits it.",
     )
 
     # AD-1055 (Wave): prompt-injection freshness window. A latest vision

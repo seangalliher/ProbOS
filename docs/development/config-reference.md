@@ -2152,7 +2152,7 @@ AD-733: visual sensor input from operator-side capture devices.
 | `wm_persistence_enabled` | `bool` | `True` | — | AD-742f: persist VisionWorkingMemory rings to data/perception_wm.db so Captain's per-agent visual history survives restart. Set False to operate in-memory only (legacy behavior). |
 | `vision_tier` | `str` | `'vision'` | — | LLM tier name for narrative / proactive-observer vision calls (AD-733b scene-introduction + high-novelty triggers). Falls back to standard/deep behavior if vision_fast is unset. |
 | `vision_fast_tier` | `str` | `'vision_fast'` | — | AD-742a (Wave 174): LLM tier for per-frame supervisor-flagged describe calls. Falls back to vision_tier when unconfigured (which itself honest-degrades). |
-| `dm_force_describe_enabled` | `bool` | `True` | — | On every DM, synchronously describe the latest captured frame before composing the reply (4s timeout floor). |
+| `dm_force_describe_enabled` | `bool` | `True` | — | On every DM, start a describe of the latest captured frame in the background; the reply never waits for it (4s deadline). A group round still awaits it. |
 | `prompt_freshness_seconds` | `float` | `120.0` | ≥ 0.0, ≤ 86400.0 | A vision observation older than this many seconds is treated as no-current-data (camera off) for prompt injection. 0 = disable the freshness guard (legacy behavior). |
 | `engaged_idle_seconds` | `float` | `300.0` | ≥ 30.0, ≤ 3600.0 | ENGAGED -> AMBIENT after this many seconds of no DM activity. Default 5 min. |
 | `ambient_idle_seconds` | `float` | `1800.0` | ≥ 60.0, ≤ 86400.0 | AMBIENT -> DORMANT after this many seconds in AMBIENT with no engagement signal. Default 30 min. |
