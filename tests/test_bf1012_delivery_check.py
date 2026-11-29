@@ -610,14 +610,14 @@ def _recorded(plan: SpeechDelivery, ok: int, degraded: int, speed: float | None)
             0, 1,
             "Delivery: planned for Kokoro at speed 1.03. The rule's pitch 1.05 cannot be applied. "
             "Kokoro has no pitch or volume control. 1 of 2 changes can be delivered on this voice. "
-            "1 of 1 synthesis request failed on the server.",
+            "1 of 1 synthesis request failed on the server (matched to this reply by agent, intent and time).",
             id="one-request-failed",
         ),
         pytest.param(
             0, 3,
             "Delivery: planned for Kokoro at speed 1.03. The rule's pitch 1.05 cannot be applied. "
             "Kokoro has no pitch or volume control. 1 of 2 changes can be delivered on this voice. "
-            "3 of 3 synthesis requests failed on the server.",
+            "3 of 3 synthesis requests failed on the server (matched to this reply by agent, intent and time).",
             id="every-request-failed",
         ),
     ],

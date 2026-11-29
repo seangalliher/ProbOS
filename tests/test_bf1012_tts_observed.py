@@ -6,7 +6,8 @@ What is proven here:
 * the route counts each TTS request (one POST: a whole reply, or one sentence when pipelined) that was
   synthesized, and each that degraded, per registry-resolved speaker, and records nothing without one;
 * the recording changes no part of the response (status, headers, body), whatever the store does;
-* a new emotion, or a reply scored after the record began, starts a new record;
+* a new emotion, or a reply scored after the record began, starts a new record; a request that began before
+  the reply was scored belongs to an earlier reply and is not recorded;
 * the next-turn note says "synthesis recorded" only for a matching record (same backend, same emotion,
   first request started after scoring), worded as a match by agent, intent and time;
 * the cross-seam: a reply through ``DmReplyPipeline`` steps 7 and 9, speech through ``POST /api/avatars/tts``
@@ -15,6 +16,7 @@ What is proven here:
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import io
 import logging
@@ -237,7 +239,9 @@ async def test_two_agents_do_not_share_a_record(speech: Any) -> None:
     assert {agent: seen.requests_ok for agent, seen in runtime.tts_observations.items()} == {"a": 3, "b": 2}
 
 
-async def test_a_new_emotion_or_a_newer_reply_starts_a_new_record(speech: Any) -> None:
+async def test_a_new_emotion_starts_a_new_record_and_a_request_begun_before_scoring_is_not_recorded(
+    speech: Any,
+) -> None:
     client, runtime, _voice = speech
 
     for sentence in ("One.", "Two."):
@@ -254,12 +258,12 @@ async def test_a_new_emotion_or_a_newer_reply_starts_a_new_record(speech: Any) -
     await _speak(client, "Four.", agent="a", emotion="reassuring")
     assert runtime.tts_observations["a"].requests_ok == 2
 
-    # A reply scored after the record began is a newer reply: its audio starts a new record.
+    # A reply scored after this request began is a newer reply: the request belongs to an earlier one.
+    before = runtime.tts_observations["a"]
     runtime.divergence_results["a"] = _scored("reassuring", planned_at=time.time() + 3600.0)
     await _speak(client, "Five.", agent="a", emotion="reassuring")
-    newer = runtime.tts_observations["a"]
-    assert newer.requests_ok == 1
-    assert newer.first_at == newer.last_at
+    after = runtime.tts_observations["a"]
+    assert (after.requests_ok, after.first_at, after.last_at) == (2, before.first_at, before.last_at)
 
 
 def test_a_record_keeps_its_start_and_begins_again_only_after_the_scoring_time() -> None:
@@ -390,8 +394,8 @@ async def test_the_note_says_synthesized_only_for_the_scored_reply(speech: Any) 
 
     # The audio came from another backend than the one scored.
     voice.name = "piper"
-    await _speak(client, "Three.", agent="a", emotion="playful")
     runtime.divergence_results["a"] = _scored("playful", planned_at=1.0)
+    await _speak(client, "Three.", agent="a", emotion="playful")
     other_backend = agent._build_divergence_note_suffix()
     assert runtime.tts_observations["a"].backend == "piper", "the probe's premise: the record is Piper's"
     assert "Delivery: planned for Kokoro at speed 1.03." in other_backend
@@ -421,7 +425,7 @@ async def test_a_whole_reply_in_one_request_counts_one_request_and_pipelined_sen
     assert "recorded at speed 1.03 over 3 requests (matched" in agent._build_divergence_note_suffix()
 
 
-async def test_a_request_that_started_before_the_reply_was_scored_is_not_matched_to_it(speech: Any) -> None:
+async def test_a_request_that_started_before_the_reply_was_scored_is_not_recorded(speech: Any) -> None:
     _client, runtime, _voice = speech
     agent = _observation_agent("a", runtime)
     runtime.divergence_results["a"] = _scored("playful", planned_at=100.0)
@@ -433,7 +437,7 @@ async def test_a_request_that_started_before_the_reply_was_scored_is_not_matched
 
     record(started=99.0, now=101.0)  # an earlier reply's request: began before scoring, completed after
     earlier = agent._build_divergence_note_suffix()
-    assert runtime.tts_observations["a"].first_at == 99.0, "the probe's premise: the record starts at the start"
+    assert "a" not in runtime.tts_observations
     assert "No matching synthesis record was found." in earlier
     assert "synthesis recorded" not in earlier
 
@@ -444,39 +448,93 @@ async def test_a_request_that_started_before_the_reply_was_scored_is_not_matched
     assert "No matching synthesis record" not in own
 
 
+class _ScriptedClock:
+    """``time()`` answers its script in order and then repeats the last answer; everything else is the real module."""
+
+    def __init__(self, *script: float) -> None:
+        self._script = list(script)
+        self.calls = 0
+
+    def time(self) -> float:
+        self.calls += 1
+        return self._script.pop(0) if len(self._script) > 1 else self._script[0]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
 async def test_the_route_records_the_request_start_taken_before_the_backend_call(
     speech: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, runtime, _voice = speech
+    client, runtime, voice = speech
     agent = _observation_agent("a", runtime)
-
-    class _ScriptedClock:
-        """``time()`` answers 100.0 then 102.0 (and stays there); everything else is the real module."""
-
-        def __init__(self) -> None:
-            self._script = [100.0, 102.0]
-            self.calls = 0
-
-        def time(self) -> float:
-            self.calls += 1
-            return self._script.pop(0) if len(self._script) > 1 else self._script[0]
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(time, name)
-
-    clock = _ScriptedClock()
+    clock = _ScriptedClock(100.0, 102.0)
     monkeypatch.setattr(avatars_router_mod, "time", clock)
+    reads_at_backend_entry: list[int] = []
+    real_synthesize = voice.synthesize
+
+    async def synthesize(*args: Any, **kwargs: Any) -> Any:
+        reads_at_backend_entry.append(clock.calls)
+        return await real_synthesize(*args, **kwargs)
+
+    monkeypatch.setattr(voice, "synthesize", synthesize)
     runtime.divergence_results["a"] = _scored("playful", planned_at=101.0)  # scored between start and completion
 
     response = await _speak(client, "One.", agent="a", emotion="playful")
 
     assert response.status_code == 200
     assert clock.calls == 2, "the probe's premise: the route reads the wall clock once at the start, once at the end"
-    observation = runtime.tts_observations["a"]
-    assert (observation.first_at, observation.last_at) == (100.0, 102.0)
+    assert reads_at_backend_entry == [1], "the start is read before the backend call"
+    assert "a" not in runtime.tts_observations
     note = agent._build_divergence_note_suffix()
     assert "No matching synthesis record was found." in note
     assert "synthesis recorded" not in note
+
+    # The same request, scored before it began (99.0 < start 100.0), is recorded with the start as its first time.
+    clock.calls = 0
+    clock._script = [100.0, 102.0]
+    runtime.divergence_results["a"] = _scored("playful", planned_at=99.0)
+    await _speak(client, "One.", agent="a", emotion="playful")
+    observation = runtime.tts_observations["a"]
+    assert (observation.first_at, observation.last_at) == (100.0, 102.0)
+
+
+async def test_a_request_that_completes_after_a_newer_reply_failed_is_not_appended_to_its_record(
+    speech: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, runtime, voice = speech
+    entered, release = asyncio.Event(), asyncio.Event()
+    real_synthesize = voice.synthesize
+
+    async def synthesize(text: str, *args: Any, **kwargs: Any) -> Any:
+        if text == "A.":
+            entered.set()
+            await release.wait()
+        return await real_synthesize(text, *args, **kwargs)
+
+    monkeypatch.setattr(voice, "synthesize", synthesize)
+    # Reads: A start, B start, B end, A end.
+    clock = _ScriptedClock(100.0, 102.0, 103.0, 104.0)
+    monkeypatch.setattr(avatars_router_mod, "time", clock)
+
+    task_a = asyncio.create_task(_speak(client, "A.", agent="a", emotion="playful"))
+    await entered.wait()
+    runtime.divergence_results["a"] = _scored("playful", planned_at=101.0)  # reply 2 is scored while A is in flight
+    voice.degrade = {"B."}
+    await _speak(client, "B.", agent="a", emotion="playful")
+    release.set()
+    response_a = await task_a
+
+    assert clock.calls == 4, "the probe's premise: two requests, a start and an end read each"
+    assert response_a.status_code == 200 and response_a.json()["backend"] == "kokoro"
+    observation = runtime.tts_observations["a"]
+    assert (observation.requests_ok, observation.requests_degraded, observation.first_at, observation.last_at) == (
+        0, 1, 102.0, 103.0,
+    )
+    note = _observation_agent("a", runtime)._build_divergence_note_suffix()
+    assert "1 of 1 synthesis request failed on the server (matched to this reply by agent, intent and time)." in note
+    assert "synthesis recorded" not in note
+    assert "No matching synthesis record" not in note
 
 
 async def test_the_note_reports_the_speed_the_backend_sent_not_the_planned_one(speech: Any) -> None:
@@ -503,7 +561,7 @@ async def test_a_reply_whose_every_request_failed_says_so_without_claiming_a_fal
     note = agent._build_divergence_note_suffix()
 
     assert "Delivery: planned for Kokoro at speed 1.03." in note
-    assert "1 of 1 synthesis request failed on the server." in note
+    assert "1 of 1 synthesis request failed on the server (matched to this reply by agent, intent and time)." in note
     assert "No matching synthesis record" not in note
     assert "browser" not in note
 

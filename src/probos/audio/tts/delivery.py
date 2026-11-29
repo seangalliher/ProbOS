@@ -207,9 +207,10 @@ def describe_delivery(
         )
     if observation is not None and observation.requests_degraded:
         total = observation.requests_ok + observation.requests_degraded
+        qualifier = "" if synthesized else " (matched to this reply by agent, intent and time)"
         parts.append(
             f"{observation.requests_degraded} of {total} synthesis request{'s' if total != 1 else ''} "
-            "failed on the server."
+            f"failed on the server{qualifier}."
         )
     if report_missing_synthesis and observation is None:
         parts.append("No matching synthesis record was found.")
@@ -224,7 +225,8 @@ def record_tts_synthesis(
     synthesized or degraded. ``started`` is ``time.time()`` just before the backend call, ``now`` its
     completion. Volatile, one entry per agent. A new record starts, with ``first_at = started``, when the
     backend or emotion changes, or when the agent's current delivery was planned after the record began
-    (a newer reply). Tier-2: never raises into the route."""
+    (a newer reply). A request that began before the agent's current delivery was planned belongs to an
+    earlier reply and is not recorded. Tier-2: never raises into the route."""
     try:
         store = getattr(runtime, "tts_observations", None)
         if not isinstance(store, dict):
@@ -232,6 +234,8 @@ def record_tts_synthesis(
         results = getattr(runtime, "divergence_results", None)
         current = results.get(agent_id) if isinstance(results, dict) else None
         planned_at = getattr(getattr(current, "delivery", None), "planned_at", None)
+        if planned_at is not None and started < planned_at:
+            return
         prev = store.get(agent_id)
         fresh = (
             prev is None or prev.backend != backend or prev.emotion != emotion
