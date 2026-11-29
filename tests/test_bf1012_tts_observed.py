@@ -444,6 +444,41 @@ async def test_a_request_that_started_before_the_reply_was_scored_is_not_matched
     assert "No matching synthesis record" not in own
 
 
+async def test_the_route_records_the_request_start_taken_before_the_backend_call(
+    speech: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, runtime, _voice = speech
+    agent = _observation_agent("a", runtime)
+
+    class _ScriptedClock:
+        """``time()`` answers 100.0 then 102.0 (and stays there); everything else is the real module."""
+
+        def __init__(self) -> None:
+            self._script = [100.0, 102.0]
+            self.calls = 0
+
+        def time(self) -> float:
+            self.calls += 1
+            return self._script.pop(0) if len(self._script) > 1 else self._script[0]
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(time, name)
+
+    clock = _ScriptedClock()
+    monkeypatch.setattr(avatars_router_mod, "time", clock)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=101.0)  # scored between start and completion
+
+    response = await _speak(client, "One.", agent="a", emotion="playful")
+
+    assert response.status_code == 200
+    assert clock.calls == 2, "the probe's premise: the route reads the wall clock once at the start, once at the end"
+    observation = runtime.tts_observations["a"]
+    assert (observation.first_at, observation.last_at) == (100.0, 102.0)
+    note = agent._build_divergence_note_suffix()
+    assert "No matching synthesis record was found." in note
+    assert "synthesis recorded" not in note
+
+
 async def test_the_note_reports_the_speed_the_backend_sent_not_the_planned_one(speech: Any) -> None:
     _client, runtime, _voice = speech
     agent = _observation_agent("a", runtime)
