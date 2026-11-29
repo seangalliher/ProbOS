@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "electron": "^30.0.0",
+    "electron": "^45.5.0",
     "electron-vite": "^3.1.0",
     "license-checker": "^25.0.1",
     "typescript": "^5.4.0",

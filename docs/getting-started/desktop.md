@@ -61,6 +61,7 @@ Prerequisites: Node.js 22.12 or newer (the `engines` field in `desktop/package.j
 ```pwsh
 cd desktop
 npm install
+npx electron --version  # Electron 42 and newer fetch their binary on first run, not during npm install
 npm run dev
 ```
 
