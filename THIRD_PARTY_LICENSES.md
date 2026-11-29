@@ -102,9 +102,9 @@ This is project policy, not legal advice.
 
 - Project: <https://github.com/pyca/cryptography>
 - License: Apache-2.0 OR BSD-3-Clause (dual-licensed; verified via `pip show cryptography` License-Expression field)
-- Version pinned: `cryptography>=42` (installed: 48.0.0)
+- Version pinned: `cryptography>=50.0.2` (locked: 50.0.2; the security floor, #1881)
 - Used by: `src/probos/tools/browser/credentials.py` (`cryptography.fernet.Fernet` for symmetric authenticated encryption of stored credentials)
-- Installed via `pyproject.toml` `[project.dependencies]`: `cryptography>=42`.
+- Installed via `pyproject.toml` `[project.dependencies]`: `cryptography>=50.0.2`.
 
 
 ## moondream (AD-742a)
