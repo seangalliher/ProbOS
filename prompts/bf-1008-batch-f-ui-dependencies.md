@@ -673,6 +673,11 @@ Under transformers.js 4.3.2, `tokenizer.json` sends a content-length: 38 progres
 - **New row MR4b:** the amended aid on `$RUN\fixture-3.8.1.json` must exit 1, and every stop names `tokenizer.json`.
 - **M4 step 8, deletion stop:** the re-recorded fixture is the second expected file over 200 deletions (558 deletions and 1,059 additions: a wholesale re-recording, byte for byte what `fixture-write` produces from `$RUN\bench\u2-small-cold-progress.raw.json`); the lock (308) is the other. The stop does not apply to either, and the orchestrator's pre-commit deletion check expects both; any other file over 200 deletions is still a stop.
 
+### A5. Orchestrator measurement 2026-11-29 (the ONNX Runtime wasm size, and two wordings)
+- The ONNX Runtime wasm the first voice arm downloads is about 5.6 MB over the wire (26.9 MB uncompressed), not "about 25 MB". It supersedes every "25 MB" sentence in `## Tracking`, `## PR text` and `## The Captain's live check`; the O1 figures are in `$RUN\bench\o1-compare.md`.
+- The U2 oracle change (A4) makes "no test logic changes" untrue for U2 in the PROGRESS bullet only: that bullet takes the Architect's sentence (`$S\arch-h4-answer.txt`, section 5) in its place.
+- The live check's step for U3 reads as the Architect gave it (`$S\arch-u3-answer.txt`, section 3, "Captain's live check, step 5").
+
 ## Appendix A — the review aid (`$AIDS`, not a repository file)
 
 Write byte for byte. Python 3.10+, standard library only. Run with `-I`.

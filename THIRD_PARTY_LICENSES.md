@@ -31,6 +31,15 @@ install the relevant runtime/model files locally per the linked READMEs.
 - Used by: `ui/src/audio/wakeWord.ts` (lazy-loaded; optional dependency)
 - Installation: `npm install --prefix ui onnxruntime-web`
 
+## transformers.js (BF-301, BF-1008 batch F)
+
+- Project: <https://github.com/huggingface/transformers.js> (`@huggingface/transformers` 4.3.2 on npm, pinned exactly)
+- Author: Hugging Face
+- License: Apache-2.0
+- Used by: `ui/src/audio/transformersWorker.ts` (browser speech-to-text in a Web Worker); bundled into `ui/dist` by `npm run build`.
+- Runtime downloads: model weights from the Hugging Face hub and the ONNX Runtime Web wasm (about 5.6 MB over the wire) from `cdn.jsdelivr.net`, both cached in the browser. Audio never leaves the browser.
+- Node-only dependencies, not in `ui/dist`: `sharp` 0.35.6 (Apache-2.0) with its prebuilt libvips binaries `@img/sharp-libvips-*` 1.3.5 (LGPL-3.0-or-later), and `onnxruntime-node` 1.30.0 (MIT). The browser build (`dist/transformers.web.js`) does not import them. They are installed unmodified in `ui/node_modules` only, as the License policy below allows for weak copyleft.
+
 ## Picovoice Porcupine — REJECTED (license incompatibility)
 
 Pattern-absorption only. The free tier requires an AccessKey, which is
