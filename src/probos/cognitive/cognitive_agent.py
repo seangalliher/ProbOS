@@ -7119,9 +7119,9 @@ class CognitiveAgent(BaseAgent):
             mod = snap.applied_modulation
             dsl = snap.dsl_summary
             mod_line = (
-                f"  applied_modulation: rate={mod.rate_factor:.2f}, "
-                f"pitch={mod.pitch_factor:.2f}\n"
-                if mod is not None else "  applied_modulation: unavailable\n"
+                f"  voice baseline (profile and operational rules, before any reply intent): "
+                f"rate={mod.rate_factor:.2f}, pitch={mod.pitch_factor:.2f}\n"
+                if mod is not None else "  voice baseline: unavailable\n"
             )
             dsl_line = (
                 f"  dsl: {dsl.body_type} {dsl.hair_style} {dsl.outfit_style} "
@@ -7148,8 +7148,12 @@ class CognitiveAgent(BaseAgent):
         """AD-722a: render the most-recent divergence as an OUTPUT-subject note.
 
         Phrasing rule: subject is OUTPUT, never the agent. Allowed text uses
-        constructions like *"Your last reply was intended as X but the
-        modulation came out as Y"*. Forbidden constructions: *"You sounded ..."*,
+        constructions like *"Your last reply was intended as X; the rule
+        check named Y"*. BF-1012 (#1899): the rule check names rules, it does
+        not observe the audio; when the result carries a delivery plan, a
+        ``Delivery: ...`` line says what the voice can deliver and, when the
+        TTS route recorded this reply's synthesis, what it synthesized (see
+        ``audio/tts/delivery.py``). Forbidden constructions: *"You sounded ..."*,
         *"You came across as ..."*, *"Your tone was ..."*, *"You seem ..."*.
 
         Tier-2 -- returns empty string on any failure or when no divergence
@@ -7166,13 +7170,21 @@ class CognitiveAgent(BaseAgent):
             if result is None:
                 return ""
             applied = ", ".join(result.applied_fired_rules) or "no_rules_fired"
-            return (
+            text = (
                 "\nMost recent intent-vs-presentation check:\n"
-                f"  Your last reply was intended as `{result.intent_emotion}` "
-                f"but the modulation came out as `{applied}` "
-                f"(signed divergence: {result.signed_divergence:+.2f}, "
-                f"match score: {result.match_score:.2f}).\n"
+                f"  Your last reply was intended as `{result.intent_emotion}`; the rule check named "
+                f"`{applied}` (rule match {result.match_score:.2f}, "
+                f"signed divergence {result.signed_divergence:+.2f}).\n"
             )
+            delivery = getattr(result, "delivery", None)
+            if delivery is not None:
+                from probos.audio.tts.delivery import describe_delivery, matching_observation
+                observations = getattr(rt, "tts_observations", None)
+                seen = observations.get(self.id) if isinstance(observations, dict) else None
+                text += "  " + describe_delivery(
+                    delivery, matching_observation(delivery, seen), report_missing_synthesis=True,
+                ) + "\n"
+            return text
         except Exception:
             logger.debug(
                 "AD-722a: divergence-note rendering failed",

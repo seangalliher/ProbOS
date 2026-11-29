@@ -431,7 +431,7 @@ async def test_b1_the_backend_sends_the_configured_voice_and_speed_and_logs_the_
 
     result = await KokoroBackend(cfg, service=svc).synthesize("Hello.")
 
-    assert result == TTSResult(audio_bytes=b"RIFF", mime="audio/wav")
+    assert result == TTSResult(audio_bytes=b"RIFF", mime="audio/wav", speed=1.0)  # BF-1012 (#1899): the result carries the speed it sent (fields["speed"], below)
     assert len(svc.calls) == 1
     key, _text, timeout, fields = svc.calls[0]
     assert key == KokoroWorkerKey(
@@ -471,7 +471,7 @@ async def test_b3_emotion_scales_the_speed_within_kokoros_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert kokoro_speed(1.0, None) == 1.0
-    assert kokoro_speed(1.0, "concerned") == pytest.approx(1 / 1.05)
+    assert kokoro_speed(1.0, "concerned") == pytest.approx(0.92)  # BF-1012 (#1899): base times the manifest rule rate, no longer base / Piper length_scale
     assert kokoro_speed(2.0, "excited") == 2.0
     assert kokoro_speed(0.5, "concerned") == 0.5
 
@@ -708,7 +708,7 @@ async def test_s1_select_backend_builds_kokoro_with_the_runtime_service(
     built = select_backend(
         "kokoro", TTSConfig(backend="kokoro", kokoro=_installed(tmp_path, monkeypatch)), service=recording,
     )
-    assert await built.synthesize("Hi.") == TTSResult(audio_bytes=b"RIFF", mime="audio/wav")
+    assert await built.synthesize("Hi.") == TTSResult(audio_bytes=b"RIFF", mime="audio/wav", speed=1.0)  # BF-1012 (#1899): carries the speed it sent
     assert len(recording.calls) == 1
 
 
@@ -769,7 +769,7 @@ async def test_t1_post_tts_speaks_kokoro_through_the_real_worker_loop(
     assert len(calls) == 1
     assert calls[0]["voice"] == "bm_fable"
     assert calls[0]["lang"] == "en-gb"
-    assert calls[0]["speed"] == pytest.approx(1 / 1.05)
+    assert calls[0]["speed"] == pytest.approx(0.92)  # BF-1012 (#1899): base times the manifest rule rate, no longer base / Piper length_scale
 
 
 @pytest.mark.asyncio

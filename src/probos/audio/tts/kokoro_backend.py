@@ -26,8 +26,8 @@ from typing import get_args
 
 from probos.audio.tts.backends import TTSResult
 from probos.audio.tts.piper_backend import anchor_install_path, resolve_executable_path
-from probos.audio.tts.prosody import resolve_prosody_overrides
 from probos.audio.tts.resident import KokoroWorkerKey, PiperOutcome, VoiceSynthesisService
+from probos.avatars.telemetry import intent_rule_factors
 from probos.config import KokoroTTSConfig
 
 logger = logging.getLogger(__name__)
@@ -71,9 +71,16 @@ KOKORO_ROLE_VOICES: Mapping[str, str] = MappingProxyType({
 
 
 def kokoro_speed(base: float, emotion: str | None) -> float:
-    """AD-738e-1's per-emotion ``length_scale`` as a Kokoro speed: ``base / length_scale``, clamped."""
-    length_scale = resolve_prosody_overrides(emotion).get("length_scale", 1.0)
-    return min(SPEED_MAX, max(SPEED_MIN, base / length_scale))
+    """BF-1012 (#1899): the base speed times the intent rule's rate, clamped to kokoro-onnx's range.
+
+    The rate is the manifest's ``intent_rules`` entry (``intent_rule_factors``), the table the browser
+    and the intent check read. No rule (``None``, empty or an unknown name): the base. Kokoro has no
+    pitch or volume input, so the rule's pitch and volume are not applied (the delivery record says so).
+    AD-738e-1's ``length_scale`` table is Piper's alone and is not read here.
+    """
+    factors = intent_rule_factors(emotion)
+    rate = factors.rate if factors is not None else 1.0
+    return min(SPEED_MAX, max(SPEED_MIN, base * rate))
 
 
 class KokoroBackend:
@@ -173,7 +180,7 @@ class KokoroBackend:
         if outcome is None or outcome.audio is None:
             return None
         # AD-738g S3a: the worker's timing file rides with the audio; the route decides whether to use it.
-        return TTSResult(audio_bytes=outcome.audio, mime="audio/wav", timing=outcome.timing)
+        return TTSResult(audio_bytes=outcome.audio, mime="audio/wav", timing=outcome.timing, speed=speed)
 
     async def _speak(self, text: str, voice: str, speed: float) -> PiperOutcome | None:
         """The service's ``ok`` outcome (the WAV and its timing file, if any), or ``None`` after a WARNING:

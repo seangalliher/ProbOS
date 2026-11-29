@@ -660,8 +660,9 @@ class KokoroTTSConfig(BaseModel):
     voices file. A per-call ``voice_name`` that is one of these ids overrides it."""
 
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
-    """Speech rate (kokoro-onnx accepts 0.5 to 2.0). The AD-738e-1 per-emotion ``length_scale``
-    divides it, clamped to the same range."""
+    """The Captain's base speech rate (kokoro-onnx accepts 0.5 to 2.0). BF-1012 (#1899): a reply's
+    intent multiplies it once by its rule rate (``intent_rules`` in ``modulation_manifest.json``),
+    clamped to the same range."""
 
     threads: int = Field(default=4, ge=1, le=16)
     """ONNX Runtime intra-op threads. Measured on a Ryzen 9 7950X3D: real-time factor 0.314
