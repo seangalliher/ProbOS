@@ -2,12 +2,13 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-28
 **Revised by:** the orchestrator, 2026-11-29, after the base moved (BF-1008 batches B to G merged). Re-verified on main `a787a618`: the independent oracle applies all 28 edits (3 new files) to that tree; of the 51 repo paths the contract names, 42 have no commit since `3e286500`, 4 are the files it creates, and 5 changed (the four tracker files, which P-T1 and P-T2 now anchor on the newest entries, BF-1008 batch G, and `src/probos/runtime.py`, two additions before every anchor of this contract: a `TYPE_CHECKING` import and five lines near line 937, commit `cfa126be`); the `runtime.py` line numbers of section 14 and the one in the Problem table (`runtime.py:2203`, now `runtime.py:2209`) are mapped through that diff and read the same. The two tracker entries carry the build date, 2026-11-29, not the drafting date. The test count is 27 functions (43 cases), counted from the built file; the draft said 26. No behaviour or test of the contract changed.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29: the round-1 repair (R1) of review round 1's findings 1 to 6, each reproduced on the T_review tree `70fee374`. `WardRoomRouter.deliver_bridge_alert` returns whether the Ward Room thread was posted, and logs rather than raises a failed notification or audit row after the post (P-W1); the watch counts a key as raised only on True, signals its first reading before it delivers, and never lets an incomplete reading lower or resolve a raised key; the alert's commit date never aborts it (P-B1, P-B3); two narrow protocols replace the concrete service and the `Any` router; the trackers say the alert and the doctor share thresholds, not every outcome. Finding 7 goes to the BF-1009 wave's follow-up issue.
 **Status:** ready to build. **Owning issue:** #1895 (BF-1009). No commit or PR closes it; the orchestrator closes it after the merge.
 **Base:** main after #1881 (BF-1008 batch A) merges. Drafted on main `3e286500`; re-verified on main `a787a618` (see Revised by). BF-1008 touches none of this contract's code files; only the tracker anchors P-T1 and P-T2 depend on it. **Number:** BF-1009 (issue title). No AD.
 **Dependencies:** none beyond the base.
-**Estimated tests:** 27 new tests (43 cases) in 1 new file, `tests/test_bf1009_records_history_alert.py`. Realigned with the move: 2 patch targets in `tests/test_bf957_records_git_signal.py`, 2 rows in `tests/test_bf892_spawn_env_guard.py`, 2 rows in `tests/fixtures/ad1346_effect_census.py`, 2 assertions in `tests/test_ad1346_admission_effect_census.py`, and 1 comment in `tests/test_ad1152_agentic_correlation.py`. 0 removed.
+**Estimated tests:** 31 new tests (52 cases) in 1 new file, `tests/test_bf1009_records_history_alert.py`, and 2 new tests (3 cases) in `tests/test_bridge_alerts.py` (P-W3). Realigned with the move: 2 patch targets in `tests/test_bf957_records_git_signal.py`, 2 rows in `tests/test_bf892_spawn_env_guard.py`, 2 rows in `tests/fixtures/ad1346_effect_census.py`, 2 assertions in `tests/test_ad1346_admission_effect_census.py`, and 1 comment in `tests/test_ad1152_agentic_correlation.py`. 0 removed.
 **Line endings:** every touched tracked file is `i/lf w/crlf` (`git ls-files --eol`), and the blocks below are LF, so match after normalising. All new text is ASCII. The one exception is P-T2's SEARCH, which carries the em dash of `## Era V — Civilization`; type it exactly as the file has it.
-**Scope:** one candidate, four commits, one review, one canonical gate run by the main session.
+**Scope:** one candidate, four commits, one review per round (round 2 re-reviews the whole candidate: R1 changes the router's return value, a contract outside the new modules), one canonical gate run by the main session.
 
 ## 1. Problem
 
@@ -28,8 +29,10 @@
   - `check_records_history(reading)`, pure, like every other `check_*`;
   - `is_suppressed(key)`, AD-580's answer without recording a detection;
   - the keys `records_history:attention` (warn, ADVISORY) and `records_history:stopped` (fail, ALERT);
-  - `RECORDS_OPERATOR_STEPS_URL` (#1760).
-- **S3, the watch.** `src/probos/records_history_watch.py` holds `RecordsHistoryWatch`. It reads in a thread, bounded at 40 s, at start and every 600 s. It keeps at most one raised key and delivers through `WardRoomRouter.deliver_bridge_alert` (section 3). `ProbOSRuntime.start` starts it after finalization, and `shutdown` stops it.
+  - `RECORDS_OPERATOR_STEPS_URL` (#1760);
+  - `_records_commit_date`, a module helper: a commit date the host cannot show is given as its raw timestamp, so the alert is still built.
+- **S3, the watch.** `src/probos/records_history_watch.py` holds `RecordsHistoryWatch`. It reads in a thread, bounded at 40 s, at start and every 600 s. It keeps at most one raised key and delivers through `WardRoomRouter.deliver_bridge_alert` (section 3). It depends on two narrow protocols, `RecordsHistoryAlerts` and `BridgeAlertDelivery`, not on the concrete service. `ProbOSRuntime.start` starts it after finalization, and `shutdown` stops it.
+- **S5, delivery is acceptance.** `deliver_bridge_alert` returns True only when the Ward Room thread was created (P-W1). A key counts as raised only then; a refused or raising delivery is logged once and asked again at the next recheck. After the post, a failed Captain notification or audit row is logged and the call still returns True, so a retry never posts twice. Every other caller ignores the value (section 15).
 - **S4, the boot line.** `_boot_runtime` prints `_records_history_boot_lines(runtime, verbose)` after the pool summary. That waits at most 5 s for the watch's first reading and never raises.
 - **Nothing is repaired.** No path removes a lock, stages a file or commits (BF-957, decision 4).
 
@@ -39,6 +42,9 @@ Heavier designs rejected (one line each):
 - Calling `check_records_history` on every recheck: through `_should_emit` that re-sends after each 300 s cooldown, and it keeps a resolved key suppressed while the condition lasts.
 - Repairing `_should_emit`'s order of stamp and check in this BF: it changes every producer's behaviour; it is reported for its own BF.
 - A recovery notice in the Ward Room, or a repeat reminder: not asked for (§16).
+- A second router method that reports acceptance: two delivery paths to keep in step for a value no caller reads today.
+- The watch posting to the Ward Room itself: a reach past the router, and the notification and audit row written twice over.
+- Re-delivering the first built alert on a retry: the retry would carry the old reading's lines (the ring-log cost of rebuilding is in §16).
 
 ## 3. Behaviour oracle (one recheck)
 
@@ -51,8 +57,11 @@ Heavier designs rejected (one line each):
 | `alert_level == ok`, not `complete` | any | none | unchanged |
 | `alert_level == ok`, `complete` | `R` set | `resolve_alert(R)` | None |
 | warn or fail | `K == R` | none (stays raised) | `R` |
+| warn, not `complete` | `R` is the fail key | none: a part not read is no evidence of recovery, so an incomplete reading never lowers the level | `R` |
 | warn or fail | `K != R`, `is_suppressed(K)` | if `R` set, `resolve_alert(R)` first | None |
-| warn or fail | `K != R`, not suppressed | if `R` set, `resolve_alert(R)`; then `check_records_history` → deliver each alert | `K` after a delivery that returned; None if it raised or nothing was built |
+| warn or fail | `K != R`, not suppressed | if `R` set, `resolve_alert(R)`; then `check_records_history` -> deliver each alert | `K` when the delivery returned True (the thread was posted); None when it returned False or raised (WARNING once until a delivery is accepted; asked again at the next recheck), or when nothing was built |
+
+The first reading is signalled to `wait_first_reading` as soon as it is stored (or has failed), before any delivery is awaited, so the boot shows it while its alert is still on its way.
 
 AD-580 consequences:
 - A muted key never raises. A dismissed key raises after the dismissal expires.
@@ -72,13 +81,15 @@ Apply the pairs in this order. After each commit's pairs: `ast.parse` every chan
    - `tests/test_bf892_spawn_env_guard.py`
    - `tests/fixtures/ad1346_effect_census.py`
    - `tests/test_ad1346_admission_effect_census.py`
-3. S2 to S4: P-B1 to P-B3, the watch module (CREATE), P-R1 to P-R4, P-S1, P-M0 to P-M2, P-C8, the test file (CREATE). Subject: `A stalled Ship's Records history raises one Bridge alert, names itself in the boot summary and clears itself`. Paths:
+3. S2 to S5: P-B1 to P-B3, P-W1 to P-W3, the watch module (CREATE), P-R1 to P-R4, P-S1, P-M0 to P-M2, P-C8, the test file (CREATE). Subject: `A stalled Ship's Records history raises one Bridge alert, names itself in the boot summary and clears itself`. Paths:
    - `src/probos/bridge_alerts.py`
+   - `src/probos/ward_room_router.py`
    - `src/probos/records_history_watch.py`
    - `src/probos/runtime.py`
    - `src/probos/startup/shutdown.py`
    - `src/probos/__main__.py`
    - `tests/test_ad1152_agentic_correlation.py`
+   - `tests/test_bridge_alerts.py`
    - `tests/test_bf1009_records_history_alert.py`
 4. Trackers: P-T1, P-T2 and the ledger. Subject: `Trackers: the Ship's Records history alert`. Paths:
    - `PROGRESS.md`
@@ -739,7 +750,7 @@ REPLACE:
 
 ### Section 2: the alert (commit 3)
 
-**P-B1** (`src/probos/bridge_alerts.py`, the imports and constants)
+**P-B1** (`src/probos/bridge_alerts.py`, the imports, the constants and the commit-date helper)
 
 SEARCH:
 ```
@@ -769,6 +780,20 @@ _NIGHT_ORDERS_DETAIL_MAX = 500
 RECORDS_HISTORY_KEYS: dict[str, str] = {"warn": "records_history:attention", "fail": "records_history:stopped"}
 #: Where the operator's steps for a stopped records history are written (BF-957's issue).
 RECORDS_OPERATOR_STEPS_URL = "https://github.com/seangalliher/ProbOS/issues/1760"
+
+
+def _records_commit_date(timestamp: int | None) -> str:
+    """BF-1009: the last commit's date for the records-history alert; never raises.
+
+    A timestamp the host cannot show (win32's ``gmtime`` raises ``OSError`` past the year 3000; other hosts overflow)
+    is given as its number, so the alert is still built.
+    """
+    if timestamp is None:
+        return "not read"
+    try:
+        return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(timestamp))
+    except (OverflowError, OSError, ValueError):
+        return f"timestamp {timestamp}, not a date this host can show"
 ```
 
 **P-B2** (same file, `is_suppressed` after `unmute_alert`)
@@ -820,10 +845,7 @@ REPLACE:
         key = RECORDS_HISTORY_KEYS.get(level)
         if key is None or not self._should_emit(key):
             return []
-        if reading.last_commit_at is None:
-            committed = "not read"
-        else:
-            committed = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(reading.last_commit_at))
+        committed = _records_commit_date(reading.last_commit_at)
         a = BridgeAlert(
             id=str(uuid.uuid4()),
             severity=AlertSeverity.ALERT if level == "fail" else AlertSeverity.ADVISORY,
@@ -846,6 +868,229 @@ REPLACE:
     def get_recent_alerts(self, limit: int = 50) -> list[BridgeAlert]:
 ```
 
+**P-W1** (`src/probos/ward_room_router.py`, `deliver_bridge_alert` returns whether it posted)
+
+SEARCH:
+```
+    async def deliver_bridge_alert(self, alert: Any) -> None:
+        """Post a Bridge Alert to the Ward Room and optionally notify the Captain."""
+        from probos.bridge_alerts import AlertSeverity
+
+        if not self._ward_room:
+            return
+
+        # Determine target channel
+        if alert.severity == AlertSeverity.INFO and alert.department:
+            channel = await self._ward_room.get_channel_by_department(alert.department)
+        else:
+            channel = await self._ward_room.get_channel_by_type("ship")
+
+        if not channel:
+            logger.warning("Bridge alert: no suitable channel for %s", alert.alert_type)
+            return
+
+        # Post as Ship's Computer
+        try:
+            await self._ward_room.create_thread(
+                channel_id=channel.id,
+                author_id="captain",
+                title=f"[{alert.severity.value.upper()}] {alert.title}",
+                body=alert.detail,
+                author_callsign="Ship's Computer",
+                thread_mode="inform",
+            )
+        except Exception as e:
+            logger.warning("Bridge alert WR post failed: %s", e)
+            return
+
+        # Captain notification for advisory/alert severity
+        if alert.severity in (AlertSeverity.ADVISORY, AlertSeverity.ALERT):
+            if self._notify_fn:
+                notif_type = "action_required" if alert.severity == AlertSeverity.ALERT else "info"
+                self._notify_fn(
+                    agent_id=alert.related_agent_id or "system",
+                    title=alert.title,
+                    detail=alert.detail,
+                    notification_type=notif_type,
+                )
+
+        await self._event_log.log(
+            category="bridge_alert",
+            event=alert.alert_type,
+            detail=f"severity={alert.severity.value} {alert.title}",
+        )
+```
+REPLACE:
+```
+    async def deliver_bridge_alert(self, alert: Any) -> bool:
+        """Post a Bridge Alert to the Ward Room and optionally notify the Captain.
+
+        BF-1009: returns True when the Ward Room thread was created and False when it was not (no Ward Room, no
+        suitable channel, or a failed post, each logged). A failed Captain notification or audit row after the post
+        is logged and the call still returns True, so a caller that asks again on False never posts an alert twice.
+        A channel lookup that raises propagates; nothing has been posted then.
+        """
+        from probos.bridge_alerts import AlertSeverity
+
+        if not self._ward_room:
+            return False
+
+        # Determine target channel
+        if alert.severity == AlertSeverity.INFO and alert.department:
+            channel = await self._ward_room.get_channel_by_department(alert.department)
+        else:
+            channel = await self._ward_room.get_channel_by_type("ship")
+
+        if not channel:
+            logger.warning("Bridge alert: no suitable channel for %s", alert.alert_type)
+            return False
+
+        # Post as Ship's Computer
+        try:
+            await self._ward_room.create_thread(
+                channel_id=channel.id,
+                author_id="captain",
+                title=f"[{alert.severity.value.upper()}] {alert.title}",
+                body=alert.detail,
+                author_callsign="Ship's Computer",
+                thread_mode="inform",
+            )
+        except Exception as e:
+            logger.warning("Bridge alert WR post failed: %s", e)
+            return False
+
+        # Captain notification for advisory/alert severity
+        if alert.severity in (AlertSeverity.ADVISORY, AlertSeverity.ALERT):
+            if self._notify_fn:
+                notif_type = "action_required" if alert.severity == AlertSeverity.ALERT else "info"
+                try:
+                    self._notify_fn(
+                        agent_id=alert.related_agent_id or "system",
+                        title=alert.title,
+                        detail=alert.detail,
+                        notification_type=notif_type,
+                    )
+                except Exception:  # BF-1009: log and degrade; the thread is posted, and False would post it twice
+                    logger.warning(
+                        "Bridge alert %s: the Captain notification failed after the post", alert.alert_type, exc_info=True
+                    )
+
+        try:
+            await self._event_log.log(
+                category="bridge_alert",
+                event=alert.alert_type,
+                detail=f"severity={alert.severity.value} {alert.title}",
+            )
+        except Exception:  # BF-1009: the thread is posted; raising writes no row either, and a retry would post twice
+            logger.error("Bridge alert %s: posted, but its audit row was not written", alert.alert_type, exc_info=True)
+        return True
+```
+
+**P-W2** (`tests/test_bridge_alerts.py`, the import)
+
+SEARCH:
+```
+"""Tests for Bridge Alert Service (AD-410)."""
+
+import pytest
+```
+REPLACE:
+```
+"""Tests for Bridge Alert Service (AD-410)."""
+
+import logging
+
+import pytest
+```
+
+**P-W3** (`tests/test_bridge_alerts.py`, the router's BF-1009 tests)
+
+SEARCH:
+```
+        # No Captain notification for info severity
+        notify_fn.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Alert log
+```
+REPLACE:
+```
+        # No Captain notification for info severity
+        notify_fn.assert_not_called()
+
+    async def test_delivery_reports_whether_the_thread_was_posted(self):
+        """BF-1009: True only for a created thread; no Ward Room, no channel or a failed post is False."""
+        ward_room, event_log = _bf1009_ward_room(), MagicMock(spec=EventLog)
+        event_log.log = AsyncMock()
+        alert = _bf1009_alert()
+
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is True
+        assert await _bf1009_router(None, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        ward_room.get_channel_by_type = AsyncMock(return_value=None)
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        ward_room = _bf1009_ward_room()
+        ward_room.create_thread = AsyncMock(side_effect=RuntimeError("database is locked"))
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        event_log.log.assert_awaited_once()  # only the posted alert has its audit row
+
+    @pytest.mark.parametrize("failure", ["notification", "audit row"])
+    async def test_a_failure_after_the_post_still_reports_it_posted(self, failure, caplog):
+        """BF-1009: after the thread is created, a failed notification or audit row is logged; the call is True."""
+        ward_room, event_log = _bf1009_ward_room(), MagicMock(spec=EventLog)
+        event_log.log = AsyncMock(side_effect=RuntimeError("events.db is locked") if failure == "audit row" else None)
+        notify_fn = MagicMock(side_effect=RuntimeError("no Captain session") if failure == "notification" else None)
+        caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
+
+        assert await _bf1009_router(ward_room, event_log, notify_fn).deliver_bridge_alert(_bf1009_alert()) is True
+
+        ward_room.create_thread.assert_awaited_once()
+        notify_fn.assert_called_once()
+        event_log.log.assert_awaited_once()  # a failed notification does not skip the audit row
+        assert any(
+            r.name == "probos.ward_room_router" and "records_history_stopped" in r.getMessage() for r in caplog.records
+        )
+
+
+def _bf1009_alert() -> BridgeAlert:
+    return BridgeAlert(
+        id="bf1009", severity=AlertSeverity.ALERT, source="records_history_watch",
+        alert_type="records_history_stopped", title="Ship's Records git: history has stopped",
+        detail="index.lock: present for 120 min", department="engineering", dedup_key="records_history:stopped",
+    )
+
+
+def _bf1009_ward_room() -> MagicMock:
+    ship_channel = MagicMock()
+    ship_channel.id = "ship-ch"
+    ward_room = MagicMock(spec=WardRoomService)
+    ward_room.get_channel_by_type = AsyncMock(return_value=ship_channel)
+    ward_room.get_channel_by_department = AsyncMock(return_value=None)
+    ward_room.create_thread = AsyncMock()
+    return ward_room
+
+
+def _bf1009_router(ward_room, event_log, notify_fn) -> WardRoomRouter:
+    return WardRoomRouter(
+        ward_room=ward_room,
+        registry=MagicMock(spec=AgentRegistry),
+        intent_bus=MagicMock(spec=IntentBus),
+        trust_network=MagicMock(spec=TrustNetwork),
+        ontology=None,
+        callsign_registry=MagicMock(spec=CallsignRegistry),
+        episodic_memory=None,
+        event_emitter=MagicMock(),
+        event_log=event_log,
+        config=SystemConfig(),
+        notify_fn=notify_fn,
+        proactive_loop=None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Alert log
+```
+
 ### Section 3: the watch (commit 3)
 
 CREATE: src/probos/records_history_watch.py
@@ -860,15 +1105,19 @@ at most one Bridge alert (AD-410) for them, deduplicated and suppressible throug
 - **Raised once per level.** A warn reading raises ``records_history:attention`` (ADVISORY) and a stale lock
   ``records_history:stopped`` (ALERT). While the level holds, later rechecks deliver nothing. A change of level
   resolves the old key and raises the new one.
+- **Raised means posted.** A key counts as raised only when ``WardRoomRouter.deliver_bridge_alert`` returns True
+  (the Ward Room thread was created). A refused or failed delivery is logged once and asked again at the next
+  recheck; the router never reports a posted alert as refused, so a retry never posts it twice.
 - **Resolved by itself.** A complete reading under every threshold resolves the raised key through AD-580's
   ``resolve_alert``. A recurrence is raised again once AD-580 stops suppressing the key, one
   ``resolve_clean_period`` after the previous raise: AD-580's guard against a flapping alert.
 - **The Captain's suppression holds.** A muted or dismissed key is not raised. The watch asks
   ``BridgeAlertService.is_suppressed`` first, which records no detection, so a lasting condition does not keep a
   resolved key suppressed for as long as it lasts.
-- **Unavailable is not an alarm.** A reading that raised, timed out or left a part unread raises and resolves
-  nothing; neither does a repository that is disabled, has auto_commit off, does not exist yet, or is not a git
-  repository (``locate_records_repo``).
+- **Unavailable is not an alarm.** A reading that raised or timed out raises and resolves nothing, and so does a
+  repository that is disabled, has auto_commit off, does not exist yet, or is not a git repository
+  (``locate_records_repo``). A reading with a part unread may raise from the parts it read, but never resolves and
+  never lowers the raised level: a part not read is no evidence of recovery.
 - **It repairs nothing.** It removes no lock and commits no backlog (BF-957, decision 4).
 """
 
@@ -877,13 +1126,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
 
 from probos.bridge_alerts import RECORDS_HISTORY_KEYS
-from probos.knowledge.records_git_reading import LEVEL_OK, RecordsGitReading, locate_records_repo, read_records_git
+from probos.knowledge.records_git_reading import (
+    LEVEL_FAIL,
+    LEVEL_OK,
+    RecordsGitReading,
+    locate_records_repo,
+    read_records_git,
+)
 
 if TYPE_CHECKING:
-    from probos.bridge_alerts import BridgeAlert, BridgeAlertService
+    from probos.bridge_alerts import BridgeAlert
 
 logger = logging.getLogger(__name__)
 
@@ -892,6 +1147,22 @@ logger = logging.getLogger(__name__)
 RECHECK_INTERVAL_S = 600.0
 #: Seconds one reading may take: two git commands of at most 15 s each, and the stat calls.
 READ_BOUND_S = 40.0
+
+
+class RecordsHistoryAlerts(Protocol):
+    """The three ``BridgeAlertService`` methods the watch calls."""
+
+    def is_suppressed(self, dedup_key: str) -> bool: ...
+
+    def check_records_history(self, reading: RecordsGitReading) -> list[BridgeAlert]: ...
+
+    def resolve_alert(self, dedup_key: str) -> None: ...
+
+
+class BridgeAlertDelivery(Protocol):
+    """``WardRoomRouter.deliver_bridge_alert``: True when the Ward Room thread was created."""
+
+    async def deliver_bridge_alert(self, alert: BridgeAlert) -> bool: ...
 
 
 class RecordsHistoryWatch:
@@ -907,8 +1178,8 @@ class RecordsHistoryWatch:
         records: Any,
         data_dir: Path,
         *,
-        alerts: BridgeAlertService | None = None,
-        deliver: Callable[[BridgeAlert], Awaitable[None]] | None = None,
+        alerts: RecordsHistoryAlerts | None = None,
+        deliver: Callable[[BridgeAlert], Awaitable[bool]] | None = None,
         interval_seconds: float = RECHECK_INTERVAL_S,
         read_bound_seconds: float = READ_BOUND_S,
     ) -> None:
@@ -923,6 +1194,7 @@ class RecordsHistoryWatch:
         self._raised: str | None = None
         self._last: RecordsGitReading | None = None
         self._read_failed = False
+        self._delivery_failed = False
         self._first_done = asyncio.Event()
         self._stop = asyncio.Event()
         self._recheck_lock = asyncio.Lock()
@@ -965,7 +1237,10 @@ class RecordsHistoryWatch:
         await asyncio.gather(task, return_exceptions=True)
 
     async def wait_first_reading(self, timeout: float) -> bool:
-        """Wait at most ``timeout`` seconds for the first recheck to finish; True when it has."""
+        """Wait at most ``timeout`` seconds for the first reading to be stored or to fail; True when it has.
+
+        Its alert may still be on its way: the boot shows the reading without waiting for the Ward Room.
+        """
         try:
             await asyncio.wait_for(self._first_done.wait(), timeout)
         except TimeoutError:
@@ -991,6 +1266,7 @@ class RecordsHistoryWatch:
                     return None
                 self._read_failed = False
                 self._last = reading
+                self._first_done.set()  # the reading is stored; the boot need not wait for its delivery
                 await self._apply(reading)
                 return reading
             except Exception:  # BF-1009: log and degrade; the next recheck asks again
@@ -1016,11 +1292,28 @@ class RecordsHistoryWatch:
         key = RECORDS_HISTORY_KEYS[level]
         if key == self._raised:
             return  # raised once; it stays raised while the level holds
+        if not reading.complete and self._raised == RECORDS_HISTORY_KEYS[LEVEL_FAIL]:
+            return  # a part not read is no evidence of recovery: an incomplete reading never lowers the level
         self._resolve(f"the reading's level is now {level}")
         if self._alerts.is_suppressed(key):
             return  # muted, dismissed, or held by AD-580's clean period; asked again at the next recheck
         for alert in self._alerts.check_records_history(reading):
-            await self._deliver(alert)
+            error: Exception | None = None
+            try:
+                accepted = await self._deliver(alert)
+            except Exception as exc:  # BF-1009: log and degrade; the router raises only before it posts
+                accepted, error = False, exc
+            if accepted is not True:  # only a posted thread counts as raised; the next recheck asks again
+                if not self._delivery_failed:
+                    logger.warning(
+                        "BF-1009: Bridge alert %s was not posted to the Ward Room; it is asked again at the next "
+                        "recheck. Logged once until a delivery is accepted.",
+                        alert.dedup_key,
+                        exc_info=error,
+                    )
+                self._delivery_failed = True
+                return
+            self._delivery_failed = False
             self._raised = alert.dedup_key
             logger.warning("BF-1009: Bridge alert raised: %s (%s)", alert.title, reading.repo)
 
@@ -1044,8 +1337,8 @@ async def start_records_history_watch(
     records: Any,
     data_dir: Path,
     *,
-    alerts: BridgeAlertService | None,
-    router: Any,
+    alerts: RecordsHistoryAlerts | None,
+    router: BridgeAlertDelivery | None,
 ) -> RecordsHistoryWatch | None:
     """BF-1009: start the watch when Ship's Records keeps a history (records enabled, auto_commit on).
 
@@ -1060,7 +1353,7 @@ async def start_records_history_watch(
             records,
             data_dir,
             alerts=alerts if wired else None,
-            deliver=router.deliver_bridge_alert if wired else None,
+            deliver=router.deliver_bridge_alert if wired and router is not None else None,
         )
         await watch.start()
     except Exception:
@@ -1325,12 +1618,14 @@ or writes ``%LOCALAPPDATA%\\ProbOS\\data``: the one runtime is given ``tmp_path`
 from __future__ import annotations
 
 import ast
+import asyncio
 import logging
 import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from rich.markup import escape
@@ -1356,11 +1651,14 @@ from probos.knowledge.records_git_reading import (
     SKIP_NO_AUTO_COMMIT,
     SKIP_NOT_A_DIRECTORY,
     SKIP_NOT_A_REPOSITORY,
+    RecordsGitPart,
+    RecordsGitReading,
     locate_records_repo,
     read_records_git,
 )
 from probos.knowledge.records_store import RecordsStore
 from probos.records_history_watch import RecordsHistoryWatch, start_records_history_watch
+from probos.ward_room_router import WardRoomRouter
 from tests.test_bf957_records_git_signal import _git, _isolate_git, _plant_lock
 
 STOPPED = RECORDS_HISTORY_KEYS[LEVEL_FAIL]
@@ -1384,17 +1682,26 @@ class _Clock:
 
 
 class _Delivered(list):
-    """The watch's ``deliver``: keeps each alert; ``fail_next`` makes the next delivery raise."""
+    """The watch's ``deliver``, shaped like ``WardRoomRouter.deliver_bridge_alert``.
+
+    Keeps each accepted alert and returns True. ``refuse_next`` returns False once (the router logged a failed post),
+    and ``fail_next`` raises once (a failure before the post).
+    """
 
     def __init__(self) -> None:
         super().__init__()
         self.fail_next = False
+        self.refuse_next = False
 
-    async def __call__(self, alert: BridgeAlert) -> None:
+    async def __call__(self, alert: BridgeAlert) -> bool:
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("the Ward Room is unavailable")
+        if self.refuse_next:
+            self.refuse_next = False
+            return False
         self.append(alert)
+        return True
 
 
 @pytest.fixture(autouse=True)
@@ -1452,6 +1759,55 @@ def _snapshot(repo: Path) -> dict[str, tuple[int, int]]:
 
 def _modes(service: BridgeAlertService) -> dict[str, str]:
     return {entry["dedup_key"]: entry["mode"] for entry in service.list_suppressed()}
+
+
+class _WardRoom:
+    """The Ward Room behind a real ``WardRoomRouter``: ``locked`` makes ``create_thread`` raise, as SQLite does."""
+
+    def __init__(self) -> None:
+        self.threads: list[dict[str, Any]] = []
+        self.locked = False
+
+    async def get_channel_by_type(self, channel_type: str) -> Any:
+        return SimpleNamespace(id=f"{channel_type}-channel")
+
+    async def get_channel_by_department(self, department: str) -> Any:
+        return SimpleNamespace(id=f"{department}-channel")
+
+    async def create_thread(self, **kwargs: Any) -> Any:
+        if self.locked:
+            raise RuntimeError("database is locked")
+        self.threads.append(kwargs)
+        return SimpleNamespace(id=f"thread-{len(self.threads)}")
+
+
+class _EventLog:
+    """The router's audit log: ``broken`` makes ``log`` raise, after the thread is posted."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict[str, Any]] = []
+        self.broken = False
+
+    async def log(self, **kwargs: Any) -> None:
+        if self.broken:
+            raise RuntimeError("events.db is locked")
+        self.rows.append(kwargs)
+
+
+def _real_router(ward_room: _WardRoom, event_log: _EventLog, notified: list[dict[str, Any]]) -> WardRoomRouter:
+    return WardRoomRouter(
+        ward_room=ward_room,
+        registry=MagicMock(),
+        intent_bus=MagicMock(),
+        trust_network=MagicMock(),
+        ontology=None,
+        callsign_registry=MagicMock(),
+        episodic_memory=None,
+        event_emitter=MagicMock(),
+        event_log=event_log,
+        config=SystemConfig(),
+        notify_fn=lambda **kwargs: notified.append(kwargs),
+    )
 
 
 # ---------------------------------------------------------------- the one reading
@@ -1720,6 +2076,56 @@ async def test_without_git_a_stale_lock_still_raises_the_alert(tmp_path, monkeyp
     assert "Last commit date: not read" in delivered[0].detail
 
 
+async def test_an_incomplete_reading_never_lowers_the_raised_level(tmp_path, monkeypatch):
+    repo = (await _store(tmp_path)).repo_path
+    _plant_lock(repo)
+    clock = _Clock()
+    watch, service, delivered = _watch(tmp_path, _records(tmp_path), clock)
+    await watch.recheck()
+    assert watch.raised_key == STOPPED
+
+    lock_unread = RecordsGitReading(
+        repo=repo,
+        parts=(
+            RecordsGitPart(LEVEL_WARN, "index.lock: present, but its age could not be read", read=False),
+            RecordsGitPart(LEVEL_WARN, "uncommitted: 3 path(s) (threshold 2)"),
+            RecordsGitPart(LEVEL_OK, "last commit: 0.0 h ago"),
+        ),
+    )
+    assert (lock_unread.alert_level, lock_unread.complete) == (LEVEL_WARN, False), "premise: review round 1's reading"
+    real = read_records_git
+    monkeypatch.setattr("probos.records_history_watch.read_records_git", lambda repo, records: lock_unread)
+    clock.advance(600.0)
+    await watch.recheck()
+    assert (watch.raised_key, _modes(service), [a.dedup_key for a in delivered]) == (STOPPED, {}, [STOPPED])
+
+    monkeypatch.setattr("probos.records_history_watch.read_records_git", real)
+    clock.advance(600.0)
+    await watch.recheck()  # the lock is still stale: still raised, nothing resolved, nothing sent again
+
+    assert (watch.raised_key, _modes(service), [a.dedup_key for a in delivered]) == (STOPPED, {}, [STOPPED])
+
+
+_UNSHOWABLE = {"overflow": OverflowError, "oserror": OSError, "valueerror": ValueError}
+
+
+@pytest.mark.parametrize("error", list(_UNSHOWABLE))
+async def test_a_commit_date_the_host_cannot_show_still_builds_the_alert(tmp_path, monkeypatch, error):
+    repo = (await _store(tmp_path)).repo_path
+    _plant_lock(repo)
+    reading = read_records_git(repo, _records(tmp_path))
+    assert reading.last_commit_at is not None, "premise: the last commit's date was read"
+
+    def unshowable(seconds: float) -> time.struct_time:  # win32's gmtime raises OSError for 3101-01-01 (#1895)
+        raise _UNSHOWABLE[error](f"cannot show {seconds}")
+
+    monkeypatch.setattr("probos.bridge_alerts.time", SimpleNamespace(gmtime=unshowable, strftime=time.strftime))
+    alerts = BridgeAlertService().check_records_history(reading)
+
+    assert [a.dedup_key for a in alerts] == [STOPPED]
+    assert f"Last commit date: timestamp {reading.last_commit_at}, not a date this host can show" in alerts[0].detail
+
+
 async def test_a_reading_that_raises_is_unavailable_keeps_the_alert_and_is_logged_once(tmp_path, monkeypatch, caplog):
     repo = (await _store(tmp_path)).repo_path
     lock = _plant_lock(repo)
@@ -1759,20 +2165,53 @@ async def test_a_reading_over_its_time_bound_is_unavailable(tmp_path, monkeypatc
     assert (watch.read_failed, watch.raised_key, list(delivered)) == (True, None, [])
 
 
-async def test_a_failed_delivery_is_asked_again_at_the_next_recheck(tmp_path):
+@pytest.mark.parametrize("failure", ["refused", "raised"])
+async def test_a_delivery_not_accepted_is_asked_again_and_logged_once(tmp_path, caplog, failure):
     repo = (await _store(tmp_path)).repo_path
     _plant_lock(repo)
     clock = _Clock()
-    delivered = _Delivered()
-    delivered.fail_next = True
-    watch, service, _ = _watch(tmp_path, _records(tmp_path), clock, delivered)
+    watch, service, delivered = _watch(tmp_path, _records(tmp_path), clock)
+    caplog.set_level(logging.WARNING, logger=_WATCH_LOGGER)
 
-    await watch.recheck()
-    assert (watch.raised_key, list(delivered)) == (None, [])
-    clock.advance(600.0)
+    for _ in range(2):  # the router logged a failed post and returned False, or raised before posting
+        if failure == "refused":
+            delivered.refuse_next = True
+        else:
+            delivered.fail_next = True
+        await watch.recheck()
+        assert (watch.raised_key, list(delivered)) == (None, [])
+        clock.advance(600.0)  # past the 300 s cooldown
     await watch.recheck()
 
     assert ([a.dedup_key for a in delivered], watch.raised_key) == ([STOPPED], STOPPED)
+    unposted = [r for r in caplog.records if r.name == _WATCH_LOGGER and "was not posted" in r.getMessage()]
+    assert len(unposted) == 1
+
+
+@pytest.mark.parametrize("failure", ["post", "audit row"])
+async def test_through_the_real_router_the_alert_is_posted_exactly_once(tmp_path, failure):
+    repo = (await _store(tmp_path)).repo_path
+    _plant_lock(repo)
+    ward_room, event_log = _WardRoom(), _EventLog()
+    notified: list[dict[str, Any]] = []
+    clock = _Clock()
+    service = BridgeAlertService(cooldown_seconds=300.0, resolve_clean_period=3600.0, clock=clock)
+    router = _real_router(ward_room, event_log, notified)
+    watch = RecordsHistoryWatch(_records(tmp_path), tmp_path, alerts=service, deliver=router.deliver_bridge_alert)
+    ward_room.locked = failure == "post"
+    event_log.broken = failure == "audit row"
+
+    await watch.recheck()
+    if failure == "post":  # the router logged the failed post and returned False: nothing is raised yet
+        assert (ward_room.threads, notified, watch.raised_key) == ([], [], None)
+        ward_room.locked = False
+    for _ in range(2):
+        clock.advance(600.0)
+        await watch.recheck()
+
+    assert [t["title"] for t in ward_room.threads] == ["[ALERT] Ship's Records git: history has stopped"]
+    assert [n["notification_type"] for n in notified] == ["action_required"]
+    assert (watch.raised_key, len(event_log.rows)) == (STOPPED, 1 if failure == "post" else 0)
 
 
 async def test_no_path_of_the_change_removes_the_lock_or_commits(tmp_path):
@@ -1888,6 +2327,31 @@ async def test_the_boot_lines_come_from_the_watch_s_first_reading(tmp_path, monk
     assert lines[0].startswith("  [red]\u2717[/red] Ship's Records git: history has stopped")
 
 
+@pytest.mark.parametrize("verbose", [False, True])
+async def test_the_boot_lines_show_a_reading_whose_alert_is_still_on_its_way(tmp_path, monkeypatch, verbose):
+    monkeypatch.setattr(cli, "_BOOT_RECORDS_WAIT_S", 0.5)
+    repo = (await _store(tmp_path)).repo_path
+    _plant_lock(repo)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_post(alert: BridgeAlert) -> bool:  # the Ward Room is slow to take the post
+        started.set()
+        await release.wait()
+        return True
+
+    watch = RecordsHistoryWatch(_records(tmp_path), tmp_path, alerts=BridgeAlertService(), deliver=slow_post)
+    await watch.start()
+    try:
+        await asyncio.wait_for(started.wait(), 60.0)  # the reading is stored and its alert is on its way
+        lines = await cli._records_history_boot_lines(SimpleNamespace(records_history_watch=watch), verbose)
+        assert watch.raised_key is None, "premise: the delivery has not returned"
+    finally:
+        release.set()
+        await watch.stop()
+
+    assert lines[0].startswith("  [red]\u2717[/red] Ship's Records git: history has stopped")
+
+
 def test_the_boot_prints_the_records_history_lines_after_the_summary_and_before_ready():
     tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))
     boot = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_boot_runtime")
@@ -1980,11 +2444,11 @@ REPLACE:
 # ProbOS Progress
 
 **BF-1009 (2026-11-29), #1895 -- a stalled Ship's Records history now reaches the Captain: one Bridge alert, its own boot-summary line, and an automatic AD-580 resolution once the readings are back under their thresholds.**
-- **One reading.** BF-957's three readings (a stale `index.lock`, the uncommitted count, the last commit's age) move unchanged from the doctor's `records_git` check to `probos/knowledge/records_git_reading.py`, with the repository's pre-conditions. `probos doctor` prints the same text as before, and the watch reads the same module, so the alert and the doctor cannot disagree.
-- **The alert.** `probos/records_history_watch.py` reads at boot and every 10 minutes, in a thread with a 40 s bound. A stale lock raises `records_history:stopped` (ALERT) and a warn reading `records_history:attention` (ADVISORY). The alert names the repository, the doctor's lines, the last commit's date, the doctor's remediation and the operator steps on #1760. Each level is raised once and stays raised; a change of level resolves the old key and raises the new one; a complete reading under every threshold resolves it. A recurrence waits out AD-580's clean period after the previous raise, then is raised again. A failed or slow reading, a part not read, or a repository that is not read raises and resolves nothing. Nothing removes a lock or commits a backlog.
+- **One reading.** BF-957's three readings (a stale `index.lock`, the uncommitted count, the last commit's age) move unchanged from the doctor's `records_git` check to `probos/knowledge/records_git_reading.py`, with the repository's pre-conditions. `probos doctor` prints the same text as before, and the watch reads the same module with the same thresholds. The doctor also warns on a part it could not read (no git, no commit yet); the alert does not raise on such a part.
+- **The alert.** `probos/records_history_watch.py` reads at boot and every 10 minutes, in a thread with a 40 s bound. A stale lock raises `records_history:stopped` (ALERT) and a warn reading `records_history:attention` (ADVISORY). The alert names the repository, the doctor's lines, the last commit's date (a date the host cannot show is given as its timestamp), the doctor's remediation and the operator steps on #1760. Each level is raised once and stays raised; it counts as raised only when `WardRoomRouter.deliver_bridge_alert` reports the Ward Room thread posted, and a refused post is asked again at the next recheck. After the post, a failed Captain notification or audit row is logged, not raised, so a retry never posts twice. A change of level resolves the old key and raises the new one; a complete reading under every threshold resolves it. A recurrence waits out AD-580's clean period after the previous raise, then is raised again. A failed or slow reading, or a repository that is not read, raises and resolves nothing; a part not read raises nothing, resolves nothing and never lowers the level. Nothing removes a lock or commits a backlog.
 - **The boot summary.** A reading over a threshold prints its own lines after the pool summary in both modes; a healthy one prints with `--verbose` only. The boot waits at most 5 s for the watch's first reading and never fails on it.
 - **AD-580.** `BridgeAlertService.is_suppressed` answers without recording a detection, and `check_records_history` builds the alert. Found while drafting: `_should_emit` stamps a detection before its suppression check, so a resolved key never fires again through it; that is left for its own BF, and the watch does not depend on it.
-- **Tests.** `tests/test_bf1009_records_history_alert.py` (27 tests, 43 cases). BF-957's two patch targets and the AD-1346 and BF-892 subprocess census rows follow the move (System 20, OutsideRuntime 5, 40 launches). Contract `prompts/bf-1009-records-history-alert.md`.
+- **Tests.** `tests/test_bf1009_records_history_alert.py` (31 tests, 52 cases) and 2 router tests (3 cases) in `tests/test_bridge_alerts.py`. BF-957's two patch targets and the AD-1346 and BF-892 subprocess census rows follow the move (System 20, OutsideRuntime 5, 40 launches). Contract `prompts/bf-1009-records-history-alert.md`.
 
 **BF-1008 batch G (2026-11-29), #1881 -- desktop/: a CI job for its tests and build, then four lock slices: npm's in-range audit updates, electron-vite 2.3.0 -> 3.1.0, vite 5.4.21 -> 6.4.4 and vitest 1.6.1 -> 4.1.12, each major version alone; #1881 stays open.**
 ```
@@ -2003,13 +2467,14 @@ REPLACE:
 
 ### BF-1009 -- a stalled Ship's Records history raises one Bridge alert and names itself in the boot summary (2026-11-29, #1895)
 
-- *Scope.* New `src/probos/knowledge/records_git_reading.py` and `src/probos/records_history_watch.py`. Changed: the doctor's `records_git` check, `bridge_alerts.py` (`is_suppressed`, `check_records_history`, two keys, the #1760 link), `runtime.py` (start), `startup/shutdown.py` (stop) and `__main__.py` (the boot lines). Contract `prompts/bf-1009-records-history-alert.md`.
-- *D1, one reading.* The doctor and the watch read one module. Each part says whether it was read: the doctor's outcome is the worst part, and the alert's level is the worst part that was read, so a git failure is never an alert about the alert. The pre-conditions are shared (`locate_records_repo`); the doctor keeps its own wording for each.
-- *D2, raised once per level.* Two keys, `records_history:attention` (ADVISORY) and `records_history:stopped` (ALERT). The watch remembers the key it raised and asks the service again only when the level changes, so AD-580's cooldown never re-sends a lasting alert, and a worse reading raises again.
+- *Scope.* New `src/probos/knowledge/records_git_reading.py` and `src/probos/records_history_watch.py`. Changed: the doctor's `records_git` check, `bridge_alerts.py` (`is_suppressed`, `check_records_history`, two keys, the #1760 link), `ward_room_router.py` (`deliver_bridge_alert` reports whether it posted), `runtime.py` (start), `startup/shutdown.py` (stop) and `__main__.py` (the boot lines). Contract `prompts/bf-1009-records-history-alert.md`.
+- *D1, one reading.* The doctor and the watch read one module. Each part says whether it was read: the doctor's outcome is the worst part, and the alert's level is the worst part that was read, so a git failure is never an alert about the alert. A part not read raises nothing, resolves nothing and never lowers the raised level; the doctor still warns on it, so the two share thresholds, not every outcome. The pre-conditions are shared (`locate_records_repo`); the doctor keeps its own wording for each.
+- *D2, raised once per level.* Two keys, `records_history:attention` (ADVISORY) and `records_history:stopped` (ALERT). The watch remembers the key it raised and asks the service again only when the level changes, so AD-580's cooldown never re-sends a lasting alert, and a worse reading raises again. A key counts as raised only when the router reports the Ward Room thread posted; a refused or failed delivery is logged once and asked again at the next recheck.
 - *D3, resolution and recurrence.* A complete reading under every threshold calls AD-580's `resolve_alert`. The watch asks `is_suppressed` before it asks for an alert, which records no detection; a recurrence is therefore raised again one `resolve_clean_period` after the previous raise, instead of being held for as long as it lasts. The Captain's mute and dismissal are kept.
 - *D4, nothing repaired.* No path removes a lock, stages a file or commits (BF-957, decision 4).
 - *D5, the boot line.* It comes from the watch's first reading, bounded at 5 s, and prints in both modes when a threshold is crossed. The watch starts in `ProbOSRuntime.start` after finalization, because tests run `finalize_startup` on stand-in runtimes.
 - *D6, no new configuration.* The interval is a constant (600 s); the thresholds stay BF-957's three fields.
+- *D7, delivery is acceptance.* `WardRoomRouter.deliver_bridge_alert` returns True only for a created thread, and False for no Ward Room, no channel or a failed post. After the post, a failed Captain notification (WARNING) or audit row (ERROR) is logged and the call still returns True, so a retry never posts twice; the row is missing in that case just as it was when the failure propagated. Its other callers ignore the value.
 - *Found, not changed.* `_should_emit` stamps a detection before checking suppression, so a resolved key never fires again through it, for every producer. Left for its own BF.
 - *Reversal.* Revert the batch's commits; the doctor's output is the same either way.
 
@@ -2036,7 +2501,7 @@ REPLACE:
 | W-M1 | `records_history_watch.py` | delete `if key == self._raised:` and its `return` | `test_a_stale_lock_raises_one_alert_that_stays_raised_across_rechecks` |
 | W-M2 | same | delete `self._resolve("the readings are back under their thresholds")` | `test_the_alert_resolves_after_the_lock_is_removed_and_a_commit_succeeds` |
 | W-M3 | same | delete `if self._alerts.is_suppressed(key):` and its `return` | `test_a_recurrence_waits_out_the_clean_period_then_is_raised_again` |
-| W-M4 | same | set `self._raised = alert.dedup_key` before `await self._deliver(alert)` | `test_a_failed_delivery_is_asked_again_at_the_next_recheck` |
+| W-M4 | same | `if accepted is not True:` -> `if error is not None:` (a refused delivery counts as raised) | `test_a_delivery_not_accepted_is_asked_again_and_logged_once[refused]`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]` |
 | W-M5 | same | drop the `if not self._read_failed:` guard (warn every time) | `test_a_reading_that_raises_is_unavailable_keeps_the_alert_and_is_logged_once` |
 | W-M6 | same | `_loop`: wait before the first `recheck` | `test_the_boot_lines_come_from_the_watch_s_first_reading` |
 | W-M7 | same | delete `self._resolve(f"the reading's level is now {level}")` | `test_a_worse_reading_resolves_the_old_level_and_raises_the_new_one` |
@@ -2046,15 +2511,24 @@ REPLACE:
 | M-M3 | same | `_records_history_boot_lines`: remove the `try`/`except` (keep the body) | `test_the_boot_lines_wait_a_bounded_time_and_never_raise` |
 | S-M1 | `runtime.py` | `self.records_history_watch = await ...` -> `await ...` (no assignment) | `test_a_real_runtime_starts_the_watch_at_boot_and_stops_it` |
 | S-M2 | `startup/shutdown.py` | delete the BF-1009 stop block | the same test |
+| W-M9 | `records_history_watch.py` | delete `self._delivery_failed = True` | `test_a_delivery_not_accepted_is_asked_again_and_logged_once[refused]`, `[raised]` |
+| W-M10 | same | delete `if not reading.complete and self._raised == RECORDS_HISTORY_KEYS[LEVEL_FAIL]:` and its `return` | `test_an_incomplete_reading_never_lowers_the_raised_level` |
+| W-M11 | same | `recheck`: delete the `self._first_done.set()` after `self._last = reading` (the `finally` keeps its own) | `test_the_boot_lines_show_a_reading_whose_alert_is_still_on_its_way[False]`, `[True]` |
+| B-M6 | `bridge_alerts.py` | `_records_commit_date`: `except (OverflowError, OSError, ValueError):` -> `except (OverflowError, ValueError):` | `test_a_commit_date_the_host_cannot_show_still_builds_the_alert[oserror]` |
+| G-M1 | `ward_room_router.py` | the `return False` after `Bridge alert WR post failed` -> `return True` | `test_delivery_reports_whether_the_thread_was_posted`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]` |
+| G-M2 | same | the audit row's `except Exception:` -> `except ValueError:` | `test_a_failure_after_the_post_still_reports_it_posted[audit row]`, `test_through_the_real_router_the_alert_is_posted_exactly_once[audit row]` |
+| G-M3 | same | the notification's `except Exception:` -> `except ValueError:` | `test_a_failure_after_the_post_still_reports_it_posted[notification]` |
+| G-M4 | same | `deliver_bridge_alert`'s last line `return True` -> `return None` | `test_delivery_reports_whether_the_thread_was_posted`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]`, `[audit row]` |
 
-Record this as the campaign of record: the base tree, and the sha256 of each of the six source files and the test file. A Builder whose files match does not repeat it.
+Record this as the campaign of record: the base tree, and the sha256 of each of the seven source files and the two test files. A Builder whose files match does not repeat it. R1 changed the watch, `bridge_alerts.py`, the router and both test files, so the R1 campaign runs all 34 rows on the repaired tree.
 
 ## 8. Focused checks
 
 | Slice | Who and when | Command |
 |---|---|---|
 | S1 | Builder, before commit 2 | `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf957_records_git_signal.py tests/test_ad801_doctor.py tests/test_bf892_spawn_env_guard.py tests/test_ad1346_admission_effect_census.py -q -n 0` |
-| S2 to S4 | Builder, before commit 3 | `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1009_records_history_alert.py tests/test_bf957_records_git_signal.py tests/test_ad580_alert_feedback.py tests/test_bridge_alerts.py tests/test_ad1026_boot_verbosity.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270a_startup_receipts.py tests/test_bf291_shutdown_field_absence.py tests/test_ad1270_working_memory_cognition.py -q -n 0` |
+| S5 (router) | Builder, after P-W1 to P-W3 | `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bridge_alerts.py tests/test_ad1195_eventlog_pair_freeze.py -q -n 0` |
+| S2 to S5 | Builder, before commit 3 | `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1009_records_history_alert.py tests/test_bf957_records_git_signal.py tests/test_ad580_alert_feedback.py tests/test_bridge_alerts.py tests/test_ad1195_eventlog_pair_freeze.py tests/test_ad1026_boot_verbosity.py tests/test_ad1152_agentic_correlation.py tests/test_ad1270a_startup_receipts.py tests/test_bf291_shutdown_field_absence.py tests/test_ad1270_working_memory_cognition.py -q -n 0` |
 | Fitness | Builder, before commit 3 | `d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py --check` |
 | Ledger | Builder, commit 4 | `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py --check` |
 
@@ -2068,7 +2542,9 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
 - Base and head SHAs; the gate command, its receipt path and the receipt's totals.
 - The mutation campaign of record: rows, the result of each, and the file hashes.
 - One line: the doctor's output is unchanged (`tests/test_bf957_records_git_signal.py` passes with only its two patch targets moved).
-- The AD-580 finding (`_should_emit` stamps before it checks), for its own BF.
+- The AD-580 finding (`_should_emit` stamps before it checks), for its own BF (BF-1024, #1958).
+- `WardRoomRouter.deliver_bridge_alert` now returns whether it posted, and logs rather than raises a failed notification or audit row after the post; every other caller ignores the value (section 15).
+- Review round 1's finding 7, with the number of the BF-1009 wave's follow-up issue that holds it.
 - **Captain action after the merge:** restart the vessel to load the watch. The live repository is clean since `64f2d005b`, so the quiet boot prints no records line, and no alert is expected. The Bridge alert reaches the Ward Room only when `bridge_alerts.enabled` is true in the configuration the vessel loads.
 
 ## 11. What this does not change
@@ -2077,7 +2553,7 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
 - The store's git behaviour (`records_store.py`), BF-957's once-only warning, and the three thresholds and their descriptions.
 - `probos doctor`'s text, outcomes and order (`records_git` after `disk`).
 - `docs/development/config-reference.md`, the config profiles and the facade counts (no field is added).
-- `finalize_startup`, the Ward Room router's delivery, and the HXI.
+- `finalize_startup` and the HXI. The Ward Room router's delivery changes only in its return value and in logging, not raising, a failed notification or audit row after the post (P-W1); the channel choice, the post, the notification and the audit row's category and event are unchanged (`tests/test_ad1195_eventlog_pair_freeze.py:134`).
 
 ## 12. Tracking
 
@@ -2093,12 +2569,15 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
    - one ALERT is delivered and stays raised across rechecks;
    - after the lock is removed and a commit succeeds, the key is resolved through AD-580.
 2. The alert's lines equal `probos doctor`'s for the same repository, and the doctor's output is unchanged.
-3. The pre-conditions, a failed or slow reading, and a part not read raise nothing and resolve nothing.
+3. The pre-conditions and a failed or slow reading raise nothing and resolve nothing. A part not read raises nothing, resolves nothing and never lowers the raised level; the parts that were read may raise (a stale lock with git missing raises `stopped`).
 4. No path removes a lock or commits; no test touches live data or the network.
-5. Every mutation row of section 7 is killed by the test it names.
-6. The census counts are System 20, OutsideRuntime 5 and 40 launches; architecture fitness and `gen_ad_ledger.py --check` pass.
-7. One canonical gate is green, with its receipt.
-8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+5. A key counts as raised only when `deliver_bridge_alert` returns True. A refused or raising delivery is logged once and asked again at the next recheck; a failed notification or audit row after the post never makes the alert post twice (one test through the real router).
+6. The boot lines show the first reading while its alert is still being delivered, in both modes.
+7. A commit date the host cannot show still builds the alert, on every platform.
+8. Every mutation row of section 7 is killed by the test it names.
+9. The census counts are System 20, OutsideRuntime 5 and 40 launches; architecture fitness and `gen_ad_ledger.py --check` pass.
+10. One canonical gate is green, with its receipt.
+11. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 14. Verified Against Codebase (2026-11-28, main `3e286500`; re-verified 2026-11-29, main `a787a618`: see "Revised by")
 
@@ -2139,6 +2618,18 @@ Grep docs/development/architecture-baseline.yaml 332-339 BridgeAlertService froz
 Grep scripts/gen_ad_ledger.py 130-131 status words, re.IGNORECASE   docs/development/roadmap.md 1133, 1139
 git ls-files --eol: all 15 touched tracked files i/lf w/crlf   tests/__init__.py exists
 gh issue view 1760 -> CLOSED (last comment: the 2026-11-28 repair)   gh issue list "BF-1009 in:title" -> #1895 only
+R1, re-verified 2026-11-29 on the staged tree 70fee374 (HEAD 94d73b56):
+Read src/probos/ward_room_router.py 1203-1249 deliver_bridge_alert -> None: returns at 1208 (no ward room), 1218 (no channel), 1232 (post failed, warning 1231); notify 1238 and event_log.log 1245 unguarded
+Read src/probos/records_history_watch.py 123-148 recheck (_first_done set only in finally, 148)   156-173 _apply (171 await deliver, 172 _raised)   191-225 start_records_history_watch (router: Any)
+Read src/probos/bridge_alerts.py 33-34 URL constant   111-126 _should_emit   136-165 _is_suppressed   899-932 check_records_history (914 time.gmtime)
+Read src/probos/__main__.py 568-569 _BOOT_RECORDS_WAIT_S = 5.0   601-616 _records_history_boot_lines (611 wait_first_reading)
+Read src/probos/knowledge/records_git_reading.py 42-45 LEVEL_*, _RANK   69-103 RecordsGitPart(level, line, remediation, read), alert_level, complete
+Read src/probos/ward_room_router.py 47-64 __init__ (keyword-only; notify_fn, proactive_loop optional)   35 logger = logging.getLogger(__name__)
+Read src/probos/startup/finalize.py 5622 the router is built only when runtime.ward_room is set
+Read tests/test_ad1195_eventlog_pair_freeze.py 134 the router's row; 235-301 _Visitor (NodeVisitor: a call inside try is visited)
+Read tests/test_bridge_alerts.py 264-417 TestAlertDelivery (real WardRoomRouter, MagicMock(spec=...) collaborators)
+Grep docs/development/architecture-baseline.yaml 332, 1012: BridgeAlertService, WardRoomRouter frozen on lines and methods (debt); no growth cap in check_architecture_principles.py
+git ls-files --eol src/probos/ward_room_router.py tests/test_bridge_alerts.py -> i/lf w/crlf
 ```
 
 ## 15. Absence Verified (2026-11-28)
@@ -2183,6 +2674,11 @@ CLAIM: BF-1009 and the new module names are unused
 RUN:   git log --all --format=%s --grep=BF-1009 ; Grep "BF-1009|records_history_watch|records_git_reading" (repo, !logs)
 FOUND: no commits, no files
 HOLDS: yes
+
+CLAIM (R1): no caller reads deliver_bridge_alert's return value, and no router double reaches the watch
+RUN:   Grep "deliver_bridge_alert" src ; Grep "deliver_bridge_alert" tests
+FOUND: src: dream_adapter.py 206 219 241 251 266 and runtime.py 2217 4969 7053 (create_task arguments); ward_room/_helpers.py:40, counselor.py 2287 2637, proactive.py 4073 4088 4103 5303, threshold_alerts.py:238 (await statements); finalize.py:6277 passes the bound method to DreamAdapter. tests: AsyncMock or SimpleNamespace doubles on MagicMock runtimes that are never started (test_ad576, test_bf923, test_bf920, test_ad695, test_counselor_*); test_bridge_alerts.py 306 358 409 ignore the value
+HOLDS: yes -- -> bool is compatible with every caller; the watch takes the router at start_records_history_watch (runtime.py:3752), reached only by real runtimes
 ```
 
 ## 16. Prior Art and Blind Spots
@@ -2199,5 +2695,5 @@ HOLDS: yes
   - Rich markup in a repository path (`escape`);
   - the ledger's status words, matched without regard to case;
   - the store's own short-lived lock (under 10 minutes is OK).
-- **Considered, deferred:** a recovery notice in the Engineering channel when the alert resolves; a daily repeat while the history stays stopped; repairing AD-580's `_should_emit` (its own BF); naming the alert in the doctor's text.
+- **Considered, deferred:** a recovery notice in the Engineering channel when the alert resolves; a daily repeat while the history stays stopped; repairing AD-580's `_should_emit` (its own BF); naming the alert in the doctor's text. From R1, in the BF-1009 wave's follow-up issue: one ring-log entry per refused delivery (`check_records_history` records before the router answers, as every `check_*` does); no time bound on the delivery (a timed-out post that commits later would be posted twice); review round 1's finding 7 (an unlocked, refresh-needed snapshot case for `GIT_OPTIONAL_LOCKS=0`).
 - **Unverified here:** which process runs the live vessel (`probos` and `probos serve` both go through `_boot_runtime`), and whether the configuration it loads enables Bridge Alerts.
