@@ -1,0 +1,545 @@
+# BF-1008 batch H (#1881): desktop/ declares Node 22.12 or newer and drops electron-builder, then get-windows 10.0.0 and electron 45.5.0, one major version per slice
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
+**Corrected by:** the orchestrator, 2026-11-29: section 3 filled from rehearsal h1 (every `<...>` in it except `<build-date>`); the diff script's placement and the diff-hash and file-hash commands written out in 6.2; the six-package W0 list, the npm output rule and the recount severities written from the rehearsal; the comment in P-H4-2 re-wrapped; the orchestrator's re-run of the electron-builder absence check added to section 15.
+**Status:** ready to build. **Owning issue:** #1881 (BF-1008), which stays open. No commit or PR ends it.
+**Base:** main after batch G merges. `desktop/package.json` and `desktop/package-lock.json` must be at G's P5 and L5 (section 3), and `ci.yml:147-152` must be as in P-H4-2's SEARCH. Otherwise the Architect re-rules. **Number:** BF-1008. No AD.
+**Estimated tests:** 0 new, 0 changed. Validation:
+- the lock oracle (four slices);
+- the section 7 rows;
+- the PR's `desktop-tests` run;
+- one canonical gate;
+- the Captain's launch smoke before the merge (section 10).
+
+**Line endings:** every file edited is `i/lf w/crlf`; hashes are sha256 of the LF form. New text is ASCII, apart from the era heading's em dash in P-T2. P-H1-4's SEARCH holds that file's existing em dash; its REPLACE drops it.
+**Scope:** H1 to H4 in that order; six commits; one review round; one gate. `ui/` and `.github/dependabot.yml` are not touched.
+
+## 1. Problem
+
+| Item | Evidence | Defect |
+|---|---|---|
+| 58 alerts open after G (0 critical, 22 high, 28 medium, 8 low) | alert list; G contract section 3 | electron 30.5.1 (44), tar 6.2.1 (8), extract-zip 2.0.1 (2, no patched release), minimatch 9.0.9 (1), glob 10.5.0 (1), app-builder-lib 24.13.3 (1), builder-util-runtime 9.2.4 (1) |
+| Requirers in L5 | lock | tar: @mapbox/node-pre-gyp 1.0.11, node-gyp 10.3.1 and cacache 18.0.4 (all under get-windows 9.3.0), plus app-builder-lib 24.13.3. glob 10.5.0 and minimatch 9.0.9: under cacache, node-gyp and config-file-ts. extract-zip: electron 30.5.1 only |
+| Docs say Node.js 20+ for `desktop/` | `desktop.md:59`, `installation.md:11`, `contributing.md:200` | electron 45.5.0 declares `>= 22.12.0` and get-windows 10.0.0 `>=22` (registry) |
+
+## 2. Solution
+
+- **H1, the floor.** P-H1-1 adds `engines.node >=22.12.0`; `npm install --package-lock-only` writes it into the lock root. P-H1-2 to P-H1-4 update the docs.
+- **H2, remove electron-builder.** Nothing runs it (section 15). Its newest releases keep the minimatch alert open:
+  - GHSA-g3hv-75wg-m249 affects minimatch `>=7.0.0 <11.0.1` and is patched only in 11.0.1;
+  - app-builder-lib 26.18.0 (`latest`) and 26.18.1 (`v26`) require `minimatch ^10.2.5` and pin `@electron/universal` 2.0.3, which requires `^9.0.3` (registry).
+
+  AD-759b's installer adds a packager when it is built.
+- **H3, get-windows `^10.0.0`.**
+  - Node `>=22`, ESM; the host imports it dynamically (`osActivityWatcher.ts:92`).
+  - `undefined` where 9.x returned `null`; `!result` at `:64` treats both as no window.
+  - Its optional `node-gyp ^13.0.2` and `@mapbox/node-pre-gyp ^2.0.3` replace node-gyp 10 and node-pre-gyp 1, so tar 6.2.1, cacache 18 and the remaining glob 10.5.0 and minimatch 9.0.9 copies leave.
+- **H4, electron `^45.5.0`.**
+  - P-H4-1 adds `npx electron --version` to the run steps: Electron 42 and newer fetch their binary on first run (Electron breaking changes, 42.0), and electron-vite 3.1.0's `getElectronPath` throws without `path.txt`.
+  - P-H4-2 updates the `desktop-tests` comment.
+
+Rejected designs:
+- **electron 42.11.16 (#1912):** the same dependencies and engine as 45.5.0 (registry), and line 42 reached end of life on 2026-10-20 (endoflife.date).
+- **electron 43 or 44:** the breaking changes for 43.0 to 45.0 name no API the host calls except the 45.0 preload change, which section 15 covers. Take the newest line.
+- **electron-builder 26.18.0:** it clears 2 alerts and leaves minimatch open. It adds 27 paths, eight with Node ranges excluding Node 20.0 (rehearsal g1), for a tool nothing runs.
+- **npm `overrides` forcing minimatch 11:** it overrides its requirers' declared ranges.
+- **electron-vite 4 to 6:** not needed. 3.1.0 builds for majors above 35 with its Electron 35 targets, `node22.14` and `chrome134` (`lib-DyJQBCfr.mjs:137-194`), and 5.0.0 deprecates `externalizeDepsPlugin`.
+- **`@types/node ^24`:** no alert, and no step type-checks. It moves with the typecheck follow-up.
+- **A CI entry at Node 22.12.0, or `engine-strict`:** CI's `'22'` runs the newest 22.x, and W0 checks the ranges. Follow-up note.
+
+## 3. The lock oracle (node v24.14.0, npm 11.9.0; LF sha256)
+
+| Input | Value |
+|---|---|
+| `--before` | `2026-11-29T00:00:00Z` (as G). The rehearsal confirms with `npm view electron time` and `npm view get-windows time` that 45.5.0 and 10.0.0 precede it |
+| base P0 / L0 (G's P5 / L5) | `22eb58cbe9f2a3c4fabba4a239eae497c1b5f5c22e6237d4c5c3433d191a994a` / `72709e0f3e29c1eea3679c4e0015dae2c70c7d579d52c2c7655872f896e9cdb2` |
+| after H1 | `b5858b8a93323c048b86ea066430d275514d3a91dc282509de9cbc8f3808169f` / `4f471941b9c0aed4b1da6ff9472b42dbcbd40e5754866e63cf188163768f4dca` |
+| after H2 | `de456db5b13ec15e5188de35dc89d43b87f10c9d18a32333f3ff2f25e87f9142` / `add730d3cccda0f8667e81ec4dc4963b70ebac2c000163261e376754972931a5` |
+| after H3 | `4ffc8884437763ceb6ee802ec36c9f84647c4a165f30fd8fb29c085468e55743` / `de345d57e4f2b23e42a580f19dd5cd72185e2ec620d22ec7ba2c796fd3bdddf2` |
+| after H4 | `ad69e9345f80e4f3c6c1d9d9e4dc8a3242be15177eddc9856c4e479bb50b1129` / `d30360ab4427ab562e2e49d37d1ff8efd0e2aa328ca26123d4beaec5f0f668e1` |
+| `npm_lockdiff.py` | `0d82f4e682854af5c9512bc812e7f64e69b8814e01a216bbd86f2e6617484f3b` (G's text, placed at `%TEMP%\bf1008h\npm_lockdiff.py`) |
+| diff-script output | H1 `e0b3bcbc8cb77a5e3a8b0eb719569fda7f86c5638378dd107eeb9a0d3e43409a`, H2 `92cafde652778b5c5a523700e69ff6ddd5e299ac287ccace18216c34dfdbcf5d`, H3 `2cf6b61be8a2496497565e569df62a263cd409e396bb0d0f5d894c153d2229a6`, H4 `02f3f821598e2ea2941cc87221b24d69703fe0490fccaca919c948a3a6776fe3` (sha256 of its stdout as LF text with one final newline: 6.2, step 3) |
+| npm `warn` lines allowed, H1 to H4 | none: the rehearsal printed no `warn` line, and each slice's output was a blank line and one `up to date in ...` line |
+| W0 list (excludes 22.12.0) | the six packages listed below this table; each is `"optional": true` in L4 |
+| CI npm / base test count | `10.9.9` / `85` (10 files) |
+
+**W0 list** (rehearsal h1: `node lock_engines.js before-H1.package-lock.json after-H4.package-lock.json --node 22.12.0`). All six are `"optional": true` in L4: `node-gyp` 13.1.0 is get-windows 10.0.0's optional dependency, and its subtree carries the rest.
+```
+node_modules/node-gyp 13.1.0 node ^22.22.2 || ^24.15.0 || >=26.0.0 excludes 22.12.0
+node_modules/node-gyp/node_modules/abbrev 5.0.0 node ^22.22.2 || ^24.15.0 || >=26.0.0 excludes 22.12.0
+node_modules/node-gyp/node_modules/nopt 10.0.1 node ^22.22.2 || ^24.15.0 || >=26.0.0 excludes 22.12.0
+node_modules/proc-log 7.0.0 node ^22.22.2 || ^24.15.0 || >=26.0.0 excludes 22.12.0
+node_modules/undici 8.14.0 node >=22.19.0 excludes 22.12.0
+node_modules/which 7.0.0 node ^22.22.2 || ^24.15.0 || >=26.0.0 excludes 22.12.0
+moved packages: 31; with an engines.node range: 29; excluding a listed Node version: 6; versions tested: 22.12.0
+```
+With `--node 24.14.0` the list is the same without `undici` (5 packages: this host's Node 24.14.0 is below `node-gyp` 13.1.0's `^24.15.0`).
+
+MAJOR lines of rehearsal h1, pasted verbatim. H1 and H2 have none.
+
+H3:
+```
+changed  node_modules/@mapbox/node-pre-gyp 1.0.11 -> 2.0.3  MAJOR
+changed  node_modules/@mapbox/node-pre-gyp/node_modules/nopt 5.0.0 -> 8.1.0  MAJOR
+changed  node_modules/agent-base 6.0.2 -> 7.1.4  MAJOR
+changed  node_modules/chownr 2.0.0 -> 3.0.0  MAJOR
+changed  node_modules/get-windows 9.3.0 -> 10.0.0  MAJOR
+changed  node_modules/https-proxy-agent 5.0.1 -> 7.0.6  MAJOR
+changed  node_modules/isexe 2.0.0 -> 4.0.0  MAJOR
+changed  node_modules/minipass 5.0.0 -> 7.1.3  MAJOR
+changed  node_modules/minizlib 2.1.2 -> 3.1.0  MAJOR
+changed  node_modules/node-gyp 10.3.1 -> 13.1.0  MAJOR
+changed  node_modules/node-gyp/node_modules/abbrev 2.0.0 -> 5.0.0  MAJOR
+changed  node_modules/node-gyp/node_modules/nopt 7.2.1 -> 10.0.1  MAJOR
+changed  node_modules/proc-log 4.2.0 -> 7.0.0  MAJOR
+changed  node_modules/tar 6.2.1 -> 7.5.24  MAJOR
+changed  node_modules/tar/node_modules/yallist 4.0.0 -> 5.0.0  MAJOR
+changed  node_modules/which 2.0.2 -> 7.0.0  MAJOR
+```
+H4:
+```
+changed  node_modules/@electron/get 2.0.3 -> 5.1.0  MAJOR
+changed  node_modules/electron 30.5.1 -> 45.5.0  MAJOR
+```
+
+**The rehearsal must also show:**
+- **H1:** no package line; `paths: N -> N`; `MAJOR moves 0`; `root equal: False`. L1's root holds `"engines": {"node": ">=22.12.0"}`.
+- **H2:** only `removed` lines; `MAJOR moves 0`. electron-builder, app-builder-lib, builder-util-runtime and config-file-ts are among them.
+- **H3:** `get-windows 9.3.0 -> 10.0.0  MAJOR`. In L3 there is no tar 6.x, no cacache, no node-gyp 10.x and no @mapbox/node-pre-gyp 1.x; no glob path at `>=9.0.0 <=14.0.1`; and no minimatch path at `>=7.0.0 <11.0.1`.
+- **H4:** `electron 30.5.1 -> 45.5.0  MAJOR`; `removed node_modules/extract-zip`; `@electron-internal/extract-zip` added.
+- **Explained MAJORs (H3, H4).** Any MAJOR line other than the named package needs `lock_requirers.js` to list at least one requirer marked `added` or `changed` in the same slice. That requirer's range in the after lock must accept the new version and exclude the old one, ending with `unexplained: 0`. Downward MAJORs follow the same rule and are listed separately in the PR. Anything else is a re-slice stop for the Architect.
+- **Platform entries (G's rule).** In L4, for every locked esbuild and rollup version, the `@esbuild/linux-x64`, `@esbuild/win32-x64`, `@rollup/rollup-linux-x64-gnu` and `@rollup/rollup-win32-x64-msvc` entries.
+
+**Recount** (`npm_alert_clear.py`; its control is L0, which leaves all 58 open). A mismatch means the Architect re-rules before the build:
+
+| Lock | Expected clear | Still open |
+|---|---|---|
+| L1 | 0 | 58 |
+| L2 | 2 (0/2/0/0): app-builder-lib 1, builder-util-runtime 1 | 56 |
+| L3 | 10 (0/6/4/0): tar 8, glob 1, minimatch 1 | 46 |
+| L4 | 46 (0/14/24/8): electron 44, extract-zip 2 | 0 |
+
+0/6/4/0 plus 0/14/24/8 equal 0/20/28/8. In all, 58 clear (0/22/28/8).
+
+**The Builder hard-stops if:** a placeholder other than `<build-date>` remains, or any hash differs. It does not commit and keeps its files. The orchestrator diffs the two locks, and the Architect rules.
+
+## 4. Operation order and commits
+
+Every commit body ends with `Refs #1881.` Stage explicit paths only.
+
+1. **The orchestrator commits this contract.** Subject: `Build prompt for Dependabot security updates batch H (desktop/: Node 22.12 floor, electron-builder removed, get-windows 10.0.0, electron 45.5.0)`.
+2. **The Builder works in this order:**
+   - the preconditions (6.2);
+   - P-H1-1, then LOCK-H1;
+   - P-H1-2 to P-H1-4; then it copies `docs/getting-started/desktop.md` to `%TEMP%\bf1008h\after-H1.desktop.md`;
+   - LOCK-H2 to LOCK-H4;
+   - P-H4-1, P-H4-2;
+   - rows B1 to B3;
+   - P-T1, P-T2;
+   - `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py`, then the same command with `--check`.
+
+   It stages these ten paths:
+   - `desktop/package.json`, `desktop/package-lock.json`;
+   - `docs/getting-started/desktop.md`, `docs/getting-started/installation.md`, `docs/development/contributing.md`;
+   - `.github/workflows/ci.yml`;
+   - `PROGRESS.md`, `DECISIONS.md`;
+   - `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`.
+
+   It records `git write-tree` as `T_review` and stops without committing.
+3. **One review round** (section 9). After a repair, re-stage and record a new `T_review`.
+4. **The orchestrator commits** each slice with `git commit -m ... -- PATHS`, then `git show --stat HEAD`. Stop on an unexpected file or more than 200 deletions.
+   - **H1:** copy `after-H1.*` (P1, L1) and `after-H1.desktop.md` into place. The other two docs come from `T_review`. Paths: the two desktop files and the three docs. Subject: `Desktop: declare Node 22.12 or newer, in package.json and the docs`.
+   - **H2:** `after-H2.*` (P2, L2). Subject: `Desktop: remove electron-builder, which no script runs`.
+   - **H3:** `after-H3.*` (P3, L3). Subject: `Desktop: get-windows 10.0.0, a major version alone`.
+   - **H4:** restore the two desktop files, `desktop.md` and `ci.yml` from `T_review` (P4, L4). Subject: `Desktop: electron 45.5.0, a major version alone`.
+   - **Trackers:** the four tracker paths. Subject: `Trackers: Dependabot security updates batch H`.
+   - **Then:** `HEAD^{tree}` must equal `T_review`, and `git status --porcelain` must list none of the ten paths.
+5. **The gate** (section 8). Push and open the PR (section 10). The Captain's smoke comes before the merge.
+
+**Banned in BF-1008 text** (trackers, subjects, PR body), as in G section 4:
+- the substrings fix, clos and resolv, in any case. Never write `--save-prefix` or "suffix" there;
+- the ledger words RETIRED, ABANDONED, WITHDRAWN, SUPERSEDED, DEFERRED, POSTPONED, CLOSED, SHIPPED, STAGED and LANDED, in any case.
+
+## 5. Builder: may and may not
+
+As in G section 5, with these differences.
+- **May:** apply the P-* pairs; run 6.2's four commands.
+- **May not:**
+  - run `npm ci`, `npm run`, `npx`, `npm exec`, `npm audit` or `npm pkg`;
+  - create `desktop/node_modules`;
+  - start Electron in any way;
+  - touch `ui/`, `src/`, `tests/`, `.github/dependabot.yml`, or `ci.yml` outside P-H4-2.
+- **Hard stops:** as in G, plus any npm output line other than the blank line, one `up to date in ...` line and a `deprecated` line.
+
+## 6. Implementation
+
+### 6.1 H1: the floor
+
+**P-H1-1** (`desktop/package.json`)
+
+SEARCH:
+```
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+```
+REPLACE:
+```
+  "type": "module",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+```
+
+**P-H1-2** (`docs/getting-started/desktop.md`)
+
+SEARCH:
+```
+## Run from source
+
+Prerequisites: Node.js 20+, npm.
+```
+REPLACE:
+```
+## Run from source
+
+Prerequisites: Node.js 22.12 or newer (the `engines` field in `desktop/package.json`), npm.
+```
+
+**P-H1-3** (`docs/getting-started/installation.md`)
+
+SEARCH:
+```
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
+- Room for the dependencies: the core install includes PyTorch, ChromaDB and sentence-transformers
+- Node.js 20+ to build the HXI web interface or run the desktop host (optional)
+```
+REPLACE:
+```
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
+- Room for the dependencies: the core install includes PyTorch, ChromaDB and sentence-transformers
+- Node.js 20+ to build the HXI web interface, or Node.js 22.12+ to run the desktop host (optional)
+```
+
+**P-H1-4** (`docs/development/contributing.md`)
+
+SEARCH:
+```
+- **Node.js 20+** — for the HXI (`ui/`) and the desktop host (`desktop/`)
+
+### Shell Setup
+```
+REPLACE:
+```
+- **Node.js 20+** for the HXI (`ui/`), and **Node.js 22.12+** for the desktop host (`desktop/`)
+
+### Shell Setup
+```
+
+### 6.2 LOCK slices
+
+**Preconditions**, in `desktop/` (G's 6.2 list):
+- node `v24.14.0` and npm `11.9.0`, with npm's path recorded;
+- no `npm_config_*` variables;
+- `npm config get` gives `registry` = `https://registry.npmjs.org/`, `save-exact` = `false`, `legacy-peer-deps` = `false`, `strict-peer-deps` = `false` and `install-strategy` = `hoisted`;
+- no `node_modules`;
+- the base hashes equal P0 and L0;
+- the diff script's hash is section 3's (run it with `-I`; do not rewrite it).
+
+**FLAGS:** `--package-lock-only --ignore-scripts --no-fund --before=2026-11-29T00:00:00Z --registry=https://registry.npmjs.org/`
+
+**Each slice** (N is 1 to 4):
+1. Copy both files to `%TEMP%\bf1008h\before-HN.*`. For H1 this is before P-H1-1.
+2. Run the slice's command.
+3. Run `d:/ProbOS/.venv/Scripts/python.exe -I %TEMP%\bf1008h\npm_lockdiff.py %TEMP%\bf1008h\before-HN.package-lock.json package-lock.json` and hash its output with the first block below.
+4. Hash both files with the second block below (the sha256 of the LF form).
+5. Copy both to `%TEMP%\bf1008h\after-HN.*`.
+
+| Slice | Command | `package.json` must change by | Diff |
+|---|---|---|---|
+| LOCK-H1 | P-H1-1, then `npm install --no-audit FLAGS` | P-H1-1 only | the summary line only (`MAJOR moves 0`, `root equal: False`), sha256 `e0b3bcbc8cb77a5e3a8b0eb719569fda7f86c5638378dd107eeb9a0d3e43409a` |
+| LOCK-H2 | `npm uninstall --save-dev --no-audit electron-builder FLAGS` | exactly `    "electron-builder": "^24.13.3",` removed | 184 `removed` lines and the summary line (`MAJOR moves 0`), sha256 `92cafde652778b5c5a523700e69ff6ddd5e299ac287ccace18216c34dfdbcf5d` |
+| LOCK-H3 | `npm install --save-prod --save-prefix=^ --no-audit get-windows@10.0.0 FLAGS` | `"get-windows": "^9.2.0"` -> `"get-windows": "^10.0.0"` | the 16 MAJOR lines of section 3 (H3), sha256 `2cf6b61be8a2496497565e569df62a263cd409e396bb0d0f5d894c153d2229a6` |
+| LOCK-H4 | `npm install --save-dev --save-prefix=^ --no-audit electron@45.5.0 FLAGS` | `"electron": "^30.0.0",` -> `"electron": "^45.5.0",` | the 2 MAJOR lines of section 3 (H4), sha256 `02f3f821598e2ea2941cc87221b24d69703fe0490fccaca919c948a3a6776fe3` |
+
+Every command must exit 0. Paste each slice's npm output, diff output and hashes verbatim into the build report.
+
+The hash of a diff output (PowerShell; the method that wrote section 3's values):
+```
+$d = & d:/ProbOS/.venv/Scripts/python.exe -I $env:TEMP\bf1008h\npm_lockdiff.py $env:TEMP\bf1008h\before-HN.package-lock.json package-lock.json
+$t = ($d -join "`n") + "`n"
+$h = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($t))
+-join ($h | ForEach-Object { $_.ToString('x2') })
+```
+The hash of a file (PowerShell; `$path` is `package.json` or `package-lock.json`):
+```
+$s = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($path)) -replace "`r`n", "`n"
+$h = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))
+-join ($h | ForEach-Object { $_.ToString('x2') })
+```
+
+### 6.3 H4: run step and CI comment
+
+**P-H4-1** (`docs/getting-started/desktop.md`)
+
+SEARCH:
+```
+cd desktop
+npm install
+npm run dev
+```
+REPLACE:
+```
+cd desktop
+npm install
+npx electron --version  # Electron 42 and newer fetch their binary on first run, not during npm install
+npm run dev
+```
+
+**P-H4-2** (`.github/workflows/ci.yml`)
+
+SEARCH:
+```
+  # BF-1008 (#1881): the desktop tray host (desktop/, AD-759) had no CI job. This one installs its committed lock and
+  # runs its vitest files and its electron-vite build. --ignore-scripts skips electron's binary download and
+  # get-windows' native install: the tests mock both modules, the build does not load them, and an install script
+  # that downloads from a GitHub release once stopped ui-tests (BF-938). python-tests does not wait for this job;
+  # it checks the Python shards' evidence only.
+  desktop-tests:
+```
+REPLACE:
+```
+  # BF-1008 (#1881): the desktop tray host (desktop/, AD-759) had no CI job. This one installs its committed lock and
+  # runs its vitest files and its electron-vite build. --ignore-scripts skips get-windows' native install, and electron
+  # 42 and newer fetch their binary only when first run, which this job never does. The tests mock both modules, the
+  # build does not load them, and an install script that downloads from a GitHub release once stopped ui-tests
+  # (BF-938). python-tests does not wait for this job; it checks the Python shards' evidence only.
+  desktop-tests:
+```
+
+### 6.4 Trackers
+
+**P-T1** (`PROGRESS.md`). Insert above the newest entry at build time; on the expected base that is batch G's. If main has moved, use the newest entry's first line as the SEARCH's third line and repeat it in REPLACE. The orchestrator has written out the abbreviations (the first 8 and last 4 hex characters of the lock hashes).
+
+SEARCH:
+```
+# ProbOS Progress
+
+**BF-1008 batch G (2026-11-29), #1881 -- desktop/: a CI job for its tests and build, then four lock slices: npm's in-range audit updates, electron-vite 2.3.0 -> 3.1.0, vite 5.4.21 -> 6.4.4 and vitest 1.6.1 -> 4.1.12, each major version alone; #1881 stays open.**
+```
+REPLACE:
+```
+# ProbOS Progress
+
+**BF-1008 batch H (<build-date>), #1881 -- desktop/: Node 22.12 or newer declared, electron-builder removed, then get-windows 9.3.0 -> 10.0.0 and electron 30.5.1 -> 45.5.0, each major version alone; #1881 stays open.**
+- **H1, Node floor.** `desktop/package.json` declares `engines.node` `>=22.12.0`, the range electron 45.5.0 declares; get-windows 10.0.0 declares `>=22` (registry metadata). The three Node lines in `docs/` say 22.12 or newer for `desktop/` and keep Node.js 20+ for `ui/`. No package moved (diff script); lock sha256 (LF) `4f471941...4dca`.
+- **H2, electron-builder removed.** No script, config file or doc in the repository runs it (contract, section 15). app-builder-lib 26.18.0 and 26.18.1 require `minimatch ^10.2.5` and `@electron/universal` 2.0.3, which requires `minimatch ^9.0.3` (registry metadata), and GHSA-g3hv-75wg-m249 affects minimatch `>=7.0.0 <11.0.1` (advisory page), so 26.x would keep that alert open. Only removed paths (diff script); lock `add730d3...31a5`.
+- **H3, get-windows 10.0.0.** It requires Node 22 and returns `undefined` where 9.x returned `null` (release notes); `mapActiveWindowToPayload` treats both as no window (`osActivityWatcher.ts:64`), and the host imports it dynamically (`osActivityWatcher.ts:92`). tar 6.2.1, node-gyp 10.3.1 and cacache 18.0.4 left the lock (diff script); lock `de345d57...ddf2`.
+- **H4, electron 45.5.0, not 42.11.16 (#1912).** Both declare the same dependencies and Node range (registry metadata), and Electron 42 reached end of life on 2026-10-20 (endoflife.date). Electron 42 and newer fetch their binary on first run (Electron breaking changes, 42.0), so the run-from-source steps add `npx electron --version` and the `desktop-tests` comment says so. extract-zip left the lock (diff script); lock `d30360ab...68e1`.
+- **Checks.** On Windows under Node v24.14.0 the base and every slice passed `npm ci --ignore-scripts`, `npm run test` (10 files, 85 tests) and `npm run build`; `npm ci --ignore-scripts` passed under npm 10.9.9 on the final lock, and `npx electron --version` printed `v45.5.0` (orchestrator rows). No check started the tray host; the Captain's launch smoke on Windows comes before the merge and its result is on the pull request.
+- **Expected effect, per the alert-range recount on each slice's lock.** H2 2, H3 10 and H4 46: 58 (0 critical, 22 high, 28 medium, 8 low) should clear once main's lock changes, and the recount leaves none open; no alert is dismissed. The orchestrator counts them after the merge. Contract `prompts/bf-1008-batch-h-desktop.md`.
+
+**BF-1008 batch G (2026-11-29), #1881 -- desktop/: a CI job for its tests and build, then four lock slices: npm's in-range audit updates, electron-vite 2.3.0 -> 3.1.0, vite 5.4.21 -> 6.4.4 and vitest 1.6.1 -> 4.1.12, each major version alone; #1881 stays open.**
+```
+
+**P-T2** (`DECISIONS.md`). The same rule for the third line.
+
+SEARCH:
+```
+## Era V — Civilization (Phases 31-36)
+
+### BF-1008 batch G -- desktop/: a CI job, then electron-vite 3.1.0, vite 6.4.4 and vitest 4.1.12, one major version per slice (2026-11-29, #1881)
+```
+REPLACE:
+```
+## Era V — Civilization (Phases 31-36)
+
+### BF-1008 batch H -- desktop/: Node 22.12 or newer, electron-builder removed, then get-windows 10.0.0 and electron 45.5.0, one major version per slice (<build-date>, #1881)
+
+- *Scope.* `desktop/package.json` (an `engines` field, one removal, two ranges), `desktop/package-lock.json` in four slices, three Node lines in `docs/`, one run step in `docs/getting-started/desktop.md` and one comment in `.github/workflows/ci.yml`. Contract `prompts/bf-1008-batch-h-desktop.md`.
+- *H1, the floor first.* electron 45.5.0 declares Node `>= 22.12.0` and get-windows 10.0.0 `>=22` (registry metadata), so the floor moves before either. The HXI's Node.js 20+ text is unchanged. `desktop-tests` uses `node-version: '22'`, the newest 22.x (setup-node). get-windows 10.0.0's optional `node-gyp` (`^13.0.2`; the rehearsal lock holds 13.1.0) declares `^22.22.2 || ^24.15.0 || >=26.0.0` (lock entry), which the floor does not cover; get-windows' install script runs it only when the prebuilt download fails (`node-pre-gyp install --fallback-to-build`).
+- *H2, removal rather than 26.18.0.* No script, config file or doc runs electron-builder (contract, section 15); `package` runs `electron-vite build` and an echo (`desktop/package.json`). Its 26.x releases keep minimatch inside GHSA-g3hv-75wg-m249's range (registry metadata, advisory page), and 26.18.0 would add 27 lock paths, eight of them declaring Node ranges that exclude Node 20.0 (rehearsal g1). AD-759b's installer (`prompts/archive/ad-759-yeo-native-desktop-tray-app.md:48`) adds a packager when it is built.
+- *H3, get-windows 10.0.0.* Its optional `node-gyp ^13.0.2` and `@mapbox/node-pre-gyp ^2.0.3` (registry metadata) replace the 9.x tree that held tar 6.2.1, cacache and the glob 10.5.0 and minimatch 9.0.9 copies (diff script, recount). It returns `undefined` for no window; the host's check at `osActivityWatcher.ts:64` accepts it.
+- *H4, electron 45.5.0 rather than 42.11.16, 43 or 44.* 42 reached end of life on 2026-10-20 and 45 is the newest supported line (endoflife.date). The breaking changes for 31.0 to 45.0 name no API the host calls apart from 45.0's sandboxed-preload change; the preload imports only `contextBridge` and `ipcRenderer` (`preload/index.ts:8`) and its build requires only `electron` (row W2). electron-vite 3.1.0's target table ends at Electron 35, `node22.14` and `chrome134`, and it uses that entry for later majors (its `getElectronNodeTarget`, read in the rehearsal copy). electron-vite 3.1.0's dev command reads `node_modules/electron/path.txt`, which Electron 45 writes on first run, hence `npx electron --version` in the run steps.
+- *Not claimed.* No alert counts as cleared until GitHub reports it after the merge. The checks started no tray host; macOS, Linux with install scripts and Node 22.12.0 itself were not run. `@types/node` stays `^20.11.0` while electron 45.5.0 depends on `^24.9.0` (registry metadata); no step type-checks `desktop/`.
+- *Reversal.* H4 and H3 revert alone; H2 reverts alone (electron-builder 24.13.3 returns with its two alerts); H1 reverts only after H3 and H4, which require Node 22.
+
+### BF-1008 batch G -- desktop/: a CI job, then electron-vite 3.1.0, vite 6.4.4 and vitest 4.1.12, one major version per slice (2026-11-29, #1881)
+```
+
+## 7. Checks
+
+| Who | Row | Command | Pass | Kind |
+|---|---|---|---|---|
+| Builder | B1 | `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ci_shards.py tests/test_bf1008_dependabot_config.py tests/test_ad1137_quickstart_chain.py -q -n 0` | green | hard |
+| Builder | B2 | 6.2 for H1 to H4 | every hash and diff sha256 as in section 3 | hard |
+| Builder | B3 | `gen_ad_ledger.py --check` | exit 0 | hard |
+| Orch. | W0 | `node lock_engines.js before-H1.package-lock.json after-H4.package-lock.json --node 22.12.0`, then again with `--node 24.14.0` | 22.12.0: exactly the six lines of section 3's W0 list, each `"optional": true` in L4. 24.14.0: the same without `undici` (5), reported | hard / report |
+| Orch. | W1 | For L0 and each `after-HN` pair, in a fresh copy under Node v24.14.0: `npm ci --ignore-scripts`, `npm run test`, `npm run build` | exit 0; `Test Files 10 passed (10)`; `Tests 85 passed (85)` | hard |
+| Orch. | W2 | After each W1 build | G's W2 structure checks (hard). The sha256 of `out/main/index.js`, `out/preload/index.js` and `out/renderer/index.html` for H1 to H3 equal L0's build (hard; a difference is an Architect stop). H4's sizes and hashes against L0 (G: 41,245 / 1,389 / 554 bytes) | hard / report |
+| Orch. | W3 | L0 and H4 copies: `npm exec --yes --package=npm@10.9.9 -- npm ci --ignore-scripts` | prints `10.9.9`; exit 0; lock unchanged | hard |
+| Orch. | W4 | L0 and H4 copies on Windows: `npm ci` (scripts on) | Both exit 0 (hard). In H4: no `node_modules/electron/path.txt`, the `node_modules/get-windows/lib/binding` listing, and any `EBADENGINE` lines, all reported | hard / report |
+| Orch. | W5 | WSL or `node:22` container | this host has neither: record `no Linux host` | record |
+| Orch. | W6 | H4 copy after W4: `npx electron --version`, then `Test-Path node_modules/electron/path.txt` | `v45.5.0`; `True` | hard |
+| Orch. | W6b | Set `$env:ELECTRON_RUN_AS_NODE='1'`, run `npx electron -e "import('get-windows').then(m => console.log(process.versions.electron, typeof m.activeWindow))"`, then remove the variable. Then `node --input-type=module -e "const m = await import('get-windows'); console.log(typeof m.activeWindow)"` | `45.5.0 function`; `function` | report |
+| Orch. | W7 | the recount on L1 to L4 | section 3's table | hard |
+| Orch. | W8 | H4 copy: `npm audit --package-lock-only --json` | `metadata.vulnerabilities.total` is 0; otherwise paste the advisories for the Architect | hard |
+| CI | W9 | the PR's `desktop-tests` on the head | green; the log shows a Node 22.x at or above 22.12.0, and `10.9.9` | hard |
+| Captain | S1-S8 | section 10 | each passes | merge condition |
+
+**Stop rules:**
+- No row may run `npm run dev`, `npm run preview`, `npx electron .`, or anything else that loads `out/main/index.js`.
+- A red row where L0 is green, or a test count other than 85, is a hard stop for the Architect. Do not repair it by editing tests or config.
+- W9 red after W1 to W8 were green: do not merge.
+
+## 8. The gate (main session only)
+
+1. Merge the base into the candidate.
+2. `python scripts/run_test_gate.py --label bf-1008-h --receipt logs/gates/bf-1008-h.receipt.json` under the orchestrator's scratch interpreter. Do not pass `--workers`.
+3. A red in `tests/test_ci_shards.py` is an Architect stop. Any other red is triaged under the Gate workers order.
+
+## 9. Review (one round, `git diff --cached`)
+
+The Copilot Diff Reviewer (`gpt-6.1-sol`), briefed with these properties:
+1. **The index** holds exactly the ten section 4 paths.
+2. **`ci.yml`** differs by P-H4-2 only, a comment. Every job's steps are byte-equal to the base.
+3. **`desktop/package.json`** differs from the base by the `engines` block, the removed electron-builder line, get-windows `^10.0.0` and electron `^45.5.0`.
+4. **The lock:**
+   - hash L4, with the intermediate hashes as in section 3;
+   - lockfileVersion 3;
+   - every MAJOR line listed under H3 and H4 in section 3;
+   - no electron-builder, extract-zip, tar 6.x or node-gyp 10.x path;
+   - the platform entries present.
+5. **The docs** change only the three Node lines and the one run step. The HXI's "Node.js 20+" text is unchanged.
+6. **Consumers that must accept the change:**
+   - `electron.vite.config.ts` (`externalizeDepsPlugin`; the CJS preload at `:20-28`) under an Electron 45 install;
+   - `osActivityWatcher.ts:64,89-94` under get-windows 10;
+   - `preload/index.ts` under 45.0's sandboxed-preload change;
+   - `npm ci` under npm 10.9.9 in CI.
+
+   Check each against W1 to W8 and the DECISIONS lines.
+7. **Trackers:**
+   - ASCII apart from the era heading;
+   - counts and hashes as in section 3;
+   - each sentence names its source and claims no more than it shows;
+   - no banned substring or ledger word;
+   - `gen_ad_ledger.py --check` passes.
+
+**Stop rules:** as in G section 9. A request to keep electron-builder, to move `@types/node`, or to add a typecheck step goes to the follow-up note.
+
+## 10. PR body (one PR; #1881 stays open)
+
+- `Refs #1881`, BF-1008 batch H. #1912, #1911 and the other `/desktop` bot PRs are not merged; the orchestrator compares their update lists with main after this merge.
+- Base and head SHAs; `node --version`, `npm --version` and npm's path; `2026-11-29T00:00:00Z`; every hash; `T_review` equal to `HEAD^{tree}`.
+- For each LOCK slice: the command, npm's output and the diff-script output. For H3 and H4, the `lock_requirers.js` output.
+- W0 to W9 output, the recount table, the gate (command, receipt, totals, `workers_lost`) and the review (rounds, findings, `Size findings: N`).
+- Expected alerts cleared: 58 (0 critical, 22 high, 28 medium, 8 low), per the recount; GitHub's count after the merge is the evidence.
+- **Captain: the Electron launch smoke, before the merge.** Run it on a Windows desktop session with `probos serve` running, and post each step's result and the terminal lines:
+  - **S1.** `gh pr checkout <PR>`; `cd desktop`; `node --version` (v22.12.0 or newer); `npm ci`: exit 0. Paste any `EBADENGINE` line.
+  - **S2.** `npx electron --version` prints `v45.5.0`. Its first run downloads Electron.
+  - **S3.** `npm run dev`: the terminal shows `AD-759: tray initialized`, the amber tray icon appears, and the window shows the HXI (or the setup screen on a first run).
+  - **S4.** Right-click the tray icon: the menu shows the status line, `Connection diagnostics...`, `Open chat` and the other items, ending with `Quit`. `Open chat` shows the chat.
+  - **S5.** Stop `probos serve`. In the tray, `Open chat`: the disconnected page appears. Start `probos serve`, then click `Retry`: a "Runtime reconnected." notification appears and the HXI loads.
+  - **S6.** In a second terminal in `desktop/`, run `npx electron .`: it returns within seconds, no second tray icon appears, and the first window comes to the front.
+  - **S7.** `Start-Process "probos://chat"`: the dev terminal logs `AD-759: deep-link accepted; routing` and the window shows the chat.
+  - **S8.** Tray `Quit`: the icon disappears and `Get-Process electron -ErrorAction SilentlyContinue` prints nothing. Stop the dev server with Ctrl+C.
+
+  Any failing step blocks the merge. A step that fails the same way on main (`git switch main`, `npm ci`, then repeat) is pre-existing: it gets its own BF and does not block. If something appears after the merge, revert H4 (and H3 if get-windows is implicated) through the workflow.
+- **After the merge, to run from source:** `git pull`, `npm ci`, `npx electron --version` once, then `npm run dev`.
+
+## 11. What this does not change
+
+- `ui/`, `ui-tests`, `.github/dependabot.yml`, and the repository's Dependabot, secret-scanning and push-protection settings.
+- `desktop/src/`, `electron.vite.config.ts`, `vitest.config.ts`, the tests, the `package.json` scripts, typescript, `@types/node`, `license-checker` and electron-vite, vite and vitest.
+- Branch protection.
+
+## 12. Tracking
+
+- P-T1, P-T2 and the regenerated ledger pair. `roadmap.md`: no row.
+- After the merge, the orchestrator posts the recount and GitHub's count on #1881.
+- Follow-up note:
+  - a `desktop/` typecheck step together with `@types/node ^24`;
+  - a CI entry at Node 22.12.0;
+  - W5's Linux result;
+  - get-windows' optional node-gyp 13 Node range (`^22.22.2 || ^24.15.0`);
+  - AD-759b re-adds a packager;
+  - Node 22 reaches end of life on 2027-04-30.
+
+## 13. Acceptance criteria
+
+1. `package.json` and the lock match section 3 at every slice, with no unexplained major.
+2. B1 to B3, W0 to W4 and W6 to W9 pass; W5 is recorded.
+3. One review round; one canonical gate, green, with its receipt.
+4. The Captain's S1 to S8 pass before the merge.
+5. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 14. Verified Against Codebase (the Architect, 2026-11-29; G's candidate `D:\ProbOS-worktrees\bf1008g`, main `3ac56582` for the docs)
+
+```
+desktop/package.json 7 "type": "module"; 8 main; 12 package = electron-vite build && echo; 17 get-windows ^9.2.0;
+  20 @types/node ^20.11.0; 21 electron ^30.0.0; 22 electron-builder ^24.13.3; no engines, no build key
+.github/workflows/ci.yml (G) 147-152 desktop-tests comment and header
+desktop/src/main/osActivityWatcher.ts 64 `!result` honest-degrade; 89-94 dynamic import("get-windows"), activeWindow()
+desktop/src/preload/index.ts 8 import { contextBridge, ipcRenderer } from "electron"; 80-83 on/removeListener
+desktop/src/main/index.ts 342-353 sandbox true, contextIsolation; 373-376 "Runtime reconnected." notify; 422 single instance;
+  428-436 setAsDefaultProtocolClient("probos"); 166/173 Retry -> window.probos.retryConnect()
+desktop/src/main/trayMenu.ts 88 "Connection diagnostics…", 94 "Open chat", 157 "Quit"; deepLink.test.ts 10 probos://chat ok
+desktop/src/main/logger.ts 23 "AD-759:" prefix; electron.vite.config.ts 6,15 externalizeDepsPlugin; 24-27 preload cjs
+docs/getting-started/desktop.md 57-64; installation.md 9-11; contributing.md 200-202
+tests/test_ad1137_quickstart_chain.py 357 reads installation.md (asserts _FROM_SETUP, not the Node line)
+electron-vite dist lib-DyJQBCfr.mjs (G scratch) 98-109 version from electron/package.json; 118-136 path.txt or throw
+  "Electron uninstall"; 137-194 node/chrome tables end at '35' ('22.14', '134'); fallback reverse()[0]
+rehearsal g1 after-D6 lock 729/764 @electron/universal minimatch ^9.0.3 -> 9.0.9; 2487 app-builder-lib minimatch ^10.2.5;
+  5417 minimatch 10.2.6; 3786 extract-zip only under electron 30.5.1; summary: D6 paths 574 -> 601
+Registry (fetched 2026-11-29): electron 42.11.16, 42.11.18, 45.5.0: deps @types/node ^24.9.0, @electron/get ^5.0.0,
+  @electron-internal/extract-zip ^1.0.1; engines >= 22.12.0; no scripts; bin electron, install-electron.
+  get-windows 10.0.0: type module, engines >=22, optional node-gyp ^13.0.2, node-addon-api ^8.9.2, @mapbox/node-pre-gyp ^2.0.3,
+  install "node-pre-gyp install --fallback-to-build". node-gyp 13.0.2 engines ^22.22.2||^24.15.0||>=26.0.0, no cacache;
+  which 7.0.0 same; undici 8.4.1 >=22.19.0; @mapbox/node-pre-gyp 2.0.3 tar ^7.4.0, engines >=18.
+  app-builder-lib 26.18.0/26.18.1 minimatch ^10.2.5, @electron/universal 2.0.3; dist-tags latest 26.18.0, v26 26.18.1
+Advisories: GHSA-g3hv-75wg-m249 minimatch >=7.0.0 <11.0.1, patched 11.0.1, moderate;
+  GHSA-3g3m-2fjr-6pw4 glob >=9.0.0 <=14.0.1, patched 14.0.2, moderate
+endoflife.date: 42 eol 2026-10-20; 45 latest 45.5.0 (2026-11-24), eol 2027-04-27
+Electron breaking changes (G:\tmp\electron-breaking.md) 887-928 (42.0 no postinstall); 209-233 (45.0 sandboxed preload)
+```
+
+## 15. Absence Verified (2026-11-29)
+
+```
+CLAIM: nothing in the repository runs electron-builder
+RUN:   Grep 'electron-builder|app-builder|@electron/rebuild' (bf1008g, all but package-lock.json);
+       Glob desktop/{electron-builder*,builder*,*.yml,*.yaml,*.json5,build/**}
+FOUND: desktop/package.json, PROGRESS.md, DECISIONS.md, prompts (G contract, archive ad-759:48); no config file
+HOLDS: yes
+
+CLAIM (re-run by the orchestrator, 2026-11-29): nothing in the repository runs electron-builder
+RUN:   git grep -n -i -E 'electron-builder|electron_builder|app-builder-lib|electron builder' in G's tree (bf1008g), outside the lock, the trackers, the ledger and prompts/
+FOUND: desktop/package.json:22 only; the positive control (grep '"electron-builder"' in that file) printed the same line; the file has no top-level `build` key (JSON parse; `scripts.build` is electron-vite's)
+HOLDS: yes
+
+CLAIM: the host calls no API that the breaking changes for 31.0 to 45.0 remove or change, apart from the preload
+RUN:   Grep 'commandLine|clipboard|console-message|safeStorage|dialog\.|toBitmap|protocol\.|Buffer|setImmediate|require\(|
+       utilityProcess|window\.open' desktop/src (no test files)
+FOUND: a comment (osActivityWatcher.ts:11); setAsDefaultProtocolClient (index.ts:430,435), not a protocol.* API
+HOLDS: as read; the Captain's smoke is the runtime evidence
+
+CLAIM: no tested module imports electron unmocked (with Electron 45 such an import would download the binary)
+RUN:   G contract section 15 (same desktop/src tree)
+HOLDS: yes, per that record; not re-run
+```
+
+## 16. Prior Art and Blind Spots
+
+- **Prior art:** dependency maintenance. Vendor sources only: Electron's breaking changes, endoflife.date, registry metadata, GitHub advisories, electron-vite's source. `docs/research/reference-projects.md` was not consulted (not capability work).
+- **Blind spots covered:**
+  - `npm run dev` failing without `path.txt` (P-H4-1, W6, S2-S3);
+  - optional node-gyp 13's Node range (W0, DECISIONS);
+  - advisories on newly added packages, which the recount cannot see (W8);
+  - the build target change (W2);
+  - the 45.0 sandboxed preload (S5, W2);
+  - Node 24.14.0 on this host (W0, W4);
+  - removal re-placing nodes (H2: only `removed` lines);
+  - registry drift (`--before`, hashes).
+- **Considered, deferred:** a typecheck step with `@types/node ^24`; a CI entry at the floor; electron-vite 5's replacement for `externalizeDepsPlugin`.
