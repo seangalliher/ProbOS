@@ -1,8 +1,9 @@
 # BF-1011 — The HXI applies the configured Whisper model and reports the model it actually loaded
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-28
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-28 — Amendments A1 (inference failure) and A2 (sized-file progress), milestone M1b
 **Issue:** #1898 (BF number allocated by the issue title; no ceiling run needed)
-**Status:** Ready to build
+**Status:** M1 built (`57116d21`). **M1b next** (Amendments A1, A2), then M2.
 **Branch / base:** `fix/bf1011-hxi-stt-model-20261128` at main `3e286500`
 **Dependencies:** none
 **Scope:** UI only (`ui/`). No Python, no `config/system.yaml`, no default changes.
@@ -25,6 +26,8 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
 7. **Server truth exists; do not change it.** `src/probos/routers/voice.py:86` returns `model = config.cognitive.transformers_model` when the engine resolves to transformers, else `None`. `config.py:456-458` says the runtime does not validate the id ("typos surface as a model-load failure in the browser"). `config.py:464` marks the field "Hot-reload", so the configured model can change while a page is open.
 
 **Consequence after the merge (the Captain must know; not Builder work):** once `ui/dist` is rebuilt, the HXI loads whatever `cognitive.transformers_model` says, today `Xenova/whisper-medium.en`. The vessel sends no COOP/COEP headers (`Cross-Origin` and `crossOriginIsolated` appear nowhere in `src/` or `ui/src/`), so onnxruntime-web runs single-threaded. The first load is a large download. This BF makes that load visible, honest and retryable. It does not make it fast.
+
+**Measured on the Captain's machine (2026-11-28, shipped worker from `3e286500`, Chromium, not cross-origin isolated):** with `medium.en` configured, the first load downloads 778 MB (`encoder_model_quantized.onnx` 313.5 MB + `decoder_model_merged_quantized.onnx` 462.7 MB; 39 s cold, 4.4 s warm) and the worker reports `ready`. Then **every transcription fails**: the first after about 28 s, every later one in 90–190 ms (82 of 82 clips single-threaded, 3 of 3 with ONNX threads, also on a warm start). `small.en` and `tiny.en` transcribed all 82 clips. Before Amendment A1 that failure is silent (mic back to idle, nothing shown, for ever); after A1 it is an explicit error naming the model. The measurement table on #1898 (tiny.en, base.en, small.en, medium.en) shows it; **the Captain chooses the model**. Nothing about the model choice is in this contract.
 
 ---
 
@@ -91,7 +94,7 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
 - **New `ui/src/audio/transformersSttStatus.ts`.** It holds only state: types and an external store. It imports nothing from `transformersStt.ts`; the dependency runs one way.
 
   ```ts
-  export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model';
+  export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed'; // last: Amendment A1
   export type TransformersSttStatus =
     | { readonly state: 'idle' }                       // no worker this page (initial, terminated, reset)
     | { readonly state: 'resolving' }                  // worker created, configured model not yet known
@@ -120,6 +123,8 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
 
 ### D. Progress: aggregated bytes, monotonic, below 1 until ready
 
+> **Superseded by Amendment A2 (2026-11-28).** The rule below counts every byte-bearing file. On the real stream the first such event is a small file with `loaded === total`, so the fraction jumps to 0.99 at about 300 ms and the monotonic `max` holds it there until `ready`. A2 counts only *sized* files. The original text stays for the audit trail; build A2.
+
 - **Per-session table.** Each `WorkerSession` holds `files: Map<string, {loaded, total}>` (at most 64 entries) and `fraction: number`.
 - **What counts.** On a `progress` event with a string `file` and finite `loaded >= 0` and `total > 0`, the entry is set to `{loaded: min(loaded, total), total}`. The library may grow `total` when content-length is missing (`hub.js:741-753`); the latest value is used. Events without `loaded`/`total` (old fixtures) do not change the fraction.
 - **The fraction.** `raw = Σloaded / Σtotal` over the entries, then `next = min(0.99, max(previous, floor(raw * 100) / 100))`. It never goes down. It stays at most 0.99 while loading, because a later file (e.g. the decoder) may not have started yet when the small files finish. It is quantized to 1%, so React sees at most about 100 updates.
@@ -142,6 +147,7 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
   - `load-failed`: `Speech model ${model} failed to load. Press the mic to retry.`
   - `worker-failed`: `Speech worker for ${model ?? 'the speech model'} stopped. Press the mic to retry.`
   - `invalid-model`: `Configured speech model id is not valid (cognitive.transformers_model). Press the mic to retry.`
+  - `inference-failed` (Amendment A1): `Speech model ${model ?? 'the speech model'} loaded but could not transcribe. Press the mic to retry, or configure another model (cognitive.transformers_model).` ("another", not "smaller": the cause is not known.)
 - **The cancelled capture.** `_failWorker` cancels every capture at the seam, and ProfileChatTab's existing handler (`:483-487`) also cancels its own and sets listening and processing to false. The mic returns to idle, the input stays empty, and nothing is posted (`voiceE2E.smoke.test.tsx:399-422` already asserts this). The next press arms a fresh worker: that is the retry. The status leaves `error` when the new session sets `loading`.
 - **Tooltip** (`:3007-3014`, the transformers line only). The `processing` and `listening` titles and the `aria-label` stay unchanged (tests find the button by label `'Voice input'`).
   - `idle` / `resolving` → `Voice input (transformers · model not loaded yet)`
@@ -151,7 +157,7 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
 - **Bar** (`:3073-3098`). It renders when `sttStatus.state === 'loading'`.
   - Keep `data-testid="bf301-progress"`.
   - Add `role="progressbar"`, `aria-label="Loading speech model"`, `aria-valuemin={0}`, `aria-valuemax={100}`, and `aria-valuenow={pct}` only when the fraction is known.
-  - Inner width: `${pct}%`, with `pct = Math.floor(fraction * 100)`, or `0%` when the fraction is `null`.
+  - Inner width: `${pct}%`, with `pct = Math.round(fraction * 100)` (Amendment A2: `Math.floor(0.57 * 100)` is 56 by float error; fractions are on a 1% grid and at most 0.99, so rounding is exact and never shows 100), or `0%` when the fraction is `null`. The tooltip's `${pct}%` uses the same `pct`.
   - `title`: `Loading STT model ${model}: ${pct}%`, or `Loading STT model ${model}…`.
   - The `transformersProgress` state (`:475`) and its use for the bar are removed. The effect (`:476-490`) keeps only the `error` cancel branch.
 - **`CameraLiveIndicator` is in scope, minimally.** It claims a *loaded* model ("offline STT ready") from configuration, which is the same lie the issue's point 2 targets. The fix is a few lines:
@@ -166,9 +172,10 @@ All anchors below were re-verified at `3e286500` (see **Verified Against Codebas
 | Milestone | Files | Budget |
 |---|---|---|
 | **M1: seam and worker** | `transformersSttStatus.ts` (new), `transformersStt.ts`, `transformersWorker.ts`, plus the test edits that M1's async init makes necessary (priming in the six real-STT test files, the smoke `model-error` expectation) and the new seam tests | about 90 tool calls |
-| **M2: UI consumers** | `ProfileChatTab.tsx`, `CameraLiveIndicator.tsx`, their tests, the smoke chain test | about 60 tool calls |
+| **M1b: repair (Amendments A1, A2)** | `transformersWorker.ts`, `transformersStt.ts`, `transformersSttStatus.ts`, `transformersStt.bf1011.test.tsx`, `transformersStt.bf301.test.tsx`, the moved fixture and its loader | about 60 tool calls |
+| **M2: UI consumers** | `ProfileChatTab.tsx`, `CameraLiveIndicator.tsx`, their tests, the smoke chain test (plus the A1 text and the A2 rounding) | about 70 tool calls |
 
-M1 must leave every existing test green on its own: the priming edits belong to M1, not M2.
+M1 must leave every existing test green on its own: the priming edits belong to M1, not M2. M1b likewise leaves every test green on its own.
 
 ### Rejected heavier designs
 
@@ -177,6 +184,281 @@ M1 must leave every existing test green on its own: the priming edits belong to 
 - **Status exports on `transformersStt.ts` itself.** All 17 `vi.mock` factories would need them.
 - **Carrying the status over `onTransformersProgress`.** It overloads an existing raw-passthrough contract with a second meaning.
 - **Fixed health caching (once per page).** It would miss the hot-reloadable `transformers_model` (`config.py:464`).
+
+---
+
+## Amendments (2026-11-28, after M1 `57116d21`)
+
+Both come from the orchestrator's measurement of the shipped worker bundle (main `3e286500`) in Chromium, page not cross-origin isolated (single-threaded ORT, as on the vessel). They are built as milestone **M1b** on the M1 files, before M2.
+
+### Amendment A1 — a model that loads but cannot transcribe is an explicit, retryable failure
+
+**Finding.** `Xenova/whisper-medium.en` loads, and the worker posts its own `ready`. The first `transcribe` then throws inside the pipeline (ORT logs a numeric code, `"1291151464"`); every later job on that worker fails in 90–190 ms (dead ORT session); 82 of 82 clips, with and without threads, cold and warm. The worker's `catch` (`transformersWorker.ts:166-167`) logs and swallows; `finish('error')` (`:135-141`) posts `transcribing:false` and `complete{outcome:'error'}` and no transcript. The main thread's `complete` branch (`transformersStt.ts:630-631`) only settles the job. So the status stays `ready(medium)`, nothing is shown, and AD-826's empty-transcript counter (`ProfileChatTab.tsx:2925`) never moves. Decision B covers load, worker and invalid-id failures only.
+
+**Decisions.**
+
+1. **The worker names the failure with a fixed code.** `complete` gains an optional `reason: 'inference'`, sent only when the `asr(...)` call itself throws. Input rejections (`:146-147`), a rejected `_initializing`, a missing pipeline (`:150`), shutdown and cancellation carry **no** reason. No exception text crosses the boundary: a fixed literal needs no bounding or sanitising, the UI text is fixed, and the ORT message is a bare number with no diagnostic value to the Captain. (Rejected: up to 120 characters of `String(error)`. Nothing would render it, and library text is a second free-text channel to validate.)
+2. **Retire on the first inference failure. No counter.** On a `complete` with `reason === 'inference'` from the current session, the main thread calls `_failWorker(session, 'inference-failed')`. That gives status `error(model, 'inference-failed')` and one raw `error` event naming the model; captures are cancelled and the worker terminated (the M1 `_failWorker` path, `transformersStt.ts:574-583`). The next arm creates a fresh worker, re-reads health, and posts `init` for the configured model: that is the retry. **Why not the proposed second consecutive failure:** the measurement shows a dead session after the first throw, so a second attempt on the same worker has no measured chance of success. Waiting for it would cost the Captain a second lost utterance and one more silent press. It would also add a counter, its reset-on-success state and two mutation rows. **What would change this:** a model measured to fail intermittently and then recover on the same worker. Then add a consecutive-failure counter.
+3. **The check runs before the job lookup.** A dead ORT session belongs to the worker, not the job. So the check sits after `_isJobEvent` and the session fence, but before `_jobs.get(...)`. A failure on a job whose capture was already cancelled (PTT released during a 28 s run) still retires the worker.
+4. **The validator does not change.** `_isJobEvent` (`:556-563`) keeps accepting `complete` by `outcome`. The only consumer of `reason` is a strict `=== 'inference'`, so any other value is inert. Rejecting the event instead would strand its job (a dropped `complete` never settles). The type gains `reason?: 'inference'`.
+5. **AD-826's fall-through does not count inference failures. This is a follow-up.** The fall-through switches the next press to browser speech recognition (`ProfileChatTab.tsx:2957-2963`), which in Chromium may send audio to the browser vendor's service. On a local-model failure, that would silently change where the Captain's audio goes, a routing change nobody has approved. A1 makes the failure explicit and names the remedy (retry, or configure another model) instead. Recorded as follow-up 4.
+6. **The UI text** is in decision E (`inference-failed`). `FAILURE_REASON` gains `'inference-failed': 'Local STT model could not transcribe; explicit re-arm can retry.'`
+
+### Amendment A2 — progress counts only sized files
+
+**Finding.** The recorded stream (`Xenova/whisper-small.en`, 125 events decimated from 2,597; values are the producer's own; moved by M1b to the fixture path below) has these properties:
+
+- The five small files report `loaded === total` on **every** event, because the library grows `total` with `loaded` when there is no content-length (`hub.js:741-753`). `tokenizer.json` is even downloaded twice (`initiate` at 47 and 404 ms; progress restarts at 554 ms).
+- The two ONNX files report a fixed `total` from their first event, with `loaded < total`: the decoder 156,780,181 B, first event at 738 ms, `done` at 9327; the encoder 92,324,819 B, first event at 884, `done` at 6380. They carry 99% of the bytes.
+- The library's `ready` is at 10171 ms and the worker's at 10172: about 0.85 s of session creation after the last file.
+
+M1's `_trackLoad` (`transformersStt.ts:587-610`) reaches `raw = 1.0` on the first small-file event (298 ms), stores 0.99, and the monotonic `max` holds it for the whole load. M1's test #13 pinned exactly that (`transformersStt.bf1011.test.tsx:496`: `expect(states[smallDone]).toEqual(loading(MEDIUM, 0.99))`). Its synthetic fixture (`whisperLoad`, `:131-157`) hid the real ordering and shape.
+
+**Decisions.**
+
+1. **Sized files only.** A file is *sized* when its first `progress` event (string `file`, finite `loaded ≥ 0`, `total > 0`) has `loaded < total`. It stays sized while later events repeat the same `total`. A sized file whose `total` changes becomes unsized for the rest of the session. A file whose first event has `loaded >= total` is unsized from the start: that covers both the grow-with-loaded small files and a cache-hit large file whose only event is `loaded === total`. Unsized files never affect the fraction. Per-file `loaded` is clamped to `[previous, total]`.
+2. **The fraction** stays `null` until a sized file has reported. Then it is `Σloaded / Σtotal` over sized files, floored to the 1% grid, never decreasing, and capped at 0.99 until the worker's own `ready`. A second sized file that joins later may stall it but never lowers it. If no sized file remains (all became unsized), it keeps its last value. Writes happen only when the value changes.
+3. **Session creation** (both ONNX files done, worker not yet `ready`: about 0.85 s for small.en, up to about 4 s for medium.en judging by its 4.4 s warm start) shows `loading(model, 0.99)`. The bar reads 99% and the tooltip still says **loading**. The bytes are in, the pipeline is not. Holding the last value claims no completion. A separate "preparing" state would add a status variant and UI text for under 5 s; considered and deferred.
+4. **Warm (cached) loads** may send no sized event at all. The fraction stays `null` (empty track, no percentage, decision E) and `ready` follows quickly. No number is made up.
+5. **Rejected: gate the fraction on every initiated file being `done` or sized.** That would close the case "one ONNX file finishes before the other's first byte". But the library sends no `done` for a missing optional file (`hub.js:537-542` and `:555` return `null` or `handleError` after `initiate` at `:418`), so the bar would freeze for the whole load. The ungated case is recorded as risk R-A2. The recorded stream interleaves the two ONNX downloads from 884 ms on, because the sessions load in parallel.
+
+### Accepted M1 readings (Builder report on `57116d21`; verified in the code and consistent with decisions B and C)
+
+| Reading | Code |
+|---|---|
+| `_createSession(model, replacing?)` runs the worker factory **first**, then retires the replaced session. A factory failure at switch time leaves the resident worker alone. This is better than the contract's "retire, then create". | `transformersStt.ts:436-439` |
+| `_failWorker` fences and detaches, sets the status, cancels captures, terminates, and emits its single `error` event **last**. | `:574-583` |
+| `terminateTransformersStt` retires, sets `idle`, then cancels captures. | `:718-723` |
+| Health sources receive an `AbortSignal`: `(signal: AbortSignal) => Promise<unknown>`. | `:152`, `:195-199` |
+| `_trackLoad` ignores byte events once the status has left `loading`. Kept in A2. | `:595` |
+
+### M1b · Section 10 — `ui/src/audio/transformersWorker.ts` (A1)
+
+```
+<<<<<<< SEARCH
+    const finish = (outcome: 'success' | 'error'): void => {
+      if (finished) return;
+      send({ type: 'transcribing', active: false });
+      send({ type: 'complete', outcome });
+=======
+    const finish = (outcome: 'success' | 'error', reason?: 'inference'): void => {
+      if (finished) return;
+      send({ type: 'transcribing', active: false });
+      // BF-1011 A1: a fixed code, never library or exception text.
+      send(reason ? { type: 'complete', outcome, reason } : { type: 'complete', outcome });
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+    let outcome: 'success' | 'error' = 'error';
+    try {
+=======
+    let outcome: 'success' | 'error' = 'error';
+    // BF-1011 A1: true only while the pipeline call runs, so input rejections and init failures carry no reason.
+    let inferring = false;
+    try {
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+      const out = await asr(msg.samples, {
+=======
+      inferring = true;
+      const out = await asr(msg.samples, {
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+      } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
+      const candidate = (out as { text?: unknown })?.text;
+=======
+      } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
+      inferring = false;
+      const candidate = (out as { text?: unknown })?.text;
+>>>>>>> REPLACE
+```
+
+```
+<<<<<<< SEARCH
+    } finally {
+      finish(outcome);
+    }
+=======
+    } finally {
+      finish(outcome, outcome === 'error' && inferring ? 'inference' : undefined);
+    }
+>>>>>>> REPLACE
+```
+
+Header (`:14-16`): add "a `complete` whose pipeline call threw carries `reason: 'inference'` (BF-1011)".
+
+### M1b · Section 11 — `ui/src/audio/transformersSttStatus.ts` and `transformersStt.ts`
+
+1. `transformersSttStatus.ts:16`: add `| 'inference-failed'` to `TransformersSttFailure`.
+2. `transformersStt.ts:76-80`: add the `FAILURE_REASON` entry (A1 decision 6).
+3. `transformersStt.ts:113`: `| { type: 'complete'; outcome: 'success' | 'error'; reason?: 'inference' }`. `_isJobEvent` is unchanged (A1 decision 4).
+4. `_wireWorker` (`:625-626`):
+
+   ```
+   <<<<<<< SEARCH
+       if (!_isJobEvent(msg)) return;
+       const job = _jobs.get(msg.jobId);
+   =======
+       if (!_isJobEvent(msg)) return;
+       if (msg.type === 'complete' && msg.reason === 'inference') {
+         // BF-1011 A1: the pipeline threw. The measured failure leaves the ONNX session dead for
+         // every later job, so the worker is retired whichever job it was; the next arm retries
+         // with a fresh worker for the configured model.
+         _failWorker(session, 'inference-failed');
+         return;
+       }
+       const job = _jobs.get(msg.jobId);
+   >>>>>>> REPLACE
+   ```
+5. `WorkerSession.files` (`:143`): `Map<string, { loaded: number; total: number } | 'unsized'>`.
+6. Replace `_trackLoad` (`:585-610`) whole:
+
+   ```ts
+   // BF-1011 A2: byte fraction over *sized* files only. A file is sized when its first progress
+   // event has loaded < total, and stays sized while its total is unchanged. Files whose total grows
+   // with loaded (no content-length: the small JSON files) or whose only event is loaded === total
+   // (a cache hit) never move the fraction. Monotonic, 1% grid, at most 0.99 until the worker's ready.
+   function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): void {
+     const model = session.model;
+     if (_session !== session || model === null) return;
+     if (event.status === 'ready') {
+       // The library sends its own ready (no name) before the worker's; only the worker's names the model.
+       if (event.name === model) setTransformersSttStatus({ state: 'ready', model });
+       return;
+     }
+     if (getTransformersSttStatus().state !== 'loading') return;
+     const { file, loaded, total } = event;
+     if (event.status !== 'progress' || typeof file !== 'string' ||
+         loaded === undefined || total === undefined || total <= 0) return;
+     const entry = session.files.get(file);
+     if (entry === undefined) {
+       if (session.files.size >= MAX_TRACKED_FILES) return;
+       if (loaded >= total) {
+         session.files.set(file, 'unsized');
+         return;
+       }
+       session.files.set(file, { loaded, total });
+     } else if (entry === 'unsized') {
+       return;
+     } else if (entry.total !== total) {
+       session.files.set(file, 'unsized');
+     } else {
+       entry.loaded = Math.min(Math.max(entry.loaded, loaded), total);
+     }
+     let sumLoaded = 0;
+     let sumTotal = 0;
+     for (const value of session.files.values()) {
+       if (value === 'unsized') continue;
+       sumLoaded += value.loaded;
+       sumTotal += value.total;
+     }
+     if (sumTotal === 0) return; // no sized file left: keep the last value (null if none yet)
+     const next = Math.min(0.99, Math.max(session.fraction ?? 0, Math.floor((sumLoaded / sumTotal) * 100) / 100));
+     if (next === session.fraction) return;
+     session.fraction = next;
+     setTransformersSttStatus({ state: 'loading', model, fraction: next });
+   }
+   ```
+
+### M1b · Section 12 — the recorded fixture
+
+- **Move** (do not copy; it is untracked) `prompts/_bf1011_progress_stream_whisper_small.json` to `ui/src/__tests__/fixtures/bf1011_progress_stream_whisper_small.json`, byte-identical. Record its sha256 in the report. The `prompts/` copy must not be committed.
+- New `ui/src/__tests__/fixtures/bf1011ProgressStream.ts` (not collected as a test: vitest's default include is `*.test.*`/`*.spec.*`, `vitest.config.ts:4-16`). Load it with `?raw` and parse it, as the repo's source-scan tests do (`A2UIFormCard.test.tsx:18`). `tsconfig.json` has no `resolveJsonModule`, and `"types": ["vite/client"]` (`:19`) types `?raw`.
+
+  ```ts
+  // BF-1011 A2: the recorded transformers.js 3.8.1 load of Xenova/whisper-small.en (producer values).
+  import raw from './bf1011_progress_stream_whisper_small.json?raw';
+
+  export const RECORDED_MODEL = 'Xenova/whisper-small.en';
+  const recorded = (JSON.parse(raw) as { events: Array<Record<string, unknown>> }).events;
+
+  /** The events in recorded order, without `t`, with `name`/`model` re-pointed at `model` when present. */
+  export function recordedWhisperLoad(model: string = RECORDED_MODEL): Array<Record<string, unknown>> {
+    return recorded.map(({ t: _t, ...event }) => ({
+      ...event,
+      ...(event.name !== undefined ? { name: model } : {}),
+      ...(event.model !== undefined ? { model } : {}),
+    }));
+  }
+  ```
+
+### M1b · Section 13 — tests
+
+**`transformersStt.bf1011.test.tsx`.** Delete the `whisperLoad` helper (`:131-157`); it is a helper, not a test. Rewrite #13 with a `// BF-1011 A2:` reason, because the old assertion at `:496` pinned the defect. Add #13b, #13c and #20–#23.
+
+- **13a `recorded whisper-small.en load: null until a sized file, tracks ONNX bytes, ≤0.99, ready last`.** Arm and prime with `RECORDED_MODEL`. Emit `recordedWhisperLoad()` in array order (`t` is non-decreasing) and record the status after each event. **The oracle is independent of the rule under test:** it selects files by the `.onnx` suffix, not by the sized rule.
+  - Fixture guard: every `.onnx` progress event of a file repeats that file's first `total`, with first `loaded < total`; every other progress event has `loaded === total`. A re-recorded fixture of another shape then fails loudly.
+  - `truth(i)` = Σ latest `.onnx` `loaded` / Σ of both `.onnx` totals, from the fixture.
+  - Before the first `.onnx` progress event (index of t = 738), every status is `loading(RECORDED_MODEL, null)`.
+  - Between it and the second `.onnx` file's first event (t = 884): `fraction ≤ 0.01`.
+  - From then until the worker's `ready`: `truth − 0.01 − 1e-9 ≤ fraction ≤ min(0.99, truth) + 1e-9`.
+  - At the first event where `truth ≥ 0.5`, the fraction is in `[0.40, 0.60]`. That is computed in the test; for the reader, it is the decoder event at t = 4790: 128,432,778 / 249,105,000 = 0.5156, so 0.51.
+  - The non-null fractions never decrease, and their maximum is ≤ 0.99.
+  - The library `ready` (index −2) leaves `loading(RECORDED_MODEL, 0.99)` (session creation, A2 decision 3). Only the last event gives `ready(RECORDED_MODEL)`.
+- **13b `unsized shapes never move the fraction`** (`it.each`, synthetic):
+  - (i) **Cache hit:** decoder sized to 40/100 (0.40), then `{file:'onnx/encoder_model_quantized.onnx', loaded: 92_324_819, total: 92_324_819}` leaves 0.40.
+  - (ii) **Total changes:** file A at 40/100 (0.40), then A reports 300/300. A becomes unsized and the fraction stays 0.40.
+  - (iii) **Warm load:** only `loaded === total` events, then both `ready` events. The fraction is `null` throughout and the last state is `ready`.
+- **13c `a joining sized file stalls the fraction, never lowers it`.** Emit four events, recording the fraction after each:
+
+  | Event | Σloaded / Σtotal | Fraction |
+  |---|---|---|
+  | A 50/100 | 50/100 | 0.50 |
+  | B 1/1000 | 51/1100 = 0.046 | holds 0.50 |
+  | B 650/1000 | 700/1100 = 0.636 | 0.63 |
+  | A 100/100 | 750/1100 = 0.682 | 0.68 |
+
+  Assert `[0.5, 0.5, 0.63, 0.68]`. Without the `max`, the second value is 0.04.
+- **#14** (events without byte counts) **stays as is**.
+
+New `describe('BF-1011 A1 inference failure')`. Arm, prime, emit the worker `ready`, speak, reply `transcribing:true`, then:
+
+- **20 `an inference failure retires the worker with inference-failed`.** Reply `complete{outcome:'error', reason:'inference'}`.
+  - The status is `{state:'error', model, failure:'inference-failed'}`.
+  - `onTransformersProgress` receives exactly one `error` event, with `name === model`.
+  - The worker is terminated, and the capture is cancelled (as #11 asserts for `load-failed`).
+- **21 `an inference failure on a job whose capture was already cancelled still retires the worker`.** Cancel the capture, then reply as in #20; the status is `inference-failed`.
+- **22 `a failed job without a reason keeps the worker`** (`it.each`: `complete{outcome:'error'}` with no `reason`, the shape of an input rejection or a failed init; and `reason:'timeout'`, an unknown value that must stay inert under A1 decision 4).
+  - The status stays `ready(model)`, with no `error` event and no terminate.
+  - The next utterance is posted to the same instance.
+- **23 `after inference-failed the next arm re-reads health and inits a fresh worker`.** The health source is called again; `FakeWorker.instances[1].posted[0]` is `{type:'init', model}`; the status is `loading(model, null)`.
+
+**`transformersStt.bf301.test.tsx`**, in `describe('issue1367 actual worker module over MessageChannel')` (`:630`):
+
+- **24 `actual worker reports reason inference only when the pipeline call throws`.**
+  - (a) `hoisted.pipeline` resolves an `asr` that rejects with `new Error('1291151464')`. The `complete` reply is `{outcome:'error', reason:'inference'}`, and its keys are exactly `captureId, jobId, sequence, type, outcome, reason` (no exception text).
+  - (b) A `sampleRate: 48000` job gives a `complete` with no `reason` key (as at `:740`).
+  - (c) A pipeline that rejects at init: the job's `complete` has no `reason` key.
+
+**M1b focused gate:**
+
+```
+cd ui; npx vitest run src/__tests__/transformersStt.bf1011.test.tsx src/__tests__/transformersStt.bf301.test.tsx src/audio/__tests__/transformersStt.test.ts src/__tests__/voiceE2E.smoke.test.tsx src/audio/__tests__/conversationController.test.ts src/audio/__tests__/useMeetingMic.test.tsx src/__tests__/IntentSurface.audioRender.test.tsx
+cd ui; npx tsc -b
+```
+
+`tsc -b` type-checks the `?raw` fixture loader and the `TransformersSttFailure` widening. That widening must not break the exhaustive `Record` at `transformersStt.ts:76`. It writes nothing (`noEmit`).
+
+**M1b budget:** about 60 tool calls.
+
+**The M1b Diff Reviewer must walk these properties:**
+
+1. Every exit of the worker's `transcribe` handler. Only an `asr(...)` throw yields `reason:'inference'`. Input rejection, init rejection, missing pipeline, shutdown and cancellation yield none.
+2. No library or exception text reaches any posted message.
+3. The order in `_wireWorker`: session fence → `_isJobEvent` → inference check → job lookup.
+4. `_failWorker` from a `ready` session leaves the status at `error(model,'inference-failed')` and emits exactly one raw `error` event.
+5. The sized/unsized table: the first-event rule, total change, cap at `MAX_TRACKED_FILES`, the empty-sum early return, and no write when unchanged.
+6. The 13a oracle selects by `.onnx`, not by the sized rule.
+7. The fixture is byte-identical to the measured file (sha256 in the report), and the `prompts/` copy is not staged.
+8. The consumers that must accept the change are M2's ProfileChatTab (status kinds) and the 17 mocked ProfileChatTab files. Those mock `transformersStt`, not the status module, so they are unaffected.
 
 ---
 
@@ -331,16 +613,18 @@ Add:
 - `tooltip says model not loaded yet before any load`;
 - `tooltip and bar say loading with percent`;
 - `loading with null fraction shows an empty track and no percent`;
-- `error renders bf1011-stt-error naming the model for each failure kind` (`it.each`);
+- `loading 0.57 renders 57% in the bar, aria-valuenow and title` (A2: `Math.round`; `Math.floor` would give 56);
+- `error renders bf1011-stt-error naming the model for each failure kind` (`it.each` over all four kinds, including `inference-failed` with its exact decision E text);
 - `error badge hidden while the mic menu is open`.
 
 **`ui/src/__tests__/voiceE2E.smoke.test.tsx`.** Add `BF-1011 chain: configured model → init → real-shape progress → bar → ready → tooltip; failure → visible error → retry`. Real `ProfileChatTab` and real `transformersStt`; give `setDefaultFetch` (`:139`) an optional `model` argument (default `'Xenova/whisper-tiny.en'`) and call it with `Xenova/whisper-medium.en`; **reset without priming** for this test (at its start call `_resetTransformersStt()`, then set the worker override again, so the beforeEach prime is undone). Steps:
 
 1. click; `posted` is empty;
 2. `await flushMicrotasks()`; `posted[0]` is init medium;
-3. emit the decision D fixture in parts; the bar's `aria-valuenow` never decreases and stays ≤ 99;
+3. emit `recordedWhisperLoad('Xenova/whisper-medium.en')` (M1b fixture loader) up to but excluding the worker's `ready`, in parts. Before the first `.onnx` progress event the bar has no `aria-valuenow`; afterwards `aria-valuenow` never decreases and stays ≤ 99;
 4. emit the worker ready; the bar disappears and the title contains `whisper-medium.en`;
-5. second sub-case: emit `{status:'error'}`; the mic is idle, `bf1011-stt-error` contains `Xenova/whisper-medium.en`, the input is empty and nothing is POSTed; click again; `FakeWorker.instances[1].posted[0]` is init medium.
+5. second sub-case (load failure): emit `{status:'error'}`; the mic is idle, `bf1011-stt-error` contains `Xenova/whisper-medium.en`, the input is empty and nothing is POSTed; click again; `FakeWorker.instances[1].posted[0]` is init medium;
+6. third sub-case (A1, inference failure): after step 4, speak; the worker replies `transcribing:true` then `complete{outcome:'error', reason:'inference'}`. The mic is idle, `bf1011-stt-error` contains `loaded but could not transcribe` and `Xenova/whisper-medium.en`, the input is empty and nothing is POSTed. Click again: a new instance's `posted[0]` is init medium.
 
 **`ui/src/components/perception/__tests__/CameraLiveIndicator.bf1011.test.tsx` (new).** Render as `CameraLiveIndicator.test.tsx` does, with the camera active and the settings snapshot `cognitive.offline_stt_enabled: true`. The `fetch` stub reports `healthy:true, backend_available:true`. Assertions:
 
@@ -379,9 +663,13 @@ Revert one behaviour at a time. The named test must fail.
 | 12 | Worker-reported `error` does not call `_failWorker` (session kept) | bf1011 #11; smoke `model-error` (`instances` length 2) |
 | 13 | `_failWorker` emits two error events (raw forward kept) | bf1011 #11 |
 | 14 | `ready` accepted without `name === session.model` | bf1011 #12 |
-| 15 | Fraction from `progress / 100` of the latest event (per-file, no bytes) | bf1011 #13 |
-| 16 | Remove the monotonic `max` | bf1011 #13 |
-| 17 | Remove the 0.99 cap | bf1011 #13 |
+| 15 | Fraction from `progress / 100` of the latest event (per-file, no bytes) | bf1011 #13a |
+| 16 | Remove the monotonic `max` | bf1011 #13c |
+| 17 | Remove the 0.99 cap | bf1011 #13a (at t = 9086 `truth` is 1) |
+| 16a | **M1's pinned logic restored** (every byte-bearing file counted, latest `total`) | bf1011 #13a (non-null at t = 298), #13b (i) |
+| 16b | A file whose first event has `loaded === total` counted as sized | bf1011 #13a, #13b (i) |
+| 16c | A sized file keeps counting after its `total` changes (latest `total` used) | bf1011 #13b (ii) |
+| 16d | No sized file left returns `fraction: 0.99` or `null` instead of keeping the last value | bf1011 #13b (ii) |
 | 18 | Status writes not fenced by `_session === session`, or the resolve epoch not checked | bf1011 #15 |
 | 19 | `_resetTransformersStt` skips the status, known-model or source reset | bf1011 #16 |
 | 20 | Worker keeps a tiny fallback for an `init` without a model | bf1011 #18 |
@@ -389,6 +677,14 @@ Revert one behaviour at a time. The named test must fail.
 | 22 | Bar width `Math.round(fraction)` (unit slip) | ProfileChatTab.bf301 "50%" |
 | 23 | Error badge not rendered | ProfileChatTab.bf301 error `it.each`; smoke chain |
 | 24 | CameraLiveIndicator back to health-derived `sttModelLoaded` | CameraLiveIndicator.bf1011 |
+| 25 | Worker sends `reason:'inference'` on every `'error'` outcome (input rejection, failed init) | bf301 #24 (b), (c) |
+| 26 | Worker omits `reason` when `asr(...)` throws | bf301 #24 (a) (the only test that runs the real worker; bf1011 and smoke use `FakeWorker`) |
+| 27 | Worker puts `String(error)` in `complete` | bf301 #24 (a) (exact key set) |
+| 28 | Main thread ignores `reason` (settles only, as M1) | bf1011 #20; smoke step 6 |
+| 29 | Inference check moved after the job lookup | bf1011 #21 |
+| 30 | Inference check matches any truthy `reason` | bf1011 #22 (`'timeout'`) |
+| 31 | `_failWorker(session, 'load-failed')` used for inference | bf1011 #20 (failure kind); ProfileChatTab `it.each` text |
+| 32 | ProfileChatTab `pct` back to `Math.floor` | ProfileChatTab.bf301 "57%" |
 
 ---
 
@@ -404,7 +700,10 @@ Revert one behaviour at a time. The named test must fail.
 | 6 | three per-path tests | | names above |
 | 7 | title, bar, error badge, effect trimmed, no new `transformersStt` import | | ProfileChatTab.bf301 |
 | 8 | CameraLiveIndicator status-derived, fetch removed, `whisperStt` untouched | | CameraLiveIndicator.bf1011 |
-| 9 | smoke chain test | | voiceE2E.smoke |
+| 9 | smoke chain test (steps 1–6) | | voiceE2E.smoke |
+| 10 | worker `reason:'inference'` only on an `asr` throw | | bf301 #24 |
+| 11 | `inference-failed` kind, `FAILURE_REASON`, type, check before the job lookup, sized-file `_trackLoad` | | bf1011 #13a–c, #20–#23 |
+| 12 | fixture moved byte-identical (sha256), loader via `?raw`, `prompts/` copy unstaged | | bf1011 #13a |
 
 ---
 
@@ -424,10 +723,13 @@ Revert one behaviour at a time. The named test must fail.
 1. CameraLiveIndicator's transcribing pulse subscribes to the legacy `whisperStt.onTranscribing` (`:19`, `:96-98`), which the transformers path never drives.
 2. `IntentSurface` wake-word mode and the meeting mic have no on-surface STT error display. The status store is visible only where ProfileChatTab or CameraLiveIndicator is mounted.
 3. A long-lived capture keeps the old model until its next arm (decision B).
+4. (A1) Whether an inference failure should count towards AD-826's browser-speech fall-through. Not adopted: it would silently change where the Captain's audio goes. It needs a Captain decision on routing.
+5. (A1) The cause of `medium.en`'s ORT failure under transformers.js 3.8.1 (ORT exception code `1291151464`, encoder finishes, failure in the model run). Not fixable here. A candidate for an upstream report once reproduced outside ProbOS.
+6. (A2, risk R-A2) If one sized ONNX file finished before the other's first byte, the bar could read 99% while the second downloads. The library loads the sessions in parallel, and the recorded stream interleaves them, so this is not observed. Revisit if a re-recorded stream shows sequential downloads.
 
 ## Tracking
 
-- `PROGRESS.md`: one top entry, `**BF-1011 (2026-11-28), #1898 -- the HXI applies the configured Whisper model and reports the model it loaded.**`, with bullets for: the resolver and deferral, the retire-to-switch and retry, the status store and progress unit, the UI consumers, and **Not claimed:** model choice, load speed on CPU, and WebGPU.
+- `PROGRESS.md`: one top entry, `**BF-1011 (2026-11-28), #1898 -- the HXI applies the configured Whisper model and reports the model it loaded.**`, with bullets for: the resolver and deferral, the retire-to-switch and retry, the status store and the sized-file progress (A2), the explicit `inference-failed` retirement (A1), the UI consumers, and **Not claimed:** model choice, load speed on CPU, WebGPU, and a fix for `medium.en`'s inference failure.
 - `docs/development/roadmap.md`: no row (its table lists only bugs deliberately left unfixed).
 - `DECISIONS.md`: none.
 
@@ -438,10 +740,11 @@ Revert one behaviour at a time. The named test must fail.
 3. Unreachable, slow, `browser`, `null` and empty answers load `DEFAULT_MODEL`. An invalid id loads nothing and shows `invalid-model` (bf1011 #5–#7).
 4. A changed configured model re-initialises on the next arm when idle, and is deferred while a job is pending (bf1011 #8, #9).
 5. A failed init shows an error naming the model, returns the capture to idle without text, does not fall back to tiny, and retries on the next arm (bf1011 #11, smoke chain, smoke `model-error`).
-6. The tooltip names the model from the worker's own `ready` event, says "loading" with an aggregated, monotonic percentage at most 99%, and names the failed model on error (ProfileChatTab.bf301, smoke chain).
+6. The tooltip names the model from the worker's own `ready` event. While loading it says "loading" with a percentage computed from **sized files only**: `null` until one reports, then tracking the ONNX bytes within 1% on the recorded whisper-small.en stream, monotonic, at most 99%. On error it names the failed model (bf1011 #13a–c, ProfileChatTab.bf301, smoke chain).
+6a. (A1) A `transcribe` whose pipeline call throws retires the worker at once. The status becomes `error(model,'inference-failed')`, the UI shows `loaded but could not transcribe` with the model id, the capture returns to idle without text, and the next press re-reads health and inits a fresh worker. Input rejections, failed inits and unknown reasons do not retire the worker (bf1011 #20–#23, bf301 #24, smoke step 6).
 7. CameraLiveIndicator says "offline STT ready" only when the status is `ready` (CameraLiveIndicator.bf1011).
-8. Both focused gates are green and `npm run build` succeeds in this worktree. Every mutation row fails its named test.
-9. `git diff --cached --stat` lists only files named in this prompt (plus `PROGRESS.md`). `config/system.yaml` is not staged.
+8. All three focused gates (M1, M1b, M2) are green, `npx tsc -b` passes at M1b, and `npm run build` succeeds in this worktree. Every mutation row fails its named test.
+9. `git diff --cached --stat` lists only files named in this prompt (plus `PROGRESS.md`). `config/system.yaml` and `prompts/_bf1011_progress_stream_whisper_small.json` are not staged.
 10. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ---
@@ -530,7 +833,78 @@ src/utils/hub.js:741-760 if (newLoaded > total) { total = newLoaded; … } const
 src/pipelines.js:3505-3509 dispatchCallback(progress_callback, { 'status': 'ready', 'task': task, 'model': model });
 ```
 
+## Verified Against Codebase — Amendments A1/A2 (2026-11-28, at `57116d21`)
+
+Worktree `D:\ProbOS-worktrees\speech-bf1011`. `git log --oneline -4` gives `57116d21` (M1), `1a938c4c` (contract), `3e286500`. `git status --short` shows only `?? prompts/_bf1011_progress_stream_whisper_small.json`. Tools: Read, Grep, Glob.
+
+```
+Read ui/src/audio/transformersWorker.ts:1-185
+  44:  let _model: string | null = null;
+  75-93: _initialize() … _post({ type: 'progress', event: { status: 'ready', name: model } });
+  135-141: const finish = (outcome: 'success' | 'error'): void => { … send({ type: 'complete', outcome }); …
+  143: let outcome: 'success' | 'error' = 'error';
+  146-147: if (!(msg.samples instanceof Float32Array) || … msg.sampleRate !== 16000) return;
+  148: const asr = _asr ?? await (_initializing ?? Promise.reject(…));
+  150: if (!asr) throw new Error('Local model initialization returned no pipeline.');
+  151: const out = await asr(msg.samples, {        161: } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
+  166-170: } catch { console.warn('Local STT inference or initialization failed; …'); } finally { finish(outcome); }
+Read ui/src/audio/transformersStt.ts:70-154, 256-280, 415-675; Grep :195-199, :718-723
+  76-80: const FAILURE_REASON: Record<TransformersSttFailure, string> = { 'load-failed' … 'invalid-model' … };
+  113: | { type: 'complete'; outcome: 'success' | 'error' }
+  143: files: Map<string, { loaded: number; total: number }>;     152: type HealthSource = (signal: AbortSignal) => Promise<unknown>;
+  436-439: // The factory runs first … const worker = (…)(); if (replacing) _retireSession(replacing);
+  556-563: _isJobEvent … (value.type === 'complete' && (value.outcome === 'success' || value.outcome === 'error'))
+  574-583: _failWorker: _session = null; detach; setTransformersSttStatus({ state:'error', … }); cancel; terminate; _emitProgress(…)
+  595: if (getTransformersSttStatus().state !== 'loading') return;
+  600: session.files.set(file, { loaded: Math.min(loaded, total), total });
+  607: const next = Math.min(0.99, Math.max(session.fraction ?? 0, Math.floor((sumLoaded / sumTotal) * 100) / 100));
+  625-631: if (!_isJobEvent(msg)) return; const job = _jobs.get(msg.jobId); … if (msg.type === 'complete') { _settleJob(job); }
+  718-723: terminateTransformersStt: _retireSession; setTransformersSttStatus(IDLE); cancel captures
+Grep ui/src/audio/transformersSttStatus.ts
+  16: export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model';
+Read ui/src/__tests__/transformersStt.bf1011.test.tsx:90-176, 472-499
+  131-157: function whisperLoad(model) … small('config.json' …) … then encoder/decoder steps (synthetic order)
+  496: expect(states[smallDone]).toEqual(loading(MEDIUM, 0.99));   ← pins the A2 defect
+Grep ui/src/__tests__/transformersStt.bf301.test.tsx
+  630: describe('issue1367 actual worker module over MessageChannel', () => {
+  740: harness.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
+Grep "outcome: 'error'" ui/src → conversationController.test.ts:215, useMeetingMic.test.tsx:138,
+  IntentSurface.audioRender.test.tsx:129, transformersStt.bf301.test.tsx:386 (none carries a reason: unaffected by A1)
+Read ui/src/components/profile/ProfileChatTab.tsx:2950-2965; Grep emptyWhisperCountRef
+  421: const emptyWhisperCountRef = useRef(0);   2925: emptyWhisperCountRef.current = meaningful ? 0 : … + 1;
+  2957-2963: if (emptyWhisperCountRef.current >= 2) { … startBrowserCapture(false); return; }
+Read ui/tsconfig.json   19: "types": ["vite/client"]   21: "include": ["src"]   (no resolveJsonModule)
+Read ui/vitest.config.ts:4-16 (no custom include: default *.test.* / *.spec.*)
+Grep "\?raw'" ui/src → A2UIFormCard.test.tsx:18: import cardSource from '../A2UIFormCard.tsx?raw';
+Glob ui/src/__tests__/fixtures/** → none (M1b creates the directory)
+Read prompts/_bf1011_progress_stream_whisper_small.json (125 events)
+  298: tokenizer_config.json loaded 835 total 835   738: decoder loaded 14480 total 156780181
+  884: encoder loaded 15519 total 92324819          4790: decoder 64825382 (+ encoder 63607396 @4725 → 0.5156)
+  6380: encoder done   9086: decoder 156780181/156780181   9327: decoder done
+  10171: {status:'ready', task, model}   10172: {status:'ready', name}
+  554-563: tokenizer.json re-download, loaded restarts at 138495 with total === loaded
+```
+
+Library (`D:\ProbOS-worktrees\speech-hxi-arch\ui\node_modules\@huggingface\transformers\src\utils\hub.js`, 3.8.1):
+
+```
+418: status: 'initiate'    537-542: if (fatal) { … } else return null    555: return handleError(response.status, remoteURL, fatal);
+572: status: 'download'    651: status: 'done'      (a non-fatal missing file returns before 'done': A2 decision 5)
+```
+
 ## Absence Verified (2026-11-28)
+
+```
+CLAIM: (A1) no consumer of a failed job's reason exists today; complete only settles
+RUN:   Read transformersStt.ts:625-643; Grep (case-sensitive, pattern included `reason`) ui/src/audio/transformersStt.ts
+FOUND: no lowercase `reason`; the only hits were FAILURE_REASON at :76 and :582 (the progress `file` text)
+HOLDS: yes
+
+CLAIM: (A2) no existing test fixture directory to collide with
+RUN:   Glob ui/src/__tests__/fixtures/**
+FOUND: none
+HOLDS: yes
+```
 
 ```
 CLAIM: _setTransformersModel has no production caller
@@ -575,4 +949,8 @@ HOLDS: yes (client-side _validModelId is the only shape check)
   4. The hot-reloadable config needs a read on each new arm.
   5. A read for health during the test fetch spies would break exact fetch-count assertions. The injected health source avoids it.
   6. The config has no id validation. `_validModelId` is the hostile-boundary check.
+- **Blind spots found by measurement (Amendments, 2026-11-28):**
+  7. A model can load and then fail every inference. This is a fourth failure class, now `inference-failed` (A1).
+  8. The small files carry no content-length, so `loaded === total` on every event, and a synthetic fixture hid it. Progress must count only sized files (A2). The lesson: replay the producer's recorded stream, not a hand-built one.
+  9. M1's test #13 pinned the defect (`:496`). It was rewritten with a reason, not deleted.
 - **Considered, deferred:** surfacing the error on IntentSurface and the meeting mic; a shared health client; WebGPU (`device:'webgpu'`) and COOP/COEP for multi-threaded WASM (the Captain's measurement records whether WebGPU is usable; not adopted).
