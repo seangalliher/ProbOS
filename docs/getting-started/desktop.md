@@ -56,7 +56,7 @@ deliverable.
 
 ## Run from source
 
-Prerequisites: Node.js 20+, npm.
+Prerequisites: Node.js 22.12 or newer (the `engines` field in `desktop/package.json`), npm.
 
 ```pwsh
 cd desktop

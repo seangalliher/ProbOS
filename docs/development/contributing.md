@@ -197,7 +197,7 @@ ProbOS is developed primarily on Windows. A few environment setup steps are need
 
 - **Python 3.12+** via [uv](https://docs.astral.sh/uv/) (recommended) or standalone install
 - **Git for Windows** — ensure `git` is on your system PATH (`where git` should resolve)
-- **Node.js 20+** — for the HXI (`ui/`) and the desktop host (`desktop/`)
+- **Node.js 20+** for the HXI (`ui/`), and **Node.js 22.12+** for the desktop host (`desktop/`)
 
 ### Shell Setup
 

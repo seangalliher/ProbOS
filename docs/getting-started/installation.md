@@ -8,7 +8,7 @@ This page covers the uv workflow, the web interface, configuration choices and t
 - Python 3.12+ and git
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - Room for the dependencies: the core install includes PyTorch, ChromaDB and sentence-transformers
-- Node.js 20+ to build the HXI web interface or run the desktop host (optional)
+- Node.js 20+ to build the HXI web interface, or Node.js 22.12+ to run the desktop host (optional)
 
 ## Install
 
