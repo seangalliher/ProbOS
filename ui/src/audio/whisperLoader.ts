@@ -4,7 +4,7 @@
  * **DEPRECATED in BF-301 (#775).** The whisper.cpp WASM artifact pipeline
  * is abandoned upstream (HF tag deleted, CDN dead, npm package incomplete).
  * All active call sites have been migrated to
- * ``./transformersWorker.ts`` (@huggingface/transformers v3). This file
+ * ``./transformersWorker.ts`` (@huggingface/transformers v4). This file
  * is retained for one ProbOS release cycle to ease revert; a follow-up
  * hygiene PR will delete it.
  *

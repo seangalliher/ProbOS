@@ -306,7 +306,7 @@ describe('BF-1011 health fallbacks and classification', () => {
     ['whitespace', 'a b'],
     ['URL', 'https://x/y'],
     ['300 characters', 'a'.repeat(300)],
-    // BF-1011 R1: transformers.js 3.8.1 isValidHfModelId rejects these; they must not reach pipeline().
+    // BF-1011 R1: transformers.js isValidHfModelId (3.8.1, unchanged in 4.3.2) rejects these; they must not reach pipeline().
     ['double hyphen', 'Xenova/whisper--small.en'],
     ['trailing dot', 'Xenova/whisper-small.'],
     ['.git suffix', 'Xenova/whisper-small.git'],
@@ -449,8 +449,9 @@ describe('BF-1011 status and progress', () => {
   });
 
   // BF-1011 A2: replaces the synthetic whisperLoad test, whose smallDone assertion pinned the defect
-  // (0.99 at the first small file). The recorded stream shows sized ONNX files carry the bytes.
-  it('recorded whisper-small.en load: null until a sized file, tracks ONNX bytes, ≤0.99, ready last', async () => {
+  // (0.99 at the first small file). The recorded stream shows sized files carry the bytes: the two
+  // ONNX files and, from transformers.js 4.x, tokenizer.json (BF-1008 batch F A4).
+  it('recorded whisper-small.en load: null until a sized file, tracks sized-file bytes, ≤0.99, ready last', async () => {
     _setTransformersHealthSource(answer(RECORDED_MODEL));
     armTransformersStt();
     await _primeTransformersModel();
@@ -459,11 +460,14 @@ describe('BF-1011 status and progress', () => {
     const isOnnx = (event: Record<string, unknown>): boolean =>
       event.status === 'progress' && String(event.file).endsWith('.onnx');
 
-    // The oracle selects files by suffix, not by the sized rule under test.
+    // The oracle selects files by name, not by the sized rule under test: the ONNX files and
+    // tokenizer.json (4.x sends its content-length) carry bytes; every other file reports loaded == total.
+    const isSized = (event: Record<string, unknown>): boolean =>
+      isOnnx(event) || (event.status === 'progress' && event.file === 'tokenizer.json');
     const totals = new Map<string, number>();
     for (const event of events) {
       if (event.status !== 'progress') continue;
-      if (isOnnx(event)) {
+      if (isSized(event)) {
         const file = String(event.file);
         if (!totals.has(file)) {
           expect(event.loaded as number).toBeLessThan(event.total as number);
@@ -474,11 +478,11 @@ describe('BF-1011 status and progress', () => {
         expect(event.loaded).toBe(event.total);
       }
     }
-    expect(totals.size).toBe(2);
+    expect(totals.size).toBe(3);
     const sumTotal = [...totals.values()].reduce((a, b) => a + b, 0);
     const latest = new Map<string, number>();
     const truth = events.map(event => {
-      if (isOnnx(event)) latest.set(String(event.file), event.loaded as number);
+      if (isSized(event)) latest.set(String(event.file), event.loaded as number);
       return [...latest.values()].reduce((a, b) => a + b, 0) / sumTotal;
     });
     const firstOnnx = events.findIndex(isOnnx);

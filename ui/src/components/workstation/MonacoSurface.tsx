@@ -7,10 +7,20 @@
  */
 import { Editor, loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
-import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+// monaco-editor 0.56+ exports "./*" as "./esm/vs/*.js", so the worker is "monaco-editor/editor/editor.worker".
+import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+// BF-1008 batch F: every worker label gets the generic editor worker and this surface has no IntelliSense,
+// so switch off the worker-backed language features before any model exists (otherwise each provider's
+// request rejects with "Missing requestHandler or method"). typescript/javascript/css/html colour is Monarch;
+// JSON's tokenizer is a mode feature, so it stays on.
+monaco.typescript.typescriptDefaults.setModeConfiguration({});
+monaco.typescript.javascriptDefaults.setModeConfiguration({});
+monaco.css.cssDefaults.setModeConfiguration({});
+monaco.html.htmlDefaults.setModeConfiguration({});
+monaco.json.jsonDefaults.setModeConfiguration({ tokens: true });
 loader.config({ monaco });
 
 export interface MonacoSurfaceProps {
