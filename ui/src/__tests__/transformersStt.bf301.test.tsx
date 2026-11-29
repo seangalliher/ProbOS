@@ -790,4 +790,43 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       expect(harness.replies).toContainEqual({ type: 'progress', event: { status: 'ready', name: 'Xenova/whisper-medium.en' } });
     } finally { await harness.cleanup(); }
   });
+
+  it('actual worker reports reason inference only when the pipeline call throws', async () => {
+    const speakOnce = async (harness: Awaited<ReturnType<typeof actualWorkerHarness>>): Promise<void> => {
+      armTransformersStt(Symbol());
+      const tap = hoisted.captured.handler;
+      tap.onSpeechStart(0);
+      tap.onFrame(new Float32Array([1, 2]), 16000);
+      tap.onSpeechEnd(1);
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+    };
+    const asr = Object.assign(vi.fn(async () => { throw new Error('1291151464'); }), { dispose: vi.fn(async () => {}) });
+    hoisted.pipeline.mockReset().mockResolvedValue(asr);
+    const inference = await actualWorkerHarness();
+    try {
+      await speakOnce(inference);
+      expect(asr).toHaveBeenCalledTimes(1);
+      const complete = inference.replies.find(reply => reply.type === 'complete')!;
+      expect(complete.outcome).toBe('error');
+      expect(complete.reason).toBe('inference');
+      expect(Object.keys(complete).sort()).toEqual(['captureId', 'jobId', 'outcome', 'reason', 'sequence', 'type']);
+      // A rejected input on the same worker is not an inference failure.
+      const job = inference.requests.find(request => request.type === 'transcribe')!;
+      inference.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
+      await vi.waitFor(() => expect(inference.replies.filter(reply => reply.type === 'complete')).toHaveLength(2));
+      const rejected = inference.replies.find(reply => reply.type === 'complete' && reply.jobId === `${job.jobId}-rate`)!;
+      expect(rejected.outcome).toBe('error');
+      expect('reason' in rejected).toBe(false);
+      expect(asr).toHaveBeenCalledTimes(1);
+    } finally { await inference.cleanup(); }
+
+    hoisted.pipeline.mockReset().mockImplementation(async () => { throw new Error('controlled init failure'); });
+    const init = await actualWorkerHarness();
+    try {
+      await speakOnce(init);
+      const complete = init.replies.find(reply => reply.type === 'complete')!;
+      expect(complete.outcome).toBe('error');
+      expect('reason' in complete).toBe(false);
+    } finally { await init.cleanup(); }
+  });
 });

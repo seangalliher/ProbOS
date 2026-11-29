@@ -48,12 +48,11 @@ import {
   setTransformersSttStatus,
   type TransformersSttStatus,
 } from '../audio/transformersSttStatus';
+import { RECORDED_MODEL, recordedWhisperLoad } from './fixtures/bf1011ProgressStream';
 
 const TINY = 'Xenova/whisper-tiny.en';
 const BASE = 'Xenova/whisper-base.en';
 const MEDIUM = 'Xenova/whisper-medium.en';
-const KB = 1024;
-const MB = 1024 * 1024;
 
 /** Request-derived fake worker (copied from transformersStt.bf301.test.tsx). */
 class FakeWorker {
@@ -126,34 +125,6 @@ function finishJob(worker: FakeWorker, request: TransformersTranscribeRequest, t
 
 function progress(worker: FakeWorker, event: Record<string, unknown>): void {
   worker.emit({ type: 'progress', event });
-}
-
-/** One whisper load as transformers.js 3.8.1 sends it: byte-bearing per-file progress in 0..100. */
-function whisperLoad(model: string): Array<Record<string, unknown>> {
-  const events: Array<Record<string, unknown>> = [];
-  const step = (file: string, total: number, index: number, steps: number): void => {
-    const loaded = Math.round((total * index) / steps);
-    events.push({ status: 'progress', name: model, file, progress: (loaded / total) * 100, loaded, total });
-  };
-  const small = (file: string, total: number, steps: number): void => {
-    events.push({ status: 'initiate', name: model, file }, { status: 'download', name: model, file });
-    for (let index = 1; index <= steps; index++) step(file, total, index, steps);
-    events.push({ status: 'done', name: model, file });
-  };
-  small('config.json', 2 * KB, 2);
-  small('tokenizer.json', 2 * MB, 4);
-  small('preprocessor_config.json', 1 * KB, 1);
-  const encoder = 'onnx/encoder_model_quantized.onnx';
-  const decoder = 'onnx/decoder_model_merged_quantized.onnx';
-  events.push({ status: 'initiate', name: model, file: encoder }, { status: 'initiate', name: model, file: decoder });
-  for (let index = 1; index <= 5; index++) {
-    step(encoder, 30 * MB, index, 5);
-    step(decoder, 50 * MB, index, 5);
-  }
-  events.push({ status: 'done', name: model, file: encoder }, { status: 'done', name: model, file: decoder });
-  events.push({ status: 'ready', task: 'automatic-speech-recognition', model });
-  events.push({ status: 'ready', name: model });
-  return events;
 }
 
 let seenSignal: AbortSignal | undefined;
@@ -469,32 +440,122 @@ describe('BF-1011 status and progress', () => {
     expect(events).toHaveLength(3);
   });
 
-  it('real-shape multi-file load: monotonic fraction, ≤0.99 until ready, ready last', async () => {
-    _setTransformersHealthSource(answer(MEDIUM));
+  // BF-1011 A2: replaces the synthetic whisperLoad test, whose smallDone assertion pinned the defect
+  // (0.99 at the first small file). The recorded stream shows sized ONNX files carry the bytes.
+  it('recorded whisper-small.en load: null until a sized file, tracks ONNX bytes, ≤0.99, ready last', async () => {
+    _setTransformersHealthSource(answer(RECORDED_MODEL));
     armTransformersStt();
     await _primeTransformersModel();
     const worker = FakeWorker.instances[0];
-    const events = whisperLoad(MEDIUM);
+    const events = recordedWhisperLoad();
+    const isOnnx = (event: Record<string, unknown>): boolean =>
+      event.status === 'progress' && String(event.file).endsWith('.onnx');
+
+    // The oracle selects files by suffix, not by the sized rule under test.
+    const totals = new Map<string, number>();
+    for (const event of events) {
+      if (event.status !== 'progress') continue;
+      if (isOnnx(event)) {
+        const file = String(event.file);
+        if (!totals.has(file)) {
+          expect(event.loaded as number).toBeLessThan(event.total as number);
+          totals.set(file, event.total as number);
+        }
+        expect(event.total).toBe(totals.get(file));
+      } else {
+        expect(event.loaded).toBe(event.total);
+      }
+    }
+    expect(totals.size).toBe(2);
+    const sumTotal = [...totals.values()].reduce((a, b) => a + b, 0);
+    const latest = new Map<string, number>();
+    const truth = events.map(event => {
+      if (isOnnx(event)) latest.set(String(event.file), event.loaded as number);
+      return [...latest.values()].reduce((a, b) => a + b, 0) / sumTotal;
+    });
+    const firstOnnx = events.findIndex(isOnnx);
+    const firstFile = String(events[firstOnnx].file);
+    const secondOnnx = events.findIndex(event => isOnnx(event) && event.file !== firstFile);
+    const half = truth.findIndex(value => value >= 0.5);
+
     const states: TransformersSttStatus[] = [];
     for (const event of events) {
       progress(worker, event);
       states.push(getTransformersSttStatus());
     }
     const last = states.length - 1;
-    expect(states.slice(0, last).every(status => status.state === 'loading')).toBe(true);
-    expect(states[last]).toEqual({ state: 'ready', model: MEDIUM });
+    const fractionAt = (index: number): number | null => {
+      const status = states[index];
+      if (status.state !== 'loading') throw new Error(`state ${status.state} at event ${index}`);
+      return status.fraction;
+    };
+
+    for (let index = 0; index < firstOnnx; index++) expect(states[index]).toEqual(loading(RECORDED_MODEL, null));
+    for (let index = firstOnnx; index < secondOnnx; index++) {
+      expect(fractionAt(index) ?? 0).toBeLessThanOrEqual(0.01);
+    }
+    for (let index = secondOnnx; index < last; index++) {
+      const fraction = fractionAt(index);
+      expect(fraction).not.toBeNull();
+      expect(fraction!).toBeGreaterThanOrEqual(truth[index] - 0.01 - 1e-9);
+      expect(fraction!).toBeLessThanOrEqual(Math.min(0.99, truth[index]) + 1e-9);
+    }
+    expect(fractionAt(half)!).toBeGreaterThanOrEqual(0.40);
+    expect(fractionAt(half)!).toBeLessThanOrEqual(0.60);
     const fractions = states.slice(0, last).flatMap(status =>
       status.state === 'loading' && status.fraction !== null ? [status.fraction] : []);
-    expect(fractions.length).toBeGreaterThan(0);
-    expect(states[0]).toEqual(loading(MEDIUM));
     for (let index = 1; index < fractions.length; index++) {
       expect(fractions[index]).toBeGreaterThanOrEqual(fractions[index - 1]);
     }
     expect(Math.max(...fractions)).toBeLessThanOrEqual(0.99);
-    // Once the small files are done the large ones have not started: the bar must not read complete.
-    const smallDone = events.findIndex(event => event.status === 'done' && event.file === 'preprocessor_config.json');
-    expect(states[smallDone]).toEqual(loading(MEDIUM, 0.99));
-    expect(states[last - 1]).toEqual(loading(MEDIUM, 0.99));
+    // Session creation: the library's ready (no name) arrives with every byte in, before the worker's.
+    expect(states[last - 1]).toEqual(loading(RECORDED_MODEL, 0.99));
+    expect(states[last]).toEqual({ state: 'ready', model: RECORDED_MODEL });
+  });
+
+  it.each([
+    ['cache hit', [
+      { status: 'progress', file: 'onnx/decoder_model_merged_quantized.onnx', loaded: 40, total: 100 },
+      { status: 'progress', file: 'onnx/encoder_model_quantized.onnx', loaded: 92_324_819, total: 92_324_819 },
+    ], [0.4, 0.4]],
+    ['total changes', [
+      { status: 'progress', file: 'a.onnx', loaded: 40, total: 100 },
+      { status: 'progress', file: 'a.onnx', loaded: 300, total: 300 },
+    ], [0.4, 0.4]],
+    ['warm load', [
+      { status: 'progress', file: 'config.json', loaded: 2048, total: 2048 },
+      { status: 'progress', file: 'onnx/encoder_model_quantized.onnx', loaded: 90, total: 90 },
+      { status: 'progress', file: 'onnx/decoder_model_merged_quantized.onnx', loaded: 150, total: 150 },
+    ], [null, null, null]],
+  ])('unsized shapes never move the fraction: %s', async (_label, events, fractions) => {
+    _setTransformersHealthSource(answer(MEDIUM));
+    armTransformersStt();
+    await _primeTransformersModel();
+    const worker = FakeWorker.instances[0];
+    events.forEach((event, index) => {
+      progress(worker, { name: MEDIUM, ...event });
+      expect(getTransformersSttStatus()).toEqual(loading(MEDIUM, fractions[index]));
+    });
+    if (_label === 'warm load') {
+      progress(worker, { status: 'ready', task: 'automatic-speech-recognition', model: MEDIUM });
+      expect(getTransformersSttStatus()).toEqual(loading(MEDIUM, null));
+      progress(worker, { status: 'ready', name: MEDIUM });
+      expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: MEDIUM });
+    }
+  });
+
+  it('a joining sized file stalls the fraction, never lowers it', async () => {
+    _setTransformersHealthSource(answer(MEDIUM));
+    armTransformersStt();
+    await _primeTransformersModel();
+    const worker = FakeWorker.instances[0];
+    const fractions: Array<number | null> = [];
+    for (const [file, loaded, total] of [['a.onnx', 50, 100], ['b.onnx', 1, 1000], ['b.onnx', 650, 1000], ['a.onnx', 100, 100]] as const) {
+      progress(worker, { status: 'progress', name: MEDIUM, file, loaded, total });
+      const status = getTransformersSttStatus();
+      fractions.push(status.state === 'loading' ? status.fraction : -1);
+    }
+    expect(fractions).toEqual([0.5, 0.5, 0.63, 0.68]);
   });
 
   it('progress events without loaded/total leave fraction null', async () => {
@@ -578,6 +639,73 @@ describe('BF-1011 status and progress', () => {
     expect(_isArmed()).toBe(false);
     expect(types(first)).toEqual(['init', 'shutdown']);
     armTransformersStt();
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: MEDIUM });
+    expect(getTransformersSttStatus()).toEqual(loading(MEDIUM));
+  });
+});
+
+describe('BF-1011 A1 inference failure', () => {
+  async function armedWithJob(
+    health: () => Promise<unknown> = answer(MEDIUM),
+  ): Promise<{ worker: FakeWorker; job: TransformersTranscribeRequest }> {
+    _setTransformersHealthSource(health);
+    armTransformersStt();
+    await _primeTransformersModel();
+    const worker = FakeWorker.instances[0];
+    progress(worker, { status: 'ready', name: MEDIUM });
+    speak(lastTap());
+    const [job] = requests(worker);
+    worker.reply(job, 1, { type: 'transcribing', active: true });
+    return { worker, job };
+  }
+
+  it('an inference failure retires the worker with inference-failed', async () => {
+    const events: TransformersProgressEvent[] = [];
+    onTransformersProgress(event => events.push(event));
+    const { worker, job } = await armedWithJob();
+    worker.reply(job, 2, { type: 'complete', outcome: 'error', reason: 'inference' });
+    expect(getTransformersSttStatus()).toEqual({ state: 'error', model: MEDIUM, failure: 'inference-failed' });
+    const errors = events.filter(event => event.status === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].name).toBe(MEDIUM);
+    expect(worker.terminated).toBe(true);
+    expect(_isArmed()).toBe(false);
+  });
+
+  it('an inference failure on a job whose capture was already cancelled still retires the worker', async () => {
+    const { worker, job } = await armedWithJob();
+    disarmTransformersStt();
+    expect(_isArmed()).toBe(false);
+    worker.reply(job, 2, { type: 'complete', outcome: 'error', reason: 'inference' });
+    expect(getTransformersSttStatus()).toEqual({ state: 'error', model: MEDIUM, failure: 'inference-failed' });
+    expect(worker.terminated).toBe(true);
+  });
+
+  it.each([
+    ['no reason', { type: 'complete', outcome: 'error' }],
+    ['unknown reason', { type: 'complete', outcome: 'error', reason: 'timeout' }],
+  ])('a failed job without a reason keeps the worker: %s', async (_label, complete) => {
+    const events: TransformersProgressEvent[] = [];
+    onTransformersProgress(event => events.push(event));
+    const { worker, job } = await armedWithJob();
+    worker.reply(job, 2, complete);
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: MEDIUM });
+    expect(events.filter(event => event.status === 'error')).toHaveLength(0);
+    expect(worker.terminated).toBe(false);
+    speak(lastTap());
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(requests(worker)).toHaveLength(2);
+  });
+
+  it('after inference-failed the next arm re-reads health and inits a fresh worker', async () => {
+    const health = vi.fn(answer(MEDIUM));
+    const { worker, job } = await armedWithJob(health);
+    worker.reply(job, 2, { type: 'complete', outcome: 'error', reason: 'inference' });
+    const calls = health.mock.calls.length;
+    armTransformersStt();
+    await _primeTransformersModel();
+    expect(health.mock.calls.length).toBeGreaterThan(calls);
     expect(FakeWorker.instances).toHaveLength(2);
     expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: MEDIUM });
     expect(getTransformersSttStatus()).toEqual(loading(MEDIUM));

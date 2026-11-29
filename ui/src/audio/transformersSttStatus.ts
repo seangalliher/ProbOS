@@ -13,7 +13,7 @@
  * React's ``useSyncExternalStore``.
  */
 
-export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model';
+export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed';
 
 export type TransformersSttStatus =
   /** No worker this page (initial, terminated, reset). */

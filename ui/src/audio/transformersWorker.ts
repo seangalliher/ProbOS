@@ -14,6 +14,8 @@
  *   - ``{ type: 'transcribe', captureId, jobId, samples, sampleRate }``
  *     — run inference. Processing, partial/final transcript and completion
  *     events echo the invocation's immutable IDs and increasing sequence.
+ *     A ``complete`` whose pipeline call threw carries ``reason: 'inference'``
+ *     (BF-1011).
  *   - ``{ type: 'shutdown' }`` — release the pipeline and self.close().
  *
  * Privacy invariant: this worker never makes audio-bearing network
@@ -132,15 +134,18 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       Omit<Extract<TransformersJobEvent, { type: 'complete' }>, keyof TransformersJobIdentity | 'sequence'>): void => {
       if (!finished) _post({ ...identity, ...event, sequence: ++sequence });
     };
-    const finish = (outcome: 'success' | 'error'): void => {
+    const finish = (outcome: 'success' | 'error', reason?: 'inference'): void => {
       if (finished) return;
       send({ type: 'transcribing', active: false });
-      send({ type: 'complete', outcome });
+      // BF-1011 A1: a fixed code, never library or exception text.
+      send(reason ? { type: 'complete', outcome, reason } : { type: 'complete', outcome });
       finished = true;
       _running.delete(identity.jobId);
     };
     _running.set(identity.jobId, () => finish('error'));
     let outcome: 'success' | 'error' = 'error';
+    // BF-1011 A1: true only while the pipeline call runs, so input rejections and init failures carry no reason.
+    let inferring = false;
     try {
       send({ type: 'transcribing', active: true });
       if (!(msg.samples instanceof Float32Array) || !msg.samples.length ||
@@ -148,6 +153,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       const asr = _asr ?? await (_initializing ?? Promise.reject(new Error('Local model not initialized.')));
       if (finished || _closed) return;
       if (!asr) throw new Error('Local model initialization returned no pipeline.');
+      inferring = true;
       const out = await asr(msg.samples, {
         sampling_rate: 16000,
         chunk_length_s: 30,
@@ -159,6 +165,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
           }
         },
       } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
+      inferring = false;
       const candidate = (out as { text?: unknown })?.text;
       const text = typeof candidate === 'string' && _isMeaningfulTranscript(candidate) ? candidate : '';
       send({ type: 'transcript', text, isPartial: false });
@@ -166,7 +173,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
     } catch {
       console.warn('Local STT inference or initialization failed; completing the job without recognized text.');
     } finally {
-      finish(outcome);
+      finish(outcome, outcome === 'error' && inferring ? 'inference' : undefined);
     }
     return;
   }

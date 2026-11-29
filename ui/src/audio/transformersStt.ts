@@ -77,6 +77,7 @@ const FAILURE_REASON: Record<TransformersSttFailure, string> = {
   'load-failed': 'Local STT model failed to load; explicit re-arm can retry.',
   'worker-failed': 'Local STT worker unavailable; explicit re-arm can retry.',
   'invalid-model': 'Configured STT model id is not valid; explicit re-arm can retry.',
+  'inference-failed': 'Local STT model could not transcribe; explicit re-arm can retry.',
 };
 
 export interface TransformersProgressEvent {
@@ -110,7 +111,7 @@ export type TransformersJobEvent = TransformersJobIdentity & {
 } & (
   | { type: 'transcript'; text: string; isPartial: boolean }
   | { type: 'transcribing'; active: boolean }
-  | { type: 'complete'; outcome: 'success' | 'error' }
+  | { type: 'complete'; outcome: 'success' | 'error'; reason?: 'inference' }
 );
 
 interface Registration<Value> {
@@ -140,7 +141,7 @@ interface WorkerSession {
   // BF-1011: null until the model is known; no init or transcribe is posted before then.
   model: string | null;
   queue: Array<{ job: PendingJob; request: TransformersTranscribeRequest }>;
-  files: Map<string, { loaded: number; total: number }>;
+  files: Map<string, { loaded: number; total: number } | 'unsized'>;
   fraction: number | null;
 }
 
@@ -582,8 +583,10 @@ function _failWorker(session: WorkerSession, failure: TransformersSttFailure): v
   _emitProgress({ status: 'error', name: session.model ?? undefined, file: FAILURE_REASON[failure] });
 }
 
-// BF-1011: byte-aggregated download fraction, monotonic and held below 1 until the
-// worker's own ready event, because a later file may not have started yet.
+// BF-1011 A2: byte fraction over *sized* files only. A file is sized when its first progress
+// event has loaded < total, and stays sized while its total is unchanged. Files whose total grows
+// with loaded (no content-length: the small JSON files) or whose only event is loaded === total
+// (a cache hit) never move the fraction. Monotonic, 1% grid, at most 0.99 until the worker's ready.
 function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): void {
   const model = session.model;
   if (_session !== session || model === null) return;
@@ -596,15 +599,31 @@ function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): v
   const { file, loaded, total } = event;
   if (event.status !== 'progress' || typeof file !== 'string' ||
       loaded === undefined || total === undefined || total <= 0) return;
-  if (!session.files.has(file) && session.files.size >= MAX_TRACKED_FILES) return;
-  session.files.set(file, { loaded: Math.min(loaded, total), total });
+  const entry = session.files.get(file);
+  if (entry === undefined) {
+    if (session.files.size >= MAX_TRACKED_FILES) return;
+    if (loaded >= total) {
+      session.files.set(file, 'unsized');
+      return;
+    }
+    session.files.set(file, { loaded, total });
+  } else if (entry === 'unsized') {
+    return;
+  } else if (entry.total !== total) {
+    session.files.set(file, 'unsized');
+  } else {
+    entry.loaded = Math.min(Math.max(entry.loaded, loaded), total);
+  }
   let sumLoaded = 0;
   let sumTotal = 0;
-  for (const entry of session.files.values()) {
-    sumLoaded += entry.loaded;
-    sumTotal += entry.total;
+  for (const value of session.files.values()) {
+    if (value === 'unsized') continue;
+    sumLoaded += value.loaded;
+    sumTotal += value.total;
   }
+  if (sumTotal === 0) return; // no sized file left: keep the last value (null if none yet)
   const next = Math.min(0.99, Math.max(session.fraction ?? 0, Math.floor((sumLoaded / sumTotal) * 100) / 100));
+  if (next === session.fraction) return;
   session.fraction = next;
   setTransformersSttStatus({ state: 'loading', model, fraction: next });
 }
@@ -623,6 +642,13 @@ function _wireWorker(session: WorkerSession): void {
       return;
     }
     if (!_isJobEvent(msg)) return;
+    if (msg.type === 'complete' && msg.reason === 'inference') {
+      // BF-1011 A1: the pipeline threw. The measured failure leaves the ONNX session dead for
+      // every later job, so the worker is retired whichever job it was; the next arm retries
+      // with a fresh worker for the configured model.
+      _failWorker(session, 'inference-failed');
+      return;
+    }
     const job = _jobs.get(msg.jobId);
     if (!job || job.session !== session || !job.owner.active ||
         job.owner.captureId !== msg.captureId || msg.sequence <= job.sequence) return;
