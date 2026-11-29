@@ -91,6 +91,7 @@ Blocker: <none, or one line>
 
 - Work in progress is limited to **one issue**, or at most **three tightly coupled issues or slices** in a bounded wave (see **Batched execution** under **Gate, Batch and Push**). The limit counts building; read-only preparation of the next item does not (**Delegation and Waiting**).
 - Select **existing, actionable** issues. Prefer bounded fixes and dependency blockers that unlock other open issues. Do not select AD work unless **Delegated AD Execution Mode** below is active.
+- **A Dependabot pull request is queue input, not a merge.** Take its changes into a slice of the issue that owns the alert, on your own branch: rebuild any lockfile from the base branch's lock, take each major version as its own slice, and build, review and gate it like any change. Once the slice merges, close the bot pull request with a comment naming the slice's pull request. Never merge a bot pull request on CI alone, and keep every ignore rule in `.github/dependabot.yml`, never in a `@dependabot` comment command.
 - Every selected issue goes through the full path: implementation → focused validation → adversarial review → broad validation → push → **verified GitHub closure**.
 - Continue autonomously between issues. Stop only for an out-of-envelope product decision, an unavailable credential, or an irreducible external blocker. An in-envelope decision under **Delegated AD Execution Mode** is actionable work, not a stop condition.
 - Closing an issue is not a stop; see **Stopping**.
