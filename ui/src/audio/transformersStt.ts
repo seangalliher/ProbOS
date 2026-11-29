@@ -71,8 +71,9 @@ const DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
 const HEALTH_TIMEOUT_MS = 3000;
 const MAX_QUEUED_BEFORE_INIT = 4;
 const MAX_TRACKED_FILES = 64;
-// Optional namespace plus name; rejects paths, URLs, whitespace and traversal.
-const MODEL_ID_PATTERN = /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
+// BF-1011 R1: copied from isValidHfModelId in @huggingface/transformers 3.8.1 (src/utils/hub.js);
+// the check here must stay at least as strict as the library's, so a rejected id never reaches pipeline().
+const MODEL_ID_PATTERN = /^(\b[\w\-.]+\b\/)?\b[\w\-.]{1,96}\b$/;
 const FAILURE_REASON: Record<TransformersSttFailure, string> = {
   'load-failed': 'Local STT model failed to load; explicit re-arm can retry.',
   'worker-failed': 'Local STT worker unavailable; explicit re-arm can retry.',
@@ -327,7 +328,8 @@ async function _defaultHealthSource(signal: AbortSignal): Promise<unknown> {
 
 function _validModelId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 192 &&
-    MODEL_ID_PATTERN.test(value) && !value.includes('..');
+    MODEL_ID_PATTERN.test(value) && !value.includes('..') && !value.includes('--') &&
+    !value.endsWith('.git') && !value.endsWith('.ipynb');
 }
 
 // BF-1011: one health answer becomes one outcome. The server does not validate
@@ -424,13 +426,14 @@ function _flushQueue(session: WorkerSession): void {
 function _startInit(session: WorkerSession, model: string): void {
   if (_session !== session) return;
   session.model = model;
-  setTransformersSttStatus({ state: 'loading', model, fraction: null });
   try {
     session.worker.postMessage({ type: 'init', model });
   } catch {
     _failWorker(session, 'worker-failed');
     return;
   }
+  // BF-1011 R1: publish after init is posted; a synchronous subscriber may re-enter the PCM tap.
+  setTransformersSttStatus({ state: 'loading', model, fraction: null });
   _flushQueue(session);
 }
 

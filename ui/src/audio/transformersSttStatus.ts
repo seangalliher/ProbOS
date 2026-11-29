@@ -20,7 +20,7 @@ export type TransformersSttStatus =
   | { readonly state: 'idle' }
   /** Worker created; the configured model is not known yet. */
   | { readonly state: 'resolving' }
-  /** ``fraction`` is null until a byte-bearing progress event arrives. */
+  /** ``fraction`` is null until a tracked sized file (one with a known total) has reported. */
   | { readonly state: 'loading'; readonly model: string; readonly fraction: number | null }
   /** Model named by the worker's own ready event. */
   | { readonly state: 'ready'; readonly model: string }

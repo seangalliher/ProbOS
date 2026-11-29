@@ -159,7 +159,8 @@ describe('BF-1011 configured model at arm time', () => {
     expect(FakeWorker.instances).toHaveLength(1);
   });
 
-  it.each(['Xenova/whisper-medium.en', 'onnx-community/whisper-large-v3-turbo', 'whisper-base'])(
+  // BF-1011 R1: an underscore is a word character in the library's pattern and must stay accepted.
+  it.each(['Xenova/whisper-medium.en', 'onnx-community/whisper-large-v3-turbo', 'whisper-base', 'Xenova/whisper_small.en'])(
     'accepts the namespaced or plain model id %s',
     async id => {
       _setTransformersHealthSource(answer(id));
@@ -305,6 +306,13 @@ describe('BF-1011 health fallbacks and classification', () => {
     ['whitespace', 'a b'],
     ['URL', 'https://x/y'],
     ['300 characters', 'a'.repeat(300)],
+    // BF-1011 R1: transformers.js 3.8.1 isValidHfModelId rejects these; they must not reach pipeline().
+    ['double hyphen', 'Xenova/whisper--small.en'],
+    ['trailing dot', 'Xenova/whisper-small.'],
+    ['.git suffix', 'Xenova/whisper-small.git'],
+    ['.ipynb suffix', 'Xenova/whisper.ipynb'],
+    ['leading hyphen namespace', '-bad/name'],
+    ['three segments', 'a/b/c'],
   ];
 
   it.each(invalid)('invalid model id fails the awaiting session as invalid-model with no init: %s', async (_label, id) => {
@@ -609,6 +617,49 @@ describe('BF-1011 status and progress', () => {
     expect(beforeReset.posted.some(message => message.type === 'init')).toBe(false);
     expect(afterReset.posted).toEqual([]);
     expect(getTransformersSttStatus()).toEqual({ state: 'resolving' });
+  });
+
+  // BF-1011 R1: _wireWorker emits raw progress to subscribers before _trackLoad, so a subscriber can
+  // retire and re-arm the worker in between; the session fence in _trackLoad keeps the old ready out.
+  it('BF-1011 R1: a raw-progress subscriber that replaces the worker cannot mark the replacement ready', async () => {
+    _setTransformersHealthSource(answer(MEDIUM));
+    armTransformersStt();
+    await _primeTransformersModel();
+    const first = FakeWorker.instances[0];
+    expect(getTransformersSttStatus()).toEqual(loading(MEDIUM));
+    let replaced = false;
+    onTransformersProgress(event => {
+      if (event.status !== 'ready' || replaced) return;
+      replaced = true;
+      terminateTransformersStt();
+      armTransformersStt();
+    });
+    progress(first, { status: 'ready', name: MEDIUM });
+    expect(replaced).toBe(true);
+    expect(FakeWorker.instances).toHaveLength(2);
+    const second = FakeWorker.instances[1];
+    expect(second.posted[0]).toEqual({ type: 'init', model: MEDIUM });
+    // BF-1011 R1: the retired session's ready must not be applied to the replacement.
+    expect(getTransformersSttStatus()).toEqual(loading(MEDIUM));
+    progress(second, { status: 'ready', name: MEDIUM });
+    expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: MEDIUM });
+  });
+
+  // BF-1011 R1: a synchronous status subscriber that speaks must not reach a worker before its init.
+  it('BF-1011 R1: status subscribers run after init is posted', async () => {
+    _setTransformersHealthSource(answer(MEDIUM));
+    armTransformersStt();
+    const worker = FakeWorker.instances[0];
+    let spoke = false;
+    onTransformersSttStatus(() => {
+      if (getTransformersSttStatus().state !== 'loading' || spoke) return;
+      spoke = true;
+      speak(lastTap());
+    });
+    await _primeTransformersModel();
+    expect(spoke).toBe(true);
+    // BF-1011 R1: init first, then the utterance the subscriber dispatched.
+    expect(types(worker)).toEqual(['init', 'transcribe']);
   });
 
   it('_resetTransformersStt resets status, known model and health source', async () => {
