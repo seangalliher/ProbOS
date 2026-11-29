@@ -2,13 +2,18 @@
  *
  * Tests the new BF-301 surface in the chat tab:
  *   - PTT with primary_stt='transformers' arms armTransformersStt
- *   - First-load progress event renders the bf301-progress element
- *   - status=ready / done removes the progress UI
+ *   - First-load progress renders the bf301-progress element
+ *   - status=ready removes the progress UI
  *   - engine='browser' does not show the progress UI
  *   - The deprecated 'whisper' alias still arms the local engine
+ *
+ * BF-1011 (#1898): the bar, the tooltip and the error badge render the transformers
+ * STT status store (the model the worker loaded, its download fraction, or the failure),
+ * not the raw progress stream. This file mocks `transformersStt` but drives the REAL
+ * status module, which ProfileChatTab imports separately.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
 const mocks = vi.hoisted(() => ({
@@ -56,6 +61,15 @@ vi.mock('../audio/transformersStt', () => ({
 
 import { ProfileChatTab } from '../components/profile/ProfileChatTab';
 import { useStore } from '../store/useStore';
+import {
+  setTransformersSttStatus,
+  _resetTransformersSttStatus,
+  type TransformersSttFailure,
+  type TransformersSttStatus,
+} from '../audio/transformersSttStatus';
+
+const TINY = 'Xenova/whisper-tiny.en';
+const MEDIUM = 'Xenova/whisper-medium.en';
 
 type HealthShape = {
   primary_stt: 'transformers' | 'whisper' | 'browser';
@@ -64,6 +78,27 @@ type HealthShape = {
   healthy: boolean;
   model?: string | null;
 };
+
+// BF-1011: the status store notifies React, so every write goes through act().
+function setStatus(next: TransformersSttStatus): void {
+  act(() => { setTransformersSttStatus(next); });
+}
+
+// Renders the tab for a transformers engine configured with `configuredModel` and waits for
+// the health answer to reach the tooltip. Returns the mic button.
+async function renderTransformersTab(configuredModel: string): Promise<HTMLElement> {
+  setupFetchWithHealth({
+    primary_stt: 'transformers',
+    engine: 'transformers',
+    backend_available: true,
+    healthy: true,
+    model: configuredModel,
+  });
+  render(<ProfileChatTab agentId="a1" />);
+  const micButton = await screen.findByLabelText('Voice input');
+  await waitFor(() => expect(micButton.getAttribute('title') ?? '').toContain('transformers'));
+  return micButton;
+}
 
 function setupFetchWithHealth(health: HealthShape): void {
   global.fetch = vi.fn((url: any) => {
@@ -91,6 +126,7 @@ beforeEach(() => {
   mocks.transformersOnTranscribingMock.mockReturnValue(() => {});
   mocks.transformersOnProgressMock.mockReturnValue(() => {});
   mocks.onSpeechEventMock.mockReturnValue(() => {});
+  _resetTransformersSttStatus();
   localStorage.clear();
   useStore.setState({
     voiceEnabled: true,
@@ -126,50 +162,48 @@ describe('BF-301 transformers.js STT integration', () => {
     expect(mocks.startListeningMock).not.toHaveBeenCalled();
   });
 
-  it('first-load progress (progress=0.5) shows the bf301-progress element at 50% width', async () => {
+  // BF-1011: renamed and rewritten. The bar reads the status store (fraction 0..1 of aggregated
+  // bytes), not a raw progress event; the old `progress: 0.5` event pinned the wrong unit
+  // (transformers.js reports 0..100 per file).
+  it('loading fraction 0.5 renders the bar at 50% with aria-valuenow 50', async () => {
     setupFetchWithHealth({
       primary_stt: 'transformers',
       engine: 'transformers',
       backend_available: true,
       healthy: true,
-      model: 'Xenova/whisper-tiny.en',
-    });
-    let progressListener: ((e: any) => void) | null = null;
-    mocks.transformersOnProgressMock.mockImplementation((cb: any) => {
-      progressListener = cb;
-      return () => { progressListener = null; };
+      model: TINY,
     });
     render(<ProfileChatTab agentId="a1" />);
-    await waitFor(() => expect(progressListener).not.toBeNull());
+    await waitFor(() => expect(mocks.transformersOnProgressMock).toHaveBeenCalled());
 
-    progressListener!({ status: 'progress', name: 'Xenova/whisper-tiny.en', progress: 0.5 });
+    setStatus({ state: 'loading', model: TINY, fraction: 0.5 });
 
     const bar = await screen.findByTestId('bf301-progress');
-    expect(bar).toBeTruthy();
+    expect(bar.getAttribute('role')).toBe('progressbar');
+    expect(bar.getAttribute('aria-label')).toBe('Loading speech model');
+    expect(bar.getAttribute('aria-valuemin')).toBe('0');
+    expect(bar.getAttribute('aria-valuemax')).toBe('100');
+    expect(bar.getAttribute('aria-valuenow')).toBe('50');
     const inner = bar.firstChild as HTMLElement;
     expect(inner.style.width).toBe('50%');
   });
 
-  it('status=ready clears the progress UI', async () => {
+  // BF-1011: renamed and rewritten; "ready" is the worker-confirmed status, not a raw 'ready' event.
+  it('ready clears the bar', async () => {
     setupFetchWithHealth({
       primary_stt: 'transformers',
       engine: 'transformers',
       backend_available: true,
       healthy: true,
-      model: 'Xenova/whisper-tiny.en',
-    });
-    let progressListener: ((e: any) => void) | null = null;
-    mocks.transformersOnProgressMock.mockImplementation((cb: any) => {
-      progressListener = cb;
-      return () => { progressListener = null; };
+      model: TINY,
     });
     render(<ProfileChatTab agentId="a1" />);
-    await waitFor(() => expect(progressListener).not.toBeNull());
+    await waitFor(() => expect(mocks.transformersOnProgressMock).toHaveBeenCalled());
 
-    progressListener!({ status: 'progress', name: 'Xenova/whisper-tiny.en', progress: 0.5 });
+    setStatus({ state: 'loading', model: TINY, fraction: 0.5 });
     await screen.findByTestId('bf301-progress');
 
-    progressListener!({ status: 'ready', name: 'Xenova/whisper-tiny.en' });
+    setStatus({ state: 'ready', model: TINY });
     await waitFor(() => {
       expect(screen.queryByTestId('bf301-progress')).toBeNull();
     });
@@ -201,25 +235,37 @@ describe('BF-301 transformers.js STT integration', () => {
     expect(mocks.armTransformersSttMock).not.toHaveBeenCalled();
   });
 
-  it('progress=1.0 hides the bar (clamped via < 1 check)', async () => {
+  // BF-1011: renamed and rewritten. The old "progress=1.0 hides the bar" pinned the per-file 0..1
+  // unit. The fraction is now aggregated bytes, at most 0.99 while loading, and the bar exists
+  // only while the status is `loading`.
+  it('loading 0.99 renders 99%; the bar never renders outside loading', async () => {
     setupFetchWithHealth({
       primary_stt: 'transformers',
       engine: 'transformers',
       backend_available: true,
       healthy: true,
-      model: 'Xenova/whisper-tiny.en',
-    });
-    let progressListener: ((e: any) => void) | null = null;
-    mocks.transformersOnProgressMock.mockImplementation((cb: any) => {
-      progressListener = cb;
-      return () => { progressListener = null; };
+      model: TINY,
     });
     render(<ProfileChatTab agentId="a1" />);
-    await waitFor(() => expect(progressListener).not.toBeNull());
+    await waitFor(() => expect(mocks.transformersOnProgressMock).toHaveBeenCalled());
 
-    progressListener!({ status: 'progress', name: 'Xenova/whisper-tiny.en', progress: 1.0 });
-    // The progress < 1 guard prevents the bar from rendering at 100%.
-    expect(screen.queryByTestId('bf301-progress')).toBeNull();
+    setStatus({ state: 'loading', model: TINY, fraction: 0.99 });
+    const bar = await screen.findByTestId('bf301-progress');
+    expect(bar.getAttribute('aria-valuenow')).toBe('99');
+    expect((bar.firstChild as HTMLElement).style.width).toBe('99%');
+
+    const outside: TransformersSttStatus[] = [
+      { state: 'idle' },
+      { state: 'resolving' },
+      { state: 'ready', model: TINY },
+      { state: 'error', model: TINY, failure: 'load-failed' },
+    ];
+    for (const status of outside) {
+      setStatus({ state: 'loading', model: TINY, fraction: 0.99 });
+      expect(screen.queryByTestId('bf301-progress')).not.toBeNull();
+      setStatus(status);
+      expect(screen.queryByTestId('bf301-progress')).toBeNull();
+    }
   });
 
   it('deprecated alias primary_stt=whisper still arms the local engine', async () => {
@@ -240,20 +286,109 @@ describe('BF-301 transformers.js STT integration', () => {
     expect(mocks.startListeningMock).not.toHaveBeenCalled();
   });
 
-  it('mic tooltip includes transformers model id when engine=transformers', async () => {
-    setupFetchWithHealth({
-      primary_stt: 'transformers',
-      engine: 'transformers',
-      backend_available: true,
-      healthy: true,
-      model: 'Xenova/whisper-tiny.en',
-    });
-    render(<ProfileChatTab agentId="a1" />);
-    const micButton = await screen.findByLabelText('Voice input');
-    await waitFor(() => {
-      expect(micButton.getAttribute('title') ?? '').toContain('transformers');
-    });
+  // BF-1011: renamed and rewritten. The tooltip names the model the worker loaded, not the
+  // configured one. The old assertion read the health model, which is configuration: here
+  // medium is configured and tiny is the loaded model.
+  it('tooltip names the loaded model, not the configured one', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    setStatus({ state: 'ready', model: TINY });
+    expect(micButton.getAttribute('title') ?? '').toContain('transformers');
     expect(micButton.getAttribute('title') ?? '').toContain('whisper-tiny.en');
+    expect(micButton.getAttribute('title') ?? '').not.toContain('whisper-medium.en');
+  });
+
+  it('tooltip says model not loaded yet before any load', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    expect(micButton.getAttribute('title')).toBe('Voice input (transformers · model not loaded yet)');
+    setStatus({ state: 'resolving' });
+    expect(micButton.getAttribute('title')).toBe('Voice input (transformers · model not loaded yet)');
+    expect(screen.queryByTestId('bf301-progress')).toBeNull();
+    expect(screen.queryByTestId('bf1011-stt-error')).toBeNull();
+  });
+
+  it('tooltip and bar say loading with percent', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    setStatus({ state: 'loading', model: MEDIUM, fraction: 0.42 });
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · loading ${MEDIUM} 42%)`);
+    const bar = screen.getByTestId('bf301-progress');
+    expect(bar.getAttribute('title')).toBe(`Loading STT model ${MEDIUM}: 42%`);
+    expect(bar.getAttribute('aria-valuenow')).toBe('42');
+  });
+
+  it('loading with null fraction shows an empty track and no percent', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    setStatus({ state: 'loading', model: MEDIUM, fraction: null });
+    const bar = screen.getByTestId('bf301-progress');
+    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    expect((bar.firstChild as HTMLElement).style.width).toBe('0%');
+    expect(bar.getAttribute('title')).toBe(`Loading STT model ${MEDIUM}…`);
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · loading ${MEDIUM})`);
+
+    // Unknown is not zero: a known 0 is a value, and says so.
+    setStatus({ state: 'loading', model: MEDIUM, fraction: 0 });
+    expect(screen.getByTestId('bf301-progress').getAttribute('aria-valuenow')).toBe('0');
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · loading ${MEDIUM} 0%)`);
+  });
+
+  // BF-1011 A2: Math.round, not Math.floor: 0.57 * 100 is 56.99999999999999.
+  it('loading 0.57 renders 57% in the bar, aria-valuenow and title', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    setStatus({ state: 'loading', model: MEDIUM, fraction: 0.57 });
+    const bar = screen.getByTestId('bf301-progress');
+    expect((bar.firstChild as HTMLElement).style.width).toBe('57%');
+    expect(bar.getAttribute('aria-valuenow')).toBe('57');
+    expect(bar.getAttribute('title')).toBe(`Loading STT model ${MEDIUM}: 57%`);
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · loading ${MEDIUM} 57%)`);
+  });
+
+  const FAILURES: Array<{ label: string; failure: TransformersSttFailure; model: string | null; text: string }> = [
+    {
+      label: 'load-failed', failure: 'load-failed', model: MEDIUM,
+      text: `Speech model ${MEDIUM} failed to load. Press the mic to retry.`,
+    },
+    {
+      label: 'worker-failed', failure: 'worker-failed', model: MEDIUM,
+      text: `Speech worker for ${MEDIUM} stopped. Press the mic to retry.`,
+    },
+    {
+      // A worker that dies before the configured model is known has no model to name.
+      label: 'worker-failed before the model is known', failure: 'worker-failed', model: null,
+      text: 'Speech worker for the speech model stopped. Press the mic to retry.',
+    },
+    {
+      label: 'invalid-model', failure: 'invalid-model', model: null,
+      text: 'Configured speech model id is not valid (cognitive.transformers_model). Press the mic to retry.',
+    },
+    {
+      label: 'inference-failed', failure: 'inference-failed', model: MEDIUM,
+      text: `Speech model ${MEDIUM} loaded but could not transcribe. ` +
+        'Press the mic to retry, or configure another model (cognitive.transformers_model).',
+    },
+  ];
+
+  it.each(FAILURES)('error renders bf1011-stt-error naming the model for each failure kind ($label)', async ({ failure, model, text }) => {
+    // The configured model is tiny, so a failed medium is named from the status, not from health.
+    const micButton = await renderTransformersTab(TINY);
+    setStatus({ state: 'error', model, failure });
+    const badge = screen.getByTestId('bf1011-stt-error');
+    expect(badge.getAttribute('role')).toBe('status');
+    expect(badge.textContent).toBe(text);
+    expect(micButton.getAttribute('title')).toBe(`Voice input (transformers · ${text})`);
+    expect(screen.queryByTestId('bf301-progress')).toBeNull();
+  });
+
+  it('error badge hidden while the mic menu is open', async () => {
+    const micButton = await renderTransformersTab(MEDIUM);
+    setStatus({ state: 'error', model: MEDIUM, failure: 'load-failed' });
+    expect(screen.getByTestId('bf1011-stt-error')).toBeTruthy();
+
+    fireEvent.contextMenu(micButton);
+    expect(screen.getByTestId('profile-chat-mic-mode-menu')).toBeTruthy();
+    expect(screen.queryByTestId('bf1011-stt-error')).toBeNull();
+
+    fireEvent.contextMenu(micButton);
+    expect(screen.queryByTestId('profile-chat-mic-mode-menu')).toBeNull();
+    expect(screen.getByTestId('bf1011-stt-error')).toBeTruthy();
   });
 
   it('transcript arrives via onTransformersTranscript and populates the input', async () => {

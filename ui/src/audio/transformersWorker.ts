@@ -8,9 +8,14 @@
  *   - ``{ type: 'init', model: string }``     — load the ASR pipeline.
  *     Worker emits ``{ type: 'progress', event }`` during fetch and a
  *     ``{ status: 'ready' }`` event when the pipeline is constructed.
+ *     One ``init`` per worker lifetime; the main thread retires the worker
+ *     to change or retry the model (BF-1011). An ``init`` without a model
+ *     id is rejected with an error event; the worker has no default model.
  *   - ``{ type: 'transcribe', captureId, jobId, samples, sampleRate }``
  *     — run inference. Processing, partial/final transcript and completion
  *     events echo the invocation's immutable IDs and increasing sequence.
+ *     A ``complete`` whose pipeline call threw carries ``reason: 'inference'``
+ *     (BF-1011).
  *   - ``{ type: 'shutdown' }`` — release the pipeline and self.close().
  *
  * Privacy invariant: this worker never makes audio-bearing network
@@ -38,7 +43,7 @@ type _AsrPipelineFactory = (
 const _pipeline = pipeline as unknown as _AsrPipelineFactory;
 
 let _asr: AutomaticSpeechRecognitionPipeline | null = null;
-let _model = 'Xenova/whisper-tiny.en';
+let _model: string | null = null;
 let _initializing: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 let _closed = false;
 const _scope = self;
@@ -71,8 +76,10 @@ function _isMeaningfulTranscript(text: string): boolean {
 
 function _initialize(): Promise<AutomaticSpeechRecognitionPipeline> {
   if (_initializing) return _initializing;
+  const model = _model;
+  if (model === null) throw new Error('Local model id was not provided.');
   _initializing = Promise.resolve().then(() => _pipeline(
-    'automatic-speech-recognition', _model,
+    'automatic-speech-recognition', model,
     { progress_callback: (event: unknown) => {
       if (!_closed) _post({ type: 'progress', event });
     } },
@@ -82,7 +89,7 @@ function _initialize(): Promise<AutomaticSpeechRecognitionPipeline> {
       throw new Error('Local STT worker closed during initialization.');
     }
     _asr = asr;
-    _post({ type: 'progress', event: { status: 'ready', name: _model } });
+    _post({ type: 'progress', event: { status: 'ready', name: model } });
     return asr;
   });
   return _initializing;
@@ -98,13 +105,20 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
   if (_closed || !msg || typeof msg !== 'object') return;
 
   if (msg.type === 'init') {
-    if (!_initializing) _model = typeof msg.model === 'string' && msg.model.length > 0 ? msg.model : _model;
+    if (!_initializing && typeof msg.model === 'string' && msg.model.length > 0) _model = msg.model;
+    if (_model === null) {
+      _post({
+        type: 'progress',
+        event: { status: 'error', file: 'Local model initialization rejected: no model id.' },
+      });
+      return;
+    }
     try {
       await _initialize();
     } catch {
       if (!_closed) _post({
         type: 'progress',
-        event: { status: 'error', name: _model, file: 'Local model initialization failed; jobs return explicit failure.' },
+        event: { status: 'error', name: _model ?? undefined, file: 'Local model initialization failed; jobs return explicit failure.' },
       });
     }
     return;
@@ -120,15 +134,18 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       Omit<Extract<TransformersJobEvent, { type: 'complete' }>, keyof TransformersJobIdentity | 'sequence'>): void => {
       if (!finished) _post({ ...identity, ...event, sequence: ++sequence });
     };
-    const finish = (outcome: 'success' | 'error'): void => {
+    const finish = (outcome: 'success' | 'error', reason?: 'inference'): void => {
       if (finished) return;
       send({ type: 'transcribing', active: false });
-      send({ type: 'complete', outcome });
+      // BF-1011 A1: a fixed code, never library or exception text.
+      send(reason ? { type: 'complete', outcome, reason } : { type: 'complete', outcome });
       finished = true;
       _running.delete(identity.jobId);
     };
     _running.set(identity.jobId, () => finish('error'));
     let outcome: 'success' | 'error' = 'error';
+    // BF-1011 A1: true only while the pipeline call runs, so input rejections and init failures carry no reason.
+    let inferring = false;
     try {
       send({ type: 'transcribing', active: true });
       if (!(msg.samples instanceof Float32Array) || !msg.samples.length ||
@@ -136,6 +153,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
       const asr = _asr ?? await (_initializing ?? Promise.reject(new Error('Local model not initialized.')));
       if (finished || _closed) return;
       if (!asr) throw new Error('Local model initialization returned no pipeline.');
+      inferring = true;
       const out = await asr(msg.samples, {
         sampling_rate: 16000,
         chunk_length_s: 30,
@@ -147,6 +165,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
           }
         },
       } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
+      inferring = false;
       const candidate = (out as { text?: unknown })?.text;
       const text = typeof candidate === 'string' && _isMeaningfulTranscript(candidate) ? candidate : '';
       send({ type: 'transcript', text, isPartial: false });
@@ -154,7 +173,7 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
     } catch {
       console.warn('Local STT inference or initialization failed; completing the job without recognized text.');
     } finally {
-      finish(outcome);
+      finish(outcome, outcome === 'error' && inferring ? 'inference' : undefined);
     }
     return;
   }

@@ -29,10 +29,13 @@ describe('issue1367 ownership IntentSurface real STT', () => {
     captureId?: string; jobId?: string;
   };
 
-  async function setupCapture() {
+  async function setupCapture({ model = 'Xenova/whisper-tiny.en', prime = true }: { model?: string; prime?: boolean } = {}) {
     const stt = await vi.importActual<typeof import('../audio/transformersStt')>('../audio/transformersStt');
     stt._resetTransformersStt();
     vi.useFakeTimers();
+    // BF-1011: init waits for the configured model; answer it here and, by default, prime it so existing init assertions stay synchronous.
+    stt._setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model }));
+    if (prime) await stt._primeTransformersModel();
     const previousSettings = useSettingsStore.getState();
     const previousStore = useStore.getState();
     const taps = new Set<voiceActivity.PcmTapHandler>();
@@ -203,6 +206,17 @@ describe('issue1367 ownership IntentSurface real STT', () => {
       for (const release of releases.reverse()) release();
       capture.dispose();
     }
+  });
+
+  it('BF-1011 wake-word arm first init carries the configured model', async () => {
+    const capture = await setupCapture({ model: 'Xenova/whisper-medium.en', prime: false });
+    try {
+      render(<IntentSurface />);
+      expect(capture.stt._isArmed()).toBe(true);
+      expect(capture.worker.postMessage).not.toHaveBeenCalled();
+      await act(async () => { await capture.stt._primeTransformersModel(); });
+      expect(capture.worker.postMessage.mock.calls[0][0]).toEqual({ type: 'init', model: 'Xenova/whisper-medium.en' });
+    } finally { capture.dispose(); }
   });
 });
 
