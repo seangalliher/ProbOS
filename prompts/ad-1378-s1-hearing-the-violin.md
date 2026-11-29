@@ -4,10 +4,11 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29, revision 2 (the Captain's answers of 2026-11-29 ~12:05 MST, #1935 comment 7261028188: hearing listens by default and he mutes it; Ezri is told the state; A5 approved; her voice through `Analog (3+4)` in shared mode)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29, revision 2a (decisions after the H1 and H2 builds, before their review K1: the gate on the wire, R11's mute latch, rulings on H1's and H2's readings)
 **Amended by:** the HXI-lane orchestrator, 2026-11-29 ~15:40 MST, **revision 2b**: the four amendment requests of the Architect's HXI build prompt (`prompts/ad-1378-hxi-hearing-and-lessons-ui.md` section 12, S1-A1 to S1-A4), applied as written. Changes R17 to R20 below.
+**Amended by:** the HXI-lane orchestrator, 2026-11-29 ~17:00 MST, **revision 2c**: the Architect's decision at the round-three brake of K1 (`arch-k1-brake-answer.txt`, `claude-architect` session `b33663ef-9176-4af6-85a2-5988a48ee567`), applied as decided. Change R21 below.
 
 **One line:** A crew member the Captain has enabled for hearing can listen, whenever she chooses to and the Captain has not muted it, to the instrument input he set up. She receives no audio. She receives numbers measured from it: each note's pitch (nearest note and cents), its onset and duration, its level, and the phrases they form. She is always told whether hearing is on or muted. The general **hearing faculty** (`probos.audio.hearing`) does the measuring through a one-shot operator-installed worker (`scripts/hearing_worker.py`, librosa pYIN, run from `tools/hearing/venv`). The tool `listen_to_sound` is Ezri's handle on it. The violin never reaches the speech path, and the speech path never reaches the hearing faculty.
 
-**Status:** draft, **revision 2b**. **Owning issue:** #1935, which stays open for S2, solo practice and the live checks. Commits say `Refs #1935.` and never use a closing keyword.
+**Status:** draft, **revision 2c**. **Owning issue:** #1935, which stays open for S2, solo practice and the live checks. Commits say `Refs #1935.` and never use a closing keyword.
 **Dependencies:** H1 to H3 (section 11) depend on nothing and may be built now, on their own branch from `origin/main`. Revision 2 changed nothing in H1 or H2. **Revision 2a amends both, in one Builder milestone H12-a before the review K1** (section 13): the gate on the wire (R12) and the H2 rulings (R14). H4 to H6 need **S0 merged** (contract `prompts/ad-1378-s0-music-host-and-note-events.md`, revision 3 at `de095170` plus revision 3a, including M3b's `probos.audio.expressive` and `probos.skills.violin`). No BF-1018 dependency: S1 stores no lesson memory.
 **Verified at:** revision 1 at this worktree's HEAD `9ae5c29a` (`origin/main` `a787a618`), with S0's code in flight read at `D:\ProbOS-worktrees\speech-ad1378`. Revision 2's new claims were verified at the same HEAD `9ae5c29a` (section 23).
 **AD number:** AD-1378 (#1935). S1 allocates no AD or BF. The ceiling is AD-1378, next AD-1379 (`scripts/ad_ceiling.py`, three sources agree, revision 1).
@@ -49,6 +50,12 @@ Markers: `CAPTAIN-ANSWER` marks a question on #1935 (section 21); the contract u
 | R18 | **The id (S1-A2).** `agent_id` in `GET /state`, the mute routes and both events is the runtime agent id (the key the HXI's agent map uses), never a certificate UUID or DID. | 4d, section 0 | HXI prompt S1-A2 |
 | R19 | **The stereo rule (S1-A3).** S-4 and section 14 item 3 read "`channelCount` is 2 or more", not "2". (Chrome reportedly gives 1 with echo cancellation on, so the device-name check is the guard that fires; the stereo half stays as the stated fallback.) | section 7 S-4, section 14 item 3 | HXI prompt S1-A3 |
 | R20 | **A route-shape test (S1-A4).** H4 adds `test_state_shape_matches_the_hxi_fixture`: the key sets of a real `GET /state` answer, of an agent entry and of `input` equal those of `ui/src/__tests__/fixtures/ad1378/hearing-state.json`, and the keys of the mute 200 answer equal those of `hearing-mute-200.json`. The fixtures are built on the HXI branch (`feat/ad-1378-hxi-ui-20261129`, UH1); **the orchestrator briefs H4 after UH1 has merged, so the fixtures are in the tree.** If the merge order differs, the orchestrator decides how the test finds them; **the test never reads outside the repository and never skips silently.** | 4d, section 12 | HXI prompt S1-A4 |
+
+### Changes in revision 2c (2026-11-29, after K1's third round; text only)
+
+| # | Change | Where | Source |
+|---|---|---|---|
+| R21 | **What a tie is.** Section 9 says "Ties go to the earlier index"; two costs are a tie when they differ by **no more than the float-error bound of that computation** (`compare.py`: a tolerance worked out on each call from the number of notes, the largest time and the window, not a fixed constant). Below that bound floats cannot tell a tie from a real difference. The window stays "a positive finite number" (no bound): the tolerance scales with 1/window. It clarifies the rule and widens nothing. | section 9 (D5, the alignment bullet) | the Architect, K1 round-three brake |
 
 ---
 
@@ -362,7 +369,7 @@ The speech-mic guarantees do not depend on the mute: the speech path is the brow
 
 **`compare.py`:**
 - `compare_attempt(model, attempt, *, onset_window_s=0.25) -> Comparison`.
-- Alignment: shift the attempt so that its first note's onset sits on the model's first note's onset (`offset_s` is recorded), then a Needleman-Wunsch alignment in order, with gap cost 1.0 and match cost `min(1.0, |Δt| / onset_window_s) + (0.5 if attempt.pitch != model.midi else 0.0)`. A pair with `|Δt| > onset_window_s` cannot match. Ties go to the earlier index. Deterministic.
+- Alignment: shift the attempt so that its first note's onset sits on the model's first note's onset (`offset_s` is recorded), then a Needleman-Wunsch alignment in order, with gap cost 1.0 and match cost `min(1.0, |Δt| / onset_window_s) + (0.5 if attempt.pitch != model.midi else 0.0)`. A pair with `|Δt| > onset_window_s` cannot match. Ties go to the earlier index. **Two costs are a tie when they differ by no more than the float-error bound of that computation (`compare.py`; revision 2c, R21).** Deterministic.
 - `Comparison(offset_s, matched: tuple[Match, ...], missed: tuple[int, ...], extra: tuple[int, ...], summary)`, with `Match(model_index, attempt_index, cents_error, onset_error_ms, dur_ratio)`. `cents_error = 100 * (attempt.pitch - (model.midi + model.cents / 100))`; `onset_error_ms = 1000 * (attempt.start_s + offset_s - model.start_s)`; `dur_ratio = attempt.dur_s / model.dur_s`. `summary`: `n_model`, `n_attempt`, `n_matched`, `median_abs_cents`, `median_abs_onset_ms`, `max_abs_onset_ms`.
 - No tempo warping: a different tempo shows as growing onset errors, which is the honest reading. `as_record()` returns plain JSON types.
 
