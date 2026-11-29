@@ -100,6 +100,7 @@ TRUSTED_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("src/probos/integrations/mcp_bridge/transport.py", "StdioTransport.start"): (1, "operator-approved MCP server (follow-up: narrow)"),
     ("src/probos/knowledge/records_store.py", "RecordsStore._git_sync"): (1, "git on the records repo"),
     ("src/probos/knowledge/store.py", "KnowledgeStore._git_run"): (1, "git on the knowledge repo"),
+    ("src/probos/music/host_client.py", "MusicHostClient._launch"): (1, "the music host worker: python -I scripts/musichost_worker.py, note events as JSON lines on stdin (AD-1378)"),
     ("src/probos/security/container_sandbox.py", "DockerContainerSandbox.run"): (1, "docker CLI on the host; the container gets only -e"),
     ("src/probos/worktree_manager.py", "WorktreeManager._run_git"): (1, "git worktree verbs"),
 }

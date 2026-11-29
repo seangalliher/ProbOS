@@ -217,6 +217,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/integrations/template_registry.py": System(SHIP, "TemplateRegistry.create_from_template writes a template filled with the substitutions it is passed, with no author id (D239), and rewrites the template index with its use count"),
     "src/probos/maintenance/episodic_backup.py": System(SHIP, "snapshot_episodic writes a tar of the Chroma artifacts it finds under the data directory (D218); _prune_old_snapshots deletes older snapshots"),
     "src/probos/migration/__init__.py": System(SHIP, "execute_plan copies the files of a migration plan from their source paths to their target paths: no author id"),
+    "src/probos/music/host_client.py": System(SHIP, "MusicHostClient._launch opens a file in a temporary directory as the stderr of the music host process, and a failed launch or _Worker._remove_directory removes the directory: no text"),
     "src/probos/ontology/loader.py": System(SHIP, "OntologyLoader._load_or_generate_instance_id_sync writes a new instance id: no text"),
     "src/probos/perception/identity.py": System(SHIP, "IdentityResolver.enroll writes a face embedding, a model id and a version, and revoke deletes them: no text"),
     "src/probos/perception/vision_overrides.py": System(SHIP, "_persist_locked writes a vision-capability setting for each agent type: no text"),
