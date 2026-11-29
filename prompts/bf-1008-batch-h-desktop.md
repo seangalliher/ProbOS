@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
 **Corrected by:** the orchestrator, 2026-11-29: section 3 filled from rehearsal h1 (every `<...>` in it except `<build-date>`); the diff script's placement and the diff-hash and file-hash commands written out in 6.2; the six-package W0 list, the npm output rule and the recount severities written from the rehearsal; the comment in P-H4-2 re-wrapped; the orchestrator's re-run of the electron-builder absence check added to section 15.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29: H5 added (vite 6.4.4 -> 6.4.6 in the lock, for alert 435, which opened after batch G merged); W7, W8 and a new W8b; the orchestrator applied the text.
+**Corrected by:** the orchestrator, 2026-11-29, after review round 1 (two findings, both confirmed first-hand): (1) the commit step's stop at 200 deletions now exempts `desktop/package-lock.json`, whose H2, H3 and H4 slices delete 2,577, 1,484 and 710 lines by design (measured; the section 3 hashes pin the change); (2) the H4 compatibility record now names 42.0's macOS notifications entry, which applies to the host's `Notification` (`notifications.ts:30,40`), after the enumeration behind it was re-run twice, from the entries and from the host's imports (section 15). P-T1 and P-T2 carry the correction; no lock, manifest, doc or CI line changed.
 **Status:** ready to build (H1 to H4 built; H5 added by the revision). **Owning issue:** #1881 (BF-1008), which stays open. No commit or PR ends it.
 **Base:** main after batch G merges. `desktop/package.json` and `desktop/package-lock.json` must be at G's P5 and L5 (section 3), and `ci.yml:147-152` must be as in P-H4-2's SEARCH. Otherwise the Architect re-rules. **Number:** BF-1008. No AD.
 **Estimated tests:** 0 new, 0 changed. Validation:
@@ -13,7 +14,7 @@
 - the Captain's launch smoke before the merge (section 10).
 
 **Line endings:** every file edited is `i/lf w/crlf`; hashes are sha256 of the LF form. New text is ASCII, apart from the era heading's em dash in P-T2. P-H1-4's SEARCH holds that file's existing em dash; its REPLACE drops it.
-**Scope:** H1 to H5 in that order; eight commits (the contract, its H5 revision, H1 to H5, the trackers); one review round; one gate. `ui/` and `.github/dependabot.yml` are not touched.
+**Scope:** H1 to H5 in that order; nine commits (the contract, its H5 revision, its review-round-1 corrections, H1 to H5, the trackers); one review round; one gate. `ui/` and `.github/dependabot.yml` are not touched.
 
 ## 1. Problem
 
@@ -43,7 +44,7 @@
 
 Rejected designs:
 - **electron 42.11.16 (#1912):** the same dependencies and engine as 45.5.0 (registry), and line 42 reached end of life on 2026-10-20 (endoflife.date).
-- **electron 43 or 44:** the breaking changes for 43.0 to 45.0 name no API the host calls except the 45.0 preload change, which section 15 covers. Take the newest line.
+- **electron 43 or 44:** the breaking changes for 43.0 to 45.0 name no API the host calls except the 45.0 preload change, which section 15 covers; 42.0's macOS notifications change (section 15) applies to every line from 42 on, so neither avoids it. Take the newest line.
 - **electron-builder 26.18.0:** it clears 2 alerts and leaves minimatch open. It adds 27 paths, eight with Node ranges excluding Node 20.0 (rehearsal g1), for a tool nothing runs.
 - **npm `overrides` forcing minimatch 11:** it overrides its requirers' declared ranges.
 - **electron-vite 4 to 6:** not needed. 3.1.0 builds for majors above 35 with its Electron 35 targets, `node22.14` and `chrome134` (`lib-DyJQBCfr.mjs:137-194`), and 5.0.0 deprecates `externalizeDepsPlugin`.
@@ -139,6 +140,7 @@ Every commit body ends with `Refs #1881.` Stage explicit paths only.
 
 1. **The orchestrator commits this contract.** Subject: `Build prompt for Dependabot security updates batch H (desktop/: Node 22.12 floor, electron-builder removed, get-windows 10.0.0, electron 45.5.0)`.
    Then it commits the H5 revision. Subject: `Build prompt for Dependabot security updates batch H: H5, vite 6.4.6 in the desktop lock`.
+   Then, after review round 1, it commits these corrections. Subject: `Build prompt for Dependabot security updates batch H: review round 1 corrections`.
 2. **The Builder works in this order:**
    - the preconditions (6.2);
    - P-H1-1, then LOCK-H1;
@@ -158,7 +160,7 @@ Every commit body ends with `Refs #1881.` Stage explicit paths only.
 
    It records `git write-tree` as `T_review` and stops without committing. A Builder resuming after the H5 revision, with H1 to H4 built, runs LOCK-H5 on its staged L4, then P-T1, P-T2 and the two ledger commands again, re-stages the ten paths and records the new `T_review`.
 3. **One review round** (section 9). After a repair, re-stage and record a new `T_review`.
-4. **The orchestrator commits** each slice with `git commit -m ... -- PATHS`, then `git show --stat HEAD`. Stop on an unexpected file or more than 200 deletions.
+4. **The orchestrator commits** each slice with `git commit -m ... -- PATHS`, then `git show --stat HEAD`. Stop on an unexpected file, or on more than 200 deletions in any file other than `desktop/package-lock.json`: H2, H3 and H4 remove packages, so the lock deletes 2,577, 1,484 and 710 lines there by design (`git diff --no-index --numstat` on the slice's before and after copies), and the section 3 hashes pin its change.
    - **H1:** copy `after-H1.*` (P1, L1) and `after-H1.desktop.md` into place. The other two docs come from `T_review`. Paths: the two desktop files and the three docs. Subject: `Desktop: declare Node 22.12 or newer, in package.json and the docs`.
    - **H2:** `after-H2.*` (P2, L2). Subject: `Desktop: remove electron-builder, which no script runs`.
    - **H3:** `after-H3.*` (P3, L3). Subject: `Desktop: get-windows 10.0.0, a major version alone`.
@@ -350,7 +352,7 @@ REPLACE:
 - **H1, Node floor.** `desktop/package.json` declares `engines.node` `>=22.12.0`, the range electron 45.5.0 declares; get-windows 10.0.0 declares `>=22` (registry metadata). The three Node lines in `docs/` say 22.12 or newer for `desktop/` and keep Node.js 20+ for `ui/`. No package moved (diff script); lock sha256 (LF) `4f471941...4dca`.
 - **H2, electron-builder removed.** No script, config file or doc in the repository runs it (contract, section 15). app-builder-lib 26.18.0 and 26.18.1 require `minimatch ^10.2.5` and `@electron/universal` 2.0.3, which requires `minimatch ^9.0.3` (registry metadata), and GHSA-g3hv-75wg-m249 affects minimatch `>=7.0.0 <11.0.1` (advisory page), so 26.x would keep that alert open. Only removed paths (diff script); lock `add730d3...31a5`.
 - **H3, get-windows 10.0.0.** It requires Node 22 and returns `undefined` where 9.x returned `null` (release notes); `mapActiveWindowToPayload` treats both as no window (`osActivityWatcher.ts:64`), and the host imports it dynamically (`osActivityWatcher.ts:92`). tar 6.2.1, node-gyp 10.3.1 and cacache 18.0.4 left the lock (diff script); lock `de345d57...ddf2`.
-- **H4, electron 45.5.0, not 42.11.16 (#1912).** Both declare the same dependencies and Node range (registry metadata), and Electron 42 reached end of life on 2026-10-20 (endoflife.date). Electron 42 and newer fetch their binary on first run (Electron breaking changes, 42.0), so the run-from-source steps add `npx electron --version` and the `desktop-tests` comment says so. extract-zip left the lock (diff script); lock `d30360ab...68e1`.
+- **H4, electron 45.5.0, not 42.11.16 (#1912).** Both declare the same dependencies and Node range (registry metadata), and Electron 42 reached end of life on 2026-10-20 (endoflife.date). Electron 42 and newer fetch their binary on first run (Electron breaking changes, 42.0), so the run-from-source steps add `npx electron --version` and the `desktop-tests` comment says so. 42.0 also moved macOS notifications to an API that shows them only from a code-signed app; that applies to the host's `Notification` (`notifications.ts:30,40`) on macOS only, and no macOS check ran (DECISIONS). extract-zip left the lock (diff script); lock `d30360ab...68e1`.
 - **H5, vite 6.4.6.** GHSA-8g5g-mxqh-grgj (`server.fs.deny` bypassed with queries, on a dev server exposed to the network) affects vite `= 6.4.4` and is patched from 6.4.5 (advisory page). `npm update vite` moved the lock to 6.4.6, the newest 6.x and the version `ui/` locks, and left `^6.4.4` in `desktop/package.json`; vite 6.4.4, 6.4.5 and 6.4.6 declare the same dependencies, peer dependencies and Node range (registry metadata). One changed path, no major (diff script); lock `ec5527d1...8ca1`.
 - **Checks.** On Windows under Node v24.14.0 the base and every slice passed `npm ci --ignore-scripts`, `npm run test` (10 files, 85 tests) and `npm run build`; `npm ci --ignore-scripts` passed under npm 10.9.9 on the final lock, `npx electron --version` printed `v45.5.0`, and `npm audit --package-lock-only` reported no advisory on the final lock (orchestrator rows). No check started the tray host; the Captain's launch smoke on Windows comes before the merge and its result is on the pull request.
 - **Expected effect, per the alert-range recount on each slice's lock.** H2 2, H3 10, H4 46 and H5 1: 59 (0 critical, 22 high, 29 medium, 8 low) should clear once main's lock changes, and the recount leaves none open; no alert is dismissed. After batch G merged, GitHub showed 59 open, the 58 its recount covered plus alert 435: GHSA-8g5g-mxqh-grgj affects only vite 6.4.4, the version G's vite slice installed, so it matched no lock until main's moved from vite 5.4.21 to 6.4.4 (alert list, advisory page). The orchestrator counts them after the merge. Contract `prompts/bf-1008-batch-h-desktop.md`.
@@ -376,9 +378,9 @@ REPLACE:
 - *H1, the floor first.* electron 45.5.0 declares Node `>= 22.12.0` and get-windows 10.0.0 `>=22` (registry metadata), so the floor moves before either. The HXI's Node.js 20+ text is unchanged. `desktop-tests` uses `node-version: '22'`, the newest 22.x (setup-node). get-windows 10.0.0's optional `node-gyp` (`^13.0.2`; the rehearsal lock holds 13.1.0) declares `^22.22.2 || ^24.15.0 || >=26.0.0` (lock entry), which the floor does not cover; get-windows' install script runs it only when the prebuilt download fails (`node-pre-gyp install --fallback-to-build`).
 - *H2, removal rather than 26.18.0.* No script, config file or doc runs electron-builder (contract, section 15); `package` runs `electron-vite build` and an echo (`desktop/package.json`). Its 26.x releases keep minimatch inside GHSA-g3hv-75wg-m249's range (registry metadata, advisory page), and 26.18.0 would add 27 lock paths, eight of them declaring Node ranges that exclude Node 20.0 (rehearsal g1). AD-759b's installer (`prompts/archive/ad-759-yeo-native-desktop-tray-app.md:48`) adds a packager when it is built.
 - *H3, get-windows 10.0.0.* Its optional `node-gyp ^13.0.2` and `@mapbox/node-pre-gyp ^2.0.3` (registry metadata) replace the 9.x tree that held tar 6.2.1, cacache and the glob 10.5.0 and minimatch 9.0.9 copies (diff script, recount). It returns `undefined` for no window; the host's check at `osActivityWatcher.ts:64` accepts it.
-- *H4, electron 45.5.0 rather than 42.11.16, 43 or 44.* 42 reached end of life on 2026-10-20 and 45 is the newest supported line (endoflife.date). The breaking changes for 31.0 to 45.0 name no API the host calls apart from 45.0's sandboxed-preload change; the preload imports only `contextBridge` and `ipcRenderer` (`preload/index.ts:8`) and its build requires only `electron` (row W2). electron-vite 3.1.0's target table ends at Electron 35, `node22.14` and `chrome134`, and it uses that entry for later majors (its `getElectronNodeTarget`, read in the rehearsal copy). electron-vite 3.1.0's dev command reads `node_modules/electron/path.txt`, which Electron 45 writes on first run, hence `npx electron --version` in the run steps.
+- *H4, electron 45.5.0 rather than 42.11.16, 43 or 44.* 42 reached end of life on 2026-10-20 and 45 is the newest supported line (endoflife.date). Of the 82 entries in Electron's breaking changes for 31.0 to 45.0 (`docs/breaking-changes.md`, v45.5.0 tag), the host's code is touched by 45.0's two sandboxed-preload entries and by 42.0's macOS notifications entry, and its build by 42.0's no-postinstall entry (below); every other entry names a symbol or platform the host does not use (each entry's symbols tested against the host's sources, and the names the host imports from `electron` tested against each entry; contract section 15). The preload imports only `contextBridge` and `ipcRenderer` (`preload/index.ts:8`), uses `ipcRenderer.invoke`, `.on` and `.removeListener`, which the native EventEmitter of 45.0 keeps with the same behavior, and its build requires only `electron` (row W2). **Notifications on macOS:** 42.0 moved them to the `UNNotification` API, which shows a notification only from a code-signed app; from an unsigned one the `Notification` emits `failed`. The host creates one at `notifications.ts:30`, shows it at `:40`, listens for `click` only, and the OSS ships unsigned binaries (`docs/getting-started/desktop.md`), so a macOS build would show no notification. Every line from 42.0 on carries the change and the lines below 42 are past end of life, so no supported choice avoids it; the entry names macOS only. electron-vite 3.1.0's target table ends at Electron 35, `node22.14` and `chrome134`, and it uses that entry for later majors (its `getElectronNodeTarget`, read in the rehearsal copy). electron-vite 3.1.0's dev command reads `node_modules/electron/path.txt`, which Electron 45 writes on first run, hence `npx electron --version` in the run steps.
 - *H5, vite 6.4.6 last, in the lock only.* After batch G merged, GitHub showed 59 open desktop alerts, the 58 G's recount covered plus alert 435 (alert list): GHSA-8g5g-mxqh-grgj affects only vite 6.4.4 and is patched from 6.4.5 (advisory page), and G's vite slice installed exactly 6.4.4 although 6.4.5 and 6.4.6 preceded its `--before` date (registry metadata). `npm update vite` keeps `^6.4.4` in `package.json` and moves the lock to 6.4.6, the newest 6.x, with the same dependencies as 6.4.4 and 6.4.5 (registry metadata) and the version `ui/` locks (`ui/package-lock.json`). Placed last, it leaves the H1 to H4 lock hashes as verified. Each slice's lock now also gets `npm audit --package-lock-only` before the PR (orchestrator rows W8 and W8b).
-- *Not claimed.* No alert counts as cleared until GitHub reports it after the merge. The checks started no tray host; macOS, Linux with install scripts and Node 22.12.0 itself were not run. `@types/node` stays `^20.11.0` while electron 45.5.0 depends on `^24.9.0` (registry metadata); no step type-checks `desktop/`.
+- *Not claimed.* No alert counts as cleared until GitHub reports it after the merge. The checks started no tray host; macOS (where 42.0's notification change applies), Linux with install scripts and Node 22.12.0 itself were not run. `@types/node` stays `^20.11.0` while electron 45.5.0 depends on `^24.9.0` (registry metadata); no step type-checks `desktop/`.
 - *Reversal.* H5 reverts alone (vite 6.4.4 returns with alert 435); H4 and H3 revert alone; H2 reverts alone (electron-builder 24.13.3 returns with its two alerts); H1 reverts only after H3 and H4, which require Node 22.
 
 ### BF-1008 batch G -- desktop/: a CI job, then electron-vite 3.1.0, vite 6.4.4 and vitest 4.1.12, one major version per slice (2026-11-29, #1881)
@@ -433,6 +435,7 @@ The Copilot Diff Reviewer (`gpt-6.1-sol`), briefed with these properties:
    - `electron.vite.config.ts` (`externalizeDepsPlugin`; the CJS preload at `:20-28`) under an Electron 45 install;
    - `osActivityWatcher.ts:64,89-94` under get-windows 10;
    - `preload/index.ts` under 45.0's sandboxed-preload change;
+   - `notifications.ts:30,40` under 42.0's macOS notifications change (named for macOS only; the Captain's S5 shows a notification on Windows);
    - `npm ci` under npm 10.9.9 in CI;
    - vite's requirers in the lock (electron-vite 3.1.0 `^4.0.0 || ^5.0.0 || ^6.0.0`; vitest 4.1.12 and its peers `^6.0.0 || ^7.0.0 || ^8.0.0`) under 6.4.6.
 
@@ -482,6 +485,7 @@ The Copilot Diff Reviewer (`gpt-6.1-sol`), briefed with these properties:
   - W5's Linux result;
   - get-windows' optional node-gyp 13 Node range (`^22.22.2 || ^24.15.0`);
   - AD-759b re-adds a packager;
+  - macOS notifications: from Electron 42 a notification shows only from a code-signed app, and an unsigned app's `Notification` emits `failed`, which the host does not handle (`notifications.ts:34` registers `click` only), while the OSS ships unsigned binaries: AD-759-1 (macOS menubar parity) and AD-759d (signing) decide what the host does on `failed`;
   - Node 22 reaches end of life on 2027-04-30;
   - every later npm batch audits each slice's lock and its final lock before its PR, as W8 and W8b do here (alert 435 opened only after G merged).
 
@@ -528,6 +532,9 @@ H5 revision (claude-architect, 2026-11-29; bf1008h at c795afbc with the Builder'
   rows h rows-summary.txt:117 W8 on L4: total 1, moderate 1; :82-84 H4 bundle equal to L0
   prompts/bf-1008-batch-g-desktop.md:184 G section 5 bans npm update (section 5's exception)
 Electron breaking changes (G:\tmp\electron-breaking.md) 887-928 (42.0 no postinstall); 209-233 (45.0 sandboxed preload)
+Electron breaking changes at the v45.5.0 tag (docs/breaking-changes.md, 3,606 lines) 17-258 (45.0; its two preload entries at 19 and 44), 679-758 (42.0), 681-687 (macOS notifications now use UNNotification)
+  desktop/src/main/notifications.ts 22-41: 23 isSupported, 30 new Notification, 34 click listener (the only one), 40 show; no failed listener
+  desktop/src/main/index.ts 348-350 sandbox true, contextIsolation true, nodeIntegration false; docs/getting-started/desktop.md (base) 33-36 and 52-54 unsigned binaries, notarization deferred to AD-759d; rows 112 (AD-759d) and 114 (AD-759-1, macOS menubar parity)
 ```
 
 ## 15. Absence Verified (2026-11-29)
@@ -544,11 +551,14 @@ RUN:   git grep -n -i -E 'electron-builder|electron_builder|app-builder-lib|elec
 FOUND: desktop/package.json:22 only; the positive control (grep '"electron-builder"' in that file) printed the same line; the file has no top-level `build` key (JSON parse; `scripts.build` is electron-vite's)
 HOLDS: yes
 
-CLAIM: the host calls no API that the breaking changes for 31.0 to 45.0 remove or change, apart from the preload
-RUN:   Grep 'commandLine|clipboard|console-message|safeStorage|dialog\.|toBitmap|protocol\.|Buffer|setImmediate|require\(|
-       utilityProcess|window\.open' desktop/src (no test files)
-FOUND: a comment (osActivityWatcher.ts:11); setAsDefaultProtocolClient (index.ts:430,435), not a protocol.* API
-HOLDS: as read; the Captain's smoke is the runtime evidence
+CLAIM: of the breaking changes for 31.0 to 45.0, the host's code is touched by 45.0's two sandboxed-preload entries and by 42.0's macOS notifications entry, and its build by 42.0's no-postinstall entry (the Architect's first grep missed `Notification`; re-run after review round 1)
+RUN:   (1) the Architect's Grep 'commandLine|clipboard|console-message|safeStorage|dialog\.|toBitmap|protocol\.|Buffer|setImmediate|require\(|
+       utilityProcess|window\.open' desktop/src (no test files);
+       (2) the orchestrator, 2026-11-29: docs/breaking-changes.md at the v45.5.0 tag (3,606 lines) and its 82 `### ` entries under the 45.0 to 31.0 headings. (a) Each entry's backticked symbols (heading and first 12 body lines), split at dots, tested as identifiers against the host's 14 non-test sources under desktop/src (1,489 identifiers). (b) From the other side: the names the host imports from `electron` (BrowserWindow, Menu, MenuItemConstructorOptions, Notification, Tray, app, contextBridge, ipcMain, ipcRenderer, nativeImage, shell) tested against the whole body of every entry. Positive controls: `Notification` is found in the host, and (b) reports the 42.0 macOS entry
+FOUND: (1) a comment (osActivityWatcher.ts:11); setAsDefaultProtocolClient (index.ts:430,435), not a protocol.* API.
+       (2b) 16 entries name a host-imported symbol, each read: 45.0 shims and globals (line 19) and native EventEmitter (line 44), both in the sandboxed preload, which keeps the same instance API (`on`, `removeListener`; the static helpers are not used); 44.0 `select-client-certificate`, Unity (`app.setBadgeCount`, `BrowserWindow.setProgressBar`), login items (`app.setLoginItemSettings`) and clipboard (the word is in a comment); 43.0 Linux rounded corners (appearance); 42.0 `nativeImage.createFromNamedImage`; 37.0 `IsVisibleOnAllWorkspaces`; 36.0 `app.commandLine` (two entries); 33.0 custom protocol URLs and the `login` event; 32.0 `userData` `databases`; 31.0 `nativeImage.toDataURL`. A grep of those member names over desktop/src (no test files) finds nothing (positive control: `new Notification` finds notifications.ts:30). The host's window has `sandbox` true and `nodeIntegration` false (index.ts:348-350), so 45.0's unsandboxed-window entries do not apply.
+       42.0 macOS notifications: `new Notification` (notifications.ts:30), `show` (:40), a `click` listener only (:34), no `failed` listener; the OSS ships unsigned binaries (docs/getting-started/desktop.md).
+HOLDS: yes for the preload, and for Windows and Linux as read (the Captain's S1 to S8 are the runtime evidence; S5 shows a notification on Windows). NO for an unsigned macOS app: 42.0 shows no notification from it. No macOS host is available here; the DECISIONS H4 and Not claimed lines and the follow-up note (section 12) record it
 
 CLAIM: no tested module imports electron unmocked (with Electron 45 such an import would download the binary)
 RUN:   G contract section 15 (same desktop/src tree)
