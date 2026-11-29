@@ -8,6 +8,9 @@
  *   - ``{ type: 'init', model: string }``     — load the ASR pipeline.
  *     Worker emits ``{ type: 'progress', event }`` during fetch and a
  *     ``{ status: 'ready' }`` event when the pipeline is constructed.
+ *     One ``init`` per worker lifetime; the main thread retires the worker
+ *     to change or retry the model (BF-1011). An ``init`` without a model
+ *     id is rejected with an error event; the worker has no default model.
  *   - ``{ type: 'transcribe', captureId, jobId, samples, sampleRate }``
  *     — run inference. Processing, partial/final transcript and completion
  *     events echo the invocation's immutable IDs and increasing sequence.
@@ -38,7 +41,7 @@ type _AsrPipelineFactory = (
 const _pipeline = pipeline as unknown as _AsrPipelineFactory;
 
 let _asr: AutomaticSpeechRecognitionPipeline | null = null;
-let _model = 'Xenova/whisper-tiny.en';
+let _model: string | null = null;
 let _initializing: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 let _closed = false;
 const _scope = self;
@@ -71,8 +74,10 @@ function _isMeaningfulTranscript(text: string): boolean {
 
 function _initialize(): Promise<AutomaticSpeechRecognitionPipeline> {
   if (_initializing) return _initializing;
+  const model = _model;
+  if (model === null) throw new Error('Local model id was not provided.');
   _initializing = Promise.resolve().then(() => _pipeline(
-    'automatic-speech-recognition', _model,
+    'automatic-speech-recognition', model,
     { progress_callback: (event: unknown) => {
       if (!_closed) _post({ type: 'progress', event });
     } },
@@ -82,7 +87,7 @@ function _initialize(): Promise<AutomaticSpeechRecognitionPipeline> {
       throw new Error('Local STT worker closed during initialization.');
     }
     _asr = asr;
-    _post({ type: 'progress', event: { status: 'ready', name: _model } });
+    _post({ type: 'progress', event: { status: 'ready', name: model } });
     return asr;
   });
   return _initializing;
@@ -98,13 +103,20 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
   if (_closed || !msg || typeof msg !== 'object') return;
 
   if (msg.type === 'init') {
-    if (!_initializing) _model = typeof msg.model === 'string' && msg.model.length > 0 ? msg.model : _model;
+    if (!_initializing && typeof msg.model === 'string' && msg.model.length > 0) _model = msg.model;
+    if (_model === null) {
+      _post({
+        type: 'progress',
+        event: { status: 'error', file: 'Local model initialization rejected: no model id.' },
+      });
+      return;
+    }
     try {
       await _initialize();
     } catch {
       if (!_closed) _post({
         type: 'progress',
-        event: { status: 'error', name: _model, file: 'Local model initialization failed; jobs return explicit failure.' },
+        event: { status: 'error', name: _model ?? undefined, file: 'Local model initialization failed; jobs return explicit failure.' },
       });
     }
     return;

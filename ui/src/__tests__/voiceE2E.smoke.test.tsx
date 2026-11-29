@@ -93,6 +93,7 @@ vi.mock('../audio/conversationController', () => ({
 import {
   _setTransformersWorkerOverride,
   _resetTransformersStt,
+  _primeTransformersModel,
 } from '../audio/transformersStt';
 import { ProfileChatTab } from '../components/profile/ProfileChatTab';
 import { useStore } from '../store/useStore';
@@ -174,7 +175,7 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   // Fake timers keep every setTimeout deterministic — in particular the
   // transcript handler's trailing setTimeout(sendText, 100) (which clears the
   // input) never auto-fires, so the transcript-to-input assertion is stable.
@@ -197,6 +198,9 @@ beforeEach(() => {
     agentConversations: new Map(),
   });
   setDefaultFetch();
+  // BF-1011: init waits for the configured model; prime it through the real
+  // fetch('/api/voice/health') path against the stub above, with no injected source.
+  await _primeTransformersModel();
   if (!(Element.prototype as any).scrollIntoView) {
     (Element.prototype as any).scrollIntoView = vi.fn();
   }
@@ -422,7 +426,9 @@ describe('#787 voice end-to-end smoke (REAL ProfileChatTab ↔ REAL transformers
     expect(mocks.speakResponseMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('Voice input'));
     expect(pcm.handlers.filter(handler => typeof handler.onSpeechStart === 'function')).toHaveLength(1);
-    expect(FakeWorker.instances).toHaveLength(failure === 'model-error' ? 1 : 2);
+    // BF-1011: a failed model init now retires the worker, so the next press retries with a fresh one; the old 1 pinned the defect (a failed worker reused for ever).
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: 'Xenova/whisper-tiny.en' });
   });
 
   it('issue1367 ownership rejects an old posted job after a new participant explicitly starts capture', async () => {

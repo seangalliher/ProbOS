@@ -20,9 +20,22 @@
  * traffic is HF CDN ↔ browser for ONNX weights only — never operator
  * audio. The transcript STRING is the sole output crossing the wire.
  *
+ * BF-1011 (#1898) model contract:
+ *   - The configured model (``cognitive.transformers_model``) is resolved
+ *     from ``/api/voice/health`` at arm time, so every arm path gets it.
+ *   - ``init`` is deferred until the model is known; utterances captured
+ *     meanwhile are queued, never posted ahead of ``init``.
+ *   - One model per worker: the main thread retires the worker to change
+ *     or retry a model. The worker is never asked to re-initialise.
+ *   - The model being loaded or resident, its aggregated download
+ *     fraction and any failure live in ``./transformersSttStatus``.
+ *   - ``DEFAULT_MODEL`` is used only when the server names no model or
+ *     cannot be reached. An invalid configured id loads nothing.
+ *
  * Honest-degrade paths:
- *   - Worker model fetch fails → ``{status: 'error'}`` progress event;
- *     no transcripts emitted; ProfileChatTab cancels its owned local
+ *   - Worker model load fails → one ``{status: 'error'}`` progress event
+ *     and status ``error``; no transcripts emitted; the worker is retired
+ *     and the next arm retries. ProfileChatTab cancels its owned local
  *     capture and returns to idle without inventing recognized text.
  *   - VAD subscription absent → arm() succeeds idempotently; no frames
  *     collected; no transcripts emitted.
@@ -31,6 +44,13 @@ import {
   subscribePcm,
   type PcmTapHandler,
 } from './voiceActivity';
+import {
+  IDLE,
+  getTransformersSttStatus,
+  setTransformersSttStatus,
+  _resetTransformersSttStatus,
+  type TransformersSttFailure,
+} from './transformersSttStatus';
 
 const SAMPLE_RATE = 16000;
 // Hard ceiling on collected audio per utterance — guards against a
@@ -46,6 +66,18 @@ const MAX_UTTERANCE_SAMPLES = SAMPLE_RATE * 30;
 const PREROLL_SAMPLES = Math.floor(SAMPLE_RATE * 0.6);
 
 const DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
+// BF-1011: bounds for the arm-time configured-model read and the work that
+// waits on it. A slow health answer holds the first init for at most this long.
+const HEALTH_TIMEOUT_MS = 3000;
+const MAX_QUEUED_BEFORE_INIT = 4;
+const MAX_TRACKED_FILES = 64;
+// Optional namespace plus name; rejects paths, URLs, whitespace and traversal.
+const MODEL_ID_PATTERN = /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
+const FAILURE_REASON: Record<TransformersSttFailure, string> = {
+  'load-failed': 'Local STT model failed to load; explicit re-arm can retry.',
+  'worker-failed': 'Local STT worker unavailable; explicit re-arm can retry.',
+  'invalid-model': 'Configured STT model id is not valid; explicit re-arm can retry.',
+};
 
 export interface TransformersProgressEvent {
   status: 'initiate' | 'download' | 'progress' | 'done' | 'ready' | 'error';
@@ -105,7 +137,19 @@ interface Engaged {
 interface WorkerSession {
   readonly worker: Worker;
   detach: () => void;
+  // BF-1011: null until the model is known; no init or transcribe is posted before then.
+  model: string | null;
+  queue: Array<{ job: PendingJob; request: TransformersTranscribeRequest }>;
+  files: Map<string, { loaded: number; total: number }>;
+  fraction: number | null;
 }
+
+type ModelOutcome =
+  | { readonly kind: 'model'; readonly model: string }
+  | { readonly kind: 'unreachable' }
+  | { readonly kind: 'invalid' };
+
+type HealthSource = (signal: AbortSignal) => Promise<unknown>;
 
 interface PendingJob {
   readonly session: WorkerSession;
@@ -126,7 +170,12 @@ const _transcribingListeners = new Set<Registration<boolean>>();
 const _progressListeners: Set<ProgressListener> = new Set();
 const _retiringWorkers = new Map<Worker, ReturnType<typeof setTimeout>>();
 let _workerOverride: (() => Worker) | null = null;
-let _model = DEFAULT_MODEL;
+// BF-1011: the configured model last read from /api/voice/health. Kept across
+// worker retirement so a re-arm starts init at once; cleared by reset only.
+let _knownModel: string | null = null;
+let _healthSource: HealthSource = _defaultHealthSource;
+let _resolving: Promise<void> | null = null;
+let _resolveEpoch = 0;
 
 /**
  * Test seam — vitest stubs the Worker boundary with a MessageChannel-
@@ -137,6 +186,24 @@ export function _setTransformersWorkerOverride(
   factory: (() => Worker) | null,
 ): void {
   _workerOverride = factory;
+}
+
+/**
+ * Test seam — replace the ``/api/voice/health`` read that resolves the
+ * configured model (BF-1011). ``null`` restores the default fetch.
+ */
+export function _setTransformersHealthSource(
+  source: ((signal: AbortSignal) => Promise<unknown>) | null,
+): void {
+  _healthSource = source ?? _defaultHealthSource;
+}
+
+/**
+ * Test seam — start a configured-model read, or join the one in flight, and
+ * resolve once its outcome is applied (BF-1011).
+ */
+export function _primeTransformersModel(): Promise<void> {
+  return _resolveConfiguredModel();
 }
 
 /** Test seam — reset module-scoped state between tests. */
@@ -153,23 +220,16 @@ export function _resetTransformersStt(): void {
   _transcribingListeners.clear();
   _progressListeners.clear();
   _workerOverride = null;
-  _model = DEFAULT_MODEL;
+  _healthSource = _defaultHealthSource;
+  _knownModel = null;
+  _resolving = null;
+  _resolveEpoch += 1;
+  _resetTransformersSttStatus();
 }
 
 /** Test seam: true while any legacy or explicitly scoped capture is armed. */
 export function _isArmed(): boolean {
   return _captures.size > 0;
-}
-
-/**
- * Override the model id used on next ``armTransformersStt``. Call sites
- * may read ``voiceHealth.model`` and call this before arming to honor
- * operator-configured ``cognitive.transformers_model``.
- */
-export function _setTransformersModel(model: string): void {
-  if (typeof model === 'string' && model.length > 0) {
-    _model = model;
-  }
 }
 
 function _safely(operation: () => void): void {
@@ -258,6 +318,146 @@ function _defaultWorkerFactory(): Worker {
   );
 }
 
+async function _defaultHealthSource(signal: AbortSignal): Promise<unknown> {
+  const res = await fetch('/api/voice/health', { signal });
+  if (!res.ok) throw new Error(`Voice health answered HTTP ${res.status}.`);
+  return res.json();
+}
+
+function _validModelId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 192 &&
+    MODEL_ID_PATTERN.test(value) && !value.includes('..');
+}
+
+// BF-1011: one health answer becomes one outcome. The server does not validate
+// cognitive.transformers_model, so this is the only shape check before the id
+// reaches the worker.
+function _classifyHealth(json: unknown): ModelOutcome {
+  if (!json || typeof json !== 'object') return { kind: 'unreachable' };
+  const health = json as Record<string, unknown>;
+  if (typeof health.engine !== 'string') return { kind: 'unreachable' };
+  if (health.engine !== 'transformers') return { kind: 'model', model: DEFAULT_MODEL };
+  const model = health.model;
+  if (model === null || model === undefined || model === '') return { kind: 'model', model: DEFAULT_MODEL };
+  return _validModelId(model) ? { kind: 'model', model } : { kind: 'invalid' };
+}
+
+function _readHealth(source: HealthSource): Promise<ModelOutcome> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error('Voice health read timed out.'));
+    }, HEALTH_TIMEOUT_MS);
+  });
+  const read = new Promise<unknown>(resolve => resolve(source(controller.signal)));
+  return Promise.race([read, timeout])
+    .then(_classifyHealth, (): ModelOutcome => ({ kind: 'unreachable' }))
+    .finally(() => clearTimeout(timer));
+}
+
+function _sessionBusy(session: WorkerSession): boolean {
+  for (const job of _jobs.values()) {
+    if (job.session === session) return true;
+  }
+  return false;
+}
+
+function _applyModelOutcome(outcome: ModelOutcome): void {
+  if (outcome.kind === 'model') _knownModel = outcome.model;
+  const session = _session;
+  if (!session) return;
+  if (session.model === null) {
+    // Unreachable falls back to DEFAULT_MODEL; an invalid id loads nothing.
+    if (outcome.kind === 'model') _startInit(session, outcome.model);
+    else if (outcome.kind === 'unreachable') _startInit(session, DEFAULT_MODEL);
+    else _failWorker(session, 'invalid-model');
+    return;
+  }
+  if (outcome.kind === 'invalid') {
+    console.warn('Configured speech model id is not valid; the loaded model stays in use until it is corrected.');
+    return;
+  }
+  // A busy session keeps its model; the next arm reads again and retries.
+  if (outcome.kind === 'model' && outcome.model !== session.model && !_sessionBusy(session)) {
+    try {
+      _createSession(outcome.model, session);
+    } catch {
+      console.warn('Local STT worker replacement failed; the loaded model stays in use until the next arm.');
+    }
+  }
+}
+
+function _resolveConfiguredModel(): Promise<void> {
+  if (_resolving) return _resolving;
+  const epoch = _resolveEpoch;
+  const read: Promise<void> = _readHealth(_healthSource)
+    .then(outcome => {
+      if (epoch === _resolveEpoch) _applyModelOutcome(outcome);
+    })
+    .catch(() => {
+      console.warn('Local STT model resolution failed unexpectedly; the current model choice is unchanged.');
+    })
+    .finally(() => {
+      if (_resolving === read) _resolving = null;
+    });
+  _resolving = read;
+  return read;
+}
+
+function _flushQueue(session: WorkerSession): void {
+  const queued = session.queue.splice(0);
+  for (const { job, request } of queued) {
+    if (_session !== session) return;
+    if (_jobs.get(job.jobId) !== job || !job.owner.active) continue;
+    try {
+      session.worker.postMessage(request, [request.samples.buffer as ArrayBuffer]);
+    } catch {
+      _settleJob(job);
+      console.warn('Local STT dispatch failed; the job was settled without recognized text.');
+    }
+  }
+}
+
+function _startInit(session: WorkerSession, model: string): void {
+  if (_session !== session) return;
+  session.model = model;
+  setTransformersSttStatus({ state: 'loading', model, fraction: null });
+  try {
+    session.worker.postMessage({ type: 'init', model });
+  } catch {
+    _failWorker(session, 'worker-failed');
+    return;
+  }
+  _flushQueue(session);
+}
+
+// The factory runs first so a failure leaves the resident worker untouched.
+function _createSession(model: string | null, replacing?: WorkerSession): void {
+  const worker = (_workerOverride ?? _defaultWorkerFactory)();
+  if (replacing) _retireSession(replacing);
+  const session: WorkerSession = {
+    worker, detach: () => {}, model: null, queue: [], files: new Map(), fraction: null,
+  };
+  _session = session;
+  _wireWorker(session);
+  if (model === null) setTransformersSttStatus({ state: 'resolving' });
+  else _startInit(session, model);
+}
+
+function _retireSession(session: WorkerSession): void {
+  if (_session === session) _session = null;
+  session.detach();
+  const worker = session.worker;
+  _safely(() => worker.postMessage({ type: 'shutdown' }));
+  const timer = setTimeout(() => {
+    _retiringWorkers.delete(worker);
+    _safely(() => worker.terminate());
+  }, 250);
+  _retiringWorkers.set(worker, timer);
+}
+
 function _dispatch(owner: Engaged, buffers: Float32Array[]): void {
   const session = _session;
   if (!owner.active || !session) return;
@@ -288,6 +488,16 @@ function _dispatch(owner: Engaged, buffers: Float32Array[]): void {
     type: 'transcribe', captureId: owner.captureId, jobId,
     samples: merged, sampleRate: SAMPLE_RATE,
   };
+  if (session.model === null) {
+    // BF-1011: init has not been posted; hold the request so transcribe never precedes it.
+    if (session.queue.length >= MAX_QUEUED_BEFORE_INIT) {
+      _settleJob(job);
+      console.warn('Local STT is still resolving its model and the queue is full; the job was settled without recognized text.');
+      return;
+    }
+    session.queue.push({ job, request });
+    return;
+  }
   try {
     session.worker.postMessage(request, [merged.buffer]);
   } catch {
@@ -361,14 +571,42 @@ function _validProgress(value: unknown): value is TransformersProgressEvent {
       (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0));
 }
 
-function _failWorker(session: WorkerSession): void {
+function _failWorker(session: WorkerSession, failure: TransformersSttFailure): void {
   if (_session !== session) return;
   _session = null;
   session.detach();
+  setTransformersSttStatus({ state: 'error', model: session.model, failure });
   const owners = [..._captures.values()];
   for (const owner of owners) _cancelCapture(owner);
   _safely(() => session.worker.terminate());
-  _emitProgress({ status: 'error', name: _model, file: 'Local STT worker unavailable; explicit re-arm can retry.' });
+  _emitProgress({ status: 'error', name: session.model ?? undefined, file: FAILURE_REASON[failure] });
+}
+
+// BF-1011: byte-aggregated download fraction, monotonic and held below 1 until the
+// worker's own ready event, because a later file may not have started yet.
+function _trackLoad(session: WorkerSession, event: TransformersProgressEvent): void {
+  const model = session.model;
+  if (_session !== session || model === null) return;
+  if (event.status === 'ready') {
+    // The library sends its own ready (no name) before the worker's; only the worker's names the model.
+    if (event.name === model) setTransformersSttStatus({ state: 'ready', model });
+    return;
+  }
+  if (getTransformersSttStatus().state !== 'loading') return;
+  const { file, loaded, total } = event;
+  if (event.status !== 'progress' || typeof file !== 'string' ||
+      loaded === undefined || total === undefined || total <= 0) return;
+  if (!session.files.has(file) && session.files.size >= MAX_TRACKED_FILES) return;
+  session.files.set(file, { loaded: Math.min(loaded, total), total });
+  let sumLoaded = 0;
+  let sumTotal = 0;
+  for (const entry of session.files.values()) {
+    sumLoaded += entry.loaded;
+    sumTotal += entry.total;
+  }
+  const next = Math.min(0.99, Math.max(session.fraction ?? 0, Math.floor((sumLoaded / sumTotal) * 100) / 100));
+  session.fraction = next;
+  setTransformersSttStatus({ state: 'loading', model, fraction: next });
 }
 
 function _wireWorker(session: WorkerSession): void {
@@ -376,7 +614,12 @@ function _wireWorker(session: WorkerSession): void {
     if (_session !== session || !event.data || typeof event.data !== 'object') return;
     const msg = event.data as Record<string, unknown>;
     if (msg.type === 'progress' && _validProgress(msg.event)) {
+      if (msg.event.status === 'error') {
+        _failWorker(session, 'load-failed');
+        return;
+      }
       _emitProgress(msg.event);
+      _trackLoad(session, msg.event);
       return;
     }
     if (!_isJobEvent(msg)) return;
@@ -399,7 +642,7 @@ function _wireWorker(session: WorkerSession): void {
       }
     }
   };
-  const failure = (): void => _failWorker(session);
+  const failure = (): void => _failWorker(session, 'worker-failed');
   session.worker.addEventListener('message', message);
   session.worker.addEventListener('error', failure);
   session.worker.addEventListener('messageerror', failure);
@@ -417,7 +660,9 @@ function _wireWorker(session: WorkerSession): void {
  *
  * BF-320: the Worker + whisper pipeline is created ONCE per page
  * lifetime and reused across arm/disarm cycles. Subsequent arm calls
- * only re-subscribe the PCM tap; the model stays resident.
+ * only re-subscribe the PCM tap; the model stays resident. BF-1011:
+ * a new arm also re-reads the configured model; an idle resident worker
+ * is retired and replaced when it changed, and a failed one is replaced.
  */
 export function armTransformersStt(scope?: TransformersCaptureScope): () => void {
   if (scope !== undefined && typeof scope !== 'symbol') throw new TypeError('Capture scope must be a symbol.');
@@ -438,13 +683,7 @@ export function armTransformersStt(scope?: TransformersCaptureScope): () => void
     }
   }
   try {
-    if (!_session) {
-      const session: WorkerSession = { worker: (_workerOverride ?? _defaultWorkerFactory)(), detach: () => {} };
-      _session = session;
-      _wireWorker(session);
-      try { session.worker.postMessage({ type: 'init', model: _model }); }
-      catch { _failWorker(session); }
-    }
+    if (!_session) _createSession(_knownModel);
     if (owner.active) {
       const unsubscribe = subscribePcm(_buildTapHandler(owner));
       if (owner.active) owner.unsubscribe = unsubscribe;
@@ -454,6 +693,9 @@ export function armTransformersStt(scope?: TransformersCaptureScope): () => void
     _cancelCapture(owner);
     throw error;
   }
+  // BF-1011: a new owner re-reads the hot-reloadable configured model; a
+  // resident worker may switch to it, or an awaiting one gets its first init.
+  void _resolveConfiguredModel();
   return scope === undefined ? disarmTransformersStt : () => _cancelCapture(owner);
 }
 
@@ -475,17 +717,9 @@ export function disarmTransformersStt(): void {
  */
 export function terminateTransformersStt(): void {
   const session = _session;
-  _session = null;
-  session?.detach();
+  if (session) _retireSession(session);
+  setTransformersSttStatus(IDLE);
   for (const owner of [..._captures.values()]) _cancelCapture(owner);
-  if (!session) return;
-  const worker = session.worker;
-  _safely(() => worker.postMessage({ type: 'shutdown' }));
-  const timer = setTimeout(() => {
-    _retiringWorkers.delete(worker);
-    _safely(() => worker.terminate());
-  }, 250);
-  _retiringWorkers.set(worker, timer);
 }
 
 function _subscribe<Value>(
