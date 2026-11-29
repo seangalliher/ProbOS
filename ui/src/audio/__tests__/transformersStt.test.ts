@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   _isArmed,
+  _primeTransformersModel,
   _resetTransformersStt,
+  _setTransformersHealthSource,
   _setTransformersWorkerOverride,
   armTransformersStt,
   disarmTransformersStt,
@@ -33,8 +35,11 @@ function makeFakeWorker(): FakeWorker {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   _resetTransformersStt();
+  // BF-1011: init waits for the configured model; prime it so each arm posts init at once.
+  _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: 'Xenova/whisper-tiny.en' }));
+  await _primeTransformersModel();
   _resetPcmSubscribers();
 });
 

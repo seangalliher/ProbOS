@@ -40,9 +40,11 @@ import {
   _setTransformersWorkerOverride,
   _resetTransformersStt,
   _isArmed,
-  _setTransformersModel,
+  _setTransformersHealthSource,
+  _primeTransformersModel,
   terminateTransformersStt,
 } from '../audio/transformersStt';
+import { getTransformersSttStatus } from '../audio/transformersSttStatus';
 
 /** Synchronous, request-derived routing fixture. */
 class FakeWorker {
@@ -99,11 +101,15 @@ function finish(worker: FakeWorker, request: TransformersTranscribeRequest, text
   worker.reply(request, 2, { type: 'complete', outcome: 'success' });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   FakeWorker.instances = [];
   hoisted.subscribePcmMock.mockClear();
   hoisted.captured.handler = null;
   _resetTransformersStt();
+  // BF-1011: init waits for the configured model, so prime the known model to keep
+  // every synchronous init and transcribe assertion below valid.
+  _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: 'Xenova/whisper-tiny.en' }));
+  await _primeTransformersModel();
   hoisted.handlers.clear();
   _setTransformersWorkerOverride(() => new FakeWorker() as unknown as Worker);
 });
@@ -169,13 +175,17 @@ describe('BF-301 transformersStt worker boundary', () => {
     const events: any[] = [];
     onTransformersProgress((event) => events.push(event));
 
+    // BF-1011: the real library unit is 0..100 per file with byte counts; the old 0.42 fixture pinned a unit it never sends.
     worker.emit({
       type: 'progress',
-      event: { status: 'progress', name: 'Xenova/whisper-tiny.en', progress: 0.42 },
+      event: {
+        status: 'progress', name: 'Xenova/whisper-tiny.en', file: 'onnx/encoder_model_quantized.onnx',
+        progress: 42, loaded: 42, total: 100,
+      },
     });
     expect(events).toHaveLength(1);
     expect(events[0].status).toBe('progress');
-    expect(events[0].progress).toBe(0.42);
+    expect(events[0].progress).toBe(42);
   });
 
   it('disarmTransformersStt detaches PCM tap but keeps worker resident (BF-320); re-arm reuses worker', () => {
@@ -198,8 +208,10 @@ describe('BF-301 transformersStt worker boundary', () => {
     expect(_isArmed()).toBe(true);
   });
 
-  it('_setTransformersModel propagates to next init', () => {
-    _setTransformersModel('Xenova/whisper-base.en');
+  // BF-1011: _setTransformersModel was a second writer of the model with no production caller; the configured model now comes from the health read.
+  it('configured model from health reaches the first init', async () => {
+    _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: 'Xenova/whisper-base.en' }));
+    await _primeTransformersModel();
     armTransformersStt();
     expect(FakeWorker.instances[0].posted[0].model).toBe('Xenova/whisper-base.en');
   });
@@ -587,6 +599,8 @@ async function actualWorkerHarness(): Promise<{
     cleanup: async () => {
       try {
         terminateTransformersStt();
+        // BF-1011: a failed init now retires the worker with terminate() only, which the fake cannot deliver to the actual worker module; close it directly.
+        channel.port1.postMessage({ type: 'shutdown' });
         await vi.waitFor(() => expect(closed).toHaveBeenCalled());
         await Promise.allSettled([...tasks]);
       } finally {
@@ -741,5 +755,78 @@ describe('issue1367 actual worker module over MessageChannel', () => {
       resolveInference?.({ text: 'cleanup' });
       await harness.cleanup();
     }
+  });
+
+  it('actual worker rejects init without a model id and never calls pipeline', async () => {
+    hoisted.pipeline.mockReset();
+    const harness = await actualWorkerHarness();
+    try {
+      for (const request of [{ type: 'init' }, { type: 'init', model: '' }, { type: 'init', model: 42 }]) {
+        harness.send(request);
+      }
+      await vi.waitFor(() => expect(harness.replies).toHaveLength(3));
+      for (const reply of harness.replies) {
+        expect(reply).toEqual({
+          type: 'progress',
+          event: { status: 'error', file: 'Local model initialization rejected: no model id.' },
+        });
+      }
+      expect(hoisted.pipeline).not.toHaveBeenCalled();
+    } finally { await harness.cleanup(); }
+  });
+
+  it('actual worker loads the configured id', async () => {
+    const asr = Object.assign(vi.fn(async () => ({ text: '' })), { dispose: vi.fn(async () => {}) });
+    hoisted.pipeline.mockReset().mockResolvedValue(asr);
+    const harness = await actualWorkerHarness();
+    try {
+      _setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model: 'Xenova/whisper-medium.en' }));
+      await _primeTransformersModel();
+      armTransformersStt();
+      await vi.waitFor(() => expect(getTransformersSttStatus()).toEqual({ state: 'ready', model: 'Xenova/whisper-medium.en' }));
+      expect(harness.requests[0]).toEqual({ type: 'init', model: 'Xenova/whisper-medium.en' });
+      expect(hoisted.pipeline).toHaveBeenCalledTimes(1);
+      expect(hoisted.pipeline).toHaveBeenCalledWith('automatic-speech-recognition', 'Xenova/whisper-medium.en', expect.anything());
+      expect(harness.replies).toContainEqual({ type: 'progress', event: { status: 'ready', name: 'Xenova/whisper-medium.en' } });
+    } finally { await harness.cleanup(); }
+  });
+
+  it('actual worker reports reason inference only when the pipeline call throws', async () => {
+    const speakOnce = async (harness: Awaited<ReturnType<typeof actualWorkerHarness>>): Promise<void> => {
+      armTransformersStt(Symbol());
+      const tap = hoisted.captured.handler;
+      tap.onSpeechStart(0);
+      tap.onFrame(new Float32Array([1, 2]), 16000);
+      tap.onSpeechEnd(1);
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+    };
+    const asr = Object.assign(vi.fn(async () => { throw new Error('1291151464'); }), { dispose: vi.fn(async () => {}) });
+    hoisted.pipeline.mockReset().mockResolvedValue(asr);
+    const inference = await actualWorkerHarness();
+    try {
+      await speakOnce(inference);
+      expect(asr).toHaveBeenCalledTimes(1);
+      const complete = inference.replies.find(reply => reply.type === 'complete')!;
+      expect(complete.outcome).toBe('error');
+      expect(complete.reason).toBe('inference');
+      expect(Object.keys(complete).sort()).toEqual(['captureId', 'jobId', 'outcome', 'reason', 'sequence', 'type']);
+      // A rejected input on the same worker is not an inference failure.
+      const job = inference.requests.find(request => request.type === 'transcribe')!;
+      inference.send({ ...job, jobId: `${job.jobId}-rate`, sampleRate: 48000 });
+      await vi.waitFor(() => expect(inference.replies.filter(reply => reply.type === 'complete')).toHaveLength(2));
+      const rejected = inference.replies.find(reply => reply.type === 'complete' && reply.jobId === `${job.jobId}-rate`)!;
+      expect(rejected.outcome).toBe('error');
+      expect('reason' in rejected).toBe(false);
+      expect(asr).toHaveBeenCalledTimes(1);
+    } finally { await inference.cleanup(); }
+
+    hoisted.pipeline.mockReset().mockImplementation(async () => { throw new Error('controlled init failure'); });
+    const init = await actualWorkerHarness();
+    try {
+      await speakOnce(init);
+      const complete = init.replies.find(reply => reply.type === 'complete')!;
+      expect(complete.outcome).toBe('error');
+      expect('reason' in complete).toBe(false);
+    } finally { await init.cleanup(); }
   });
 });

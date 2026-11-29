@@ -1,0 +1,74 @@
+/**
+ * BF-1011 (#1898) — transformers.js STT load status, as an external store.
+ *
+ * Holds the model the in-browser Whisper worker is loading or has loaded,
+ * its aggregated download fraction, or the reason it failed. State only:
+ * this module imports nothing from ``./transformersStt`` so the dependency
+ * runs one way, and UI consumers can import it without importing the STT
+ * module (and without disturbing tests that mock that module).
+ *
+ * Single-writer rule: ``transformersStt.ts`` is the only production caller of
+ * ``setTransformersSttStatus``. Everything else reads through
+ * ``getTransformersSttStatus`` / ``onTransformersSttStatus``, which fit
+ * React's ``useSyncExternalStore``.
+ */
+
+export type TransformersSttFailure = 'load-failed' | 'worker-failed' | 'invalid-model' | 'inference-failed';
+
+export type TransformersSttStatus =
+  /** No worker this page (initial, terminated, reset). */
+  | { readonly state: 'idle' }
+  /** Worker created; the configured model is not known yet. */
+  | { readonly state: 'resolving' }
+  /** ``fraction`` is null until a tracked sized file (one with a known total) has reported. */
+  | { readonly state: 'loading'; readonly model: string; readonly fraction: number | null }
+  /** Model named by the worker's own ready event. */
+  | { readonly state: 'ready'; readonly model: string }
+  | { readonly state: 'error'; readonly model: string | null; readonly failure: TransformersSttFailure };
+
+export const IDLE: TransformersSttStatus = Object.freeze({ state: 'idle' as const });
+
+interface StatusFields {
+  state: string;
+  model?: string | null;
+  fraction?: number | null;
+  failure?: string;
+}
+
+let _status: TransformersSttStatus = IDLE;
+const _listeners = new Set<() => void>();
+
+function _sameStatus(a: StatusFields, b: StatusFields): boolean {
+  return a.state === b.state && a.model === b.model && a.fraction === b.fraction && a.failure === b.failure;
+}
+
+/** Stable snapshot: the same object until a field changes. */
+export function getTransformersSttStatus(): TransformersSttStatus {
+  return _status;
+}
+
+/** Subscribe to status changes. Returns unsubscribe. */
+export function onTransformersSttStatus(listener: () => void): () => void {
+  _listeners.add(listener);
+  return () => {
+    _listeners.delete(listener);
+  };
+}
+
+/** Writer for ``transformersStt.ts`` only. Freezes ``next``; notifies only on a real change. */
+export function setTransformersSttStatus(next: TransformersSttStatus): void {
+  if (_sameStatus(_status, next)) return;
+  _status = Object.freeze(next);
+  for (const listener of [..._listeners]) {
+    try {
+      listener();
+    } catch {
+      // Tier-2.
+    }
+  }
+}
+
+/** Test seam: back to idle. */
+export function _resetTransformersSttStatus(): void {
+  setTransformersSttStatus(IDLE);
+}

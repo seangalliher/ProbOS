@@ -8,7 +8,7 @@
  * is currently active. Position persists in localStorage.
  */
 import type { CSSProperties } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
 import { useCameraMultiplexerStore } from '../../store/useCameraMultiplexerStore';
 import { useScreenStore } from '../../store/useScreenStore';
@@ -17,6 +17,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { stopCameraStream } from '../../hooks/useCameraStream';
 import { stopScreenStream } from '../../hooks/useScreenStream';
 import { onTranscribing } from '../../audio/whisperStt';
+import { getTransformersSttStatus, onTransformersSttStatus } from '../../audio/transformersSttStatus';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -76,23 +77,13 @@ export default function CameraLiveIndicator() {
   const sttEnabled = useSettingsStore(
     (s) => Boolean((s.snapshot?.config as any)?.cognitive?.offline_stt_enabled),
   );
-  const [sttModelLoaded, setSttModelLoaded] = useState(false);
+  // BF-1011 (#1898): "model loaded" is the in-browser worker's own confirmation (the status
+  // store), not the backend health answer, which reports configuration.
+  const sttModelLoaded = useSyncExternalStore(onTransformersSttStatus, getTransformersSttStatus).state === 'ready';
   const [sttTranscribing, setSttTranscribing] = useState(false);
   useEffect(() => {
     if (!sttEnabled) return;
     let cancelled = false;
-    // BF-322: post-BF-301 the AD-705a /data/whisper/whisper.js artifact no
-    // longer exists, so loadWhisperModel() always 404s. Derive the badge
-    // state from /api/voice/health (the actual backend health surface)
-    // instead.
-    fetch('/api/voice/health')
-      .then((r) => r.json())
-      .then((j) => {
-        if (!cancelled) setSttModelLoaded(Boolean(j?.healthy && j?.backend_available));
-      })
-      .catch(() => {
-        if (!cancelled) setSttModelLoaded(false);
-      });
     const unsub = onTranscribing((active) => {
       if (!cancelled) setSttTranscribing(active);
     });

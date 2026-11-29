@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type Ref } from 'react';
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Ref } from 'react';
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { isProgressIdentity } from '../../store/liveToolProgress';
@@ -37,8 +37,10 @@ import {
   onTransformersTranscript as onWhisperTranscript,
   onTransformersTranscribing as onWhisperTranscribing,
   onTransformersProgress,
-  type TransformersProgressEvent,
 } from '../../audio/transformersStt';
+import {
+  getTransformersSttStatus, onTransformersSttStatus, type TransformersSttStatus,
+} from '../../audio/transformersSttStatus';
 import { MicIndicator } from './MicIndicator';
 import { subscribePcm } from '../../audio/voiceActivity';
 import type {
@@ -129,6 +131,44 @@ function loadMicMode(agentId: string): MicMode {
   return localStorage.getItem(getMicModeKey(agentId)) === 'conversation'
     ? 'conversation'
     : 'ptt';
+}
+
+// BF-1011 (#1898): fractions arrive on a 1% grid and are at most 0.99, so Math.round
+// is exact; Math.floor(0.57 * 100) is 56 by float error.
+function sttPercent(fraction: number | null): number | null {
+  return fraction === null ? null : Math.round(fraction * 100);
+}
+
+/** BF-1011: the visible text for a failed in-browser speech model; also the tooltip's error line. */
+function sttFailureText(status: Extract<TransformersSttStatus, { state: 'error' }>): string {
+  const model = status.model ?? 'the speech model';
+  switch (status.failure) {
+    case 'load-failed':
+      return `Speech model ${model} failed to load. Press the mic to retry.`;
+    case 'worker-failed':
+      return `Speech worker for ${model} stopped. Press the mic to retry.`;
+    case 'invalid-model':
+      return 'Configured speech model id is not valid (cognitive.transformers_model). Press the mic to retry.';
+    case 'inference-failed':
+      return `Speech model ${model} loaded but could not transcribe. Press the mic to retry, or configure another model (cognitive.transformers_model).`;
+  }
+}
+
+/** BF-1011: the transformers line of the mic tooltip, from the model the worker confirmed
+ *  (never the configured one: the two differ while a model loads or after a failure). */
+function transformersTitle(status: TransformersSttStatus): string {
+  switch (status.state) {
+    case 'loading': {
+      const pct = sttPercent(status.fraction);
+      return `Voice input (transformers · loading ${status.model}${pct === null ? '' : ` ${pct}%`})`;
+    }
+    case 'ready':
+      return `Voice input (transformers · ${status.model})`;
+    case 'error':
+      return `Voice input (transformers · ${sttFailureText(status)})`;
+    default:
+      return 'Voice input (transformers · model not loaded yet)';
+  }
 }
 
 /** AD-797 (Wave 197): split a message body by lines and replace any
@@ -469,17 +509,13 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef 
     })();
     return () => { cancelled = true; };
   }, [agentId]);
-  // BF-301 (#775): first-load model download progress. Cleared once
-  // status === 'ready' or 'done'. Drives the inline mic-affordance
-  // progress bar (data-testid="bf301-progress").
-  const [transformersProgress, setTransformersProgress] = useState<TransformersProgressEvent | null>(null);
+  // BF-1011 (#1898): the model the worker loaded, its download fraction and any load
+  // failure come from the transformers STT status store. The raw progress stream stays
+  // below only to cancel a capture on a worker error.
+  const sttStatus = useSyncExternalStore(onTransformersSttStatus, getTransformersSttStatus);
+  const sttPct = sttStatus.state === 'loading' ? sttPercent(sttStatus.fraction) : null;
   useEffect(() => {
     const unsub = onTransformersProgress((event) => {
-      if (event.status === 'ready' || event.status === 'done') {
-        setTransformersProgress(null);
-      } else {
-        setTransformersProgress(event);
-      }
       if (event.status === 'error' && localCaptureReleaseRef.current) {
         cancelCapture();
         setListening(false);
@@ -3007,7 +3043,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef 
               title={
                 processing ? 'Transcribing…' :
                 listening ? 'Stop listening' :
-                voiceHealth?.engine === 'transformers' ? `Voice input (transformers · ${voiceHealth?.model ?? 'whisper-tiny.en'})` :
+                voiceHealth?.engine === 'transformers' ? transformersTitle(sttStatus) :
                 voiceHealth?.engine === 'whisper' ? 'Voice input (whisper)' :
                 voiceHealth?.engine === 'browser' ? 'Voice input (browser)' :
                 'Voice input'
@@ -3070,10 +3106,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef 
                 intensity={audioIntensity}
               />
             </button>
-            {/* BF-301: first-load STT model download progress. */}
-            {transformersProgress && transformersProgress.progress !== undefined && transformersProgress.progress < 1 && (
+            {/* BF-301: first-load STT model download progress. BF-1011: driven by the status
+                store; the track is empty with no percentage until a sized file reports. */}
+            {sttStatus.state === 'loading' && (
               <div
                 data-testid="bf301-progress"
+                role="progressbar"
+                aria-label="Loading speech model"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={sttPct ?? undefined}
                 style={{
                   position: 'absolute',
                   bottom: -4,
@@ -3084,16 +3126,41 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef 
                   overflow: 'hidden',
                   pointerEvents: 'none',
                 }}
-                title={`Loading STT model: ${Math.round((transformersProgress.progress ?? 0) * 100)}%`}
+                title={sttPct === null
+                  ? `Loading STT model ${sttStatus.model}…`
+                  : `Loading STT model ${sttStatus.model}: ${sttPct}%`}
               >
                 <div
                   style={{
-                    width: `${Math.round((transformersProgress.progress ?? 0) * 100)}%`,
+                    width: `${sttPct ?? 0}%`,
                     height: '100%',
                     background: '#f0b060',
                     transition: 'width 200ms linear',
                   }}
                 />
+              </div>
+            )}
+            {/* BF-1011: a failed local speech model is named, not silent. The popover uses the
+                same corner, so it takes precedence while open. */}
+            {sttStatus.state === 'error' && !micMenuOpen && (
+              <div
+                data-testid="bf1011-stt-error"
+                role="status"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 'calc(100% + 6px)',
+                  whiteSpace: 'nowrap',
+                  fontSize: 10,
+                  padding: '2px 6px',
+                  borderRadius: 3,
+                  pointerEvents: 'none',
+                  background: 'rgba(10, 10, 18, 0.96)',
+                  border: '1px solid rgba(240, 176, 96, 0.4)',
+                  color: '#f0b060',
+                }}
+              >
+                {sttFailureText(sttStatus)}
               </div>
             )}
             {micMenuOpen && (

@@ -53,9 +53,12 @@ describe('issue1367 ownership useMeetingMic real STT', () => {
     captureId?: string; jobId?: string;
   };
 
-  async function setupCapture() {
+  async function setupCapture({ model = 'Xenova/whisper-tiny.en', prime = true }: { model?: string; prime?: boolean } = {}) {
     const stt = await vi.importActual<typeof import('../transformersStt')>('../transformersStt');
     stt._resetTransformersStt();
+    // BF-1011: init waits for the configured model; answer it here and, by default, prime it so existing init assertions stay synchronous.
+    stt._setTransformersHealthSource(() => Promise.resolve({ engine: 'transformers', model }));
+    if (prime) await stt._primeTransformersModel();
     const taps = new Set<voiceActivity.PcmTapHandler>();
     const jobs: PostedJob[] = [];
     const sequences = new Map<PostedJob, number>();
@@ -209,6 +212,19 @@ describe('issue1367 ownership useMeetingMic real STT', () => {
       for (const release of releases.reverse()) release();
       capture.dispose();
     }
+  });
+
+  it('BF-1011 meeting mic first init carries the configured model', async () => {
+    const capture = await setupCapture({ model: 'Xenova/whisper-medium.en', prime: false });
+    const submit = vi.fn();
+    try {
+      const { result } = renderHook(() => useMeetingMic({ meetingActive: true, speaking: false, submit, deps: capture.deps }));
+      act(() => { result.current.toggleCapture(); });
+      expect(capture.stt._isArmed()).toBe(true);
+      expect(capture.worker.postMessage).not.toHaveBeenCalled();
+      await act(async () => { await capture.stt._primeTransformersModel(); });
+      expect(capture.worker.postMessage.mock.calls[0][0]).toEqual({ type: 'init', model: 'Xenova/whisper-medium.en' });
+    } finally { capture.dispose(); }
   });
 });
 
