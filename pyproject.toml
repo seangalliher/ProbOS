@@ -57,7 +57,7 @@ dependencies = [
     "pypdf>=4.0",
     "python-docx>=1.1",
     "python-pptx>=1.0",
-    "cryptography>=42",
+    "cryptography>=50.0.2",  # 50.0.2 is the security floor (#1881)
     "facenet-pytorch>=2.5",  # AD-742b: face-embedding identity (MIT)
     "keyring>=25.0",  # AD-749: M365 token storage (MIT)
     "msal>=1.0",  # AD-749: Microsoft OAuth device-code flow (MIT)
@@ -74,7 +74,7 @@ dependencies = [
     # tests/test_ad1219_advertised_libraries_are_installed.py.
     "reportlab>=4.0",       # authors PDFs (pypdf, already core, only READS them)
     "matplotlib>=3.9",      # authors charts
-    "pillow>=10.0",         # authors/edits images; was transitive-only
+    "pillow>=13.0.0",       # authors/edits images; was transitive-only; 13.0.0 is the security floor (#1881)
     # Companions an agent reaches for constantly. Kept to pure-Python or
     # universally-wheeled packages: a default install must never require the
     # operator to install a native toolchain first, which is why cairosvg,
@@ -106,8 +106,8 @@ dev = [
     "pytest-timeout>=2.3",
 ]
 discord = [
-    "discord.py>=2.0",
-    "aiohttp>=3.9,<3.13",   # discord.py 2.x incompatible with aiohttp 3.13+ (ClientWebSocketResponse removed)
+    "discord.py>=2.7.1",    # the release checked against aiohttp 3.14.4 (#1881)
+    "aiohttp>=3.14.4",      # security floor (#1881); was capped <3.13, which discord.py 2.7.1 does not need
 ]
 slack = [
     "slack-sdk>=3.21,<4",

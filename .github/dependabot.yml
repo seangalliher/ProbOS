@@ -18,12 +18,6 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
-    ignore:
-      # pyproject.toml caps aiohttp below 3.13 (the discord extra) until #1881's aiohttp slice settles the cap.
-      # This rule only stops the pull requests the cap would refuse; the aiohttp alerts stay open. The rule
-      # and the cap move together (tests/test_bf1008_dependabot_config.py).
-      - dependency-name: "aiohttp"
-        versions: [">=3.13"]
   - package-ecosystem: "npm"
     directory: "/ui"
     schedule:
