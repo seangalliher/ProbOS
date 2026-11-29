@@ -45,7 +45,7 @@ dependencies = [
     # (transformers/integrations/accelerate.py uses nn.Module before
     # importing nn in <2.4 path). Explicit pin so `uv sync` always
     # lands a compatible torch.
-    "torch>=2.4",
+    "torch>=2.13.0",  # 2.13.0 is the security floor (#1881); the >=2.4 reason above still holds
     "importlib-metadata<8; python_version>='3.12'",
     "fastapi>=0.115",
     "uvicorn>=0.34",
