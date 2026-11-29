@@ -1,1032 +1,1533 @@
 {
-"source": "transformers.js 3.8.1 (@huggingface/transformers) progress_callback events, model Xenova/whisper-small.en, recorded in Chromium by the shipped worker, decimated",
-"note": "small files report loaded == total with a total that grows; the ONNX files report a fixed total from their first event",
+"source": "transformers.js 4.3.2 (@huggingface/transformers) progress_callback events, model Xenova/whisper-small.en, recorded in Chromium by the shipped worker, decimated",
+"note": "small JSON files report one progress event with loaded == total; tokenizer.json (from transformers.js 4.x) and the ONNX files report a fixed total from their first event, which has loaded < total",
 "events": [
 {
-"t": 47,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
-},
-{
-"t": 47,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 47,
+"t": 1405,
 "status": "initiate",
 "name": "Xenova/whisper-small.en",
 "file": "config.json"
 },
 {
-"t": 47,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 298,
-"status": "download",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 298,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json",
-"loaded": 835,
-"total": 835,
-"progress": 100
-},
-{
-"t": 300,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 317,
-"status": "download",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
-},
-{
-"t": 334,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 138397,
-"total": 138397,
-"progress": 100
-},
-{
-"t": 357,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 237981,
-"total": 237981,
-"progress": 100
-},
-{
-"t": 361,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 354559,
-"total": 354559,
-"progress": 100
-},
-{
-"t": 361,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 377403,
-"total": 377403,
-"progress": 100
-},
-{
-"t": 372,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 436306,
-"total": 436306,
-"progress": 100
-},
-{
-"t": 386,
-"status": "download",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 386,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 594915,
-"total": 594915,
-"progress": 100
-},
-{
-"t": 394,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 717471,
-"total": 717471,
-"progress": 100
-},
-{
-"t": 394,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 821921,
-"total": 821921,
-"progress": 100
-},
-{
-"t": 402,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json",
-"loaded": 339,
-"total": 339,
-"progress": 100
-},
-{
-"t": 404,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 404,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
-},
-{
-"t": 404,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 404,
-"status": "initiate",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 405,
-"status": "download",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 405,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json"
-},
-{
-"t": 405,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer_config.json",
-"loaded": 835,
-"total": 835,
-"progress": 100
-},
-{
-"t": 406,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1000220,
-"total": 1000220,
-"progress": 100
-},
-{
-"t": 406,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1099598,
-"total": 1099598,
-"progress": 100
-},
-{
-"t": 413,
-"status": "download",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 413,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json",
-"loaded": 339,
-"total": 339,
-"progress": 100
-},
-{
-"t": 414,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "preprocessor_config.json"
-},
-{
-"t": 418,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1271641,
-"total": 1271641,
-"progress": 100
-},
-{
-"t": 418,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1425408,
-"total": 1425408,
-"progress": 100
-},
-{
-"t": 423,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1646877,
-"total": 1646877,
-"progress": 100
-},
-{
-"t": 433,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1763998,
-"total": 1763998,
-"progress": 100
-},
-{
-"t": 450,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1872008,
-"total": 1872008,
-"progress": 100
-},
-{
-"t": 452,
+"t": 1405,
 "status": "download",
 "name": "Xenova/whisper-small.en",
 "file": "config.json"
 },
 {
-"t": 453,
+"t": 1406,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 0.0008788452304830525,
+"loaded": 2208,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 0,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 0,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 0,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 0,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 0,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 0,
+"total": 339
+}
+}
+},
+{
+"t": 1406,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "config.json",
+"progress": 100,
 "loaded": 2208,
-"total": 2208,
-"progress": 100
+"total": 2208
 },
 {
-"t": 454,
+"t": 1406,
 "status": "done",
 "name": "Xenova/whisper-small.en",
 "file": "config.json"
 },
 {
-"t": 455,
+"t": 1406,
+"status": "initiate",
+"name": "Xenova/whisper-small.en",
+"file": "preprocessor_config.json"
+},
+{
+"t": 1406,
+"status": "initiate",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json"
+},
+{
+"t": 1406,
+"status": "initiate",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer_config.json"
+},
+{
+"t": 1406,
 "status": "initiate",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx"
 },
 {
-"t": 455,
+"t": 1406,
 "status": "initiate",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx"
 },
 {
-"t": 455,
+"t": 1406,
 "status": "initiate",
 "name": "Xenova/whisper-small.en",
 "file": "generation_config.json"
 },
 {
-"t": 457,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2083464,
-"total": 2083464,
-"progress": 100
-},
-{
-"t": 458,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2128494,
-"total": 2128494,
-"progress": 100
-},
-{
-"t": 467,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
-},
-{
-"t": 554,
+"t": 1566,
 "status": "download",
 "name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
+"file": "onnx/decoder_model_merged_quantized.onnx"
 },
 {
-"t": 555,
+"t": 1566,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 138495,
-"total": 138495,
-"progress": 100
+"file": "onnx/decoder_model_merged_quantized.onnx",
+"progress": 0.009230758574006239,
+"loaded": 14472,
+"total": 156780181
 },
 {
-"t": 557,
-"status": "progress",
+"t": 1625,
+"status": "download",
 "name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 370937,
-"total": 370937,
-"progress": 100
+"file": "tokenizer_config.json"
 },
 {
-"t": 559,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 943013,
-"total": 943013,
-"progress": 100
-},
-{
-"t": 560,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1389269,
-"total": 1389269,
-"progress": 100
-},
-{
-"t": 560,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1611821,
-"total": 1611821,
-"progress": 100
-},
-{
-"t": 561,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 1720825,
-"total": 1720825,
-"progress": 100
-},
-{
-"t": 562,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2002073,
-"total": 2002073,
-"progress": 100
-},
-{
-"t": 562,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2042352,
-"total": 2042352,
-"progress": 100
-},
-{
-"t": 563,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2097152,
-"total": 2097152,
-"progress": 100
-},
-{
-"t": 563,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json",
-"loaded": 2128494,
-"total": 2128494,
-"progress": 100
-},
-{
-"t": 568,
-"status": "done",
-"name": "Xenova/whisper-small.en",
-"file": "tokenizer.json"
-},
-{
-"t": 614,
+"t": 1626,
 "status": "download",
 "name": "Xenova/whisper-small.en",
 "file": "generation_config.json"
 },
 {
-"t": 614,
+"t": 1626,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer_config.json",
+"progress": 100,
+"loaded": 835,
+"total": 835
+},
+{
+"t": 1627,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "generation_config.json",
+"progress": 100,
 "loaded": 1900,
-"total": 1900,
-"progress": 100
+"total": 1900
 },
 {
-"t": 615,
+"t": 1628,
+"status": "done",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer_config.json"
+},
+{
+"t": 1628,
 "status": "done",
 "name": "Xenova/whisper-small.en",
 "file": "generation_config.json"
 },
 {
-"t": 738,
+"t": 1633,
 "status": "download",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx"
+"file": "tokenizer.json"
 },
 {
-"t": 738,
+"t": 1633,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 14480,
-"total": 156780181,
-"progress": 0
+"file": "tokenizer.json",
+"progress": 2.5551399252241254,
+"loaded": 54386,
+"total": 2128494
 },
 {
-"t": 794,
+"t": 1635,
+"status": "download",
+"name": "Xenova/whisper-small.en",
+"file": "preprocessor_config.json"
+},
+{
+"t": 1635,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 33719,
-"total": 156780181,
-"progress": 0
+"file": "preprocessor_config.json",
+"progress": 100,
+"loaded": 339,
+"total": 339
 },
 {
-"t": 809,
+"t": 1636,
+"status": "done",
+"name": "Xenova/whisper-small.en",
+"file": "preprocessor_config.json"
+},
+{
+"t": 1669,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 50094,
-"total": 156780181,
-"progress": 0
+"file": "tokenizer.json",
+"progress": 6.927715088696515,
+"loaded": 147456,
+"total": 2128494
 },
 {
-"t": 825,
+"t": 1670,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 68179,
-"total": 156780181,
-"progress": 0
+"file": "tokenizer.json",
+"progress": 14.776128098082495,
+"loaded": 314509,
+"total": 2128494
 },
 {
-"t": 874,
+"t": 1670,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 17.855112581947612,
+"loaded": 380045,
+"total": 2128494
+},
+{
+"t": 1674,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 21.68584924364363,
+"loaded": 461582,
+"total": 2128494
+},
+{
+"t": 1679,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 27.325987294302923,
+"loaded": 581632,
+"total": 2128494
+},
+{
+"t": 1706,
 "status": "download",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx"
 },
 {
-"t": 884,
+"t": 1707,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 15519,
-"total": 92324819,
-"progress": 0
+"progress": 0.016800466188837043,
+"loaded": 15511,
+"total": 92324819
 },
 {
-"t": 904,
+"t": 1739,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 34.48842233053041,
+"loaded": 734084,
+"total": 2128494
+},
+{
+"t": 1740,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 39.74918416495419,
+"loaded": 846059,
+"total": 2128494
+},
+{
+"t": 1740,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 45.043772733209494,
+"loaded": 958754,
+"total": 2128494
+},
+{
+"t": 1740,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 50.2067659105452,
+"loaded": 1068648,
+"total": 2128494
+},
+{
+"t": 1741,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 55.21058551257367,
+"loaded": 1175154,
+"total": 2128494
+},
+{
+"t": 1741,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 60.56018950487998,
+"loaded": 1289020,
+"total": 2128494
+},
+{
+"t": 1741,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 65.97862150421847,
+"loaded": 1404351,
+"total": 2128494
+},
+{
+"t": 1742,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 72.36228995712462,
+"loaded": 1540227,
+"total": 2128494
+},
+{
+"t": 1746,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 76.62455238304642,
+"loaded": 1630949,
+"total": 2128494
+},
+{
+"t": 1748,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 81.7855253526672,
+"loaded": 1740800,
+"total": 2128494
+},
+{
+"t": 1748,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 85.36505153408936,
+"loaded": 1816990,
+"total": 2128494
+},
+{
+"t": 1786,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 92.7977715699457,
+"loaded": 1975195,
+"total": 2128494
+},
+{
+"t": 1787,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 97.77387204286224,
+"loaded": 2081111,
+"total": 2128494
+},
+{
+"t": 1791,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json",
+"progress": 100,
+"loaded": 2128494,
+"total": 2128494
+},
+{
+"t": 1795,
+"status": "done",
+"name": "Xenova/whisper-small.en",
+"file": "tokenizer.json"
+},
+{
+"t": 3093,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 48269,
-"total": 92324819,
-"progress": 0.1
+"progress": 5.018434967091568,
+"loaded": 4633261,
+"total": 92324819
 },
 {
-"t": 909,
-"status": "progress",
+"t": 3218,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 64644,
-"total": 92324819,
-"progress": 0.1
+"progress": 5.024864871973425,
+"loaded": 12624409,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 5108208,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 5382425,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 919,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 81019,
-"total": 92324819,
-"progress": 0.1
-},
-{
-"t": 1210,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 2512738,
-"total": 92324819,
-"progress": 2.7
-},
-{
-"t": 1313,
+"t": 3618,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 3977477,
-"total": 156780181,
-"progress": 2.5
+"progress": 5.031028762493902,
+"loaded": 7887656,
+"total": 156780181
 },
 {
-"t": 1468,
+"t": 3874,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 5566716,
-"total": 92324819,
-"progress": 6
+"progress": 10.0555810458724,
+"loaded": 9283797,
+"total": 92324819
 },
 {
-"t": 1761,
+"t": 4138,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 10.007619206041667,
+"loaded": 25143020,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 11404355,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 11604889,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 4434,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "onnx/encoder_model_quantized.onnx",
+"progress": 15.128199709766015,
+"loaded": 13967083,
+"total": 92324819
+},
+{
+"t": 4538,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 10944512,
-"total": 156780181,
-"progress": 7
+"progress": 10.013083860389216,
+"loaded": 15698531,
+"total": 156780181
 },
 {
-"t": 1763,
+"t": 4779,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 15.0191668661847,
+"loaded": 37733971,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 16991650,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 18608545,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 4872,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 9770463,
-"total": 92324819,
-"progress": 10.6
+"progress": 20.036101018513776,
+"loaded": 18498294,
+"total": 92324819
 },
 {
-"t": 2022,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 13894542,
-"total": 92324819,
-"progress": 15
-},
-{
-"t": 2156,
+"t": 5190,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 17330897,
-"total": 156780181,
-"progress": 11.1
+"progress": 15.112319585853776,
+"loaded": 23693122,
+"total": 156780181
 },
 {
-"t": 2188,
+"t": 5286,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 20.011229476774716,
+"loaded": 50275968,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 22947450,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 25194742,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 5286,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 18358551,
-"total": 92324819,
-"progress": 19.9
+"progress": 25.057409535782572,
+"loaded": 23134208,
+"total": 92324819
 },
 {
-"t": 2465,
+"t": 5546,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 21200834,
-"total": 92324819,
-"progress": 23
+"progress": 30.06088861111117,
+"loaded": 27753661,
+"total": 92324819
 },
 {
-"t": 2476,
+"t": 5735,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 22205911,
-"total": 156780181,
-"progress": 14.2
+"progress": 20.01079524203381,
+"loaded": 31372961,
+"total": 156780181
 },
 {
-"t": 2551,
+"t": 5768,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 25.00909692379651,
+"loaded": 62832549,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 29204401,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 31494372,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 5962,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 24859867,
-"total": 92324819,
-"progress": 26.9
+"progress": 35.114608781415534,
+"loaded": 32419499,
+"total": 92324819
 },
 {
-"t": 2704,
+"t": 6166,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 30.015919596742503,
+"loaded": 75411629,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 35489026,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 37788827,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 6215,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 28066666,
-"total": 92324819,
-"progress": 30.4
+"progress": 40.00018456575582,
+"loaded": 36930098,
+"total": 92324819
 },
 {
-"t": 2801,
+"t": 6274,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 29635389,
-"total": 156780181,
-"progress": 18.9
+"progress": 25.011740482682566,
+"loaded": 39213452,
+"total": 156780181
 },
 {
-"t": 2908,
+"t": 6491,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 31435577,
-"total": 92324819,
-"progress": 34
+"progress": 45.02098184454605,
+"loaded": 41565540,
+"total": 92324819
 },
 {
-"t": 3125,
+"t": 6491,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 35.019881246356654,
+"loaded": 87983521,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 41762148,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 44087597,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 6633,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 35913728,
-"total": 156780181,
-"progress": 22.9
+"progress": 30.031998751168683,
+"loaded": 47084222,
+"total": 156780181
 },
 {
-"t": 3220,
+"t": 6696,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 34968004,
-"total": 92324819,
-"progress": 37.9
+"progress": 50.06070577836713,
+"loaded": 46218456,
+"total": 92324819
 },
 {
-"t": 3328,
+"t": 6801,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 40.02142567355925,
+"loaded": 100549340,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 48028758,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 50386806,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 6928,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "onnx/encoder_model_quantized.onnx",
+"progress": 55.20050572750107,
+"loaded": 50963767,
+"total": 92324819
+},
+{
+"t": 7035,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 40529363,
-"total": 156780181,
-"progress": 25.9
+"progress": 35.004426356670685,
+"loaded": 54880003,
+"total": 156780181
 },
 {
-"t": 3347,
+"t": 7096,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 45.04930998390153,
+"loaded": 113181335,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 54356815,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 56690744,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 7143,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 38050905,
-"total": 92324819,
-"progress": 41.2
+"progress": 60.259056668175006,
+"loaded": 55634065,
+"total": 92324819
 },
 {
-"t": 3576,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 41943040,
-"total": 92324819,
-"progress": 45.4
-},
-{
-"t": 3599,
+"t": 7373,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 44785729,
-"total": 156780181,
-"progress": 28.6
+"progress": 40.129153824615116,
+"loaded": 62914560,
+"total": 156780181
 },
 {
-"t": 3711,
+"t": 7374,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 50.03687647323994,
+"loaded": 125712036,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 60589646,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 62988614,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 7374,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 45746114,
-"total": 92324819,
-"progress": 49.5
+"progress": 65.62660686071857,
+"loaded": 60589646,
+"total": 92324819
 },
 {
-"t": 3916,
+"t": 7574,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "onnx/encoder_model_quantized.onnx",
+"progress": 70.09198360843794,
+"loaded": 64712297,
+"total": 92324819
+},
+{
+"t": 7692,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 55.03252770185443,
+"loaded": 138263049,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 66837189,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 69292084,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 7764,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "onnx/encoder_model_quantized.onnx",
+"progress": 75.0617740176669,
+"loaded": 69300647,
+"total": 92324819
+},
+{
+"t": 7776,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 51544633,
-"total": 156780181,
-"progress": 32.9
+"progress": 45.022086688367835,
+"loaded": 70585709,
+"total": 156780181
 },
 {
-"t": 3968,
+"t": 8007,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 60.03514123154302,
+"loaded": 150831554,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 73105080,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 75592698,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 8011,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 50551829,
-"total": 92324819,
-"progress": 54.8
+"progress": 80.0160842990659,
+"loaded": 73874705,
+"total": 92324819
 },
 {
-"t": 4134,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 54037224,
-"total": 92324819,
-"progress": 58.5
-},
-{
-"t": 4205,
+"t": 8206,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 57565897,
-"total": 156780181,
-"progress": 36.7
+"progress": 50.043521125925984,
+"loaded": 78458323,
+"total": 156780181
 },
 {
-"t": 4284,
+"t": 8210,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 57571977,
-"total": 92324819,
-"progress": 62.4
+"progress": 85.12864780162742,
+"loaded": 78594870,
+"total": 92324819
 },
 {
-"t": 4725,
-"status": "progress",
+"t": 8369,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 63607396,
-"total": 92324819,
-"progress": 68.9
+"progress": 65.01002257708818,
+"loaded": 163330385,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 79081104,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 82115505,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 4790,
+"t": 8583,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 64825382,
-"total": 156780181,
-"progress": 41.3
+"progress": 55.0844082773447,
+"loaded": 86361435,
+"total": 156780181
 },
 {
-"t": 4853,
+"t": 8583,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 67965831,
-"total": 92324819,
-"progress": 73.6
+"progress": 90.15176190055676,
+"loaded": 83232451,
+"total": 92324819
 },
 {
-"t": 5280,
+"t": 8662,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 70.05095543054229,
+"loaded": 175995163,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 85282493,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 88578894,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 8774,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 74298851,
-"total": 92324819,
-"progress": 80.5
+"progress": 95.21003555934402,
+"loaded": 87902493,
+"total": 92324819
 },
 {
-"t": 5367,
+"t": 8914,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 75386608,
-"total": 156780181,
-"progress": 48.1
+"progress": 60.04452373989797,
+"loaded": 94137913,
+"total": 156780181
 },
 {
-"t": 5509,
+"t": 8966,
+"status": "progress_total",
+"name": "Xenova/whisper-small.en",
+"progress": 75.10346213436416,
+"loaded": 188689019,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 91645796,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 94909447,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
+},
+{
+"t": 8974,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx",
-"loaded": 79259836,
-"total": 92324819,
-"progress": 85.8
-},
-{
-"t": 5874,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 84865329,
-"total": 156780181,
-"progress": 54.1
-},
-{
-"t": 5875,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 86793479,
-"total": 92324819,
-"progress": 94
-},
-{
-"t": 6108,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 91341002,
-"total": 92324819,
-"progress": 98.9
-},
-{
-"t": 6252,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 91848627,
-"total": 92324819,
-"progress": 99.5
-},
-{
-"t": 6252,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 92217060,
-"total": 92324819,
-"progress": 99.9
-},
-{
-"t": 6252,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
-"loaded": 92274688,
-"total": 92324819,
-"progress": 99.9
-},
-{
-"t": 6252,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/encoder_model_quantized.onnx",
+"progress": 100,
 "loaded": 92324819,
-"total": 92324819,
-"progress": 100
+"total": 92324819
 },
 {
-"t": 6380,
+"t": 9078,
 "status": "done",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/encoder_model_quantized.onnx"
 },
 {
-"t": 6419,
+"t": 9194,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 97352404,
-"total": 156780181,
-"progress": 62.1
+"progress": 65.54428458020469,
+"loaded": 102760448,
+"total": 156780181
 },
 {
-"t": 7012,
-"status": "progress",
+"t": 9418,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 106869735,
-"total": 156780181,
-"progress": 68.2
+"progress": 80.00105564914868,
+"loaded": 200993673,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 92324819,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 106535078,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 7925,
+"t": 9491,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 121634816,
-"total": 156780181,
-"progress": 77.6
+"progress": 70.04761399018923,
+"loaded": 109820776,
+"total": 156780181
 },
 {
-"t": 8122,
+"t": 10096,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 127872835,
-"total": 156780181,
-"progress": 81.6
+"progress": 75.15856101735206,
+"loaded": 117833728,
+"total": 156780181
 },
 {
-"t": 8334,
-"status": "progress",
+"t": 10096,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 134041474,
-"total": 156780181,
-"progress": 85.5
+"progress": 85.04601972746435,
+"loaded": 213668579,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 92324819,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 119209984,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 8557,
+"t": 10367,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 139985590,
-"total": 156780181,
-"progress": 89.3
+"progress": 80.01974241884567,
+"loaded": 125455097,
+"total": 156780181
 },
 {
-"t": 8750,
-"status": "progress",
+"t": 10585,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 145523787,
-"total": 156780181,
-"progress": 92.8
+"progress": 90.14671923095183,
+"loaded": 226483514,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 92324819,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 132024919,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 8906,
+"t": 10698,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 151070381,
-"total": 156780181,
-"progress": 96.4
+"progress": 85.01142564697001,
+"loaded": 133281067,
+"total": 156780181
 },
 {
-"t": 9037,
+"t": 10986,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 156424801,
-"total": 156780181,
-"progress": 99.8
+"progress": 90.03223819469885,
+"loaded": 141152706,
+"total": 156780181
 },
 {
-"t": 9042,
-"status": "progress",
+"t": 11064,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 156539426,
-"total": 156780181,
-"progress": 99.8
+"progress": 95.02797012512113,
+"loaded": 238747109,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
+},
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 92324819,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
+"loaded": 144288514,
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 9054,
+"t": 11178,
 "status": "progress",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 156572176,
-"total": 156780181,
-"progress": 99.9
+"progress": 95.00604735237549,
+"loaded": 148950653,
+"total": 156780181
 },
 {
-"t": 9086,
-"status": "progress",
+"t": 11362,
+"status": "progress_total",
 "name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
-"loaded": 156694984,
-"total": 156780181,
-"progress": 99.9
+"progress": 100,
+"loaded": 251238776,
+"total": 251238776,
+"files": {
+"config.json": {
+"loaded": 2208,
+"total": 2208
 },
-{
-"t": 9086,
-"status": "progress",
-"name": "Xenova/whisper-small.en",
-"file": "onnx/decoder_model_merged_quantized.onnx",
+"onnx/encoder_model_quantized.onnx": {
+"loaded": 92324819,
+"total": 92324819
+},
+"onnx/decoder_model_merged_quantized.onnx": {
 "loaded": 156780181,
-"total": 156780181,
-"progress": 100
+"total": 156780181
+},
+"generation_config.json": {
+"loaded": 1900,
+"total": 1900
+},
+"tokenizer.json": {
+"loaded": 2128494,
+"total": 2128494
+},
+"tokenizer_config.json": {
+"loaded": 835,
+"total": 835
+},
+"preprocessor_config.json": {
+"loaded": 339,
+"total": 339
+}
+}
 },
 {
-"t": 9327,
+"t": 11362,
+"status": "progress",
+"name": "Xenova/whisper-small.en",
+"file": "onnx/decoder_model_merged_quantized.onnx",
+"progress": 100,
+"loaded": 156780181,
+"total": 156780181
+},
+{
+"t": 11551,
 "status": "done",
 "name": "Xenova/whisper-small.en",
 "file": "onnx/decoder_model_merged_quantized.onnx"
 },
 {
-"t": 10171,
+"t": 12181,
 "status": "ready",
 "task": "automatic-speech-recognition",
 "model": "Xenova/whisper-small.en"
 },
 {
-"t": 10172,
+"t": 12181,
 "status": "ready",
 "name": "Xenova/whisper-small.en"
 }

@@ -665,6 +665,14 @@ Found by the harness and confirmed by the reviewer: `MonacoSurface`'s worker fac
 
 The delta goes to review round 2 as a delta review.
 
+### A4. Architect ruling 2026-11-29 (U2, H4 on the oracle, not the product)
+Under transformers.js 4.3.2, `tokenizer.json` sends a content-length: 38 progress events, a constant total of 2,128,494, and a first event of 54,386 of 2,128,494. `_trackLoad`'s sized rule counts it unchanged, and O2 verified the fraction through the real store. H4's purpose ("would need a code change") is not met. Instead of holding: the BF-1011 recorded-stream oracle's sized set becomes the two ONNX files plus `tokenizer.json`, selected by name (`totals.size` 3, `truth` over those three). The test title says "sized-file bytes". The aid's `fixture_stops` requires `tokenizer.json` to be sized, and `fixture-write` takes `--note`. The review aid's `fixture-check` is no longer the check of the 3.8.1 shape: the 3.8.1 fixture now fails it (MR4b).
+- **`## Tests`, "No test logic changes":** add "and the BF-1011 recorded-stream oracle's sized set (A4)".
+- **M4 steps 1 and 5:** add `--note "<A4 note>"` to `fixture-write`.
+- **MR3:** adding `name` to the library's ready makes the test fail in the `secondOnnx..last` loop, where `fractionAt` throws `state ready at event <last-1>` (event 108 on the 4.3.2 fixture; event 123 on the 3.8.1 fixture with the original test: control run `m4b-mr3-control-base.txt`); the contract's "fails at the 0.99 assertion" was a prediction; the restore passes.
+- **New row MR4b:** the amended aid on `$RUN\fixture-3.8.1.json` must exit 1, and every stop names `tokenizer.json`.
+- **M4 step 8, deletion stop:** the re-recorded fixture is the second expected file over 200 deletions (558 deletions and 1,059 additions: a wholesale re-recording, byte for byte what `fixture-write` produces from `$RUN\bench\u2-small-cold-progress.raw.json`); the lock (308) is the other. The stop does not apply to either, and the orchestrator's pre-commit deletion check expects both; any other file over 200 deletions is still a stop.
+
 ## Appendix A — the review aid (`$AIDS`, not a repository file)
 
 Write byte for byte. Python 3.10+, standard library only. Run with `-I`.
