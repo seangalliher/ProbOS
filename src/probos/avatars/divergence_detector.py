@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Final
 if TYPE_CHECKING:
     from probos.runtime import ProbOSRuntime
     from probos.crew_profile import EmotionProfile  # AD-737
+    from probos.audio.tts.delivery import SpeechDelivery  # BF-1012
 
 logger = logging.getLogger(__name__)
 
@@ -150,8 +151,9 @@ _TAG_STRIP_RE: Final[re.Pattern[str]] = re.compile(
 class DivergenceResult:
     """Result of comparing intent self-tag against applied modulation.
 
-    All fields required (no defaults) -- frozen-dataclass field-ordering
-    discipline preserved.
+    The first five fields are required; ``corrected`` (AD-722a-4) and
+    ``delivery`` (BF-1012) are defaulted and come last -- frozen-dataclass
+    field-ordering discipline preserved.
 
     - ``intent_emotion``: parsed self-tag value (one of EmotionalIntent).
     - ``applied_fired_rules``: tuple from ModulationSnapshot.fired_rules.
@@ -176,6 +178,9 @@ class DivergenceResult:
     # The pre-correction result is preserved in runtime.divergence_results;
     # the post-correction is stored in runtime.divergence_corrections.
     corrected: bool = False
+    # BF-1012 (#1899): what the configured server voice can deliver of this intent's rule. READ-ONLY
+    # on trust and Hebbian (AD-727 rule 1, rule #8): attached after scoring; never read by either block.
+    delivery: "SpeechDelivery | None" = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -185,6 +190,7 @@ class DivergenceResult:
             "signed_divergence": self.signed_divergence,
             "magnitude": self.magnitude,
             "corrected": self.corrected,
+            "delivery": self.delivery.to_dict() if self.delivery is not None else None,
         }
 
 
@@ -216,14 +222,23 @@ class DivergenceHistoryEntry:
         Subject of every sentence is the REPLY / OUTPUT, never the agent.
         The phrasing mirrors ``_build_divergence_note_suffix()`` in
         ``cognitive_agent.py`` so the AD-727 regex test covers both.
+
+        BF-1012 (#1899): the rule check names rules; it never observed the
+        audio, so the note no longer says the modulation "came out as" them.
+        When the result carries a delivery plan, its sentences follow. The
+        entry is written at score time, before any audio exists, so they
+        speak of what the voice can deliver and never claim a synthesis.
         """
         applied = ", ".join(self.result.applied_fired_rules) or "no_rules_fired"
-        return (
-            f"Reply intended as `{self.result.intent_emotion}` "
-            f"came out as `{applied}` "
-            f"(signed divergence: {self.result.signed_divergence:+.2f}, "
-            f"match score: {self.result.match_score:.2f})."
+        note = (
+            f"Reply intended as `{self.result.intent_emotion}`: the rule check named `{applied}` "
+            f"(rule match {self.result.match_score:.2f}, "
+            f"signed divergence {self.result.signed_divergence:+.2f})."
         )
+        if self.result.delivery is not None:
+            from probos.audio.tts.delivery import describe_delivery
+            note += " " + describe_delivery(self.result.delivery, report_missing_synthesis=False)
+        return note
 
 
 def parse_intent_self_tag(
@@ -387,6 +402,19 @@ def _resolve_voice_profile_for_intent(runtime: Any, agent_id: str) -> Any:
     return SimpleNamespace(pitch=1.0, rate=1.0, volume=1.0)
 
 
+def _plan_delivery(runtime: Any, agent_id: str, emotion_v1: str) -> "SpeechDelivery | None":
+    """BF-1012: the delivery plan for this reply, or ``None``. Tier-2 log-and-degrade: a failure
+    costs the note its delivery line, never the check, the trust write or the Hebbian write."""
+    try:
+        import time as _time
+        from probos.audio.tts.delivery import plan_speech_delivery
+        tts_cfg = getattr(getattr(runtime, "config", None), "tts", None)
+        return plan_speech_delivery(tts_cfg, emotion_v1, planned_at=_time.time())
+    except Exception:
+        logger.warning("BF-1012: delivery planning failed for agent=%s; the note omits it", agent_id, exc_info=True)
+        return None
+
+
 def apply_divergence_check(
     runtime: "ProbOSRuntime | Any",
     agent_id: str,
@@ -412,6 +440,13 @@ def apply_divergence_check(
       - asymmetric trust update gated by negative/positive thresholds
       - Hebbian edge ``(agent_id, "avatar:emotion:NAME", REL_AVATAR_INTENT)``
 
+    BF-1012 (#1899): the stored result also carries ``delivery`` (what the
+    configured server voice can deliver of the intent's rule), attached after
+    scoring; the trust and Hebbian updates read only the match, signed divergence
+    and magnitude. When the reply has no parsed intent or no applied modulation,
+    the agent's previous ``runtime.divergence_results`` entry is dropped so it
+    cannot stand in for this reply.
+
     AD-727 rule #1 inheritance: this wiring touches trust + Hebbian
     because the signal is REASONING-vs-OUTPUT (intent self-tag vs.
     deterministic modulation projection). It never compares image to
@@ -426,6 +461,9 @@ def apply_divergence_check(
         Test fakes MAY omit; production runtime allocates in startup.
       - ``runtime.divergence_history`` (optional): mutable ``dict[str, deque]``.
         Same shape as ``divergence_results``; test fakes MAY omit.
+      - ``runtime.config.tts`` (optional, BF-1012): a ``TTSConfig``. Accessed via
+        ``getattr(..., None)``; anything else, or absent, leaves the result's
+        ``delivery`` as ``None`` (test fakes MAY omit).
       No ``ProbOSRuntime`` Protocol exists today (only the concrete class at
       ``runtime.py:200``). Promotion to a Protocol is deferred until a second
       detector needs the same shape (forward marker: AD-737a-1).
@@ -460,6 +498,12 @@ def apply_divergence_check(
     snap = getattr(agent, "_last_self_avatar_snap", None)
     modulation = getattr(snap, "applied_modulation", None) if snap is not None else None
     if intent is None or modulation is None:
+        # BF-1012 (#1899): this reply has no check, so the previous reply's result must not stand in
+        # for it: step_9 would send its emotion to TTS and the next-turn note would call it "your last
+        # reply". Trust, Hebbian and history are untouched on this path, as before.
+        stale = getattr(runtime, "divergence_results", None)
+        if stale is not None:
+            stale.pop(agent_id, None)
         return stripped
 
     # AD-722a-7 / AD-737: recompute the modulation with the parsed
@@ -489,6 +533,9 @@ def apply_divergence_check(
     )
     if resolved_v1 != intent:
         result = dataclasses.replace(result, intent_emotion=intent)
+    # BF-1012 (#1899): the delivery record rides on the result; match, signed divergence and
+    # magnitude are already fixed above and the trust and Hebbian blocks below read only those.
+    result = dataclasses.replace(result, delivery=_plan_delivery(runtime, agent_id, resolved_v1))
 
     # Centralized per-agent store; volatile across restarts.
     div_results = getattr(runtime, "divergence_results", None)
