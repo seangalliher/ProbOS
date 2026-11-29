@@ -1,0 +1,46 @@
+# BF-1008 (#1881): Dependabot security updates only.
+# - Version updates are off: open-pull-requests-limit is 0 in every entry.
+# - Each lockfile directory gets ONE grouped security pull request for its minor and patch fixes; a fix that
+#   needs a major version matches no group and arrives as its own pull request.
+# - A Dependabot pull request is queue input, never merged as is (.github/agents/orchestrator.agent.md,
+#   Backlog Burn-Down Mode, Scope of work).
+# - Keep every ignore rule here, never in a comment command. tests/test_bf1008_dependabot_config.py guards
+#   this file.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      uv-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # pyproject.toml caps aiohttp below 3.13 (the discord extra) until #1881's aiohttp slice settles the cap.
+      # This rule only stops the pull requests the cap would refuse; the aiohttp alerts stay open. The rule
+      # and the cap move together (tests/test_bf1008_dependabot_config.py).
+      - dependency-name: "aiohttp"
+        versions: [">=3.13"]
+  - package-ecosystem: "npm"
+    directory: "/ui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      ui-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "npm"
+    directory: "/desktop"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
