@@ -180,7 +180,7 @@ class KokoroBackend:
         if outcome is None or outcome.audio is None:
             return None
         # AD-738g S3a: the worker's timing file rides with the audio; the route decides whether to use it.
-        return TTSResult(audio_bytes=outcome.audio, mime="audio/wav", timing=outcome.timing)
+        return TTSResult(audio_bytes=outcome.audio, mime="audio/wav", timing=outcome.timing, speed=speed)
 
     async def _speak(self, text: str, voice: str, speed: float) -> PiperOutcome | None:
         """The service's ``ok`` outcome (the WAV and its timing file, if any), or ``None`` after a WARNING:

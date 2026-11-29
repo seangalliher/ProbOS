@@ -202,3 +202,34 @@ def describe_delivery(
     if report_missing_synthesis and not synthesized:
         parts.append("No synthesis was recorded for this reply.")
     return " ".join(parts)
+
+
+def record_tts_synthesis(
+    runtime: Any, agent_id: str, *, backend: str, emotion: str | None,
+    speed: float | None, ok: bool, now: float,
+) -> None:
+    """BF-1012 M3: count one synthesized (or degraded) sentence for ``agent_id``. Volatile, one entry per
+    agent. A new record starts when the backend or emotion changes, or when the agent's current
+    delivery was planned after the record began (a newer reply). Tier-2: never raises into the route."""
+    try:
+        store = getattr(runtime, "tts_observations", None)
+        if not isinstance(store, dict):
+            return
+        results = getattr(runtime, "divergence_results", None)
+        current = results.get(agent_id) if isinstance(results, dict) else None
+        planned_at = getattr(getattr(current, "delivery", None), "planned_at", None)
+        prev = store.get(agent_id)
+        fresh = (
+            prev is None or prev.backend != backend or prev.emotion != emotion
+            or (planned_at is not None and prev.first_at < planned_at)
+        )
+        base = TtsObservation(backend, emotion, None, 0, 0, now, now) if fresh else prev
+        store[agent_id] = TtsObservation(
+            backend=backend, emotion=emotion,
+            speed=speed if speed is not None else base.speed,
+            sentences_ok=base.sentences_ok + (1 if ok else 0),
+            sentences_degraded=base.sentences_degraded + (0 if ok else 1),
+            first_at=base.first_at, last_at=now,
+        )
+    except Exception:
+        logger.warning("BF-1012: TTS synthesis record failed for agent=%s", agent_id, exc_info=True)

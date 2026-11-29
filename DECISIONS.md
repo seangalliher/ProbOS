@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1012 -- the intent check's trust input stays as it was; what the voice delivered is a separate record, read-only on trust and Hebbian (2026-11-28, #1899)
+
+- *Scope.* `audio/tts/delivery.py` (new), `audio/tts/kokoro_backend.py` (`kokoro_speed`), `avatars/telemetry.py` (`intent_rule_factors`), `avatars/divergence_detector.py` (`DivergenceResult.delivery`, the early-return pop), `cognitive/cognitive_agent.py` (the note), `routers/avatars.py`, `audio/tts/backends.py`, `runtime.py`. Contract `prompts/bf-1012-kokoro-intent-speed-and-delivery.md`.
+- *D1.* Kokoro speed = base × the manifest rule rate, clamped. One table for the browser, the check and Kokoro. Piper keeps AD-738e-1's table, because its `noise_scale` has no Kokoro analogue.
+- *D2.* Trust and Hebbian weights keep reading the rule match, which is unchanged. The issue asked that they read a corrected score. They do not: a voice's limits are renderer facts, and AD-727 rule 1 and rule #8 keep renderer facts off trust. The match has never moved trust (magnitude is always 0). Making it meaningful is a separate Captain decision (#1899 follow-up b).
+- *D3.* Delivery is planned at score time and observed at the TTS route. Matching is by agent, backend, emotion and time, not by a per-reply token: AD-1371 S2 adds per-reply keying.
+- *D4.* `audio` may import exactly one name from `avatars`: `probos.avatars.telemetry.intent_rule_factors`, the AD-722-1 manifest's one reader, in `kokoro_backend.py` and `delivery.py`. AD-738g S3a Decision 3 banned every `audio → avatars` edge because `avatars/rhubarb_backend.py` imports `audio.tts.resident`. That cycle needs `telemetry` to load an `audio` module. `tests/test_ad738g_s3a_synthesizer_lipsync.py` now pins the exact allowlist (v3) and checks in a fresh interpreter that `telemetry` loads none (v3b, v3c). A shared leaf loader was rejected: it rewrites AD-722-1's loader, which `test_ad722a7_intent_actuator.py:74` patches. Side effect: `create_app` now reads `ui/src/audio/modulation_manifest.json` at boot (`api.py:258-265` → `routers/avatars.py:17` → `audio/tts/__init__.py:9` → `kokoro_backend.py:30`). The fail-loud check in `telemetry.py:116-121` therefore fires at boot, not at the first telemetry use.
+- *Reversal.* Revert the commits. No persisted format changes: `divergence_*` and `tts_observations` are volatile.
+
 ### Gate reliability -- four test-only repairs for failures seen under gate load (2026-11-28, #1820 bf-983 F1, #1876 G2, G3, G4)
 
 - *Scope.* Tests only:

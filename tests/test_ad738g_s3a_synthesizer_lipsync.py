@@ -13,6 +13,7 @@ import ast
 import io
 import json
 import logging
+import subprocess
 import sys
 import wave
 from pathlib import Path
@@ -112,18 +113,59 @@ def test_v2_each_vocabulary_symbol_has_its_key(symbol: str) -> None:
     assert EXPECTED[symbol] is None or EXPECTED[symbol] in get_args(OculusViseme)
 
 
-def test_v3_no_module_under_audio_imports_the_avatar_package() -> None:
-    # Decision 3: avatars/rhubarb_backend.py imports probos.audio.tts.resident; the reverse edge would be a cycle.
-    offenders = []
+# Decision 3 (AD-738g S3a), narrowed by BF-1012 (#1899, DECISIONS "BF-1012" D4): avatars/rhubarb_backend.py
+# imports probos.audio.tts.resident, so an audio -> avatars edge becomes a cycle as soon as the avatars module
+# it names loads any probos.audio module. audio may import exactly one avatars name: the AD-722-1 manifest
+# rule read. test_v3b pins that its module loads no audio module. Any other audio -> avatars import fails here,
+# and so does an allowed import that disappears (equality, not subset).
+_AUDIO_TO_AVATARS_ALLOWED = {
+    ("src/probos/audio/tts/delivery.py", "probos.avatars.telemetry", "intent_rule_factors"),
+    ("src/probos/audio/tts/kokoro_backend.py", "probos.avatars.telemetry", "intent_rule_factors"),
+}
+
+
+def test_v3_audio_imports_from_avatars_only_the_manifest_rule_read() -> None:
+    found: set[tuple[str, str, str]] = set()
     for path in sorted((_REPO / "src" / "probos" / "audio").rglob("*.py")):
+        rel = path.relative_to(_REPO).as_posix()
         for node in ast.walk(ast.parse(path.read_bytes())):
-            names = (
-                [alias.name for alias in node.names] if isinstance(node, ast.Import)
-                else [node.module] if isinstance(node, ast.ImportFrom) and node.module else []
-            )
-            if any(name == "probos.avatars" or name.startswith("probos.avatars.") for name in names):
-                offenders.append(path.relative_to(_REPO).as_posix())
-    assert offenders == []
+            if isinstance(node, ast.Import):
+                found |= {(rel, a.name, "*") for a in node.names
+                          if a.name == "probos.avatars" or a.name.startswith("probos.avatars.")}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "probos.avatars" or node.module.startswith("probos.avatars."):
+                    found |= {(rel, node.module, a.name) for a in node.names}
+                elif node.module == "probos":
+                    found |= {(rel, "probos.avatars", "*") for a in node.names if a.name == "avatars"}
+    assert found == _AUDIO_TO_AVATARS_ALLOWED
+
+
+_AUDIO_OR_LIPSYNC = (
+    "import json, sys; sys.path.insert(0, sys.argv[1]); import importlib; importlib.import_module(sys.argv[2]); "
+    "print(json.dumps(sorted(m for m in sys.modules if m == 'probos.audio' or m.startswith('probos.audio.') "
+    "or m in ('probos.avatars.rhubarb_backend', 'probos.avatars.phoneme_visemes'))))"
+)
+
+
+def _fresh_import(module: str) -> list[str]:
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _AUDIO_OR_LIPSYNC, str(_REPO / "src"), module],
+        capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_v3b_the_allowed_avatars_module_loads_no_audio_module() -> None:
+    # The property that keeps the v3 exception cycle-free: importing it alone loads no audio module.
+    assert _fresh_import("probos.avatars.telemetry") == []
+
+
+@pytest.mark.parametrize("entry", ["probos.avatars.rhubarb_backend", "probos.audio.tts"])
+def test_v3c_each_end_of_the_edge_imports_first_in_a_fresh_interpreter(entry: str) -> None:
+    # The seam itself: rhubarb_backend -> audio.tts.resident -> audio.tts/__init__ -> kokoro_backend
+    # -> avatars.telemetry, and the reverse entry point.
+    _fresh_import(entry)  # a cycle shows as a non-zero exit
 
 
 def test_w14_the_worker_and_probos_agree_on_the_file_name_and_version() -> None:

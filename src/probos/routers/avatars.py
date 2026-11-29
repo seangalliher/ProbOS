@@ -269,11 +269,16 @@ async def _synthesize_tts_impl(req: Request, runtime: Any) -> dict[str, Any]:
     # does; Piper and null ignore it). Tier-1 boundary validation, as for ``voice_name``: a
     # malformed, overlong or unknown id means no role, never an error.
     agent_type: str | None = None
+    speaker_id: str | None = None
     agent_id = payload.get("agent_id")
     if isinstance(agent_id, str) and agent_id.strip() and len(agent_id) <= 128:
         agent = runtime.registry.get(agent_id)
-        if agent is not None and isinstance(agent.agent_type, str) and agent.agent_type:
-            agent_type = agent.agent_type
+        if agent is not None:
+            # BF-1012 (#1899): a resolved id is the speaker whatever its role (below), so a
+            # crew member with no role still has its synthesis recorded.
+            speaker_id = agent_id
+            if isinstance(agent.agent_type, str) and agent.agent_type:
+                agent_type = agent.agent_type
 
     # BF-918 (#1626): a client that asks gets its visemes from POST /api/avatars/lipsync
     # while the audio plays, so rhubarb (0.85 s for one sentence, 2.8 s for seven,
@@ -298,6 +303,13 @@ async def _synthesize_tts_impl(req: Request, runtime: Any) -> dict[str, Any]:
     role_kwargs: dict[str, str] = {} if agent_type is None else {"agent_type": agent_type}
     result = await backend.synthesize(text, emotion=emotion, voice_override=voice_name, **role_kwargs)
     synthesized = time.perf_counter()
+    if speaker_id is not None:
+        # BF-1012 (#1899): what was synthesized for this speaker, for the next-turn note.
+        from probos.audio.tts.delivery import record_tts_synthesis
+        record_tts_synthesis(
+            runtime, speaker_id, backend=backend.name, emotion=emotion,
+            speed=result.speed if result is not None else None, ok=result is not None, now=time.time(),
+        )
     if result is None:
         logger.info(
             "BF-918: tts route chars=%d synth_ms=%.0f result=degraded",

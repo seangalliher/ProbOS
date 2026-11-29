@@ -7151,7 +7151,8 @@ class CognitiveAgent(BaseAgent):
         constructions like *"Your last reply was intended as X; the rule
         check named Y"*. BF-1012 (#1899): the rule check names rules, it does
         not observe the audio; when the result carries a delivery plan, a
-        ``Delivery: ...`` line says what the voice can deliver (see
+        ``Delivery: ...`` line says what the voice can deliver and, when the
+        TTS route recorded this reply's synthesis, what it synthesized (see
         ``audio/tts/delivery.py``). Forbidden constructions: *"You sounded ..."*,
         *"You came across as ..."*, *"Your tone was ..."*, *"You seem ..."*.
 
@@ -7177,8 +7178,12 @@ class CognitiveAgent(BaseAgent):
             )
             delivery = getattr(result, "delivery", None)
             if delivery is not None:
-                from probos.audio.tts.delivery import describe_delivery
-                text += "  " + describe_delivery(delivery, None, report_missing_synthesis=True) + "\n"
+                from probos.audio.tts.delivery import describe_delivery, matching_observation
+                observations = getattr(rt, "tts_observations", None)
+                seen = observations.get(self.id) if isinstance(observations, dict) else None
+                text += "  " + describe_delivery(
+                    delivery, matching_observation(delivery, seen), report_missing_synthesis=True,
+                ) + "\n"
             return text
         except Exception:
             logger.debug(
