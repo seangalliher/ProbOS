@@ -97,6 +97,7 @@ import {
 } from '../audio/transformersStt';
 import { ProfileChatTab } from '../components/profile/ProfileChatTab';
 import { useStore } from '../store/useStore';
+import { recordedWhisperLoad } from './fixtures/bf1011ProgressStream';
 
 /** Minimal MessageChannel-free fake Worker (verbatim from transformersStt.bf301.test.tsx). */
 class FakeWorker {
@@ -137,7 +138,10 @@ class FakeWorker {
 // Extends bf294's setDefaultFetch with the ad826 voice-health branch: a
 // transformers-primary + healthy engine, so the PTT handler takes the REAL
 // `armTransformersStt` branch instead of falling through to browser SR.
-function setDefaultFetch(primary: 'transformers' | 'browser' = 'transformers'): void {
+function setDefaultFetch(
+  primary: 'transformers' | 'browser' = 'transformers',
+  model: string = 'Xenova/whisper-tiny.en',
+): void {
   global.fetch = vi.fn((url: any) => {
     const target = String(url);
     if (target.endsWith('/api/voice/health')) {
@@ -148,7 +152,7 @@ function setDefaultFetch(primary: 'transformers' | 'browser' = 'transformers'): 
           engine: primary,
           backend_available: true,
           healthy: true,
-          model: 'Xenova/whisper-tiny.en',
+          model,
         }),
       }) as any;
     }
@@ -569,5 +573,129 @@ describe('#787 voice end-to-end smoke (REAL ProfileChatTab ↔ REAL transformers
       worker.emit({ ...identity, type: 'complete', outcome: 'success', sequence: 4 });
     });
     expect(screen.getByTestId('mic-indicator').getAttribute('data-bf294-state')).toBe('idle');
+  });
+
+  it('BF-1011 chain: configured model → init → real-shape progress → bar → ready → tooltip; failure → visible error → retry', async () => {
+    const MEDIUM = 'Xenova/whisper-medium.en';
+    const workerReady = { status: 'ready', name: MEDIUM };
+    const mic = (): HTMLElement => screen.getByTestId('mic-indicator');
+    const bar = (): HTMLElement | null => screen.queryByTestId('bf301-progress');
+    const badge = (): HTMLElement | null => screen.queryByTestId('bf1011-stt-error');
+    const press = (): void => { fireEvent.click(screen.getByLabelText('Voice input')); };
+    const progress = (worker: FakeWorker, event: Record<string, unknown>): void => {
+      act(() => worker.emit({ type: 'progress', event }));
+    };
+    const posts = () => vi.mocked(global.fetch).mock.calls.filter(([, options]) => options?.method === 'POST');
+    // Each sub-case starts from a page that has not read the configured model: the reset is
+    // done WITHOUT priming, which undoes the beforeEach prime, then a fresh fake worker is set.
+    const restart = async (): Promise<void> => {
+      cleanup();
+      FakeWorker.instances = [];
+      pcm.handlers.length = 0;
+      _resetTransformersStt();
+      _setTransformersWorkerOverride(() => new FakeWorker() as unknown as Worker);
+      setDefaultFetch('transformers', MEDIUM);
+      render(<ProfileChatTab agentId="chain" />);
+      await flushMicrotasks();
+    };
+    const pressAndInit = async (): Promise<FakeWorker> => {
+      // 1. The press creates the worker but posts nothing: the configured model is not known yet.
+      press();
+      const worker = FakeWorker.instances[FakeWorker.instances.length - 1];
+      expect(worker.posted).toEqual([]);
+      // 2. The health read lands, and init carries the configured model.
+      await flushMicrotasks();
+      expect(worker.posted).toEqual([{ type: 'init', model: MEDIUM }]);
+      return worker;
+    };
+
+    // Sub-case 1: the recorded load of whisper-small.en, replayed for the configured model.
+    await restart();
+    expect(screen.getByLabelText('Voice input').getAttribute('title'))
+      .toBe('Voice input (transformers · model not loaded yet)');
+    const worker = await pressAndInit();
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(mic()).toHaveAttribute('data-bf294-state', 'listening');
+    expect(bar()).not.toBeNull();
+    expect(bar()!.hasAttribute('aria-valuenow')).toBe(false);
+
+    // 3. Replay in parts: up to the first .onnx progress event (no percentage yet), then one by one.
+    const stream = recordedWhisperLoad(MEDIUM);
+    expect(stream[stream.length - 1]).toEqual(workerReady);
+    const loading = stream.slice(0, -1);
+    const firstOnnx = loading.findIndex(event => event.status === 'progress' && String(event.file).endsWith('.onnx'));
+    expect(firstOnnx).toBeGreaterThan(0);
+    act(() => { for (const event of loading.slice(0, firstOnnx)) worker.emit({ type: 'progress', event }); });
+    expect(bar()).not.toBeNull();
+    expect(bar()!.hasAttribute('aria-valuenow')).toBe(false);
+    const seen: number[] = [];
+    for (const event of loading.slice(firstOnnx)) {
+      progress(worker, event);
+      const now = bar()?.getAttribute('aria-valuenow');
+      expect(now).toEqual(expect.any(String));
+      expect(Number(now)).toBeGreaterThanOrEqual(seen[seen.length - 1] ?? 0);
+      expect(Number(now)).toBeLessThanOrEqual(99);
+      seen.push(Number(now));
+    }
+    expect(seen.some(value => value > 0 && value < 99)).toBe(true);
+    // Both model files are in, but the pipeline is not: still loading, at 99%.
+    expect(seen[seen.length - 1]).toBe(99);
+    expect(bar()!.getAttribute('title')).toBe(`Loading STT model ${MEDIUM}: 99%`);
+
+    // 4. The worker's own ready ends the load. While listening the title is "Stop listening",
+    // so stop first to read the tooltip: it names the loaded model.
+    progress(worker, workerReady);
+    expect(bar()).toBeNull();
+    fireEvent.click(screen.getByLabelText('Stop listening'));
+    expect(screen.getByLabelText('Voice input').getAttribute('title'))
+      .toBe(`Voice input (transformers · ${MEDIUM})`);
+
+    // Sub-case 2 (load failure): shown by name, the capture ends without text, the next press retries.
+    await restart();
+    const failing = await pressAndInit();
+    progress(failing, { status: 'error' });
+    expect(mic()).toHaveAttribute('data-bf294-state', 'idle');
+    expect(badge()?.textContent).toContain(MEDIUM);
+    expect(badge()?.textContent).toContain('failed to load');
+    expect(screen.getByPlaceholderText('Message...')).toHaveValue('');
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(posts()).toEqual([]);
+    press();
+    await flushMicrotasks();
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: MEDIUM });
+    expect(badge()).toBeNull();
+
+    // Sub-case 3 (A1): the model loads but cannot transcribe. The worker is retired, the error is
+    // shown by name, the capture ends without text, and the next press starts a fresh worker.
+    await restart();
+    const loaded = await pressAndInit();
+    progress(loaded, workerReady);
+    expect(bar()).toBeNull();
+    const tap = pcm.handlers.find((h) => typeof h?.onSpeechStart === 'function');
+    expect(tap).toBeTruthy();
+    act(() => {
+      tap.onSpeechStart(0);
+      tap.onFrame(new Float32Array([1, 2]), 16000);
+      tap.onSpeechEnd(100);
+    });
+    const job = loaded.posted.find((m) => m.type === 'transcribe');
+    expect(job).toBeTruthy();
+    const identity = { captureId: job.captureId, jobId: job.jobId };
+    act(() => loaded.emit({ ...identity, type: 'transcribing', active: true, sequence: 1 }));
+    expect(mic()).toHaveAttribute('data-bf294-state', 'processing');
+    act(() => loaded.emit({ ...identity, type: 'complete', outcome: 'error', reason: 'inference', sequence: 2 }));
+    expect(mic()).toHaveAttribute('data-bf294-state', 'idle');
+    expect(badge()?.textContent).toContain('loaded but could not transcribe');
+    expect(badge()?.textContent).toContain(MEDIUM);
+    expect(loaded.terminated).toBe(true);
+    expect(screen.getByPlaceholderText('Message...')).toHaveValue('');
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(posts()).toEqual([]);
+    press();
+    await flushMicrotasks();
+    expect(FakeWorker.instances).toHaveLength(2);
+    expect(FakeWorker.instances[1].posted[0]).toEqual({ type: 'init', model: MEDIUM });
+    expect(badge()).toBeNull();
   });
 });
