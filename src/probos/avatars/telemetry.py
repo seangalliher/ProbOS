@@ -272,6 +272,27 @@ INTENT_RULES: dict[str, dict[str, Any]] = {
 }
 
 
+@dataclass(frozen=True)
+class IntentRuleFactors:
+    """BF-1012 (#1899): one intent rule's multiplicative factors (``intent_rules`` in the manifest)."""
+
+    rate: float
+    pitch: float
+    volume: float
+
+
+def intent_rule_factors(emotion: str | None) -> IntentRuleFactors | None:
+    """BF-1012 (#1899): the manifest rule for a v1 emotion name, or ``None`` for ``None``, ``""`` or an
+    unknown name. Pure; the one public read of ``INTENT_RULES`` for the TTS backends and the delivery
+    record, so they and the browser read one table."""
+    if not emotion:
+        return None
+    rule = INTENT_RULES.get(emotion)
+    if rule is None:
+        return None
+    return IntentRuleFactors(rate=rule["rate"], pitch=rule["pitch"], volume=rule["volume"])
+
+
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
     lo, hi = bounds
     return max(lo, min(hi, value))

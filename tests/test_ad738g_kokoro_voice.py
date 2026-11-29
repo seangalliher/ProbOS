@@ -471,7 +471,7 @@ async def test_b3_emotion_scales_the_speed_within_kokoros_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert kokoro_speed(1.0, None) == 1.0
-    assert kokoro_speed(1.0, "concerned") == pytest.approx(1 / 1.05)
+    assert kokoro_speed(1.0, "concerned") == pytest.approx(0.92)  # BF-1012 (#1899): base times the manifest rule rate, no longer base / Piper length_scale
     assert kokoro_speed(2.0, "excited") == 2.0
     assert kokoro_speed(0.5, "concerned") == 0.5
 
@@ -769,7 +769,7 @@ async def test_t1_post_tts_speaks_kokoro_through_the_real_worker_loop(
     assert len(calls) == 1
     assert calls[0]["voice"] == "bm_fable"
     assert calls[0]["lang"] == "en-gb"
-    assert calls[0]["speed"] == pytest.approx(1 / 1.05)
+    assert calls[0]["speed"] == pytest.approx(0.92)  # BF-1012 (#1899): base times the manifest rule rate, no longer base / Piper length_scale
 
 
 @pytest.mark.asyncio
