@@ -3,12 +3,13 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-28
 **Revised by:** the orchestrator, 2026-11-29, after the base moved (BF-1008 batches B to G merged). Re-verified on main `a787a618`: the independent oracle applies all 28 edits (3 new files) to that tree; of the 51 repo paths the contract names, 42 have no commit since `3e286500`, 4 are the files it creates, and 5 changed (the four tracker files, which P-T1 and P-T2 now anchor on the newest entries, BF-1008 batch G, and `src/probos/runtime.py`, two additions before every anchor of this contract: a `TYPE_CHECKING` import and five lines near line 937, commit `cfa126be`); the `runtime.py` line numbers of section 14 and the one in the Problem table (`runtime.py:2203`, now `runtime.py:2209`) are mapped through that diff and read the same. The two tracker entries carry the build date, 2026-11-29, not the drafting date. The test count is 27 functions (43 cases), counted from the built file; the draft said 26. No behaviour or test of the contract changed.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29: the round-1 repair (R1) of review round 1's findings 1 to 6, each reproduced on the T_review tree `70fee374`. `WardRoomRouter.deliver_bridge_alert` returns whether the Ward Room thread was posted, and logs rather than raises a failed notification or audit row after the post (P-W1); the watch counts a key as raised only on True, signals its first reading before it delivers, and never lets an incomplete reading lower or resolve a raised key; the alert's commit date never aborts it (P-B1, P-B3); two narrow protocols replace the concrete service and the `Any` router; the trackers say the alert and the doctor share thresholds, not every outcome. Finding 7 goes to the BF-1009 wave's follow-up issue.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29: the round-2 repair (R2) of review round 2's finding 1 (P2, injected only, a regression of R1), reproduced on T_review2 `ef8db88d` with the real `WardRoomService`. `ThreadManager.create_thread` commits before its unguarded thread-created event and checks, so a raise there made `deliver_bridge_alert` report a stored thread refused, and the watch posted it again. The router now looks the thread up (`list_threads`) when `create_thread` raises, and a stored thread counts as posted (P-W1); one real-store test, one router test with three cases, six mutation rows. The root, the unguarded tail of `create_thread` for its 37 call sites, goes to its own issue (section 16).
 **Status:** ready to build. **Owning issue:** #1895 (BF-1009). No commit or PR closes it; the orchestrator closes it after the merge.
 **Base:** main after #1881 (BF-1008 batch A) merges. Drafted on main `3e286500`; re-verified on main `a787a618` (see Revised by). BF-1008 touches none of this contract's code files; only the tracker anchors P-T1 and P-T2 depend on it. **Number:** BF-1009 (issue title). No AD.
 **Dependencies:** none beyond the base.
-**Estimated tests:** 31 new tests (52 cases) in 1 new file, `tests/test_bf1009_records_history_alert.py`, and 2 new tests (3 cases) in `tests/test_bridge_alerts.py` (P-W3). Realigned with the move: 2 patch targets in `tests/test_bf957_records_git_signal.py`, 2 rows in `tests/test_bf892_spawn_env_guard.py`, 2 rows in `tests/fixtures/ad1346_effect_census.py`, 2 assertions in `tests/test_ad1346_admission_effect_census.py`, and 1 comment in `tests/test_ad1152_agentic_correlation.py`. 0 removed.
+**Estimated tests:** 32 new tests (53 cases) in 1 new file, `tests/test_bf1009_records_history_alert.py`, and 3 new tests (6 cases) in `tests/test_bridge_alerts.py` (P-W3). Realigned with the move: 2 patch targets in `tests/test_bf957_records_git_signal.py`, 2 rows in `tests/test_bf892_spawn_env_guard.py`, 2 rows in `tests/fixtures/ad1346_effect_census.py`, 2 assertions in `tests/test_ad1346_admission_effect_census.py`, and 1 comment in `tests/test_ad1152_agentic_correlation.py`. 0 removed.
 **Line endings:** every touched tracked file is `i/lf w/crlf` (`git ls-files --eol`), and the blocks below are LF, so match after normalising. All new text is ASCII. The one exception is P-T2's SEARCH, which carries the em dash of `## Era V — Civilization`; type it exactly as the file has it.
-**Scope:** one candidate, four commits, one review per round (round 2 re-reviews the whole candidate: R1 changes the router's return value, a contract outside the new modules), one canonical gate run by the main session.
+**Scope:** one candidate, four commits, one review per round (round 2 re-reviews the whole candidate: R1 changes the router's return value, a contract outside the new modules; round 3 re-reviews R2's delta: the router's lookup, its tests and the tracker sentences), one canonical gate run by the main session.
 
 ## 1. Problem
 
@@ -32,7 +33,7 @@
   - `RECORDS_OPERATOR_STEPS_URL` (#1760);
   - `_records_commit_date`, a module helper: a commit date the host cannot show is given as its raw timestamp, so the alert is still built.
 - **S3, the watch.** `src/probos/records_history_watch.py` holds `RecordsHistoryWatch`. It reads in a thread, bounded at 40 s, at start and every 600 s. It keeps at most one raised key and delivers through `WardRoomRouter.deliver_bridge_alert` (section 3). It depends on two narrow protocols, `RecordsHistoryAlerts` and `BridgeAlertDelivery`, not on the concrete service. `ProbOSRuntime.start` starts it after finalization, and `shutdown` stops it.
-- **S5, delivery is acceptance.** `deliver_bridge_alert` returns True only when the Ward Room thread was created (P-W1). A key counts as raised only then; a refused or raising delivery is logged once and asked again at the next recheck. After the post, a failed Captain notification or audit row is logged and the call still returns True, so a retry never posts twice. Every other caller ignores the value (section 15).
+- **S5, delivery is acceptance.** `deliver_bridge_alert` returns True only when the Ward Room thread was created (P-W1). A key counts as raised only then; a refused or raising delivery is logged once and asked again at the next recheck. After the post, a failed Captain notification or audit row is logged and the call still returns True, so a retry never posts twice. A `create_thread` that raises is looked up first (`list_threads`): it commits before its thread-created event and its checks, so a raise there can leave the thread stored, and a thread in the channel by the Captain's id with the posted title, created since the post began, counts as posted. Every other caller ignores the value (section 15).
 - **S4, the boot line.** `_boot_runtime` prints `_records_history_boot_lines(runtime, verbose)` after the pool summary. That waits at most 5 s for the watch's first reading and never raises.
 - **Nothing is repaired.** No path removes a lock, stages a file or commits (BF-957, decision 4).
 
@@ -45,6 +46,8 @@ Heavier designs rejected (one line each):
 - A second router method that reports acceptance: two delivery paths to keep in step for a value no caller reads today.
 - The watch posting to the Ward Room itself: a reach past the router, and the notification and audit row written twice over.
 - Re-delivering the first built alert on a retry: the retry would carry the old reading's lines (the ring-log cost of rebuilding is in §16).
+- Guarding the tail of `ThreadManager.create_thread` after its commit: the root, but it changes the error behaviour of 37 call sites in 24 files; it goes to its own issue (§16).
+- Returning True for every exception of `create_thread`: a failure before the commit would count as posted, and the alert would never reach the Ward Room.
 
 ## 3. Behaviour oracle (one recheck)
 
@@ -59,7 +62,7 @@ Heavier designs rejected (one line each):
 | warn or fail | `K == R` | none (stays raised) | `R` |
 | warn, not `complete` | `R` is the fail key | none: a part not read is no evidence of recovery, so an incomplete reading never lowers the level | `R` |
 | warn or fail | `K != R`, `is_suppressed(K)` | if `R` set, `resolve_alert(R)` first | None |
-| warn or fail | `K != R`, not suppressed | if `R` set, `resolve_alert(R)`; then `check_records_history` -> deliver each alert | `K` when the delivery returned True (the thread was posted); None when it returned False or raised (WARNING once until a delivery is accepted; asked again at the next recheck), or when nothing was built |
+| warn or fail | `K != R`, not suppressed | if `R` set, `resolve_alert(R)`; then `check_records_history` -> deliver each alert | `K` when the delivery returned True (the thread was posted, or `create_thread` raised after storing it); None when it returned False or raised (WARNING once until a delivery is accepted; asked again at the next recheck), or when nothing was built |
 
 The first reading is signalled to `wait_first_reading` as soon as it is stored (or has failed), before any delivery is awaited, so the boot shows it while its alert is still on its way.
 
@@ -928,7 +931,9 @@ REPLACE:
         BF-1009: returns True when the Ward Room thread was created and False when it was not (no Ward Room, no
         suitable channel, or a failed post, each logged). A failed Captain notification or audit row after the post
         is logged and the call still returns True, so a caller that asks again on False never posts an alert twice.
-        A channel lookup that raises propagates; nothing has been posted then.
+        A channel lookup that raises propagates; nothing has been posted then. A ``create_thread`` that raises is
+        looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event and its
+        checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
         """
         from probos.bridge_alerts import AlertSeverity
 
@@ -946,18 +951,26 @@ REPLACE:
             return False
 
         # Post as Ship's Computer
+        title = f"[{alert.severity.value.upper()}] {alert.title}"
+        started = time.time()  # BF-1009: a thread this post stores is created at or after this instant
         try:
             await self._ward_room.create_thread(
                 channel_id=channel.id,
                 author_id="captain",
-                title=f"[{alert.severity.value.upper()}] {alert.title}",
+                title=title,
                 body=alert.detail,
                 author_callsign="Ship's Computer",
                 thread_mode="inform",
             )
         except Exception as e:
-            logger.warning("Bridge alert WR post failed: %s", e)
-            return False
+            if not await self._bridge_alert_thread_stored(channel.id, title, started):
+                logger.warning("Bridge alert WR post failed: %s", e)
+                return False
+            logger.warning(  # BF-1009: its event or checks after the commit failed; the thread is posted
+                "Bridge alert %s: the thread is stored, but create_thread raised after its commit: %s",
+                alert.alert_type,
+                e,
+            )
 
         # Captain notification for advisory/alert severity
         if alert.severity in (AlertSeverity.ADVISORY, AlertSeverity.ALERT):
@@ -984,6 +997,21 @@ REPLACE:
         except Exception:  # BF-1009: the thread is posted; raising writes no row either, and a retry would post twice
             logger.error("Bridge alert %s: posted, but its audit row was not written", alert.alert_type, exc_info=True)
         return True
+
+    async def _bridge_alert_thread_stored(self, channel_id: str, title: str, since: float) -> bool:
+        """BF-1009: whether a ``create_thread`` that raised had stored the alert's thread first.
+
+        ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
+        guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
+        thread is one in the channel by the Captain's id, with this title, created at or after ``since``. A lookup
+        that raises counts as not stored, and the caller asks again, as it did before this check.
+        """
+        try:
+            threads = await self._ward_room.list_threads(channel_id)
+        except Exception:  # BF-1009: log and degrade; not stored is the answer a caller can retry
+            logger.warning("Bridge alert: the thread of a failed post could not be looked up", exc_info=True)
+            return False
+        return any(t.author_id == "captain" and t.title == title and t.created_at >= since for t in threads)
 ```
 
 **P-W2** (`tests/test_bridge_alerts.py`, the import)
@@ -999,6 +1027,8 @@ REPLACE:
 """Tests for Bridge Alert Service (AD-410)."""
 
 import logging
+import time
+from types import SimpleNamespace
 
 import pytest
 ```
@@ -1050,6 +1080,35 @@ REPLACE:
         assert any(
             r.name == "probos.ward_room_router" and "records_history_stopped" in r.getMessage() for r in caplog.records
         )
+
+    @pytest.mark.parametrize("lookup", ["stored", "not stored", "lookup raises"])
+    async def test_a_post_that_raises_is_looked_up_and_counts_only_when_stored(self, lookup, caplog):
+        """BF-1009: create_thread can raise after its commit; only a thread the lookup finds counts as posted."""
+        title = "[ALERT] Ship's Records git: history has stopped"
+        later, earlier = time.time() + 60.0, time.time() - 60.0
+        near_misses = [  # each differs from the posted thread in one field
+            SimpleNamespace(author_id="captain", title=title, created_at=earlier),
+            SimpleNamespace(author_id="captain", title="[ALERT] Another alert", created_at=later),
+            SimpleNamespace(author_id="crew-1", title=title, created_at=later),
+        ]
+        stored = [SimpleNamespace(author_id="captain", title=title, created_at=later)] if lookup == "stored" else []
+        ward_room, event_log, notify_fn = _bf1009_ward_room(), MagicMock(spec=EventLog), MagicMock()
+        event_log.log = AsyncMock()
+        ward_room.create_thread = AsyncMock(side_effect=RuntimeError("the thread-created listener failed"))
+        ward_room.list_threads = AsyncMock(
+            return_value=near_misses + stored,
+            side_effect=RuntimeError("database is locked") if lookup == "lookup raises" else None,
+        )
+        caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
+
+        posted = await _bf1009_router(ward_room, event_log, notify_fn).deliver_bridge_alert(_bf1009_alert())
+
+        ward_room.list_threads.assert_awaited_once_with("ship-ch")
+        assert posted is (lookup == "stored")
+        assert (notify_fn.call_count, event_log.log.await_count) == ((1, 1) if lookup == "stored" else (0, 0))
+        messages = [r.getMessage() for r in caplog.records if r.name == "probos.ward_room_router"]
+        assert any("WR post failed" in m for m in messages) is (lookup != "stored")
+        assert any("raised after its commit" in m for m in messages) is (lookup == "stored")
 
 
 def _bf1009_alert() -> BridgeAlert:
@@ -1642,6 +1701,7 @@ from probos.bridge_alerts import (
 from probos.config import RecordsConfig, SystemConfig
 from probos.doctor import iter_checks
 from probos.doctor.protocol import CheckOutcome, DoctorContext
+from probos.events import EventType
 from probos.knowledge.records_git_reading import (
     LEVEL_FAIL,
     LEVEL_OK,
@@ -1658,6 +1718,7 @@ from probos.knowledge.records_git_reading import (
 )
 from probos.knowledge.records_store import RecordsStore
 from probos.records_history_watch import RecordsHistoryWatch, start_records_history_watch
+from probos.ward_room import WardRoomService
 from probos.ward_room_router import WardRoomRouter
 from tests.test_bf957_records_git_signal import _git, _isolate_git, _plant_lock
 
@@ -1762,7 +1823,10 @@ def _modes(service: BridgeAlertService) -> dict[str, str]:
 
 
 class _WardRoom:
-    """The Ward Room behind a real ``WardRoomRouter``: ``locked`` makes ``create_thread`` raise, as SQLite does."""
+    """The Ward Room behind a real ``WardRoomRouter``: ``locked`` makes ``create_thread`` raise, as SQLite does.
+
+    ``list_threads`` answers the router's lookup after a raising post, as ``WardRoomService.list_threads`` does.
+    """
 
     def __init__(self) -> None:
         self.threads: list[dict[str, Any]] = []
@@ -1777,8 +1841,11 @@ class _WardRoom:
     async def create_thread(self, **kwargs: Any) -> Any:
         if self.locked:
             raise RuntimeError("database is locked")
-        self.threads.append(kwargs)
+        self.threads.append({**kwargs, "created_at": time.time()})
         return SimpleNamespace(id=f"thread-{len(self.threads)}")
+
+    async def list_threads(self, channel_id: str) -> list[Any]:
+        return [SimpleNamespace(**t) for t in self.threads if t["channel_id"] == channel_id]
 
 
 class _EventLog:
@@ -1794,7 +1861,9 @@ class _EventLog:
         self.rows.append(kwargs)
 
 
-def _real_router(ward_room: _WardRoom, event_log: _EventLog, notified: list[dict[str, Any]]) -> WardRoomRouter:
+def _real_router(
+    ward_room: _WardRoom | WardRoomService, event_log: _EventLog, notified: list[dict[str, Any]]
+) -> WardRoomRouter:
     return WardRoomRouter(
         ward_room=ward_room,
         registry=MagicMock(),
@@ -2214,6 +2283,39 @@ async def test_through_the_real_router_the_alert_is_posted_exactly_once(tmp_path
     assert (watch.raised_key, len(event_log.rows)) == (STOPPED, 1 if failure == "post" else 0)
 
 
+async def test_a_post_that_raises_after_its_commit_is_posted_once_through_the_real_ward_room(tmp_path):
+    """The real Ward Room stores the thread, then its thread-created event raises: raised at once, posted once."""
+    repo = (await _store(tmp_path)).repo_path
+    _plant_lock(repo)
+
+    def emit(event_type: Any, data: dict[str, Any]) -> None:
+        if event_type == EventType.WARD_ROOM_THREAD_CREATED:
+            raise RuntimeError("the thread-created listener failed")
+
+    ward_room = WardRoomService(db_path=str(tmp_path / "ward_room.db"), emit_event=emit)
+    await ward_room.start()
+    try:
+        event_log, clock = _EventLog(), _Clock()
+        notified: list[dict[str, Any]] = []
+        service = BridgeAlertService(cooldown_seconds=300.0, resolve_clean_period=3600.0, clock=clock)
+        router = _real_router(ward_room, event_log, notified)
+        watch = RecordsHistoryWatch(_records(tmp_path), tmp_path, alerts=service, deliver=router.deliver_bridge_alert)
+
+        await watch.recheck()
+        assert watch.raised_key == STOPPED  # create_thread raised after its commit; the stored thread is posted
+        for _ in range(2):
+            clock.advance(600.0)  # past the 300 s cooldown
+            await watch.recheck()
+
+        ship = await ward_room.get_channel_by_type("ship")
+        assert ship is not None
+        threads = await ward_room.list_threads(ship.id)
+        assert [(t.author_id, t.title) for t in threads] == [("captain", "[ALERT] Ship's Records git: history has stopped")]
+        assert ([n["notification_type"] for n in notified], len(event_log.rows)) == (["action_required"], 1)
+    finally:
+        await ward_room.stop()
+
+
 async def test_no_path_of_the_change_removes_the_lock_or_commits(tmp_path):
     repo = (await _store(tmp_path)).repo_path
     lock = _plant_lock(repo)
@@ -2445,7 +2547,7 @@ REPLACE:
 
 **BF-1009 (2026-11-29), #1895 -- a stalled Ship's Records history now reaches the Captain: one Bridge alert, its own boot-summary line, and an automatic AD-580 resolution once the readings are back under their thresholds.**
 - **One reading.** BF-957's three readings (a stale `index.lock`, the uncommitted count, the last commit's age) move unchanged from the doctor's `records_git` check to `probos/knowledge/records_git_reading.py`, with the repository's pre-conditions. `probos doctor` prints the same text as before, and the watch reads the same module with the same thresholds. The doctor also warns on a part it could not read (no git, no commit yet); the alert does not raise on such a part.
-- **The alert.** `probos/records_history_watch.py` reads at boot and every 10 minutes, in a thread with a 40 s bound. A stale lock raises `records_history:stopped` (ALERT) and a warn reading `records_history:attention` (ADVISORY). The alert names the repository, the doctor's lines, the last commit's date (a date the host cannot show is given as its timestamp), the doctor's remediation and the operator steps on #1760. Each level is raised once and stays raised; it counts as raised only when `WardRoomRouter.deliver_bridge_alert` reports the Ward Room thread posted, and a refused post is asked again at the next recheck. After the post, a failed Captain notification or audit row is logged, not raised, so a retry never posts twice. A change of level resolves the old key and raises the new one; a complete reading under every threshold resolves it. A recurrence waits out AD-580's clean period after the previous raise, then is raised again. A failed or slow reading, or a repository that is not read, raises and resolves nothing; a part not read raises nothing, resolves nothing and never lowers the level. Nothing removes a lock or commits a backlog.
+- **The alert.** `probos/records_history_watch.py` reads at boot and every 10 minutes, in a thread with a 40 s bound. A stale lock raises `records_history:stopped` (ALERT) and a warn reading `records_history:attention` (ADVISORY). The alert names the repository, the doctor's lines, the last commit's date (a date the host cannot show is given as its timestamp), the doctor's remediation and the operator steps on #1760. Each level is raised once and stays raised; it counts as raised only when `WardRoomRouter.deliver_bridge_alert` reports the Ward Room thread posted, and a refused post is asked again at the next recheck. After the post, a failed Captain notification or audit row is logged, not raised, so a retry never posts twice. A post whose `create_thread` raises after its commit is looked up in the Ward Room, and a thread found there counts as posted. A change of level resolves the old key and raises the new one; a complete reading under every threshold resolves it. A recurrence waits out AD-580's clean period after the previous raise, then is raised again. A failed or slow reading, or a repository that is not read, raises and resolves nothing; a part not read raises nothing, resolves nothing and never lowers the level. Nothing removes a lock or commits a backlog.
 - **The boot summary.** A reading over a threshold prints its own lines after the pool summary in both modes; a healthy one prints with `--verbose` only. The boot waits at most 5 s for the watch's first reading and never fails on it.
 - **AD-580.** `BridgeAlertService.is_suppressed` answers without recording a detection, and `check_records_history` builds the alert. Found while drafting: `_should_emit` stamps a detection before its suppression check, so a resolved key never fires again through it; that is left for its own BF, and the watch does not depend on it.
 - **Tests.** `tests/test_bf1009_records_history_alert.py` (31 tests, 52 cases) and 2 router tests (3 cases) in `tests/test_bridge_alerts.py`. BF-957's two patch targets and the AD-1346 and BF-892 subprocess census rows follow the move (System 20, OutsideRuntime 5, 40 launches). Contract `prompts/bf-1009-records-history-alert.md`.
@@ -2474,7 +2576,7 @@ REPLACE:
 - *D4, nothing repaired.* No path removes a lock, stages a file or commits (BF-957, decision 4).
 - *D5, the boot line.* It comes from the watch's first reading, bounded at 5 s, and prints in both modes when a threshold is crossed. The watch starts in `ProbOSRuntime.start` after finalization, because tests run `finalize_startup` on stand-in runtimes.
 - *D6, no new configuration.* The interval is a constant (600 s); the thresholds stay BF-957's three fields.
-- *D7, delivery is acceptance.* `WardRoomRouter.deliver_bridge_alert` returns True only for a created thread, and False for no Ward Room, no channel or a failed post. After the post, a failed Captain notification (WARNING) or audit row (ERROR) is logged and the call still returns True, so a retry never posts twice; the row is missing in that case just as it was when the failure propagated. Its other callers ignore the value.
+- *D7, delivery is acceptance.* `WardRoomRouter.deliver_bridge_alert` returns True only for a created thread, and False for no Ward Room, no channel or a failed post. After the post, a failed Captain notification (WARNING) or audit row (ERROR) is logged and the call still returns True, so a retry never posts twice; the row is missing in that case just as it was when the failure propagated. Its other callers ignore the value. A `create_thread` that raises is looked up first (`list_threads`): it commits before its thread-created event and its checks, so a thread in the channel by the Captain's id with the posted title, created since the post began, counts as posted; a lookup that finds none, or raises, counts as not posted.
 - *Found, not changed.* `_should_emit` stamps a detection before checking suppression, so a resolved key never fires again through it, for every producer. Left for its own BF.
 - *Reversal.* Revert the batch's commits; the doctor's output is the same either way.
 
@@ -2515,12 +2617,18 @@ REPLACE:
 | W-M10 | same | delete `if not reading.complete and self._raised == RECORDS_HISTORY_KEYS[LEVEL_FAIL]:` and its `return` | `test_an_incomplete_reading_never_lowers_the_raised_level` |
 | W-M11 | same | `recheck`: delete the `self._first_done.set()` after `self._last = reading` (the `finally` keeps its own) | `test_the_boot_lines_show_a_reading_whose_alert_is_still_on_its_way[False]`, `[True]` |
 | B-M6 | `bridge_alerts.py` | `_records_commit_date`: `except (OverflowError, OSError, ValueError):` -> `except (OverflowError, ValueError):` | `test_a_commit_date_the_host_cannot_show_still_builds_the_alert[oserror]` |
-| G-M1 | `ward_room_router.py` | the `return False` after `Bridge alert WR post failed` -> `return True` | `test_delivery_reports_whether_the_thread_was_posted`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]` |
+| G-M1 | `ward_room_router.py` | the `return False` after `Bridge alert WR post failed` -> `return True` | `test_delivery_reports_whether_the_thread_was_posted`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]`, `test_a_post_that_raises_is_looked_up_and_counts_only_when_stored[not stored]` |
 | G-M2 | same | the audit row's `except Exception:` -> `except ValueError:` | `test_a_failure_after_the_post_still_reports_it_posted[audit row]`, `test_through_the_real_router_the_alert_is_posted_exactly_once[audit row]` |
 | G-M3 | same | the notification's `except Exception:` -> `except ValueError:` | `test_a_failure_after_the_post_still_reports_it_posted[notification]` |
 | G-M4 | same | `deliver_bridge_alert`'s last line `return True` -> `return None` | `test_delivery_reports_whether_the_thread_was_posted`, `test_through_the_real_router_the_alert_is_posted_exactly_once[post]`, `[audit row]` |
+| G-M5 | same | `if not await self._bridge_alert_thread_stored(channel.id, title, started):` -> `if True:` | `test_a_post_that_raises_is_looked_up_and_counts_only_when_stored[stored]`, `test_a_post_that_raises_after_its_commit_is_posted_once_through_the_real_ward_room` |
+| G-M6 | same | in `_bridge_alert_thread_stored`, `except Exception:` -> `except AttributeError:` | `test_a_post_that_raises_is_looked_up_and_counts_only_when_stored[lookup raises]` |
+| G-M7 | same | the `return any(...)` line: drop `t.author_id == "captain" and ` | `test_a_post_that_raises_is_looked_up_and_counts_only_when_stored[not stored]` |
+| G-M8 | same | the `return any(...)` line: drop `t.title == title and ` | the same case |
+| G-M9 | same | the `return any(...)` line: drop ` and t.created_at >= since` | the same case |
+| G-M10 | same | `started = time.time()` -> `started = time.time() + 3600.0` | `test_a_post_that_raises_is_looked_up_and_counts_only_when_stored[stored]`, `test_a_post_that_raises_after_its_commit_is_posted_once_through_the_real_ward_room` |
 
-Record this as the campaign of record: the base tree, and the sha256 of each of the seven source files and the two test files. A Builder whose files match does not repeat it. R1 changed the watch, `bridge_alerts.py`, the router and both test files, so the R1 campaign runs all 34 rows on the repaired tree.
+Record this as the campaign of record: the base tree, and the sha256 of each of the seven source files and the two test files. A Builder whose files match does not repeat it. R1 changed the watch, `bridge_alerts.py`, the router and both test files, so the R1 campaign ran all 34 rows on the repaired tree. R2 changes only the router and the two test files: rerun G-M1 to G-M10 and W-M4 (its killer uses the `_WardRoom` double R2 extends). The other 29 rows carry over: their source files are byte-identical and no test they name is edited. Record the new hashes of the router and both test files.
 
 ## 8. Focused checks
 
@@ -2544,6 +2652,7 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
 - One line: the doctor's output is unchanged (`tests/test_bf957_records_git_signal.py` passes with only its two patch targets moved).
 - The AD-580 finding (`_should_emit` stamps before it checks), for its own BF (BF-1024, #1958).
 - `WardRoomRouter.deliver_bridge_alert` now returns whether it posted, and logs rather than raises a failed notification or audit row after the post; every other caller ignores the value (section 15).
+- A `create_thread` that raises after its commit counts as posted (the router looks the thread up); the root, `create_thread`'s unguarded tail after its commit, with the number of its own issue.
 - Review round 1's finding 7, with the number of the BF-1009 wave's follow-up issue that holds it.
 - **Captain action after the merge:** restart the vessel to load the watch. The live repository is clean since `64f2d005b`, so the quiet boot prints no records line, and no alert is expected. The Bridge alert reaches the Ward Room only when `bridge_alerts.enabled` is true in the configuration the vessel loads.
 
@@ -2553,7 +2662,7 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
 - The store's git behaviour (`records_store.py`), BF-957's once-only warning, and the three thresholds and their descriptions.
 - `probos doctor`'s text, outcomes and order (`records_git` after `disk`).
 - `docs/development/config-reference.md`, the config profiles and the facade counts (no field is added).
-- `finalize_startup` and the HXI. The Ward Room router's delivery changes only in its return value and in logging, not raising, a failed notification or audit row after the post (P-W1); the channel choice, the post, the notification and the audit row's category and event are unchanged (`tests/test_ad1195_eventlog_pair_freeze.py:134`).
+- `finalize_startup` and the HXI. The Ward Room router's delivery changes only in its return value and in logging, not raising, a failed notification or audit row after the post (P-W1); the channel choice, the post, the notification and the audit row's category and event are unchanged (`tests/test_ad1195_eventlog_pair_freeze.py:134`). A `create_thread` that raises is looked up through `list_threads`, a read; a stored thread then gets its notification and audit row as any posted one. `ThreadManager.create_thread` itself is unchanged.
 
 ## 12. Tracking
 
@@ -2571,7 +2680,7 @@ Merge the base into the candidate first, then run `d:/ProbOS/.venv/Scripts/pytho
 2. The alert's lines equal `probos doctor`'s for the same repository, and the doctor's output is unchanged.
 3. The pre-conditions and a failed or slow reading raise nothing and resolve nothing. A part not read raises nothing, resolves nothing and never lowers the raised level; the parts that were read may raise (a stale lock with git missing raises `stopped`).
 4. No path removes a lock or commits; no test touches live data or the network.
-5. A key counts as raised only when `deliver_bridge_alert` returns True. A refused or raising delivery is logged once and asked again at the next recheck; a failed notification or audit row after the post never makes the alert post twice (one test through the real router).
+5. A key counts as raised only when `deliver_bridge_alert` returns True. A refused or raising delivery is logged once and asked again at the next recheck; a failed notification or audit row after the post never makes the alert post twice (one test through the real router); a `create_thread` that raises after its commit counts as posted, and the alert is posted once (one test through the real Ward Room on a temporary database).
 6. The boot lines show the first reading while its alert is still being delivered, in both modes.
 7. A commit date the host cannot show still builds the alert, on every platform.
 8. Every mutation row of section 7 is killed by the test it names.
@@ -2630,6 +2739,16 @@ Read tests/test_ad1195_eventlog_pair_freeze.py 134 the router's row; 235-301 _Vi
 Read tests/test_bridge_alerts.py 264-417 TestAlertDelivery (real WardRoomRouter, MagicMock(spec=...) collaborators)
 Grep docs/development/architecture-baseline.yaml 332, 1012: BridgeAlertService, WardRoomRouter frozen on lines and methods (debt); no growth cap in check_architecture_principles.py
 git ls-files --eol src/probos/ward_room_router.py tests/test_bridge_alerts.py -> i/lf w/crlf
+R2, re-verified 2026-11-29 on the staged tree ef8db88d (HEAD 2812db24):
+Read src/probos/ward_room/threads.py 430-509 create_thread: created_at = time.time() 477, INSERT 484, credibility 495, commit 500, then the unguarded self._emit(WARD_ROOM_THREAD_CREATED) 503; the firewall rewrites only body (466-471), so the title is stored unchanged
+Grep threads.py: 552 PEER_REPETITION_DETECTED emit, 571 _check_cascade_risk, 574 _check_echo_trace, unguarded; 519 and 578 are the guarded mention dispatch and episodic store
+Read src/probos/protocols.py 47-49 EventEmitterMixin._emit calls emit_event unguarded; ward_room/service.py 47 WardRoomService(EventEmitterMixin), 137-159 one connection shared by MessageStore, ChannelManager and ThreadManager
+Read src/probos/ward_room/threads.py 244-273 list_threads(channel_id, limit=50, ...): pinned first, then last_activity DESC; rows carry author_id, title, created_at; service.py 354-358 the public wrapper
+Read src/probos/ward_room_router.py 1203-1264 deliver_bridge_alert: the post 1227-1235, the except returning False 1236-1238; 12 import time
+Read src/probos/records_history_watch.py 187-221 _apply: nothing awaited between the delivery's return (206) and self._raised (220)
+Grep src "\.create_thread\(" -> 37 in 24 files
+Grep scripts/check_architecture_principles.py 51-58: srp-size compares the trigger set, not counts; architecture-baseline.yaml 1012-1016 WardRoomRouter already [lines, methods]
+Probe (orchestrator; real WardRoomService on a temporary database, real router, the watch): a raising thread-created listener gave 1 thread and the key unraised, then 2 threads at the next recheck
 ```
 
 ## 15. Absence Verified (2026-11-28)
@@ -2679,6 +2798,26 @@ CLAIM (R1): no caller reads deliver_bridge_alert's return value, and no router d
 RUN:   Grep "deliver_bridge_alert" src ; Grep "deliver_bridge_alert" tests
 FOUND: src: dream_adapter.py 206 219 241 251 266 and runtime.py 2217 4969 7053 (create_task arguments); ward_room/_helpers.py:40, counselor.py 2287 2637, proactive.py 4073 4088 4103 5303, threshold_alerts.py:238 (await statements); finalize.py:6277 passes the bound method to DreamAdapter. tests: AsyncMock or SimpleNamespace doubles on MagicMock runtimes that are never started (test_ad576, test_bf923, test_bf920, test_ad695, test_counselor_*); test_bridge_alerts.py 306 358 409 ignore the value
 HOLDS: yes -- -> bool is compatible with every caller; the watch takes the router at start_records_history_watch (runtime.py:3752), reached only by real runtimes
+
+CLAIM (R2): nothing in the Ward Room rolls back a pending write
+RUN:   Grep "rollback" src/probos/ward_room
+FOUND: no matches
+HOLDS: yes -- a row whose commit raised stays visible on the shared connection and is stored by its next commit
+
+CLAIM (R2): only the watch's loop runs a recheck, and only the watch builds a records-history alert
+RUN:   Grep "\.recheck\(" src ; Grep "check_records_history\(" src
+FOUND: records_history_watch.py:232 (identity.py 660, 1332 are _transfer_marks.recheck, unrelated); bridge_alerts.py:913 (def), records_history_watch.py:60 (protocol), :203 (the call)
+HOLDS: yes -- a stored thread with the alert's title, created since the post began, is this post's
+
+CLAIM (R2): AD-580's state is not persisted
+RUN:   Grep "json|_path|save|load|sqlite" src/probos/bridge_alerts.py
+FOUND: :26, a comment
+HOLDS: yes -- a restart while the level holds posts it once more (section 16)
+
+CLAIM (R2): no other test makes the real router's create_thread raise
+RUN:   Grep "create_thread = AsyncMock\(side_effect|create_thread.side_effect" tests
+FOUND: test_ad475_ready_room.py:132 and test_bf921_counselor_event_delivery.py:657, :665 (neither builds a WardRoomRouter); test_bridge_alerts.py:432
+HOLDS: yes
 ```
 
 ## 16. Prior Art and Blind Spots
@@ -2696,4 +2835,11 @@ HOLDS: yes -- -> bool is compatible with every caller; the watch takes the route
   - the ledger's status words, matched without regard to case;
   - the store's own short-lived lock (under 10 minutes is OK).
 - **Considered, deferred:** a recovery notice in the Engineering channel when the alert resolves; a daily repeat while the history stays stopped; repairing AD-580's `_should_emit` (its own BF); naming the alert in the doctor's text. From R1, in the BF-1009 wave's follow-up issue: one ring-log entry per refused delivery (`check_records_history` records before the router answers, as every `check_*` does); no time bound on the delivery (a timed-out post that commits later would be posted twice); review round 1's finding 7 (an unlocked, refresh-needed snapshot case for `GIT_OPTIONAL_LOCKS=0`).
+- **R2, the seam between `create_thread` and the raised key:**
+  - a stored thread the lookup misses (the lookup raises, the wall clock steps back between the post's start and the insert, or 50 pinned or more recently active threads hide it from `list_threads`' first page) is asked again and posted twice, as before R2; injected or clock-step reach;
+  - a post whose INSERT ran but whose commit raised is seen on the Ward Room's shared connection and counts as posted; the next commit there stores it; if the process exits first, the thread is lost while the key counts as raised for that run, and the next boot raises it again; injected reach;
+  - a restart while the level holds posts it once more: the watch and AD-580's maps live in memory, so a mute or dismissal does not survive the restart either; ordinary reach, one post per boot, like the boot line;
+  - `stop()` during a delivery cancels it (`CancelledError` is no `Exception`): no lookup and no retry in that run;
+  - nothing is awaited between the delivery's return and `self._raised`, and only `_loop` runs `recheck`, under `_recheck_lock`: no second post within a run.
+- **Root, for its own issue:** `ThreadManager.create_thread` runs its thread-created event, `PEER_REPETITION_DETECTED`, `_check_cascade_risk` and `_check_echo_trace` after its commit without a guard, so each of its 37 call sites sees a stored thread as a failure (a Captain's API post can answer 500 for a stored thread). An idempotency key on `create_thread`, the usual remedy for a retried write, belongs there; R2's lookup stays as the router's own check.
 - **Unverified here:** which process runs the live vessel (`probos` and `probos serve` both go through `_boot_runtime`), and whether the configuration it loads enables Bridge Alerts.
