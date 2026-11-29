@@ -1,7 +1,7 @@
 /**
  * BF-301 (#775) — transformers.js Whisper ASR worker.
  *
- * Self-contained Web Worker that owns the @huggingface/transformers v3
+ * Self-contained Web Worker that owns the @huggingface/transformers v4
  * ``automatic-speech-recognition`` pipeline. The main thread (transformersStt.ts)
  * communicates with this worker via three message types:
  *
@@ -29,7 +29,7 @@ import {
 } from '@huggingface/transformers';
 import type { TransformersJobEvent, TransformersJobIdentity } from './transformersStt';
 
-// transformers.js v3 `pipeline()` has heavily overloaded signatures that
+// transformers.js v4 `pipeline()` has heavily overloaded signatures that
 // blow the TS union-type budget when narrowed by string-literal task id.
 // Cast through `unknown` to a narrow function type; the runtime contract
 // is enforced by the discriminated-status messages we emit back.
