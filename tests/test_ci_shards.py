@@ -1590,7 +1590,8 @@ def test_shard_job_keeps_the_runner_environment_extras_and_timeouts() -> None:
     setup_python = _step_using(shard, "actions/setup-python")
     assert (setup_python["uses"], setup_python["with"]) == ("actions/setup-python@v5", {"python-version": "3.12"})
     assert _step_using(shard, "astral-sh/setup-uv")["uses"] == "astral-sh/setup-uv@v5"
-    assert _run_of(shard, "uv sync") == "uv sync --group dev --extra discovery --extra browser"
+    # BF-1008 (#1881): --locked, so CI installs the committed lock; ui-tests and the uv pin have no test yet.
+    assert _run_of(shard, "uv sync") == "uv sync --locked --group dev --extra discovery --extra browser"
     # BF-985: a step that reaches its own limit fails instead of cancelling the job, so the uploads still run.
     assert _step_named(shard, "Run tests")["timeout-minutes"] == 38
     assert _step_named(shard, "Run tests")["timeout-minutes"] < shard["timeout-minutes"]
