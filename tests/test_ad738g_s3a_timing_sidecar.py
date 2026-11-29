@@ -247,12 +247,12 @@ async def test_b9_the_backend_hands_the_outcomes_timing_to_its_result(tmp_path: 
     timed = await KokoroBackend(cfg, service=_TimedService(b'{"v":1}')).synthesize("Hello.")
     plain = await KokoroBackend(cfg, service=_TimedService(None)).synthesize("Hello.")
 
-    assert timed == TTSResult(audio_bytes=b"RIFF", mime="audio/wav", timing=b'{"v":1}')
-    assert plain == TTSResult(audio_bytes=b"RIFF", mime="audio/wav")
+    assert timed == TTSResult(audio_bytes=b"RIFF", mime="audio/wav", timing=b'{"v":1}', speed=1.0)  # BF-1012 (#1899): the result carries the speed it sent
+    assert plain == TTSResult(audio_bytes=b"RIFF", mime="audio/wav", speed=1.0)
 
 
 def test_b10_tts_result_gains_one_trailing_optional_field() -> None:
-    assert [field.name for field in dataclasses.fields(TTSResult)] == ["audio_bytes", "mime", "timing"]
+    assert [field.name for field in dataclasses.fields(TTSResult)] == ["audio_bytes", "mime", "timing", "speed"]  # BF-1012 (#1899): speed follows timing
     assert TTSResult(b"x", "audio/wav").timing is None
     assert [field.name for field in dataclasses.fields(PiperOutcome)][-1] == "timing"
     assert PiperOutcome(b"x", "ok").timing is None

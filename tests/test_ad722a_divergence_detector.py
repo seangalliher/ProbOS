@@ -564,7 +564,7 @@ def test_build_avatar_self_observation_with_divergence(tmp_path):
     text = agent._build_avatar_self_observation({})
 
     assert "intended as `warm`" in text
-    assert "modulation came out as `blocked_rate_pitch`" in text
+    assert "the rule check named `blocked_rate_pitch`" in text  # BF-1012 (#1899): the rule check names rules; it never observed the modulation
     assert "-0.42" in text
 
 

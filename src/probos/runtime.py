@@ -185,6 +185,7 @@ if TYPE_CHECKING:
     from probos.cognitive.clinical_notes_store import ClinicalNotesStore  # AD-904
     from probos.avatars.divergence_detector import DivergenceResult  # AD-722a
     from probos.avatars.divergence_detector import DivergenceHistoryEntry  # AD-722a-5
+    from probos.audio.tts.delivery import TtsObservation  # BF-1012
     from probos.cognitive.codebase_index import CodebaseIndex
     from probos.cognitive.correction_detector import CorrectionDetector
     from probos.cognitive.dependency_resolver import DependencyResult  # AD-838c
@@ -932,6 +933,11 @@ class ProbOSRuntime:
         # Type: dict[agent_id, collections.deque[DivergenceHistoryEntry]].
         from collections import deque as _deque
         self.divergence_history: dict[str, "_deque"] = {}
+
+        # BF-1012 (#1899): per agent, what the TTS route synthesized since the agent's current reply was
+        # scored (audio/tts/delivery.py::record_tts_synthesis). Volatile; one entry per agent. Read by
+        # cognitive_agent._build_divergence_note_suffix. Never read by trust or Hebbian code.
+        self.tts_observations: dict[str, "TtsObservation"] = {}
 
         # AD-730-2-1: load the per-Captain 24h image budget from disk if a
         # sidecar exists; otherwise start empty. Tier-2 - load failure
