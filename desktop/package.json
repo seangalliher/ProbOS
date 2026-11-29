@@ -17,7 +17,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "get-windows": "^9.2.0"
+    "get-windows": "^10.0.0"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
