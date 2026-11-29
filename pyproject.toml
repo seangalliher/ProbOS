@@ -106,8 +106,8 @@ dev = [
     "pytest-timeout>=2.3",
 ]
 discord = [
-    "discord.py>=2.0",
-    "aiohttp>=3.9,<3.13",   # discord.py 2.x incompatible with aiohttp 3.13+ (ClientWebSocketResponse removed)
+    "discord.py>=2.7.1",    # the release checked against aiohttp 3.14.4 (#1881)
+    "aiohttp>=3.14.4",      # security floor (#1881); was capped <3.13, which discord.py 2.7.1 does not need
 ]
 slack = [
     "slack-sdk>=3.21,<4",
