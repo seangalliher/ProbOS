@@ -7,8 +7,8 @@
 
 **One line:** Ezri plays a phrase on a synthesizer voice (the Captain's SWAM Violin 3, a modelled VST3 instrument) from note events and a musical intent. The phrase goes through a general **expressive-output faculty** (`probos.audio.expressive`: note events, musical time, named controller curves, and a supervised operator-installed host process) and is shaped by the **violin skill** she is acquiring (`probos.skills.violin`: the intent vocabulary, the performer rules, the practice record). Each take is recorded in Ship's Records next to her note events, her intent and the rules version, with the Captain's next words in the thread, verbatim, as his verdict.
 
-**Status:** draft, **revision 3**. M1 is committed (`ea71ff67` on `feat/ad-1378-s0-music-host-20261129`). M1b and M2 are built and in round-1 review. M3 is being built. **M3b (the seams move), M4, M5 and M6, and the repairs of M1b and M2, build from this revision.** The spike reported on 2026-11-29 (section 4). Only three things remain open: G-B8 (legato, judged by ear), G-B13 (latency alignment, measured in M6), and the Captain's go for A2, A3 and A5 (section 4). **Owning issue:** #1935, which stays open for S1, S2, solo practice and the Captain's live check. Commits say `Refs #1935.` and never use a closing keyword.
-**Dependencies:** BF-1012 (#1899) is merged. S0 needs nothing from BF-1018 (#1927); S2 waits on it (section 19).
+**Status:** draft, **revision 3c**. M1 (`ea71ff67`) and M1b (`ce6cff6c`) are committed. M2 and M3 are built and in their fifth review round. M3b (the seams move), M4, M5 and M6 build from this revision. The spike reported on 2026-11-29 (section 4). Only three things remain open: G-B8 (legato, judged by ear), G-B13 (latency alignment, measured in M6), and the Captain's go for A2, A3 and A5 (section 4). **Owning issue:** #1935, which stays open for S1, S2, solo practice and the Captain's live check. Commits say `Refs #1935.` and never use a closing keyword.
+**Dependencies:** BF-1012 (#1899) is merged. S0 needs nothing from BF-1018 (#1927). S2 ships with its one BF-1018 test marked as waiting if BF-1018 has not merged, and never works around the decay (section 19, revision 3b).
 **Verified at:** revision 1 at `38e5de63`; revision 2 at `9ae5c29a`. Revision 3 at this worktree's HEAD `9ae5c29a`, with `origin/main` now at `3ac56582` (that range touches only `THIRD_PARTY_LICENSES.md`, +9 lines at :34, and `pyproject.toml` floors; section 23). The code in flight was read in `D:\ProbOS-worktrees\speech-ad1378`.
 **AD number:** AD-1378 is allocated (#1935). This revision allocates no new AD or BF. The same-pitch defect (D20) is in unmerged code and is repaired inside its milestone.
 **Estimated tests:** about 135 new tests in 8 files (plus golden fixtures), and updated counts in 2 existing files.
@@ -32,6 +32,22 @@
 |---|---|---|---|
 | R16 | **Shared mode is the default.** The example `host.json` carries `"exclusive": false`, so SWAM and Ezri's spoken voice share the output `Analog (3+4) (RME Babyface Pro)`. Exclusive mode stays an explicit opt-in. There is still **no silent fallback** in either direction, and the smoke run says what to change in each case. | D23, section 6 (`host.json`), section 15 | The Captain, #1935 comment 7261028188, need 1 |
 | R17 | **Ezri's spoken voice plays through his headphones:** the browser's output device is `Analog (3+4)`, his Windows or Chrome setting, not ProbOS's. A3 is answered. | section 4a, section 16, section 19 | the same |
+
+### Revision 3b (2026-11-29; an addendum to revision 3a, text only, no code)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29, revision 3b (S2 contract `prompts/ad-1378-s2-the-lesson-loop.md` revision 2, section 23, item 1)
+
+| # | Change | Where | Source |
+|---|---|---|---|
+| R18 | **S2 no longer waits on BF-1018 to merge.** S2 ships with its one BF-1018 test marked as waiting if BF-1018 has not merged; S2 never works around the decay; a stasis between lessons is flagged in the lesson record. Only that test (S2 G3) depends on BF-1018. Lines 11, 692 and 695 now say so. Nothing in S0's build changes. | header, section 19 | the orchestrator's constraint of 2026-11-29; S2 D16 |
+
+### Revision 3c (2026-11-29; the Architect's M2 decision after review round 4; text only, no code)
+
+**Amended by:** the HXI-lane orchestrator, 2026-11-29 ~16:05 MST, applying the Architect's decision (`claude-architect`, session `12095a86-4f7f-40ed-8b32-cc14349b856e`; #1935 comment 7263895115).
+
+| # | Change | Where | Source |
+|---|---|---|---|
+| R19 | **A quiet client holds the engine until end of input.** The worker ends a session at its next check: end of input, a `shutdown` request, or, at the next request line, a client that has gone (a reply write failed) or has left `MAX_PENDING_REPLIES` (64) replies unread. A closed stdout with a quiet stdin is the same idle state as any quiet client: the worker holds the engine until end of input, which comes when the client dies or `_retire` kills it. No wake mechanism, writer-initiated abort or second reader thread is added: each is new teardown risk for a case M3 cannot produce. The shutdown row and the exit codes of section 6 now say so. | section 6 (`shutdown` row, exit codes) | the Architect's M2 round-4 decision, option A |
 
 Two markers are used. `SPIKE-DEPENDENT` now marks only G-B8 and G-B13. `CAPTAIN-ANSWER` marks a question asked on #1935; the contract uses the stated default until he answers.
 
@@ -215,11 +231,11 @@ The orchestrator ran it with the Captain's installed plug-in, from a scratch fol
 | `probe` | `controls`: list of names (required) | `effects`: name → `{"rms_db_delta", "centroid_hz_delta", "param_moved"}` | Offline only. It renders a held note at `probe_hold.pitch` (default A4 if in range, else the range's midpoint) with every other control held at its `probe_hold` value, and the probed control at 0.2 and then 0.8. It uses `reset=False` with CC123 first, plays nothing and keeps nothing. An engine that cannot render answers `unsupported`. |
 | `stop` | `target` | `{}` | Acknowledged for any target; cancels only the playing job; the acknowledgement is written before the play's `cancelled` reply. |
 | `health` | none | `state` (`idle` or `playing`) | `probe` runs on the job thread, so `health` says `playing` during it too. |
-| `shutdown` | none | `{}` | Job replies are suppressed; the acknowledgement is the last line; exit 0. End of stdin also exits 0 (a play interrupted by EOF gets no reply). |
+| `shutdown` | none | `{}` | Job replies are suppressed; the acknowledgement is the last line; exit 0. End of stdin also exits 0 (a play interrupted by EOF gets no reply). A worker whose client is quiet holds the engine until end of input, whether or not its stdout still works. |
 
 **Error replies:** `{"ok": false, "error": <code>, "detail": <≤ 300 chars>}`, codes from the closed set `bad_request`, `unknown_op`, `unknown_control`, `out_of_range`, `busy`, `cancelled`, `device_unavailable`, `device_busy`, `render_failed`, `no_instrument`, `unsupported`. An engine code outside the set becomes `render_failed`. A NaN peak is `render_failed`.
 **Forward compatibility:** the worker rejects an unknown request field (`bad_request`); `decode_reply` ignores unknown reply fields. `render` and `analyse` are reserved for SP.
-**Exit codes:** 0 (EOF or shutdown); 2 (cannot start: `host.json: <key>: <problem>` from `HostConfigError(key, problem)`, unknown engine, import failure, the instrument does not load or is not an instrument, a missing `param` or `parameters` name, an override that does not read back, the output device not found); 3 (an unreadable line, including a line over 1 MiB); 4 (`v != 1`). `stdout` carries protocol lines only.
+**Exit codes:** 0 (EOF; shutdown; or, at the next request line, a client that has gone or left `MAX_PENDING_REPLIES` replies unread); 2 (cannot start: `host.json: <key>: <problem>` from `HostConfigError(key, problem)`, unknown engine, import failure, the instrument does not load or is not an instrument, a missing `param` or `parameters` name, an override that does not read back, the output device not found); 3 (an unreadable line, including a line over 1 MiB); 4 (`v != 1`). `stdout` carries protocol lines only.
 
 **M2's round-1 readings, adopted** (the Builder's 13 readings, review brief property 7):
 - Unknown keys are refused at every level of `host.json`. `v`, `engine` and `pitch_range` are required.
@@ -689,10 +705,10 @@ Then:
 | Dec 4 to 5 | M6 on the vessel PC (G-B13 measured offline); C6 review |
 | **Dec 6** | Broad gate, PR, **S0 merged about Dec 6** (revision 2: Dec 8); the Captain's A2 go and live check |
 | Dec 7 to 11 | **S1, hearing** (`probos.audio.hearing`): the Captain's A5 go; input `Analog (3+4)` channel 1; pitch, onsets and dynamics features; the three Captain-named speech-path tests; `docs/architecture/hearing.md` |
-| Dec 12 to 18 | **S2, the lesson loop.** **It waits on BF-1018** (#1927, OPEN): S2 does not merge before BF-1018 does, and it never works around the decay. S2 covers the four-beat loop; recordings under the vessel's data directory; HXI list, play and delete (the Captain only, with confirmation); "removed by the Captain on <date>"; retention guards under BF-1018's clock; then the skill registration and qualification |
+| Dec 12 to 18 | **S2, the lesson loop.** S2 ships with the BF-1018 test (#1927, OPEN) marked as waiting if BF-1018 has not merged; S2 never works around the decay (revision 3b). S2 covers the four-beat loop; recordings under the vessel's data directory; HXI list, play and delete (the Captain only, with confirmation); "removed by the Captain on <date>"; retention guards under BF-1018's clock; then the skill registration and qualification |
 | Dec 19 | Buffer (about one day), then the first lesson on Dec 20 |
 
-**Verdict: the 2026-12-20 target holds for S0 and S1, with about two more days of slack than revision 2.** The spike finished five days before its Dec 4 deadline, and its results remove the H2/H3 risk. **S2 is now the critical part.** It grew: recordings, an HXI management view, the retention guards and the skill machinery. It also needs BF-1018 merged by about Dec 13. **Sequencing inside S2 (in the envelope):** the lesson loop, recordings and list/play/delete land first. If time runs short, the skill registration and `QualificationTest` follow as a second S2 slice after the first lesson. The record already carries the measurements they need, so no lesson data is lost. **If BF-1018 slips past Dec 14, the first lesson slips with it** (practice memory must survive stasis). SP is not part of the Dec 20 target.
+**Verdict: the 2026-12-20 target holds for S0 and S1, with about two more days of slack than revision 2.** The spike finished five days before its Dec 4 deadline, and its results remove the H2/H3 risk. **S2 is now the critical part.** It grew: recordings, an HXI management view, the retention guards and the skill machinery. It no longer needs BF-1018 merged: S2 ships with the BF-1018 test marked as waiting if BF-1018 has not merged, and never works around the decay (revision 3b). **Sequencing inside S2 (in the envelope):** the lesson loop, recordings and list/play/delete land first. If time runs short, the skill registration and `QualificationTest` follow as a second S2 slice after the first lesson. The record already carries the measurements they need, so no lesson data is lost. If BF-1018 has not merged, S2's lesson record flags a stasis between lessons instead of adjusting anything (revision 3b). SP is not part of the Dec 20 target.
 
 **Risks not closed:**
 - A3 (revision 3a): answered for where her voice plays (the headphones) and for the mode (shared by default). What remains is confirming at the live check that her voice and a phrase play together on `Analog (3+4)` in shared mode.
