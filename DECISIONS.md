@@ -10,6 +10,23 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1008 batch B -- Pillow 13.0.0, a major version alone, with the core floor raised to match (2026-11-28, #1881)
+
+- *Scope.* One line of `pyproject.toml` and `uv.lock`. Contract `prompts/bf-1008-batch-b-pillow-13.md`.
+- *D1, the target.* 13.0.0 is the first patched version of all 43 Pillow alerts, and every range ends at `<= 12.3.0` or `< 13.0.0`, so it is the lowest release that clears them. PyPI does not mark it yanked. It is a major version, so it is its own slice, accepted under batch A's D5 with exactly one expected major.
+- *D2, the floor.* `pillow>=13.0.0` replaces `>=10.0`. Installs that skip the lock (`pip install -e .`, README and installation guide) keep an installed Pillow that meets the floor, so `>=10.0` left 12.x in place. A dependency that later capped Pillow below 13 would also have moved the lock back without an error; with the floor, that resolution fails. uv's resolution accepted 13.0.0 with every dependent in the lock (matplotlib, reportlab, python-pptx, torchvision through facenet-pytorch, and the crew-tools packages).
+- *D3, compatibility.* 13.0.0 drops Python 3.10 and makes these changes:
+  - removed: `Image._show`, `ImageCms.ImageCmsProfile.product_name` and `.product_info`, and `ExifTags.IFD.Makernote`;
+  - `get_child_images()` moves to `ImageFile`;
+  - `Image.fromarray(mode=)` is narrowed;
+  - saving an `I` mode image as PNG no longer clips its values, and now raises;
+  - `reducing_gap` is now applied to RGBA and LA images, including by `thumbnail()` (default 2.0), which ignored it for those modes before.
+
+  `src/` uses none of the removed names. Two of the changed behaviours reach ProbOS code, both in `attachments/image_policy.py`. `thumbnail()` at `:115` now applies its default `reducing_gap` to an RGBA or LA image, so its thumbnail can differ from 12.3.0's in pixel values (a different resampling, not an error). The PNG save at `:119` saves the decoded image in its own mode and format; no ProbOS path was found that produces `I` mode. A per-image failure there keeps the original (`:128-133`, Tier 2), so the worst case is an image that is not downscaled, never a lost one. The smoke checks that path for 16-bit PNG, against the 12.3.0 control.
+- *D4, the run_python sandbox.* It runs scripts under the vessel's interpreter (`execution/isolation.py:1016`, `python_executable or sys.executable`, which the tool never sets). Agents therefore see 13.0.0 only after the Captain re-syncs `.venv`. The smoke uses the sandbox's `-I -B` flags under the scratch interpreter.
+- *Not claimed.* No alert counts as cleared until GitHub reports it after the merge. `docker/cowork-base/Dockerfile:53` pins `Pillow==10.4.0` on its own; no Dependabot entry watches it and this batch leaves it as is. It is recorded for the BF-1008 follow-up issue.
+- *Reversal.* Revert the batch's commits. The vessel's `.venv` is not touched by this batch.
+
 ### BF-1012 -- the intent check's trust input stays as it was; what the voice delivered is a separate record, read-only on trust and Hebbian (2026-11-28, #1899)
 
 - *Scope.* `audio/tts/delivery.py` (new), `audio/tts/kokoro_backend.py` (`kokoro_speed`), `avatars/telemetry.py` (`intent_rule_factors`), `avatars/divergence_detector.py` (`DivergenceResult.delivery`, the early-return pop), `cognitive/cognitive_agent.py` (the note), `routers/avatars.py`, `audio/tts/backends.py`, `runtime.py`. Contract `prompts/bf-1012-kokoro-intent-speed-and-delivery.md`.

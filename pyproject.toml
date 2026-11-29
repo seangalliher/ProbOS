@@ -74,7 +74,7 @@ dependencies = [
     # tests/test_ad1219_advertised_libraries_are_installed.py.
     "reportlab>=4.0",       # authors PDFs (pypdf, already core, only READS them)
     "matplotlib>=3.9",      # authors charts
-    "pillow>=10.0",         # authors/edits images; was transitive-only
+    "pillow>=13.0.0",       # authors/edits images; was transitive-only; 13.0.0 is the security floor (#1881)
     # Companions an agent reaches for constantly. Kept to pure-Python or
     # universally-wheeled packages: a default install must never require the
     # operator to install a native toolchain first, which is why cairosvg,
