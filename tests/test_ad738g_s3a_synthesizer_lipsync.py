@@ -116,8 +116,11 @@ def test_v2_each_vocabulary_symbol_has_its_key(symbol: str) -> None:
 # Decision 3 (AD-738g S3a), narrowed by BF-1012 (#1899, DECISIONS "BF-1012" D4): avatars/rhubarb_backend.py
 # imports probos.audio.tts.resident, so an audio -> avatars edge becomes a cycle as soon as the avatars module
 # it names loads any probos.audio module. audio may import exactly one avatars name: the AD-722-1 manifest
-# rule read. test_v3b pins that its module loads no audio module. Any other audio -> avatars import fails here,
-# and so does an allowed import that disappears (equality, not subset).
+# rule read. What test_v3 checks: every ABSOLUTE `import probos.avatars...` / `from probos.avatars... import`
+# anywhere under src/probos/audio (including inside functions and under TYPE_CHECKING) equals this set, so a new
+# one fails and so does an allowed one that disappears (equality, not subset). What it does not check: relative
+# imports and importlib calls are not scanned (recorded as a follow-up). test_v3b pins that probos.avatars.telemetry
+# loads no audio module; test_v3c catches a cycle that breaks import (a non-zero exit), not a benign one.
 _AUDIO_TO_AVATARS_ALLOWED = {
     ("src/probos/audio/tts/delivery.py", "probos.avatars.telemetry", "intent_rule_factors"),
     ("src/probos/audio/tts/kokoro_backend.py", "probos.avatars.telemetry", "intent_rule_factors"),
@@ -157,15 +160,17 @@ def _fresh_import(module: str) -> list[str]:
 
 
 def test_v3b_the_allowed_avatars_module_loads_no_audio_module() -> None:
-    # The property that keeps the v3 exception cycle-free: importing it alone loads no audio module.
+    # Pins that importing probos.avatars.telemetry alone loads no probos.audio module and neither of the two
+    # lipsync modules (rhubarb_backend, phoneme_visemes). It does not scan source; it observes one interpreter.
     assert _fresh_import("probos.avatars.telemetry") == []
 
 
 @pytest.mark.parametrize("entry", ["probos.avatars.rhubarb_backend", "probos.audio.tts"])
 def test_v3c_each_end_of_the_edge_imports_first_in_a_fresh_interpreter(entry: str) -> None:
-    # The seam itself: rhubarb_backend -> audio.tts.resident -> audio.tts/__init__ -> kokoro_backend
-    # -> avatars.telemetry, and the reverse entry point.
-    _fresh_import(entry)  # a cycle shows as a non-zero exit
+    # The seam: rhubarb_backend -> audio.tts.resident -> audio.tts/__init__ -> kokoro_backend -> avatars.telemetry,
+    # and the reverse entry point. Each must import first in a fresh interpreter: a cycle that breaks import
+    # (a partially initialized name) shows as a non-zero exit; a cycle that imports cleanly passes.
+    _fresh_import(entry)
 
 
 def test_w14_the_worker_and_probos_agree_on_the_file_name_and_version() -> None:

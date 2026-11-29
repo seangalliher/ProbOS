@@ -952,3 +952,30 @@ RUN:   Grep '"corrected":|to_dict\(\) ==' tests/test_ad72*; Grep 'set\(.*keys\(\
 FOUND: none for DivergenceResult (only manifest/snapshot key sets)
 HOLDS: yes
 ```
+
+## Amendments (build)
+
+Added during the build. The text above is the Architect's and is not edited; where an amendment disagrees with it, the amendment governs.
+
+### A1. The audio-to-avatars layering decision (Architect, #1899 comment 7250704375, 2026-11-28)
+
+`tests/test_ad738g_s3a_synthesizer_lipsync.py::test_v3_*` no longer bans every `audio -> avatars` import. `audio` may import exactly one name from `avatars`: `probos.avatars.telemetry.intent_rule_factors`, in `audio/tts/kokoro_backend.py` and `audio/tts/delivery.py`. The test compares the found set to that allowlist (equality). v3b pins that `probos.avatars.telemetry` loads no `probos.audio` module; v3c imports each end of the seam first in a fresh interpreter and catches a cycle that breaks import (a non-zero exit), not a benign one. The scan covers absolute imports anywhere under `audio/` (inside functions and under `TYPE_CHECKING` included); relative imports and `importlib` calls are not scanned (a recorded follow-up). Recorded as DECISIONS BF-1012 D4. Correction to the Architect's side-effect paragraph: at base, `runtime.py:3741` (3747 on this branch, in `start()` after finalization) already imported `avatars.telemetry`, so the manifest was read at startup; BF-1012 makes it read earlier, at runtime construction (`runtime.py:859` imports `probos.audio.tts.resident`, whose package `__init__` imports `kokoro_backend`) and at app creation (`routers/avatars.py:17`).
+
+### A2. Review round 1 repairs (Diff Reviewer, `gpt-6.1-sol`)
+
+1. **Requests, not sentences.** The count unit is a request: one TTS POST. The default whole-reply path sends one per reply; a pipelined reply sends one per sentence. `TtsObservation.sentences_ok` and `sentences_degraded` are `requests_ok` and `requests_degraded`.
+2. **Start time, approximate wording.** `record_tts_synthesis(runtime, agent_id, *, backend, emotion, speed, ok, started, now)`: `started` is `time.time()` just before `backend.synthesize` in the route, `now` its completion. A fresh record's `first_at` is `started` (the start of the first recorded request); `last_at` is the completion. A request that began before the reply was scored but completed after it is not matched. The association stays approximate (agent, intent and time; AD-1371 S2 adds keying), so the notes say "matching record" and never claim the reply's identity.
+3. **Strings (these supersede Section 6's pinned strings and Departures 4).**
+   - Browser: `Delivery: the browser voice is configured for this reply; the server does not observe what the browser applies.`
+   - Planned (no matching record): unchanged (`Delivery: planned for Kokoro at speed 1.03.`; the Piper form).
+   - Synthesized (a matching record with `requests_ok > 0`), Kokoro: `Delivery: Kokoro synthesis recorded at speed {speed:.2f}` + ` (clamped to 0.5-2.0)` when clamped + ` over {n} request{s} (matched to this reply by agent, intent and time).`; Piper: `Delivery: Piper synthesis recorded at length scale {ls:.2f} (speed {speed:.2f}) over {n} request{s} (matched to this reply by agent, intent and time).` The speed is the one the backend reported, else the plan's.
+   - Failed requests (a matching record with `requests_degraded > 0`): `{d} of {total} synthesis request{s} failed on the server.` No claim of a fallback to the browser voice.
+   - Next-turn note, nothing matched: `No matching synthesis record was found.` only when there is no matching record at all; a record whose requests all failed gets the failed-requests sentence alone.
+   - The rule/dimension sentences, `k of m changes delivered.` (after a matching synthesis) and `can be delivered on this voice.` (planned) are as in Section 6.
+4. **Qualified claims (these supersede the statements named).**
+   - Departures 1(a) "1.00 with magnitude 0 on every path" and follow-up b: on every snapshot the runtime builds (both producers in `avatars/telemetry.py`, the `return AvatarTelemetrySnapshot(` at lines 637 and 830, set `current_signals`) the check recomputes the modulation with the parsed intent, so the match is 1.0 and the magnitude 0, and it has not moved trust in production. The branch for a snapshot without `current_signals` (test doubles) is unchanged by this change and can still move trust.
+   - "An untagged reply no longer inherits the previous reply's result" holds on the one-to-one reply pipeline (steps 7 and 9). Group escalation does not run them and is unchanged.
+   - "Changes delivered" belongs only to the next-turn note after a matching synthesis; the history note says "can be delivered".
+   - Blind spots, "a clamped speed counts as not delivered": a speed the clamp leaves equal to the unmodulated speed is not a delivery; a partial clamp (base 1.95 with `excited`: speed 2.0, `clamped=True`, rate delivered, fraction 0.5) counts as delivered and is flagged.
+   - DECISIONS D2 "the match has never moved trust (magnitude is always 0)" reads as in the first bullet; D3 and D4 are amended to match.
+5. **The Captain's live check (supersedes "Captain's live check" step 2).** After a `playful` reply, Ezri's next turn shows `Delivery: Kokoro synthesis recorded at speed 1.03 over N requests (matched to this reply by agent, intent and time).` (`N` is 1 on the default whole-reply path; `request` when N is 1).

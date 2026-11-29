@@ -101,7 +101,7 @@ def _plan(tts: TTSConfig, emotion: str) -> SpeechDelivery:
 def _observation(plan: SpeechDelivery, ok: int, degraded: int) -> TtsObservation:
     return TtsObservation(
         backend=plan.backend, emotion=plan.emotion, speed=plan.speed,
-        sentences_ok=ok, sentences_degraded=degraded, first_at=2.0, last_at=3.0,
+        requests_ok=ok, requests_degraded=degraded, first_at=2.0, last_at=3.0,
     )
 
 
@@ -188,6 +188,17 @@ def test_a_clamped_speed_is_flagged_and_not_counted(emotion: str, base: float, s
     assert plan.speed == speed
     assert plan.delivered == ()
     assert "rate" in plan.requested
+
+
+def test_a_partial_clamp_still_moves_the_rate_and_is_flagged() -> None:
+    plan = _plan(_kokoro(1.95), "excited")
+
+    assert (plan.speed, plan.clamped) == (2.0, True)
+    assert plan.delivered == ("rate",)
+    assert plan.delivered_fraction == 0.5
+    text = describe_delivery(plan, _observation(plan, 1, 0), report_missing_synthesis=True)
+    assert "at speed 2.00 (clamped to 0.5-2.0) over 1 request" in text
+    assert "1 of 2 changes delivered." in text
 
 
 # ── Property B: delivery is read-only on trust and Hebbian ───────────────
@@ -516,14 +527,14 @@ _APOLOGETIC_PLANNED = (
     [
         pytest.param(
             _kokoro(), "apologetic", True,
-            _APOLOGETIC_PLANNED + " No synthesis was recorded for this reply.",
+            _APOLOGETIC_PLANNED + " No matching synthesis record was found.",
             id="kokoro-apologetic-next-turn",
         ),
         pytest.param(
             _kokoro(), "reassuring", True,
             "Delivery: planned for Kokoro at speed 0.96. The rule's pitch 0.98 cannot be applied. "
             "Kokoro has no pitch or volume control. 1 of 2 changes can be delivered on this voice. "
-            "No synthesis was recorded for this reply.",
+            "No matching synthesis record was found.",
             id="kokoro-reassuring-next-turn",
         ),
         pytest.param(
@@ -551,12 +562,12 @@ _APOLOGETIC_PLANNED = (
         ),
         pytest.param(
             TTSConfig(enabled=True, backend="browser"), "warm", True,
-            "Delivery: spoken by the browser voice; the server does not observe what the browser applies.",
+            "Delivery: the browser voice is configured for this reply; the server does not observe what the browser applies.",
             id="browser-next-turn",
         ),
         pytest.param(
             TTSConfig(enabled=True, backend="browser"), "warm", False,
-            "Delivery: spoken by the browser voice; the server does not observe what the browser applies.",
+            "Delivery: the browser voice is configured for this reply; the server does not observe what the browser applies.",
             id="browser-history",
         ),
     ],
@@ -565,6 +576,85 @@ def test_note_strings(tts: TTSConfig, emotion: str, report_missing: bool, expect
     plan = _plan(tts, emotion)
 
     assert describe_delivery(plan, None, report_missing_synthesis=report_missing) == expected
+
+
+def _recorded(plan: SpeechDelivery, ok: int, degraded: int, speed: float | None) -> TtsObservation:
+    return dataclasses.replace(_observation(plan, ok, degraded), speed=speed)
+
+
+@pytest.mark.parametrize(
+    ("ok", "degraded", "expected"),
+    [
+        pytest.param(
+            1, 0,
+            "Delivery: Kokoro synthesis recorded at speed 1.03 over 1 request (matched to this reply by agent, "
+            "intent and time). The rule's pitch 1.05 was not applied. Kokoro has no pitch or volume control. "
+            "1 of 2 changes delivered.",
+            id="one-request",
+        ),
+        pytest.param(
+            3, 0,
+            "Delivery: Kokoro synthesis recorded at speed 1.03 over 3 requests (matched to this reply by agent, "
+            "intent and time). The rule's pitch 1.05 was not applied. Kokoro has no pitch or volume control. "
+            "1 of 2 changes delivered.",
+            id="three-requests",
+        ),
+        pytest.param(
+            2, 1,
+            "Delivery: Kokoro synthesis recorded at speed 1.03 over 2 requests (matched to this reply by agent, "
+            "intent and time). The rule's pitch 1.05 was not applied. Kokoro has no pitch or volume control. "
+            "1 of 2 changes delivered. 1 of 3 synthesis requests failed on the server.",
+            id="some-failed",
+        ),
+        pytest.param(
+            0, 1,
+            "Delivery: planned for Kokoro at speed 1.03. The rule's pitch 1.05 cannot be applied. "
+            "Kokoro has no pitch or volume control. 1 of 2 changes can be delivered on this voice. "
+            "1 of 1 synthesis request failed on the server.",
+            id="one-request-failed",
+        ),
+        pytest.param(
+            0, 3,
+            "Delivery: planned for Kokoro at speed 1.03. The rule's pitch 1.05 cannot be applied. "
+            "Kokoro has no pitch or volume control. 1 of 2 changes can be delivered on this voice. "
+            "3 of 3 synthesis requests failed on the server.",
+            id="every-request-failed",
+        ),
+    ],
+)
+def test_next_turn_note_counts_requests_and_reports_failures(ok: int, degraded: int, expected: str) -> None:
+    plan = _plan(_kokoro(), "playful")
+
+    text = describe_delivery(plan, _recorded(plan, ok, degraded, 1.03), report_missing_synthesis=True)
+
+    assert text == expected
+    assert "sentence" not in text
+    assert "fell back" not in text
+    assert "No matching synthesis record" not in text
+
+
+def test_next_turn_note_reports_the_speed_the_backend_sent_and_falls_back_to_the_plan() -> None:
+    plan = _plan(_kokoro(), "playful")
+    assert plan.speed == pytest.approx(1.03)
+
+    sent = describe_delivery(plan, _recorded(plan, 1, 0, 1.10), report_missing_synthesis=True)
+    unreported = describe_delivery(plan, _recorded(plan, 1, 0, None), report_missing_synthesis=True)
+
+    assert "recorded at speed 1.10 over 1 request" in sent
+    assert "1.03" not in sent
+    assert "recorded at speed 1.03 over 1 request" in unreported
+
+
+def test_a_piper_synthesis_is_worded_with_its_length_scale() -> None:
+    plan = _plan(_piper(), "concerned")
+
+    text = describe_delivery(plan, _recorded(plan, 2, 0, None), report_missing_synthesis=True)
+
+    assert text.startswith(
+        "Delivery: Piper synthesis recorded at length scale 1.05 (speed 0.95) over 2 requests "
+        "(matched to this reply by agent, intent and time)."
+    )
+    assert text.endswith("1 of 1 change delivered.")
 
 
 def test_history_note_carries_the_planned_delivery() -> None:
@@ -577,7 +667,7 @@ def test_history_note_carries_the_planned_delivery() -> None:
         "(rule match 1.00, signed divergence "
     )
     assert note.endswith("0 of 2 changes can be delivered on this voice.")
-    assert "No synthesis" not in note
+    assert "No matching synthesis record" not in note
     assert "came out as" not in note
 
 
@@ -615,13 +705,13 @@ def test_delivery_lines_pass_the_ad727_phrasing_rule(backend: str, state: str) -
     marker = {
         ("kokoro", "planned"): "planned for Kokoro",
         ("piper", "planned"): "planned for Piper",
-        ("kokoro", "synthesized"): "synthesized by Kokoro",
-        ("piper", "synthesized"): "synthesized by Piper",
-        ("kokoro", "degraded"): "fell back to the browser voice",
-        ("piper", "degraded"): "fell back to the browser voice",
-        ("kokoro", "all-degraded"): "3 of 3 sentences fell back to the browser voice",
-        ("piper", "all-degraded"): "3 of 3 sentences fell back to the browser voice",
-    }.get((backend, state), "spoken by the browser voice")
+        ("kokoro", "synthesized"): "Kokoro synthesis recorded",
+        ("piper", "synthesized"): "Piper synthesis recorded",
+        ("kokoro", "degraded"): "2 of 3 synthesis requests failed on the server",
+        ("piper", "degraded"): "2 of 3 synthesis requests failed on the server",
+        ("kokoro", "all-degraded"): "3 of 3 synthesis requests failed on the server",
+        ("piper", "all-degraded"): "3 of 3 synthesis requests failed on the server",
+    }.get((backend, state), "the browser voice is configured for this reply")
     counts = {"planned": None, "synthesized": (3, 0), "degraded": (1, 2), "all-degraded": (0, 3)}[state]
 
     for intent in _INTENTS:

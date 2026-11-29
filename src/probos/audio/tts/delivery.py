@@ -79,15 +79,18 @@ class SpeechDelivery:
 class TtsObservation:
     """BF-1012 M3: what the TTS route synthesized for one agent since its current reply was scored.
 
-    One per agent, volatile (``runtime.tts_observations``). ``speed`` is the last speed a backend
-    reported (``TTSResult.speed``); ``None`` when none did (Piper reports none; every sentence degraded).
+    One per agent, volatile (``runtime.tts_observations``). A request is one TTS POST: the default
+    whole-reply path sends one per reply, a pipelined reply one per sentence. ``speed`` is the last speed
+    a backend reported (``TTSResult.speed``); ``None`` when none did (Piper reports none; every request
+    degraded). ``first_at`` is the wall-clock start of the first recorded request, ``last_at`` the
+    completion of the last.
     """
 
     backend: str
     emotion: str | None
     speed: float | None
-    sentences_ok: int
-    sentences_degraded: int
+    requests_ok: int
+    requests_degraded: int
     first_at: float
     last_at: float
 
@@ -136,7 +139,9 @@ def plan_speech_delivery(tts_cfg: Any, emotion: str, *, planned_at: float) -> Sp
 def matching_observation(
     delivery: SpeechDelivery, observation: TtsObservation | None,
 ) -> TtsObservation | None:
-    """``observation`` when it is this reply's synthesis (same backend and emotion, started after scoring)."""
+    """``observation`` when it plausibly is this reply's synthesis: same backend and emotion, and its first
+    recorded request started after scoring. The association is approximate (agent, intent and time; a
+    request is not keyed to a reply), so a caller words the result as a matching record, not as proof."""
     if observation is None:
         return None
     if observation.backend != delivery.backend or observation.emotion != delivery.emotion:
@@ -159,23 +164,27 @@ def describe_delivery(
     """One OUTPUT-subject sentence group about the voice (AD-727 #8: never about the agent).
 
     ``observation`` must already be matched (``matching_observation``). ``report_missing_synthesis``:
-    the next-turn note says when nothing was synthesized; a history entry (written at score time) does not.
+    the next-turn note says when no matching record exists; a history entry (written at score time) does not.
     """
     if delivery.backend == "browser":
-        return "Delivery: spoken by the browser voice; the server does not observe what the browser applies."
+        return (
+            "Delivery: the browser voice is configured for this reply; "
+            "the server does not observe what the browser applies."
+        )
     name = _DISPLAY[delivery.backend]
-    synthesized = observation is not None and observation.sentences_ok > 0
+    synthesized = observation is not None and observation.requests_ok > 0
     speed = observation.speed if synthesized and observation.speed is not None else delivery.speed
-    verb = "synthesized by" if synthesized else "planned for"
     if delivery.backend == "kokoro":
-        lead = f"Delivery: {verb} Kokoro at speed {speed:.2f}"
+        lead = f"Delivery: {'Kokoro synthesis recorded' if synthesized else 'planned for Kokoro'} at speed {speed:.2f}"
         if delivery.clamped:
             lead += f" (clamped to {SPEED_MIN:.1f}-{SPEED_MAX:.1f})"
+    elif synthesized:
+        lead = f"Delivery: Piper synthesis recorded at length scale {delivery.length_scale:.2f} (speed {speed:.2f})"
     else:
-        lead = f"Delivery: {verb} Piper at length scale {delivery.length_scale:.2f} (speed {speed:.2f})"
+        lead = f"Delivery: planned for Piper at length scale {delivery.length_scale:.2f} (speed {speed:.2f})"
     if synthesized:
-        n = observation.sentences_ok
-        lead += f" over {n} sentence{'s' if n != 1 else ''}"
+        n = observation.requests_ok
+        lead += f" over {n} request{'s' if n != 1 else ''} (matched to this reply by agent, intent and time)"
     parts = [lead + "."]
     missing = [d for d in delivery.requested if d not in delivery.delivered]
     if not delivery.requested:
@@ -196,21 +205,26 @@ def describe_delivery(
             f"{k} of {m} {noun} delivered." if synthesized
             else f"{k} of {m} {noun} can be delivered on this voice."
         )
-    if observation is not None and observation.sentences_degraded:
-        total = observation.sentences_ok + observation.sentences_degraded
-        parts.append(f"{observation.sentences_degraded} of {total} sentences fell back to the browser voice.")
-    if report_missing_synthesis and not synthesized:
-        parts.append("No synthesis was recorded for this reply.")
+    if observation is not None and observation.requests_degraded:
+        total = observation.requests_ok + observation.requests_degraded
+        parts.append(
+            f"{observation.requests_degraded} of {total} synthesis request{'s' if total != 1 else ''} "
+            "failed on the server."
+        )
+    if report_missing_synthesis and observation is None:
+        parts.append("No matching synthesis record was found.")
     return " ".join(parts)
 
 
 def record_tts_synthesis(
     runtime: Any, agent_id: str, *, backend: str, emotion: str | None,
-    speed: float | None, ok: bool, now: float,
+    speed: float | None, ok: bool, started: float, now: float,
 ) -> None:
-    """BF-1012 M3: count one synthesized (or degraded) sentence for ``agent_id``. Volatile, one entry per
-    agent. A new record starts when the backend or emotion changes, or when the agent's current
-    delivery was planned after the record began (a newer reply). Tier-2: never raises into the route."""
+    """BF-1012 M3: count one TTS request (one POST; the whole reply or one sentence) for ``agent_id``,
+    synthesized or degraded. ``started`` is ``time.time()`` just before the backend call, ``now`` its
+    completion. Volatile, one entry per agent. A new record starts, with ``first_at = started``, when the
+    backend or emotion changes, or when the agent's current delivery was planned after the record began
+    (a newer reply). Tier-2: never raises into the route."""
     try:
         store = getattr(runtime, "tts_observations", None)
         if not isinstance(store, dict):
@@ -223,12 +237,12 @@ def record_tts_synthesis(
             prev is None or prev.backend != backend or prev.emotion != emotion
             or (planned_at is not None and prev.first_at < planned_at)
         )
-        base = TtsObservation(backend, emotion, None, 0, 0, now, now) if fresh else prev
+        base = TtsObservation(backend, emotion, None, 0, 0, started, now) if fresh else prev
         store[agent_id] = TtsObservation(
             backend=backend, emotion=emotion,
             speed=speed if speed is not None else base.speed,
-            sentences_ok=base.sentences_ok + (1 if ok else 0),
-            sentences_degraded=base.sentences_degraded + (0 if ok else 1),
+            requests_ok=base.requests_ok + (1 if ok else 0),
+            requests_degraded=base.requests_degraded + (0 if ok else 1),
             first_at=base.first_at, last_at=now,
         )
     except Exception:

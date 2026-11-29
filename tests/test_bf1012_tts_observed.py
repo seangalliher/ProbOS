@@ -3,12 +3,12 @@
 What is proven here:
 
 * Kokoro's result carries the speed its worker request carried;
-* the route counts each synthesized sentence, and each degraded one, per registry-resolved speaker, and
-  records nothing without one;
+* the route counts each TTS request (one POST: a whole reply, or one sentence when pipelined) that was
+  synthesized, and each that degraded, per registry-resolved speaker, and records nothing without one;
 * the recording changes no part of the response (status, headers, body), whatever the store does;
 * a new emotion, or a reply scored after the record began, starts a new record;
-* the next-turn note says "synthesized" only for the scored reply's synthesis (same backend, same emotion,
-  started after scoring);
+* the next-turn note says "synthesis recorded" only for a matching record (same backend, same emotion,
+  first request started after scoring), worded as a match by agent, intent and time;
 * the cross-seam: a reply through ``DmReplyPipeline`` steps 7 and 9, speech through ``POST /api/avatars/tts``
   and Kokoro's request, then the agent's next-turn note, with trust and Hebbian weights unmoved.
 """
@@ -197,7 +197,7 @@ async def test_the_route_counts_each_sentence_for_the_speaker(speech: Any) -> No
         assert response.json()["backend"] == "kokoro"
 
     seen = runtime.tts_observations["a"]
-    assert (seen.backend, seen.emotion, seen.sentences_ok, seen.sentences_degraded) == ("kokoro", "playful", 2, 0)
+    assert (seen.backend, seen.emotion, seen.requests_ok, seen.requests_degraded) == ("kokoro", "playful", 2, 0)
     assert seen.speed == pytest.approx(1.03)
     assert set(runtime.tts_observations) == {"a"}
 
@@ -213,18 +213,18 @@ async def test_degraded_sentences_are_counted_not_hidden(speech: Any) -> None:
     seen = runtime.tts_observations["a"]
 
     assert backends == ["kokoro", "disabled", "kokoro"]
-    assert (seen.sentences_ok, seen.sentences_degraded) == (2, 1)
+    assert (seen.requests_ok, seen.requests_degraded) == (2, 1)
 
     # A degraded sentence reports no speed, and does not erase the one the last synthesized sentence reported.
     await _speak(client, "Four.", agent="a", emotion="playful")
     seen = runtime.tts_observations["a"]
-    assert (seen.sentences_ok, seen.sentences_degraded) == (2, 2)
+    assert (seen.requests_ok, seen.requests_degraded) == (2, 2)
     assert seen.speed == pytest.approx(1.03)
 
     # A speaker whose every sentence degraded has no speed to report.
     assert (await _speak(client, "Five.", agent="b", emotion="playful")).json()["backend"] == "disabled"
     only_degraded = runtime.tts_observations["b"]
-    assert (only_degraded.sentences_ok, only_degraded.sentences_degraded, only_degraded.speed) == (0, 1, None)
+    assert (only_degraded.requests_ok, only_degraded.requests_degraded, only_degraded.speed) == (0, 1, None)
 
 
 async def test_two_agents_do_not_share_a_record(speech: Any) -> None:
@@ -234,7 +234,7 @@ async def test_two_agents_do_not_share_a_record(speech: Any) -> None:
         await _speak(client, sentence, agent=agent, emotion="playful")
 
     # "b" has no role: it still has its own record (Section 12a).
-    assert {agent: seen.sentences_ok for agent, seen in runtime.tts_observations.items()} == {"a": 3, "b": 2}
+    assert {agent: seen.requests_ok for agent, seen in runtime.tts_observations.items()} == {"a": 3, "b": 2}
 
 
 async def test_a_new_emotion_or_a_newer_reply_starts_a_new_record(speech: Any) -> None:
@@ -242,41 +242,43 @@ async def test_a_new_emotion_or_a_newer_reply_starts_a_new_record(speech: Any) -
 
     for sentence in ("One.", "Two."):
         await _speak(client, sentence, agent="a", emotion="playful")
-    assert runtime.tts_observations["a"].sentences_ok == 2, "the probe's premise: one emotion accumulates"
+    assert runtime.tts_observations["a"].requests_ok == 2, "the probe's premise: one emotion accumulates"
 
     await _speak(client, "Three.", agent="a", emotion="reassuring")
     changed = runtime.tts_observations["a"]
-    assert (changed.emotion, changed.sentences_ok) == ("reassuring", 1)
+    assert (changed.emotion, changed.requests_ok) == ("reassuring", 1)
     assert changed.speed == pytest.approx(0.96)
 
     # The scored reply is the one being spoken (scored before its audio began): the record goes on.
     runtime.divergence_results["a"] = _scored("reassuring", planned_at=1.0)
     await _speak(client, "Four.", agent="a", emotion="reassuring")
-    assert runtime.tts_observations["a"].sentences_ok == 2
+    assert runtime.tts_observations["a"].requests_ok == 2
 
     # A reply scored after the record began is a newer reply: its audio starts a new record.
     runtime.divergence_results["a"] = _scored("reassuring", planned_at=time.time() + 3600.0)
     await _speak(client, "Five.", agent="a", emotion="reassuring")
     newer = runtime.tts_observations["a"]
-    assert newer.sentences_ok == 1
+    assert newer.requests_ok == 1
     assert newer.first_at == newer.last_at
 
 
 def test_a_record_keeps_its_start_and_begins_again_only_after_the_scoring_time() -> None:
     runtime = SimpleNamespace(tts_observations={}, divergence_results={"a": _scored("playful", planned_at=100.0)})
 
-    def record(now: float) -> None:
-        record_tts_synthesis(runtime, "a", backend="kokoro", emotion="playful", speed=1.03, ok=True, now=now)
+    def record(started: float, now: float) -> None:
+        record_tts_synthesis(
+            runtime, "a", backend="kokoro", emotion="playful", speed=1.03, ok=True, started=started, now=now,
+        )
 
-    record(100.0)  # begun at the scoring time: this reply's audio
-    record(105.0)
+    record(100.0, 100.5)  # begun at the scoring time: this reply's audio
+    record(105.0, 105.5)
     seen = runtime.tts_observations["a"]
-    assert (seen.first_at, seen.last_at, seen.sentences_ok) == (100.0, 105.0, 2)
+    assert (seen.first_at, seen.last_at, seen.requests_ok) == (100.0, 105.5, 2)
 
-    runtime.divergence_results["a"] = _scored("playful", planned_at=105.5)  # scored after the record began
-    record(106.0)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=105.6)  # scored after the record began
+    record(106.0, 106.5)
     seen = runtime.tts_observations["a"]
-    assert (seen.first_at, seen.last_at, seen.sentences_ok) == (106.0, 106.0, 1)
+    assert (seen.first_at, seen.last_at, seen.requests_ok) == (106.0, 106.5, 1)
 
 
 @pytest.mark.parametrize(
@@ -366,24 +368,25 @@ async def test_the_note_says_synthesized_only_for_the_scored_reply(speech: Any) 
     matched = agent._build_divergence_note_suffix()
 
     assert (
-        "  Delivery: synthesized by Kokoro at speed 1.03 over 2 sentences. The rule's pitch 1.05 was not applied. "
+        "  Delivery: Kokoro synthesis recorded at speed 1.03 over 2 requests (matched to this reply by agent, "
+        "intent and time). The rule's pitch 1.05 was not applied. "
         "Kokoro has no pitch or volume control. 1 of 2 changes delivered.\n"
     ) in matched
-    assert "No synthesis was recorded" not in matched
+    assert "No matching synthesis record" not in matched
 
     # The audio was spoken for another emotion than the one scored.
     runtime.divergence_results["a"] = _scored("reassuring", planned_at=1.0)
     other_emotion = agent._build_divergence_note_suffix()
     assert "Delivery: planned for Kokoro at speed 0.96." in other_emotion
-    assert "No synthesis was recorded for this reply." in other_emotion
-    assert "synthesized by" not in other_emotion
+    assert "No matching synthesis record was found." in other_emotion
+    assert "synthesis recorded" not in other_emotion
 
     # The audio began before this reply was scored: it belongs to an earlier reply.
     runtime.divergence_results["a"] = _scored("playful", planned_at=time.time() + 3600.0)
     earlier_reply = agent._build_divergence_note_suffix()
     assert "Delivery: planned for Kokoro at speed 1.03." in earlier_reply
-    assert "No synthesis was recorded for this reply." in earlier_reply
-    assert "synthesized by" not in earlier_reply
+    assert "No matching synthesis record was found." in earlier_reply
+    assert "synthesis recorded" not in earlier_reply
 
     # The audio came from another backend than the one scored.
     voice.name = "piper"
@@ -392,7 +395,95 @@ async def test_the_note_says_synthesized_only_for_the_scored_reply(speech: Any) 
     other_backend = agent._build_divergence_note_suffix()
     assert runtime.tts_observations["a"].backend == "piper", "the probe's premise: the record is Piper's"
     assert "Delivery: planned for Kokoro at speed 1.03." in other_backend
-    assert "synthesized by" not in other_backend
+    assert "synthesis recorded" not in other_backend
+
+
+async def test_a_whole_reply_in_one_request_counts_one_request_and_pipelined_sentences_count_each(
+    speech: Any,
+) -> None:
+    client, runtime, _voice = speech
+    agent = _observation_agent("a", runtime)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=1.0)
+
+    await _speak(client, "One. Two. Three.", agent="a", emotion="playful")  # the default whole-reply path
+
+    whole = runtime.tts_observations["a"]
+    note = agent._build_divergence_note_suffix()
+    assert whole.requests_ok == 1
+    assert "recorded at speed 1.03 over 1 request (matched" in note
+    assert "sentence" not in note
+
+    runtime.tts_observations.clear()
+    for sentence in ("One.", "Two.", "Three."):  # sentence pipelining: one request per sentence
+        await _speak(client, sentence, agent="a", emotion="playful")
+
+    assert runtime.tts_observations["a"].requests_ok == 3
+    assert "recorded at speed 1.03 over 3 requests (matched" in agent._build_divergence_note_suffix()
+
+
+async def test_a_request_that_started_before_the_reply_was_scored_is_not_matched_to_it(speech: Any) -> None:
+    _client, runtime, _voice = speech
+    agent = _observation_agent("a", runtime)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=100.0)
+
+    def record(started: float, now: float) -> None:
+        record_tts_synthesis(
+            runtime, "a", backend="kokoro", emotion="playful", speed=1.03, ok=True, started=started, now=now,
+        )
+
+    record(started=99.0, now=101.0)  # an earlier reply's request: began before scoring, completed after
+    earlier = agent._build_divergence_note_suffix()
+    assert runtime.tts_observations["a"].first_at == 99.0, "the probe's premise: the record starts at the start"
+    assert "No matching synthesis record was found." in earlier
+    assert "synthesis recorded" not in earlier
+
+    record(started=102.0, now=103.0)  # this reply's own request
+    own = agent._build_divergence_note_suffix()
+    assert runtime.tts_observations["a"].first_at == 102.0
+    assert "Delivery: Kokoro synthesis recorded at speed 1.03 over 1 request (matched" in own
+    assert "No matching synthesis record" not in own
+
+
+async def test_the_note_reports_the_speed_the_backend_sent_not_the_planned_one(speech: Any) -> None:
+    _client, runtime, _voice = speech
+    agent = _observation_agent("a", runtime)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=1.0)  # the plan: 1.03
+    record_tts_synthesis(
+        runtime, "a", backend="kokoro", emotion="playful", speed=1.10, ok=True, started=2.0, now=3.0,
+    )
+
+    note = agent._build_divergence_note_suffix()
+
+    assert "Delivery: Kokoro synthesis recorded at speed 1.10 over 1 request" in note
+    assert "1.03" not in note
+
+
+async def test_a_reply_whose_every_request_failed_says_so_without_claiming_a_fallback(speech: Any) -> None:
+    client, runtime, voice = speech
+    agent = _observation_agent("a", runtime)
+    runtime.divergence_results["a"] = _scored("playful", planned_at=1.0)
+    voice.degrade = {"One."}
+
+    await _speak(client, "One.", agent="a", emotion="playful")
+    note = agent._build_divergence_note_suffix()
+
+    assert "Delivery: planned for Kokoro at speed 1.03." in note
+    assert "1 of 1 synthesis request failed on the server." in note
+    assert "No matching synthesis record" not in note
+    assert "browser" not in note
+
+
+def test_the_real_runtime_allocates_the_observation_slot_the_route_writes(tmp_path: Path) -> None:
+    from probos.config import SystemConfig
+    from probos.runtime import ProbOSRuntime
+
+    runtime = ProbOSRuntime(config=SystemConfig(), data_dir=tmp_path)
+
+    assert runtime.tts_observations == {}
+    record_tts_synthesis(
+        runtime, "a", backend="kokoro", emotion="playful", speed=1.03, ok=True, started=1.0, now=2.0,
+    )
+    assert runtime.tts_observations["a"].requests_ok == 1
 
 
 # ── the cross-seam, through the route ────────────────────────────────────
@@ -422,11 +513,11 @@ async def test_cross_seam_extended_through_the_route(tmp_path: Path, monkeypatch
     assert len(service.calls) == 1, "the probe's premise: Kokoro was asked once, through the route"
     note = agent._build_avatar_self_observation({})
     assert service.calls[0]["speed"] == pytest.approx(1.0)
-    assert f"Delivery: synthesized by Kokoro at speed {service.calls[0]['speed']:.2f} over 1 sentence." in note
-    assert "Delivery: synthesized by Kokoro at speed 1.00 over 1 sentence." in note
+    assert f"Delivery: Kokoro synthesis recorded at speed {service.calls[0]['speed']:.2f} over 1 request" in note
+    assert "Delivery: Kokoro synthesis recorded at speed 1.00 over 1 request (matched to this reply" in note
     assert "0 of 2 changes delivered." in note
     assert "can be delivered" not in note
-    assert "No synthesis was recorded" not in note
+    assert "No matching synthesis record" not in note
     assert "rule match 1.00" in note
     assert learning.writes == ["hebbian"], "record_outcome was never called, and speech wrote nothing"
     assert learning.trust.get_score(_AGENT) == trust_before

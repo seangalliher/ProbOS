@@ -301,6 +301,7 @@ async def _synthesize_tts_impl(req: Request, runtime: Any) -> dict[str, Any]:
     # AD-738f: the role goes to the backend only when one was resolved, so a body without an
     # agent id makes the same backend call as before.
     role_kwargs: dict[str, str] = {} if agent_type is None else {"agent_type": agent_type}
+    wall_started = time.time()
     result = await backend.synthesize(text, emotion=emotion, voice_override=voice_name, **role_kwargs)
     synthesized = time.perf_counter()
     if speaker_id is not None:
@@ -308,7 +309,8 @@ async def _synthesize_tts_impl(req: Request, runtime: Any) -> dict[str, Any]:
         from probos.audio.tts.delivery import record_tts_synthesis
         record_tts_synthesis(
             runtime, speaker_id, backend=backend.name, emotion=emotion,
-            speed=result.speed if result is not None else None, ok=result is not None, now=time.time(),
+            speed=result.speed if result is not None else None, ok=result is not None,
+            started=wall_started, now=time.time(),
         )
     if result is None:
         logger.info(
