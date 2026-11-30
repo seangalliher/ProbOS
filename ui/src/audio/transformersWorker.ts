@@ -28,6 +28,8 @@ import {
   type AutomaticSpeechRecognitionPipeline,
 } from '@huggingface/transformers';
 import type { TransformersJobEvent, TransformersJobIdentity } from './transformersStt';
+// AD-1378 S1-H (S-2): the BF-309/BF-315 filter lives in its own module so it can be tested directly.
+import { isMeaningfulTranscript } from './transcriptFilter';
 
 // transformers.js v4 `pipeline()` has heavily overloaded signatures that
 // blow the TS union-type budget when narrowed by string-literal task id.
@@ -51,27 +53,6 @@ const _running = new Map<string, () => void>();
 
 function _post(message: unknown): void {
   (_scope as unknown as Worker).postMessage(message);
-}
-
-/**
- * BF-309 + BF-315: whisper emits special tokens like ``[BLANK_AUDIO]``,
- * ``[INAUDIBLE]``, ``[MUSIC]``, ``(silence)`` for non-speech VAD windows,
- * and occasionally hallucinates symbol-only output like ``">>"`` or
- * ``"--"`` on near-silent audio. Filter at the worker boundary so no
- * consumer sees these markers. The strict rule: a meaningful transcript
- * MUST contain at least one letter or digit. Anything that doesn't is
- * non-speech and gets dropped.
- */
-function _isMeaningfulTranscript(text: string): boolean {
-  const trimmed = (text || '').trim();
-  if (trimmed.length === 0) return false;
-  // Whisper special-token markers: bracketed [TAG] or parenthetical (tag).
-  if (/^[\[\(][^\]\)]*[\]\)]$/.test(trimmed)) return false;
-  // BF-315: must contain at least one letter (any script) or digit. This
-  // is strictly stronger than the prior pure-punctuation check, which
-  // missed Unicode math/symbol categories (">>" is \p{Sm}, not \p{P}).
-  if (!/[\p{L}\p{N}]/u.test(trimmed)) return false;
-  return true;
 }
 
 function _initialize(): Promise<AutomaticSpeechRecognitionPipeline> {
@@ -160,14 +141,14 @@ _scope.addEventListener('message', async (e: MessageEvent) => {
         stride_length_s: 5,
         return_timestamps: false,
         chunk_callback: (chunk: { text?: string }) => {
-          if (chunk && typeof chunk.text === 'string' && _isMeaningfulTranscript(chunk.text)) {
+          if (chunk && typeof chunk.text === 'string' && isMeaningfulTranscript(chunk.text)) {
             send({ type: 'transcript', text: chunk.text, isPartial: true });
           }
         },
       } as Parameters<AutomaticSpeechRecognitionPipeline>[1]);
       inferring = false;
       const candidate = (out as { text?: unknown })?.text;
-      const text = typeof candidate === 'string' && _isMeaningfulTranscript(candidate) ? candidate : '';
+      const text = typeof candidate === 'string' && isMeaningfulTranscript(candidate) ? candidate : '';
       send({ type: 'transcript', text, isPartial: false });
       outcome = 'success';
     } catch {
