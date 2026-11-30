@@ -5,12 +5,12 @@
 **Status:** ready to build. **Owning issue:** #1967. The PR body says `Refs #1967` and has no `Closes` or `Fixes`. The orchestrator marks #1967 complete itself, under the completion rule in section 9. No commit closes it.
 **Base:** main `528a7064` (tree `4d14e70e`), the merge of BF-1009 (#1971). The design consult `q1030-1` read `a787a618`. Between the two, BF-1009 changed 21 files, none of them a gate file or a test this contract touches (`git diff --name-only a787a618..528a7064`). Every citation below was checked again at `528a7064`.
 **Number:** BF-1030 is #1967's own number. Nothing new is allocated. The AD ceiling is AD-1391 (`scripts/ad_ceiling.py`, from GitHub issue titles; next AD-1392).
-**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). **Amended after S1 review round 1 (2026-11-30):** the ci_shard test's docstring (section 1) states the access violation as inferred, not reproduced, and names the assertion that fails first when the dump file is empty; the supervisor test (section 2) ends the supervisor and its child in its `finally` when the body did not finish, which the first review reproduced as a leak under mutant S1-M3; mutation rows S1-M1 to S1-M4 say so. **Amended after S2a review round 1 (2026-11-30):** the marker guard reads files as bytes and skips a source Python cannot parse (section 10), with one more named test (section 7) and mutation rows S2a-M3 and S2a-M4 (section 8). **Amended after S1 review round 2 (2026-11-30):** the supervisor test's cleanup is a stop file that the child polls, not signalling by pid (section 2), and the shutdown test's docstring says which assertion fails for an empty dump file and which for an earlier dump (section 1); mutation row S1-M3 gains its control. Nothing else changed. **Amended after S1 review rounds 1 to 3 and the brake decision (2026-11-30, `Design: suspect`, redesign option C, #1967):** the supervisor test (section 2) is rebuilt: it no longer runs a test, parent script, supervisor, child harness in which it held a handle on neither process it had to clean up. It watches a process it owns, joins the supervisor (which has joined the child) with `sup.wait(timeout=30) == 125`, and its `finally` waits only on processes it holds, plus the child's done file, and attaches what it finds to the test's failure as notes. The shutdown test's docstring says which assertion fails for which earlier dump (section 1). Sections 2 (*Supervisor*), 7, 8 (S1-M3, its control, S1-M4), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so. **Amended after the S2b mutation campaign (2026-11-30):** the `class-b-unmarked` case carries the status an unmarked class B entry implies, so only the class B rule refuses it (the first text survived mutant S2b-M7, because the status rule refused the record too); section 15 holds the case and section 8 names the mutant exactly. **Amended after the S1 second brake (2026-11-30, `Design: holds`, split, #1967):** the rebuilt supervisor test (section 2) had its one review round after the redesign, which found a P2 of ordinary reach in its cleanup (the cleanup took any return of the supervisor for a join of its child), and the first brake had said such a finding would split the test off. Slice S1 is now two tests (the shutdown dump and the lowered run). The supervisor's parent-death test is slice S1b: a later slice of #1967 with its own prompt, review and gate, and this batch leaves that test as it is at the base. Sections 2 (a stub), 3 (row 8), 4 (steps 1 and 6), 7, 8 (S1-M3, S1-M4 and the control move to S1b), 9 (completion), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so.
+**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). **Amended after S1 review round 1 (2026-11-30):** the ci_shard test's docstring (section 1) states the access violation as inferred, not reproduced, and names the assertion that fails first when the dump file is empty; the supervisor test (section 2) ends the supervisor and its child in its `finally` when the body did not finish, which the first review reproduced as a leak under mutant S1-M3; mutation rows S1-M1 to S1-M4 say so. **Amended after S2a review round 1 (2026-11-30):** the marker guard reads files as bytes and skips a source Python cannot parse (section 10), with one more named test (section 7) and mutation rows S2a-M3 and S2a-M4 (section 8). **Amended after S1 review round 2 (2026-11-30):** the supervisor test's cleanup is a stop file that the child polls, not signalling by pid (section 2), and the shutdown test's docstring says which assertion fails for an empty dump file and which for an earlier dump (section 1); mutation row S1-M3 gains its control. Nothing else changed. **Amended after S1 review rounds 1 to 3 and the brake decision (2026-11-30, `Design: suspect`, redesign option C, #1967):** the supervisor test (section 2) is rebuilt: it no longer runs a test, parent script, supervisor, child harness in which it held a handle on neither process it had to clean up. It watches a process it owns, joins the supervisor (which has joined the child) with `sup.wait(timeout=30) == 125`, and its `finally` waits only on processes it holds, plus the child's done file, and attaches what it finds to the test's failure as notes. The shutdown test's docstring says which assertion fails for which earlier dump (section 1). Sections 2 (*Supervisor*), 7, 8 (S1-M3, its control, S1-M4), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so. **Amended after the S2b mutation campaign (2026-11-30):** the `class-b-unmarked` case carries the status an unmarked class B entry implies, so only the class B rule refuses it (the first text survived mutant S2b-M7, because the status rule refused the record too); section 15 holds the case and section 8 names the mutant exactly. **Amended after the S1 second brake (2026-11-30, `Design: holds`, split, #1967):** the rebuilt supervisor test (section 2) had its one review round after the redesign, which found a P2 of ordinary reach in its cleanup (the cleanup took any return of the supervisor for a join of its child), and the first brake had said such a finding would split the test off. Slice S1 is now two tests (the shutdown dump and the lowered run). The supervisor's parent-death test is slice S1b: a later slice of #1967 with its own prompt, review and gate, and this batch leaves that test as it is at the base. Sections 2 (a stub), 3 (row 8), 4 (steps 1 and 6), 7, 8 (S1-M3, S1-M4 and the control move to S1b), 9 (completion), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so. **Amended after S2b review round 1 (2026-11-30, 8 findings, size findings 0):** F1 (a green run's exit code was taken as every node's pass, so a node it skipped was recorded as passed): the gate plugin's controller also writes `<stem>.passed.jsonl`, the nodes it saw pass (a node that was skipped, xfailed or xpassed, or that failed in any phase, is not a pass; a fault while recording outcomes withholds the whole file), and `find_pairs` takes, for each failed node, the earliest green full gate of its tree whose file lists that node; a green run without a readable file is no evidence. The receipt, `GateResult` and the three manifest fields are unchanged. F2: every JSON reader the batch adds also catches `RecursionError` (valid JSON nested too deep to parse) in its existing degrade or report path. F3: the record script prints through `_say`, which escapes what the console's encoding lacks. F5: `_entry_problems` tests `class` and `status` for membership only when they are strings. F6: the profile bullet says the gate adds no flake-specific retry, and the record's note says an empty `message` means the crash text was unavailable. F4 was already repaired by the S2b mutation-campaign amendment above (`update(marked=False, status="fixed")`). F7 (a falsey `selection` is admitted) and F8 (a failure whose text cannot be rendered is dropped) are injected-only and not regressions: they are recorded as blind spots 9 and 10 of section 16, F7 for #1968's checklist and F8 for the wave's one follow-up. Sections 2, 4, 7, 8 (S2b-M5 reworded; S2b-M9 to S2b-M22), 9, 11, 14, 15 and 16, Sections 11 to 17 and the PROGRESS and DECISIONS entries (Sections 19 and 20) say so.
 **Dependencies:** none. In-flight work touching these files: none (the orchestrator's first-hand check, 2026-11-30 03:20Z: open PRs #1953, #1943, #1912 and #1885, remote branches ahead of main and ten other-lane worktrees).
 **Estimated tests:**
 - S1: 2 tests rewritten (the supervisor's parent-death test is slice S1b, later).
 - S2a: 1 test split out, 1 new guard file (4 tests, 10 cases).
-- S2b: 1 new file (14 tests, 21 cases), 4 new gate tests, 1 renamed gate test.
+- S2b: 1 new file (20 tests, 31 cases), 5 new gate tests, 1 renamed gate test.
 
 Nothing is removed.
 **Line endings:** the working copies are CRLF (`git ls-files --eol`: `i/lf w/crlf` for every file touched). The blocks below are LF, so match after normalising. All new text is ASCII except one SEARCH that carries the em dash of `## Era V — Civilization` (section 6, Section 20). Type it exactly as the file has it.
@@ -42,10 +42,11 @@ Nothing records which tests are known flakes, so each red gate is triaged from s
 
 ## 2. Solution
 
-**Design: holds.** The consult's design stands: one batch with one gate, the A/B/C classes, the flake record, no retry, no new dependency and an unchanged receipt. This draft changes three of its inputs, on evidence the consult did not have:
+**Design: holds.** The consult's design stands: one batch with one gate, the A/B/C classes, the flake record, no flake-specific retry, no new dependency and an unchanged receipt. This draft changes four of its inputs, on evidence the consult did not have:
 - the ci_shard mechanism (an access violation, not a missing dump);
 - M2 leaves S1 (it was repaired, with no recurrence);
-- the record's failure texts come from a controller-side file, because a manifest has no per-test text.
+- the record's failure texts come from a controller-side file, because a manifest has no per-test text;
+- the pass evidence is per node, from a second controller-side file (S2b review round 1, F1): a green run's exit code shows that no node failed, not that a given node ran and passed (the reviewer's real wrapper run skipped the failed node and was recorded as its pass).
 
 - **S1, deterministic fixes (class A).** Two tests change in this batch, and no production code. The third, the supervisor's parent-death test, is slice S1b (section 2).
   - *ci_shard:* the leftover thread waits for the dump it exists to be seen in. It returns once the controller's stack file holds both its own frame and `threading._shutdown` (at most 30 s). It then cancels the dump timer itself, so no dump can run while it exits or while the interpreter finalizes. `cancel_dump_traceback_later` joins the watchdog after its current dump (`Modules/faulthandler.c`).
@@ -59,14 +60,15 @@ Nothing records which tests are known flakes, so each red gate is triaged from s
 
   A new AST guard, `tests/test_bf1030_process_timing_marker.py`, refuses a mark without a literal, non-empty `reason=` and pins the marks placed here. **The marker changes nothing in today's gates.** AD-1391 (#1968) is to add the serial pass that runs marked tests.
 - **S2b, the flake record.**
-  - *The gate plugin's controller writes the failures it saw.* That is `<stem>.failures.jsonl`, beside the collection directory: one JSON object per failed node, with its id, the phase and the crash text. The controller receives every report, including a lost worker's crash report (`xdist/dsession.py:432-452`).
+  - *The gate plugin's controller writes the failures it saw.* That is `<stem>.failures.jsonl`, beside the collection directory: one JSON object per failed node, with its id, the phase and the crash text. The controller receives every report, including a lost worker's crash report (`xdist/dsession.py:326-329`, `:432-452`).
+  - *It also writes the nodes it saw pass,* `<stem>.passed.jsonl`: one JSON string per line, sorted. A node passed when its call phase passed without an xfail mark and none of its phases failed or was skipped, so a skipped, xfailed or xpassed node is never a pass. A fault while recording an outcome withholds the whole file, which the record reads as "no evidence", never as "nothing passed" or "everything passed".
   - *The wrapper adds three trailing optional fields to `GateResult`,* and so to the manifest:
     - `tested_tree`: `git write-tree` in the materialized gate root;
     - `failed_nodeids`: sorted, and null when pytest left no record;
     - `flake_listed`: the failed ids that `docs/development/gate-flake-record.json` lists.
 
     It prints one console line when a run had failures.
-  - *A new stdlib-only `scripts/gate_flake_record.py --check|--write`* groups manifests by `tested_tree`. It finds every failure that a green run of the same tree contradicts.
+  - *A new stdlib-only `scripts/gate_flake_record.py --check|--write`* groups manifests by `tested_tree`. It finds every failure of a node that a green full gate of the same tree passed: one whose `<stem>.passed.jsonl` lists that node. The pair names the earliest such run.
   - *The committed record holds the 21 seeded tests,* mapped mechanically from `flake-seed.json`.
   - *Two standing-order bullets* say who reviews the record weekly and what a listed failure means.
 
@@ -74,7 +76,9 @@ Nothing records which tests are known flakes, so each red gate is triaged from s
 - `pytest-rerunfailures` or any owned rerun. It would hide the recurrence the record exists to catch, collide with the exactly-once proof (`scripts/run_test_gate.py:1391-1418`) and bump the receipt schema. The issue's own item 6 allows a retry only for listed tests, with every rerun reported, so no retry is needed here.
 - A serial `process_timing` pass in this batch (S3). See section 3, *Decision: S3*.
 - Recording failure texts in the manifest. That would be a fourth field that AD-1391 does not need, and the JUnit already holds the text; the controller file carries it to the record.
-- Parsing JUnit `classname::name` back to node ids. That mapping is ambiguous for classes against dotted modules, which is why the census needed a resolver. The controller reports exact node ids.
+- Parsing JUnit `classname::name` back to node ids. That mapping is ambiguous for classes against dotted modules, which is why the census needed a resolver. The controller reports exact node ids. The same holds for checking a candidate pair against the green run's JUnit at pair time (review round 1, F1 option B).
+- A file of the nodes a run did *not* pass (skipped, xfailed, xpassed), with absence read as a pass (F1 option A). Absence would still stand for evidence: a node the green run never collected, or a fault that dropped one line, would read as passed. The positive list costs one more file per run, no larger than the `executed_nodeids` the wrapper's `<stem>.collection.json` already holds (`scripts/run_test_gate.py:1432-1440`), since a passed node is an executed one.
+- Keeping the exit-code rule and stating the limitation (F1 option C). The reviewer built the false pair with the real wrapper, so the limitation is ordinary reach.
 - A new environment variable for the failures path. Every harness that runs the gate plugin nested already overrides or removes `PROBOS_GATE_COLLECTION_DIR` (Absence Verified, A8), so deriving the path from it keeps a nested run out of the outer gate's file by construction.
 
 ## 3. Test by test: the 14 named tests and the 12 not named
@@ -140,7 +144,7 @@ The consult's S1 fix would wrap the private `_PromotedRunSupervisor._enforce` fr
 |---|---|---|
 | 1 | Builder, S1 | Sections 1 and 3 (section 2 is slice S1b: no edit to the supervisor test). Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ci_shard_pytest_plugin.py "tests/test_ad1246_long_run_units.py::test_lowered_run_that_finishes_carries_no_wall_clock" -q -n 0 -p no:randomly`. Then mutation rows S1-M1, S1-M2 and S1-M5 (section 8). Commit 1: `BF-1030 S1: two gate-flaky tests wait on evidence, not a clock (#1967)`. |
 | 2 | Builder, S2a | Sections 4-10. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_process_timing_marker.py tests/test_ad822b_hnsw_validation.py tests/test_bf874_dm_callsign_and_fail_closed.py tests/test_ad1198_admission_wiring.py tests/test_ad1198_cluster_harness_seams.py tests/test_bf893_process_tree.py "tests/test_ad1246_long_run_promotion.py::test_m2_bf733_cancel_kills_the_long_child_and_the_report_is_true" -q -n 0 -p no:randomly`, plus `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1198_cluster_gate.py --collect-only -q -n 0` (the marks parse; the gate itself is `slow`). Rows S2a-M1 to S2a-M4. Commit 2: `BF-1030 S2a: the process_timing marker, its guard and the scheduler-bound tests that carry it (#1967)`. |
-| 3 | Builder, S2b | Sections 11-15. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_flake_record.py tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py tests/test_gate_timing.py tests/test_ad1299_s1a_repair_candidate.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly`. Then `d:/ProbOS/.venv/Scripts/python.exe scripts/gate_flake_record.py --check`, which must exit 0: no local manifest has `tested_tree` yet. Rows S2b-M1 to S2b-M8. Commit 3: `BF-1030 S2b: gate manifests record the tested tree and failed nodes, and a flake record lists same-tree flakes (#1967)`. |
+| 3 | Builder, S2b | Sections 11-15. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_flake_record.py tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py tests/test_gate_timing.py tests/test_ad1299_s1a_repair_candidate.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly`. Then `d:/ProbOS/.venv/Scripts/python.exe scripts/gate_flake_record.py --check`, which must exit 0: no green run on disk has a `<stem>.passed.jsonl` yet, so no local manifest is pass evidence (if it exits 1, report the pair to the Architect: it is evidence, not a build fault). Rows S2b-M1 to S2b-M22. Commit 3: `BF-1030 S2b: gate manifests record the tested tree and failed nodes, and a flake record lists same-tree flakes (#1967)`. |
 | 4 | Orchestrator | One consolidated focused check on the frozen candidate (the three focused commands). Diff Reviewer rounds. Then the canonical gate: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1030 --receipt logs/gates/bf-1030.receipt.json`, at the default 12 workers. Its manifest must show `tested_tree == git rev-parse HEAD^{tree}` and `failed_nodeids == []`. Then `scripts/gate_flake_record.py --check` (exit 0). |
 | 5 | Orchestrator | Push one PR (`Refs #1967`), CI, merge. Then the completion steps of section 9 that do not need S1b. |
 | 6 | Orchestrator | Slice S1b, after this batch merges: the Architect drafts its prompt from the review record on #1967, then Builder, Diff Reviewer (a delta review of the supervisor test, briefed with the findings of round 4) and its own gate. #1967 stays open until S1b lands (section 9). |
@@ -150,10 +154,12 @@ The gate runs the batch head's own wrapper, so it exercises the new fields end t
 **Diff Reviewer: properties to verify**
 - (a) The receipt's key set and every value it records are unchanged.
 - (b) A missing or malformed failures file yields `failed_nodeids: null`, never `[]`.
-- (c) No new code path changes the wrapper's exit code; every new reader degrades to null.
+- (c) No new code path changes the wrapper's exit code; every new reader degrades to null, including on valid JSON nested too deep to parse (`RecursionError`), and none catches `BaseException`.
 - (d) Every changed test still fails for the defect it guards (the mutation rows).
 - (e) No mark lacks a literal reason.
 - (f) The seed's 25 pairs equal `flake-seed.json`'s on nodeid, tree, both manifest names and `started_at`.
+- (g) A pair's passed side is a green full gate whose controller listed that node as passed; a skipped, xfailed or xpassed node, a missing or unreadable `<stem>.passed.jsonl` and a run with an outcome fault are never pass evidence.
+- (h) The record script's output never raises on a node id the console's encoding lacks, and the record it writes stays UTF-8.
 
 The consumers that must accept the change:
 - `scripts/wave-orchestrator.ps1` (`Read-GateSuccessReceipt`, `:209-273`);
@@ -674,6 +680,17 @@ REPLACE:
 _FAILURES: dict[str, dict[str, str]] = {}
 _FAILURES_SUFFIX = ".failures.jsonl"
 _FAILURE_TEXT_LIMIT = 500
+# BF-1030 (#1967), S2b review round 1: the nodes the controller saw pass, the record's pass evidence. A
+# green run's exit code shows that no node failed, not that a given node ran and passed: it may have
+# been skipped, xfailed or xpassed. A node passed when its call phase passed without an xfail mark and
+# none of its phases failed or was skipped. The controller writes them, sorted, one JSON string per
+# line, to ``<collection directory>.passed.jsonl`` (``<stem>.passed.jsonl``). A fault while recording an
+# outcome withholds the whole file, which the record reads as "no evidence", never as "nothing passed"
+# or "everything passed".
+_PASSED_SUFFIX = ".passed.jsonl"
+_PASSED_CALLS: set[str] = set()
+_NOT_PASSED: set[str] = set()
+_OUTCOME_FAULTS = 0
 
 
 def _failure_text(report: Any) -> str:
@@ -699,14 +716,44 @@ def _note_failure(report: Any) -> None:
         return
 
 
-def _write_failures(collection_dir: Path) -> None:
-    """Write the controller's failures beside ``collection_dir``, atomically; never raises (measurement only)."""
+def _note_outcome(report: Any) -> None:
+    """Record whether a report shows its node passing; a fault withholds the passed file (measurement only)."""
+    global _OUTCOME_FAULTS
     try:
-        target = collection_dir.with_suffix(_FAILURES_SUFFIX)
+        nodeid = str(report.nodeid)
+        # pytest marks an xfailed or xpassed report with ``wasxfail`` (_pytest/skipping.py); neither is a pass.
+        if report.failed or report.skipped or hasattr(report, "wasxfail"):
+            _NOT_PASSED.add(nodeid)
+        elif report.when == "call" and report.passed:
+            _PASSED_CALLS.add(nodeid)
+    except Exception:
+        _OUTCOME_FAULTS += 1
+
+
+def _failures_body() -> str:
+    return "".join(
+        json.dumps(_FAILURES[nodeid], sort_keys=True, ensure_ascii=True) + "\n" for nodeid in sorted(_FAILURES)
+    )
+
+
+def _passed_body() -> str | None:
+    """The passed file's text, or None after an outcome fault: no file, so this run is no pass evidence."""
+    if _OUTCOME_FAULTS:
+        return None
+    return "".join(json.dumps(nodeid, ensure_ascii=True) + "\n" for nodeid in sorted(_PASSED_CALLS - _NOT_PASSED))
+
+
+def _write_beside(collection_dir: Path, suffix: str, build: Callable[[], str | None]) -> None:
+    """Write what ``build`` returns beside ``collection_dir`` under ``suffix``, atomically; nothing for None.
+
+    Never raises (measurement only): ``build`` runs inside the guard, and a fault leaves no file.
+    """
+    try:
+        body = build()
+        if body is None:
+            return
+        target = collection_dir.with_suffix(suffix)
         temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-        body = "".join(
-            json.dumps(_FAILURES[nodeid], sort_keys=True, ensure_ascii=True) + "\n" for nodeid in sorted(_FAILURES)
-        )
         try:
             temporary.write_text(body, encoding="utf-8")
             os.replace(temporary, target)
@@ -724,6 +771,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         _EXECUTED_NODES.add(report.nodeid)
     _guarded(_note_report_duration, report)
     _note_failure(report)
+    _note_outcome(report)
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
@@ -733,11 +781,12 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if not output_dir:
         return
     if not isinstance(worker_input, dict):
-        _write_failures(Path(output_dir))
+        _write_beside(Path(output_dir), _FAILURES_SUFFIX, _failures_body)
+        _write_beside(Path(output_dir), _PASSED_SUFFIX, _passed_body)
         return
 ```
 
-The worker branch below this point (`:195-222`) is unchanged, so every worker file keeps exactly its keys (`tests/test_gate_timing.py:41-52`, `:357-369`). `_note_failure` runs in workers too; a worker never writes the failures file. `_note_failure` and `_write_failures` swallow `Exception` and let `BaseException` (`KeyboardInterrupt`, `SystemExit`) propagate. The swallow tier is justified because this is measurement only: the wrapper reads a missing file as null, which is honest.
+The worker branch below this point (`:195-222`) is unchanged, so every worker file keeps exactly its keys (`tests/test_gate_timing.py:41-52`, `:357-369`). `_note_failure` and `_note_outcome` run in workers too; a worker never writes either file. `_note_failure`, `_note_outcome` and `_write_beside` swallow `Exception` and let `BaseException` (`KeyboardInterrupt`, `SystemExit`) propagate. The swallow tier is justified because this is measurement only: the wrapper reads a missing failures file as null, and the record reads a missing passed file as no evidence, which is honest. `Callable` is already imported (`scripts/_gate_pytest_plugin.py:12`). `hasattr(report, "wasxfail")` is pytest's own test for an xfail outcome (`_pytest/skipping.py:316`); xdist carries the attribute to the controller, because `_report_to_json` copies the report's `__dict__` (`_pytest/reports.py:596`) and `TestReport.__init__` restores extra keys (`:378`). The passed file is no larger than the `executed_nodeids` list the wrapper already writes to `<stem>.collection.json` (`scripts/run_test_gate.py:1438`).
 
 ### Section 12: S2b, the wrapper's three manifest fields (`scripts/run_test_gate.py`)
 
@@ -802,7 +851,8 @@ def _read_failed_nodeids(failures_path: Path) -> list[str] | None:
     """The node ids the pytest controller saw fail, sorted; None when it left no readable record.
 
     A missing or malformed file is None ("unknown"), never [] ("none failed"): only a file the
-    controller wrote, empty or not, says what failed.
+    controller wrote, empty or not, says what failed. A line of valid JSON nested too deep to parse
+    raises RecursionError, not ValueError, and is malformed too.
     """
     try:
         lines = failures_path.read_text(encoding="utf-8").splitlines()
@@ -812,7 +862,7 @@ def _read_failed_nodeids(failures_path: Path) -> list[str] | None:
     for line in lines:
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         if not isinstance(record, dict) or not isinstance(record.get("nodeid"), str):
             return None
@@ -824,13 +874,14 @@ def _flake_listed(repo_root: Path, failed_nodeids: list[str] | None) -> list[str
     """The failed node ids the flake record lists, in their order; None when either side is unavailable.
 
     The record is read from the source checkout, which the gate refuses to let change while it runs.
+    A record nested too deep to parse (RecursionError) is unavailable, like any other unreadable one.
     """
     if failed_nodeids is None:
         return None
     try:
         record = json.loads((repo_root / _FLAKE_RECORD).read_text(encoding="utf-8"))
         listed = {entry["nodeid"] for entry in record["entries"]}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return [nodeid for nodeid in failed_nodeids if nodeid in listed]
 
@@ -963,7 +1014,7 @@ REPLACE:
             _write_console(_duration_budget_line(duration_budget))
 ```
 
-No exit code depends on any of the three fields. `git write-tree` in the materialized root writes only objects (and the index's cache tree), so `_snapshot_tree`'s head, porcelain status and staged diff are unchanged. `_committed_tree_error` already runs it on the source root (`:497`). The flake line goes to the console only, never into the log `_extract_summary` reads, and it does not match `_SUMMARY_RE` (`:87-91`: no `in <seconds>`).
+No exit code depends on any of the three fields. The two readers catch `RecursionError` (review round 1, F2: the reviewer replayed green artifacts with a too-deep failures line and got exit 5 with no receipt), and nothing wider: `RecursionError` is a `RuntimeError`, not a `ValueError`, and `KeyboardInterrupt` and `SystemExit` still propagate. The wrapper's other JSON readers (`_validate_collection_manifests`, `_count_lost_workers`) predate this batch and are unchanged. The wrapper does not read `<stem>.passed.jsonl`; only the record script does. `git write-tree` in the materialized root writes only objects (and the index's cache tree), so `_snapshot_tree`'s head, porcelain status and staged diff are unchanged. `_committed_tree_error` already runs it on the source root (`:497`). The flake line goes to the console only, never into the log `_extract_summary` reads, and it does not match `_SUMMARY_RE` (`:87-91`: no `in <seconds>`).
 
 ### Section 13: S2b, the record script (`scripts/gate_flake_record.py`, new)
 
@@ -979,12 +1030,17 @@ itself is invalid. ``--write`` adds what ``--check`` lists: a node the record do
 an ``open`` entry for the Architect to classify, and a listed node gains the pair as evidence. It
 writes only when it adds something, and exits 0 (2 for an invalid record).
 
-A run passes a node only as a green full gate (``wrapper_exit_code`` 0, not preflight-only): the
-wrapper exits 0 only when every collected node ran exactly once and none failed. Skipped without an
+A run passes a node only when it is a green full gate (``wrapper_exit_code`` 0, not preflight-only)
+and its controller's ``<stem>.passed.jsonl`` lists that node. The exit code shows that no node
+failed, not that this node ran and passed: it may have been skipped, xfailed or xpassed. A green run
+whose passed file is missing or unreadable passes no node (no evidence, never a false pair), and a
+pair names the earliest green run of the tree that passed the node. Skipped without an
 error: a preflight-only run, a manifest written before BF-1030 (no ``tested_tree``), one whose
 ``tested_tree`` is null, and one that carries a ``selection`` (a name reserved for AD-1391's
 selected gate, which runs a subset). Reported, then skipped, without stopping the check: a manifest
-that cannot be read or contradicts itself. Standard library only.
+that cannot be read or contradicts itself; JSON nested too deep to parse is unreadable too. Output
+escapes a character the console's encoding lacks; the record is always written as UTF-8. Standard
+library only.
 """
 
 from __future__ import annotations
@@ -992,6 +1048,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -1002,8 +1059,10 @@ GATES_DIR = REPO_ROOT / "logs" / "gates"
 SCHEMA_VERSION = 1
 STATUSES = frozenset({"open", "fixed", "watch"})
 CLASSES = frozenset({"A", "B", "C", "R"})
-# scripts/_gate_pytest_plugin.py writes the controller's failures beside the manifest under this suffix.
+# scripts/_gate_pytest_plugin.py writes the controller's failures, and the nodes it saw pass, beside the
+# manifest under these suffixes.
 FAILURES_SUFFIX = ".failures.jsonl"
+PASSED_SUFFIX = ".passed.jsonl"
 NEW_ENTRY_MECHANISM = "unclassified: added by scripts/gate_flake_record.py --write; the Architect classifies it"
 _OBJECT_ID = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -1024,6 +1083,8 @@ class Run:
     green: bool
     failed: tuple[str, ...]
     messages: dict[str, str] = field(default_factory=dict)
+    # The controller's record of the nodes it saw pass; read only for a tree with a failure (find_pairs).
+    passed_file: Path | None = None
 
     def side(self) -> dict[str, Any]:
         """The run as one side of an evidence pair."""
@@ -1094,17 +1155,21 @@ def _entry_problems(where: str, entry: object, seen: set[str]) -> list[str]:
     else:
         seen.add(nodeid)
     entry_class, marked, status = entry.get("class"), entry.get("marked"), entry.get("status")
-    if entry_class not in CLASSES:
+    # The record is edited by hand, so a value may be a list or an object, which a set-membership test would
+    # refuse with TypeError instead of a diagnostic: only a string is tested for membership, once, here.
+    class_ok = isinstance(entry_class, str) and entry_class in CLASSES
+    status_ok = isinstance(status, str) and status in STATUSES
+    if not class_ok:
         problems.append(f"{where}.class is not one of {sorted(CLASSES)}")
     if type(marked) is not bool:
         problems.append(f"{where}.marked is not true or false")
-    if status not in STATUSES:
+    if not status_ok:
         problems.append(f"{where}.status is not one of {sorted(STATUSES)}")
-    if entry_class in CLASSES and type(marked) is bool:
+    if class_ok and type(marked) is bool:
         implied = expected_status(entry_class, marked)
         if entry_class == "B" and not marked:
             problems.append(f"{where}: a class B entry is marked process_timing")
-        elif status in STATUSES and status != implied:
+        elif status_ok and status != implied:
             problems.append(f"{where}.status is {status!r}; class {entry_class} with marked={marked} is {implied!r}")
     mechanism = entry.get("mechanism")
     if not isinstance(mechanism, str) or not mechanism.strip():
@@ -1112,7 +1177,7 @@ def _entry_problems(where: str, entry: object, seen: set[str]) -> list[str]:
     repaired = entry.get("repaired_by")
     if not isinstance(repaired, list) or not all(isinstance(item, str) and item.strip() for item in repaired):
         problems.append(f"{where}.repaired_by is not a list of non-empty strings")
-    elif entry_class in {"A", "C"} and not repaired:
+    elif class_ok and entry_class in {"A", "C"} and not repaired:
         problems.append(f"{where}: a class {entry_class} entry names its repair in repaired_by")
     issue = entry.get("issue")
     if issue is not None and (type(issue) is not int or issue < 1):
@@ -1189,18 +1254,39 @@ def _messages(path: Path) -> dict[str, str]:
     for line in lines:
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(record, dict) and isinstance(record.get("nodeid"), str) and isinstance(record.get("message"), str):
             found.setdefault(record["nodeid"], record["message"][:_MESSAGE_LIMIT])
     return found
 
 
+def read_passed(path: Path) -> frozenset[str] | None:
+    """The node ids the controller saw pass, from its passed file; None when it is gone or unreadable.
+
+    None is "no evidence", never "nothing passed": a run without a readable file passes no node.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None
+    nodes: set[str] = set()
+    for line in lines:
+        try:
+            node = json.loads(line)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(node, str):
+            return None
+        nodes.add(node)
+    return frozenset(nodes)
+
+
 def load_run(path: Path) -> Run | None:
     """The run ``path`` records, or None for a manifest the record skips. Raises ValueError when it is unusable."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"unreadable: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError("not a JSON object")
@@ -1233,6 +1319,7 @@ def load_run(path: Path) -> Run | None:
         green=green,
         failed=nodes,
         messages=_messages(path.with_suffix(FAILURES_SUFFIX)) if nodes else {},
+        passed_file=path.with_suffix(PASSED_SUFFIX),
     )
 
 
@@ -1259,9 +1346,12 @@ def load_runs(paths: Sequence[Path]) -> Loaded:
 
 
 def find_pairs(runs: Sequence[Run]) -> list[tuple[str, dict[str, Any]]]:
-    """(node id, evidence pair) for each failure that a green run of the same tested tree contradicts.
+    """(node id, evidence pair) for each failure of a node that a green run of the same tested tree passed.
 
-    The pair names the earliest green run of that tree, as the seed does.
+    A green run passes a node only when its controller's passed file lists it (``read_passed``): the
+    exit code shows that no node failed, not that this node ran and passed. The pair names the
+    earliest green run of that tree that passed the node, as the seed does. Passed files are read only
+    for a tree with a failure, one tree at a time.
     """
     by_tree: dict[str, list[Run]] = {}
     for run in runs:
@@ -1269,21 +1359,26 @@ def find_pairs(runs: Sequence[Run]) -> list[tuple[str, dict[str, Any]]]:
     pairs: list[tuple[str, dict[str, Any]]] = []
     for tree in sorted(by_tree):
         group = sorted(by_tree[tree], key=lambda run: (run.started_at, run.manifest))
-        green = [run for run in group if run.green]
-        if not green:
+        failures = [(run, nodeid) for run in group for nodeid in run.failed]
+        if not failures:
             continue
-        for run in group:
-            for nodeid in run.failed:
-                pairs.append(
-                    (
-                        nodeid,
-                        {
-                            "tree": tree,
-                            "failed": {**run.side(), "message": run.messages.get(nodeid, "")},
-                            "passed": green[0].side(),
-                        },
-                    )
+        passes = [
+            (run, read_passed(run.passed_file)) for run in group if run.green and run.passed_file is not None
+        ]
+        for run, nodeid in failures:
+            witness = next((green for green, passed in passes if passed is not None and nodeid in passed), None)
+            if witness is None:
+                continue
+            pairs.append(
+                (
+                    nodeid,
+                    {
+                        "tree": tree,
+                        "failed": {**run.side(), "message": run.messages.get(nodeid, "")},
+                        "passed": witness.side(),
+                    },
                 )
+            )
     return pairs
 
 
@@ -1319,17 +1414,26 @@ def add_pairs(record: dict[str, Any], pairs: Sequence[tuple[str, dict[str, Any]]
     record["entries"].sort(key=lambda entry: entry["nodeid"])
 
 
+def _say(line: str) -> None:
+    """Print ``line``, writing a character the console's encoding lacks as an escape instead of raising.
+
+    A Windows console without UTF-8 mode is cp1252, and a node id may hold any character.
+    """
+    encoding = sys.stdout.encoding or "utf-8"
+    print(line.encode(encoding, "backslashreplace").decode(encoding))
+
+
 def _report(loaded: Loaded, pairs: Sequence[tuple[str, dict[str, Any]]], record: dict[str, Any]) -> None:
     statuses = {entry["nodeid"]: entry["status"] for entry in record["entries"]}
-    print(
+    _say(
         f"gate flake record: {len(loaded.runs)} run(s) with a tested tree, {len(loaded.skipped)} skipped, "
         f"{len(loaded.unreadable)} unreadable; {len(pairs)} new pair(s)"
     )
     for problem in loaded.unreadable:
-        print(f"UNREADABLE {problem}")
+        _say(f"UNREADABLE {problem}")
     for nodeid, pair in pairs:
         state = f"LISTED ({statuses[nodeid]})" if nodeid in statuses else "NEW"
-        print(
+        _say(
             f"{state} {nodeid} tree={pair['tree']} "
             f"failed={pair['failed']['manifest']} passed={pair['passed']['manifest']}"
         )
@@ -1346,13 +1450,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     try:
         record = json.loads(args.record.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        print(f"FLAKE RECORD INVALID: {args.record}: {exc}")
+    except (OSError, ValueError, RecursionError) as exc:
+        _say(f"FLAKE RECORD INVALID: {args.record}: {exc}")
         return 2
     problems = validate_record(record)
     if problems:
         for problem in problems:
-            print(f"FLAKE RECORD INVALID: {problem}")
+            _say(f"FLAKE RECORD INVALID: {problem}")
         return 2
     loaded = load_runs(args.manifests or manifest_paths(args.gates_dir))
     pairs = new_pairs(record, find_pairs(loaded.runs))
@@ -1364,7 +1468,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         args.record.write_text(
             json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
         )
-        print(f"wrote {len(pairs)} pair(s) to {args.record}")
+        _say(f"wrote {len(pairs)} pair(s) to {args.record}")
     return 0
 
 
@@ -1374,11 +1478,15 @@ if __name__ == "__main__":
 
 A listed entry whose status is `fixed` and that gains a pair is a recurrence of a repair that did not hold. `--check` prints it as `LISTED (fixed)`, and the weekly review reclassifies it (section 6, Section 17). The script never changes a status itself.
 
+Review round 1 (F5): v8's `_entry_problems` had five set-membership tests on hand-edited values: `entry_class not in CLASSES`, `status not in STATUSES`, `entry_class in CLASSES`, `status in STATUSES` and `entry_class in {"A", "C"}`. All five now go through `class_ok` and `status_ok`, which test membership only for a `str`. `marked` has no membership test: `type(marked) is bool` guards its two uses (`not marked`, `expected_status`). The other membership tests in the script run on values already checked (`nodeid in seen` after `isinstance(nodeid, str)`; `new_pairs`, `add_pairs` and `_report` after `validate_record`; `"-n" not in command` is a list scan by equality). Review round 1 (F1, F2, F3): `find_pairs` reads `<stem>.passed.jsonl` through `read_passed`; every JSON reader here (`main`'s record read, `load_run`, `_messages`, `read_passed`) also catches `RecursionError`; every line goes out through `_say`.
+
 ### Section 14: S2b, the record (`docs/development/gate-flake-record.json`, new)
 
 The seed rows are derived from `logs/architect/inputs/flake-seed.json`, one entry per test in the seed's order. For each pair, the mapping keeps `tree`, `failed` and `passed`, and drops `junit_id` and `nodeid_resolved_to_a_file`. The fields kept are:
 - `failed`: `manifest`, `label`, `started_at`, `head`, `workers`, `message`;
 - `passed`: `manifest`, `label`, `started_at`, `head`, `workers`.
+
+The seed's passed sides predate `<stem>.passed.jsonl`; the reviewer of round 1 spot-checked two of them (AD-822b's healthy-directory budget and AD-1198's pinned-cluster M6, in `f1870` and `s2-1870`) against the green runs' JUnit and found both nodes passed, not skipped. Review round 1 changed only the fourth `schema_notes` string (F6, and the per-node pass rule); no entry and no pair changed, so `audit/check_seed_rows.py` still reports 21 entries, 25 pairs and 0 differences.
 
 `status`, `class`, `marked`, `repaired_by`, `issue` and `mechanism` come from section 3. The file is exactly `json.dumps(record, indent=2, ensure_ascii=False) + "\n"`.
 
@@ -1391,7 +1499,7 @@ CREATE: docs/development/gate-flake-record.json
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
     "Tree: a manifest written before BF-1030 has no tested_tree, so its pairs use the tree of snapshot_before.head (git rev-parse HEAD^{tree}); a canonical full gate runs a committed, clean tree, so the two are equal. From BF-1030 on, a manifest records tested_tree itself (git write-tree in the materialized gate root).",
-    "logs/gates/ is not tracked and its files are swept, so each pair carries its evidence in full here, not only a file name. A pair found by --write takes its failure text from the controller's <stem>.failures.jsonl; an empty message means that file was gone.",
+    "logs/gates/ is not tracked and its files are swept, so each pair carries its evidence in full here, not only a file name. A pair found by --write takes its failure text from the controller's <stem>.failures.jsonl; an empty message means the crash text was unavailable. Its passed side is the earliest green full gate of the tree whose controller's <stem>.passed.jsonl lists the node: a node skipped, xfailed or xpassed in a green run is not a pass, and a green run without that file is no evidence.",
     "status: open (not repaired), fixed (repaired; repaired_by names the commit or slice), watch (marked process_timing; AD-1391's serial pass is to run it). class: A made deterministic, B marked process_timing, C already repaired, R record only. status follows class and marked: R is open; otherwise watch when marked, else fixed.",
     "Owner: the main-lane orchestrator runs --check weekly and lands new entries through a normal PR; the Architect classifies each new or recurred entry (.github/agents/orchestrator.agent.md, Gate, Batch and Push)."
   ],
@@ -2127,6 +2235,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import io
 import json
 import sys
 from pathlib import Path
@@ -2161,7 +2270,7 @@ def flake() -> ModuleType:
 
 def _manifest(
     gates: Path, name: str, *, green: bool, failed: list[str] | None, started_at: str,
-    tree: str = TREE_A, legacy: bool = False, **extra: Any,
+    tree: str = TREE_A, legacy: bool = False, passed: list[str] | None = None, **extra: Any,
 ) -> Path:
     payload: dict[str, Any] = {
         "label": "bf1030-test",
@@ -2178,7 +2287,13 @@ def _manifest(
     gates.mkdir(parents=True, exist_ok=True)
     path = gates / f"{name}.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
+    if passed is not None:
+        # The controller's record of the nodes it saw pass (scripts/_gate_pytest_plugin.py), one JSON string per line.
+        path.with_suffix(".passed.jsonl").write_text("".join(json.dumps(node) + "\n" for node in passed), encoding="utf-8")
     return path
+
+
+TOO_DEEP = "[" * 100_000 + "]" * 100_000  # valid JSON nested past the parser's recursion limit: RecursionError, not ValueError
 
 
 def _record(path: Path, entries: list[dict[str, Any]] | None = None) -> Path:
@@ -2216,7 +2331,9 @@ def test_a_failure_and_a_green_run_on_one_tree_is_new_evidence_and_write_records
     red.with_suffix(".failures.jsonl").write_text(
         json.dumps({"nodeid": NODE, "when": "call", "message": "AssertionError: late"}) + "\n", encoding="utf-8"
     )
-    green = _manifest(gates, "20261201T010000Z-green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+    green = _manifest(
+        gates, "20261201T010000Z-green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", passed=[NODE]
+    )
     record = _record(tmp_path / "record.json")
 
     assert _check(flake, record, gates) == 1
@@ -2248,7 +2365,7 @@ def test_a_failure_and_a_green_run_on_one_tree_is_new_evidence_and_write_records
 def test_failures_on_another_tree_of_the_same_head_are_not_a_pair(flake: ModuleType, tmp_path: Path) -> None:
     gates = tmp_path / "gates"
     _manifest(gates, "red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00", tree=TREE_A)
-    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", tree=TREE_B)
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", tree=TREE_B, passed=[NODE])
 
     assert _check(flake, _record(tmp_path / "record.json"), gates) == 0
 
@@ -2256,7 +2373,11 @@ def test_failures_on_another_tree_of_the_same_head_are_not_a_pair(flake: ModuleT
 def test_two_red_runs_of_one_tree_are_not_a_pair(flake: ModuleType, tmp_path: Path) -> None:
     gates = tmp_path / "gates"
     _manifest(gates, "red-1", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00")
-    _manifest(gates, "red-2", green=False, failed=["tests/test_y.py::test_other"], started_at="2026-12-01T01:00:00+00:00")
+    # NODE passed in red-2 (it failed for another node), so only the green-run rule refuses the pair.
+    _manifest(
+        gates, "red-2", green=False, failed=["tests/test_y.py::test_other"], started_at="2026-12-01T01:00:00+00:00",
+        passed=[NODE],
+    )
 
     assert _check(flake, _record(tmp_path / "record.json"), gates) == 0
 
@@ -2268,7 +2389,7 @@ def test_manifests_before_bf1030_preflight_runs_and_selected_runs_are_skipped(
     _manifest(gates, "legacy-red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00", legacy=True)
     _manifest(gates, "preflight-red", green=False, failed=[NODE], started_at="2026-12-01T00:10:00+00:00", preflight_only=True)
     _manifest(gates, "selected-red", green=False, failed=[NODE], started_at="2026-12-01T00:20:00+00:00", selection={"nodes": 3})
-    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", passed=[NODE])
 
     assert _check(flake, _record(tmp_path / "record.json"), gates) == 0
     assert "1 run(s) with a tested tree, 3 skipped, 0 unreadable" in capsys.readouterr().out
@@ -2283,7 +2404,7 @@ def test_an_unreadable_or_contradictory_manifest_is_reported_and_the_check_goes_
     _manifest(gates, "green-with-failures", green=True, failed=[NODE], started_at="2026-12-01T00:30:00+00:00")
     _manifest(gates, "short-tree", green=False, failed=[NODE], started_at="2026-12-01T00:40:00+00:00", tree="abc")
     _manifest(gates, "red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00")
-    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", passed=[NODE])
 
     assert _check(flake, _record(tmp_path / "record.json"), gates) == 1
     out = capsys.readouterr().out
@@ -2297,7 +2418,7 @@ def test_an_unreadable_or_contradictory_manifest_is_reported_and_the_check_goes_
 def test_a_red_run_without_a_failure_record_contributes_no_failure(flake: ModuleType, tmp_path: Path) -> None:
     gates = tmp_path / "gates"
     _manifest(gates, "red-no-record", green=False, failed=None, started_at="2026-12-01T00:00:00+00:00")
-    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", passed=[NODE])
 
     assert _check(flake, _record(tmp_path / "record.json"), gates) == 0
 
@@ -2307,7 +2428,7 @@ def test_a_listed_node_gains_the_new_pair_and_keeps_its_classification(
 ) -> None:
     gates = tmp_path / "gates"
     red = _manifest(gates, "red-again", green=False, failed=[NODE], started_at="2026-12-02T00:00:00+00:00")
-    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-02T01:00:00+00:00")
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-02T01:00:00+00:00", passed=[NODE])
     record = _record(tmp_path / "record.json", [copy.deepcopy(VALID_ENTRY)])
 
     assert _check(flake, record, gates) == 1
@@ -2318,6 +2439,87 @@ def test_a_listed_node_gains_the_new_pair_and_keeps_its_classification(
     assert (entry["status"], entry["class"], entry["marked"]) == ("watch", "B", True)
     assert [pair["failed"]["manifest"] for pair in entry["evidence"]] == ["red.json", red.name]
     assert entry["evidence"][1]["failed"]["message"] == "", "the failures file is gone, so the text is empty"
+
+
+def test_a_green_run_passes_a_node_only_when_its_passed_record_lists_it(flake: ModuleType, tmp_path: Path) -> None:
+    """Review round 1 (F1): the earlier green run skipped NODE, so it is not NODE's pass; the later one passed it."""
+    gates = tmp_path / "gates"
+    _manifest(gates, "red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00")
+    _manifest(
+        gates, "green-skipped-it", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00",
+        passed=["tests/test_x.py::test_other"],
+    )
+    passed = _manifest(
+        gates, "green-passed-it", green=True, failed=[], started_at="2026-12-01T02:00:00+00:00", passed=[NODE]
+    )
+    record = _record(tmp_path / "record.json")
+
+    assert _check(flake, record, gates, "--write") == 0
+    [entry] = json.loads(record.read_text(encoding="utf-8"))["entries"]
+    assert [pair["passed"]["manifest"] for pair in entry["evidence"]] == [passed.name]
+
+
+def test_a_green_run_without_a_passed_record_is_no_evidence(flake: ModuleType, tmp_path: Path) -> None:
+    """Review round 1 (F1): a green run whose controller left no passed file passes no node."""
+    gates = tmp_path / "gates"
+    _manifest(gates, "red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00")
+    _manifest(gates, "green-no-record", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+
+    assert _check(flake, _record(tmp_path / "record.json"), gates) == 0
+
+
+def test_json_too_deep_to_parse_is_unreadable_never_a_crash(
+    flake: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 1 (F2): each planted file is valid JSON that only the parser's recursion limit refuses.
+
+    A manifest is reported unreadable, a failures line is skipped, a passed file is no evidence and a record is
+    invalid (exit 2); none of them raises.
+    """
+    gates = tmp_path / "gates"
+    gates.mkdir()
+    (gates / "deep.json").write_text(TOO_DEEP, encoding="utf-8")
+    red = _manifest(gates, "red", green=False, failed=[NODE], started_at="2026-12-01T00:00:00+00:00")
+    red.with_suffix(".failures.jsonl").write_text(
+        TOO_DEEP + "\n" + json.dumps({"nodeid": NODE, "when": "call", "message": "AssertionError: late"}) + "\n",
+        encoding="utf-8",
+    )
+    early = _manifest(gates, "green-early", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00")
+    early.with_suffix(".passed.jsonl").write_text(TOO_DEEP + "\n", encoding="utf-8")
+    late = _manifest(gates, "green-late", green=True, failed=[], started_at="2026-12-01T02:00:00+00:00", passed=[NODE])
+    record = _record(tmp_path / "record.json")
+
+    assert _check(flake, record, gates, "--write") == 0
+    assert "UNREADABLE deep.json: unreadable" in capsys.readouterr().out
+    [entry] = json.loads(record.read_text(encoding="utf-8"))["entries"]
+    [pair] = entry["evidence"]
+    assert (pair["passed"]["manifest"], pair["failed"]["message"]) == (late.name, "AssertionError: late")
+
+    deep_record = tmp_path / "deep-record.json"
+    deep_record.write_text(TOO_DEEP, encoding="utf-8")
+    assert _check(flake, deep_record, gates) == 2
+    assert "FLAKE RECORD INVALID" in capsys.readouterr().out
+
+
+def test_the_report_escapes_what_the_console_cannot_encode(
+    flake: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 1 (F3): a cp1252 console (Windows, UTF-8 mode off) gets an escape; the record keeps the text."""
+    node = "tests/test_café.py::test_中文"
+    gates = tmp_path / "gates"
+    _manifest(gates, "red", green=False, failed=[node], started_at="2026-12-01T00:00:00+00:00")
+    _manifest(gates, "green", green=True, failed=[], started_at="2026-12-01T01:00:00+00:00", passed=[node])
+    record = _record(tmp_path / "record.json")
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", console)
+
+    assert _check(flake, record, gates) == 1
+    assert _check(flake, record, gates, "--write") == 0
+
+    console.flush()
+    out = console.buffer.getvalue().decode("cp1252")
+    assert "NEW tests/test_café.py::test_\\u4e2d\\u6587 tree=" in out
+    assert json.loads(record.read_text(encoding="utf-8"))["entries"][0]["nodeid"] == node
 
 
 def test_the_valid_control_record_passes(flake: ModuleType, tmp_path: Path) -> None:
@@ -2340,6 +2542,11 @@ INVALID: dict[str, Callable[[dict[str, Any]], object]] = {
     "no-evidence": lambda record: record["entries"][0].update(evidence=[]),
     "short-head": lambda record: record["entries"][0]["evidence"][0]["failed"].update(head="abc"),
     "no-message": lambda record: record["entries"][0]["evidence"][0]["failed"].pop("message"),
+    # Review round 1 (F5): an unhashable class or status is refused by its own rule alone, with exit 2, not TypeError.
+    "class-list": lambda record: record["entries"][0].update({"class": []}),
+    "class-dict": lambda record: record["entries"][0].update({"class": {}}),
+    "status-list": lambda record: record["entries"][0].update(status=[]),
+    "status-dict": lambda record: record["entries"][0].update(status={}),
 }
 
 
@@ -2373,11 +2580,26 @@ def test_the_committed_record_is_valid_canonical_and_holds_the_seed(flake: Modul
 # --- the gate plugin's failures file -------------------------------------------------------------
 
 
-def _report(nodeid: str, *, when: str = "call", failed: bool = False, skipped: bool = False, longrepr: Any = None) -> Any:
+def _report(
+    nodeid: str, *, when: str = "call", failed: bool = False, skipped: bool = False, longrepr: Any = None, **extra: Any
+) -> Any:
     return SimpleNamespace(
         nodeid=nodeid, when=when, failed=failed, skipped=skipped, passed=not (failed or skipped),
-        duration=0.1, longrepr=longrepr,
+        duration=0.1, longrepr=longrepr, **extra,
     )
+
+
+class _FaultingReport:
+    """A call report whose outcome cannot be read."""
+
+    nodeid = "t/test_x.py::test_faulting"
+    when = "call"
+    duration = 0.1
+    longrepr = None
+
+    @property
+    def failed(self) -> bool:
+        raise RuntimeError("bf1030 planted report fault")
 
 
 def test_the_controller_writes_each_failed_node_once_with_its_crash_text(
@@ -2428,6 +2650,46 @@ def test_a_worker_writes_no_failures_file(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert (workers / "gw0.json").is_file()
     assert not (tmp_path / "run.failures.jsonl").exists()
+    assert not (tmp_path / "run.passed.jsonl").exists()
+
+
+def test_the_controller_writes_the_nodes_it_saw_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review round 1 (F1): only a call that passed without an xfail mark, in a node with no failed or skipped phase."""
+    plugin = _load("gate_plugin_bf1030_passed", PLUGIN)
+    monkeypatch.setenv("PROBOS_GATE_COLLECTION_DIR", str(tmp_path / "run.collection-workers"))
+    xfail = {"wasxfail": "bf1030 planted xfail"}
+    for report in (
+        _report("t/test_x.py::test_ok", when="setup"),
+        _report("t/test_x.py::test_ok"),
+        _report("t/test_x.py::test_ok", when="teardown"),
+        _report("t/test_x.py::test_setup_skip", when="setup", skipped=True, longrepr=("t/test_x.py", 1, "skipped")),
+        _report("t/test_x.py::test_call_skip", skipped=True, longrepr=("t/test_x.py", 2, "skipped")),
+        _report("t/test_x.py::test_xfailed", skipped=True, longrepr="xfailed", **xfail),
+        _report("t/test_x.py::test_xpassed", **xfail),
+        _report("t/test_x.py::test_teardown_fails"),
+        _report("t/test_x.py::test_teardown_fails", when="teardown", failed=True, longrepr="teardown failed"),
+        _report("t/test_x.py::test_bad", failed=True, longrepr="boom"),
+    ):
+        plugin.pytest_runtest_logreport(report)
+
+    plugin.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace()), 1)
+
+    lines = (tmp_path / "run.passed.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines] == ["t/test_x.py::test_ok"]
+
+
+def test_a_fault_while_recording_outcomes_withholds_the_passed_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 1 (F1): a fault is no evidence, never a partial pass record."""
+    plugin = _load("gate_plugin_bf1030_outcome_fault", PLUGIN)
+    monkeypatch.setenv("PROBOS_GATE_COLLECTION_DIR", str(tmp_path / "run.collection-workers"))
+    plugin.pytest_runtest_logreport(_report("t/test_x.py::test_ok"))
+    plugin.pytest_runtest_logreport(_FaultingReport())
+
+    plugin.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace()), 0)
+
+    assert not (tmp_path / "run.passed.jsonl").exists()
 
 
 def test_an_unwritable_destination_never_fails_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2501,6 +2763,34 @@ def test_read_failed_nodeids_tells_no_record_from_no_failure(gate: ModuleType, t
     assert gate._read_failed_nodeids(path) is None
 
 
+def test_the_wrapper_readers_take_json_too_deep_to_parse_for_no_record(gate: ModuleType, tmp_path: Path) -> None:
+    """BF-1030 (#1967), S2b review round 1 (F2): valid JSON nested past the parser's recursion limit raises
+    RecursionError, not ValueError. Both new readers return None, so the exit code and receipt never depend on it."""
+    too_deep = "[" * 100_000 + "]" * 100_000
+    failures = tmp_path / "run.failures.jsonl"
+    failures.write_text(too_deep + "\n", encoding="utf-8")
+    record = tmp_path / "docs" / "development" / "gate-flake-record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(too_deep, encoding="utf-8")
+
+    assert gate._read_failed_nodeids(failures) is None
+    assert gate._flake_listed(tmp_path, ["tests/a.py::t"]) is None
+
+
+def _manifest_path(repo: Path) -> Path:
+    return next(
+        path
+        for path in (repo / "logs" / "gates").glob("*.json")
+        if not path.name.endswith((".receipt.json", ".collection.json"))
+    )
+
+
+def _passed_nodeids(repo: Path) -> list[str]:
+    """The node ids the gate plugin's controller wrote to ``<stem>.passed.jsonl``."""
+    text = _manifest_path(repo).with_suffix(".passed.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines()]
+
+
 def _head_tree(repo: Path) -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip()
 
@@ -2527,6 +2817,7 @@ def test_main_records_the_tested_tree_and_no_failure_on_a_green_full_gate(
     assert manifest["tested_tree"] == _head_tree(repo)
     assert manifest["failed_nodeids"] == []
     assert manifest["flake_listed"] is None, "the fixture repository has no flake record"
+    assert _passed_nodeids(repo) == ["tests/test_green.py::test_green"]
     assert set(receipt) == _RECEIPT_KEYS, "the receipt is unchanged"
 
 
@@ -2558,14 +2849,9 @@ def test_main_records_exactly_the_failed_nodes_and_which_the_record_lists(
     exit_code = gate.main(["--repo-root", str(repo), "--workers", "1", "--label", "mixed"])
     console = capsys.readouterr().out
     manifest = _only_manifest(repo)
-    manifest_path = next(
-        path
-        for path in (repo / "logs" / "gates").glob("*.json")
-        if not path.name.endswith((".receipt.json", ".collection.json"))
-    )
     failures = [
         json.loads(line)
-        for line in manifest_path.with_suffix(".failures.jsonl").read_text(encoding="utf-8").splitlines()
+        for line in _manifest_path(repo).with_suffix(".failures.jsonl").read_text(encoding="utf-8").splitlines()
     ]
 
     assert exit_code == 1
@@ -2580,6 +2866,7 @@ def test_main_records_exactly_the_failed_nodes_and_which_the_record_lists(
         ("tests/test_mixed.py::test_new_failure", "call"),
     ]
     assert "bf1030 planted listed" in failures[0]["message"]
+    assert _passed_nodeids(repo) == ["tests/test_mixed.py::test_ok"], "a skipped node is not a pass (review round 1, F1)"
     assert "Flake record: 2 failed, 1 listed in docs/development/gate-flake-record.json" in console
 
 
@@ -2618,7 +2905,7 @@ REPLACE:
 ```
 A rerun of selected tests outside the wrapper, serial or parallel, stays diagnostic (**Run broad gates through the canonical wrapper**).
 
-- **Flake record (BF-1030, #1967).** Each gate manifest records `tested_tree` (the tree object the run tested), `failed_nodeids` (the node ids that failed; null when pytest left no record) and `flake_listed` (those of them that `docs/development/gate-flake-record.json` lists), and the console line names them. A listed failure is still a red gate, and no test is retried inside it: say in the gate report which listed test failed, then rerun the canonical gate on the same tree at the same worker count. Weekly, in the first main-lane session on or after Monday, run `d:/ProbOS/.venv/Scripts/python.exe scripts/gate_flake_record.py --check`. When it reports a test that failed and passed on one `tested_tree`, run it again with `--write`, have the Architect classify each new or recurred entry (made deterministic, marked `process_timing`, or kept open with its issue), and land the record, with `last_reviewed` updated, through a normal PR.
+- **Flake record (BF-1030, #1967).** Each gate manifest records `tested_tree` (the tree object the run tested), `failed_nodeids` (the node ids that failed; null when pytest left no record) and `flake_listed` (those of them that `docs/development/gate-flake-record.json` lists), and the console line names them. A listed failure is still a red gate, and the gate adds no flake-specific retry (xdist's own recovery from a lost worker is unchanged): say in the gate report which listed test failed, then rerun the canonical gate on the same tree at the same worker count. Weekly, in the first main-lane session on or after Monday, run `d:/ProbOS/.venv/Scripts/python.exe scripts/gate_flake_record.py --check`. When it reports a test that failed in one run and passed in a green full gate of the same `tested_tree` (that run's `<stem>.passed.jsonl` lists it), run it again with `--write`, have the Architect classify each new or recurred entry (made deterministic, marked `process_timing`, or kept open with its issue), and land the record, with `last_reviewed` updated, through a normal PR.
 
 ## Stopping (Standing Order)
 ```
@@ -2652,7 +2939,7 @@ REPLACE:
   - The shutdown-dump test's leftover thread waits for its dump, then cancels the dump timer itself, so no dump runs through interpreter shutdown: the 2026-11-29 failure was an access violation.
   - The lowered-run test lowers 30 s to 20 s instead of 5 s to 2 s.
 - **Marked (S2a).** `process_timing(reason=...)` is registered in `pyproject.toml` (`addopts` untouched) and marks the BF-893 file, the AD-1198 cluster gate, AD-1246 M2, BF-874's two linearity tests and AD-822b's criterion-7 budget, now a test of its own. `tests/test_bf1030_process_timing_marker.py` refuses a mark without a literal reason. The marker changes nothing in today's gates; AD-1391 (#1968) is to add the serial pass.
-- **The record (S2b).** The gate plugin's controller writes `<stem>.failures.jsonl`. Manifests gain `tested_tree`, `failed_nodeids` and `flake_listed` (the receipt is unchanged). `scripts/gate_flake_record.py --check|--write` (stdlib) groups manifests by tested tree, and `docs/development/gate-flake-record.json` holds the 21 seeded tests (25 pairs from 183 full gates; 6 open). No retry and no new dependency. Contract `prompts/bf-1030-flaky-tests-and-flake-record.md`.
+- **The record (S2b).** The gate plugin's controller writes `<stem>.failures.jsonl` and `<stem>.passed.jsonl` (the nodes it saw pass; a skipped, xfailed or xpassed node is not a pass). Manifests gain `tested_tree`, `failed_nodeids` and `flake_listed` (the receipt is unchanged). `scripts/gate_flake_record.py --check|--write` (stdlib) groups manifests by tested tree and pairs a failure with the earliest green full gate of that tree that passed the node, and `docs/development/gate-flake-record.json` holds the 21 seeded tests (25 pairs from 183 full gates; 6 open). No flake-specific retry and no new dependency. Contract `prompts/bf-1030-flaky-tests-and-flake-record.md`.
 
 **BF-1009 (2026-11-29), #1895
 ```
@@ -2672,7 +2959,8 @@ REPLACE:
 ### BF-1030 -- the gate's flaky tests are made deterministic or marked, and a flake record lists same-tree flakes (2026-11-30, #1967)
 
 - *Same tree means `tested_tree`.* It is the tree object the run tested (`git write-tree` in the materialized root), not the commit (an amend or rebase keeps the tree) and not `snapshot_before.head` (a preflight run adds the staged diff). A flake is a node that failed in one run and passed in a green full gate of the same tree.
-- *No retry.* A retry would hide the recurrence the record exists to catch and would break the exactly-once proof. A listed failure is still a red gate.
+- *Passed means the controller saw it pass.* The pass evidence is the controller's `<stem>.passed.jsonl`, not the green run's exit code, which shows that no node failed but not that a given node ran and passed (it may have been skipped, xfailed or xpassed). A green run without that file is no evidence, so a fault loses a pair and never invents one.
+- *No flake-specific retry.* A retry would hide the recurrence the record exists to catch and would break the exactly-once proof. A listed failure is still a red gate. xdist's own recovery from a lost worker is unchanged.
 - *The marker before the pass.* `process_timing` is metadata until AD-1391 (#1968) designs its serial pass, together with the change to the "no collection changes" rule that its selected gate needs.
 - *M2 stays repaired, not rewritten.* No recurrence since `a316b4c0`; the rewrite would have patched a private method across a module boundary.
 - *Failure texts* travel in the controller's `<stem>.failures.jsonl`, not in the manifest, which keeps three fields that AD-1391 reads by name.
@@ -2695,11 +2983,19 @@ REPLACE:
 | S2a | `test_the_marker_is_registered_with_pytest` | Registered; `addopts` untouched. |
 | S2a | `test_the_guard_reads_each_planted_mark` (7 cases) | Named, bare, no reason, blank, positional, computed module mark, extra keyword. |
 | S2a | `test_the_scan_of_a_tree_reads_declared_encodings_and_skips_what_python_cannot_parse` | A declared non-UTF-8 source is read by the parser; a source Python cannot parse is skipped, not an error. |
-| S2b | `tests/test_bf1030_flake_record.py` (14 tests, 21 cases) | The pair rule (same tree, green pass), the skips, the unreadable reports, `--write`, recurrence on a listed node, 8 invalid records with a valid control, the committed record, and the plugin's controller and worker paths. |
+| S2b | `tests/test_bf1030_flake_record.py` (20 tests, 31 cases) | The pair rule (same tree, a green run whose passed file lists the node), the skips, the unreadable reports, `--write`, recurrence on a listed node, 12 invalid records with a valid control, the committed record, and the plugin's controller and worker paths. The six added in review round 1 are below. |
+| S2b | `test_a_green_run_passes_a_node_only_when_its_passed_record_lists_it` (F1) | An earlier green run that skipped the node is not its pass; the pair names the later run that passed it. |
+| S2b | `test_a_green_run_without_a_passed_record_is_no_evidence` (F1) | A green run with no passed file yields no pair. |
+| S2b | `test_the_controller_writes_the_nodes_it_saw_pass` (F1) | Setup skip, call skip, xfailed, xpassed, a failed teardown after a passed call and a failed call are not passes; only the plain pass is listed. |
+| S2b | `test_a_fault_while_recording_outcomes_withholds_the_passed_file` (F1) | An unreadable report leaves no passed file, never a partial one. |
+| S2b | `test_json_too_deep_to_parse_is_unreadable_never_a_crash` (F2) | Too-deep manifest: reported unreadable; too-deep failures line: skipped; too-deep passed file: no evidence; too-deep record: exit 2. |
+| S2b | `test_the_report_escapes_what_the_console_cannot_encode` (F3) | On a cp1252 stream, `--check` and `--write` print an escape for CJK and keep the accented letter; the record holds the real node id. |
+| S2b | `test_an_invalid_record_is_refused_with_exit_2`, cases `class-list`, `class-dict`, `status-list`, `status-dict` (F5) | An unhashable class or status is refused by its own rule with exit 2, not TypeError. |
+| S2b | `test_the_wrapper_readers_take_json_too_deep_to_parse_for_no_record` (F2) | `_read_failed_nodeids` and `_flake_listed` return None. |
 | S2b | `test_gate_result_ends_with_seven_trailing_optional_fields` (renamed from `..._four_...`) | The field order. A pinned contract is updated in place, with the reason in its docstring. |
 | S2b | `test_read_failed_nodeids_tells_no_record_from_no_failure` | None against `[]`. |
-| S2b | `test_main_records_the_tested_tree_and_no_failure_on_a_green_full_gate` | `tested_tree == HEAD^{tree}`, `failed_nodeids == []`, receipt keys unchanged. This is the seam test: wrapper, real pytest, plugin, file, manifest. |
-| S2b | `test_main_records_exactly_the_failed_nodes_and_which_the_record_lists` | Exact ids (a skip is not a failure), `flake_listed` is a subset, the console line. |
+| S2b | `test_main_records_the_tested_tree_and_no_failure_on_a_green_full_gate` | `tested_tree == HEAD^{tree}`, `failed_nodeids == []`, the passed file lists the one test, receipt keys unchanged. This is the seam test: wrapper, real pytest, plugin, files, manifest. |
+| S2b | `test_main_records_exactly_the_failed_nodes_and_which_the_record_lists` | Exact ids (a skip is not a failure), `flake_listed` is a subset, the console line, and the passed file lists only `test_ok` (a real skip is not a pass: the reviewer's F1 probe, end to end). |
 | S2b | `test_a_preflight_only_run_records_the_staged_tree_it_tested` | `tested_tree` is the index tree including the staged diff. |
 
 ## 8. Mutation rows
@@ -2721,10 +3017,26 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
 | S2b-M2 | `_note_failure` records `report.failed or report.skipped`. | Killed: `failed_nodeids` gains `test_skipped`; the plugin test gains `test_skip`. |
 | S2b-M3 | `tested_tree = _tested_tree(gate_root)` becomes `_git_bytes(repo_root, "rev-parse", "HEAD^{tree}")...`. | Killed by the preflight staged-tree test. |
 | S2b-M4 | `_flake_listed` returns `failed_nodeids`. | Killed: `flake_listed` would include `test_new_failure`. |
-| S2b-M5 | `find_pairs` uses `group` for `green` (any run passes). | Killed by `test_two_red_runs_of_one_tree_are_not_a_pair`. |
+| S2b-M5 | `find_pairs` drops `run.green and` from the `passes` comprehension (any run's passed file counts). Reworded in review round 1 for the new `find_pairs`. | Killed by `test_two_red_runs_of_one_tree_are_not_a_pair`: red-2's passed file lists NODE, so only the green-run rule refuses the pair. |
 | S2b-M6 | `find_pairs` groups by `run.head` instead of `run.tested_tree`. | Killed by `test_failures_on_another_tree_of_the_same_head_are_not_a_pair`. |
 | S2b-M7 | `_entry_problems` drops the class B marked check (the test of the `if entry_class == "B" and not marked:` branch becomes `and False`, so the `elif` below it stays). | Killed by `class-b-unmarked`: its status is the one an unmarked class B entry implies, so only the class B rule refuses it. |
 | S2b-M8 (control) | Add a key to the receipt in `_write_success_receipt`. | Killed by the existing `_RECEIPT_KEYS` tests (`tests/test_run_test_gate.py:3107`, `:3257`, `:3364`) and the new green test. It proves the receipt pin is live. |
+| S2b-M9 (F1) | `find_pairs`'s `witness` becomes `next((green for green, passed in passes), None)` (the earliest green run, whatever it passed: v8's rule). | Killed by `test_a_green_run_passes_a_node_only_when_its_passed_record_lists_it`: the pair names `green-skipped-it`. |
+| S2b-M10 (F1) | `find_pairs`'s witness test `passed is not None and nodeid in passed` becomes `passed is None or nodeid in passed` (no file reads as "everything passed"). | Killed by `test_a_green_run_without_a_passed_record_is_no_evidence` (exit 1). |
+| S2b-M11 (F1) | `_note_outcome` drops `or hasattr(report, "wasxfail")`. | Killed by `test_the_controller_writes_the_nodes_it_saw_pass`: `test_xpassed` is listed. |
+| S2b-M12 (F1) | `_note_outcome`'s first test drops `report.failed or`. | Killed by the same test: `test_teardown_fails` is listed (its call passed; only its teardown failed). |
+| S2b-M13 (F1) | `_passed_body` drops `if _OUTCOME_FAULTS: return None` (both lines). | Killed by `test_a_fault_while_recording_outcomes_withholds_the_passed_file`: the file is written with `test_ok`. |
+| S2b-M14 (F2) | `_read_failed_nodeids`'s per-line `except (ValueError, RecursionError):` becomes `except ValueError:`. | Killed by `test_the_wrapper_readers_take_json_too_deep_to_parse_for_no_record` (RecursionError escapes). |
+| S2b-M15 (F2) | `_flake_listed` drops `RecursionError` from its `except` tuple. | Killed by the same test. |
+| S2b-M16 (F2) | `load_run`'s `except (OSError, ValueError, RecursionError)` drops `RecursionError`. | Killed by `test_json_too_deep_to_parse_is_unreadable_never_a_crash` (`deep.json`). |
+| S2b-M17 (F2) | `main`'s record read drops `RecursionError`. | Killed by the same test (`deep-record.json`). |
+| S2b-M18 (F2) | `_messages`'s per-line `except` drops `RecursionError`. | Killed by the same test (the red run's first failures line). |
+| S2b-M19 (F2) | `read_passed`'s per-line `except` drops `RecursionError`. | Killed by the same test (`green-early`'s passed file). |
+| S2b-M20 (F3) | `_say`'s body becomes `print(line)`. | Killed by `test_the_report_escapes_what_the_console_cannot_encode` (UnicodeEncodeError on the cp1252 stream). |
+| S2b-M21 (F5) | `class_ok` becomes `entry_class in CLASSES` (the `isinstance` dropped). | Killed by the `class-list` and `class-dict` cases (TypeError instead of exit 2). |
+| S2b-M22 (F5) | `status_ok` becomes `status in STATUSES`. | Killed by the `status-list` and `status-dict` cases. |
+
+Review round 1 note: the reviewer ran M7 against v7's case and it survived; v8's case (`update(marked=False, status="fixed")`, section 15) is the repair, so M7 is rerun as written. The worker-ownership and unwritable-destination plugin tests are controls, not reverted-fix guards, as the reviewer says; that is their role, and they are kept as they are.
 
 ## 9. Gate, completion and the watch
 
@@ -2733,6 +3045,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
   - the manifest's `tested_tree` equals `git rev-parse HEAD^{tree}`;
   - `failed_nodeids == []`;
   - `flake_listed == []`;
+  - `<stem>.passed.jsonl` exists beside the manifest and is not empty (the 12-worker end-to-end check of review round 1's F1 repair; no count is compared, because the passed file's rule excludes xfail and xpass outcomes and the JUnit's totals were not checked against it);
   - `scripts/gate_flake_record.py --check` exits 0.
 
   A red gate is triaged to its slice. If the failed test is listed, the console line says so; it is still red.
@@ -2745,7 +3058,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
   - the record's `watch` block, with `after_commit` set to the merge commit in that same follow-up PR, or in the first weekly review.
 
   #1968's own "Done when" requires BF-1030 closed, so #1967 is not left open for the watch. It is left open for slice S1b, which therefore lands before AD-1391 (#1968) can be completed.
-- **Counting rule.** Count the 20 consecutive canonical full-suite wrapper runs after the merge commit: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or any of #1967's 14 named tests, that fails and then passes on one `tested_tree` inside that window reopens #1967. It gets no new BF. Adding "or any of the 14" tightens the consult's rule: five named tests are not in the record because they never paired, and they must not escape the watch.
+- **Counting rule.** Count the 20 consecutive canonical full-suite wrapper runs after the merge commit: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or any of #1967's 14 named tests, that fails and then passes on one `tested_tree` inside that window reopens #1967. It gets no new BF. "Passes" means what `find_pairs` means (review round 1, F1): a green full gate of that tree whose `<stem>.passed.jsonl` lists the test; a green run that skipped it, or that left no passed file, does not count. Adding "or any of the 14" tightens the consult's rule: five named tests are not in the record because they never paired, and they must not escape the watch.
 - **Where the open entries are tracked (orchestrator, 2026-11-30: no new follow-up issue).** The orchestrator's duplicate search of all issues (open and closed, with a control) found an owner for most of them, so the record's `issue` fields already name them and nothing is moved after the merge:
   - ad963a (WinError 10055): #1754 GATE-F1 `[#1720]`, open;
   - issue1419 (the leftover `KnowledgeStore._flush_pending` task): #1820 item bf-985 F3, open; the completion adds a comment there with the second occurrence;
@@ -2780,8 +3093,9 @@ AD-1391's first design consult runs after this contract is frozen, against these
   - top level: `watch`.
 
   A schema change bumps `schema_version` and updates `scripts/gate_flake_record.py` in the same change.
-- **Reserved:** a manifest key `selection` marks a selected-subset run. `gate_flake_record.py` already skips such a manifest, because a green subset run does not show that an unselected node passed. AD-1391 decides that field's shape, and extends `find_pairs` if a selected run should count as a pass for the nodes it ran.
+- **Reserved:** a manifest key `selection` marks a selected-subset run. `gate_flake_record.py` already skips such a manifest, because a green subset run does not show that an unselected node passed. AD-1391 decides that field's shape, and extends `find_pairs` if a selected run should count as a pass for the nodes it ran (its passed file already names them). Today the skip tests `selection` for truth, so a falsey value is admitted (section 16, blind spot 9): AD-1391 settles presence against truth when it lands the field's producer.
 - **Failures file:** `<stem>.failures.jsonl`, one JSON object per failed node, with the keys `nodeid`, `when` and `message`.
+- **Passed file:** `<stem>.passed.jsonl`, one JSON string per line, sorted: the node ids the controller saw pass (call passed, no `wasxfail`, no failed or skipped phase). Written by the controller only, at session finish, atomically; absent after an outcome fault. A reader treats absence as "no evidence". The wrapper does not read it, and the receipt and `GateResult` do not name it.
 
 ## 12. Tracking
 
@@ -2795,7 +3109,7 @@ AD-1391's first design consult runs after this contract is frozen, against these
 
 1. The two S1 tests pass serially, and S1-M1, S1-M2 and S1-M5 are killed. The supervisor's parent-death test is unchanged from the base (slice S1b owns it, with its mutation rows and its leak check).
 2. Every mark in section 6 is in place, and the guard passes and kills S2a-M1 to S2a-M4.
-3. The manifest of a real wrapper run carries `tested_tree`, `failed_nodeids` and `flake_listed` as section 7 specifies, and the receipt's keys are unchanged.
+3. The manifest of a real wrapper run carries `tested_tree`, `failed_nodeids` and `flake_listed` as section 7 specifies, its `<stem>.passed.jsonl` lists the nodes that passed and no skipped one, and the receipt's keys are unchanged.
 4. `scripts/gate_flake_record.py --check` exits 0 on the batch head's local `logs/gates/`, and `--check` against the committed record validates it.
 5. The committed record has 21 entries and 25 pairs, which match `flake-seed.json` on nodeid, tree, both manifest names and `started_at`. It is in the writer's canonical format.
 6. `tests/test_standing_orders_layout.py` passes. The pins this batch touches are:
@@ -2871,6 +3185,16 @@ AD-1391's first design consult runs after this contract is frozen, against these
 | #1967 Done-when | `gh issue view 1967 --json body` | three criteria; item 6 "No blanket rerun-until-green" |
 | AD ceiling | `scripts/ad_ceiling.py` | `CEILING: AD-1391 ... NEXT: AD-1392` |
 | line endings | `git ls-files --eol <13 files>` | `i/lf w/crlf` for each |
+| *Review round 1 (2026-11-30, at `528a7064` for the base files; `.venv` for pytest and xdist)* | | |
+| the controller receives every passing report too | `grep -n "def worker_testreport\|pytest_runtest_logreport(report" .venv/Lib/site-packages/xdist/dsession.py` | `326: def worker_testreport`, `329: self.config.hook.pytest_runtest_logreport(report=rep)`; `432`, `452` (crash item) |
+| xfail and xpass carry `wasxfail`; pytest's own test | read `.venv/Lib/site-packages/_pytest/skipping.py:280-321` | `286`, `302` xfailed: `wasxfail`, outcome `skipped`; `310-311` non-strict xpass: outcome `passed`, `wasxfail`; `307-308` strict xpass: `failed`; `316: if hasattr(report, "wasxfail"):` |
+| `wasxfail` survives xdist serialization | `grep -n "wasxfail\|def _report_to_json\|__dict__.copy\|__dict__.update" .venv/Lib/site-packages/_pytest/reports.py` | `596: d = report.__dict__.copy()` in `_report_to_json` (`541`); `378: self.__dict__.update(extra)` in `TestReport.__init__` |
+| `executed_nodeids` includes skipped nodes (why the worker files cannot be the pass evidence) | read `scripts/_gate_pytest_plugin.py` (base) `pytest_runtest_logreport` | `terminal = report.when == "call" or (report.when in {"setup", "teardown"} and (report.failed or report.skipped))` |
+| the collection artifact already lists every executed node | read `scripts/run_test_gate.py:1432-1440` | `"executed_nodeids": sorted(executed)` in `<stem>.collection.json` |
+| `Callable` is imported by the plugin | read `scripts/_gate_pytest_plugin.py:12` (base) | `from typing import Any, Callable` |
+| the wrapper's pre-existing JSON readers | `grep -n "def _count_lost_workers\|json.loads" scripts/run_test_gate.py` | `1271`, `1289`, `1332` (unchanged by this batch) |
+| a backticked `<stem>.passed.jsonl` is not a pointer path | read `tests/test_standing_orders_layout.py:147` | `_POINTER` requires a `.github`, `.claude`, `docs` or `scripts` prefix and `.md` or `.py` |
+| F1, F2 and F3 reproductions | `logs/architect/inputs/s2b-review-round1.md` findings 1-3 | the reviewer's real-wrapper skip pair; exit 5 with no receipt on a too-deep failures line; `UnicodeEncodeError` at `_report` on cp1252 (the orchestrator reproduced F3 and F5) |
 
 ## 15. Absence Verified (2026-11-30)
 
@@ -2887,6 +3211,9 @@ AD-1391's first design consult runs after this contract is frozen, against these
 | A9 | No in-flight work touches these files | the orchestrator's first-hand check (task, section 2.2) | none | yes (first-hand, not re-run) |
 | A10 | No test requires every test file to be in the durations fixture | Grep `def test_.*(every\|all).*(file\|durations)` over `tests/test_ad1270f*.py` | `test_ad1270f_duration_scheduler.py:1466` (a real-run check, not a census) | yes |
 | A11 | No test lists `logs/gates` exactly | Grep `gates"\)?\.iterdir\|gates_dir\.iterdir\|gates\.glob\("\*"\)` over `tests` | none | yes |
+| A12 | No wrapper code writes a `selection` manifest key (F7 has no producer) | Grep `["']selection["']\|selection=` over `scripts`; Grep `selection` (count) in `scripts/run_test_gate.py` (2026-11-30, review round 1) | none; 0 occurrences | yes |
+| A13 | Nothing names or globs `.passed.jsonl` before this batch, and no `logs/gates` consumer globs `*.jsonl` | Grep `passed\.jsonl\|\.passed\.json` over `{scripts,tests,.github,tools,docs}/**`; Grep `glob\(["'][^"']*jsonl` over `{scripts,tests,tools}/**/*.{py,ps1}` (2026-11-30) | none; the only `jsonl` globs are `rglob("payload.jsonl")` in the AD-1240 workspace-result tests (`tests/test_ad1240_*.py`, `tests/test_ad1337_render_seam.py:473`), which read their own stores | yes |
+| A14 | No test helper in `tests/test_run_test_gate.py` is already named `_manifest_path` or `_passed_nodeids` | Grep `^def (_manifest_path\|_passed_nodeids\|_head_tree)\b` (2026-11-30) | none (`_only_manifest` at `104` is the nearest) | yes |
 
 ## 16. Prior Art and Blind Spots
 
@@ -2914,11 +3241,13 @@ AD-1391's first design consult runs after this contract is frozen, against these
 1. **The CI shard plugin's repeating dump runs through finalization in production too** (`scripts/_ci_shard_pytest_plugin.py:291-302`). A CI shard controller could end with an access violation at exit after writing green evidence. CI has not shown it; that was not verified against the Actions logs. Considered, deferred: a note on #1905 F6 (the nested test's own access violation, which this batch repairs). A candidate fix is cancelling the timer in an `atexit` hook registered after `threading._shutdown` has joined the threads, which needs its own design.
 2. **BF-1006's worker-exit log can receive a nested run's records.** `test_gate_timing._isolated_env` (`tests/test_gate_timing.py:138-147`) keeps `PROBOS_GATE_WORKER_EXIT_LOG`, so a nested run's gw0/gw1 `down` records land in the outer gate's log, where they could stand in for an outer worker's missing `down`. The failures file avoids this by construction (A8). Already filed: #1876 G1 (open).
 3. **A fixed entry that recurs.** `--check` prints `LISTED (fixed)`, and the weekly review reclassifies it. The script never edits a status, so a recurrence is never silently absorbed.
-4. **A green run with `failed_nodeids: null`** (the plugin's write faulted) still counts as a pass: the wrapper's exit 0 alone proves every node passed.
-5. **Messages for new pairs are best-effort.** If `<stem>.failures.jsonl` is swept before the weekly `--write`, the pair's `message` is empty. The manifest name, label, `started_at`, head and tree are still recorded.
+4. **A green run passes a node only through its passed file** (amended after review round 1, F1). v8 said a green run's exit 0 proved every node passed; the reviewer's real wrapper run showed it does not (the failed node was skipped in the green run and recorded as passed). A green run whose `<stem>.passed.jsonl` is missing, unreadable or withheld after an outcome fault passes no node: a missed pair, never a false one. Its `failed_nodeids` play no part in the pass. If the passed files are swept before the weekly `--write`, those pairs are missed too; the record is the detector, so a recurrence on a later tree is still caught.
+5. **Messages for new pairs are best-effort.** If `<stem>.failures.jsonl` is swept before the weekly `--write`, or the controller recorded no text, the pair's `message` is empty: the crash text was unavailable. The manifest name, label, `started_at`, head and tree are still recorded.
 6. **Over-marking in BF-893.** The slot tests with doubles are marked with the file. That costs seconds in AD-1391's serial pass and keeps the file one unit.
 7. **ad1246 M1** failed twice on 2026-11-07 (tree `8cb0526fe8`, no passing run), before `a316b4c0` and `359f0980`. It is not listed (no same-tree pass) and not marked; the record will catch a recurrence.
 8. **The ci_shard mechanism is inferred,** not reproduced: an access violation at shutdown with a 1 s repeating no-GIL dump. The fix removes both candidate races (a dump against the thread's exit, and a dump against finalization) by construction, so it does not depend on which one it was.
+9. **A falsey `selection` is admitted** (review round 1, F7; P2, injected-only, not a regression). `load_run` tests `payload.get("selection")` for truth, so a manifest whose `selection` is `{}`, `[]`, `null`, `false` or `""` is read as a full gate, and a green one can pass a node. Reach: a hand-made or future manifest only; no producer writes the key (Absence A12). Not repaired here: AD-1391 (#1968) designs the field, and the orchestrator files this on #1968's checklist with its reach, so the presence rule is settled with the producer.
+10. **A failure whose text cannot be rendered is dropped** (review round 1, F8; P2, injected-only, not a regression). `_note_failure` builds its record in one `try`, so a report whose `failed` and `nodeid` read but whose crash text raises is not recorded, and the controller's file can say "none failed" for a run that had that failure. The primary gate stays red (the exit code and the JUnit are unchanged); only the measurement under-reports, which loses a pair and never invents one (the passed file lists no failed node either way). Reach: a report object whose `longrepr` rendering raises. Goes to the wave's one follow-up issue (section 9); the candidate repair keeps the node id and phase when the text fails, or marks the capture incomplete and withholds the file, as the passed file does.
 
 ## 17. License posture
 
