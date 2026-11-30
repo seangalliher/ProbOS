@@ -20,8 +20,9 @@ value of the wrong type is answered ``bad_request``; the worker keeps serving ei
 line it cannot read; 4 for a request whose ``v`` is not 1. stderr says which. ``stdout`` carries protocol lines only:
 ``main`` takes the binary stdout and points ``sys.stdout`` at stderr, so a library's ``print`` can never reach the pipe.
 
-An ``Engine`` hosts the instrument and plays. ``ENGINES`` is empty in this build, so every engine name is "not
-available"; the real engine arrives with M6. Every engine realises curves and legato joins through ``expand_curves`` and
+An ``Engine`` hosts the instrument and plays. ``ENGINES`` holds one engine, ``pedalboard`` (``load_pedalboard_engine``: a VST3
+instrument rendered offline in blocks, then played through WASAPI); every other engine name is "not available". Every
+engine realises curves and legato joins through ``expand_curves`` and
 ``order_note_events``, which are pure and tested without hardware, as are the helpers an engine that renders in blocks
 uses: ``plan_render`` (the blocks and their MIDI), ``setup_sha256`` (the hello's setup hash) and ``resolve_instrument_path``.
 
@@ -34,6 +35,7 @@ exchanges only note events, control names and status with ProbOS (THIRD_PARTY_LI
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -41,6 +43,7 @@ import os
 import re
 import sys
 import threading
+import time
 import traceback
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
@@ -105,6 +108,33 @@ PEDALBOARD_ENGINE = "pedalboard"  # the engine whose ``instrument_path`` is a VS
 VST3_SUFFIX = ".vst3"
 VST3_INNER_DIRS = ("Contents", "x86_64-win")  # inside a bundle: <name>.vst3/Contents/x86_64-win/<name>.vst3
 
+# The pedalboard engine (M6b).
+SILENT_DBFS = -70.0  # D17: a render below this is silent; the original is ``probos.audio.expressive.protocol.SILENT_DBFS``, and a test pins this copy to it
+READBACK_TOLERANCE = 1e-3  # D21 (6): an override reads back within this of the value written
+PARAMETERS_AVAILABLE_MAX = 160  # the hello's optional ``parameters_available`` holds at most this many entries
+PARAMETER_TEXT_MAX = 80  # each entry's display text is cut to this many characters
+WARMUP_HOLD_S = 0.5  # D21 (5): the warm-up note is held this long, then released; the render ends WARMUP_RELEASE_S later
+WARMUP_RELEASE_S = 0.5
+NOTE_VELOCITY = 80  # the velocity of the warm-up and probe notes
+RENDER_CHANNELS = 2  # the plug-in renders stereo; ``output.channels`` says where the two channels go
+DEFAULT_OUTPUT_CHANNELS = (1, 2)  # device channels, counted from 1, when ``output.channels`` is absent
+MAX_RENDER_S = 300.0  # no render is longer: a curve time is not bounded by the protocol, and a render is held in memory
+CLICK_BURST_S = 0.02  # a tick is a cosine burst of this length that starts at its full level and decays
+CLICK_DECAY_S = 0.004
+CLICK_HZ = 1000.0
+CLICK_ACCENT_HZ = 1500.0  # the first beat of a bar
+PROBE_LEVELS = (0.2, 0.8)  # the probed control is held at the first, then at the second
+PROBE_NOTE_ON_S = 0.05
+PROBE_NOTE_OFF_S = 0.85
+PROBE_RENDER_S = 1.0
+PROBE_WINDOW_S = (0.3, 0.8)  # the part of a probe render that is measured: the held note, past its attack
+PROBE_RMS_FLOOR = 1e-10  # a silent probe render reads as -200 dB
+WASAPI_API_NAME = "Windows WASAPI"  # PortAudio's name for the host API (D23)
+OUTPUT_BLOCK_S = 0.02  # ``cancel`` is looked at before each block of this length is handed to the stream
+CLOSE_WAIT_S = 2.5  # ``close`` waits this long for the plug-in to unload
+PA_DEVICE_UNAVAILABLE = -9985  # PortAudio's paDeviceUnavailable
+WASAPI_DEVICE_IN_USE = 0x8889000A  # AUDCLNT_E_DEVICE_IN_USE, the host error PortAudio reports when another client holds the endpoint
+
 _REQUEST_ENVELOPE = ("v", "id", "op")
 _OP_FIELDS: dict[str, tuple[str, ...]] = {
     "hello": (),
@@ -151,7 +181,8 @@ class Engine(Protocol):
     validated host config and returns one.
 
     ``describe`` returns the ``hello`` fields: engine, engine_version, instrument, controls, control_map,
-    control_rate_hz, legato_overlap_s, state_sha256, pitch_range, sample_rate, output, exclusive, max_peak_dbfs.
+    control_rate_hz, legato_overlap_s, state_sha256, pitch_range, sample_rate, output, exclusive, max_peak_dbfs, and
+    optionally ``parameters_available``.
     ``play`` blocks until the phrase has played and returns played_s, peak_dbfs (before scaling, or None for an engine
     that does not render), peak_scaled, control_events, started_ns and ended_ns; it returns or raises soon after
     ``cancel`` is set. ``probe`` returns ``{"effects": ...}``; an engine without it answers ``unsupported``. Each
@@ -690,6 +721,612 @@ def setup_sha256(state_file_sha256: str | None, parameters: dict[str, float]) ->
     setup = {"state": state_file_sha256, "parameters": {name: float(value) for name, value in parameters.items()}}
     text = json.dumps(setup, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
     return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+class RenderResult(NamedTuple):
+    """What ``PedalboardEngine.render`` returns. ``audio`` is float32, shaped ``(RENDER_CHANNELS, samples)``, at the engine's rate, with
+    the click mixed in and the cap applied. ``peak_dbfs`` is the instrument's own peak before the click and before scaling, floored at
+    ``PEAK_FLOOR_DBFS``, so a silent instrument is silent even under a click (D17). ``peak_scaled`` says whether the cap scaled the mix."""
+
+    audio: Any
+    played_s: float
+    peak_dbfs: float
+    peak_scaled: bool
+    control_events: int
+
+
+def _output_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """``host.json``'s ``output`` for the pedalboard engine with its defaults: channels 1 and 2, shared mode, the device's own rate.
+    ``output.device`` has none, because a render must never go to a device nobody named. Raises ``HostConfigError`` for it."""
+    output = config.get("output", {})
+    if "device" not in output:
+        raise HostConfigError("output.device", "is required by the pedalboard engine: name the WASAPI output device")
+    return {
+        "device": output["device"],
+        "channels": list(output.get("channels", DEFAULT_OUTPUT_CHANNELS)),
+        "exclusive": output.get("exclusive", False),
+        "sample_rate": output.get("sample_rate"),
+    }
+
+
+def find_output_device(sd: Any, name: str) -> dict[str, Any]:
+    """D23: the WASAPI device called ``name`` among those with output channels, as ``sd.query_devices`` describes it plus its ``index``.
+
+    The name is compared whole, ignoring case and surrounding spaces, so an input endpoint of the same name is never chosen. Only
+    ``query_hostapis`` and ``query_devices`` are called: no stream is opened. Raises ``HostConfigError`` for ``output.device`` when this
+    machine has no WASAPI or no such device; the message lists the output devices it has.
+    """
+    wasapi = next((index for index, api in enumerate(sd.query_hostapis()) if api["name"] == WASAPI_API_NAME), None)
+    if wasapi is None:
+        raise HostConfigError("output.device", f"this machine has no {WASAPI_API_NAME} audio host")
+    outputs = [
+        {**device, "index": index}
+        for index, device in enumerate(sd.query_devices())
+        if device["hostapi"] == wasapi and device["max_output_channels"] > 0
+    ]
+    wanted = name.strip().casefold()
+    for device in outputs:
+        if device["name"].strip().casefold() == wanted:
+            return device
+    known = "; ".join(repr(device["name"]) for device in outputs) or "none"
+    raise HostConfigError("output.device", f"no {WASAPI_API_NAME} output device is named {name!r}; its output devices are: {known}")
+
+
+def click_beats(click: dict[str, Any]) -> list[tuple[float, bool]]:
+    """D6: one tick for each beat of the count-in and of the phrase, as ``(seconds from the render start, accented)``. The accent falls
+    on beat 1 of each bar, counting the phrase's first beat as beat 1, so a count-in that is a whole bar starts on an accent."""
+    spacing = 60.0 / click["bpm"]
+    return [(beat * spacing, (beat - click["count_in"]) % click["beats_per_bar"] == 0) for beat in range(click["count_in"] + click["beats"])]
+
+
+def _click_burst(np: Any, rate: int, accent: bool, amplitude: float) -> Any:
+    seconds = np.arange(max(1, round(CLICK_BURST_S * rate))) / rate
+    wave = np.cos(2.0 * math.pi * (CLICK_ACCENT_HZ if accent else CLICK_HZ) * seconds) * np.exp(-seconds / CLICK_DECAY_S)
+    return (wave * amplitude).astype(np.float32)  # its first sample is the largest, so the tick's peak is exactly ``amplitude``
+
+
+def mix_click(np: Any, audio: Any, click: dict[str, Any], level_dbfs: float, rate: int) -> None:
+    """D6: adds the click to ``audio`` in place, on every channel, with each tick starting on the sample nearest its beat and peaking at
+    ``level_dbfs``. A tick that would run past the end of the buffer is cut."""
+    amplitude = 10.0 ** (level_dbfs / 20.0)
+    bursts = {accent: _click_burst(np, rate, accent, amplitude) for accent in (False, True)}
+    total = audio.shape[1]
+    for at, accent in click_beats(click):
+        start = round(at * rate)
+        if start >= total:
+            break
+        burst = bursts[accent]
+        end = min(start + burst.shape[0], total)
+        audio[:, start:end] += burst[: end - start]
+
+
+def phrase_events(
+    config: dict[str, Any], phrase: dict[str, Any],
+) -> tuple[list[tuple[float, bytes]], list[tuple[float, str, int | float]]]:
+    """A phrase's note events and control events, through ``order_note_events`` and ``expand_curves``. Raises ``EngineError``:
+    ``out_of_range`` for a pitch outside ``pitch_range``, and what ``expand_curves`` raises (``unknown_control``, ``bad_request``)."""
+    low, high = config["pitch_range"]
+    for note in phrase["notes"]:
+        if not low <= note["pitch"] <= high:
+            raise EngineError("out_of_range", f"pitch {note['pitch']} is outside {low} to {high}")
+    count_in_s = count_in_seconds(phrase["click"])
+    control_events = expand_curves(
+        phrase["curves"], config["controls"], rate_hz=config["control_rate_hz"], count_in_s=count_in_s,
+    )
+    note_events = order_note_events(phrase["notes"], count_in_s=count_in_s, legato_overlap_s=config["legato_overlap_s"])
+    return note_events, control_events
+
+
+def render_seconds(
+    note_events: Sequence[tuple[float, bytes]], control_events: Sequence[tuple[float, str, int | float]], tail_s: float, rate: int,
+) -> float:
+    """The ``total_s`` to give ``plan_render``: the latest event's time, plus the tail, plus one sample. ``plan_render`` refuses an event at
+    or after the render's end, ``round(total_s * rate) / rate``, so the pad is a whole sample, which no rounding can take back. That
+    keeps the last note-off and a curve's last point, even with ``tail_s`` of 0. Raises ``EngineError`` ``bad_request`` for a render
+    longer than ``MAX_RENDER_S``."""
+    last = max([at for at, _ in note_events] + [at for at, _, _ in control_events])
+    total = last + tail_s + 1.0 / rate
+    if total > MAX_RENDER_S:
+        raise EngineError("bad_request", f"the phrase would render for {total:.1f} s; the limit is {MAX_RENDER_S:g} s")
+    return total
+
+
+def _peak(np: Any, audio: Any) -> float:
+    """The largest absolute sample, linear. Raises ``EngineError`` ``render_failed`` when a sample is NaN or infinite."""
+    peak = float(np.max(np.abs(audio)))
+    if not math.isfinite(peak):
+        raise EngineError("render_failed", "the render holds a sample that is not a finite number")
+    return peak
+
+
+def _dbfs(linear: float) -> float:
+    return PEAK_FLOOR_DBFS if linear <= 0.0 else max(PEAK_FLOOR_DBFS, 20.0 * math.log10(linear))
+
+
+def _cap(np: Any, audio: Any, peak: float, max_peak_dbfs: float) -> float | None:
+    """D5: scales ``audio`` in place so that its peak is ``max_peak_dbfs`` when ``peak`` (linear) is above it. Returns the gain, or None
+    when nothing was scaled. A quieter render is left as it is, never scaled up."""
+    limit = 10.0 ** (max_peak_dbfs / 20.0)
+    if peak <= limit:
+        return None
+    gain = limit / peak
+    audio *= np.float32(gain)
+    return gain
+
+
+def tone_stats(np: Any, audio: Any, rate: int) -> tuple[float, float]:
+    """``(RMS in dB, spectral centroid in Hz)`` of the held part of a probe render, with both channels mixed to mono. Silence reads as
+    -200 dB and 0 Hz. Raises ``EngineError`` ``render_failed`` for a sample that is NaN or infinite."""
+    first, last = (round(edge * rate) for edge in PROBE_WINDOW_S)
+    mono = audio[:, first:last].astype(np.float64).mean(axis=0)
+    if not np.isfinite(mono).all():
+        raise EngineError("render_failed", "the probe render holds a sample that is not a finite number")
+    rms = float(np.sqrt(np.mean(mono * mono)))
+    spectrum = np.abs(np.fft.rfft(mono * np.hanning(mono.shape[0])))
+    weight = float(spectrum.sum())
+    centroid = float((spectrum * np.fft.rfftfreq(mono.shape[0], 1.0 / rate)).sum()) / weight if weight > 0.0 else 0.0
+    return 20.0 * math.log10(max(rms, PROBE_RMS_FLOOR)), centroid
+
+
+def _hold(controls: dict[str, dict[str, Any]], values: dict[str, float]) -> tuple[list[bytes], list[tuple[str, str, float]]]:
+    """What holds each control in ``values`` (name -> 0.0 to 1.0) at its value: the controller messages, and the
+    ``(control, plug-in parameter, value)`` writes for the controls that are parameters."""
+    messages: list[bytes] = []
+    writes: list[tuple[str, str, float]] = []
+    for name, level in values.items():
+        form = controls[name]
+        if "param" in form:
+            writes.append((name, form["param"], level))
+        else:
+            messages.extend(_control_messages(control_target(form), _quantise(form, level)))
+    return messages, writes
+
+
+def _parameter(available: dict[str, Any], name: str, where: str) -> Any:
+    if name not in available:
+        raise HostConfigError(where, f"the plug-in has no parameter named {name!r}; musichost_smoke.py --parameters lists its names")
+    return available[name]
+
+
+def _restore_state(plugin: Any, path: str | None) -> str | None:
+    """D21 (3): assigns the optional state file to the plug-in. Returns the sha256 hex of its bytes, or None without a state file."""
+    if path is None:
+        return None
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise HostConfigError("instrument_state_path", f"cannot read {path}: {exc.strerror or type(exc).__name__}") from None
+    plugin.raw_state = data
+    return hashlib.sha256(data).hexdigest()
+
+
+def _apply_overrides(plugin: Any, parameters: dict[str, float]) -> None:
+    """D21 (4): writes each override to its parameter's ``raw_value``. Raises ``HostConfigError`` naming the first parameter the plug-in lacks."""
+    available = plugin.parameters
+    for name, value in parameters.items():
+        _parameter(available, name, f"parameters.{name}").raw_value = value
+
+
+def _warm_up(plugin: Any, np: Any, config: dict[str, Any], rate: int, say: Callable[[str], None]) -> None:
+    """D21 (5): the one ``reset=True`` render of the engine's life, and the only code in this file that asks for one. It holds a note at
+    ``probe_hold.pitch`` for ``WARMUP_HOLD_S`` with the ``probe_hold`` values, then releases every note. Its peak is logged, with a
+    WARNING when it is below ``SILENT_DBFS``."""
+    hold = config["probe_hold"]
+    messages, writes = _hold(config["controls"], hold["values"])
+    available = plugin.parameters
+    for control, name, level in writes:
+        _parameter(available, name, f"controls.{control}.param").raw_value = level
+    events = [
+        (ALL_NOTES_OFF, 0.0), *((message, 0.0) for message in messages),
+        (bytes((NOTE_ON, hold["pitch"], NOTE_VELOCITY)), 0.0),
+        (bytes((NOTE_OFF, hold["pitch"], 0)), WARMUP_HOLD_S), (ALL_NOTES_OFF, WARMUP_HOLD_S),
+    ]
+    audio = plugin(events, duration=WARMUP_HOLD_S + WARMUP_RELEASE_S, sample_rate=rate, num_channels=RENDER_CHANNELS, reset=True)
+    peak = float(np.max(np.abs(audio)))
+    if not math.isfinite(peak):
+        say("AD-1378: WARNING: the warm-up render holds a sample that is not a finite number")
+        return
+    say(f"AD-1378: the warm-up render's peak is {_dbfs(peak):.1f} dBFS")
+    if _dbfs(peak) < SILENT_DBFS:
+        say(
+            f"AD-1378: WARNING: the warm-up render is below {SILENT_DBFS:g} dBFS: the instrument may be silent "
+            "(a licence, or a library that did not load)",
+        )
+
+
+def _check_setup(plugin: Any, config: dict[str, Any]) -> dict[str, Any]:
+    """D21 (6), D16: reads every override back, within ``READBACK_TOLERANCE``, and checks the plug-in has every parameter a control names.
+    Raises ``HostConfigError`` naming the first that fails. Returns the plug-in's parameter object for each parameter a control writes."""
+    available = plugin.parameters
+    for name, wanted in config["parameters"].items():
+        got = _parameter(available, name, f"parameters.{name}").raw_value
+        if not abs(got - wanted) <= READBACK_TOLERANCE:
+            raise HostConfigError(f"parameters.{name}", f"was set to {wanted:g} but reads back {got:g} after the warm-up")
+    return {
+        form["param"]: _parameter(available, form["param"], f"controls.{control}.param")
+        for control, form in config["controls"].items()
+        if "param" in form
+    }
+
+
+def _parameters_available(plugin: Any) -> list[dict[str, Any]]:
+    """The hello's optional ``parameters_available``: ``{"name", "raw_value", "text"}`` for up to ``PARAMETERS_AVAILABLE_MAX`` of the
+    plug-in's parameters, so the Captain can fill ``parameters`` without opening the plug-in's own window."""
+    entries: list[dict[str, Any]] = []
+    for name, parameter in plugin.parameters.items():
+        raw = _number(parameter.raw_value)
+        if raw is None:
+            continue  # JSON cannot carry it
+        entries.append({"name": name, "raw_value": raw, "text": str(parameter.string_value)[:PARAMETER_TEXT_MAX]})
+        if len(entries) == PARAMETERS_AVAILABLE_MAX:
+            break
+    return entries
+
+
+def _describe(
+    config: dict[str, Any], plugin: Any, device: dict[str, Any], settings: dict[str, Any], rate: int, state_sha256: str | None,
+    engine_version: str,
+) -> dict[str, Any]:
+    """D21 (7): the ``describe()`` dict. Built once, at start-up, which is the last time anything here reads the plug-in."""
+    controls = config["controls"]
+    name, version = str(plugin.name), str(plugin.version)
+    return {
+        "engine": PEDALBOARD_ENGINE,
+        "engine_version": engine_version,
+        "instrument": f"{name} {version}".strip()[:INSTRUMENT_MAX_CHARS],
+        "controls": sorted(controls),
+        "control_map": {control: control_target(form) for control, form in controls.items()},
+        "control_rate_hz": config["control_rate_hz"],
+        "legato_overlap_s": config["legato_overlap_s"],
+        "state_sha256": setup_sha256(state_sha256, config["parameters"]),
+        "pitch_range": list(config["pitch_range"]),
+        "sample_rate": rate,
+        "output": device["name"],
+        "exclusive": settings["exclusive"],
+        "max_peak_dbfs": config["max_peak_dbfs"],
+        "parameters_available": _parameters_available(plugin),
+    }
+
+
+def _quietly(say: Callable[[str], None], call: Callable[[], Any], what: str) -> None:
+    try:
+        call()
+    except Exception as exc:
+        say(f"AD-1378: {what} failed: {type(exc).__name__}: {exc}")
+
+
+def _port_audio_codes(exc: BaseException) -> tuple[int | None, int | None]:
+    """``(PortAudio error code, host error code)`` from a ``sounddevice.PortAudioError``'s arguments; None for one it does not carry."""
+    args = exc.args
+    code = args[1] if len(args) > 1 and type(args[1]) is int else None
+    host = args[2][1] if len(args) > 2 and type(args[2]) in (tuple, list) and len(args[2]) > 1 and type(args[2][1]) is int else None
+    return code, host
+
+
+class _Instrument:
+    """The loaded plug-in, and the only code that renders with it once the engine has started: always ``reset=False`` (D21).
+
+    G-B13, measured offline on SWAM Violin 3 at 44.1 and 48 kHz: a ``reset=False`` render is aligned with its MIDI, so no samples are dropped
+    or added for the plug-in's reported latency (882 samples at 44.1 kHz, 960 at 48 kHz). The onset figures are observed ranges, measured on
+    this machine, not guarantees: after silence, the sound followed a note-on by 424 to 762 samples at -70 dBFS, earlier than that latency
+    could have elapsed, and a render cut into 1 s or 10 ms blocks showed no step at a block edge."""
+
+    def __init__(self, plugin: Any, np: Any, parameters: dict[str, Any], rate: int) -> None:
+        self._plugin: Any = plugin
+        self._np = np
+        self._parameters: dict[str, Any] | None = parameters  # the plug-in's parameter objects that a control writes, by parameter name
+        self._rate = rate
+
+    def blocks(self, chunks: Sequence[RenderChunk], cancel: threading.Event) -> Any:
+        """The chunks of a render plan, rendered one after the other into one float32 ``(RENDER_CHANNELS, samples)`` buffer. A chunk's
+        parameter writes are applied before it renders. ``cancel`` is looked at before each chunk, so a stop is seen within one chunk
+        (a second of audio, or ten milliseconds when a parameter is written). Raises ``EngineError`` ``cancelled``."""
+        plugin, parameters = self._held()
+        np = self._np
+        audio = np.zeros((RENDER_CHANNELS, sum(chunk.n_samples for chunk in chunks)), dtype=np.float32)
+        for chunk in chunks:
+            if cancel.is_set():
+                raise EngineError("cancelled", "the phrase was stopped")
+            for name, value in chunk.params:
+                parameters[name].raw_value = value
+            audio[:, chunk.start_sample : chunk.start_sample + chunk.n_samples] = self._block(plugin, list(chunk.midi), chunk.n_samples)
+        return audio
+
+    def held(self, events: list[tuple[bytes, float]], writes: Sequence[tuple[str, str, float]], seconds: float) -> Any:
+        """One block of ``seconds``, rendered with the parameter ``writes`` applied first and undone afterwards (a probe leaves nothing)."""
+        plugin, parameters = self._held()
+        before = [(name, parameters[name].raw_value) for _, name, _ in writes]
+        try:
+            for _, name, value in writes:
+                parameters[name].raw_value = value
+            return self._block(plugin, events, round(seconds * self._rate))
+        finally:
+            for name, value in before:
+                parameters[name].raw_value = value
+
+    def release(self) -> list[Any] | None:
+        """Lets go of the plug-in and its parameter objects, handing them back in a list so the caller chooses the thread that drops the
+        last reference. None when already released."""
+        if self._plugin is None:
+            return None
+        released = [self._plugin, self._parameters]
+        self._plugin = self._parameters = None
+        return released
+
+    def _held(self) -> tuple[Any, dict[str, Any]]:
+        plugin, parameters = self._plugin, self._parameters
+        if plugin is None or parameters is None:
+            raise EngineError("no_instrument", "the engine is closed")
+        return plugin, parameters
+
+    def _block(self, plugin: Any, events: list[tuple[bytes, float]], samples: int) -> Any:
+        # pedalboard truncates ``duration * sample_rate`` to a whole number of samples, and n / rate * rate can fall just below n,
+        # so ask for half a sample more (measured: 7 / 44100 gave 6 samples; every (n + 0.5) / 44100 gave n).
+        block = plugin(events, duration=(samples + 0.5) / self._rate, sample_rate=self._rate, num_channels=RENDER_CHANNELS, reset=False)
+        if block.shape != (RENDER_CHANNELS, samples):
+            raise EngineError("render_failed", f"the plug-in returned a block of shape {block.shape} for {RENDER_CHANNELS} x {samples}")
+        return block
+
+
+class _Output:
+    """D23: the output device. ``play`` is the only code in this file that constructs a stream, and nothing calls it before a ``play``
+    request. There is no fallback: a stream that will not open is ``device_busy`` or ``device_unavailable``, in the mode that was asked for."""
+
+    def __init__(
+        self, sd: Any, np: Any, device: dict[str, Any], settings: dict[str, Any], rate: int, say: Callable[[str], None],
+    ) -> None:
+        self._sd = sd
+        self._np = np
+        self._index = device["index"]
+        self._name = device["name"]
+        self._device_rate = int(device["default_samplerate"])
+        self._channels: list[int] = settings["channels"]
+        self._width = max(self._channels)  # device channels are counted from 1, and a stream opens channels 1 to ``_width``
+        self._exclusive: bool = settings["exclusive"]
+        self._configured_rate: int | None = settings["sample_rate"]
+        self._rate = rate
+        self._say = say
+
+    def play(self, audio: Any, cancel: threading.Event) -> tuple[int, int]:
+        """Opens the stream, writes ``audio`` to the configured channels in blocks, and closes the stream on every path. ``cancel`` is looked at
+        before each block; a stop aborts the stream, so nothing queued is played. Returns ``(started_ns, ended_ns)``."""
+        if cancel.is_set():
+            raise EngineError("cancelled", "the phrase was stopped")
+        stream = self._open()
+        started = time.perf_counter_ns()
+        self._write_blocks(stream, audio, cancel)
+        return started, time.perf_counter_ns()
+
+    def _open(self) -> Any:
+        sd = self._sd
+        stream = None
+        try:
+            stream = sd.OutputStream(
+                samplerate=self._rate, device=self._index, channels=self._width, dtype="float32",
+                extra_settings=sd.WasapiSettings(exclusive=self._exclusive),
+            )
+            stream.start()
+            return stream
+        except sd.PortAudioError as exc:
+            if stream is not None:
+                _quietly(self._say, stream.close, "closing the stream")
+            raise self._refusal(exc, playing=False) from exc
+
+    def _write_blocks(self, stream: Any, audio: Any, cancel: threading.Event) -> None:
+        block = max(1, round(self._rate * OUTPUT_BLOCK_S))
+        finished = False
+        try:
+            for start in range(0, audio.shape[1], block):
+                if cancel.is_set():
+                    raise EngineError("cancelled", "the phrase was stopped")
+                stream.write(self._frames(audio, start, min(start + block, audio.shape[1])))
+            stream.stop()  # waits for what is queued to be played
+            finished = True
+        except self._sd.PortAudioError as exc:
+            raise self._refusal(exc, playing=True) from exc
+        finally:
+            if not finished:
+                _quietly(self._say, stream.abort, "aborting the stream")
+            _quietly(self._say, stream.close, "closing the stream")
+
+    def _frames(self, audio: Any, start: int, stop: int) -> Any:
+        """``audio[:, start:stop]`` laid out for the stream: frames by ``_width`` device channels. The render's channels go to the first
+        two configured channels in order; one configured channel gets their mean (never louder than the louder of the two); a channel
+        beyond the second stays silent."""
+        np = self._np
+        block = audio[:, start:stop]
+        frames = np.zeros((stop - start, self._width), dtype=np.float32)
+        if len(self._channels) == 1:
+            frames[:, self._channels[0] - 1] = block.mean(axis=0)
+        else:
+            for source, channel in zip(range(RENDER_CHANNELS), self._channels):
+                frames[:, channel - 1] = block[source]
+        return frames
+
+    def _refusal(self, exc: Exception, *, playing: bool) -> EngineError:
+        """D23: a stream that would not open (or that failed while playing) as ``device_busy`` or ``device_unavailable``. The detail names the
+        mode, and both rates when the configured rate is not the device's own."""
+        mode = "exclusive" if self._exclusive else "shared"
+        code, host = _port_audio_codes(exc)
+        busy = code == PA_DEVICE_UNAVAILABLE or (host is not None and host & 0xFFFFFFFF == WASAPI_DEVICE_IN_USE)
+        where = f"the output {self._name!r} ({mode} mode)"
+        if busy and self._exclusive:
+            advice = f"{where} is in use by another program, the browser's voice included: stop it, or set \"exclusive\": false in host.json"
+        elif busy:
+            advice = f"{where} is held exclusively by another program: close it, or turn off its exclusive control of the device"
+        else:
+            advice = f"{where} {'failed while playing' if playing else 'would not open'}"
+            if self._configured_rate is not None and self._configured_rate != self._device_rate:
+                advice += f" at {self._configured_rate} Hz; the device's own rate is {self._device_rate} Hz (set output.sample_rate to null)"
+            if self._exclusive:
+                advice += '; Windows must allow exclusive control, or set "exclusive": false'
+        return EngineError("device_busy" if busy else "device_unavailable", f"{advice}. PortAudio: {exc}")
+
+
+class PedalboardEngine:
+    """The ``pedalboard`` engine: a VST3 instrument rendered offline, in blocks, then played through WASAPI (D1, D5, D21, D23).
+
+    Its collaborators are injected: ``plugin`` (a loaded ``pedalboard`` instrument), ``sd`` (``sounddevice``) and ``np`` (``numpy``), so the
+    engine imports nothing and the tests pass stubs. Construction is start-up, in D21's order: the output device is looked up (no stream
+    opens), then the optional state is restored, the overrides applied, the one warm-up render run, every override read back and every
+    parameter name checked, and the ``describe()`` dict built. Every later render is ``reset=False``. Start-up raises ``HostConfigError``
+    (exit 2, naming the key) for what ``host.json`` got wrong.
+    """
+
+    def __init__(
+        self, config: dict[str, Any], plugin: Any, sd: Any, np: Any, *, engine_version: str = "unknown", log: IO[str] | None = None,
+    ) -> None:
+        self._config = config
+        self._np = np
+        self._log = log
+        self._closed = threading.Event()
+        settings = _output_settings(config)
+        device = find_output_device(sd, settings["device"])
+        if max(settings["channels"]) > device["max_output_channels"]:
+            raise HostConfigError(
+                "output.channels",
+                f"names channel {max(settings['channels'])}, but {device['name']!r} has {device['max_output_channels']} output channels",
+            )
+        self._rate: int = settings["sample_rate"] or int(device["default_samplerate"])
+        state_sha256 = _restore_state(plugin, config.get("instrument_state_path"))
+        _apply_overrides(plugin, config["parameters"])
+        _warm_up(plugin, np, config, self._rate, self._say)
+        parameters = _check_setup(plugin, config)
+        self._description = _describe(config, plugin, device, settings, self._rate, state_sha256, engine_version)
+        self._instrument = _Instrument(plugin, np, parameters, self._rate)
+        self._output = _Output(sd, np, device, settings, self._rate, self._say)
+
+    def describe(self) -> dict[str, Any]:
+        """A copy of the dict built at start-up. It touches no plug-in object, so it is safe from the reader thread while a phrase renders."""
+        return copy.deepcopy(self._description)
+
+    def render(self, phrase: dict[str, Any], cancel: threading.Event) -> RenderResult:
+        """The phrase rendered offline into memory; no device is touched. The plan is ``plan_render``'s, over a ``total_s`` that
+        ``render_seconds`` pads by a sample, so a valid phrase always renders, and every render is ``reset=False`` with all notes off
+        first. The click is mixed in, then a mix whose peak is above ``max_peak_dbfs`` is scaled down to it and the scaling is logged
+        (D5). Raises ``EngineError``: ``cancelled`` (``cancel`` is checked between chunks), ``out_of_range``, ``unknown_control``,
+        ``bad_request`` (too long), and ``render_failed`` for a NaN or infinite sample or a plan ``plan_render`` refuses (a caller bug)."""
+        if self._closed.is_set():
+            raise EngineError("no_instrument", "the engine is closed")
+        np, rate, config = self._np, self._rate, self._config
+        note_events, control_events = phrase_events(config, phrase)
+        total_s = render_seconds(note_events, control_events, phrase["tail_s"], rate)
+        try:
+            chunks = plan_render(
+                note_events, control_events, total_s=total_s, sample_rate=rate, chunk_s=RENDER_CHUNK_S, param_block_s=PARAM_BLOCK_S,
+            )
+        except ValueError as exc:
+            raise EngineError("render_failed", f"the render plan was refused: {exc}") from exc
+        began = time.perf_counter()
+        audio = self._instrument.blocks(chunks, cancel)
+        instrument_peak = _peak(np, audio)
+        mix_peak = instrument_peak
+        if phrase["click"] is not None:
+            mix_click(np, audio, phrase["click"], config["click"]["level_dbfs"], rate)
+            mix_peak = _peak(np, audio)
+        gain = _cap(np, audio, mix_peak, config["max_peak_dbfs"])
+        played_s = audio.shape[1] / rate
+        if gain is not None:
+            self._say(
+                f"AD-1378: the render's peak {_dbfs(mix_peak):.1f} dBFS is above max_peak_dbfs {config['max_peak_dbfs']:g}; scaled down by "
+                f"{-20.0 * math.log10(gain):.1f} dB",
+            )
+        self._say(
+            f"AD-1378: rendered {played_s:.2f} s of audio in {time.perf_counter() - began:.2f} s; the instrument's peak is "
+            f"{_dbfs(instrument_peak):.1f} dBFS",
+        )
+        return RenderResult(audio, played_s, _dbfs(instrument_peak), gain is not None, len(control_events))
+
+    def play(self, phrase: dict[str, Any], cancel: threading.Event) -> dict[str, Any]:
+        """``render``, then the output step. A render below ``SILENT_DBFS`` is answered with its true peak like any other (D17)."""
+        rendered = self.render(phrase, cancel)
+        started_ns, ended_ns = self._output.play(rendered.audio, cancel)
+        return {
+            "played_s": rendered.played_s,
+            "peak_dbfs": rendered.peak_dbfs,
+            "peak_scaled": rendered.peak_scaled,
+            "control_events": rendered.control_events,
+            "started_ns": started_ns,
+            "ended_ns": ended_ns,
+        }
+
+    def probe(self, controls: list[str] | None) -> dict[str, Any]:
+        """What each of ``controls`` (``None``: every mapped control) does to the sound: a held note at ``probe_hold.pitch``, every other control
+        held at its ``probe_hold`` value, the probed control at ``PROBE_LEVELS``. Offline: nothing is played or kept, and a parameter
+        the probe moved is put back. ``param_moved`` is the plug-in parameter the control writes, or None. Raises ``unknown_control``."""
+        if self._closed.is_set():
+            raise EngineError("no_instrument", "the engine is closed")
+        controls_by_name = self._config["controls"]
+        names = sorted(controls_by_name) if controls is None else list(controls)
+        for name in names:
+            if name not in controls_by_name:
+                raise EngineError("unknown_control", f"the instrument has no control named {name!r}")
+        effects: dict[str, dict[str, Any]] = {}
+        for name in names:
+            (quiet_db, quiet_hz), (loud_db, loud_hz) = (self._tone(name, level) for level in PROBE_LEVELS)
+            effects[name] = {
+                "rms_db_delta": loud_db - quiet_db,
+                "centroid_hz_delta": loud_hz - quiet_hz,
+                "param_moved": controls_by_name[name].get("param"),
+            }
+        return {"effects": effects}
+
+    def close(self) -> None:
+        """Releases the plug-in and returns within about ``CLOSE_WAIT_S``, even if the plug-in is slow to unload. Idempotent; never raises."""
+        self._closed.set()
+        try:
+            released = self._instrument.release()
+            if released is None:
+                return
+            unloader = threading.Thread(target=released.clear, name="musichost-unload", daemon=True)  # the last reference drops there
+            unloader.start()
+            unloader.join(CLOSE_WAIT_S)
+            if unloader.is_alive():
+                self._say(f"AD-1378: the plug-in was still unloading after {CLOSE_WAIT_S:g} s; exiting anyway")
+        except Exception as exc:
+            self._say(f"AD-1378: the engine did not close cleanly: {type(exc).__name__}: {exc}")
+
+    def _tone(self, name: str, level: float) -> tuple[float, float]:
+        config = self._config
+        messages, writes = _hold(config["controls"], {**config["probe_hold"]["values"], name: level})
+        pitch = config["probe_hold"]["pitch"]
+        events = [
+            (ALL_NOTES_OFF, 0.0), *((message, 0.0) for message in messages),
+            (bytes((NOTE_ON, pitch, NOTE_VELOCITY)), PROBE_NOTE_ON_S), (bytes((NOTE_OFF, pitch, 0)), PROBE_NOTE_OFF_S),
+        ]
+        return tone_stats(self._np, self._instrument.held(events, writes, PROBE_RENDER_S), self._rate)
+
+    def _say(self, text: str) -> None:
+        _log(sys.stderr if self._log is None else self._log, text)
+
+
+def load_pedalboard_engine(config: dict[str, Any]) -> Engine:
+    """``ENGINES["pedalboard"]``: the only place that imports ``pedalboard``, ``sounddevice`` and ``numpy`` (D3), so a missing package is an
+    ``ImportError`` that names it, and the worker exits 2. Resolves the instrument path, loads the plug-in (about 10 s) and refuses one
+    that is not an instrument, then starts ``PedalboardEngine`` (D21): about 10 s more for its warm-up render.
+
+    Open-pipe rule (AD-1378 S1 H3, #1935): ``serve`` blocks the main thread in a read of the inherited stdin pipe for the life of the
+    process, and on Windows a thread blocked in a synchronous read of a pipe stalls any other thread's first native import or DLL load for
+    good. So every native import, the plug-in load and the warm-up render happen here, before ``serve`` starts, and no code reachable from a
+    job may import a non-stdlib module for the first time."""
+    import numpy as np
+    import pedalboard
+    import sounddevice as sd
+
+    np.fft.rfft(np.zeros(8))  # the probe's centroid reaches numpy.fft lazily; a first load on a job thread breaks the open-pipe rule
+    np.fft.rfftfreq(8)
+
+    if "instrument_path" not in config:
+        raise HostConfigError("instrument_path", "is required by the pedalboard engine")
+    find_output_device(sd, _output_settings(config)["device"])  # a wrong device name fails now, not after the plug-in has loaded
+    path = resolve_instrument_path(config["instrument_path"])
+    plugin = pedalboard.load_plugin(path)
+    if not plugin.is_instrument:
+        raise RuntimeError(f"{path} is not an instrument plug-in")
+    return PedalboardEngine(config, plugin, sd, np, engine_version=pedalboard.__version__)
+
+
+ENGINES[PEDALBOARD_ENGINE] = load_pedalboard_engine
 
 
 def _bad(detail: str) -> EngineError:

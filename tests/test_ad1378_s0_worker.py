@@ -1,4 +1,4 @@
-"""AD-1378 S0 (#1935) M2 and M6a: the music-host worker loop, its pure helpers and its test double.
+"""AD-1378 S0 (#1935) M2, M6a and M6b: the music-host worker loop, its pure helpers, its pedalboard engine and its test double.
 
 The real ``scripts/musichost_worker.py`` runs as a ``python -I`` subprocess with the stand-in engine of
 ``tests/fixtures/fake_musichost_worker.py``. The tests speak to it through the real ``probos.audio.expressive.protocol`` codecs, so
@@ -6,7 +6,10 @@ every reply the worker writes has to pass ``decode_reply`` and every request is 
 helpers (``expand_curves``, ``order_note_events``, the validators) are loaded from the worker by path and called
 directly, and two AST tests hold the worker to the standard library at module level. M6a adds the pedalboard engine's
 pure helpers (``plan_render``, ``resolve_instrument_path``, ``setup_sha256``) and the ``host.json`` keys it reads
-(``parameters``, ``probe_hold``, ``output.sample_rate: null``). No hardware, no pedalboard, no numpy.
+(``parameters``, ``probe_hold``, ``output.sample_rate: null``). M6b adds the engine itself, ``PedalboardEngine`` and
+``load_pedalboard_engine``, tested at the end of this file with a stub plug-in and a stub ``sounddevice``: no hardware, no
+pedalboard, no audio device, and nothing is ever played. The engine's arithmetic runs on the real numpy, a ProbOS core
+dependency (``pyproject.toml``), because a stand-in for it would be a second copy of numpy to test.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import ast
 import bisect
 import copy
+import gc
 import hashlib
 import importlib.util
 import inspect
@@ -28,18 +32,20 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, NamedTuple
 
+import numpy as np
 import pytest
 
 import probos.audio.expressive.phrase as phrase_module
 import probos.audio.expressive.protocol as protocol_module
 from probos.audio.expressive.phrase import validate_phrase
-from probos.audio.expressive.protocol import decode_reply, encode_play, encode_request
+from probos.audio.expressive.protocol import decode_reply, encode_play, encode_request, run_contract
 
 REPO = Path(__file__).resolve().parents[1]
 WORKER_PATH = REPO / "scripts" / "musichost_worker.py"
@@ -402,11 +408,11 @@ def test_wrong_version_exits_4(tmp_path: Path, version: str) -> None:
 
 
 def test_unknown_engine_exits_2_and_says_which(tmp_path: Path) -> None:
-    host = fake.write_host_config(tmp_path, engine="pedalboard")
+    host = fake.write_host_config(tmp_path, engine="theremin")  # M6b registers "pedalboard", so the unknown one is another name
     result = _run(["--host-config", str(host)], encode_request("hello")[1], script=WORKER_PATH)
     assert result.returncode == 2
     assert result.stdout == b""
-    assert b"engine pedalboard is not available in this build" in result.stderr
+    assert b"engine theremin is not available in this build" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -2356,7 +2362,9 @@ def test_one_writer_thread_writes_the_pipe_and_every_reply_is_queued_inside_its_
     assert _call_sites(ast.parse(probe)) == [("g", "f", True), ("g", "f", False)]  # the walk tells inside from outside
     source = WORKER_PATH.read_text(encoding="utf-8")
     sites = _call_sites(ast.parse(source))
-    assert [site for site in sites if site[0] == "write"] == [("write", "_write_all", False)]  # one write call site
+    # M6b: the engine's output step has one more write call, the audio stream's blocks in _write_blocks; it never touches the protocol pipe
+    assert [site for site in sites if site[0] == "write" and site[1] == "_write_blocks"] == [("write", "_write_blocks", False)]
+    assert [site for site in sites if site[0] == "write" and site[1] != "_write_blocks"] == [("write", "_write_all", False)]  # one pipe write
     assert {function for name, function, _ in sites if name == "_write_all"} == {"_write_loop"}
     assert not [site for site in sites if site[0] == "_write_all" and site[2]]  # nothing writes while the lock is held
     emits = [site for site in sites if site[0] == "_emit"]
@@ -2406,3 +2414,1247 @@ def test_the_loops_public_surface_is_unchanged() -> None:
     main = inspect.signature(worker.main).parameters
     assert list(main) == ["argv", "engine_factory"] and main["engine_factory"].kind is inspect.Parameter.KEYWORD_ONLY
     assert (worker.STOP_JOIN_S, worker.MAX_PENDING_REPLIES) == (2.0, 64)
+
+
+# --------------------------------------------------------------------------- #
+# The pedalboard engine (M6b; D5, D6, D16, D17, D21, D22, D23): the collaborators it is handed
+# --------------------------------------------------------------------------- #
+class _Sealed:
+    """A stub that refuses every attribute read once sealed: ``describe`` must not touch the plug-in after start-up."""
+
+    _sealed = False
+
+    def __getattribute__(self, name: str) -> Any:
+        if object.__getattribute__(self, "_sealed"):
+            raise AssertionError(f"{type(self).__name__}.{name} was read after start-up")
+        return object.__getattribute__(self, name)
+
+
+class _Param(_Sealed):
+    """A plug-in parameter. ``snap`` is what the plug-in keeps of a value written to it (a stepped parameter rounds it)."""
+
+    def __init__(self, name: str, log: list[tuple[Any, ...]], value: float = 0.5, snap: Callable[[float], float] | None = None) -> None:
+        self.name, self.log, self.value = name, log, value
+        self.snap = snap or (lambda raw: raw)
+
+    @property
+    def raw_value(self) -> float:
+        self.log.append(("get", self.name))
+        return self.value
+
+    @raw_value.setter
+    def raw_value(self, raw: float) -> None:
+        self.log.append(("set", self.name, raw))
+        self.value = self.snap(raw)
+
+    @property
+    def string_value(self) -> str:
+        return f"{self.value:.2f}"
+
+
+class _Call(NamedTuple):
+    index: int  # the plug-in's own count of render calls: the warm-up is 0
+    reset: bool
+    midi: list[tuple[bytes, float]]
+    duration: float
+    rate: float
+    channels: int
+    samples: int  # what pedalboard returns for ``duration``: it truncates ``duration * rate``
+
+
+def _silence(call: _Call) -> Any:
+    return np.zeros((2, call.samples), dtype=np.float32)
+
+
+def _steady(amplitude: float) -> Callable[[_Call], Any]:
+    return lambda call: np.full((2, call.samples), amplitude, dtype=np.float32)
+
+
+class _Plugin(_Sealed):
+    """Stands in for a pedalboard instrument plug-in. ``log`` holds, in order, every state assignment, parameter read and write and
+    render the engine makes; ``calls`` holds the renders."""
+
+    def __init__(
+        self, log: list[tuple[Any, ...]], *, signal: Callable[[_Call], Any] = _silence, instrument: bool = True,
+        snaps: dict[str, Callable[[float], float]] | None = None, name: str = "Stub Violin",
+    ) -> None:
+        self.log, self.signal, self.is_instrument, self.name, self.version = log, signal, instrument, name, "1.2.3"
+        self.calls: list[_Call] = []
+        snaps = snaps or {}
+        self.parameters = {
+            label: _Param(label, log, 0.1 * index, snaps.get(label)) for index, label in enumerate(("rosin", "bow_pressure", "reverb_mix"))
+        }
+
+    def seal(self) -> None:
+        for parameter in self.parameters.values():
+            object.__setattr__(parameter, "_sealed", True)
+        object.__setattr__(self, "_sealed", True)
+
+    @property
+    def raw_state(self) -> bytes:
+        raise AssertionError("the engine only assigns the state")
+
+    @raw_state.setter
+    def raw_state(self, data: bytes) -> None:
+        self.log.append(("state", data))
+
+    def __call__(
+        self, midi: list[tuple[bytes, float]], duration: float, sample_rate: float, num_channels: int = 2, buffer_size: int = 8192,
+        reset: bool = True,
+    ) -> Any:
+        call = _Call(len(self.calls), reset, list(midi), duration, sample_rate, num_channels, int(duration * sample_rate))
+        self.calls.append(call)
+        self.log.append(("render", reset))
+        return self.signal(call)
+
+
+class _PortAudioError(Exception):
+    """``sounddevice.PortAudioError``: ``args`` are the message, the PortAudio error code and, for a host error, (host, code, text)."""
+
+    def __str__(self) -> str:
+        return f"{self.args[0]} [PaErrorCode {self.args[1]}]" if len(self.args) > 1 else str(self.args[0])
+
+
+DEVICES = [
+    {"name": "Analog (3+4) (RME Babyface Pro)", "hostapi": 0, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0},
+    {"name": "Analog (3+4) (RME Babyface Pro)", "hostapi": 1, "max_input_channels": 2, "max_output_channels": 0, "default_samplerate": 44100.0},
+    {"name": "Analog (3+4) (RME Babyface Pro)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 4, "default_samplerate": 44100.0},
+    {"name": "Speakers (Realtek)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 48000.0},
+]  # the MME listing, the WASAPI input endpoint of the same name, the WASAPI output the engine must choose (index 2), another output
+OUTPUT_INDEX = 2
+BABYFACE = "Analog (3+4) (RME Babyface Pro)"
+
+
+class _Stream:
+    def __init__(self, sd: _Sd, kwargs: dict[str, Any]) -> None:
+        self.sd, self.kwargs = sd, kwargs
+        self.events: list[str] = []
+        self.frames: list[Any] = []
+
+    def start(self) -> None:
+        self.events.append("start")
+        if self.sd.start_error is not None:
+            raise self.sd.start_error
+
+    def write(self, frames: Any) -> bool:
+        self.events.append("write")
+        self.frames.append(np.array(frames, copy=True))
+        if self.sd.on_write is not None:
+            self.sd.on_write(self)
+        if self.sd.write_error is not None and len(self.frames) >= self.sd.write_error_after:
+            raise self.sd.write_error
+        return False
+
+    def stop(self) -> None:
+        self.events.append("stop")
+
+    def abort(self) -> None:
+        self.events.append("abort")
+
+    def close(self) -> None:
+        self.events.append("close")
+
+
+class _Sd:
+    """Stands in for ``sounddevice``. It lists devices, and records every stream the engine constructs. It refuses every other name, so a
+    ``play``, ``rec``, ``InputStream`` or ``check_output_settings`` in the engine is a failure here, not a sound."""
+
+    PortAudioError = _PortAudioError
+
+    def __init__(self, devices: list[dict[str, Any]] | None = None) -> None:
+        self.devices = DEVICES if devices is None else devices
+        self.queries: list[str] = []
+        self.settings: list[bool] = []  # the ``exclusive`` of every ``WasapiSettings``
+        self.attempts: list[dict[str, Any]] = []  # the arguments of every ``OutputStream``
+        self.streams: list[_Stream] = []
+        self.open_error: Exception | None = None
+        self.start_error: Exception | None = None
+        self.write_error: Exception | None = None
+        self.write_error_after = 1
+        self.on_write: Callable[[_Stream], None] | None = None
+        self.stream_class: type[_Stream] = _Stream
+
+    def query_hostapis(self) -> tuple[dict[str, Any], ...]:
+        self.queries.append("hostapis")
+        return ({"name": "MME"}, {"name": "Windows WASAPI"})
+
+    def query_devices(self) -> list[dict[str, Any]]:
+        self.queries.append("devices")
+        return [dict(device) for device in self.devices]
+
+    def WasapiSettings(self, exclusive: bool = False, **rest: Any) -> Any:
+        self.settings.append(exclusive)
+        return type("Settings", (), {"exclusive": exclusive})()
+
+    def OutputStream(self, **kwargs: Any) -> _Stream:
+        self.attempts.append(kwargs)
+        if self.open_error is not None:
+            raise self.open_error
+        stream = self.stream_class(self, kwargs)
+        self.streams.append(stream)
+        return stream
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)  # the import system and copy look for these
+        raise AssertionError(f"the engine called sounddevice.{name}")
+
+
+def _raw_config(**changes: Any) -> dict[str, Any]:
+    """A ``host.json`` as ``load_host_config`` returns it. The engine name is not the pedalboard's unless a test says so, so the instrument
+    path is not looked for."""
+    raw: dict[str, Any] = {
+        "v": 1, "engine": "stub", "instrument_path": "Stub.vst3",
+        "parameters": {"rosin": 0.8},
+        "output": {"device": BABYFACE, "channels": [1, 2], "exclusive": False, "sample_rate": None},
+        "pitch_range": [55, 100], "max_peak_dbfs": -6.0, "click": {"level_dbfs": -18.0},
+        "control_rate_hz": 100, "legato_overlap_s": 0.0,
+        "probe_hold": {"pitch": 69, "values": {"expression": 0.6, "bow_pressure": 0.5}},
+        "controls": {"expression": {"cc": 11}, "vibrato_depth": {"cc": 1}, "bow_pressure": {"param": "bow_pressure"}},
+    }
+    raw.update(changes)
+    return worker._check_config(raw)
+
+
+class _Rig:
+    """A started engine over stub collaborators. ``log`` is the plug-in's call log, ``said`` what the engine wrote to its log, and
+    ``prepare`` may change the plug-in before the engine starts."""
+
+    def __init__(
+        self, *, config: dict[str, Any] | None = None, signal: Callable[[_Call], Any] = _silence, sd: _Sd | None = None,
+        snaps: dict[str, Callable[[float], float]] | None = None, prepare: Callable[[_Plugin], None] | None = None,
+        plugin_class: type[_Plugin] = _Plugin,
+    ) -> None:
+        self.log: list[tuple[Any, ...]] = []
+        self.said = io.StringIO()
+        self.sd = _Sd() if sd is None else sd
+        self.plugin = plugin_class(self.log, signal=signal, snaps=snaps)
+        if prepare is not None:
+            prepare(self.plugin)
+        self.config = _raw_config(**(config or {}))
+        self.engine = worker.PedalboardEngine(self.config, self.plugin, self.sd, np, engine_version="0.0-test", log=self.said)
+        self.cancel = threading.Event()
+
+
+def _plain(**changes: Any) -> dict[str, Any]:
+    """A phrase without a click, so the buffer holds only what the plug-in rendered: 2 s of music and a 1 s tail, whose last note-off
+    and curve end are at 2 s."""
+    return _phrase(click=None, **changes)
+
+
+def _midi_of(call: _Call) -> list[bytes]:
+    return [message for message, _ in call.midi]
+
+
+# --------------------------------------------------------------------------- #
+# What the engine may import, and what describe may touch
+# --------------------------------------------------------------------------- #
+GPL_BOUNDARY = ("pedalboard", "sounddevice")  # numpy is a ProbOS core dependency (pyproject.toml), so it is not on this list
+
+
+def _boundary_imports(tree: ast.AST) -> list[tuple[str, str]]:
+    """``(function that holds it, package)`` for every import of a GPL-boundary package, by statement or by ``__import__`` or
+    ``importlib.import_module`` with a literal name. A nested function counts as the outermost one around it."""
+    found: list[tuple[str, str]] = []
+
+    def visit(node: ast.AST, function: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = function or (child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else "")
+            roots: list[str] = []
+            if isinstance(child, ast.Import):
+                roots = [alias.name.split(".")[0] for alias in child.names]
+            elif isinstance(child, ast.ImportFrom):
+                roots = [(child.module or "").split(".")[0]]
+            elif isinstance(child, ast.Call) and child.args and isinstance(child.args[0], ast.Constant) and isinstance(child.args[0].value, str):
+                callee = child.func.id if isinstance(child.func, ast.Name) else child.func.attr if isinstance(child.func, ast.Attribute) else ""
+                if callee in ("__import__", "import_module"):
+                    roots = [child.args[0].value.split(".")[0]]
+            found.extend((inner or "<module>", root) for root in roots if root in GPL_BOUNDARY)
+            visit(child, inner)
+
+    visit(tree, "")
+    return found
+
+
+def test_engine_imports_stay_inside_the_loader() -> None:
+    probe = (
+        "import pedalboard\n"
+        "def load_pedalboard_engine():\n    import sounddevice\n    from pedalboard import x\n    import numpy\n"
+        "def other():\n    __import__('sounddevice')\n    importlib.import_module('pedalboard.io')\n    nested = lambda: __import__('numpy')\n"
+        "class C:\n    def m(self):\n        import sounddevice as sd\n"
+    )
+    assert _boundary_imports(ast.parse(probe)) == [
+        ("<module>", "pedalboard"), ("load_pedalboard_engine", "sounddevice"), ("load_pedalboard_engine", "pedalboard"),
+        ("other", "sounddevice"), ("other", "pedalboard"), ("m", "sounddevice"),
+    ]  # the walk sees statements and dynamic forms, nested or not, and does not flag numpy
+    found = _boundary_imports(ast.parse(WORKER_PATH.read_text(encoding="utf-8")))
+    assert sorted(found) == [("load_pedalboard_engine", "pedalboard"), ("load_pedalboard_engine", "sounddevice")], found
+    assert worker.ENGINES["pedalboard"] is worker.load_pedalboard_engine and worker.PEDALBOARD_ENGINE == "pedalboard"
+
+
+def test_every_non_stdlib_import_is_inside_load_pedalboard_engine_and_main_loads_it_before_serving() -> None:
+    tree = ast.parse(WORKER_PATH.read_text(encoding="utf-8"))
+    functions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    loader = {id(node) for node in ast.walk(functions["load_pedalboard_engine"])}
+    outside: list[str] = []
+    inside: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots = [alias.name.split(".")[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            roots = [(node.module or "").split(".")[0]] if node.level == 0 else ["<relative>"]
+        else:
+            continue
+        for root in roots:
+            if root in sys.stdlib_module_names or root == "__future__":
+                continue
+            if id(node) in loader:
+                inside.add(root)
+            else:
+                outside.append(root)
+    assert not outside, f"non-stdlib imports outside load_pedalboard_engine: {outside}"  # (a)
+    assert inside == {"numpy", "pedalboard", "sounddevice"}, inside
+    dynamic = [
+        node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call) and (
+            (isinstance(node.func, ast.Name) and node.func.id in ("__import__", "import_module"))
+            or (isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "importlib")
+        )
+    ]
+    assert not dynamic, f"a dynamic import at line(s) {dynamic}"  # (b)
+
+    def first_call(name: str) -> int:
+        lines = [n.lineno for n in ast.walk(functions["main"]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name]
+        assert lines, f"main does not call {name}"
+        return min(lines)
+
+    assert first_call("factory") < first_call("serve")  # (c) the loader finishes before the main thread blocks on stdin
+
+
+FIRST_LOAD_CHILD = '''\
+import importlib.util
+import json
+import sys
+import threading
+import types
+
+import numpy as np
+
+if "numpy.fft" in sys.modules:
+    sys.exit("PREMISE: import numpy loads numpy.fft eagerly, so touching it in the loader proves nothing")
+
+
+class Parameter:
+    raw_value = 0.5
+    string_value = "0.50"
+
+
+class Plugin:
+    is_instrument, name, version = True, "Stub", "1"
+    parameters = {"bow_pressure": Parameter()}
+
+    def __call__(self, midi, duration, sample_rate, num_channels=2, buffer_size=8192, reset=True):
+        wave = 0.1 * np.sin(2 * np.pi * 440.0 * np.arange(int(duration * sample_rate)) / sample_rate)
+        return np.stack([wave, wave]).astype(np.float32)
+
+
+def refuse_stream(**kwargs):
+    raise AssertionError("a stream was opened")
+
+
+pedalboard = types.ModuleType("pedalboard")
+pedalboard.__version__ = "0"
+pedalboard.load_plugin = lambda path: Plugin()
+sounddevice = types.ModuleType("sounddevice")
+sounddevice.PortAudioError = Exception
+sounddevice.query_hostapis = lambda: ({"name": "MME"}, {"name": "Windows WASAPI"})
+sounddevice.query_devices = lambda: [{
+    "name": "Analog (3+4) (RME Babyface Pro)", "hostapi": 1, "max_input_channels": 0, "max_output_channels": 2, "default_samplerate": 44100.0,
+}]
+sounddevice.WasapiSettings = lambda **kwargs: None
+sounddevice.OutputStream = refuse_stream
+sys.modules.update(pedalboard=pedalboard, sounddevice=sounddevice)
+
+
+def natives():
+    return {name for name, module in list(sys.modules.items()) if str(getattr(module, "__file__", None) or "").endswith((".pyd", ".so"))}
+
+
+spec = importlib.util.spec_from_file_location("musichost_worker_child", sys.argv[1])
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+engine = worker.ENGINES["pedalboard"](worker.load_host_config(sys.argv[2]))
+after_loader = natives()
+engine.describe()
+engine.probe(None)
+engine.render({
+    "notes": [{"pitch": 69, "start_s": 0.0, "dur_s": 0.5, "vel": 80, "join": False}],
+    "curves": [{"name": "expression", "interp": "linear", "points": [[0.0, 0.3], [0.5, 0.8]]}],
+    "click": {"bpm": 120.0, "count_in": 1, "beats": 1, "beats_per_bar": 4},
+    "tail_s": 0.2,
+}, threading.Event())
+engine.close()
+print(json.dumps({"after_loader": sorted(after_loader), "first_loaded_later": sorted(natives() - after_loader)}))
+'''
+
+
+def test_no_native_module_is_first_imported_after_the_loader_returns(tmp_path: Path) -> None:
+    stand_in = tmp_path / "SWAM Violin 3.vst3"
+    stand_in.write_bytes(b"")
+    host = tmp_path / "host.json"
+    host.write_text(json.dumps({**json.loads(EXAMPLE_HOST_JSON), "instrument_path": str(stand_in)}), encoding="utf-8")
+    child = tmp_path / "first_load_child.py"
+    child.write_text(FIRST_LOAD_CHILD, encoding="utf-8")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", str(child), str(WORKER_PATH), str(host)], stdin=subprocess.DEVNULL, capture_output=True, timeout=3 * TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        pytest.fail("the child that runs the loader and then the job surface did not finish")
+    stderr = done.stderr.decode("utf-8", errors="replace")
+    assert done.returncode == 0, f"exit code {done.returncode}; stderr:\n{stderr}"
+    seen = json.loads(done.stdout.decode("utf-8").splitlines()[-1])
+    assert any(name.startswith("numpy.") for name in seen["after_loader"]), seen  # the snapshot sees native modules, so an empty difference means something
+    assert seen["first_loaded_later"] == [], f"native modules first loaded after the loader returned, on a job thread's path: {seen['first_loaded_later']}"
+
+
+def test_engine_describe_touches_no_plugin() -> None:
+    rig = _Rig()
+    rig.plugin.seal()
+    with pytest.raises(AssertionError, match="read after start-up"):
+        _ = rig.plugin.name  # the premise: the sealed stub does refuse
+    first = rig.engine.describe()
+    second = rig.engine.describe()
+    snapshot = copy.deepcopy(first)
+    assert first == second == snapshot and first is not second
+    first["controls"].append("zzz")  # a caller's changes reach neither the engine's dict nor the next copy
+    first["pitch_range"][0] = 0
+    first["control_map"]["expression"] = "cc99"
+    first["parameters_available"][0]["text"] = "changed"
+    assert rig.engine.describe() == snapshot
+    rig.engine.close()
+    assert rig.engine.describe() == snapshot  # still, after the plug-in is gone
+
+
+@pytest.mark.parametrize("exclusive", [True, False])
+def test_engine_describe_reports_the_configured_exclusive_mode(exclusive: bool) -> None:
+    output = {"device": BABYFACE, "channels": [1, 2], "exclusive": exclusive, "sample_rate": None}
+    assert _Rig(config={"output": output}).engine.describe()["exclusive"] is exclusive
+
+
+def test_hello_fields_are_what_the_client_decodes() -> None:
+    rig = _Rig(prepare=lambda plugin: setattr(plugin, "name", "N" * 300))
+    described = rig.engine.describe()
+    assert set(described) == {
+        "engine", "engine_version", "instrument", "controls", "control_map", "control_rate_hz", "legato_overlap_s", "state_sha256",
+        "pitch_range", "sample_rate", "output", "exclusive", "max_peak_dbfs", "parameters_available",
+    }
+    assert (described["engine"], described["engine_version"]) == ("pedalboard", "0.0-test")
+    assert described["instrument"] == ("N" * 300 + " 1.2.3")[: worker.INSTRUMENT_MAX_CHARS] and len(described["instrument"]) == 120
+    assert described["controls"] == ["bow_pressure", "expression", "vibrato_depth"] == sorted(described["control_map"])
+    assert described["control_map"] == {"expression": "cc11", "vibrato_depth": "cc1", "bow_pressure": "param:bow_pressure"}
+    assert (described["control_rate_hz"], described["legato_overlap_s"], described["max_peak_dbfs"]) == (100.0, 0.0, -6.0)
+    assert described["state_sha256"] == worker.setup_sha256(None, {"rosin": 0.8})
+    assert (described["pitch_range"], described["sample_rate"], described["output"], described["exclusive"]) == (
+        [55, 100], 44100, BABYFACE, False,
+    )
+    assert [entry["name"] for entry in described["parameters_available"]] == ["rosin", "bow_pressure", "reverb_mix"]
+    assert all(set(entry) == {"name", "raw_value", "text"} for entry in described["parameters_available"])
+    request_id = "1" * 32
+    line = worker._encode(worker._success(request_id, described))
+    decoded = decode_reply(line, request_id)  # every known field has the exact type the client checks; the optional one is ignored
+    assert decoded["sample_rate"] == 44100 and "parameters_available" not in decoded
+    bare = _Rig(config={"parameters": {}})
+    assert bare.engine.describe()["state_sha256"] is None  # neither a state file nor an override
+
+
+def test_parameters_available_is_capped_and_leaves_out_what_json_cannot_carry() -> None:
+    def many(plugin: _Plugin) -> None:
+        plugin.parameters["broken"] = _Param("broken", plugin.log, float("nan"))
+        for index in range(200):
+            plugin.parameters[f"extra_{index}"] = _Param(f"extra_{index}", plugin.log, 0.25)
+
+    listed = _Rig(prepare=many).engine.describe()["parameters_available"]
+    assert worker.PARAMETERS_AVAILABLE_MAX == 160 and len(listed) == 160
+    assert "broken" not in [entry["name"] for entry in listed]
+    assert listed[-1] == {"name": "extra_156", "raw_value": 0.25, "text": "0.25"}  # three parameters before them, one skipped
+    json.dumps(listed, allow_nan=False)
+
+
+def test_silent_threshold_equals_expressive_protocol() -> None:
+    assert worker.SILENT_DBFS == protocol_module.SILENT_DBFS == -70.0
+    assert worker.PEAK_FLOOR_DBFS < worker.SILENT_DBFS
+
+
+# --------------------------------------------------------------------------- #
+# Start-up: D21's procedure in D21's order, D16's checks, D23's device lookup
+# --------------------------------------------------------------------------- #
+def _install(monkeypatch: pytest.MonkeyPatch, plugin: _Plugin, sd: _Sd) -> None:
+    """``pedalboard`` and ``sounddevice`` as the loader will import them: a module that loads the stub plug-in, and the stub."""
+    module = ModuleType("pedalboard")
+    module.__version__ = "9.9.9-stub"  # type: ignore[attr-defined]
+
+    def load_plugin(path: str) -> Any:
+        plugin.log.append(("load", path))
+        return plugin
+
+    module.load_plugin = load_plugin  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pedalboard", module)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+
+
+def _loader_config(tmp_path: Path, **changes: Any) -> dict[str, Any]:
+    stand_in = tmp_path / "Stub.vst3"
+    stand_in.write_bytes(b"")
+    return _raw_config(engine="pedalboard", instrument_path=str(stand_in), **changes)
+
+
+def test_start_up_follows_d21_in_order_with_one_reset_true_render_and_opens_no_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = tmp_path / "setup.state"
+    state.write_bytes(b"a saved state")
+    config = _loader_config(tmp_path, instrument_state_path=str(state))
+    log: list[tuple[Any, ...]] = []
+    plugin, sd = _Plugin(log), _Sd()
+    _install(monkeypatch, plugin, sd)
+    engine = worker.ENGINES["pedalboard"](config)
+    steps: list[str] = []
+    for entry in log:
+        step = f"render(reset={entry[1]})" if entry[0] == "render" else entry[0]
+        if not steps or steps[-1] != step:
+            steps.append(step)
+    assert steps == ["load", "state", "set", "render(reset=True)", "get"]  # the overrides, then the warm-up, then the read-back
+    assert log[:3] == [("load", config["instrument_path"]), ("state", b"a saved state"), ("set", "rosin", 0.8)]
+    warm_up = log.index(("render", True))
+    assert ("set", "bow_pressure", 0.5) in log[:warm_up]  # probe_hold's parameter value is written before the warm-up renders
+    assert log[warm_up + 1] == ("get", "rosin")  # and the first thing after it is the read-back of the override
+    assert sd.attempts == [] and sd.streams == [] and set(sd.queries) <= {"hostapis", "devices"}  # nothing opened at start
+    assert engine.describe()["engine_version"] == "9.9.9-stub"
+    engine.play(_phrase(), threading.Event())
+    engine.probe(None)
+    assert len(plugin.calls) > 2 and [call.reset for call in plugin.calls] == [True] + [False] * (len(plugin.calls) - 1)  # no reset=True after it
+    assert len(sd.streams) == 1  # the play's own stream
+    engine.close()
+
+
+def test_an_override_that_does_not_read_back_is_exit_2_naming_it() -> None:
+    _Rig(snaps={"rosin": lambda raw: raw + 0.0009})  # within 1e-3 of what was written: accepted
+    for snap, read in ((lambda raw: raw + 0.0011, "0.8011"), (lambda raw: round(raw * 4) / 4, "0.75")):
+        with pytest.raises(worker.HostConfigError) as caught:
+            _Rig(snaps={"rosin": snap})
+        assert caught.value.key == "parameters.rosin"
+        assert "was set to 0.8" in str(caught.value) and f"reads back {read}" in str(caught.value)
+    holder: dict[str, _Param] = {}
+
+    def forgets(call: _Call) -> Any:
+        if call.reset:
+            holder["rosin"].value = 0.1  # a plug-in that loses the override while it warms up
+        return _silence(call)
+
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(signal=forgets, prepare=lambda plugin: holder.update(rosin=plugin.parameters["rosin"]))
+    assert caught.value.key == "parameters.rosin" and "reads back 0.1" in str(caught.value)  # the read-back is after the warm-up
+
+
+def test_an_override_that_reads_back_nan_is_exit_2_naming_it() -> None:
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(snaps={"rosin": lambda raw: float("nan")})  # NaN compares false with everything, so only a negated test refuses it
+    assert caught.value.key == "parameters.rosin" and "was set to 0.8" in str(caught.value) and "reads back nan" in str(caught.value)
+
+
+def test_a_missing_parameter_name_is_exit_2_naming_the_first() -> None:
+    seen: list[_Plugin] = []
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(config={"parameters": {"rosin": 0.8, "no_such_a": 0.5, "no_such_b": 0.5}}, prepare=seen.append)
+    assert caught.value.key == "parameters.no_such_a" and "no_such_a" in str(caught.value)
+    assert seen[0].calls == []  # an override that cannot be applied stops start-up before the warm-up
+    controls = {"expression": {"cc": 11}, "bow": {"param": "no_such_param"}, "bow2": {"param": "also_missing"}}
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(config={"controls": controls, "probe_hold": {"pitch": 69, "values": {"expression": 0.6}}}, prepare=seen.append)
+    assert caught.value.key == "controls.bow.param" and "no_such_param" in str(caught.value)
+    assert len(seen[1].calls) == 1  # the control map is checked after the warm-up, as D21 lists it
+
+
+def test_a_plugin_that_is_not_an_instrument_is_refused_after_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log: list[tuple[Any, ...]] = []
+    _install(monkeypatch, _Plugin(log, instrument=False), _Sd())
+    config = _loader_config(tmp_path)
+    with pytest.raises(RuntimeError, match="is not an instrument plug-in"):
+        worker.load_pedalboard_engine(config)
+    assert log == [("load", config["instrument_path"])]  # no state, parameter or render came after it
+
+
+@pytest.mark.parametrize("missing", ["numpy", "pedalboard", "sounddevice"])
+def test_a_missing_package_is_an_import_error_that_names_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    log: list[tuple[Any, ...]] = []
+    _install(monkeypatch, _Plugin(log), _Sd())
+    monkeypatch.setitem(sys.modules, missing, None)  # an import of it fails now
+    with pytest.raises(ImportError, match=missing):
+        worker.load_pedalboard_engine(_loader_config(tmp_path))
+    assert log == []
+
+
+def test_the_loader_needs_an_instrument_path_and_a_named_device_and_looks_the_device_up_before_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log: list[tuple[Any, ...]] = []
+    _install(monkeypatch, _Plugin(log), _Sd())
+    no_path = _loader_config(tmp_path)
+    del no_path["instrument_path"]
+    unnamed = _loader_config(tmp_path, output={"channels": [1, 2]})
+    wrong = _loader_config(tmp_path, output={"device": "No such device", "channels": [1, 2]})
+    for config, key in ((no_path, "instrument_path"), (unnamed, "output.device"), (wrong, "output.device")):
+        with pytest.raises(worker.HostConfigError) as caught:
+            worker.load_pedalboard_engine(config)
+        assert caught.value.key == key
+    assert BABYFACE in str(caught.value) and "Speakers (Realtek)" in str(caught.value)  # the wrong name's message lists the outputs
+    assert log == []  # none of the three got as far as loading the plug-in
+
+
+def test_the_optional_state_is_assigned_before_the_overrides_and_hashed_into_the_setup(tmp_path: Path) -> None:
+    state = tmp_path / "setup.state"
+    state.write_bytes(b"\x00saved")
+    rig = _Rig(config={"instrument_state_path": str(state)})
+    assert rig.log[:2] == [("state", b"\x00saved"), ("set", "rosin", 0.8)]
+    expected = worker.setup_sha256(hashlib.sha256(b"\x00saved").hexdigest(), {"rosin": 0.8})
+    assert rig.engine.describe()["state_sha256"] == expected
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(config={"instrument_state_path": str(tmp_path / "absent.state")})
+    assert caught.value.key == "instrument_state_path" and "absent.state" in str(caught.value)
+    assert not any(entry[0] == "state" for entry in _Rig().log)  # no path, no assignment
+
+
+def test_the_warm_up_holds_a_note_at_the_probe_pitch_with_the_probe_hold_values_then_releases_everything() -> None:
+    rig = _Rig(signal=_steady(0.5))
+    warm = rig.plugin.calls[0]
+    assert (warm.reset, warm.rate, warm.channels) == (True, 44100, 2) and warm.duration == pytest.approx(1.0)
+    assert warm.midi == [
+        (worker.ALL_NOTES_OFF, 0.0), (bytes((0xB0, 11, 76)), 0.0), (bytes((0x90, 69, 80)), 0.0),
+        (bytes((0x80, 69, 0)), 0.5), (worker.ALL_NOTES_OFF, 0.5),
+    ]  # the expression value as a controller, the note held for half a second, everything released
+    assert rig.log.index(("set", "bow_pressure", 0.5)) < rig.log.index(("render", True))
+    said = rig.said.getvalue()
+    assert "the warm-up render's peak is -6.0 dBFS" in said and "WARNING" not in said
+    other = _Rig(config={"probe_hold": {"pitch": 80, "values": {}}})
+    assert other.plugin.calls[0].midi[:2] == [(worker.ALL_NOTES_OFF, 0.0), (bytes((0x90, 80, 80)), 0.0)]
+
+
+@pytest.mark.parametrize(("dbfs", "warned"), [(-69.9, False), (-70.1, True), (-200.0, True)])
+def test_the_warm_up_warns_below_the_silent_threshold(dbfs: float, warned: bool) -> None:
+    said = _Rig(signal=_steady(0.0 if dbfs <= -200.0 else 10 ** (dbfs / 20))).said.getvalue()
+    assert f"peak is {dbfs:.1f} dBFS" in said and ("WARNING" in said) is warned
+
+
+def test_a_warm_up_with_a_sample_that_is_not_a_number_is_logged_and_start_up_goes_on() -> None:
+    said = _Rig(signal=lambda call: np.full((2, call.samples), np.nan, dtype=np.float32)).said.getvalue()
+    assert "WARNING" in said and "not a finite number" in said
+
+
+# --------------------------------------------------------------------------- #
+# The output device (D23): found by name at start, never opened until a play
+# --------------------------------------------------------------------------- #
+def test_the_output_device_is_found_by_name_among_wasapi_outputs_without_opening_a_stream() -> None:
+    sd = _Sd()
+    chosen = worker.find_output_device(sd, BABYFACE)
+    assert chosen["index"] == OUTPUT_INDEX and chosen["max_output_channels"] == 4 and chosen["hostapi"] == 1
+    assert worker.find_output_device(sd, "  analog (3+4) (rme babyface pro) ")["index"] == OUTPUT_INDEX  # the whole name, in any case
+    assert worker.find_output_device(sd, "Speakers (Realtek)")["index"] == 3
+    for name in ("Analog (3+4)", "Babyface", ""):  # a part of a name is not the name
+        with pytest.raises(worker.HostConfigError) as caught:
+            worker.find_output_device(sd, name)
+        assert caught.value.key == "output.device"
+    assert "Speakers (Realtek)" in str(caught.value) and BABYFACE in str(caught.value)  # it lists the outputs there are
+    for devices in ([DEVICES[1]], [DEVICES[0]]):  # the input endpoint of the name, or only the MME device of it
+        with pytest.raises(worker.HostConfigError, match="no Windows WASAPI output device"):
+            worker.find_output_device(_Sd(devices), BABYFACE)
+
+    class NoWasapi(_Sd):
+        def query_hostapis(self) -> tuple[dict[str, Any], ...]:
+            return ({"name": "MME"},)
+
+    with pytest.raises(worker.HostConfigError, match="no Windows WASAPI audio host"):
+        worker.find_output_device(NoWasapi(), BABYFACE)
+    assert set(sd.queries) == {"hostapis", "devices"} and sd.attempts == [] and sd.settings == []
+
+
+def test_start_up_looks_the_device_up_and_opens_no_stream_and_a_play_opens_exactly_one() -> None:
+    rig = _Rig()
+    assert rig.sd.attempts == [] and rig.sd.streams == [] and rig.sd.settings == [] and set(rig.sd.queries) == {"hostapis", "devices"}
+    rig.engine.probe(None)
+    rig.engine.render(_plain(), rig.cancel)
+    assert rig.sd.streams == []  # neither a probe nor a render touches the device
+    rig.engine.play(_plain(), rig.cancel)
+    assert len(rig.sd.attempts) == 1 and rig.sd.attempts[0]["device"] == OUTPUT_INDEX
+
+
+def test_a_channel_the_device_lacks_and_an_unnamed_device_are_exit_2_naming_the_key() -> None:
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(config={"output": {"device": BABYFACE, "channels": [1, 5]}})
+    assert caught.value.key == "output.channels" and "channel 5" in str(caught.value) and "4 output channels" in str(caught.value)
+    with pytest.raises(worker.HostConfigError) as caught:
+        _Rig(config={"output": {"channels": [1, 2]}})
+    assert caught.value.key == "output.device"
+
+
+def test_the_render_rate_is_the_devices_unless_the_config_names_one() -> None:
+    own = _Rig()
+    own.engine.render(_plain(), own.cancel)
+    assert own.engine.describe()["sample_rate"] == 44100 and {call.rate for call in own.plugin.calls} == {44100}
+    named = _Rig(config={"output": {"device": BABYFACE, "channels": [1, 2], "exclusive": False, "sample_rate": 48000}})
+    named.engine.render(_plain(), named.cancel)
+    assert named.engine.describe()["sample_rate"] == 48000 and {call.rate for call in named.plugin.calls} == {48000}
+    speakers = _Rig(config={"output": {"device": "Speakers (Realtek)"}})  # no rate, no channels, no mode: the device's 48000, 1 and 2, shared
+    described = speakers.engine.describe()
+    assert (described["sample_rate"], described["exclusive"], described["output"]) == (48000, False, "Speakers (Realtek)")
+
+
+# --------------------------------------------------------------------------- #
+# render: the plan, the padding, the cap, the click, the stop
+# --------------------------------------------------------------------------- #
+def test_a_render_is_reset_false_in_chunks_that_cover_the_buffer_and_starts_with_all_notes_off() -> None:
+    rig = _Rig(signal=lambda call: np.full((2, call.samples), call.index / 100, dtype=np.float32))
+    phrase = _plain()
+    result = rig.engine.render(phrase, rig.cancel)
+    chunks = rig.plugin.calls[1:]  # call 0 is the warm-up
+    assert [call.samples for call in chunks] == [44100, 44100, 44100, 1]  # 3 s, and the one sample the plan is padded by
+    assert result.audio.shape == (2, 132301) and result.audio.dtype == np.float32
+    assert result.played_s == pytest.approx(132301 / 44100) and result.peak_scaled is False
+    assert result.control_events == len(worker.expand_curves(phrase["curves"], rig.config["controls"], rate_hz=100.0, count_in_s=0.0))
+    assert all(call.reset is False and call.channels == 2 for call in chunks)
+    assert chunks[0].midi[0] == (worker.ALL_NOTES_OFF, 0.0)
+    assert not any(worker.ALL_NOTES_OFF in _midi_of(call) for call in chunks[1:])  # once, at the start
+    assert all(abs(call.duration * call.rate - (call.samples + 0.5)) < 1e-6 for call in chunks)  # half a sample over: truncating gives the block
+    start = 0
+    for call in chunks:  # each block is in its place
+        assert np.all(result.audio[:, start : start + call.samples] == np.float32(call.index / 100))
+        start += call.samples
+
+
+def test_parameter_writes_are_applied_in_order_before_the_ten_millisecond_chunk_that_holds_them() -> None:
+    rig = _Rig()
+    result = rig.engine.render(_plain(curves=[_curve("bow_pressure", points=[[0.0, 0.2], [1.0, 0.9]])]), rig.cancel)
+    assert [call.samples for call in rig.plugin.calls[1:]] == [441] * 300 + [1]  # ten-millisecond blocks over 3 s, and the padding
+    assert result.control_events == 101
+    warm_up = rig.log.index(("render", True))
+    writes = [(position, entry) for position, entry in enumerate(rig.log) if position > warm_up and entry[:2] == ("set", "bow_pressure")]
+    assert len(writes) == 101 and writes[0][1] == ("set", "bow_pressure", 0.2) and writes[-1][1] == ("set", "bow_pressure", 0.9)
+    for index, (position, _) in enumerate(writes):  # the write for 10 ms * index comes after exactly that many blocks
+        assert sum(1 for entry in rig.log[warm_up + 1 : position] if entry == ("render", False)) == index
+
+
+def test_a_valid_phrase_renders_with_no_tail_and_a_curve_that_ends_at_the_phrase_end() -> None:
+    for curve, last in (
+        (_curve("expression", points=[[0.0, 0.2], [1.0, 0.9]]), 1.0),
+        (_curve("expression", "step", [[0.0, 0.2], [3.0, 0.9]]), 3.0),
+    ):
+        rig = _Rig()
+        phrase = {"notes": [_note(69, 0.0, 1.0)], "curves": [curve], "click": None, "tail_s": 0.0}
+        result = rig.engine.render(phrase, rig.cancel)
+        assert result.audio.shape[1] == int(last * 44100) + 1  # the last event, and one sample
+        sent = [message for call in rig.plugin.calls[1:] for message in _midi_of(call)]
+        assert sent.count(_off(69)) == 1 and sent.index(_on(69)) < sent.index(_off(69))  # the note-off was not dropped to fit
+        assert bytes((0xB0, 11, 114)) in sent  # nor the curve's last point, round(0.9 * 127)
+
+
+@pytest.mark.parametrize("rate", [8000, 44100, 48000, 96000])
+def test_render_seconds_always_ends_the_render_after_the_latest_event(rate: int) -> None:
+    lasts = [k / rate for k in (1, 2, rate - 1, rate, rate + 1, 3 * rate + 7)] + [1.0 - 1e-6, 0.999999, 1.0, 2.5 - 1e-9, 7.123456]
+    for last in lasts:
+        for tail in (0.0, 1e-9, 0.25 / rate, 0.5 / rate, 1.0 / rate, 0.5):
+            note_events = [(0.0, _on(60)), (last, _off(60))]
+            total = worker.render_seconds(note_events, [], tail, rate)
+            assert round(total * rate) / rate > last, (last, tail)  # strictly after the event: in times, not in sample numbers
+            assert _off(60) in _messages(_plan(note_events, [], total, sample_rate=rate))  # and plan_render keeps the note-off
+            curve_total = worker.render_seconds([(0.0, _on(60))], [(last, "cc11", 5)], tail, rate)
+            assert _cc(11, 5) in _messages(_plan([(0.0, _on(60))], [(last, "cc11", 5)], curve_total, sample_rate=rate))  # and the curve's point
+
+
+def test_render_seconds_refuses_a_render_longer_than_the_limit() -> None:
+    assert worker.MAX_RENDER_S == 300.0
+    note_events = [(0.0, _on(60)), (worker.MAX_RENDER_S - 1.0 - 1e-3, _off(60))]
+    assert worker.render_seconds(note_events, [], 1.0, 44100) == pytest.approx(worker.MAX_RENDER_S - 1e-3 + 1 / 44100)
+    with pytest.raises(worker.EngineError) as caught:
+        worker.render_seconds(note_events, [], 1.01, 44100)
+    assert caught.value.code == "bad_request" and "300 s" in caught.value.detail
+    rig = _Rig()
+    far = _plain(curves=[_curve("expression", "step", [[0.0, 0.5], [1.0e6, 0.6]])])  # two events, a million seconds apart
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(far, rig.cancel)
+    assert caught.value.code == "bad_request" and len(rig.plugin.calls) == 1  # nothing was planned or rendered
+
+
+def test_a_phrase_out_of_range_or_naming_no_control_is_refused_before_anything_renders() -> None:
+    rig = _Rig()
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_phrase(notes=[_note(54, 0.0, 0.5)]), rig.cancel)
+    assert (caught.value.code, caught.value.detail) == ("out_of_range", "pitch 54 is outside 55 to 100")
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_phrase(notes=[_note(101, 0.0, 0.5)]), rig.cancel)
+    assert caught.value.code == "out_of_range"
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_phrase(curves=[_curve("no_such_control")]), rig.cancel)
+    assert caught.value.code == "unknown_control"
+    assert len(rig.plugin.calls) == 1  # only the warm-up
+    assert rig.engine.render(_phrase(notes=[_note(55, 0.0, 0.5), _note(100, 0.5, 0.5)]), rig.cancel)  # the ends of the range are in
+
+
+def test_a_plan_that_plan_render_refuses_is_render_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = _Rig()
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("an event lies at or after the end of the render")
+
+    monkeypatch.setattr(worker, "plan_render", refuse)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_plain(), rig.cancel)
+    assert caught.value.code == "render_failed" and "an event lies at or after the end of the render" in caught.value.detail
+
+
+def test_a_block_the_plugin_returns_in_the_wrong_shape_is_render_failed() -> None:
+    for shape in ((2, -1), (1, 0)):  # one sample short, and one channel instead of two
+        rig = _Rig(signal=lambda call, shape=shape: np.zeros((shape[0], max(call.samples + shape[1], 0)), dtype=np.float32))
+        with pytest.raises(worker.EngineError) as caught:
+            rig.engine.render(_plain(), rig.cancel)
+        assert caught.value.code == "render_failed" and "block of shape" in caught.value.detail
+        assert len(rig.plugin.calls) == 2  # the warm-up and the first chunk: no further block was asked for
+
+
+def test_the_peak_cap_scales_a_loud_render_down_to_the_cap_and_logs_it() -> None:
+    limit = 10 ** (-6.0 / 20)
+    loud = _Rig(signal=_steady(0.9))  # -0.9 dBFS
+    result = loud.engine.render(_plain(), loud.cancel)
+    peak = float(np.max(np.abs(result.audio)))
+    assert result.peak_scaled is True and result.peak_dbfs == pytest.approx(20 * math.log10(0.9), abs=1e-4)  # the peak is the one before scaling
+    assert peak == pytest.approx(limit, rel=1e-6) and peak <= limit * (1 + 1e-6) and result.audio.dtype == np.float32
+    said = loud.said.getvalue()
+    assert "-0.9 dBFS is above max_peak_dbfs -6" in said and "scaled down by 5.1 dB" in said
+    zero = _Rig(config={"max_peak_dbfs": 0.0}, signal=_steady(1.5))
+    assert float(np.max(np.abs(zero.engine.render(_plain(), zero.cancel).audio))) == pytest.approx(1.0, rel=1e-6)  # a cap of 0 dBFS caps at 1.0
+    for amplitude in (0.1, 1.0):  # a quieter render is left as it is, never scaled up; so is one exactly at the cap
+        rig = _Rig(config={"max_peak_dbfs": 0.0}, signal=_steady(amplitude))
+        quiet = rig.engine.render(_plain(), rig.cancel)
+        assert quiet.peak_scaled is False and np.all(quiet.audio == np.float32(amplitude)) and "scaled" not in rig.said.getvalue()
+    quiet_under_a_cap = _Rig(signal=_steady(0.1))
+    result = quiet_under_a_cap.engine.render(_plain(), quiet_under_a_cap.cancel)
+    assert result.peak_scaled is False and np.all(result.audio == np.float32(0.1)) and result.peak_dbfs == pytest.approx(-20.0, abs=1e-4)
+
+
+def test_a_peak_that_is_not_a_number_is_render_failed_and_silence_floors_at_minus_200() -> None:
+    for bad in (np.nan, np.inf, -np.inf):
+        rig = _Rig(signal=lambda call, bad=bad: np.full((2, call.samples), 0.0 if call.reset else bad, dtype=np.float32))
+        with pytest.raises(worker.EngineError) as caught:
+            rig.engine.play(_plain(), rig.cancel)
+        assert caught.value.code == "render_failed" and "not a finite number" in caught.value.detail
+        assert rig.sd.attempts == []  # nothing that cannot be heard safely reaches the device
+
+    def one_bad_sample(call: _Call) -> Any:
+        audio = np.full((2, call.samples), 0.1, dtype=np.float32)
+        if call.index == 2:
+            audio[1, 5] = np.nan  # in the middle of otherwise ordinary audio
+        return audio
+
+    rig = _Rig(signal=one_bad_sample)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_plain(), rig.cancel)
+    assert caught.value.code == "render_failed"
+    silent = _Rig()
+    result = silent.engine.render(_plain(), silent.cancel)
+    assert result.peak_dbfs == -200.0 and result.peak_scaled is False and not np.any(result.audio)
+
+
+def test_cancel_between_chunks_stops_the_render_with_cancelled_and_renders_nothing_more() -> None:
+    cancel = threading.Event()
+
+    def signal(call: _Call) -> Any:
+        if call.index == 2:
+            cancel.set()  # the stop arrives while the second chunk renders
+        return _silence(call)
+
+    rig = _Rig(signal=signal)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_plain(), cancel)
+    assert caught.value.code == "cancelled" and len(rig.plugin.calls) == 3  # the warm-up and two chunks: none after the stop
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.render(_plain(), cancel)  # a stop that is already set renders nothing
+    assert caught.value.code == "cancelled" and len(rig.plugin.calls) == 3
+
+
+def test_a_stop_that_arrives_when_the_render_is_done_opens_no_stream() -> None:
+    cancel = threading.Event()
+
+    def signal(call: _Call) -> Any:
+        if call.samples == 1:
+            cancel.set()  # the last chunk of the render
+        return _silence(call)
+
+    rig = _Rig(signal=signal)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.play(_plain(), cancel)
+    assert caught.value.code == "cancelled" and rig.sd.attempts == []
+
+
+def test_click_beats_count_the_count_in_and_the_phrase_and_accent_the_first_beat_of_each_bar() -> None:
+    assert worker.click_beats({"bpm": 120.0, "count_in": 4, "beats": 4, "beats_per_bar": 4}) == [(beat * 0.5, beat % 4 == 0) for beat in range(8)]
+    assert worker.click_beats({"bpm": 120.0, "count_in": 1, "beats": 6, "beats_per_bar": 3}) == [
+        (0.0, False), (0.5, True), (1.0, False), (1.5, False), (2.0, True), (2.5, False), (3.0, False),
+    ]  # the phrase's first beat is beat 1 of its bar: the count-in's one beat is the bar's last
+    assert worker.click_beats({"bpm": 60.0, "count_in": 0, "beats": 2, "beats_per_bar": 7}) == [(0.0, True), (1.0, False)]
+
+
+def test_the_click_is_sample_aligned_and_at_its_level() -> None:
+    rig = _Rig(config={"click": {"level_dbfs": -12.0}})
+    click = {"bpm": 137.0, "count_in": 2, "beats": 3, "beats_per_bar": 4}
+    result = rig.engine.render(_phrase(click=click), rig.cancel)
+    audio, rate, amplitude = result.audio, 44100, 10 ** (-12.0 / 20)
+    exact = [beat * 60.0 / 137.0 * rate for beat in range(5)]
+    starts = [round(value) for value in exact]
+    assert any(abs(value - start) > 0.2 for value, start in zip(exact, starts)) and len(set(starts)) == 5  # the premise: not all on whole samples
+    expected = np.zeros(audio.shape[1])
+    seconds = np.arange(882) / rate  # a 20 ms burst: a cosine that starts at full level and decays with a 4 ms time constant
+    for beat, start in enumerate(starts):
+        frequency = 1500.0 if beat == 2 else 1000.0  # the phrase's first beat, the third tick, is beat 1 of its bar
+        expected[start : start + 882] += amplitude * np.cos(2 * np.pi * frequency * seconds) * np.exp(-seconds / 0.004)
+    assert np.allclose(audio[0], expected, atol=1e-6) and np.array_equal(audio[0], audio[1])
+    for start in starts:  # each tick begins on its sample, at the level, with nothing before it
+        assert audio[0, start] == pytest.approx(amplitude, abs=1e-6) and audio[0, start - 1] == 0.0
+    assert float(np.max(np.abs(audio))) == pytest.approx(amplitude, abs=1e-6)
+    assert result.peak_dbfs == -200.0 and result.peak_scaled is False  # a silent instrument is silent even under a click (D17)
+    none = _Rig()
+    assert not np.any(none.engine.render(_plain(), none.cancel).audio)  # no click, nothing added
+
+
+def test_the_click_adds_to_the_instrument_and_the_cap_applies_to_the_mix() -> None:
+    click = {"bpm": 120.0, "count_in": 1, "beats": 2, "beats_per_bar": 4}
+    rig = _Rig(signal=_steady(0.05))
+    result = rig.engine.render(_phrase(click=click), rig.cancel)
+    amplitude = 10 ** (-18.0 / 20)  # the default level
+    assert result.peak_dbfs == pytest.approx(20 * math.log10(0.05), abs=1e-4)  # the instrument's own peak, without the click
+    assert result.audio[0, 0] == pytest.approx(0.05 + amplitude, abs=1e-6) and result.audio[0, 22049] == pytest.approx(0.05, abs=1e-7)
+    loud = _Rig(signal=_steady(0.45))  # -6.9 dBFS: under the cap by itself, over it with the click on top
+    mixed = loud.engine.render(_phrase(click=click), loud.cancel)
+    assert mixed.peak_scaled is True and mixed.peak_dbfs == pytest.approx(20 * math.log10(0.45), abs=1e-4)
+    assert float(np.max(np.abs(mixed.audio))) == pytest.approx(10 ** (-6.0 / 20), rel=1e-6)
+
+
+def test_a_tick_that_runs_past_the_end_of_the_buffer_is_cut() -> None:
+    rate = 8000
+    audio = np.zeros((2, rate), dtype=np.float32)
+    # ticks at 0 and 7940 (0.9925 s), then past the end of the buffer
+    worker.mix_click(np, audio, {"bpm": 60.0 / 0.9925, "count_in": 0, "beats": 6, "beats_per_bar": 4}, -6.0, rate)
+    seconds = np.arange(60) / rate  # 60 of the burst's 160 samples fit
+    head = 10 ** (-6.0 / 20) * np.cos(2 * np.pi * 1000.0 * seconds) * np.exp(-seconds / 0.004)
+    assert np.allclose(audio[0, 7940:], head, atol=1e-6) and audio[0, 7939] == 0.0
+
+
+# --------------------------------------------------------------------------- #
+# probe
+# --------------------------------------------------------------------------- #
+def _tone_rig(**options: Any) -> _Rig:
+    """A plug-in whose tone follows its controls: the level follows CC11 and the frequency follows ``bow_pressure`` (500 Hz at 0.2,
+    800 Hz at 0.8)."""
+    holder: dict[str, _Param] = {}
+
+    def tone(call: _Call) -> Any:
+        level = 0.05
+        for message, _ in call.midi:
+            if message[:2] == bytes((0xB0, 11)):
+                level = message[2] / 127 * 0.5
+        wave = level * np.sin(2 * np.pi * (400.0 + 500.0 * holder["bow_pressure"].value) * np.arange(call.samples) / call.rate)
+        return np.stack([wave, wave]).astype(np.float32)
+
+    return _Rig(signal=tone, prepare=lambda plugin: holder.update(bow_pressure=plugin.parameters["bow_pressure"]), **options)
+
+
+def test_probe_renders_a_held_note_at_two_levels_and_reports_the_difference() -> None:
+    rig = _tone_rig()
+    effects = rig.engine.probe(["expression", "bow_pressure"])["effects"]
+    assert effects["expression"]["rms_db_delta"] == pytest.approx(20 * math.log10(102 / 25), abs=0.05)  # round(0.8 * 127) over round(0.2 * 127)
+    assert abs(effects["expression"]["centroid_hz_delta"]) < 5.0 and effects["expression"]["param_moved"] is None
+    assert effects["bow_pressure"]["centroid_hz_delta"] == pytest.approx(300.0, abs=5.0)  # 800 Hz at 0.8 against 500 Hz at 0.2
+    assert abs(effects["bow_pressure"]["rms_db_delta"]) < 0.1 and effects["bow_pressure"]["param_moved"] == "bow_pressure"
+    renders = rig.plugin.calls[1:]
+    assert [call.reset for call in renders] == [False] * 4  # reset=False, as every render after start-up
+    assert all(call.samples == 44100 and call.duration * call.rate == pytest.approx(44100.5) for call in renders)
+    held = [(bytes((0x90, 69, 80)), 0.05), (bytes((0x80, 69, 0)), 0.85)]  # the probe_hold pitch, held for 0.8 s
+    assert renders[0].midi == [(worker.ALL_NOTES_OFF, 0.0), (bytes((0xB0, 11, 25)), 0.0), *held]  # CC123 first, the probed control at 0.2
+    assert renders[1].midi[1] == (bytes((0xB0, 11, 102)), 0.0)  # then at 0.8
+    assert renders[2].midi[1] == (bytes((0xB0, 11, 76)), 0.0)  # a parameter control is probed with expression at its probe_hold value
+    warm_up = rig.log.index(("render", True))
+    written = [entry[2] for entry in rig.log[warm_up:] if entry[:2] == ("set", "bow_pressure")]
+    assert written == [0.5, 0.5, 0.5, 0.5, 0.2, 0.5, 0.8, 0.5]  # the held value each time, the probed one at 0.2 and 0.8, then put back
+    assert rig.plugin.parameters["bow_pressure"].value == 0.5  # the probe left the parameter as it found it
+    assert rig.sd.streams == [] and rig.sd.attempts == []  # nothing was played
+
+
+def test_probe_of_an_unknown_control_is_unknown_control_before_anything_renders_and_none_means_every_control() -> None:
+    rig = _tone_rig()
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.probe(["expression", "no_such_control"])
+    assert caught.value.code == "unknown_control" and "'no_such_control'" in caught.value.detail and len(rig.plugin.calls) == 1
+    assert list(rig.engine.probe(None)["effects"]) == ["bow_pressure", "expression", "vibrato_depth"]
+    vibrato = rig.plugin.calls[-2:]
+    assert vibrato[0].midi[1:3] == [(bytes((0xB0, 11, 76)), 0.0), (bytes((0xB0, 1, 25)), 0.0)]  # every other control at its hold, then the probed
+    assert rig.engine.probe([]) == {"effects": {}}
+
+
+def test_probe_of_a_14_bit_control_sends_the_msb_then_the_lsb() -> None:
+    controls = {"expression": {"cc": 11}, "pair": {"cc": 1, "lsb_cc": 33}, "bow_pressure": {"param": "bow_pressure"}}
+    rig = _Rig(config={"controls": controls})
+    rig.engine.probe(["pair"])
+    first = rig.plugin.calls[1]
+    assert first.midi[1:4] == [(bytes((0xB0, 11, 76)), 0.0), (bytes((0xB0, 1, 25)), 0.0), (bytes((0xB0, 33, 77)), 0.0)]  # 3277 = 25 * 128 + 77
+
+
+# --------------------------------------------------------------------------- #
+# The output step (D5, D23): the only code that opens a stream, run here only against the stub
+# --------------------------------------------------------------------------- #
+def _output_config(channels: list[int], *, exclusive: bool = False, rate: int | None = None) -> dict[str, Any]:
+    return {"output": {"device": BABYFACE, "channels": channels, "exclusive": exclusive, "sample_rate": rate}}
+
+
+def _left_right(call: _Call) -> Any:
+    return np.stack([np.full(call.samples, 0.1, dtype=np.float32), np.full(call.samples, 0.2, dtype=np.float32)])
+
+
+@pytest.mark.parametrize("exclusive", [False, True])
+def test_play_opens_one_stream_in_the_asked_mode_writes_the_buffer_and_closes_it(exclusive: bool) -> None:
+    rig = _Rig(config=_output_config([3, 4], exclusive=exclusive), signal=_left_right)
+    reply = rig.engine.play(_plain(), rig.cancel)
+    [attempt] = rig.sd.attempts
+    assert (attempt["samplerate"], attempt["device"], attempt["channels"], attempt["dtype"]) == (44100, OUTPUT_INDEX, 4, "float32")
+    assert attempt["extra_settings"].exclusive is exclusive and rig.sd.settings == [exclusive]  # the mode that was asked for, and no other
+    [stream] = rig.sd.streams
+    assert stream.events == ["start"] + ["write"] * ((132301 + 881) // 882) + ["stop", "close"]  # 20 ms blocks; drained, not aborted; closed
+    frames = np.concatenate(stream.frames)
+    assert frames.shape == (132301, 4) and frames.dtype == np.float32
+    assert np.all(frames[:, :2] == 0) and np.all(frames[:, 2] == np.float32(0.1)) and np.all(frames[:, 3] == np.float32(0.2))  # channels 3 and 4
+    assert set(reply) == {"played_s", "peak_dbfs", "peak_scaled", "control_events", "started_ns", "ended_ns"}
+    assert reply["played_s"] == pytest.approx(132301 / 44100) and reply["control_events"] > 0 and reply["started_ns"] <= reply["ended_ns"]
+
+
+@pytest.mark.parametrize(
+    ("channels", "width", "columns"),
+    [
+        pytest.param([1, 2], 2, {0: 0.1, 1: 0.2}, id="stereo"),
+        pytest.param([4, 3], 4, {0: 0.0, 1: 0.0, 2: 0.2, 3: 0.1}, id="swapped"),
+        pytest.param([1, 2, 4], 4, {0: 0.1, 1: 0.2, 2: 0.0, 3: 0.0}, id="third-channel-silent"),
+        pytest.param([2], 2, {0: 0.0, 1: 0.15}, id="mono-is-the-mean"),
+    ],
+)
+def test_the_render_goes_to_the_configured_channels(channels: list[int], width: int, columns: dict[int, float]) -> None:
+    rig = _Rig(config=_output_config(channels), signal=_left_right)
+    rig.engine.play(_plain(), rig.cancel)
+    frames = np.concatenate(rig.sd.streams[0].frames)
+    assert rig.sd.attempts[0]["channels"] == width and frames.shape[1] == width
+    for column, value in columns.items():
+        assert np.allclose(frames[:, column], value, atol=1e-7), column
+
+
+def test_everything_written_to_the_stream_is_at_or_under_the_cap() -> None:
+    rig = _Rig(signal=_steady(0.9))
+    reply = rig.engine.play(_phrase(), rig.cancel)  # with its click on top
+    written = np.concatenate(rig.sd.streams[0].frames)
+    assert float(np.max(np.abs(written))) <= 10 ** (-6.0 / 20) * (1 + 1e-6)
+    assert reply["peak_scaled"] is True and reply["peak_dbfs"] == pytest.approx(20 * math.log10(0.9), abs=1e-4)  # the true peak, before scaling
+
+
+def test_a_silent_render_is_played_and_answered_with_its_true_peak_and_length() -> None:
+    rig = _Rig()
+    reply = rig.engine.play(_plain(), rig.cancel)
+    assert reply["peak_dbfs"] == -200.0 and reply["peak_scaled"] is False and reply["played_s"] == pytest.approx(132301 / 44100)
+    assert not np.any(np.concatenate(rig.sd.streams[0].frames))  # D17: the client turns it into "silent"; the engine only reports
+
+
+FAILED_OPENS = [
+    pytest.param(False, ("Device unavailable", -9985), None, "device_busy", ("shared mode", "held exclusively by another program"), id="shared-busy"),
+    pytest.param(
+        True, ("Unanticipated host error", -9999, ("Windows WASAPI", 0x8889000A - (1 << 32), "in use")), None, "device_busy",
+        ("exclusive mode", "browser's voice included", 'set "exclusive": false'), id="exclusive-busy",
+    ),
+    pytest.param(
+        False, ("Unanticipated host error", -9999, ("Windows WASAPI", 0x8889000A, "in use")), None, "device_busy", ("shared mode",),
+        id="busy-by-the-unsigned-host-code",
+    ),
+    pytest.param(
+        False, ("Invalid sample rate", -9997), 48000, "device_unavailable",
+        ("shared mode", "48000 Hz", "44100 Hz", "set output.sample_rate to null"), id="shared-rate",
+    ),
+    pytest.param(
+        True, ("Invalid sample rate", -9997), 48000, "device_unavailable",
+        ("exclusive mode", "48000 Hz", "44100 Hz", "set output.sample_rate to null", "Windows must allow exclusive control"),
+        id="exclusive-rate",
+    ),
+    pytest.param(False, ("Invalid device", -9996), None, "device_unavailable", ("shared mode", "would not open"), id="shared-unavailable"),
+    pytest.param(
+        True, ("Invalid device", -9996), None, "device_unavailable", ("exclusive mode", 'set "exclusive": false'), id="exclusive-unavailable",
+    ),
+]
+
+
+@pytest.mark.parametrize(("exclusive", "args", "rate", "code", "fragments"), FAILED_OPENS)
+def test_a_stream_that_will_not_open_is_device_busy_or_device_unavailable_naming_the_mode_and_the_rates(
+    exclusive: bool, args: tuple[Any, ...], rate: int | None, code: str, fragments: tuple[str, ...],
+) -> None:
+    sd = _Sd()
+    sd.open_error = _PortAudioError(*args)
+    rig = _Rig(sd=sd, config=_output_config([1, 2], exclusive=exclusive, rate=rate))
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.play(_plain(), rig.cancel)
+    detail = caught.value.detail
+    assert caught.value.code == code and BABYFACE in detail and "PortAudio:" in detail
+    for fragment in fragments:
+        assert fragment in detail, fragment
+    assert ("Hz" in detail) is (rate is not None and code == "device_unavailable")  # the rates are named when a configured one is in doubt
+    assert len(sd.attempts) == 1 and sd.settings == [exclusive] and sd.streams == []  # one attempt, in the mode asked for: no fallback either way
+    assert len(detail) <= worker.DETAIL_MAX_CHARS
+
+
+def test_a_stream_that_will_not_start_or_that_fails_while_playing_is_closed_and_mapped() -> None:
+    sd = _Sd()
+    sd.start_error = _PortAudioError("Device unavailable", -9985)
+    rig = _Rig(sd=sd)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.play(_plain(), rig.cancel)
+    assert caught.value.code == "device_busy" and sd.streams[0].events == ["start", "close"] and len(sd.attempts) == 1
+    sd = _Sd()
+    sd.write_error, sd.write_error_after = _PortAudioError("Stream is stopped", -9983), 3
+    rig = _Rig(sd=sd)
+    with pytest.raises(worker.EngineError) as caught:
+        rig.engine.play(_plain(), rig.cancel)
+    assert caught.value.code == "device_unavailable" and "failed while playing" in caught.value.detail
+    assert sd.streams[0].events == ["start", "write", "write", "write", "abort", "close"] and len(sd.attempts) == 1
+
+
+def test_the_output_closes_its_stream_on_every_path() -> None:
+    natural = _Rig()
+    natural.engine.play(_plain(), natural.cancel)
+    assert natural.sd.streams[0].events[-2:] == ["stop", "close"] and "abort" not in natural.sd.streams[0].events  # drained, then closed
+    cancel, sd = threading.Event(), _Sd()
+    sd.on_write = lambda stream: cancel.set() if len(stream.frames) == 3 else None  # a stop arrives during the third block
+    stopped = _Rig(sd=sd)
+    with pytest.raises(worker.EngineError) as caught:
+        stopped.engine.play(_plain(), cancel)
+    assert caught.value.code == "cancelled" and sd.streams[0].events == ["start", "write", "write", "write", "abort", "close"]
+    sd = _Sd()
+    sd.write_error, sd.write_error_after = RuntimeError("boom"), 2
+    broken = _Rig(sd=sd)
+    with pytest.raises(RuntimeError, match="boom"):
+        broken.engine.play(_plain(), broken.cancel)
+    assert sd.streams[0].events == ["start", "write", "write", "abort", "close"]
+
+    class Stubborn(_Stream):
+        def close(self) -> None:
+            super().close()
+            raise _PortAudioError("close failed", -9988)
+
+    sd = _Sd()
+    sd.stream_class = Stubborn
+    stubborn = _Rig(sd=sd)
+    assert stubborn.engine.play(_plain(), stubborn.cancel)["played_s"] > 0  # a close that fails is logged, and the play stands
+    assert "closing the stream failed" in stubborn.said.getvalue()
+
+
+# --------------------------------------------------------------------------- #
+# close, and the consumer
+# --------------------------------------------------------------------------- #
+def test_close_releases_the_plugin_and_is_idempotent_and_leaves_describe_working() -> None:
+    rig = _Rig()
+    alive = weakref.ref(rig.plugin)
+    del rig.plugin
+    gc.collect()
+    assert alive() is not None  # the premise: the engine holds it
+    described = rig.engine.describe()
+    rig.engine.close()
+    assert _wait_for(lambda: alive() is None)  # and lets go of it
+    rig.engine.close()  # again: nothing to do, and nothing raised
+    assert rig.engine.describe() == described
+    for call in (lambda: rig.engine.render(_plain(), rig.cancel), lambda: rig.engine.play(_plain(), rig.cancel), lambda: rig.engine.probe(None)):
+        with pytest.raises(worker.EngineError) as caught:
+            call()
+        assert caught.value.code == "no_instrument"
+    for controls in ([], ["no_such_control"]):  # refused as closed, not answered as an empty probe or as an unknown control
+        with pytest.raises(worker.EngineError) as caught:
+            rig.engine.probe(controls)
+        assert caught.value.code == "no_instrument"
+    assert rig.sd.attempts == []
+
+
+def test_a_render_after_close_is_refused_as_no_instrument_before_anything_is_planned() -> None:
+    rig = _Rig()
+    rig.engine.close()
+    renders = len(rig.plugin.calls)
+    for phrase in (_plain(), _plain(notes=[_note(54, 0.0, 0.5)])):  # the second would be out_of_range if the phrase were looked at
+        with pytest.raises(worker.EngineError) as caught:
+            rig.engine.render(phrase, rig.cancel)
+        assert caught.value.code == "no_instrument"
+    assert len(rig.plugin.calls) == renders  # the plug-in's process was not called
+
+
+def test_close_returns_even_when_the_plugin_is_slow_to_unload(monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = threading.Event()
+
+    class Slow(_Plugin):
+        def __del__(self) -> None:
+            gate.wait(TIMEOUT_S)  # a plug-in whose destructor hangs
+
+    monkeypatch.setattr(worker, "CLOSE_WAIT_S", 0.2)
+    rig = _Rig(plugin_class=Slow)
+    del rig.plugin
+    returned = threading.Event()
+
+    def close() -> None:
+        rig.engine.close()
+        returned.set()
+
+    closer = threading.Thread(target=close)
+    closer.start()
+    try:
+        assert returned.wait(PREMISE_S), "close() did not return while the plug-in was still unloading"
+        assert any(thread.name == "musichost-unload" and thread.is_alive() for thread in threading.enumerate())  # the premise: it was stuck
+        assert "still unloading" in rig.said.getvalue()
+    finally:
+        gate.set()
+        closer.join(TIMEOUT_S)
+        for thread in threading.enumerate():
+            if thread.name == "musichost-unload":
+                thread.join(TIMEOUT_S)
+    assert not [thread for thread in threading.enumerate() if thread.name == "musichost-unload"]
+
+
+def test_close_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = _Rig()
+
+    class CannotStart:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("cannot start a new thread")
+
+    monkeypatch.setattr(worker.threading, "Thread", CannotStart)
+    rig.engine.close()  # the unload thread cannot start: logged, not raised
+    assert "did not close cleanly" in rig.said.getvalue() and "cannot start a new thread" in rig.said.getvalue()
+    rig.engine.close()
+
+
+class _LiveClient:
+    """The clients' ``ContractClient`` over a running session: one request line in, the reply line with its id out."""
+
+    def __init__(self, session: _Session, sink: _Sink) -> None:
+        self.session, self.sink = session, sink
+
+    def exchange(self, line: bytes) -> bytes:
+        request_id = json.loads(line)["id"].encode()
+        self.session.feed.put(line)
+        assert _wait_for(lambda: any(request_id in sent for sent in self.sink.lines)), f"no reply to {request_id!r}"
+        return next(sent for sent in self.sink.lines if request_id in sent)
+
+
+def test_the_engine_passes_the_clients_contract_checks() -> None:
+    rig = _Rig(signal=_steady(0.1))
+    sink = _Sink()
+    with _Session(rig.engine, sink) as session:
+        assert run_contract(_LiveClient(session, sink)) == []  # hello, health, unknown ops, unknown field, play, probe: as the client checks them
+    assert len(rig.sd.attempts) == 1  # the contract's one-note play, and nothing else, reached the (stub) device
+    assert rig.engine.describe()["engine"] == "pedalboard"
+
