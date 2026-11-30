@@ -5,7 +5,7 @@
 **Status:** ready to build. **Owning issue:** #1967. The PR body says `Refs #1967` and has no `Closes` or `Fixes`. The orchestrator marks #1967 complete itself, under the completion rule in section 9. No commit closes it.
 **Base:** main `528a7064` (tree `4d14e70e`), the merge of BF-1009 (#1971). The design consult `q1030-1` read `a787a618`. Between the two, BF-1009 changed 21 files, none of them a gate file or a test this contract touches (`git diff --name-only a787a618..528a7064`). Every citation below was checked again at `528a7064`.
 **Number:** BF-1030 is #1967's own number. Nothing new is allocated. The AD ceiling is AD-1391 (`scripts/ad_ceiling.py`, from GitHub issue titles; next AD-1392).
-**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). Nothing else changed.
+**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). **Amended after S1 review round 1 (2026-11-30):** the ci_shard test's docstring (section 1) states the access violation as inferred, not reproduced, and names the assertion that fails first when the dump file is empty; the supervisor test (section 2) ends the supervisor and its child in its `finally` when the body did not finish, which the first review reproduced as a leak under mutant S1-M3; mutation rows S1-M1 to S1-M4 say so. Nothing else changed.
 **Dependencies:** none. In-flight work touching these files: none (the orchestrator's first-hand check, 2026-11-30 03:20Z: open PRs #1953, #1943, #1912 and #1885, remote branches ahead of main and ten other-lane worktrees).
 **Estimated tests:**
 - S1: 3 tests rewritten.
@@ -228,13 +228,13 @@ LEFTOVER_THREAD = (
 def test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown(tmp_path: Path) -> None:
     """The #1419 shape: interpreter shutdown joins a non-daemon thread after every pytest hook ran.
 
-    BF-1030 (#1967): the leftover thread no longer blocks for a fixed 4 s. A fixed block let the evidence depend on
-    when the nested run reached shutdown, and it left the 1 s repeating dump running while the thread exited and the
-    interpreter finalized: bf-1008-b's gate (2026-11-29) saw the nested process end 0xC0000005 after "1 passed".
-    faulthandler's watchdog reads every thread's frames without the GIL. The thread now waits for the dump it exists
-    to be seen in, then cancels the timer itself; ``cancel_dump_traceback_later`` joins the watchdog after its
-    current dump, so no dump is left running. A plugin that stopped dumping before shutdown still fails here: the
-    thread waits out its 30 s and the ``_shutdown`` assertion fails.
+    BF-1030 (#1967): the leftover thread no longer blocks for a fixed 4 s. Observed: bf-1008-b's gate (2026-11-29) saw
+    the nested process end 0xC0000005 after "1 passed". Inferred, not reproduced: the plugin's 1 s repeating dump timer
+    kept running while the thread exited and the interpreter finalized, and faulthandler's watchdog reads every
+    thread's frames without the GIL. The thread now waits for the dump it exists to be seen in, then cancels the timer
+    itself; ``cancel_dump_traceback_later`` joins the watchdog after its current dump, so no dump is left running. A
+    plugin that stopped dumping before shutdown still fails here: the thread waits out its 30 s, the dump file holds
+    no frame of the thread or of ``threading._shutdown``, and the frame assertions fail (the thread-frame one first).
     """
     stacks = tmp_path / "stacks"
     stack_file = stacks / "faulthandler-controller.txt"
@@ -283,7 +283,8 @@ def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
     notice: its 0.1 s poll, a ``taskkill /T /F`` it starts afresh and this test's own PowerShell probes compete for a
     loaded host (ad1241-canary, 2026-09-06: the process still existed). The parent now waits for a non-empty pid file
     with no cap of its own (``parent.wait``'s 60 s bounds it), and the window after its death is 30 s against a child
-    that sleeps 120 s, so a supervisor that does nothing still fails the test, by the pid it left alive.
+    that sleeps 120 s, so a supervisor that does nothing still fails the test, by the pid it left alive. On a failure
+    the ``finally`` ends the child and the supervisor itself, so nothing is left running.
     """
     pid_file = tmp_path / "liveness-child.txt"
     supervisor_pid_file = tmp_path / "supervisor-pid.txt"
@@ -320,6 +321,10 @@ SEARCH:
             time.sleep(0.05)
         assert not _process_exists(child_pid)
         assert not _process_exists(supervisor_pid)
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
 ```
 REPLACE:
 ```
@@ -329,6 +334,7 @@ REPLACE:
         "os._exit(0)\n"
     )
     parent = subprocess.Popen([sys.executable, "-c", parent_code])
+    passed = False
     try:
         parent.wait(timeout=60)
         assert pid_file.read_text().strip(), "premise: the parent exits only after the child wrote its pid"
@@ -342,9 +348,33 @@ REPLACE:
             time.sleep(0.1)
         assert not _process_exists(child_pid), f"the supervised child {child_pid} outlived its parent by 30 s"
         assert not _process_exists(supervisor_pid), f"the supervisor {supervisor_pid} outlived its parent by 30 s"
+        passed = True
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
+        if not passed:
+            # A failed run leaves the supervisor and its 120 s child alive; a passed run's pids may be reused by now.
+            for leftover_file in (supervisor_pid_file, pid_file):
+                try:
+                    leftover_pid = int(leftover_file.read_text().strip())
+                except (OSError, ValueError):
+                    continue
+                if _process_exists(leftover_pid):
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(leftover_pid), "/T", "/F"],
+                            check=False,
+                            capture_output=True,
+                        )
+                    else:
+                        try:
+                            os.kill(leftover_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
 ```
 
-The `finally:` block after it (`:1916-1919`) is unchanged.
+The `finally:` block (`:1916-1919`) keeps its parent kill and gains the cleanup (review finding P2, round 1, 2026-11-30): without it, a failure of this test left the supervisor and its child running, 120 s now that the child sleeps 120 s. The cleanup copies the neighbouring test's pattern (`:1853-1867`: `taskkill /PID <pid> /T /F` on `nt`, `os.kill(pid, SIGKILL)` otherwise, `ProcessLookupError` ignored) and runs only when the body did not finish, because on a passed run both processes are already gone and a recorded pid may belong to another process by then. A pid file that is missing or holds no complete integer is skipped. The supervisor goes first: ending it takes its child with it (`taskkill /T`).
 
 ### Section 3: S1, the lowered-run test (`tests/test_ad1246_long_run_units.py`)
 
@@ -2758,10 +2788,10 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
 
 | Row | Mutant | Expected |
 |---|---|---|
-| S1-M1 | `StallWatchdog.pytest_unconfigure` (`scripts/_ci_shard_pytest_plugin.py:302`): `self.arm()` becomes `faulthandler.cancel_dump_traceback_later()` (add the import inside the mutant). | Killed: no dump during `_shutdown`; the thread waits out 30 s and `"_shutdown" in text` fails. |
-| S1-M2 | The generated `_bf1030_waits_for_its_dump` returns at once (insert `    return\n` as its first line in `LEFTOVER_THREAD`). | Killed: the thread is gone before shutdown, so `_shutdown` is absent. |
-| S1-M3 | `_parent_is_alive` (`scripts/_gate_process_supervisor.py:48`) returns `True`. | Killed: the child outlives the 30 s window, and the message names its pid. |
-| S1-M4 | `_terminate_child_tree` returns at its first line. | Killed. |
+| S1-M1 | `StallWatchdog.pytest_unconfigure` (`scripts/_ci_shard_pytest_plugin.py:302`): `self.arm()` becomes `faulthandler.cancel_dump_traceback_later()` (add the import inside the mutant). | Killed: no dump is taken during `_shutdown`; the thread waits out 30 s, the dump file holds no frame, and the first frame assertion (`"_bf1030_waits_for_its_dump" in text`) fails, before the `_shutdown` one. |
+| S1-M2 | The generated `_bf1030_waits_for_its_dump` returns at once (insert `    return\n` as its first line in `LEFTOVER_THREAD`). | Killed: the thread is gone before shutdown, so no dump holds its frame and the first frame assertion fails. |
+| S1-M3 | `_parent_is_alive` (`scripts/_gate_process_supervisor.py:48`) returns `True`. | Killed: the child outlives the 30 s window, and the message names its pid. After the failing run neither process is left: read the pids from `supervisor-pid.txt` and `liveness-child.txt` in the run's `tmp_path` and check each with `Get-Process -Id <pid>` (a pid that exists is a leak only if its command line is the supervisor or `time.sleep(120)`). |
+| S1-M4 | `_terminate_child_tree` returns at its first line. | Killed, and the same check finds neither process left. |
 | S1-M5 | `code_execution_tool.py:859`: `and res.timed_out` removed. | Killed by `"wall_clock" not in result.output`. |
 | S1-F1 (fault, not mutant) | The lowered-run child sleeps 3.0 s instead of 0.3. | Passes at the 20 s clock. With the old 2.0 s clock it fails: the margin is what changed. |
 | S2a-M1 | `_reason_problem` returns `None` at its first line. | Killed: 5 planted cases fail (bare stays reported by the other branch). |
