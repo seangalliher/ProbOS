@@ -354,6 +354,7 @@ class RecordsConfig(BaseModel):
     # Tier 2 from it. Default-OFF — when False, Tier 2 uses the keyword path.
     semantic_index_enabled: bool = False
     # BF-957: probos doctor's records_git check reads these; the store's behaviour does not depend on them.
+    # BF-1009: the records-history watch reads them too, through probos.knowledge.records_git_reading.
     git_lock_stale_minutes: float = Field(
         default=10.0,
         gt=0,

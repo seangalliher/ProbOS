@@ -1200,12 +1200,20 @@ class WardRoomRouter:
             except Exception:
                 logger.debug("AD-426: Endorsement failed for %s", post_id, exc_info=True)
 
-    async def deliver_bridge_alert(self, alert: Any) -> None:
-        """Post a Bridge Alert to the Ward Room and optionally notify the Captain."""
+    async def deliver_bridge_alert(self, alert: Any) -> bool:
+        """Post a Bridge Alert to the Ward Room and optionally notify the Captain.
+
+        BF-1009: returns True when the Ward Room thread was created and False when it was not (no Ward Room, no
+        suitable channel, or a failed post, each logged). A failed Captain notification or audit row after the post
+        is logged and the call still returns True, so a caller that asks again on False never posts an alert twice.
+        A channel lookup that raises propagates; nothing has been posted then. A ``create_thread`` that raises is
+        looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event and its
+        checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
+        """
         from probos.bridge_alerts import AlertSeverity
 
         if not self._ward_room:
-            return
+            return False
 
         # Determine target channel
         if alert.severity == AlertSeverity.INFO and alert.department:
@@ -1215,38 +1223,70 @@ class WardRoomRouter:
 
         if not channel:
             logger.warning("Bridge alert: no suitable channel for %s", alert.alert_type)
-            return
+            return False
 
         # Post as Ship's Computer
+        title = f"[{alert.severity.value.upper()}] {alert.title}"
+        started = time.time()  # BF-1009: a thread this post stores is created at or after this instant
         try:
             await self._ward_room.create_thread(
                 channel_id=channel.id,
                 author_id="captain",
-                title=f"[{alert.severity.value.upper()}] {alert.title}",
+                title=title,
                 body=alert.detail,
                 author_callsign="Ship's Computer",
                 thread_mode="inform",
             )
         except Exception as e:
-            logger.warning("Bridge alert WR post failed: %s", e)
-            return
+            if not await self._bridge_alert_thread_stored(channel.id, title, started):
+                logger.warning("Bridge alert WR post failed: %s", e)
+                return False
+            logger.warning(  # BF-1009: its event or checks after the commit failed; the thread is posted
+                "Bridge alert %s: the thread is stored, but create_thread raised after its commit: %s",
+                alert.alert_type,
+                e,
+            )
 
         # Captain notification for advisory/alert severity
         if alert.severity in (AlertSeverity.ADVISORY, AlertSeverity.ALERT):
             if self._notify_fn:
                 notif_type = "action_required" if alert.severity == AlertSeverity.ALERT else "info"
-                self._notify_fn(
-                    agent_id=alert.related_agent_id or "system",
-                    title=alert.title,
-                    detail=alert.detail,
-                    notification_type=notif_type,
-                )
+                try:
+                    self._notify_fn(
+                        agent_id=alert.related_agent_id or "system",
+                        title=alert.title,
+                        detail=alert.detail,
+                        notification_type=notif_type,
+                    )
+                except Exception:  # BF-1009: log and degrade; the thread is posted, and False would post it twice
+                    logger.warning(
+                        "Bridge alert %s: the Captain notification failed after the post", alert.alert_type, exc_info=True
+                    )
 
-        await self._event_log.log(
-            category="bridge_alert",
-            event=alert.alert_type,
-            detail=f"severity={alert.severity.value} {alert.title}",
-        )
+        try:
+            await self._event_log.log(
+                category="bridge_alert",
+                event=alert.alert_type,
+                detail=f"severity={alert.severity.value} {alert.title}",
+            )
+        except Exception:  # BF-1009: the thread is posted; raising writes no row either, and a retry would post twice
+            logger.error("Bridge alert %s: posted, but its audit row was not written", alert.alert_type, exc_info=True)
+        return True
+
+    async def _bridge_alert_thread_stored(self, channel_id: str, title: str, since: float) -> bool:
+        """BF-1009: whether a ``create_thread`` that raised had stored the alert's thread first.
+
+        ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
+        guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
+        thread is one in the channel by the Captain's id, with this title, created at or after ``since``. A lookup
+        that raises counts as not stored, and the caller asks again, as it did before this check.
+        """
+        try:
+            threads = await self._ward_room.list_threads(channel_id)
+        except Exception:  # BF-1009: log and degrade; not stored is the answer a caller can retry
+            logger.warning("Bridge alert: the thread of a failed post could not be looked up", exc_info=True)
+            return False
+        return any(t.author_id == "captain" and t.title == title and t.created_at >= since for t in threads)
 
     def cleanup_tracking(self, pruned_thread_ids: set[str]) -> None:
         """Remove in-memory tracking entries for pruned threads (AD-416)."""

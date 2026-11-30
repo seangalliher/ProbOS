@@ -1,0 +1,47 @@
+{
+  "name": "no_vibrato",
+  "about": "pp with the vibrato intent set to none: no note vibrates, not even the one marked vibrato (none wins).",
+  "pitch_range": [55, 100],
+  "phrase": {
+    "tempo_bpm": 100,
+    "key": "F major",
+    "notes": [
+      {"pitch": "F4", "beat": 0, "beats": 2},
+      {"pitch": "G4", "beat": 2, "beats": 2, "marks": ["vibrato"]},
+      {"pitch": "A4", "beat": 4, "beats": 1}
+    ],
+    "intent": {"dynamics": "pp", "vibrato": "none"}
+  },
+  "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
+  "expected": {
+    "rules_id": "violin/builtin/1",
+    "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
+    "joins": [false, false, false],
+    "dropped_controls": [],
+    "curves": {
+      "bow_pressure": {
+        "interp": "linear",
+        "points": [[0.0, 0.392], [1.2, 0.392], [1.2, 0.392], [2.4, 0.392], [2.4, 0.392], [3.0, 0.392]]
+      },
+      "expression": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.14],
+          [0.06, 0.2],
+          [1.02, 0.2],
+          [1.2, 0.17],
+          [1.2, 0.14],
+          [1.26, 0.2],
+          [2.22, 0.2],
+          [2.4, 0.17],
+          [2.4, 0.14],
+          [2.46, 0.2],
+          [2.91, 0.2],
+          [3.0, 0.17]
+        ]
+      },
+      "vibrato_depth": {"interp": "linear", "points": [[0.0, 0.0], [1.2, 0.0], [2.4, 0.0]]},
+      "vibrato_rate": {"interp": "step", "points": [[0.0, 0.5]]}
+    }
+  }
+}

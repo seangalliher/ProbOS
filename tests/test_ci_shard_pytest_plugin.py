@@ -591,17 +591,46 @@ def test_a_failing_test_leaves_the_watchdog_armed_for_the_silence_after_it(tmp_p
     assert "_bf985_blocks_here" in text and "slow_teardown" in text
 
 
+# BF-1030 (#1967): the shutdown test's leftover thread. It waits until the controller's stack file holds a dump of
+# this function taken while the main thread is in threading._shutdown (at most ``cap`` seconds), then cancels the
+# process's dump timer before it returns, so no dump runs while it exits or while the interpreter finalizes.
+LEFTOVER_THREAD = (
+    "def _bf1030_waits_for_its_dump(path, cap):\n"
+    "    deadline = time.monotonic() + cap\n"
+    "    while time.monotonic() < deadline:\n"
+    "        try:\n"
+    "            text = Path(path).read_text(encoding='utf-8', errors='replace')\n"
+    "        except OSError:\n"
+    "            text = ''\n"
+    "        if '_shutdown' in text and '_bf1030_waits_for_its_dump' in text:\n"
+    "            break\n"
+    "        time.sleep(0.05)\n"
+    "    faulthandler.cancel_dump_traceback_later()\n\n\n"
+)
+
+
 def test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown(tmp_path: Path) -> None:
-    """The #1419 shape: interpreter shutdown joins a non-daemon thread after every pytest hook ran."""
+    """The #1419 shape: interpreter shutdown joins a non-daemon thread after every pytest hook ran.
+
+    BF-1030 (#1967): the leftover thread no longer blocks for a fixed 4 s. Observed: bf-1008-b's gate (2026-11-29) saw
+    the nested process end 0xC0000005 after "1 passed". Inferred, not reproduced: the plugin's 1 s repeating dump timer
+    kept running while the thread exited and the interpreter finalized, and faulthandler's watchdog reads every
+    thread's frames without the GIL. The thread now waits for the dump it exists to be seen in, then cancels the timer
+    itself; ``cancel_dump_traceback_later`` joins the watchdog after its current dump, so no dump is left running. A
+    plugin that stopped dumping before shutdown still fails here: the thread waits out its 30 s and no dump shows
+    ``threading._shutdown``. When an earlier dump holds the waiting thread's frame, the ``_shutdown`` assertion fails;
+    otherwise (an empty dump file, or a dump taken before that thread started) the thread-frame assertion fails first.
+    """
+    stacks = tmp_path / "stacks"
+    stack_file = stacks / "faulthandler-controller.txt"
     files = {
         "suite/test_leaves_a_thread.py": (
-            "import threading\nimport time\n\n\n" + BLOCKER
+            "import faulthandler\nimport threading\nimport time\nfrom pathlib import Path\n\n\n" + LEFTOVER_THREAD
             + "def test_leaves_a_non_daemon_thread_behind():\n"
-            "    threading.Thread(target=_bf985_blocks_here, args=(4,), daemon=False).start()\n"
+            f"    threading.Thread(target=_bf1030_waits_for_its_dump, args=({str(stack_file)!r}, 30), daemon=False).start()\n"
         ),
     }
     tree = make_tree(tmp_path / "tree", files, durations=NO_DURATIONS)
-    stacks = tmp_path / "stacks"
 
     result = run_pytest(
         tree, "suite", "-q", "-n", "0", *shard_options(1, 1, tmp_path / "evidence"),
@@ -611,7 +640,7 @@ def test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutd
     text = stack_texts(stacks)["faulthandler-controller.txt"]
     assert result.returncode == 0, result.stdout + result.stderr
     assert re.search(r"\b1 passed\b", result.stdout)
-    assert "_bf985_blocks_here" in text
+    assert "_bf1030_waits_for_its_dump" in text
     assert "_shutdown" in text  # the main thread is in threading._shutdown, after pytest returned
 
 

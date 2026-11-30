@@ -2079,6 +2079,18 @@ AD-738g (#1662) S1 -- the local Kokoro backend, read when ``tts.backend`` is ``k
 | `agent_voices` | `dict[str, Literal['af_heart', 'af_alloy', 'af_aoede', 'af_bella', 'af_jessica', 'af_kore', 'af_nicole', 'af_nova', 'af_river', 'af_sarah', 'af_sky', 'am_adam', 'am_echo', 'am_eric', 'am_fenrir', 'am_liam', 'am_michael', 'am_onyx', 'am_puck', 'am_santa', 'bf_alice', 'bf_emma', 'bf_isabella', 'bf_lily', 'bm_daniel', 'bm_fable', 'bm_george', 'bm_lewis']]` | `{}` | — |  |
 | `prewarm` | `bool` | `True` | — |  |
 
+## `music`
+
+AD-1378 (#1935) S0 -- the music host behind the expressive-output faculty and the play_synth_phrase tool, off by default.
+
+| Field | Type | Default | Bounds | Description |
+|---|---|---|---|---|
+| `enabled` | `bool` | `False` | — |  |
+| `crew_allowlist` | `list[str]` | `[]` | — |  |
+| `python_path` | `str` | `'tools/musichost/venv/Scripts/python'` | — |  |
+| `host_config_path` | `str` | `'tools/musichost/host.json'` | — |  |
+| `max_phrase_seconds` | `float` | `45.0` | > 0.0, ≤ 120.0 |  |
+
 ## `spatial_explorer`
 
 AD-520: Spatial Knowledge Explorer (Phase 1 Knowledge Graph View + Phase 2 Spatial Ship Layout).
