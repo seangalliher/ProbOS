@@ -184,11 +184,14 @@ def pytest_runtest_logfinish(nodeid: str) -> None:
 # ``<collection directory>.failures.jsonl``: beside the directory, so the worker files inside it
 # and their readers are unchanged. The wrapper names the directory ``<stem>.collection-workers``,
 # so the file is ``<stem>.failures.jsonl`` beside the manifest ``<stem>.json``, and it reads the
-# file for the manifest's ``failed_nodeids``. Measurement only: a fault drops the record or the
-# file, which the wrapper reads as "no record" (null), never as "no failures".
+# file for the manifest's ``failed_nodeids``. Measurement only: a report whose outcome, node id or
+# phase cannot be read, or a fault while writing, leaves no file, which the wrapper reads as "no
+# record" (null), never as "no failures". S1c: a failure whose crash text cannot be rendered keeps
+# its node id and phase, and its message names the exception type.
 _FAILURES: dict[str, dict[str, str]] = {}
 _FAILURES_SUFFIX = ".failures.jsonl"
 _FAILURE_TEXT_LIMIT = 500
+_FAILURE_FAULTS = 0
 # BF-1030 (#1967), S2b review round 1: the nodes the controller saw pass, the record's pass evidence. A
 # green run's exit code shows that no node failed, not that a given node ran and passed: it may have
 # been skipped, xfailed or xpassed. A node passed when its call phase passed without an xfail mark and
@@ -213,16 +216,28 @@ def _failure_text(report: Any) -> str:
 
 
 def _note_failure(report: Any) -> None:
-    """Record a failed report's node once, with its first failure; never raises (measurement only)."""
+    """Record a failed report's node once, with its first failure; never raises (measurement only).
+
+    BF-1030 S1c (#1967): a report whose outcome, node id or phase cannot be read counts a fault, which
+    withholds the failures file. A failure whose crash text cannot be rendered keeps its node id and
+    phase, and its message names the exception type.
+    """
+    global _FAILURE_FAULTS
     try:
-        if report.failed and report.nodeid not in _FAILURES:
-            _FAILURES[report.nodeid] = {
-                "nodeid": str(report.nodeid),
-                "when": str(report.when),
-                "message": _failure_text(report),
-            }
+        if not report.failed:
+            return
+        nodeid = str(report.nodeid)
+        when = str(report.when)
     except Exception:
+        _FAILURE_FAULTS += 1
         return
+    if nodeid in _FAILURES:
+        return
+    try:
+        message = _failure_text(report)
+    except Exception as fault:
+        message = f"failure text not rendered: {type(fault).__name__}"
+    _FAILURES[nodeid] = {"nodeid": nodeid, "when": when, "message": message}
 
 
 def _note_outcome(report: Any) -> None:
@@ -239,7 +254,10 @@ def _note_outcome(report: Any) -> None:
         _OUTCOME_FAULTS += 1
 
 
-def _failures_body() -> str:
+def _failures_body() -> str | None:
+    """The failures file's text, or None after a failure fault: no file, so this run is no record."""
+    if _FAILURE_FAULTS:
+        return None
     return "".join(
         json.dumps(_FAILURES[nodeid], sort_keys=True, ensure_ascii=True) + "\n" for nodeid in sorted(_FAILURES)
     )

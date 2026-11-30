@@ -461,6 +461,49 @@ def test_a_fault_while_recording_outcomes_withholds_the_passed_file(
     assert not (tmp_path / "run.passed.jsonl").exists()
 
 
+class _UnrenderableCrash:
+    """A failure representation whose crash text cannot be rendered."""
+
+    @property
+    def reprcrash(self) -> Any:
+        raise RuntimeError("bf1030 planted render fault")
+
+
+def test_a_failure_whose_text_cannot_be_rendered_keeps_its_node_and_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1c (F8): the node and its phase stay in the record, and the message names the exception type."""
+    plugin = _load("gate_plugin_bf1030_unrenderable", PLUGIN)
+    monkeypatch.setenv("PROBOS_GATE_COLLECTION_DIR", str(tmp_path / "run.collection-workers"))
+    plugin.pytest_runtest_logreport(
+        _report("t/test_x.py::test_unrenderable", when="setup", failed=True, longrepr=_UnrenderableCrash())
+    )
+    plugin.pytest_runtest_logreport(_report("t/test_x.py::test_bad", failed=True, longrepr="boom"))
+
+    plugin.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace()), 1)
+
+    lines = (tmp_path / "run.failures.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines] == [
+        {"message": "boom", "nodeid": "t/test_x.py::test_bad", "when": "call"},
+        {"message": "failure text not rendered: RuntimeError", "nodeid": "t/test_x.py::test_unrenderable",
+         "when": "setup"},
+    ]
+
+
+def test_a_report_whose_outcome_cannot_be_read_withholds_the_failures_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1c (F8): a report that may have failed but cannot be read is no record, never a shorter list of failures."""
+    plugin = _load("gate_plugin_bf1030_failure_fault", PLUGIN)
+    monkeypatch.setenv("PROBOS_GATE_COLLECTION_DIR", str(tmp_path / "run.collection-workers"))
+    plugin.pytest_runtest_logreport(_report("t/test_x.py::test_bad", failed=True, longrepr="boom"))
+    plugin.pytest_runtest_logreport(_FaultingReport())
+
+    plugin.pytest_sessionfinish(SimpleNamespace(config=SimpleNamespace()), 1)
+
+    assert not (tmp_path / "run.failures.jsonl").exists()
+
+
 def test_an_unwritable_destination_never_fails_the_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = _load("gate_plugin_bf1030_unwritable", PLUGIN)
     blocker = tmp_path / "a-file"

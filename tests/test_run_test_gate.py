@@ -1649,25 +1649,50 @@ def test_main_records_interruption_as_non_success(
     assert manifest["phases"][0]["exit_code"] == 130
 
 
+_PROBE_TIMEOUT_S = 30
+
+
 def _process_exists(process_id: int) -> bool:
+    """Whether *process_id* exists. On Windows a PowerShell probe answers, bounded at 30 s.
+
+    BF-1030 S1c (#1967): a probe that times out raises ``AssertionError`` naming the pid and the seconds; it never
+    returns False, so ``assert not _process_exists(pid)`` cannot pass on a probe that gave no answer. In a wait loop
+    the raise ends the wait as a failure; a cleanup that must go on catches it.
+    """
     if os.name == "nt":
-        completed = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}",
-            ],
-            check=False,
-            capture_output=True,
-        )
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}",
+        ]
+        try:
+            completed = subprocess.run(command, check=False, capture_output=True, timeout=_PROBE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"liveness probe of pid {process_id}: no answer within {_PROBE_TIMEOUT_S} s") from None
         return completed.returncode == 0
     try:
         os.kill(process_id, 0)
     except ProcessLookupError:
         return False
     return True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the PowerShell probe is the Windows branch")
+def test_a_liveness_probe_that_times_out_raises_instead_of_reading_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BF-1030 S1c (#1967): the probe passes its timeout, and a probe that times out fails; it never reads as gone."""
+    seen: dict[str, object] = {}
+
+    def stalled(command: list[str], **kwargs: object) -> object:
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+
+    with pytest.raises(AssertionError, match=r"pid 4242: no answer within 30 s"):
+        _process_exists(4242)
+    assert seen.get("timeout") == 30
 
 
 def test_terminate_process_tree_reaps_child_and_grandchild(
@@ -1853,18 +1878,19 @@ def test_streaming_supervisor_kills_resistant_orphan_after_leader_exits(
     finally:
         if pid_file.exists():
             orphan_pid = int(pid_file.read_text())
-            if _process_exists(orphan_pid):
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/PID", str(orphan_pid), "/T", "/F"],
-                        check=False,
-                        capture_output=True,
-                    )
-                else:
-                    try:
-                        os.kill(orphan_pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+            # BF-1030 S1c (#1967): no liveness probe here. A probe that times out raises, which would skip the
+            # kill; killing a pid that is already gone is harmless (taskkill reports it, ProcessLookupError is caught).
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(orphan_pid), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                )
+            else:
+                try:
+                    os.kill(orphan_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
@@ -1888,14 +1914,14 @@ def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
     process, closes the supervisor's stdin and gives the supervisor 10 s to return, then terminates it and waits 10 s,
     then kills it and waits 10 s. Then it looks at the child, whatever happened before: it reads the child's pid file
     and polls that pid until it is gone, for about 10 s. The deadline is checked between probes, so a probe in flight
-    is not cut short. On Windows each probe is a PowerShell with no timeout, so a stalled probe holds the cleanup until
-    it returns; pytest's 180 s timeout is the outer bound. The poll only looks; it never sends a signal. Each of these
+    is not cut short. Each probe is bounded at 30 s; one that times out raises, ending the observation with a note,
+    so the observation ends within about 40 s. The poll only looks; it never sends a signal. Each of these
     operations catches ``Exception`` and records a note. Building a note can itself still raise, and an interruption
     such as ``KeyboardInterrupt`` propagates and ends the cleanup. The notes are attached to the test's own failure, or
     fail the test when there is none. A child still alive after the poll is reported as a survivor, not prevented. On
     an unmodified supervisor that takes two faults: a supervisor ended without joining its child (killed, or
-    terminated on Windows) and a stop file that could not be created. The child then lives for up to its own 120 s
-    ceiling, and the test reports it.
+    terminated on Windows) and a stop file that could not be created. The child then lives until about 120 s after
+    it published its pid (its own deadline, checked before each 0.1 s sleep), and the test reports it.
     """
     pid_file = tmp_path / "liveness-child.txt"
     stop_file = tmp_path / "stop-child.txt"
