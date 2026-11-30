@@ -18,6 +18,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *D3, the progress comment and the guard.* A fifth template line, `Log: <size_mib> MiB, trim_due <true | false> (or: unread)`, keeps "At most five lines" true; Session Log Trim owns the rule and Overlap waiting holds a pointer. The three rule texts join `PROCEDURE`, and one checker asserts each occurs once and inside its section, the template line within the cap, and the pointer; nine planted edits of the live profile are each refused by exactly one rule.
 - *Reversal.* Revert the commit. The watcher's escalation, on the Captain's machine, still nudges a session that misses the check.
 
+### AD-1391 -- faster gates: impact selection v2, a nightly full run and a serial pass (in progress, #1968)
+
+- *S1a: the change set is the change's own diff.* `select_tests.py` measures a change from `git merge-base HEAD origin/main`, never from the map's base, which put every merge since the capture into every later change set. An always-full path merged since the capture still invalidates the map (`map-stale`), and the map's base must be an ancestor of the merge base, not only of HEAD. A missing merge base fails broad; it never falls back to the map's base.
+- *S1a: the always-full tier keeps its name.* The design's UNSEEN tier is `BLAST_RADIUS_PATTERNS` with the rule id `blast-radius`, extended. Keeping the name leaves `scripts/check_config_facade.py`'s AST tripwire and ten config-model tests unchanged. The five hub patterns stay until S1c replaces them with the one-hop importer and wide-reach rules.
+- *S1a: code rules read non-test modules only.* About 270 test files use a process or SQLite API for their own fixtures, and a changed test file already selects its own nodes.
+- *S1a: no path is neutral without evidence.* A changed path that resolves to no test fails broad, even when the rest of the change selects something. S1b adds the one recorded exception: a non-`.py` path that open-tracking evidence shows nothing reads.
+- *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
+
 ### BF-1030 -- the gate's flaky tests are made deterministic or marked, and a flake record lists same-tree flakes (2026-11-30, #1967)
 
 - *Same tree means `tested_tree`.* It is the tree object the run tested (`git write-tree` in the materialized root), not the commit (an amend or rebase keeps the tree) and not `snapshot_before.head` (a preflight run adds the staged diff). A flake is a node that failed in one run and passed in a green full gate of the same tree.

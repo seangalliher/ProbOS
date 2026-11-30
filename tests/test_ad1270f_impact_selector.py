@@ -60,6 +60,11 @@ FIRING_TESTS: dict[str, str] = {
     "dynamic-import": "test_dynamic_import_fails_broad",
     "uncontexted-test": "test_unaccounted_collected_node_fails_broad",
     "selector-self-change": "test_selector_self_change_fails_broad",
+    # AD-1391 S1a (#1968).
+    "map-stale": "test_map_stale_fails_broad",
+    "merge-base-unknown": "test_merge_base_unknown_fails_broad",
+    "process-code": "test_process_code_fails_broad",
+    "storage-code": "test_storage_code_fails_broad",
 }
 
 
@@ -123,6 +128,9 @@ def _make_repo(tmp_path: Path) -> tuple[Path, str]:
     (repo / "scripts" / "select_tests.py").write_text("SELECTOR = 1\n", encoding="utf-8")
     _git(repo, "add", "-A")
     head = _commit(repo, "initial")
+    # AD-1391 S1a: the change set starts at git merge-base HEAD origin/main.
+    # The initial commit stands for main, so later commits are the change.
+    _git(repo, "update-ref", "refs/remotes/origin/main", head)
     return repo, head
 
 
@@ -167,6 +175,7 @@ def _select(selector: ModuleType, repo: Path, test_map, **kwargs):
         full_nodes=kwargs.pop("full_nodes", FULL_NODES),
         seams_dir=kwargs.pop("seams_dir", repo / "docs" / "development" / "seams"),
         base=kwargs.pop("base", None),
+        base_ref=kwargs.pop("base_ref", selector.DEFAULT_BASE_REF),
     )
 
 
@@ -315,6 +324,322 @@ def test_selector_self_change_fails_broad(selector: ModuleType, tmp_path: Path) 
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.verdict == "fail-broad"
     assert "selector-self-change" in result.reasons
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 S1a (#1968): the change's own diff, the code rules, the invariant
+# ---------------------------------------------------------------------------
+
+
+def _advance_main(repo: Path, relative: str, text: str) -> str:
+    """Commit one file and move origin/main to it: a merge since the capture."""
+    target = repo / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    commit = _commit(repo, f"main advances: {relative}")
+    _git(repo, "update-ref", "refs/remotes/origin/main", commit)
+    return commit
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("pyproject.toml", "[project]\nname = 'x'\n"),
+        ("scripts/select_tests.py", "SELECTOR = 3\n"),
+    ],
+    ids=["always-full", "selector-only"],
+)
+def test_map_stale_fails_broad(
+    selector: ModuleType, tmp_path: Path, relative: str, text: str
+) -> None:
+    """An always-full or selector path merged since the capture still
+    invalidates the map, though it is no longer part of the change set.
+
+    ``scripts/select_tests.py`` matches ``SELECTOR_SELF_PATTERNS`` and no
+    always-full pattern, so in that case the selector path is the only drift.
+    """
+    repo, head = _make_repo(tmp_path)
+    assert (relative == "pyproject.toml") == (
+        selector.matches_any(relative, selector.BLAST_RADIUS_PATTERNS) is not None
+    ), "premise: only the always-full case matches an always-full pattern"
+    merged = _advance_main(repo, relative, text)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 5\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.diff_base == merged
+    assert result.changed_paths == ("src/probos/alpha.py",)
+    assert result.verdict == "fail-broad"
+    assert "map-stale" in result.reasons
+    assert "blast-radius" not in result.reasons
+    assert "selector-self-change" not in result.reasons
+    assert any(
+        detail.startswith(f"map-stale: {relative} changed")
+        and detail.endswith(f"it matches {relative}")
+        for detail in result.details
+    )
+
+
+def test_merge_base_unknown_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """No merge base means no change set, never a fall-back to the map's base."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 6\n", encoding="utf-8")
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head),
+        base_ref="refs/remotes/origin/absent",
+    )
+    assert result.verdict == "fail-broad"
+    assert "merge-base-unknown" in result.reasons
+    assert result.diff_base == ""
+    assert result.changed == ()
+    assert result.nodes == result.full_nodes
+
+
+def test_process_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        "import subprocess\n\n\ndef run():\n"
+        "    return subprocess.run(['git', 'status'])\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "process-code" in result.reasons
+    assert "process-code: src/probos/alpha.py:5: subprocess.run" in result.details
+
+
+def test_storage_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        "import aiosqlite\n\nVALUE = 1\n", encoding="utf-8"
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "storage-code" in result.reasons
+    assert "storage-code: src/probos/alpha.py:1: import aiosqlite" in result.details
+
+
+def test_the_change_set_is_the_changes_own_diff_not_the_maps_base(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """A merge since the capture is not part of the next change (AD-1391 Q1).
+
+    Diffing against the map's base put every merge since the capture into
+    every later change set, so path rules fired on other people's merges.
+    """
+    repo, head = _make_repo(tmp_path)
+    merged = _advance_main(repo, "src/probos/beta.py", "VALUE = 20\n")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 21\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.changed_paths == ("src/probos/alpha.py",)
+    assert result.verdict == "selected"
+    assert "tests/test_alpha.py::test_two" not in result.nodes
+    assert "map-stale" not in result.reasons
+    report = result.to_report()
+    assert (report["base_commit"], report["diff_base"]) == (head, merged)
+
+
+def test_merge_base_unknown_absent_when_the_base_ref_resolves(benign) -> None:
+    _, head, result = benign
+    assert "merge-base-unknown" not in result.reasons
+    assert result.diff_base == head
+
+
+def test_map_stale_absent_when_nothing_unseen_changed_since_the_capture(
+    benign,
+) -> None:
+    assert "map-stale" not in benign[2].reasons
+
+
+def test_an_unmeasurable_drift_is_map_stale(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """A failed listing of the changes since the capture is doubt, not 'none'."""
+    repo, head = _make_repo(tmp_path)
+    result = _select(
+        selector, repo, _map(selector, repo, head), base="refs/heads/does-not-exist"
+    )
+    assert result.verdict == "fail-broad"
+    assert "map-stale" in result.reasons
+    assert any(
+        detail.startswith("map-stale: git diff") and "failed" in detail
+        for detail in result.details
+    )
+
+
+def test_a_map_newer_than_the_merge_base_is_not_an_ancestor(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The map's base must be an ancestor of the merge base, not only of HEAD."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "beta.py").write_text("VALUE = 30\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    newer = _commit(repo, "a commit the merge base does not have")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 31\n", encoding="utf-8")
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", newer, "HEAD"],
+        cwd=repo,
+        capture_output=True,
+    )
+    assert ancestor.returncode == 0, "premise: the map's base is an ancestor of HEAD"
+    result = _select(selector, repo, _map(selector, repo, newer))
+    assert result.diff_base == head
+    assert result.verdict == "fail-broad"
+    assert "map-not-ancestor" in result.reasons
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from subprocess import Popen as P\n\n\ndef go():\n    return P(['git'])\n",
+        "import asyncio\n\n\nasync def go():\n"
+        "    return await asyncio.create_subprocess_exec('git')\n",
+        "import os\n\n\ndef stop(pid):\n    os.kill(pid, 9)\n",
+        "import os\n\n\ndef go():\n    return os.spawnv(os.P_WAIT, 'git', ['git'])\n",
+        "import subprocess\n\n\ndef go(runner=subprocess.run):\n"
+        "    return runner(['git'])\n",
+    ],
+    ids=["from-import-alias", "asyncio", "os-kill", "os-spawn", "reference-not-call"],
+)
+def test_process_code_sees_ordinary_styles(
+    selector: ModuleType, tmp_path: Path, source: str
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(source, encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "process-code" in result.reasons
+
+
+def test_process_code_ignores_a_name_in_prose(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AST only: a process API named in a docstring, comment or string is not use."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        '"""Never call subprocess.run here."""\n'
+        "# os.kill(pid, 9)\n"
+        "TEXT = 'subprocess.Popen'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "process-code" not in result.reasons
+    assert result.verdict == "selected"
+
+
+def test_storage_code_ignores_a_name_in_prose(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AST only: SQLite or the storage protocol named in prose is not storage."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        '"""Never import sqlite3 here; implement ConnectionFactory instead."""\n'
+        "# import aiosqlite\n"
+        "# class Store(ConnectionFactory): pass\n"
+        "TEXT = 'from aiosqlite import connect'\n"
+        "NOTE = 'class SQLiteConnectionFactory(ConnectionFactory):'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "storage-code" not in result.reasons
+    assert not any(detail.startswith("storage-code") for detail in result.details)
+    assert result.verdict == "selected"
+
+
+def test_code_rules_skip_test_files(selector: ModuleType, tmp_path: Path) -> None:
+    """A test's own fixtures may spawn git or open SQLite; its nodes are selected."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "tests" / "test_alpha.py").write_text(
+        "import sqlite3\nimport subprocess\n\n\n"
+        "def test_one():\n    subprocess.run(['git', '--version'])\n\n\n"
+        "def test_two():\n    sqlite3.connect(':memory:').close()\n\n\n"
+        "def test_three():\n    pass\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "process-code" not in result.reasons
+    assert "storage-code" not in result.reasons
+    assert result.verdict == "selected"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import sqlite3\n",
+        "from aiosqlite import connect\n",
+        "class SQLiteConnectionFactory:\n    pass\n",
+        "from probos import protocols\n\n\n"
+        "class Store(protocols.ConnectionFactory):\n    pass\n",
+        "from probos.protocols import ConnectionFactory as CF\n\n\n"
+        "class Store(CF):\n    pass\n",
+    ],
+    ids=[
+        "import-sqlite3",
+        "from-aiosqlite",
+        "factory-by-name",
+        "factory-by-base",
+        "factory-by-aliased-base",
+    ],
+)
+def test_storage_code_sees_imports_and_the_protocol(
+    selector: ModuleType, tmp_path: Path, source: str
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(source, encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "storage-code" in result.reasons
+
+
+def test_process_code_absent_for_an_ordinary_module(benign) -> None:
+    assert "process-code" not in benign[2].reasons
+
+
+def test_storage_code_absent_for_an_ordinary_module(benign) -> None:
+    assert "storage-code" not in benign[2].reasons
+
+
+@pytest.mark.parametrize(
+    "content", [b"def (\n", b"\xff\xfe\x00broken\n"], ids=["unparseable", "unreadable"]
+)
+def test_an_unparseable_or_unreadable_module_fails_every_code_rule(
+    selector: ModuleType, tmp_path: Path, content: bytes
+) -> None:
+    """Doubt fails broad under each rule, not only under the first to look."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_bytes(content)
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert {"dynamic-import", "process-code", "storage-code"} <= set(result.reasons)
+
+
+def test_no_changed_path_reads_as_neutral_without_evidence(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AD-1391's review property: every changed path selects at least one test,
+    or the run fails broad.
+
+    ``movable.py`` is measured but carries no context (its code runs only at
+    import). At the base, the selection guard looked only at the whole change
+    set, so ``alpha.py``'s tests made this change read ``selected`` and
+    ``movable.py`` contributed nothing.
+    """
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    (repo / "src" / "probos" / "movable.py").write_text(
+        "MOVED = 'stable content so rename detection has something to match!'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert any(
+        detail.startswith("unknown-module: src/probos/movable.py resolved to zero tests")
+        for detail in result.details
+    )
+    assert not any("src/probos/alpha.py resolved" in d for d in result.details)
+    assert result.nodes == result.full_nodes
 
 
 # ---------------------------------------------------------------------------
@@ -1596,30 +1921,69 @@ def _tracked(*patterns: str) -> list[str]:
     return [name.replace("\\", "/") for name in completed.stdout.split("\0") if name]
 
 
+#: Always-full patterns that match nothing tracked today, listed so a file
+#: appearing later is caught without a code change. Every other pattern must
+#: match a tracked file, so the list claims nothing that does not exist.
+FORWARD_LOOKING_PATTERNS = frozenset(
+    {"requirements*", ".gitattributes", ".coveragerc", "pytest.ini", "setup.cfg", "tox.ini"}
+)
+
+
+def test_every_blast_radius_pattern_matches_a_tracked_file(
+    selector: ModuleType,
+) -> None:
+    tracked = _tracked("*")
+    assert FORWARD_LOOKING_PATTERNS <= set(selector.BLAST_RADIUS_PATTERNS)
+    unmatched = [
+        pattern
+        for pattern in selector.BLAST_RADIUS_PATTERNS
+        if pattern not in FORWARD_LOOKING_PATTERNS
+        and not any(selector.matches_any(name, (pattern,)) for name in tracked)
+    ]
+    assert unmatched == [], f"patterns matching nothing on the live tree: {unmatched}"
+
+
+def test_forward_looking_patterns_match_nothing_tracked_yet(
+    selector: ModuleType,
+) -> None:
+    """When one starts to match, move it out of the forward-looking set."""
+    tracked = _tracked("*")
+    for pattern in sorted(FORWARD_LOOKING_PATTERNS):
+        assert not any(
+            selector.matches_any(name, (pattern,)) for name in tracked
+        ), pattern
+    for name in ("requirements.txt", "requirements-dev.in", ".gitattributes", "pytest.ini"):
+        assert selector.matches_any(name, selector.BLAST_RADIUS_PATTERNS), name
+
+
 @pytest.mark.parametrize(
-    "pattern",
+    "path",
     [
-        "src/probos/runtime.py",
-        "src/probos/startup/*",
-        "src/probos/config.py",
-        "src/probos/types.py",
-        "src/probos/*protocol*.py",
-        "src/probos/*event*.py",
         "pyproject.toml",
-        "*conftest.py",
+        "uv.lock",
+        "ui/package-lock.json",
+        "tests/conftest.py",
         "scripts/run_test_gate.py",
-        "scripts/_gate_pytest_plugin.py",
+        "scripts/_gate_timing.py",
         "scripts/_gate_process_supervisor.py",
+        "scripts/_ci_shard_pytest_plugin.py",
+        "scripts/ci_shards.py",
+        "config/system.yaml",
+        "config/standing_orders/ship.md",
+        "src/probos/config.py",
+        "src/probos/config_models/core.py",
+        "src/probos/security/permission_model.py",
+        "src/probos/credential_store.py",
+        "src/probos/routers/auth.py",
+        "src/probos/cognitive/code_validator.py",
     ],
 )
-def test_blast_radius_pattern_matches_a_real_tracked_file(
-    selector: ModuleType, pattern: str
+def test_the_always_full_tier_covers_tooling_config_and_security(
+    selector: ModuleType, path: str
 ) -> None:
-    assert pattern in selector.BLAST_RADIUS_PATTERNS
-    tracked = _tracked("*")
-    assert any(
-        selector.matches_any(name, (pattern,)) for name in tracked
-    ), f"{pattern} matches nothing on the live tree"
+    """AD-1391 Q1's UNSEEN tier, by representative tracked path."""
+    assert path in _tracked(path), f"premise: {path} is tracked"
+    assert selector.matches_any(path, selector.BLAST_RADIUS_PATTERNS), path
 
 
 def test_conftest_pattern_is_a_glob_not_a_hardcoded_pair(selector: ModuleType) -> None:

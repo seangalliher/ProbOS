@@ -171,7 +171,8 @@ SCHEMA_VERSION = 1
 #: Bumped when selection semantics change in a way that invalidates an existing
 #: map. A map captured by a different selector cannot be trusted to mean the
 #: same thing, so a mismatch fires ``map-schema`` rather than being tolerated.
-SELECTOR_VERSION = "ad-1270f.1"
+#: ``ad-1391.1``: the change set is the change's own diff (AD-1391 S1a, #1968).
+SELECTOR_VERSION = "ad-1391.1"
 
 #: Bumped when the capture procedure changes (coverage configuration, context
 #: mode, measured roots).
@@ -192,44 +193,97 @@ TARGET_RUNS = 20
 #: context that resolves to no collected node; and a seam manifest whose
 #: ``crossing_test`` values cannot be read. All three mean the same thing --
 #: there are tests the selector cannot see -- so they share one ID.
+#:
+#: AD-1391 S1a (#1968) adds four: ``map-stale`` (an always-full or selector
+#: path changed between the map's base and the change's merge base),
+#: ``merge-base-unknown`` (the change's own diff cannot be measured), and
+#: ``process-code`` and ``storage-code`` (a changed non-test module starts or
+#: signals a process, or touches SQLite storage).
 FAIL_BROAD_RULES: tuple[str, ...] = (
     "map-missing",
     "map-schema",
     "map-base-unknown",
     "map-not-ancestor",
     "map-tree-mismatch",
+    "map-stale",
+    "merge-base-unknown",
     "change-deleted",
     "change-renamed",
     "blast-radius",
     "unknown-module",
     "dynamic-import",
+    "process-code",
+    "storage-code",
     "uncontexted-test",
     "selector-self-change",
 )
 
-#: ``fnmatch`` patterns over repo-relative POSIX paths. ``fnmatch`` ``*``
-#: crosses ``/``, which is what makes these globs the deliberately broader
-#: choice: ``src/probos/*protocol*.py`` covers ``src/probos/protocols.py`` and
-#: every per-domain ``discovery/protocol.py`` alike. Any uncertainty selects
-#: more tests, never fewer. Root ``conftest.py`` and ``requirements*.txt`` do
-#: not exist on this tree today; they are globs rather than literals so one
-#: appearing later is caught without a code change.
+#: ``fnmatch`` patterns over repo-relative POSIX paths: the always-full tier
+#: (AD-1391 Q1 calls it UNSEEN). A change to any of them affects tests in ways
+#: no coverage map can see -- dependencies, test configuration, the gate's own
+#: tooling, configuration the runtime reads at boot, and security and
+#: authentication code, where an escaped regression is a security failure -- so
+#: it runs the whole suite. ``fnmatch`` ``*`` crosses ``/``, which is what makes
+#: these globs the deliberately broader choice: ``config/*`` covers every file
+#: under ``config/``, and ``src/probos/*protocol*.py`` covers
+#: ``src/probos/protocols.py`` and every per-domain ``discovery/protocol.py``
+#: alike. Any uncertainty selects more tests, never fewer. Root ``conftest.py``,
+#: ``requirements*``, ``.gitattributes``, ``.coveragerc``, ``pytest.ini``,
+#: ``setup.cfg`` and ``tox.ini`` do not exist on this tree today; they are listed
+#: so one appearing later is caught without a code change.
+#:
+#: Keep this one literal tuple of string constants:
+#: ``scripts/check_config_facade.py`` (``blast_radius_patterns``) reads it by
+#: AST, and its tripwire fails when no entry covers ``config_models/``.
 BLAST_RADIUS_PATTERNS: tuple[str, ...] = (
-    "src/probos/runtime.py",
-    "src/probos/startup/*",
+    # Dependencies and test configuration.
+    "pyproject.toml",
+    "uv.lock",
+    "requirements*",
+    "ui/package*.json",
+    "*conftest.py",
+    ".gitattributes",
+    ".coveragerc",
+    "pytest.ini",
+    "setup.cfg",
+    "tox.ini",
+    # The gate and test tooling.
+    "scripts/run_test_gate.py",
+    "scripts/_gate_*",
+    "scripts/_ci_*",
+    "scripts/ci_*",
+    # Configuration.
+    "config/*",
     "src/probos/config.py",
     "src/probos/config_models/*.py",
     "src/probos/config_profiles.py",
-    "config/profiles/*",
+    # Security and authentication.
+    "src/probos/security/*",
+    "src/probos/credential_store.py",
+    "src/probos/approval_authority.py",
+    "src/probos/clearance_grants.py",
+    "src/probos/execution/authority.py",
+    "src/probos/execution/command_gate.py",
+    "src/probos/execution/command_policy.py",
+    "src/probos/mesh/pre_intent_auth.py",
+    "src/probos/routers/auth*.py",
+    "src/probos/routers/security.py",
+    "src/probos/routers/approval_authority.py",
+    "src/probos/tools/permissions.py",
+    "src/probos/tools/browser/credentials.py",
+    "src/probos/integrations/mcp_bridge/mcp_oauth.py",
+    "src/probos/integrations/m365_token_manager.py",
+    "src/probos/cognitive/sandbox.py",
+    "src/probos/cognitive/memory_security.py",
+    "src/probos/cognitive/code_validator.py",
+    "src/probos/extensions/sealed_core.py",
+    # Hub modules. AD-1391 S1c deletes these five once the module-level rule
+    # (one hop of importers) and the wide-reach rule replace them.
+    "src/probos/runtime.py",
+    "src/probos/startup/*",
     "src/probos/types.py",
     "src/probos/*protocol*.py",
     "src/probos/*event*.py",
-    "pyproject.toml",
-    "requirements*.txt",
-    "*conftest.py",
-    "scripts/run_test_gate.py",
-    "scripts/_gate_pytest_plugin.py",
-    "scripts/_gate_process_supervisor.py",
 )
 
 #: Changing the selector, its map, its ledger, or its own tests invalidates any
@@ -245,6 +299,35 @@ SELECTOR_SELF_PATTERNS: tuple[str, ...] = (
 DYNAMIC_IMPORT_CALLEES: frozenset[str] = frozenset(
     {"importlib.import_module", "__import__"}
 )
+
+#: Canonical name prefixes whose use marks a changed non-test module as process
+#: code (``process-code``): it starts, signals or replaces an operating-system
+#: process. Coverage does not follow the child, and a leaked or mistimed process
+#: breaks tests the map does not relate to the change. Compared after alias
+#: canonicalisation; ``os.kill`` also covers ``os.killpg``.
+PROCESS_NAME_PREFIXES: tuple[str, ...] = (
+    "subprocess.",
+    "asyncio.create_subprocess_",
+    "os.spawn",
+    "os.posix_spawn",
+    "os.exec",
+    "os.kill",
+    "os.system",
+    "os.popen",
+    "os.startfile",
+)
+
+#: Top-level modules whose import marks a changed non-test module as storage
+#: code (``storage-code``), as does a class named ``*ConnectionFactory`` or with
+#: a base of that name (the storage protocol, ``src/probos/protocols.py``).
+STORAGE_MODULES: frozenset[str] = frozenset({"sqlite3", "aiosqlite"})
+STORAGE_PROTOCOL = "ConnectionFactory"
+
+#: The branch a change is measured against. ``select`` diffs the working tree
+#: against ``git merge-base HEAD <ref>``: the change's own diff, never the map's
+#: base (AD-1391 Q1). Diffing against the map's base put every merge since the
+#: capture into every later change set.
+DEFAULT_BASE_REF = "origin/main"
 
 _MEASURED_SOURCE_PREFIX = "src/probos/"
 
@@ -526,6 +609,63 @@ def dynamic_import_sites(source: str, path: str) -> list[str]:
     return findings
 
 
+def process_code_sites(source: str, path: str) -> list[str]:
+    """Every use of a process API in ``source``, as ``path:line: name``.
+
+    AST only. A reference counts, not only a call: ``runner=subprocess.run``
+    hands the API on without calling it here. An import alone does not count,
+    and neither does a name inside a string, a comment or a docstring. A file
+    that cannot be parsed is a finding: doubt fails broad.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return [f"{path}: could not be parsed"]
+    aliases = import_aliases(tree)
+    findings: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Attribute, ast.Name)):
+            continue
+        name = canonical_callee(render_callee(node), aliases)
+        if name.startswith(PROCESS_NAME_PREFIXES):
+            findings.add(f"{path}:{node.lineno}: {name}")
+    return sorted(findings)
+
+
+def storage_code_sites(source: str, path: str) -> list[str]:
+    """Every SQLite import or storage-protocol class in ``source`` (AST only).
+
+    A base is compared after alias canonicalisation, as process names are:
+    ``CF`` bound by ``from ... import ConnectionFactory as CF`` is the protocol.
+    A file that cannot be parsed is a finding: doubt fails broad.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return [f"{path}: could not be parsed"]
+    aliases = import_aliases(tree)
+    findings: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] in STORAGE_MODULES:
+                    findings.add(f"{path}:{node.lineno}: import {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            if node.module.split(".")[0] in STORAGE_MODULES:
+                findings.add(f"{path}:{node.lineno}: from {node.module} import")
+        elif isinstance(node, ast.ClassDef):
+            bases = [
+                canonical_callee(render_callee(base), aliases).rsplit(".", 1)[-1]
+                for base in node.bases
+            ]
+            if node.name.endswith(STORAGE_PROTOCOL) or STORAGE_PROTOCOL in bases:
+                findings.add(
+                    f"{path}:{node.lineno}: class {node.name} implements "
+                    f"{STORAGE_PROTOCOL}"
+                )
+    return sorted(findings)
+
+
 # ---------------------------------------------------------------------------
 # Seam manifest input
 # ---------------------------------------------------------------------------
@@ -637,9 +777,13 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
 
 
 def validate_map(
-    test_map: TestMap, repo_root: Path
+    test_map: TestMap, repo_root: Path, descendant: str = "HEAD"
 ) -> list[tuple[str, str]]:
     """Rule/detail pairs for every way ``test_map`` cannot be related to HEAD.
+
+    ``descendant`` is the commit the map's base must be an ancestor of.
+    ``select`` passes the change's merge base (AD-1391 S1a): a map captured
+    after it describes code the change does not have.
 
     A difference between ``base_tree`` and the current tree is **not** staleness
     -- it is the normal case and exactly what the selector is for. Staleness
@@ -672,13 +816,14 @@ def validate_map(
         )
         return problems
 
-    ancestor = _git(repo_root, "merge-base", "--is-ancestor", base, "HEAD")
+    ancestor = _git(repo_root, "merge-base", "--is-ancestor", base, descendant)
     if ancestor is None or ancestor.returncode != 0:
         problems.append(
             (
                 "map-not-ancestor",
-                f"base commit {base} is not an ancestor of HEAD "
-                "(rebased or unrelated history)",
+                f"base commit {base} is not an ancestor of {descendant} "
+                "(rebased or unrelated history, or a map newer than the "
+                "change's merge base)",
             )
         )
 
@@ -711,7 +856,11 @@ class SelectionResult:
     nodes: tuple[str, ...]
     full_nodes: tuple[str, ...]
     changed: tuple[ChangeEntry, ...] = ()
+    #: The map's base commit (empty without a map).
     base_commit: str = ""
+    #: The commit the change set was measured from: ``--base``, or the merge
+    #: base of HEAD and the base ref (AD-1391 S1a). Empty when unknown.
+    diff_base: str = ""
 
     @property
     def changed_paths(self) -> tuple[str, ...]:
@@ -726,6 +875,7 @@ class SelectionResult:
             "reasons": list(self.reasons),
             "details": list(self.details),
             "base_commit": self.base_commit,
+            "diff_base": self.diff_base,
             "changed_path_count": len(self.changed_paths),
             "changed_paths": list(self.changed_paths),
             "selected": {
@@ -760,6 +910,53 @@ def latest_artifact(directory: Path, suffix: str) -> Path | None:
     return candidates[-1] if candidates else None
 
 
+def resolve_diff_base(
+    repo_root: Path, *, base: str | None, base_ref: str
+) -> tuple[str | None, str]:
+    """The commit a change is measured from, or ``None`` and why.
+
+    ``base`` is an explicit override (``--base``). Otherwise the change's own
+    diff starts at ``git merge-base HEAD <base_ref>``. Never the map's base:
+    every merge to ``base_ref`` since the capture would land in every later
+    change set, so path rules fired on other people's merges all day.
+    """
+    if base:
+        return base, ""
+    found = _git_text(repo_root, "merge-base", "HEAD", base_ref)
+    if found:
+        return found, ""
+    return None, f"git merge-base HEAD {base_ref} found no common commit"
+
+
+def stale_map_paths(
+    repo_root: Path, map_base: str, diff_base: str
+) -> tuple[list[tuple[str, str]], str]:
+    """Always-full or selector paths changed between the map's base and the diff base.
+
+    The change set no longer includes merges since the capture, so such a merge
+    must still invalidate the map. ``--no-renames`` lists both sides of a
+    rename. Returns ``(path, pattern)`` pairs and an error; an error is doubt,
+    never "nothing changed".
+    """
+    completed = _git(
+        repo_root, "diff", "--name-only", "--no-renames", "-z", map_base, diff_base
+    )
+    if completed is None or completed.returncode != 0:
+        detail = "git is unavailable" if completed is None else completed.stderr.strip()
+        return [], (
+            f"git diff {map_base} {diff_base} failed: {detail or 'unknown error'}"
+        )
+    found: list[tuple[str, str]] = []
+    for name in sorted(item for item in (completed.stdout or "").split("\0") if item):
+        path = name.replace("\\", "/")
+        pattern = matches_any(path, BLAST_RADIUS_PATTERNS) or matches_any(
+            path, SELECTOR_SELF_PATTERNS
+        )
+        if pattern is not None:
+            found.append((path, pattern))
+    return found, ""
+
+
 def select(
     *,
     repo_root: Path,
@@ -768,8 +965,13 @@ def select(
     full_nodes: Sequence[str],
     seams_dir: Path,
     base: str | None = None,
+    base_ref: str = DEFAULT_BASE_REF,
 ) -> SelectionResult:
-    """Select tests for the current tree, accumulating every fail-broad reason."""
+    """Select tests for the current tree, accumulating every fail-broad reason.
+
+    The change set is the working tree against :func:`resolve_diff_base`: the
+    change's own diff (AD-1391 S1a). ``base`` overrides it with a commit.
+    """
     reasons: set[str] = set()
     details: list[str] = []
     full = tuple(sorted(full_nodes))
@@ -783,19 +985,40 @@ def select(
             details=tuple(details),
             nodes=full,
             full_nodes=full,
-            base_commit=base or "",
+            diff_base=base or "",
         )
 
-    for rule, detail in validate_map(test_map, repo_root):
+    diff_base, base_error = resolve_diff_base(repo_root, base=base, base_ref=base_ref)
+    if diff_base is None:
+        # No merge base means no change set. It never falls back to the map's
+        # base: that is the accumulating diff this rule replaced.
+        reasons.add("merge-base-unknown")
+        details.append(f"merge-base-unknown: {base_error}")
+
+    for rule, detail in validate_map(
+        test_map, repo_root, descendant=diff_base or "HEAD"
+    ):
         reasons.add(rule)
         details.append(f"{rule}: {detail}")
 
-    base_ref = base or test_map.base_commit
+    if diff_base is not None and "map-base-unknown" not in reasons:
+        stale, stale_error = stale_map_paths(
+            repo_root, test_map.base_commit, diff_base
+        )
+        if stale_error:
+            reasons.add("map-stale")
+            details.append(f"map-stale: {stale_error}")
+        for path, pattern in stale:
+            reasons.add("map-stale")
+            details.append(
+                f"map-stale: {path} changed between the map's base "
+                f"{test_map.base_commit} and the diff base {diff_base}; "
+                f"it matches {pattern}"
+            )
+
     entries: tuple[ChangeEntry, ...] = ()
-    if "map-base-unknown" in reasons:
-        details.append("change set not computed: the map's base commit is unknown")
-    else:
-        entries, diff_errors = changed_entries(repo_root, base_ref)
+    if diff_base is not None:
+        entries, diff_errors = changed_entries(repo_root, diff_base)
         if diff_errors:
             # An empty measurement must not read as "nothing changed".
             reasons.update({"change-deleted", "change-renamed"})
@@ -846,16 +1069,34 @@ def select(
     for entry in entries:
         if entry.status == "D" or not entry.path.endswith(".py"):
             continue
+        # The code rules read non-test modules only: about 270 test files use a
+        # process or SQLite API for their own fixtures (git, temporary
+        # databases), and a changed test file already selects its own nodes.
+        code_rules = not entry.path.startswith("tests/")
         source_path = repo_root / entry.path
         try:
             source = source_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            reasons.add("dynamic-import")
-            details.append(f"dynamic-import: {entry.path} could not be read: {exc}")
+            unread = (
+                ("dynamic-import", "process-code", "storage-code")
+                if code_rules
+                else ("dynamic-import",)
+            )
+            for rule in unread:
+                reasons.add(rule)
+                details.append(f"{rule}: {entry.path} could not be read: {exc}")
             continue
         for finding in dynamic_import_sites(source, entry.path):
             reasons.add("dynamic-import")
             details.append(f"dynamic-import: {finding}")
+        if not code_rules:
+            continue
+        for finding in process_code_sites(source, entry.path):
+            reasons.add("process-code")
+            details.append(f"process-code: {finding}")
+        for finding in storage_code_sites(source, entry.path):
+            reasons.add("storage-code")
+            details.append(f"storage-code: {finding}")
 
     context_index = build_context_index(full)
     resolved: set[str] = set()
@@ -900,38 +1141,47 @@ def select(
             nodes=full,
             full_nodes=full,
             changed=entries,
-            base_commit=base_ref,
+            base_commit=test_map.base_commit,
+            diff_base=diff_base or "",
         )
 
     full_set = set(full)
     files_to_contexts = test_map.files_to_contexts()
     selected: set[str] = set(known_uncontexted & full_set)
     selected.update(node for node in crossing if node in full_set)
+    unrelated: list[str] = []
     for path in paths:
+        found: set[str] = set()
         for context in files_to_contexts.get(path, ()):
-            selected.update(context_index.get(context, ()))
+            found.update(context_index.get(context, ()))
         if path.endswith(".py"):
-            selected.update(
-                node for node in full if node.split("::", 1)[0] == path
-            )
+            found.update(node for node in full if node.split("::", 1)[0] == path)
+        if not found:
+            unrelated.append(path)
+        selected.update(found)
 
-    if paths and not selected:
-        # A real change that resolves to no test at all is not a fast run, it is
-        # a selector that decided the change needs no evidence. Structurally
-        # refuse to emit that shape.
+    if unrelated:
+        # AD-1391's invariant: no changed path reads as neutral without
+        # evidence. A path that resolves to no test is not a fast run; it is a
+        # selector deciding that this path needs no evidence -- even when other
+        # paths of the same change select something. A measured module whose
+        # changed code runs only at import time has no context at all.
         return SelectionResult(
             verdict="fail-broad",
             reasons=("unknown-module",),
             details=(
                 *details,
-                "unknown-module: "
-                f"{len(paths)} changed path(s) resolved to zero tests; an empty "
-                "selection for a non-empty change set is fail-broad by construction",
+                *(
+                    f"unknown-module: {path} resolved to zero tests; a changed "
+                    "path with no evidence is fail-broad, never neutral"
+                    for path in unrelated
+                ),
             ),
             nodes=full,
             full_nodes=full,
             changed=entries,
-            base_commit=base_ref,
+            base_commit=test_map.base_commit,
+            diff_base=diff_base or "",
         )
 
     return SelectionResult(
@@ -941,7 +1191,8 @@ def select(
         nodes=tuple(sorted(selected)),
         full_nodes=full,
         changed=entries,
-        base_commit=base_ref,
+        base_commit=test_map.base_commit,
+        diff_base=diff_base or "",
     )
 
 
@@ -1440,6 +1691,7 @@ def run_shadow(
         "head_tree": head_tree,
         "tree_fingerprint": fingerprint,
         "base_commit": result.base_commit,
+        "diff_base": result.diff_base,
         "changed_paths": list(result.changed_paths),
         "verdict": result.verdict,
         "reasons": list(result.reasons),
@@ -1763,7 +2015,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--seams-dir", metavar="PATH", default=str(_DEFAULT_SEAMS_DIR)
     )
-    parser.add_argument("--base", metavar="COMMIT", help="override the map's base commit")
+    parser.add_argument(
+        "--base",
+        metavar="COMMIT",
+        help="measure the change from this commit instead of the merge base",
+    )
+    parser.add_argument(
+        "--base-ref",
+        metavar="REF",
+        default=DEFAULT_BASE_REF,
+        help=(
+            "the change set starts at git merge-base HEAD REF "
+            f"(default {DEFAULT_BASE_REF}); never at the map's base"
+        ),
+    )
     parser.add_argument(
         "--target",
         action="append",
@@ -1862,6 +2127,7 @@ def main(argv: list[str] | None = None) -> int:
         full_nodes=full_nodes,
         seams_dir=Path(args.seams_dir),
         base=args.base,
+        base_ref=args.base_ref,
     )
     report = result.to_report()
     report["map"] = map_path.as_posix() if map_path else None
