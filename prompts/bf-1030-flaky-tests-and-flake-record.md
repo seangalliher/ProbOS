@@ -5,10 +5,10 @@
 **Status:** ready to build. **Owning issue:** #1967. The PR body says `Refs #1967` and has no `Closes` or `Fixes`. The orchestrator marks #1967 complete itself, under the completion rule in section 9. No commit closes it.
 **Base:** main `528a7064` (tree `4d14e70e`), the merge of BF-1009 (#1971). The design consult `q1030-1` read `a787a618`. Between the two, BF-1009 changed 21 files, none of them a gate file or a test this contract touches (`git diff --name-only a787a618..528a7064`). Every citation below was checked again at `528a7064`.
 **Number:** BF-1030 is #1967's own number. Nothing new is allocated. The AD ceiling is AD-1391 (`scripts/ad_ceiling.py`, from GitHub issue titles; next AD-1392).
-**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). **Amended after S1 review round 1 (2026-11-30):** the ci_shard test's docstring (section 1) states the access violation as inferred, not reproduced, and names the assertion that fails first when the dump file is empty; the supervisor test (section 2) ends the supervisor and its child in its `finally` when the body did not finish, which the first review reproduced as a leak under mutant S1-M3; mutation rows S1-M1 to S1-M4 say so. **Amended after S2a review round 1 (2026-11-30):** the marker guard reads files as bytes and skips a source Python cannot parse (section 10), with one more named test (section 7) and mutation rows S2a-M3 and S2a-M4 (section 8). **Amended after S1 review round 2 (2026-11-30):** the supervisor test's cleanup is a stop file that the child polls, not signalling by pid (section 2), and the shutdown test's docstring says which assertion fails for an empty dump file and which for an earlier dump (section 1); mutation row S1-M3 gains its control. Nothing else changed.
+**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). **Amended after S1 review round 1 (2026-11-30):** the ci_shard test's docstring (section 1) states the access violation as inferred, not reproduced, and names the assertion that fails first when the dump file is empty; the supervisor test (section 2) ends the supervisor and its child in its `finally` when the body did not finish, which the first review reproduced as a leak under mutant S1-M3; mutation rows S1-M1 to S1-M4 say so. **Amended after S2a review round 1 (2026-11-30):** the marker guard reads files as bytes and skips a source Python cannot parse (section 10), with one more named test (section 7) and mutation rows S2a-M3 and S2a-M4 (section 8). **Amended after S1 review round 2 (2026-11-30):** the supervisor test's cleanup is a stop file that the child polls, not signalling by pid (section 2), and the shutdown test's docstring says which assertion fails for an empty dump file and which for an earlier dump (section 1); mutation row S1-M3 gains its control. Nothing else changed. **Amended after S1 review rounds 1 to 3 and the brake decision (2026-11-30, `Design: suspect`, redesign option C, #1967):** the supervisor test (section 2) is rebuilt: it no longer runs a test, parent script, supervisor, child harness in which it held a handle on neither process it had to clean up. It watches a process it owns, joins the supervisor (which has joined the child) with `sup.wait(timeout=30) == 125`, and its `finally` waits only on processes it holds, plus the child's done file, and attaches what it finds to the test's failure as notes. The shutdown test's docstring says which assertion fails for which earlier dump (section 1). Sections 2 (*Supervisor*), 7, 8 (S1-M3, its control, S1-M4), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so. **Amended after the S2b mutation campaign (2026-11-30):** the `class-b-unmarked` case carries the status an unmarked class B entry implies, so only the class B rule refuses it (the first text survived mutant S2b-M7, because the status rule refused the record too); section 15 holds the case and section 8 names the mutant exactly. **Amended after the S1 second brake (2026-11-30, `Design: holds`, split, #1967):** the rebuilt supervisor test (section 2) had its one review round after the redesign, which found a P2 of ordinary reach in its cleanup (the cleanup took any return of the supervisor for a join of its child), and the first brake had said such a finding would split the test off. Slice S1 is now two tests (the shutdown dump and the lowered run). The supervisor's parent-death test is slice S1b: a later slice of #1967 with its own prompt, review and gate, and this batch leaves that test as it is at the base. Sections 2 (a stub), 3 (row 8), 4 (steps 1 and 6), 7, 8 (S1-M3, S1-M4 and the control move to S1b), 9 (completion), 13 (criterion 1), 14 and the PROGRESS entry (Section 19) say so.
 **Dependencies:** none. In-flight work touching these files: none (the orchestrator's first-hand check, 2026-11-30 03:20Z: open PRs #1953, #1943, #1912 and #1885, remote branches ahead of main and ten other-lane worktrees).
 **Estimated tests:**
-- S1: 3 tests rewritten.
+- S1: 2 tests rewritten (the supervisor's parent-death test is slice S1b, later).
 - S2a: 1 test split out, 1 new guard file (4 tests, 10 cases).
 - S2b: 1 new file (14 tests, 21 cases), 4 new gate tests, 1 renamed gate test.
 
@@ -47,9 +47,9 @@ Nothing records which tests are known flakes, so each red gate is triaged from s
 - M2 leaves S1 (it was repaired, with no recurrence);
 - the record's failure texts come from a controller-side file, because a manifest has no per-test text.
 
-- **S1, deterministic fixes (class A).** Three tests change, and no production code.
+- **S1, deterministic fixes (class A).** Two tests change in this batch, and no production code. The third, the supervisor's parent-death test, is slice S1b (section 2).
   - *ci_shard:* the leftover thread waits for the dump it exists to be seen in. It returns once the controller's stack file holds both its own frame and `threading._shutdown` (at most 30 s). It then cancels the dump timer itself, so no dump can run while it exits or while the interpreter finalizes. `cancel_dump_traceback_later` joins the watchdog after its current dump (`Modules/faulthandler.c`).
-  - *Supervisor:* the parent dies only once the child is up, with no cap of its own (`parent.wait(timeout=60)` bounds it). The window after its death becomes 30 s, against a child that sleeps 120 s, and the failure names the pid that survived.
+  - *Supervisor (slice S1b, not in this batch):* the test starts the supervisor itself and gives it the pid of a process it owns, which stands in for the parent (the supervisor reads its parent only through `--parent-pid`). Once the child is up, the test kills and reaps that process, and `sup.wait(timeout=30) == 125` joins the supervisor, which has joined the child. The failure names the child's pid. The cleanup waits only on processes the test holds, plus the child's done file, and never replaces the failure.
   - *Lowered run:* the request is 30 s, lowered to 20 s. A 0.3 s child is then far from its clock. The property under test is unchanged: a lowered run that finishes carries no `wall_clock`.
 - **S2a, the `process_timing` marker (class B).** It is registered in `pyproject.toml`'s marker list only (`addopts` untouched). Marks go on:
   - the whole BF-893 file and the AD-1198 cluster gate (module `pytestmark`);
@@ -98,7 +98,7 @@ Commit dates are author dates; failure times are the census's.
 | 5 | bf893 `test_red_team_rerun_started_late_leaves_no_descendant_when_the_timeout_is_reported` | B (+ C `416e0377`) | Never paired on one tree; module mark. Not in the record (no same-tree pass). |
 | 6 | ad1246 `test_m2_bf733_cancel_kills_the_long_child_and_the_report_is_true` | **C `a316b4c0` + B** | See *Decision: M2*. |
 | 7 | run_test_gate `test_wrapper_hard_death_cleans_command_worktree_registration_and_lock` | C `e7a47daa` | A 60 s handshake, and a failed listing reads as "not yet" (`tests/test_run_test_gate.py:1922-1932`). Both failures predate it. |
-| 8 | run_test_gate `test_supervisor_parent_death_terminates_child` | **A (S1)** | Section 1. Not in the record (no same-tree pass). |
+| 8 | run_test_gate `test_supervisor_parent_death_terminates_child` | **A (S1b)** | Section 2 (slice S1b, a later slice of #1967; this batch leaves the test as it is at the base). Not in the record (no same-tree pass). |
 | 9 | ad567d `test_compute_activation_multiple_accesses` | C `585d00d6` | Holds the tracker's clock. Not in the record. |
 | 10 | bf986 `test_the_guard_runs_no_automatic_collection_during_the_test` | C `acd8a823` | The nested pytest died with WinError 10055 (the assertion printed `None`). It reruns on that error only, so an assertion is never rerun. |
 | 11 | ad822b `test_validate_healthy_dir_returns_ok` | C `c19367d9` + **split (S2a)** | The budget moves to a new marked test; this node keeps its correctness asserts. |
@@ -138,11 +138,12 @@ The consult's S1 fix would wrap the private `_PromotedRunSupervisor._enforce` fr
 
 | Step | Who | What |
 |---|---|---|
-| 1 | Builder, S1 | Sections 1-3. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ci_shard_pytest_plugin.py "tests/test_run_test_gate.py::test_supervisor_parent_death_terminates_child" "tests/test_ad1246_long_run_units.py::test_lowered_run_that_finishes_carries_no_wall_clock" -q -n 0 -p no:randomly`. Then mutation rows S1-M1 to S1-M5 (section 8). Commit 1: `BF-1030 S1: three gate-flaky tests wait on evidence, not a clock (#1967)`. |
+| 1 | Builder, S1 | Sections 1 and 3 (section 2 is slice S1b: no edit to the supervisor test). Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ci_shard_pytest_plugin.py "tests/test_ad1246_long_run_units.py::test_lowered_run_that_finishes_carries_no_wall_clock" -q -n 0 -p no:randomly`. Then mutation rows S1-M1, S1-M2 and S1-M5 (section 8). Commit 1: `BF-1030 S1: two gate-flaky tests wait on evidence, not a clock (#1967)`. |
 | 2 | Builder, S2a | Sections 4-10. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_process_timing_marker.py tests/test_ad822b_hnsw_validation.py tests/test_bf874_dm_callsign_and_fail_closed.py tests/test_ad1198_admission_wiring.py tests/test_ad1198_cluster_harness_seams.py tests/test_bf893_process_tree.py "tests/test_ad1246_long_run_promotion.py::test_m2_bf733_cancel_kills_the_long_child_and_the_report_is_true" -q -n 0 -p no:randomly`, plus `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1198_cluster_gate.py --collect-only -q -n 0` (the marks parse; the gate itself is `slow`). Rows S2a-M1 to S2a-M4. Commit 2: `BF-1030 S2a: the process_timing marker, its guard and the scheduler-bound tests that carry it (#1967)`. |
 | 3 | Builder, S2b | Sections 11-15. Focused: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_flake_record.py tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py tests/test_gate_timing.py tests/test_ad1299_s1a_repair_candidate.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly`. Then `d:/ProbOS/.venv/Scripts/python.exe scripts/gate_flake_record.py --check`, which must exit 0: no local manifest has `tested_tree` yet. Rows S2b-M1 to S2b-M8. Commit 3: `BF-1030 S2b: gate manifests record the tested tree and failed nodes, and a flake record lists same-tree flakes (#1967)`. |
 | 4 | Orchestrator | One consolidated focused check on the frozen candidate (the three focused commands). Diff Reviewer rounds. Then the canonical gate: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1030 --receipt logs/gates/bf-1030.receipt.json`, at the default 12 workers. Its manifest must show `tested_tree == git rev-parse HEAD^{tree}` and `failed_nodeids == []`. Then `scripts/gate_flake_record.py --check` (exit 0). |
-| 5 | Orchestrator | Push one PR (`Refs #1967`), CI, merge. Then the completion steps of section 9. |
+| 5 | Orchestrator | Push one PR (`Refs #1967`), CI, merge. Then the completion steps of section 9 that do not need S1b. |
+| 6 | Orchestrator | Slice S1b, after this batch merges: the Architect drafts its prompt from the review record on #1967, then Builder, Diff Reviewer (a delta review of the supervisor test, briefed with the findings of round 4) and its own gate. #1967 stays open until S1b lands (section 9). |
 
 The gate runs the batch head's own wrapper, so it exercises the new fields end to end.
 
@@ -234,8 +235,8 @@ def test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutd
     thread's frames without the GIL. The thread now waits for the dump it exists to be seen in, then cancels the timer
     itself; ``cancel_dump_traceback_later`` joins the watchdog after its current dump, so no dump is left running. A
     plugin that stopped dumping before shutdown still fails here: the thread waits out its 30 s and no dump shows
-    ``threading._shutdown``, so the ``_shutdown`` assertion fails; when the nested run also ended before the timer's
-    first dump, the file is empty and the thread-frame assertion fails first.
+    ``threading._shutdown``. When an earlier dump holds the waiting thread's frame, the ``_shutdown`` assertion fails;
+    otherwise (an empty dump file, or a dump taken before that thread started) the thread-frame assertion fails first.
     """
     stacks = tmp_path / "stacks"
     stack_file = stacks / "faulthandler-controller.txt"
@@ -262,105 +263,9 @@ def test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutd
 
 `BLOCKER` stays: the stall tests at `:545` and `:575` still use it.
 
-### Section 2: S1, the supervisor's parent-death test (`tests/test_run_test_gate.py`)
+### Section 2: S1b, the supervisor's parent-death test (`tests/test_run_test_gate.py`), not part of this batch
 
-SEARCH:
-```
-def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
-    pid_file = tmp_path / "liveness-child.txt"
-    supervisor_pid_file = tmp_path / "supervisor-pid.txt"
-    child_code = (
-        "from pathlib import Path; import os,time; "
-        f"Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-        "time.sleep(60)"
-    )
-```
-REPLACE:
-```
-def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
-    """BF-1030 (#1967): the parent dies only once the supervised child is up, and the supervisor gets 30 s.
-
-    The parent gave the child 5 s to write its pid file and then died anyway, and the test gave the supervisor 5 s to
-    notice: its 0.1 s poll, a ``taskkill /T /F`` it starts afresh and this test's own PowerShell probes compete for a
-    loaded host (ad1241-canary, 2026-09-06: the process still existed). The parent now waits for a non-empty pid file
-    with no cap of its own (``parent.wait``'s 60 s bounds it), and the window after its death is 30 s against a child
-    that waits up to 120 s, so a supervisor that does nothing still fails the test, by the pid it left alive. Whatever
-    the outcome, the ``finally`` kills the parent and then creates a stop file: the child leaves on its own within
-    about 0.1 s and the supervisor leaves when its child does, so nothing outlives the test, and the test signals no
-    process itself (it reads no pid file for that, so no pid can be stale, torn or reused).
-    """
-    pid_file = tmp_path / "liveness-child.txt"
-    supervisor_pid_file = tmp_path / "supervisor-pid.txt"
-    stop_file = tmp_path / "stop-child.txt"
-    child_code = (
-        "from pathlib import Path; import os,time; "
-        f"Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-        f"stop = Path({str(stop_file)!r}); end = time.monotonic() + 120\n"
-        "while not stop.exists() and time.monotonic() < end:\n"
-        "    time.sleep(0.1)"
-    )
-```
-
-SEARCH:
-```
-        f"target = Path({str(pid_file)!r})\n"
-        "for _ in range(100):\n"
-        "    if target.exists():\n"
-        "        break\n"
-        "    time.sleep(0.05)\n"
-        "os._exit(0)\n"
-    )
-    parent = subprocess.Popen([sys.executable, "-c", parent_code])
-    try:
-        parent.wait(timeout=10)
-        deadline = time.monotonic() + 5
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert pid_file.exists(), "the supervised child never started"
-        child_pid = int(pid_file.read_text())
-        supervisor_pid = int(supervisor_pid_file.read_text())
-
-        deadline = time.monotonic() + 5
-        while (
-            _process_exists(child_pid) or _process_exists(supervisor_pid)
-        ) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not _process_exists(child_pid)
-        assert not _process_exists(supervisor_pid)
-    finally:
-        if parent.poll() is None:
-            parent.kill()
-            parent.wait()
-```
-REPLACE:
-```
-        f"target = Path({str(pid_file)!r})\n"
-        "while not (target.exists() and target.read_text().strip()):\n"
-        "    time.sleep(0.05)\n"
-        "os._exit(0)\n"
-    )
-    parent = subprocess.Popen([sys.executable, "-c", parent_code])
-    try:
-        parent.wait(timeout=60)
-        assert pid_file.read_text().strip(), "premise: the parent exits only after the child wrote its pid"
-        child_pid = int(pid_file.read_text())
-        supervisor_pid = int(supervisor_pid_file.read_text())
-
-        deadline = time.monotonic() + 30
-        while (
-            _process_exists(child_pid) or _process_exists(supervisor_pid)
-        ) and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert not _process_exists(child_pid), f"the supervised child {child_pid} outlived its parent by 30 s"
-        assert not _process_exists(supervisor_pid), f"the supervisor {supervisor_pid} outlived its parent by 30 s"
-    finally:
-        if parent.poll() is None:
-            parent.kill()
-            parent.wait()
-        stop_file.write_text("")
-```
-
-The `finally:` block (`:1916-1919`) keeps its parent kill and gains a stop file (review findings, rounds 1 and 2, 2026-11-30). Without a cleanup, a failure of this test left the supervisor and its child running for the 120 s the child waits. Round 1's repair ended both by their pid files, and round 2 found its edges: on POSIX the supervisor starts its child in a session of its own (`scripts/_gate_process_supervisor.py:197-203`), so signalling the supervisor first orphans a child whose pid was never recorded; a pid read from a torn record can name another process; and an error from the cleanup's own probes replaced the failure under test. The stop file removes the mechanism that kept producing those edges: the child polls for it every 0.1 s and exits, and the supervisor, which returns when its child exits (`_gate_process_supervisor.py:212-216`) or when its parent is gone, follows it. The parent is killed first, so the supervisor's own parent-death path (the behaviour under test) still runs. The file is created on every outcome: after a pass it is only a file in `tmp_path`, and this test signals no process either way.
+This batch leaves `test_supervisor_parent_death_terminates_child` exactly as it is at the base: the Builder makes no edit to that test and no edit to its helpers. Its rebuilt form, the repair that follows review round 4 and its mutation rows are slice S1b of #1967, a later slice with its own prompt (`prompts/bf-1030-s1b-supervisor-parent-death-test.md`, drafted by the Architect from the review record on #1967, comments 7270010255 and 7270790087), its own review and its own gate. The decision: the second brake of 2026-11-30 (`Design: holds`, split, #1967). #1967 stays open until S1b lands (section 9).
 
 ### Section 3: S1, the lowered-run test (`tests/test_ad1246_long_run_units.py`)
 
@@ -2426,7 +2331,9 @@ def test_the_valid_control_record_passes(flake: ModuleType, tmp_path: Path) -> N
 
 INVALID: dict[str, Callable[[dict[str, Any]], object]] = {
     "schema-version": lambda record: record.update(schema_version=2),
-    "class-b-unmarked": lambda record: record["entries"][0].update(marked=False),
+    # status "fixed" is what an unmarked class B entry implies, so only the class B rule refuses this record; a
+    # status of "watch" would also trip the status rule, and a mutant that dropped the class B rule would survive.
+    "class-b-unmarked": lambda record: record["entries"][0].update(marked=False, status="fixed"),
     "status-not-implied": lambda record: record["entries"][0].update({"class": "R", "status": "fixed"}),
     "repair-unnamed": lambda record: record["entries"][0].update({"class": "C", "marked": False, "status": "fixed"}),
     "duplicate-node": lambda record: record["entries"].append(copy.deepcopy(record["entries"][0])),
@@ -2743,7 +2650,6 @@ REPLACE:
 **BF-1030 (2026-11-30), #1967 -- the gate's flaky tests are made deterministic or marked, and a flake record lists the tests that failed and passed on one tree.**
 - **Deterministic (S1).**
   - The shutdown-dump test's leftover thread waits for its dump, then cancels the dump timer itself, so no dump runs through interpreter shutdown: the 2026-11-29 failure was an access violation.
-  - The supervisor's parent-death test waits for the child's pid with no cap and gives the supervisor 30 s.
   - The lowered-run test lowers 30 s to 20 s instead of 5 s to 2 s.
 - **Marked (S2a).** `process_timing(reason=...)` is registered in `pyproject.toml` (`addopts` untouched) and marks the BF-893 file, the AD-1198 cluster gate, AD-1246 M2, BF-874's two linearity tests and AD-822b's criterion-7 budget, now a test of its own. `tests/test_bf1030_process_timing_marker.py` refuses a mark without a literal reason. The marker changes nothing in today's gates; AD-1391 (#1968) is to add the serial pass.
 - **The record (S2b).** The gate plugin's controller writes `<stem>.failures.jsonl`. Manifests gain `tested_tree`, `failed_nodeids` and `flake_listed` (the receipt is unchanged). `scripts/gate_flake_record.py --check|--write` (stdlib) groups manifests by tested tree, and `docs/development/gate-flake-record.json` holds the 21 seeded tests (25 pairs from 183 full gates; 6 open). No retry and no new dependency. Contract `prompts/bf-1030-flaky-tests-and-flake-record.md`.
@@ -2781,7 +2687,7 @@ REPLACE:
 | Slice | Test | What it proves |
 |---|---|---|
 | S1 | `test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown` (rewritten) | A dump during `threading._shutdown` exists, and the nested run exits 0 with no dump left running. |
-| S1 | `test_supervisor_parent_death_terminates_child` (rewritten) | The supervisor ends the child and itself within 30 s of the parent's death; the failure names the survivor; a failed run leaves nothing running (the stop file). |
+| S1b | `test_supervisor_parent_death_terminates_child` (rebuilt; not in this batch) | Slice S1b: its row, and the property it proves, are in the S1b prompt. This batch does not change the test. |
 | S1 | `test_lowered_run_that_finishes_carries_no_wall_clock` (rewritten) | Lowered 30 s to 20 s; finished; no `wall_clock`. |
 | S2a | `test_validate_healthy_dir_returns_ok` (correctness only) and `test_validate_healthy_dir_meets_the_criterion_7_budget` (new, marked) | The split. |
 | S2a | `test_every_process_timing_mark_names_its_bound` | No malformed mark in `tests/`. |
@@ -2804,8 +2710,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
 |---|---|---|
 | S1-M1 | `StallWatchdog.pytest_unconfigure` (`scripts/_ci_shard_pytest_plugin.py:302`): `self.arm()` becomes `faulthandler.cancel_dump_traceback_later()` (add the import inside the mutant). | Killed: no dump is taken during `_shutdown`; the thread waits out 30 s, the dump file holds no frame, and the first frame assertion (`"_bf1030_waits_for_its_dump" in text`) fails, before the `_shutdown` one. |
 | S1-M2 | The generated `_bf1030_waits_for_its_dump` returns at once (insert `    return\n` as its first line in `LEFTOVER_THREAD`). | Killed: the thread is gone before shutdown, so no dump holds its frame and the first frame assertion fails. |
-| S1-M3 | `_parent_is_alive` (`scripts/_gate_process_supervisor.py:48`) returns `True`. | Killed: the child outlives the 30 s window, and the message names its pid. After the failing run neither process is left: read the pids from `supervisor-pid.txt` and `liveness-child.txt` in the run's `tmp_path` and check each with `Get-Process -Id <pid>` (a pid that exists is a leak only if its command line is the supervisor or the child's `-c` script). Control, to show that check can see a leak: also delete the `stop_file.write_text("")` line, run once more, and both pids still exist (they end by themselves within 120 s); restore. |
-| S1-M4 | `_terminate_child_tree` returns at its first line. | Killed, and the same check finds neither process left. |
+| S1-M3, S1-M4 and the S1-M3 control | Moved to slice S1b with the supervisor test: this batch does not change that test, so they are not run here. |
 | S1-M5 | `code_execution_tool.py:859`: `and res.timed_out` removed. | Killed by `"wall_clock" not in result.output`. |
 | S1-F1 (fault, not mutant) | The lowered-run child sleeps 3.0 s instead of 0.3. | Passes at the 20 s clock. With the old 2.0 s clock it fails: the margin is what changed. |
 | S2a-M1 | `_reason_problem` returns `None` at its first line. | Killed: 5 planted cases fail (bare stays reported by the other branch). |
@@ -2818,7 +2723,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
 | S2b-M4 | `_flake_listed` returns `failed_nodeids`. | Killed: `flake_listed` would include `test_new_failure`. |
 | S2b-M5 | `find_pairs` uses `group` for `green` (any run passes). | Killed by `test_two_red_runs_of_one_tree_are_not_a_pair`. |
 | S2b-M6 | `find_pairs` groups by `run.head` instead of `run.tested_tree`. | Killed by `test_failures_on_another_tree_of_the_same_head_are_not_a_pair`. |
-| S2b-M7 | `_entry_problems` drops the class B marked check. | Killed by `class-b-unmarked`. |
+| S2b-M7 | `_entry_problems` drops the class B marked check (the test of the `if entry_class == "B" and not marked:` branch becomes `and False`, so the `elif` below it stays). | Killed by `class-b-unmarked`: its status is the one an unmarked class B entry implies, so only the class B rule refuses it. |
 | S2b-M8 (control) | Add a key to the receipt in `_write_success_receipt`. | Killed by the existing `_RECEIPT_KEYS` tests (`tests/test_run_test_gate.py:3107`, `:3257`, `:3364`) and the new green test. It proves the receipt pin is live. |
 
 ## 9. Gate, completion and the watch
@@ -2831,7 +2736,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
   - `scripts/gate_flake_record.py --check` exits 0.
 
   A red gate is triaged to its slice. If the failed test is listed, the console line says so; it is still red.
-- **Completion rule for #1967** (consult `q1030-1`, kept). The orchestrator marks #1967 complete when the batch has merged and the record exists. The closing comment shows:
+- **Completion rule for #1967** (consult `q1030-1`, kept; amended at the second brake). The orchestrator marks #1967 complete when the batch has merged, the record exists and slice S1b (the supervisor's parent-death test) has landed. The closing comment shows:
   - criterion 1: the 14 named tests, each deterministic or marked, per section 3;
   - criterion 2: the record.
 
@@ -2839,7 +2744,7 @@ Not executed by the Architect: pytest was not run in this drafting call (the hos
   - a checklist item on #1968;
   - the record's `watch` block, with `after_commit` set to the merge commit in that same follow-up PR, or in the first weekly review.
 
-  #1968's own "Done when" requires BF-1030 closed, so #1967 is not left open for the watch.
+  #1968's own "Done when" requires BF-1030 closed, so #1967 is not left open for the watch. It is left open for slice S1b, which therefore lands before AD-1391 (#1968) can be completed.
 - **Counting rule.** Count the 20 consecutive canonical full-suite wrapper runs after the merge commit: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or any of #1967's 14 named tests, that fails and then passes on one `tested_tree` inside that window reopens #1967. It gets no new BF. Adding "or any of the 14" tightens the consult's rule: five named tests are not in the record because they never paired, and they must not escape the watch.
 - **Where the open entries are tracked (orchestrator, 2026-11-30: no new follow-up issue).** The orchestrator's duplicate search of all issues (open and closed, with a control) found an owner for most of them, so the record's `issue` fields already name them and nothing is moved after the merge:
   - ad963a (WinError 10055): #1754 GATE-F1 `[#1720]`, open;
@@ -2888,7 +2793,7 @@ AD-1391's first design consult runs after this contract is frozen, against these
 
 ## 13. Acceptance criteria
 
-1. The three S1 tests pass serially, and S1-M1 to S1-M5 are killed.
+1. The two S1 tests pass serially, and S1-M1, S1-M2 and S1-M5 are killed. The supervisor's parent-death test is unchanged from the base (slice S1b owns it, with its mutation rows and its leak check).
 2. Every mark in section 6 is in place, and the guard passes and kills S2a-M1 to S2a-M4.
 3. The manifest of a real wrapper run carries `tested_tree`, `failed_nodeids` and `flake_listed` as section 7 specifies, and the receipt's keys are unchanged.
 4. `scripts/gate_flake_record.py --check` exits 0 on the batch head's local `logs/gates/`, and `--check` against the committed record validates it.
@@ -2929,6 +2834,10 @@ AD-1391's first design consult runs after this contract is frozen, against these
 | supervisor test | read `tests/test_run_test_gate.py:1870-1919` | as quoted |
 | PowerShell probe per poll | read `tests/test_run_test_gate.py:1652-1665` | `powershell.exe ... Get-Process` |
 | supervisor poll, kill and liveness | `grep -n "taskkill\|def _parent_is_alive\|sleep(0.1)" scripts/_gate_process_supervisor.py` | `19`, `48`, `221` |
+| rebuilt supervisor test's citations (S1 amendment, used by slice S1b) | read `scripts/_gate_process_supervisor.py:48-74`, `165-225` | `48-74` `_parent_is_alive`, a pid probe (`69` `os.kill(process_id, 0)`); `169-184` the refusals that return 125 before any child, `181-184` the one stdin read for `G`; `192-193` the SIGTERM handler, `208-211` its join; `217-220` parent death: `_terminate_child_tree`, `process.wait()`, `return 125` |
+| production passes `--parent-pid` | `grep -n "parent-pid" scripts/run_test_gate.py` | `591` (the cleanup watcher), `985` (the supervised command) |
+| direct-spawn pattern and primary-error pattern | read `tests/test_run_test_gate.py:2031-2085`, `scripts/run_test_gate.py:670-692` | the POSIX direct-spawn test; `except BaseException as exc: active_error = exc; raise`, then `active_error.add_note(message)` |
+| no `contextlib` in the test file | read `tests/test_run_test_gate.py:1-17` | the import block has no `contextlib` |
 | 09-06 failure text | `grep -n -A1 test_supervisor_parent_death logs/architect/inputs/flake-census.txt` | `14: assert not True  +  where True = _process_exists(79584)` |
 | ci-shard failure text | read `logs/architect/inputs/flake-census.txt:230-232` | `assert 3221225477 == 0` after `1 passed in 0.02s` |
 | lowered-run test | read `tests/test_ad1246_long_run_units.py:610-660` | `max_runtime_seconds=2.0` at `627`; `"timeout": 5` at `637`; `== 2.0` at `643`, `650` |
