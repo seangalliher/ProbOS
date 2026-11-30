@@ -563,6 +563,35 @@
       ]
     },
     {
+      "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1967,
+      "mechanism": "The nested pytest ended 0xC0000005 (assert 3221225477 == 0) after \"1 passed\" with empty stderr: bf-1008-b (2026-11-29, before BF-1030 S1) and ad-1378-s0 run 1 (2026-11-30, 12 workers, on S1's shape, unchanged since 53fb5cfd), which reopened #1967. Suspected, not reproduced: faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, so a 1 s dump that meets a thread running Python can follow a stale frame pointer. BF-1030 S3 owns the repair.",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T130036.393239Z-ad-1378-s0-baecff47341c-p64080-dea2608c.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:00:36.525260+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: .                                                                        [100%]\n  1 passed in 0.01s\n  \nassert 3221225477 == 0\n +  where 3221225477 = CompletedProcess(args=['D:\\\\ProbOS\\\\.venv\\\\Scripts\\\\python.exe', '-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:r...dout='.                                                                        [100%]\\n1 passed in 0.01s\\n', stderr='').returncode"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
       "nodeid": "tests/test_experience_nl_memory.py::TestEpisodicMemoryIntegration::test_second_request_can_recall_first",
       "status": "fixed",
       "class": "A",
@@ -589,6 +618,24 @@
             "started_at": "2026-11-13T08:44:40.886668+00:00",
             "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
             "workers": 3
+          }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "assert 0 >= 1\n +  where 0 = len([])"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
           }
         }
       ]
@@ -621,6 +668,24 @@
             "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
             "workers": 3
           }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "AssertionError: assert 'read the file' in '\\x1b[2mNo similar episodes found.\\x1b[0m\\n'"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
+          }
         }
       ]
     },
@@ -649,6 +714,35 @@
             "started_at": "2026-11-23T22:05:21.772678+00:00",
             "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_issue1419_failed_start_rollback.py::test_a_real_boot_is_rolled_back_when_every_component_that_can_stop_raises[after]",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1820,
+      "mechanism": "A leftover KnowledgeStore._flush_pending task at the rollback's leftovers check (tasks: ['Task-17105 <KnowledgeStore._flush_pending>'], 12 workers, ad-1378-s0 run 2, 2026-11-30): the mechanism of the [finalize_started_event] entry. A startup rollback skips the knowledge store's flush, so a debounce timer armed in the failed boot can still be running when the leftovers check looks. Item bf-985 F3 of #1820 owns it; this recurrence is recorded on #1820 (comment 7283119698).",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T134808.230530Z-ad-1378-s0-baecff47341c-p27068-fbe18c03.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:48:08.260586+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: assert {'connections...'threads': []} == {'connections...'threads': []}\n  \n  Omitting 2 identical items, use -vv to show\n  Differing items:\n  \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: [\u001b[33m'\u001b[39;49;00m\u001b[33mTask-17105 <KnowledgeStore._flush_pending>\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m]}\u001b[90m\u001b[39;49;00m != \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: []}\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
           }
         }
       ]
