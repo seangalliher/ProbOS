@@ -58,6 +58,7 @@ HOST_CONFIG: dict[str, Any] = {
     },
 }
 SLEEP_CAP_S = 3600.0
+FAKE_DEVICE_RATE = 48000  # the hello's rate when ``output.sample_rate`` is absent or null (null is the device's own rate)
 FIRST_FREE_CC = 20
 CRASH_EXIT_CODE = 9
 
@@ -111,6 +112,7 @@ class FakeEngine:
     def describe(self) -> dict[str, Any]:
         self._require_instrument()
         output = self.config.get("output", {})
+        configured_rate = output.get("sample_rate")
         return {
             "engine": "fake",
             "engine_version": "1",
@@ -121,7 +123,7 @@ class FakeEngine:
             "legato_overlap_s": self.config["legato_overlap_s"],
             "state_sha256": None,
             "pitch_range": self.config["pitch_range"],
-            "sample_rate": output.get("sample_rate", 48000),
+            "sample_rate": FAKE_DEVICE_RATE if configured_rate is None else configured_rate,
             "output": output.get("device", "Fake output"),
             "exclusive": output.get("exclusive", False),
             "max_peak_dbfs": self.config["max_peak_dbfs"],

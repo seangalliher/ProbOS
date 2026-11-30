@@ -1,21 +1,29 @@
-"""AD-1378 S0 (#1935) M2: the music-host worker loop, its pure helpers and its test double.
+"""AD-1378 S0 (#1935) M2 and M6a: the music-host worker loop, its pure helpers and its test double.
 
 The real ``scripts/musichost_worker.py`` runs as a ``python -I`` subprocess with the stand-in engine of
 ``tests/fixtures/fake_musichost_worker.py``. The tests speak to it through the real ``probos.audio.expressive.protocol`` codecs, so
 every reply the worker writes has to pass ``decode_reply`` and every request is built by ``encode_request``. The pure
 helpers (``expand_curves``, ``order_note_events``, the validators) are loaded from the worker by path and called
-directly, and two AST tests hold the worker to the standard library at module level. No hardware.
+directly, and two AST tests hold the worker to the standard library at module level. M6a adds the pedalboard engine's
+pure helpers (``plan_render``, ``resolve_instrument_path``, ``setup_sha256``) and the ``host.json`` keys it reads
+(``parameters``, ``probe_hold``, ``output.sample_rate: null``). No hardware, no pedalboard, no numpy.
 """
 
 from __future__ import annotations
 
 import ast
+import bisect
 import copy
+import hashlib
 import importlib.util
 import inspect
 import io
 import json
+import math
+import os
 import queue
+import random
+import re
 import subprocess
 import sys
 import threading
@@ -1493,6 +1501,8 @@ def test_load_host_config_fills_the_defaults_and_keeps_each_control_form(tmp_pat
         "click": {"level_dbfs": -18.0},
         "control_rate_hz": 100.0,
         "legato_overlap_s": 0.0,
+        "parameters": {},
+        "probe_hold": {"pitch": 69, "values": {}},
         "controls": controls,
     }
 
@@ -1586,6 +1596,172 @@ def test_load_host_config_refuses_a_file_that_is_not_one_object(tmp_path: Path, 
     with pytest.raises(worker.HostConfigError) as caught:
         worker.load_host_config(path)
     assert fragment in str(caught.value)
+
+
+# --------------------------------------------------------------------------- #
+# host.json: parameters, probe_hold, output.sample_rate and the instrument path (M6a; D22, D23, section 6)
+# --------------------------------------------------------------------------- #
+EXAMPLE_HOST_JSON = """\
+{"v": 1, "engine": "pedalboard",
+ "instrument_path": "C:/Program Files/Common Files/VST3/SWAM Violin 3.vst3/Contents/x86_64-win/SWAM Violin 3.vst3",
+ "instrument_state_path": null,
+ "parameters": {},
+ "output": {"device": "Analog (3+4) (RME Babyface Pro)", "channels": [1, 2], "exclusive": false, "sample_rate": null},
+ "pitch_range": [55, 100], "max_peak_dbfs": -6.0,
+ "click": {"level_dbfs": -18.0},
+ "control_rate_hz": 100, "legato_overlap_s": 0.0,
+ "probe_hold": {"pitch": 69, "values": {"expression": 0.6}},
+ "controls": {"expression": {"cc": 11}, "vibrato_depth": {"cc": 1},
+              "vibrato_rate": {"cc": 19}, "bow_pressure": {"param": "bow_pressure"}}}
+"""  # the block of the contract's section 6, which the installer writes as host.example.json
+NOT_A_VST3 = "instrument_path: not a VST3 file; name <bundle>\\Contents\\x86_64-win\\<name>.vst3"  # the contract's exit-2 line
+
+
+def _loaded(tmp_path: Path, **changes: Any) -> dict[str, Any]:
+    return worker.load_host_config(_config_with(tmp_path, lambda config: config.update(changes)))
+
+
+def test_the_example_host_json_validates(tmp_path: Path) -> None:
+    example = json.loads(EXAMPLE_HOST_JSON)
+    swam = example["instrument_path"]  # the example's own path passes the inner-DLL rule on a tree that holds it
+    assert worker.resolve_instrument_path(swam, isfile=lambda path: path == swam, isdir=lambda path: False) == swam
+    stand_in = tmp_path / "SWAM Violin 3.vst3"  # so that this does not depend on SWAM being installed
+    stand_in.write_bytes(b"")
+    path = tmp_path / "host.json"
+    path.write_text(json.dumps({**example, "instrument_path": str(stand_in)}), encoding="utf-8")
+    config = worker.load_host_config(path)
+    assert (config["engine"], config["instrument_path"], config["instrument_state_path"]) == ("pedalboard", str(stand_in), None)
+    assert config["output"] == {"device": "Analog (3+4) (RME Babyface Pro)", "channels": [1, 2], "exclusive": False, "sample_rate": None}
+    assert config["parameters"] == {} and config["probe_hold"] == {"pitch": 69, "values": {"expression": 0.6}}
+    assert config["controls"]["bow_pressure"] == {"param": "bow_pressure"} and config["control_rate_hz"] == 100.0
+
+
+def test_host_config_parameters_and_probe_hold_validated(tmp_path: Path) -> None:
+    config = _loaded(tmp_path)
+    assert config["parameters"] == {} and config["probe_hold"] == {"pitch": 69, "values": {}}  # the defaults
+    overrides = {"instrument_body": 1.0, "rosin": 0, "Bow Noise": 0.5}  # a name, and a number from 0 to 1
+    hold = {"pitch": 55, "values": {"expression": 0.0, "bow_pressure": 1}}
+    config = _loaded(tmp_path, parameters=overrides, probe_hold=hold)
+    assert config["parameters"] == {"instrument_body": 1.0, "rosin": 0.0, "Bow Noise": 0.5}
+    assert all(type(value) is float for value in config["parameters"].values())
+    assert config["probe_hold"] == {"pitch": 55, "values": {"expression": 0.0, "bow_pressure": 1.0}}
+    full = {f"parameter {index}": 0.5 for index in range(worker.MAX_PARAMETERS)}
+    assert worker.MAX_PARAMETERS == 64 and _loaded(tmp_path, parameters=full)["parameters"] == full
+    assert _loaded(tmp_path, probe_hold={"values": {"expression": 0.6}})["probe_hold"] == {"pitch": 69, "values": {"expression": 0.6}}
+    assert _loaded(tmp_path, probe_hold={"pitch": 100})["probe_hold"] == {"pitch": 100, "values": {}}
+    assert _loaded(tmp_path, probe_hold={})["probe_hold"] == {"pitch": 69, "values": {}}
+    for low, high, pitch in ((69, 69, 69), (40, 60, 50), (70, 90, 80), (40, 51, 45), (0, 0, 0), (127, 127, 127)):
+        assert _loaded(tmp_path, pitch_range=[low, high])["probe_hold"]["pitch"] == pitch, (low, high)  # A4, else the middle
+    for low in range(0, 128, 9):
+        for high in range(low, 128, 11):
+            default = worker._check_config({"v": 1, "engine": "x", "pitch_range": [low, high]})["probe_hold"]["pitch"]
+            assert low <= default <= high, (low, high)  # the default pitch is always inside the range
+    for change, key in (
+        (lambda c: c.update(parameters={f"p{i}": 0.5 for i in range(worker.MAX_PARAMETERS + 1)}), "parameters"),
+        (lambda c: c.update(parameters={"rosin": 1.01}), "parameters.rosin"),
+        (lambda c: c.update(probe_hold={"pitch": 54}), "probe_hold.pitch"),
+        (lambda c: c.update(probe_hold={"values": {"no_such_control": 0.5}}), "probe_hold.values.no_such_control"),
+    ):
+        with pytest.raises(worker.HostConfigError) as caught:
+            worker.load_host_config(_config_with(tmp_path, change))
+        assert caught.value.key == key and str(caught.value).startswith(f"{key}: ")
+    for bad in (float("nan"), float("inf")):  # JSON cannot carry these, so the check is called as the loader calls it
+        with pytest.raises(worker.HostConfigError) as caught:
+            worker._check_config({"v": 1, "engine": "x", "pitch_range": [55, 100], "parameters": {"rosin": bad}})
+        assert caught.value.key == "parameters.rosin"
+
+
+BAD_SETUP_CONFIGS = [
+    pytest.param(lambda c: c.update(parameters=[]), "parameters", id="parameters-not-an-object"),
+    pytest.param(lambda c: c.update(parameters=None), "parameters", id="parameters-null"),
+    pytest.param(lambda c: c.update(parameters={f"p{i}": 0.5 for i in range(65)}), "parameters", id="too-many-parameters"),
+    pytest.param(lambda c: c.update(parameters={" ": 0.5}), "parameters", id="blank-parameter-name"),
+    pytest.param(lambda c: c.update(parameters={"rosin": 1.01}), "parameters.rosin", id="parameter-above-one"),
+    pytest.param(lambda c: c.update(parameters={"rosin": -0.01}), "parameters.rosin", id="parameter-below-zero"),
+    pytest.param(lambda c: c.update(parameters={"rosin": True}), "parameters.rosin", id="parameter-bool"),
+    pytest.param(lambda c: c.update(parameters={"rosin": "0.5"}), "parameters.rosin", id="parameter-text"),
+    pytest.param(lambda c: c.update(parameters={"rosin": None}), "parameters.rosin", id="parameter-null"),
+    pytest.param(lambda c: c.update(probe_hold=5), "probe_hold", id="probe-hold-not-an-object"),
+    pytest.param(lambda c: c.update(probe_hold=None), "probe_hold", id="probe-hold-null"),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": 69, "depth": 1}), "probe_hold.depth", id="probe-hold-unknown-key"),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": 54}), "probe_hold.pitch", id="probe-pitch-below-range"),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": 101}), "probe_hold.pitch", id="probe-pitch-above-range"),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": True}), "probe_hold.pitch", id="probe-pitch-bool"),
+    pytest.param(
+        lambda c: c.update(pitch_range=[0, 100], probe_hold={"pitch": True}), "probe_hold.pitch", id="probe-pitch-bool-within-the-range",
+    ),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": 69.0}), "probe_hold.pitch", id="probe-pitch-float"),
+    pytest.param(lambda c: c.update(probe_hold={"pitch": "A4"}), "probe_hold.pitch", id="probe-pitch-text"),
+    pytest.param(lambda c: c.update(probe_hold={"values": []}), "probe_hold.values", id="probe-values-not-an-object"),
+    pytest.param(
+        lambda c: c.update(probe_hold={"values": {"no_such": 0.5}}), "probe_hold.values.no_such", id="probe-value-unmapped-control",
+    ),
+    pytest.param(
+        lambda c: c.update(probe_hold={"values": {"expression": 1.5}}), "probe_hold.values.expression", id="probe-value-above-one",
+    ),
+    pytest.param(
+        lambda c: c.update(probe_hold={"values": {"expression": True}}), "probe_hold.values.expression", id="probe-value-bool",
+    ),
+    pytest.param(lambda c: c.update(output={"sample_rate": -1}), "output.sample_rate", id="sample-rate-negative"),
+    pytest.param(lambda c: c.update(output={"sample_rate": 44100.5}), "output.sample_rate", id="sample-rate-float"),
+    pytest.param(lambda c: c.update(output={"sample_rate": True}), "output.sample_rate", id="sample-rate-bool"),
+    pytest.param(lambda c: c.update(output={"sample_rate": "44100"}), "output.sample_rate", id="sample-rate-text"),
+    pytest.param(
+        lambda c: c.update(controls={"bow": {"param": "Bow Pressure"}}, parameters={"Bow Pressure": 0.5}), "parameters",
+        id="override-of-a-param-control",
+    ),
+]
+
+
+@pytest.mark.parametrize(("change", "key"), BAD_SETUP_CONFIGS)
+def test_the_new_host_config_keys_refuse_each_bad_value_naming_the_key(
+    tmp_path: Path, change: Callable[[dict[str, Any]], object], key: str,
+) -> None:
+    with pytest.raises(worker.HostConfigError) as caught:
+        worker.load_host_config(_config_with(tmp_path, change))
+    assert caught.value.key == key and str(caught.value).startswith(f"{key}: ")
+
+
+def test_parameter_override_may_not_be_a_param_control(tmp_path: Path) -> None:
+    controls = {"bow": {"param": "Bow Pressure"}, "expression": {"cc": 11}}
+    path = _config_with(tmp_path, lambda c: c.update(controls=controls, parameters={"Rosin": 0.8, "Bow Pressure": 0.5}))
+    with pytest.raises(worker.HostConfigError) as caught:
+        worker.load_host_config(path)
+    assert caught.value.key == "parameters" and str(caught.value).startswith("parameters: ")
+    assert "'Bow Pressure'" in str(caught.value) and "'bow'" in str(caught.value)  # the parameter and the control that writes it
+    assert _loaded(tmp_path, controls=controls, parameters={"Rosin": 0.8})["parameters"] == {"Rosin": 0.8}
+    named_alike = {"Bow Pressure": {"cc": 2}}  # a control that is only named like the parameter writes a controller instead
+    assert _loaded(tmp_path, controls=named_alike, parameters={"Bow Pressure": 0.5})["parameters"] == {"Bow Pressure": 0.5}
+    host = fake.write_host_config(tmp_path, controls=controls, parameters={"Bow Pressure": 0.5})
+    result = _run(["--host-config", str(host)], encode_request("hello")[1], script=WORKER_PATH)
+    assert result.returncode == 2 and result.stdout == b"" and b"host.json: parameters:" in result.stderr
+
+
+def test_output_sample_rate_is_null_or_a_whole_number(tmp_path: Path) -> None:
+    assert _loaded(tmp_path, output={"sample_rate": None})["output"] == {"sample_rate": None}  # the device's own rate (D23)
+    assert _loaded(tmp_path, output={"device": "d", "sample_rate": 44100})["output"] == {"device": "d", "sample_rate": 44100}
+    assert _loaded(tmp_path, output={"sample_rate": 1})["output"] == {"sample_rate": 1}  # the existing bound: at least 1
+    assert _loaded(tmp_path, output={"device": "d"})["output"] == {"device": "d"}  # none given is the device's rate too: nothing is filled in
+    assert "output" not in worker._check_config({"v": 1, "engine": "x", "pitch_range": [55, 100]})  # absent stays absent
+
+
+def test_instrument_path_is_resolved_only_for_the_pedalboard_engine(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    inner = tmp_path / "Violin.vst3" / "Contents" / "x86_64-win" / "Violin.vst3"
+    inner.parent.mkdir(parents=True)
+    inner.write_bytes(b"")
+    bundle = str(tmp_path / "Violin.vst3")
+    assert _loaded(tmp_path, engine="pedalboard", instrument_path=bundle)["instrument_path"] == str(inner)
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 1 and bundle in said[0] and str(inner) in said[0]  # one line says the bundle was resolved
+    nowhere = str(tmp_path / "nowhere.vst3")
+    assert _loaded(tmp_path, instrument_path=nowhere)["instrument_path"] == nowhere  # the double never looks at it
+    assert capsys.readouterr().err == ""
+    with pytest.raises(worker.HostConfigError) as caught:
+        _loaded(tmp_path, engine="pedalboard", instrument_path=nowhere)
+    assert caught.value.key == "instrument_path" and str(caught.value) == NOT_A_VST3
+    host = fake.write_host_config(tmp_path, engine="pedalboard", instrument_path=nowhere)
+    result = _run(["--host-config", str(host)], encode_request("hello")[1], script=WORKER_PATH)
+    assert result.returncode == 2 and result.stdout == b"" and f"host.json: {NOT_A_VST3}".encode() in result.stderr
 
 
 # --------------------------------------------------------------------------- #
@@ -1813,6 +1989,309 @@ def test_note_events_carry_the_velocity_and_come_out_in_time_order() -> None:
     events = worker.order_note_events(notes, count_in_s=0.0, legato_overlap_s=0.0)
     assert events == [(0.0, _on(62, 99)), (0.5, _off(62)), (1.0, _on(64, 33)), (1.5, _off(64))]
     assert [at for at, _ in events] == sorted(at for at, _ in events)
+
+
+# --------------------------------------------------------------------------- #
+# resolve_instrument_path and setup_sha256 (M6a; section 6, D22)
+# --------------------------------------------------------------------------- #
+def test_resolve_instrument_path_inner_dll_rule(tmp_path: Path) -> None:
+    bundle = os.path.join("VST3", "SWAM Violin 3.vst3")
+    inner = os.path.join(bundle, "Contents", "x86_64-win", "SWAM Violin 3.vst3")
+    plain = os.path.join("VST3", "Plain.vst3")
+    loud = os.path.join("VST3", "LOUD.VST3")
+    dll = os.path.join("VST3", "SWAM.dll")
+    folder = os.path.join("VST3", "SWAM Violin 3")  # a directory that is not a .vst3 bundle
+    folder_inner = os.path.join(folder, "Contents", "x86_64-win", "SWAM Violin 3.vst3")
+
+    def tree(*files: str, dirs: tuple[str, ...] = ()) -> dict[str, Any]:
+        return {"isfile": files.__contains__, "isdir": dirs.__contains__}
+
+    def refused(path: str, **fs: Any) -> None:
+        with pytest.raises(worker.HostConfigError) as caught:
+            worker.resolve_instrument_path(path, **fs)
+        assert caught.value.key == "instrument_path" and str(caught.value) == NOT_A_VST3
+
+    said = io.StringIO()
+    assert worker.resolve_instrument_path(plain, log=said, **tree(plain)) == plain  # a .vst3 file is kept as it is
+    assert worker.resolve_instrument_path(loud, log=said, **tree(loud)) == loud  # whatever its case
+    assert worker.resolve_instrument_path(inner, log=said, **tree(inner, dirs=(bundle,))) == inner
+    assert said.getvalue() == ""  # and nothing is said about it
+    assert worker.resolve_instrument_path(bundle, log=said, **tree(inner, dirs=(bundle,))) == inner  # a bundle with its inner file
+    lines = said.getvalue().splitlines()
+    assert len(lines) == 1 and bundle in lines[0] and inner in lines[0]  # one line says so
+    closed = bundle + os.sep  # a pasted trailing separator
+    assert worker.resolve_instrument_path(closed, log=said, **tree(inner, dirs=(closed,))) == inner
+    refused(bundle, **tree(dirs=(bundle,)))  # a bundle without its inner file
+    refused(bundle, **tree())  # nothing there at all
+    refused(bundle, **tree(inner))  # the inner file, but the path is not a directory (the rule names a bundle directory)
+    refused(dll, **tree(dll))  # a file that is not a .vst3
+    refused(folder, **tree(folder_inner, dirs=(folder,)))  # a directory that is not a bundle
+    real = tmp_path / "Real.vst3"  # and the defaults are os.path's own
+    real_inner = real / "Contents" / "x86_64-win" / "Real.vst3"
+    real_inner.parent.mkdir(parents=True)
+    real_inner.write_bytes(b"")
+    assert worker.resolve_instrument_path(str(real), log=said) == str(real_inner)
+    assert worker.resolve_instrument_path(str(real_inner), log=said) == str(real_inner)
+    refused(str(tmp_path))
+    refused(str(real_inner.parent))
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def test_setup_sha256_covers_state_and_parameters() -> None:
+    state = hashlib.sha256(b"a saved state").hexdigest()
+    other = hashlib.sha256(b"another state").hexdigest()
+    assert worker.setup_sha256(None, {}) is None  # neither a state file nor an override: nothing to name
+    assert worker.setup_sha256(state, {}) == _digest('{"parameters":{},"state":"' + state + '"}')
+    assert worker.setup_sha256(None, {"rosin": 0.8, "Bow Noise": 0.25}) == _digest(
+        '{"parameters":{"Bow Noise":0.25,"rosin":0.8},"state":null}',
+    )  # sorted keys at both levels, no spaces
+    both = worker.setup_sha256(state, {"rosin": 0.8})
+    assert both == _digest('{"parameters":{"rosin":0.8},"state":"' + state + '"}')
+    assert re.fullmatch(r"[0-9a-f]{64}", both or "")  # what the client accepts as a digest
+    moved = {
+        both, worker.setup_sha256(state, {"rosin": 0.81}), worker.setup_sha256(state, {"Rosin": 0.8}),
+        worker.setup_sha256(None, {"rosin": 0.8}), worker.setup_sha256(other, {"rosin": 0.8}), worker.setup_sha256(state, {}),
+    }
+    assert len(moved) == 6  # the state, a name and a value each change the hash, and so does dropping either part
+    assert worker.setup_sha256(None, {"b": 1, "a": 0.5}) == worker.setup_sha256(None, {"a": 0.5, "b": 1.0})  # order and int do not
+    assert worker.setup_sha256(None, {"caf\u00e9": 0.5}) == _digest('{"parameters":{"caf\\u00e9":0.5},"state":null}')  # ASCII only
+    with pytest.raises(ValueError):
+        worker.setup_sha256(None, {"rosin": float("nan")})
+
+
+# --------------------------------------------------------------------------- #
+# plan_render (M6a; D14, D21)
+# --------------------------------------------------------------------------- #
+CC123 = b"\xb0\x7b\x00"  # all notes off: controller 123, value 0, channel 1
+RATE = 44100
+PLAN_OPTIONS: dict[str, Any] = {"total_s": 1.0, "sample_rate": RATE, "chunk_s": 1.0, "param_block_s": 0.01}
+
+
+def _cc(controller: int, value: int) -> bytes:
+    return bytes((0xB0, controller, value))
+
+
+def _plan(notes: list[Any], controls: list[Any], total_s: float, **changes: Any) -> list[Any]:
+    return worker.plan_render(notes, controls, **{**PLAN_OPTIONS, "total_s": total_s, **changes})
+
+
+def _messages(plan: list[Any]) -> list[bytes]:
+    return [message for chunk in plan for message, _ in chunk.midi]
+
+
+def test_render_plan_starts_with_all_notes_off() -> None:
+    assert worker.ALL_NOTES_OFF == CC123
+    notes = [(0.0, _on(69)), (1.5, _off(69))]
+    controls = [(0.0, "cc11", 64), (0.0, "cc1/33", 8192), (0.0, "param:Bow Pressure", 0.5), (0.5, "cc11", 90)]
+    plan = _plan(notes, controls, 2.0)
+    assert plan[0].midi == (
+        (CC123, 0.0), (_cc(11, 64), 0.0), (_cc(1, 64), 0.0), (_cc(33, 0), 0.0), (_on(69), 0.0),
+    )  # all notes off, then the first control values, then the note-on, all at 0.0
+    assert plan[0].params == (("Bow Pressure", 0.5),)
+    assert _messages(plan).count(CC123) == 1  # once, not at every block
+    assert all(chunk.midi[:1] != ((CC123, 0.0),) for chunk in plan[1:])
+    assert _plan(notes, controls[:2] + controls[3:], 2.0)[0].midi[0] == (CC123, 0.0)  # in blocks of a second as well
+    assert _plan([], [], 0.5)[0].midi == ((CC123, 0.0),)  # and for a phrase with nothing in it
+
+
+def test_render_plan_param_writes_land_on_block_boundaries() -> None:
+    assert (worker.PARAM_BLOCK_S, worker.RENDER_CHUNK_S) == (0.01, 1.0)
+    block = round(worker.PARAM_BLOCK_S * RATE)
+    ramps = [_curve("p", points=[[0.0, 0.0], [0.5, 1.0]]), _curve("a", points=[[0.0, 0.0], [0.5, 1.0]])]
+    grid = worker.expand_curves(ramps, CONTROLS, rate_hz=100.0, count_in_s=0.0)
+    controls = sorted(  # two between boundaries, either side of the middle of the block at 0.23 s
+        [*grid, (0.2345, "param:Bow Pressure", 0.31), (0.2365, "param:Bow Pressure", 0.77)], key=lambda event: event[0],
+    )
+    plan = _plan([(0.0, _on(69)), (0.5, _off(69))], controls, 0.75, chunk_s=worker.RENDER_CHUNK_S)
+    assert [chunk.start_sample for chunk in plan] == [index * block for index in range(len(plan))]
+    assert all(chunk.n_samples == block for chunk in plan[:-1]) and 0 < plan[-1].n_samples <= block
+    written = {at: value for at, target, value in grid if target.startswith("param:")}
+    for at, value in written.items():  # each write is made before the block that holds its time, and only there
+        holders = [index for index, chunk in enumerate(plan) if ("Bow Pressure", value) in chunk.params]
+        assert len(holders) == 1, at
+        start = plan[holders[0]].start_sample / RATE
+        assert start <= at < start + block / RATE
+    assert plan[31].params == (("Bow Pressure", written[0.31]),)  # 0.31 s is a boundary: the write lands exactly on it
+    assert plan[23].params == (("Bow Pressure", written[0.23]), ("Bow Pressure", 0.31), ("Bow Pressure", 0.77))  # both wait for 0.23 s
+    assert all(isinstance(message, bytes) for chunk in plan for message, _ in chunk.midi)  # a controller is MIDI, not a write
+    assert [chunk.n_samples for chunk in _plan([(0.0, _on(69))], [(0.0, "cc11", 5)], 2.5)] == [RATE, RATE, RATE // 2]
+
+
+@pytest.mark.parametrize(
+    ("total_s", "rate", "chunk_s"),
+    [(2.5, 44100, 1.0), (1.0, 44100, 1.0), (3.0000123, 44100, 1.0), (0.3, 48000, 0.1), (0.7, 22050, 0.25), (1.0, 8000, 0.0001),
+     (0.004, 44100, 1.0), (7.77, 48000, 0.01), (0.001, 8000, 0.00001)],  # the last: a block that rounds to no sample is one sample
+)
+def test_render_plan_chunks_cover_total_samples_exactly(total_s: float, rate: int, chunk_s: float) -> None:
+    total = round(total_s * rate)
+    for controls, block_s in (([], chunk_s), ([(0.0, "param:x", 0.5)], worker.PARAM_BLOCK_S)):  # a parameter forces its block
+        size = max(1, round(block_s * rate))
+        plan = worker.plan_render([], controls, total_s=total_s, sample_rate=rate, chunk_s=chunk_s, param_block_s=worker.PARAM_BLOCK_S)
+        assert sum(chunk.n_samples for chunk in plan) == total
+        position = 0
+        for chunk in plan:
+            assert chunk.start_sample == position and chunk.n_samples >= 1  # no gap, no overlap, no empty chunk
+            position += chunk.n_samples
+        assert all(chunk.n_samples == size for chunk in plan[:-1]) and plan[-1].n_samples <= size  # only the last is shorter
+        assert len(plan) == -(-total // size)
+
+
+def test_render_plan_of_an_empty_phrase_is_silence_after_all_notes_off() -> None:
+    plan = _plan([], [], 2.5)  # 2.5 s is not a multiple of the 1-s chunk: the last one is shorter
+    assert [(chunk.start_sample, chunk.n_samples) for chunk in plan] == [(0, RATE), (RATE, RATE), (2 * RATE, RATE // 2)]
+    assert plan[0].midi == ((CC123, 0.0),) and all(chunk.params == () for chunk in plan)
+    assert all(chunk.midi == () for chunk in plan[1:])
+    assert _plan([], [], 0.0) == [] and _plan([], [], 0.00001) == []  # a render of no samples has no chunk
+
+
+def test_render_plan_midi_times_relative_to_chunk_start() -> None:
+    notes = [(0.0, _on(60)), (0.2, _off(60)), (1.25, _on(62)), (2.5, _off(62))]
+    controls = [(0.75, "cc11", 10), (1.0, "cc11", 20), (2.0, "cc1/33", 129), (2.0, "cc11", 30)]
+    plan = _plan(notes, controls, 3.0)
+    assert [chunk.start_sample for chunk in plan] == [0, RATE, 2 * RATE]
+    assert plan[0].midi == ((CC123, 0.0), (_on(60), 0.0), (_off(60), 0.2), (_cc(11, 10), 0.75))
+    assert plan[1].midi == ((_cc(11, 20), 0.0), (_on(62), 0.25))
+    assert plan[2].midi == ((_cc(1, 1), 0.0), (_cc(33, 1), 0.0), (_cc(11, 30), 0.0), (_off(62), 0.5))
+
+
+def test_render_plan_splits_14_bit_into_msb_then_lsb() -> None:
+    controls = [(0.5, "cc1/33", 12345), (0.5, "cc2/34", 16383), (0.75, "cc1/33", 128), (0.75, "cc11", 100), (0.9, "cc1/33", 127)]
+    assert _plan([], controls, 1.0)[0].midi[1:] == (
+        (_cc(1, 96), 0.5), (_cc(33, 57), 0.5),  # 12345 = 96 * 128 + 57: the MSB's message, then the LSB's, at one instant
+        (_cc(2, 127), 0.5), (_cc(34, 127), 0.5),
+        (_cc(1, 1), 0.75), (_cc(33, 0), 0.75), (_cc(11, 100), 0.75),  # a 7-bit event stays one message
+        (_cc(1, 0), 0.9), (_cc(33, 127), 0.9),
+    )
+
+
+def test_render_plan_events_on_a_chunk_boundary_belong_to_the_chunk_they_start_in() -> None:
+    notes = [(0.999999, _on(60)), (1.0, _off(60)), (1.0, _on(62)), (1.000001, _off(62))]
+    plan = _plan(notes, [(1.0, "cc11", 7)], 2.0)
+    assert plan[0].midi == ((CC123, 0.0), (_on(60), 0.999999))  # 0.999999 s is the last microsecond of the first chunk
+    assert plan[1].midi[:3] == ((_cc(11, 7), 0.0), (_off(60), 0.0), (_on(62), 0.0))  # a control precedes the notes at an instant
+    assert plan[1].midi[3] == (_off(62), pytest.approx(0.000001, abs=1e-9)) and len(plan[1].midi) == 4
+    writes = [(0.0, "param:x", 0.1), (0.029999, "param:x", 0.2), (0.03, "param:x", 0.3), (0.030001, "param:x", 0.4)]
+    plan = _plan([], writes, 0.05)  # the block at 0.03 s begins with the write at 0.03 s
+    assert [chunk.params for chunk in plan[:4]] == [(("x", 0.1),), (), (("x", 0.2),), (("x", 0.3), ("x", 0.4))]
+
+
+def _generated(seed: int) -> tuple[list[tuple[float, bytes]], list[tuple[float, str, int | float]], dict[str, Any]]:
+    """A seeded phrase run through the worker's own ``order_note_events`` and ``expand_curves``, and the plan's options."""
+    rng = random.Random(seed)
+    notes = [
+        _note(rng.randint(55, 100), round(rng.uniform(0.0, 4.0), 3), round(rng.uniform(0.05, 1.5), 3),
+              join=rng.random() < 0.3, vel=rng.randint(1, 127))
+        for _ in range(rng.randint(1, 8))
+    ]
+    count_in = rng.choice([0.0, 0.5, 2.0])
+    note_events = worker.order_note_events(notes, count_in_s=count_in, legato_overlap_s=rng.choice([0.0, 0.02]))
+    curves = []
+    for name in rng.sample(sorted(CONTROLS), rng.randint(0, len(CONTROLS))):
+        times = sorted(round(rng.uniform(0.0, 4.0), 3) for _ in range(rng.randint(1, 5)))
+        curves.append(_curve(name, rng.choice(["linear", "step"]), [[at, round(rng.random(), 3)] for at in times]))
+    control_events = worker.expand_curves(curves, CONTROLS, rate_hz=rng.choice([25.0, 50.0, 100.0]), count_in_s=count_in)
+    last = max([at for at, _ in note_events] + [at for at, _, _ in control_events])
+    options = {
+        "total_s": round(last + rng.uniform(0.001, 1.0), 4), "sample_rate": rng.choice([22050, 44100, 48000]),
+        "chunk_s": rng.choice([0.25, 0.5, 1.0]), "param_block_s": rng.choice([0.01, 0.02]),
+    }
+    return note_events, control_events, options
+
+
+def _cc_messages(target: str, value: int) -> list[bytes]:  # written apart from the worker's: // and % where it shifts and masks
+    numbers = [int(part) for part in target[2:].split("/")]
+    if len(numbers) == 1:
+        return [_cc(numbers[0], value)]
+    return [_cc(numbers[0], value // 128), _cc(numbers[1], value % 128)]
+
+
+def test_render_plan_differential_against_a_window_oracle() -> None:
+    seen = {"parameters": 0, "plain": 0, "pairs": 0, "on_a_boundary": 0}
+    for seed in range(24):
+        notes, controls, options = _generated(seed)
+        rate = options["sample_rate"]
+        inputs = (list(notes), list(controls))
+        plan = worker.plan_render(notes, controls, **options)
+        assert (notes, controls) == inputs and plan == worker.plan_render(notes, controls, **options), seed  # pure, deterministic
+        assert sum(chunk.n_samples for chunk in plan) == round(options["total_s"] * rate), seed
+        flat = sorted(  # every message in the order it must go: by time, a control before a note, then as given
+            [(at, 0, (place, part), message)
+             for place, (at, target, value) in enumerate(controls) if not target.startswith("param:")
+             for part, message in enumerate(_cc_messages(target, value))]
+            + [(at, 1, (place, 0), message) for place, (at, message) in enumerate(notes)],
+        )
+        writes = [(at, target[len("param:"):], float(value)) for at, target, value in controls if target.startswith("param:")]
+        flat_times, write_times = [item[0] for item in flat], [item[0] for item in writes]
+        for index, chunk in enumerate(plan):
+            low, high = chunk.start_sample / rate, (chunk.start_sample + chunk.n_samples) / rate
+            window = flat[bisect.bisect_left(flat_times, low):bisect.bisect_left(flat_times, high)]
+            expected = ([(CC123, 0.0)] if index == 0 else []) + [(message, at - low) for at, _, _, message in window]
+            held = writes[bisect.bisect_left(write_times, low):bisect.bisect_left(write_times, high)]
+            assert (chunk.midi, chunk.params) == (tuple(expected), tuple((name, value) for _, name, value in held)), (seed, index)
+        shifted = [(message, round(at + chunk.start_sample / rate, 6)) for chunk in plan for message, at in chunk.midi][1:]
+        assert shifted == [(message, at) for at, _, _, message in flat], seed  # the plan loses and invents nothing but the first CC123
+        seen["parameters" if writes else "plain"] += 1
+        seen["pairs"] += any("/" in target for _, target, _ in controls)
+        boundaries = {chunk.start_sample / rate for chunk in plan}
+        seen["on_a_boundary"] += sum(at in boundaries for at in flat_times + write_times)
+    assert seen["parameters"] >= 5 and seen["plain"] >= 5 and seen["pairs"] >= 5 and seen["on_a_boundary"] > 0, seen  # the premise
+
+
+def test_render_plan_has_no_nan_or_negative_time_anywhere() -> None:
+    awkward = sorted([0.1 + 0.2, 0.3, 0.7, 1 / 3, 2 / 3, 0.1 * 3, 1.1 - 0.1, 0.03, 0.07])  # off the microsecond grid, or on a boundary
+    plans = [(_plan([(at, _on(60 + place)) for place, at in enumerate(awkward)], [], 2.0, chunk_s=chunk_s), RATE) for chunk_s in (0.1, 0.25, 1.0)]
+    plans.append((_plan([(at, _on(60)) for at in awkward], [(at, "param:x", 0.5) for at in awkward], 2.0), RATE))
+    for seed in range(24):
+        notes, controls, options = _generated(seed)
+        plans.append((worker.plan_render(notes, controls, **options), options["sample_rate"]))
+    for plan, rate in plans:
+        for chunk in plan:
+            assert all(math.isfinite(at) and 0.0 <= at <= chunk.n_samples / rate + 1e-9 for _, at in chunk.midi), chunk.start_sample
+
+
+REFUSED_PLANS = [
+    pytest.param([(1.0, _on(69))], [], {"total_s": 1.0}, "after the end", id="note-at-the-end"),
+    pytest.param([(1.5, _on(69))], [], {"total_s": 1.0}, "after the end", id="note-after-the-end"),
+    pytest.param([(0.75, _on(69))], [], {"total_s": 0.5}, "after the end", id="note-after-the-end-of-a-short-last-chunk"),
+    pytest.param([], [(0.75, "cc11", 1)], {"total_s": 0.5}, "after the end", id="control-after-the-end-of-a-short-last-chunk"),
+    pytest.param([], [(2.0, "cc11", 1)], {"total_s": 1.0}, "after the end", id="control-after-the-end"),
+    pytest.param([], [(2.0, "param:x", 0.5)], {"total_s": 1.0}, "after the end", id="parameter-after-the-end"),
+    pytest.param([(0.0, _on(69))], [], {"total_s": 0.0}, "after the end", id="event-in-a-render-of-no-samples"),
+    pytest.param([(-0.1, _on(69))], [], {}, "event time", id="negative-time"),
+    pytest.param([], [(float("nan"), "cc11", 1)], {}, "event time", id="nan-time"),
+    pytest.param([(float("inf"), _on(69))], [], {}, "event time", id="infinite-time"),
+    pytest.param([(0.5, _on(69)), (0.25, _off(69))], [], {}, "event time", id="notes-out-of-order"),
+    pytest.param([], [(0.5, "cc11", 1), (0.25, "cc11", 2)], {}, "event time", id="controls-out-of-order"),
+    pytest.param([], [(0.0, "volume", 5)], {}, "control target", id="unknown-target"),
+    pytest.param([], [(0.0, "cc200", 5)], {}, "cannot carry", id="controller-above-127"),
+    pytest.param([], [(0.0, "cc1/160", 5)], {}, "cannot carry", id="lsb-controller-above-127"),
+    pytest.param([], [(0.0, "cc11", 128)], {}, "cannot carry", id="7-bit-value-above-127"),
+    pytest.param([], [(0.0, "cc1/33", 16384)], {}, "cannot carry", id="14-bit-value-above-16383"),
+    pytest.param([], [(0.0, "cc11", -1)], {}, "cannot carry", id="negative-value"),
+    pytest.param([], [(0.0, "cc11", True)], {}, "cannot carry", id="bool-value"),
+    pytest.param([], [(0.0, "cc11", 5.0)], {}, "cannot carry", id="float-value-for-a-controller"),
+    pytest.param([], [(0.0, "param:x", float("nan"))], {}, "cannot carry", id="parameter-nan"),
+    pytest.param([], [(0.0, "param:x", True)], {}, "cannot carry", id="parameter-bool"),
+    pytest.param([(0.0, "90 45 50")], [], {}, "must be bytes", id="note-message-text"),
+    pytest.param([(0.0, b"")], [], {}, "must be bytes", id="note-message-empty"),
+    pytest.param([], [], {"total_s": -1.0}, "total_s", id="negative-total"),
+    pytest.param([], [], {"total_s": float("nan")}, "total_s", id="nan-total"),
+    pytest.param([], [], {"sample_rate": 0}, "sample_rate", id="zero-rate"),
+    pytest.param([], [], {"sample_rate": True}, "sample_rate", id="bool-rate"),
+    pytest.param([], [], {"chunk_s": 0}, "chunk_s", id="zero-chunk"),
+    pytest.param([], [], {"chunk_s": float("inf")}, "chunk_s", id="infinite-chunk"),
+    pytest.param([], [], {"param_block_s": -0.01}, "param_block_s", id="negative-param-block"),
+]
+
+
+@pytest.mark.parametrize(("notes", "controls", "changes", "fragment"), REFUSED_PLANS)
+def test_render_plan_refuses_what_it_cannot_place(notes: list[Any], controls: list[Any], changes: dict[str, Any], fragment: str) -> None:
+    with pytest.raises(ValueError) as caught:
+        worker.plan_render(notes, controls, **{**PLAN_OPTIONS, **changes})
+    assert fragment in str(caught.value)
 
 
 # --------------------------------------------------------------------------- #

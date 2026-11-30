@@ -414,6 +414,23 @@ async def test_lazy_start_then_hello_cached(host: Host) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_null_output_rate_is_described_as_the_absent_rate_is(host: Host) -> None:
+    """``output.sample_rate: null`` (the device's own rate) must give a hello the client's codec accepts, as an absent key does."""
+    output = {key: value for key, value in fake.HOST_CONFIG["output"].items() if key != "sample_rate"}
+    described = {}
+    for label, configured in (("absent", output), ("null", {**output, "sample_rate": None})):
+        directory = host.tmp_path / f"rate-{label}"
+        directory.mkdir()
+        path = fake.write_host_config(directory, output=configured)
+        assert ("sample_rate" in json.loads(path.read_text(encoding="utf-8"))["output"]) is (label == "null")
+        described[label] = await host.client(host_config_path=str(path)).describe()
+    for label, description in described.items():
+        assert isinstance(description, HostDescription), f"{label}: {description!r}"
+        assert type(description.sample_rate) is int and description.sample_rate > 0
+    assert described["null"].sample_rate == described["absent"].sample_rate
+
+
+@pytest.mark.asyncio
 async def test_concurrent_first_use_spawns_once(host: Host) -> None:
     client = host.client()
     descriptions = await asyncio.gather(client.describe(), client.describe(), client.describe())

@@ -22,7 +22,8 @@ line it cannot read; 4 for a request whose ``v`` is not 1. stderr says which. ``
 
 An ``Engine`` hosts the instrument and plays. ``ENGINES`` is empty in this build, so every engine name is "not
 available"; the real engine arrives with M6. Every engine realises curves and legato joins through ``expand_curves`` and
-``order_note_events``, which are pure and tested without hardware.
+``order_note_events``, which are pure and tested without hardware, as are the helpers an engine that renders in blocks
+uses: ``plan_render`` (the blocks and their MIDI), ``setup_sha256`` (the hello's setup hash) and ``resolve_instrument_path``.
 
 License posture: this file imports only the standard library at module level. GPL and other third-party packages
 (``pedalboard``, ``sounddevice``, ``numpy``, ``mido``) are imported only inside an engine loader, as
@@ -33,8 +34,10 @@ exchanges only note events, control names and status with ProbOS (THIRD_PARTY_LI
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
 import re
 import sys
 import threading
@@ -42,7 +45,7 @@ import traceback
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import IO, Any, Protocol
+from typing import IO, Any, NamedTuple, Protocol
 
 # The protocol's constants. ``probos.audio.expressive.protocol`` and ``probos.audio.expressive.phrase`` hold the originals; this process
 # cannot import them, so the test pins each copy equal.
@@ -90,8 +93,17 @@ DEFAULT_MAX_PEAK_DBFS = -6.0
 DEFAULT_CLICK_LEVEL_DBFS = -18.0
 NOTE_ON = 0x90
 NOTE_OFF = 0x80
+CC_STATUS = 0xB0  # a control change on channel 1, the channel the notes use
 CC_7BIT_MAX = 127
 CC_14BIT_MAX = 16383
+ALL_NOTES_OFF = bytes((CC_STATUS, 123, 0))  # b"\xb0\x7b\x00": every render starts with it, at 0.0 (D14, D21)
+PARAM_BLOCK_S = 0.01  # block length of a render that writes parameters; a parameter's writes apply in order before the block that holds them, several per block at a high rate (D14: 3,000 writes took 0.58 s)
+RENDER_CHUNK_S = 1.0  # any other render is cut into blocks this long, so ``cancel`` is seen within a second of audio
+MAX_PARAMETERS = 64  # host.json ``parameters``: at most this many overrides (D22)
+DEFAULT_PROBE_PITCH = 69  # A4: ``probe_hold.pitch`` when ``pitch_range`` holds it, else the range's midpoint
+PEDALBOARD_ENGINE = "pedalboard"  # the engine whose ``instrument_path`` is a VST3 file; the double ignores the key
+VST3_SUFFIX = ".vst3"
+VST3_INNER_DIRS = ("Contents", "x86_64-win")  # inside a bundle: <name>.vst3/Contents/x86_64-win/<name>.vst3
 
 _REQUEST_ENVELOPE = ("v", "id", "op")
 _OP_FIELDS: dict[str, tuple[str, ...]] = {
@@ -103,11 +115,14 @@ _OP_FIELDS: dict[str, tuple[str, ...]] = {
     "shutdown": (),
 }
 _ID = re.compile(r"[0-9a-f]{32}")
+_CC_TARGET = re.compile(r"cc([0-9]+)(?:/([0-9]+))?")  # the form ``control_target`` gives a controller
+_PARAM_TARGET = "param:"  # the form ``control_target`` gives a plug-in parameter: ``param:<name>``
 _CONFIG_KEYS = (
-    "v", "engine", "instrument_path", "instrument_state_path", "output", "pitch_range", "max_peak_dbfs", "click",
-    "control_rate_hz", "legato_overlap_s", "controls",
+    "v", "engine", "instrument_path", "instrument_state_path", "parameters", "output", "pitch_range", "max_peak_dbfs",
+    "click", "control_rate_hz", "legato_overlap_s", "probe_hold", "controls",
 )
 _OUTPUT_KEYS = ("device", "channels", "exclusive", "sample_rate")
+_PROBE_HOLD_KEYS = ("pitch", "values")
 
 
 class EngineError(Exception):
@@ -302,6 +317,136 @@ def order_note_events(
     return [(at, message) for at, _, _, _, message in keyed]
 
 
+class RenderChunk(NamedTuple):
+    """One block of a render: ``n_samples`` samples from ``start_sample``. ``midi`` holds ``(message, seconds from this chunk's
+    start)`` in the order to send. ``params`` holds ``(parameter name, raw value)`` in the order to write, all applied before
+    this chunk renders. A named tuple, not a dataclass: the tests and the double load this file by path without putting it in
+    ``sys.modules``, and ``dataclasses`` looks the module up there for the string annotations."""
+
+    start_sample: int
+    n_samples: int
+    midi: tuple[tuple[bytes, float], ...]
+    params: tuple[tuple[str, float], ...]
+
+
+def _plan_number(value: object, what: str, *, zero_ok: bool = False) -> float:
+    number = _number(value)
+    if number is None or number < 0.0 or (number == 0.0 and not zero_ok):
+        raise ValueError(f"{what} must be a finite number {'0 or more' if zero_ok else 'above 0'}, not {value!r}")
+    return number
+
+
+def _event_time(at: object, previous: float) -> float:
+    moment = _number(at)
+    if moment is None or moment < previous:
+        raise ValueError(f"an event time must be a finite number from 0, no earlier than the event before it, not {at!r}")
+    return moment
+
+
+def _control_messages(target: object, value: object) -> tuple[bytes, ...]:
+    """The messages that write ``value`` to a ``cc<n>`` target (one), or to a ``cc<msb>/<lsb>`` pair (the MSB's, then the LSB's)."""
+    found = _CC_TARGET.fullmatch(target) if type(target) is str else None
+    if found is None:
+        raise ValueError(f"the control target {target!r} is not cc<n>, cc<msb>/<lsb> or param:<name>")
+    controllers = [int(number) for number in found.groups() if number is not None]
+    top = CC_7BIT_MAX if len(controllers) == 1 else CC_14BIT_MAX
+    if max(controllers) > CC_7BIT_MAX or type(value) is not int or not 0 <= value <= top:
+        raise ValueError(f"{target} cannot carry {value!r}: its controllers run to {CC_7BIT_MAX}, its value from 0 to {top}")
+    if len(controllers) == 1:
+        return (bytes((CC_STATUS, controllers[0], value)),)
+    msb, lsb = controllers
+    return bytes((CC_STATUS, msb, value >> 7)), bytes((CC_STATUS, lsb, value & CC_7BIT_MAX))  # two 7-bit data bytes
+
+
+def _note_timeline(note_events: Sequence[tuple[float, bytes]]) -> list[tuple[float, bytes | tuple[str, float]]]:
+    timeline: list[tuple[float, bytes | tuple[str, float]]] = []
+    previous = 0.0
+    for at, message in note_events:
+        previous = _event_time(at, previous)
+        if type(message) is not bytes or not message:
+            raise ValueError(f"a note event's message must be bytes, not {message!r}")
+        timeline.append((previous, message))
+    return timeline
+
+
+def _control_timeline(control_events: Sequence[tuple[float, str, int | float]]) -> list[tuple[float, bytes | tuple[str, float]]]:
+    timeline: list[tuple[float, bytes | tuple[str, float]]] = []
+    previous = 0.0
+    for at, target, value in control_events:
+        previous = _event_time(at, previous)
+        if type(target) is str and target.startswith(_PARAM_TARGET):
+            level = _number(value)
+            if level is None:
+                raise ValueError(f"{target} cannot carry {value!r}: a parameter's value is a finite number")
+            timeline.append((previous, (target[len(_PARAM_TARGET):], level)))
+        else:
+            timeline.extend((previous, message) for message in _control_messages(target, value))
+    return timeline
+
+
+def _chunks(timeline: list[tuple[float, bytes | tuple[str, float]]], total: int, block: int, rate: float) -> list[RenderChunk]:
+    chunks: list[RenderChunk] = []
+    placed = 0
+    for start in range(0, total, block):
+        size = min(block, total - start)
+        begin_s, end_s = start / rate, (start + size) / rate  # the same expression for one boundary, as chunk end and as next start
+        midi: list[tuple[bytes, float]] = [(ALL_NOTES_OFF, 0.0)] if start == 0 else []
+        params: list[tuple[str, float]] = []
+        while placed < len(timeline) and timeline[placed][0] < end_s:
+            at, payload = timeline[placed]
+            if isinstance(payload, bytes):
+                midi.append((payload, at - begin_s))
+            else:
+                params.append(payload)
+            placed += 1
+        chunks.append(RenderChunk(start, size, tuple(midi), tuple(params)))
+    if placed < len(timeline):
+        raise ValueError(f"an event at {timeline[placed][0]:g} s lies at or after the end of the render, at {total / rate:g} s")
+    return chunks
+
+
+def plan_render(
+    note_events: Sequence[tuple[float, bytes]],
+    control_events: Sequence[tuple[float, str, int | float]],
+    *,
+    total_s: float,
+    sample_rate: float,
+    chunk_s: float,
+    param_block_s: float,
+) -> list[RenderChunk]:
+    """D14, D21: a phrase laid out as the blocks an engine renders one after the other. They cover exactly
+    ``round(total_s * sample_rate)`` samples with no gap and no overlap, the last one shorter. A block is ``chunk_s`` long, or
+    ``param_block_s`` when any control event writes a plug-in parameter (``param:<name>``), so that the write, which waits for the
+    block that holds its time, lands on a block boundary.
+
+    ``note_events`` is ``order_note_events``' output and ``control_events`` is ``expand_curves``'. Their order and their times
+    (already rounded to a microsecond) are kept. An event belongs to the block it starts in, so one on a boundary belongs to the block
+    that begins there, and its message time is the seconds from that block's start. A controller event becomes a MIDI control change,
+    a 14-bit one the MSB's message and then the LSB's at the same instant; a note event's message is already built. At one instant
+    the control messages precede the notes', as each curve's first value, at 0.0, must precede the first note-on. The first
+    message of the render, before all of those, is ``ALL_NOTES_OFF`` at 0.0. A parameter event goes in the ``params`` of its block
+    and is written before the block renders. Pure and deterministic.
+
+    Allocates one ``RenderChunk`` per block, so the caller bounds ``total_s``. A render of no samples is an empty plan. Raises
+    ``ValueError`` for an argument that is not a finite number in its range, an event that is malformed or out of time order, and
+    an event at or after the end of the render, which no block holds.
+
+    Padding: an event at or after the render's end, ``round(total_s * sample_rate) / sample_rate``, is refused (the comparison is
+    of times, not of sample indices). A caller that passes ``total_s`` must make that end strictly later than the latest event's
+    time: pad by at least one sample (half a sample is not enough, because ``round`` takes a half to the even sample count), and
+    never drop a note-off to fit. Measured (an event at 1.0 s, 48 kHz): ``total_s`` of 1.0 plus 0.0, 0.1 or 0.5 of a sample is
+    refused; plus 1.0 sample (48001 samples) is planned.
+    """
+    seconds = _plan_number(total_s, "total_s", zero_ok=True)
+    rate = _plan_number(sample_rate, "sample_rate")
+    chunk, param_block = _plan_number(chunk_s, "chunk_s"), _plan_number(param_block_s, "param_block_s")
+    controls = _control_timeline(control_events)
+    notes = _note_timeline(note_events)
+    block_s = param_block if any(isinstance(payload, tuple) for _, payload in controls) else chunk
+    timeline = sorted(controls + notes, key=lambda item: item[0])  # stable: each list keeps its order, and a control goes first
+    return _chunks(timeline, round(seconds * rate), max(1, round(block_s * rate)), rate)
+
+
 def _bounds(low: float | None, high: float | None) -> str:
     if low is not None and high is not None:
         return f"from {low:g} to {high:g}"
@@ -375,7 +520,8 @@ def _config_output(value: object) -> dict[str, Any]:
             raise HostConfigError("output.exclusive", "must be true or false")
         checked["exclusive"] = output["exclusive"]
     if "sample_rate" in output:
-        checked["sample_rate"] = _config_whole(output["sample_rate"], "output.sample_rate", 1)
+        rate = output["sample_rate"]  # null is the device's own rate (D23)
+        checked["sample_rate"] = None if rate is None else _config_whole(rate, "output.sample_rate", 1)
     return checked
 
 
@@ -408,6 +554,67 @@ def _config_controls(value: object) -> dict[str, dict[str, Any]]:
     return checked
 
 
+def resolve_instrument_path(
+    path: str,
+    *,
+    isfile: Callable[[str], bool] = os.path.isfile,
+    isdir: Callable[[str], bool] = os.path.isdir,
+    log: IO[str] | None = None,
+) -> str:
+    """The VST3 file to load for ``host.json``'s ``instrument_path`` (section 6, the inner-DLL rule).
+
+    A ``.vst3`` file is returned as it is. A bundle, a directory named ``<name>.vst3``, resolves to its inner file
+    ``Contents\\x86_64-win\\<name>.vst3`` when that exists, and one line to ``log`` (``sys.stderr``) says so. Anything else raises
+    ``HostConfigError`` for ``instrument_path``. ``isfile`` and ``isdir`` are ``os.path``'s, so a test can pass a fake tree.
+    """
+    name = os.path.basename(path.rstrip("/\\"))
+    if name.lower().endswith(VST3_SUFFIX):
+        if isfile(path):
+            return path
+        inner = os.path.join(path, *VST3_INNER_DIRS, name)
+        if isdir(path) and isfile(inner):
+            _log(sys.stderr if log is None else log, f"AD-1378: instrument_path names the bundle {path}; loading {inner}")
+            return inner
+    raise HostConfigError("instrument_path", "not a VST3 file; name <bundle>\\Contents\\x86_64-win\\<name>.vst3")
+
+
+def _config_parameters(value: object) -> dict[str, float]:
+    if type(value) is not dict or len(value) > MAX_PARAMETERS:
+        raise HostConfigError("parameters", f"must map at most {MAX_PARAMETERS} parameter names to their raw values")
+    checked: dict[str, float] = {}
+    for name, raw_value in value.items():
+        if not name.strip():
+            raise HostConfigError("parameters", "a parameter name cannot be empty")
+        checked[name] = _config_real(raw_value, f"parameters.{name}", 0.0, 1.0)
+    return checked
+
+
+def _config_probe_hold(value: object, pitch_range: list[int], controls: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    hold = _config_object(value, "probe_hold", _PROBE_HOLD_KEYS)
+    low, high = pitch_range
+    pitch = hold.get("pitch", DEFAULT_PROBE_PITCH if low <= DEFAULT_PROBE_PITCH <= high else (low + high) // 2)
+    if type(pitch) is not int or not low <= pitch <= high:
+        raise HostConfigError("probe_hold.pitch", f"must be a whole number within pitch_range, from {low} to {high}")
+    values = hold.get("values", {})
+    if type(values) is not dict:
+        raise HostConfigError("probe_hold.values", "must map control names to values")
+    held: dict[str, float] = {}
+    for name, level in values.items():
+        if name not in controls:
+            raise HostConfigError(f"probe_hold.values.{name}", "is not a control named in controls")
+        held[name] = _config_real(level, f"probe_hold.values.{name}", 0.0, 1.0)
+    return {"pitch": pitch, "values": held}
+
+
+def _config_parameter_clash(parameters: dict[str, float], controls: dict[str, dict[str, Any]]) -> None:
+    """D22: a parameter a curve writes cannot also be an override, because the curve's first value would replace it."""
+    for control, form in controls.items():
+        if "param" in form and form["param"] in parameters:
+            raise HostConfigError(
+                "parameters", f"{form['param']!r} is also the target of the control {control!r}, so its curve would overwrite the override",
+            )
+
+
 def _check_config(raw: dict[str, Any]) -> dict[str, Any]:
     for key in raw:
         if key not in _CONFIG_KEYS:
@@ -419,10 +626,12 @@ def _check_config(raw: dict[str, Any]) -> dict[str, Any]:
         raise HostConfigError("v", "must be 1")
     config: dict[str, Any] = {"v": 1, "engine": _config_text(raw["engine"], "engine")}
     if "instrument_path" in raw:
-        config["instrument_path"] = _config_text(raw["instrument_path"], "instrument_path")
+        path = _config_text(raw["instrument_path"], "instrument_path")
+        config["instrument_path"] = resolve_instrument_path(path) if config["engine"] == PEDALBOARD_ENGINE else path
     if "instrument_state_path" in raw:
         state = raw["instrument_state_path"]
         config["instrument_state_path"] = None if state is None else _config_text(state, "instrument_state_path")
+    config["parameters"] = _config_parameters(raw.get("parameters", {}))
     if "output" in raw:
         config["output"] = _config_output(raw["output"])
     config["pitch_range"] = _config_pitch_range(raw["pitch_range"])
@@ -436,17 +645,24 @@ def _check_config(raw: dict[str, Any]) -> dict[str, Any]:
     )
     config["legato_overlap_s"] = _config_real(raw.get("legato_overlap_s", 0.0), "legato_overlap_s", 0.0, LEGATO_OVERLAP_MAX_S)
     config["controls"] = _config_controls(raw.get("controls", {}))
+    config["probe_hold"] = _config_probe_hold(raw.get("probe_hold", {}), config["pitch_range"], config["controls"])
+    _config_parameter_clash(config["parameters"], config["controls"])
     return config
 
 
 def load_host_config(path: str | Path) -> dict[str, Any]:
     """``host.json`` v1, validated, with the defaults filled in (``max_peak_dbfs`` -6, ``click.level_dbfs`` -18,
-    ``control_rate_hz`` 100, ``legato_overlap_s`` 0, no controls).
+    ``control_rate_hz`` 100, ``legato_overlap_s`` 0, no controls, no ``parameters``, and a ``probe_hold`` at A4, or at the
+    middle of ``pitch_range`` when A4 is outside it).
 
     ``v``, ``engine`` and ``pitch_range`` are required. Each control is ``{"cc": 0-127}``, ``{"cc": 0-31, "lsb_cc": cc +
     32}`` (a 14-bit pair) or ``{"param": name}``. ``control_rate_hz`` runs 25 to 200 and ``legato_overlap_s`` 0 to 0.05.
-    A key the worker does not know is refused, so a typo cannot fall back to a default. Raises ``HostConfigError`` naming
-    the first bad key.
+    ``parameters`` maps at most 64 plug-in parameter names to a raw value from 0 to 1, and none may be a control's ``param``
+    (D22). ``probe_hold`` is a ``pitch`` within ``pitch_range`` and ``values`` from 0 to 1 for controls named in ``controls``.
+    ``output.sample_rate`` is ``null`` (the device's rate) or a whole number of at least 1. For the ``pedalboard`` engine the
+    config's ``instrument_path`` is the VST3 file ``resolve_instrument_path`` found; the double's is not looked at. A key the
+    worker does not know is refused, so a typo cannot fall back to a default. Raises ``HostConfigError`` naming the first bad
+    key.
     """
     try:
         text = Path(path).read_bytes().decode("utf-8-sig")
@@ -463,6 +679,17 @@ def load_host_config(path: str | Path) -> dict[str, Any]:
     if type(loaded) is not dict:
         raise HostConfigError(None, f"{path} must hold one JSON object")
     return _check_config(loaded)
+
+
+def setup_sha256(state_file_sha256: str | None, parameters: dict[str, float]) -> str | None:
+    """D22: the hello's ``state_sha256``, which names the whole instrument setup. ``None`` when there is neither a state file nor
+    an override. Otherwise the sha256 hex of the canonical JSON of ``{"state": <the state file's sha256 hex or null>,
+    "parameters": {<the overrides>}}``: sorted keys at both levels, no spaces, ASCII only, each value a float."""
+    if state_file_sha256 is None and not parameters:
+        return None
+    setup = {"state": state_file_sha256, "parameters": {name: float(value) for name, value in parameters.items()}}
+    text = json.dumps(setup, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
 def _bad(detail: str) -> EngineError:
