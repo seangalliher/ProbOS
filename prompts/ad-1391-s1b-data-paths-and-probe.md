@@ -13,7 +13,7 @@
 
 **Number:** AD-1391 is #1968's own number. Nothing new is allocated.
 **Dependencies:** S1a (applied at the base).
-**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 13 test functions (31 collected cases); three existing tests are updated in place. No other test file changes in S1b1.
+**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 15 test functions (35 collected cases; 31 before the round 1 amendment, section 16); three existing tests are updated in place. No other test file changes in S1b1.
 **Scope:** `scripts/select_tests.py`, its test file, the two tracker entries and the regenerated AD ledger pair. The selector stays **shadow-only**: no gate, receipt, map capture, `--select` consumer, nightly or standing-order change. Nothing under `src/probos` changes, so the vessel needs no restart.
 **Line endings:** the four working copies are CRLF (`git ls-files --eol`: `i/lf w/crlf`). The blocks below are LF, so match after normalising. All text is ASCII.
 
@@ -40,7 +40,7 @@ For each changed path that is not `.py`, after the always-full and selector tier
 3. **`data-unmapped`.** Otherwise, if the path is under `tests/` (rule 4), or the map has no open-tracking evidence (`data_readers is None`, every v1 map), the run fails broad.
 4. **Neutral.** Otherwise the evidence shows nothing opens it and nothing names it. The path is neutral and recorded in `details` as `neutral: <path>: ...`. This is the one exception to the S1a invariant; `test_no_changed_path_reads_as_neutral_without_evidence` is extended to name it.
 
-**What counts as naming.** The literals are `str` constants found by AST (f-string constant parts included), normalised: stripped, `\` becomes `/`, leading `./` and trailing `/` removed. Newline-bearing literals and literals over 260 characters are dropped. A literal names path `P` when it is:
+**What counts as naming.** The literals are `str` constants found by AST (f-string constant parts included), normalised: stripped, `\` becomes `/`, leading `./` and trailing `/` removed. A literal whose raw value holds a newline is dropped, tested **before** stripping (so `"\ndata/catalog.json\n"`, a line of multi-line prose, names nothing); so is a literal over 260 characters after normalising. A literal names path `P` when it is:
 - `P` itself;
 - a directory prefix of `P` with **at least two segments** (`docs/development` names `docs/development/seams/a.yaml`; `docs` alone does not);
 - a glob (`*`, `?`, `[`) whose text before the first wildcard contains a `/`: the directory before that wildcard names every path under it (`prompts/*.md` names every prompt; `*.md` names nothing);
@@ -50,11 +50,11 @@ For each changed path that is not `.py`, after the always-full and selector tier
 
 **Why two segments, not the design's "a directory prefix".** One-segment literals such as `"docs"`, `"tests"` and `"src"` appear in hundreds of files as path pieces (`REPO / "docs" / ...`). As evidence they would let any such test stand in for the real reader of every path below, which suppresses `data-read-by-code` and rule 4. Requiring two segments only removes evidence. A path that loses its evidence becomes full, or neutral only with S2's open tracking present, which then records the real readers. A bare glob is excluded for the same reason (`"*" * 80` is a common literal).
 
-**Why a test that names the path wins over code that names it** (the design's rule 3, "if only non-test code names it"): `PROGRESS.md` is named by `src/probos/cognitive/codebase_index.py`, `src/probos/cognitive/architect.py` and `scripts/gen_ad_ledger.py`, and by three test files (grep, section 13). Requiring "no code names it" would send every tracker change to the full suite until S2. The gap: tests that reach a path only through code that names it are missed until S2's open tracking records them. The nightly (S4) is the backstop. Recorded in DECISIONS and section 15.
+**Why a test that names the path wins over code that names it** (the design's rule 3, "if only non-test code names it"): `PROGRESS.md` is named, as a whole literal, by `src/probos/cognitive/codebase_index.py` and `scripts/gen_ad_ledger.py`, and by two test files, `tests/test_codebase_index.py` and `tests/test_ad1270f_codebase_index_memo.py` (grep, sections 13 and 14; `architect.py`'s `"docs:PROGRESS.md"` and `test_ad1184_ad_ledger.py`'s literals are not whole-literal namings). Requiring "no code names it" would send every tracker change to the full suite until S2. The gap: tests that reach a path only through code that names it are missed until S2's open tracking records them. The nightly (S4) is the backstop. Recorded in DECISIONS and section 15.
 
 **Deleted and renamed paths.** `change-deleted` and `change-renamed` now fire only when either side of the entry is `.py`, anywhere (S1c narrows them further, to `.py` outside `tests/`). A `.py` file renamed to a non-`.py` name still fires `change-renamed`.
 
-**The map field.** `TestMap.data_readers: dict[str, tuple[str, ...]] | None = None`, the last field. `load_map` reads it when the payload holds a mapping of lists. Anything else reads as `None`: that only ever selects more, because without evidence no path is neutral. `MAP_VERSION` stays `"1"` and `capture_map` is unchanged; S2 fills the field.
+**The map field.** `TestMap.data_readers: dict[str, tuple[str, ...]] | None = None`, the last field. `load_map` reads it when the payload holds a mapping of lists. Anything else reads as `None`, so no path can be neutral; a path a test names is still selected. (It does not "only ever select more": naming plus valid opening evidence can select more nodes than naming alone. The guarantee is that absent evidence never yields a neutral disposition.) `MAP_VERSION` stays `"1"` and `capture_map` is unchanged; S2 fills the field.
 
 **Shared, pure building blocks.** S1b2's probe must classify merges exactly as the selector does, from git blobs instead of the working tree. So S1b1 factors the per-path logic into functions that take contents, not a repository:
 - `parse_name_status` (from `changed_entries`);
@@ -523,7 +523,7 @@ def path_names(source: str) -> PathNames | None:
         while value.startswith("./"):
             value = value[2:]
         value = value.rstrip("/")
-        if not value or "\n" in value or len(value) > _LITERAL_MAX_LENGTH:
+        if not value or "\n" in node.value or len(value) > _LITERAL_MAX_LENGTH:
             continue
         literals.add(value)
         cut = min(
@@ -739,8 +739,8 @@ REPLACE:
     measured = payload.get("measured_files")
     uncontexted = payload.get("uncontexted_tests")
     # AD-1391 S1b: optional open-tracking evidence. Anything but a mapping of
-    # lists reads as absent (``None``), which only ever selects more: without
-    # evidence no path is neutral.
+    # lists reads as absent (``None``): without evidence no path is neutral,
+    # though a path a test names is still selected.
     readers_raw = payload.get("data_readers")
     data_readers: dict[str, tuple[str, ...]] | None = None
     if isinstance(readers_raw, dict) and all(
@@ -1074,6 +1074,51 @@ def test_open_tracking_evidence_selects_the_test_files_that_opened_the_path(
     assert result.nodes == FULL_NODES
 
 
+def test_naming_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b): a test file names the path but collects no node. The path
+    resolves to zero tests, so the S1a invariant fails the run broad, though
+    ``alpha.py``'s change selects nodes of its own."""
+    repo, _ = _make_data_repo(tmp_path, test_names_it=False)
+    head = _advance_main(
+        repo, "tests/test_gamma.py", 'FIXTURE = "data/catalog.json"\n'
+    )
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.changed_paths == ("data/catalog.json", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: data/catalog.json resolved to zero tests; a changed "
+        "path with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
+def test_opening_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b) for open-tracking evidence: the map records a test file
+    that opened the path, but no collected node belongs to that file."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    readers = {"docs/guide.md": ("tests/test_gone.py",)}
+    result = _select(
+        selector, repo, _map(selector, repo, head, data_readers=readers)
+    )
+    assert result.changed_paths == ("docs/guide.md", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: docs/guide.md resolved to zero tests; a changed path "
+        "with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
 def test_an_unnamed_file_under_tests_is_data_unmapped_despite_evidence(
     selector: ModuleType, tmp_path: Path
 ) -> None:
@@ -1231,6 +1276,20 @@ def test_a_python_file_that_cannot_be_parsed_may_name_any_path(
             False,
             id="prose",
         ),
+        pytest.param(
+            'P = "\\ndocs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="leading-newline",
+        ),
+        pytest.param(
+            'P = "docs/development/seams/a.yaml\\n"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="trailing-newline",
+        ),
     ],
 )
 def test_the_name_index_matches_as_rule_3_defines(
@@ -1274,7 +1333,8 @@ def test_path_names_reads_nothing_from_an_unparseable_file(
 def test_load_map_reads_open_tracking_evidence(
     selector: ModuleType, tmp_path: Path, raw: object, expected: object
 ) -> None:
-    """Anything but a mapping of lists is absent: it only ever selects more."""
+    """Anything but a mapping of lists is absent (``None``): no path can then
+    be neutral."""
     payload: dict[str, object] = {"contexts": {}}
     if raw is not None:
         payload["data_readers"] = raw
@@ -1367,12 +1427,14 @@ def test_a_changed_markdown_file_fails_broad(
 | `test_data_unmapped_fails_broad` | Nothing names it, v1 map: full, exact detail. | yes |
 | `test_a_test_that_names_a_data_path_selects_its_file` | Control: test evidence selects its file's nodes. | yes (base: `unknown-module`) |
 | `test_open_tracking_evidence_selects_the_test_files_that_opened_the_path` | `data_readers` is evidence. | yes (no field) |
+| `test_naming_evidence_without_a_collected_node_falls_to_the_invariant` | Property (b): naming evidence whose file collects no node is `unknown-module ... resolved to zero tests`, exact and only detail, beside a second change that selects. | yes (base: `cannot be related to any test by the map`) |
+| `test_opening_evidence_without_a_collected_node_falls_to_the_invariant` | Property (b) for `data_readers`, the same way. | yes (no field) |
 | `test_an_unnamed_file_under_tests_is_data_unmapped_despite_evidence` | Rule 4. | yes |
 | `test_a_deleted_data_file_goes_through_rule_3_not_change_deleted` | A deleted non-`.py` path is rule 3. | yes |
 | `test_a_renamed_data_file_goes_through_rule_3_on_both_sides` | Both sides; the new side is neutral with evidence. | yes |
 | `test_a_python_file_renamed_to_data_still_fires_change_renamed` | The `.py` side keeps the rule. | no (control) |
 | `test_a_python_file_that_cannot_be_parsed_may_name_any_path` | Doubt in the index. | yes |
-| `test_the_name_index_matches_as_rule_3_defines` (11 cases) | Exact, separators, two-segment prefix, one-segment refused, f-string part, glob directory, bare glob refused, distinctive and shared basename, comment, prose. | yes (no function) |
+| `test_the_name_index_matches_as_rule_3_defines` (13 cases) | Exact, separators, two-segment prefix, one-segment refused, f-string part, glob directory, bare glob refused, distinctive and shared basename, comment, prose, leading and trailing newline refused. | yes (no function) |
 | `test_path_names_reads_nothing_from_an_unparseable_file` | `None` on a syntax error. | yes |
 | `test_load_map_reads_open_tracking_evidence` (4 cases) | Present, absent, malformed (twice). | yes |
 | `test_a_test_file_is_a_pytest_default_name_under_tests` (6 cases) | Helpers and fixtures are code. | yes |
@@ -1391,7 +1453,9 @@ Existing tests that must still pass unchanged, and why:
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1270f_impact_selector.py tests/test_ad1270e1_config_facade.py -q -n 0 -p no:randomly
 ```
-Expected: all pass. `tests/test_ad1270f_impact_selector.py` collects **base + 31**; the Builder records both numbers. Also run `d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --check`, which is read-only and must exit 0.
+Expected: all pass. `tests/test_ad1270f_impact_selector.py` collects **base + 35** (158 + 35 = 193 on the round 1 base; it was base + 31 = 189 before the round 1 amendment: two `test_the_name_index_matches_as_rule_3_defines` cases and two test functions added); the Builder records both numbers.
+
+**For S1b2.** After round 1, `path_names` drops a literal whose **raw** value holds a newline, before stripping. S1b2's planted blobs name paths only in one-line literals (`'CATALOG = "data/catalog.json"\n'`, `'SETTINGS = "data/settings.json"\n'`), so its 14 planted rows and its expected summary lines are unchanged. Its real-tip S1 figures are measured on this repaired selector, never on the round 1 candidate. Also run `d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --check`, which is read-only and must exit 0.
 
 ## 7. Mutation rows
 
@@ -1419,6 +1483,11 @@ These rows were not executed by the Architect (drafting call, no pytest). They a
 | S1b-M15 | `data_paths`: `and matches_any(path, BLAST_RADIUS_PATTERNS) is None` becomes `and True`. | Killed by `test_a_changed_data_file_fails_broad` (`data-unmapped` appears). |
 | S1b-M16 | `select`: `... node.split("::", 1)[0] in readers)` becomes `... node.split("::", 1)[0] == path)`. | Killed by `test_a_test_that_names_a_data_path_selects_its_file` and `test_open_tracking_evidence_...` (zero nodes, `unknown-module`). |
 | S1b-M17 | `is_test_file`: insert `    return path.startswith("tests/")` as its first body line. | Killed by the `tests/conftest.py` and `tests/fixtures/helper.py` cases. |
+| S1b-M18 | `path_names`: `"\n" in node.value` becomes `"\n" in value` (the round 1 line). | Killed by the `leading-newline` and `trailing-newline` cases. |
+| S1b-M19 | `select`: `if not found:` (the per-path selection loop) becomes `if not found and path.endswith(".py"):`. | Killed by both `..._without_a_collected_node_falls_to_the_invariant` tests (verdict `selected`). |
+| S1b-M20 | `select`: `if unrelated:` becomes `if unrelated and not selected:`. | Killed by both `..._without_a_collected_node_falls_to_the_invariant` tests (`alpha.py` selects, so a whole-set guard reads `selected`). |
+
+**Round 1 amendment: what to run.** If a campaign of record exists from the round 1 candidate, run only S1b-M0 (baseline on the repaired files), S1b-M18 to S1b-M20 (new), and rerun S1b-M8 to S1b-M11 (their killing test, `test_the_name_index_matches_as_rule_3_defines`, gained two cases; M11's mutated line is the unchanged `value = node.value...` line) and S1b-M14 (its killing test's docstring changed). S1b-M1 to S1b-M7, S1b-M12, S1b-M13 and S1b-M15 to S1b-M17 keep their round 1 results when their mutated lines and killing tests are byte-identical in the repaired files; record the sha256 of both repaired files beside the new rows.
 
 ## 8. Gate and completion
 
@@ -1455,7 +1524,7 @@ SEARCH:
 REPLACE:
 ```
 - *S1a: no path is neutral without evidence.* A changed path that resolves to no test fails broad, even when the rest of the change selects something. S1b adds the one recorded exception: a non-`.py` path that open-tracking evidence shows nothing reads.
-- *S1b1: a test that names a data path outweighs code that names it.* That is the design's rule 3. Requiring "no code names it" would send every tracker change to the full suite until S2: `PROGRESS.md` is named by two `src/probos` modules and `scripts/gen_ad_ledger.py`. Tests that reach a path only through such code are missed until S2's open tracking records them; the nightly is the backstop.
+- *S1b1: a test that names a data path outweighs code that names it.* That is the design's rule 3. Requiring "no code names it" would send every tracker change to the full suite until S2: `PROGRESS.md` is named by `src/probos/cognitive/codebase_index.py` and `scripts/gen_ad_ledger.py`. Tests that reach a path only through such code are missed until S2's open tracking records them; the nightly is the backstop.
 - *S1b1: directory literals count from two segments, and a glob needs a directory.* `"docs"`, `"tests"` or `"*"` alone appear in hundreds of files. As evidence they would let any of them stand in for the real reader and suppress `data-read-by-code`. Fewer matches only make a path full, or neutral only with open-tracking evidence.
 - *S1b1: an unparseable `.py` file may name anything.* While one is tracked, no data path is neutral and a path no test names is `data-read-by-code`.
 - *S1b2: the probe is pinned.* Tip `53fb5cfd` (S1a's base) and a window from 2026-11-10 00:00 UTC: 79 merges. Its AD-1270f column must equal the orchestrator's `fallback_rate.py` figure for the same tip and window, or it exits 2. The conservative figure counts every map-dependent unknown as full, the optimistic none; PROCEED at or below 70% conservative, STOP above 70% optimistic.
@@ -1474,9 +1543,10 @@ Expected to move: the `PROGRESS.md:<line>` references that P-19's added line shi
 
 Scope: the S1b1 diff of `scripts/select_tests.py` and `tests/test_ad1270f_impact_selector.py`, and the tracker hunks. Properties:
 - **(a) No path is neutral without open-tracking evidence.** A `neutral` disposition requires all of these: `data_readers` is not `None`; the index was built; no tracked `.py` is unreadable; the path is not under `tests/`; and nothing names it. Every other path either selects its evidence or fails broad.
-- **(b) Evidence must select something.** A data path whose evidence files have no collected node falls to the S1a invariant (`unknown-module ... resolved to zero tests`), never to a silent `selected`.
+- **(b) Evidence must select something.** A data path whose evidence files have no collected node falls to the S1a invariant (`unknown-module ... resolved to zero tests`), never to a silent `selected`. Pinned for naming and for `data_readers` evidence, each beside a second change that selects, with the exact detail (round 1).
 - **(c) `.py` keeps its structural rules.** `change-deleted`/`change-renamed` still fire when either side is `.py`, and the diff-error branch still adds both.
-- **(d) Naming is AST only and never widened.** Whole literals only (no substring or token match), two-segment directories, globs with a directory, distinctive basenames. No regex over source text.
+- **(d) Naming is AST only and never widened.** Whole literals only (no substring or token match), two-segment directories, globs with a directory, distinctive basenames. No regex over source text. A literal whose raw value holds a newline names nothing, whatever stripping would leave (round 1).
+- **(d2) No overclaim.** Neither code comments nor test docstrings say an absent or malformed `data_readers` "only ever selects more"; the guarantee stated is that it makes no path neutral (round 1).
 - **(e) The refactor is behaviour-preserving for `.py`.** `code_findings` returns the same rule ids and detail texts as the inlined loop it replaces; `parse_name_status` returns what `changed_entries` returned.
 - **(f) The map stays v1.** `MAP_VERSION` and `capture_map` are unchanged; `load_map` reads a malformed `data_readers` as `None`.
 - **(g) The consumers accept it:**
@@ -1503,9 +1573,9 @@ The consumers that must accept the change:
 ## 12. Acceptance criteria
 
 1. On the S1a commit, P-1 to P-18 apply in order, each SEARCH matching once; then P-19 and P-20; then the ledger regeneration with `--check` exit 0, and `tests/test_ad1184_ad_ledger.py` passes. The pair moved only as section 9 says.
-2. The focused command passes; `tests/test_ad1270f_impact_selector.py` collects base + 31; `select_tests.py --check` exits 0.
+2. The focused command passes; `tests/test_ad1270f_impact_selector.py` collects base + 35 (193 on the round 1 base); `select_tests.py --check` exits 0.
 3. Step 2's live measurement is reported, with zero unreadable files.
-4. S1b-M1 to S1b-M17 are killed as section 7 says.
+4. S1b-M1 to S1b-M20 are killed as section 7 says (after round 1, the subset section 7 names is run).
 5. `FAIL_BROAD_RULES` has 18 ids, each with a firing test in `FIRING_TESTS`.
 6. No file outside `scripts/select_tests.py`, `tests/test_ad1270f_impact_selector.py`, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json` changes. No `.mutbak` file is left in the worktree.
 7. The Diff Reviewer's properties (a) to (h) hold.
@@ -1535,7 +1605,7 @@ The consumers that must accept the change:
 | test helpers | read `tests/test_ad1270f_impact_selector.py:76-179`, `:334-342` | `_git`, `_commit`, `FULL_NODES`, `_make_repo` (sets `origin/main`), `_map(**overrides)` builds `TestMap(**payload)`, `_select`, `_advance_main` |
 | the two tests P-18 updates | read `:658-687` | `assert "unknown-module" in result.reasons` (twice) |
 | pytest file names | grep `python_files\|testpaths` in `pyproject.toml` | `:182 testpaths = ["tests"]` only, so defaults apply |
-| `PROGRESS.md` namers | grep `PROGRESS\.md` in `*.py` | `src/probos/cognitive/codebase_index.py`, `src/probos/cognitive/architect.py`, `scripts/gen_ad_ledger.py`; tests `test_codebase_index.py`, `test_ad1270f_codebase_index_memo.py`, `test_ad1184_ad_ledger.py` |
+| `PROGRESS.md` namers (corrected in round 1) | grep `["'](\./)?PROGRESS\.md/?["']` in `*.py` (the whole-literal forms; a root file has no directory prefix or glob directory, and it is the only tracked `PROGRESS.md`, so its basename is distinctive) | code: `scripts/gen_ad_ledger.py:269`, `src/probos/cognitive/codebase_index.py:65`; tests: `tests/test_ad1270f_codebase_index_memo.py:246`, `tests/test_codebase_index.py:137`. The round 1 reviewer's live index enumerated the same two code files. |
 | tracked `.py` count | `git ls-files "*.py" \| wc -l`; `git ls-files "tests/*.py" \| wc -l` | 3108; 1974 |
 | the AD-1270f base patterns | `git show 53fb5cfd:scripts/select_tests.py`, lines 217-242 | 15 `BLAST_RADIUS_PATTERNS`, 4 `SELECTOR_SELF_PATTERNS` (S1b2 copies them) |
 | the pinned window | `git log --first-parent "--since=2026-11-10 00:00:00 +0000" --format=%s 53fb5cfd... \| grep -c "^Merge pull request #"` | 79 |
@@ -1543,7 +1613,19 @@ The consumers that must accept the change:
 | `fallback_rate.py`'s rules | read `logs/architect/inputs/fallback_rate.py:36-71` | measured = `ls-tree` of the **tip** under `src/probos`; new-side path only; `git log --since` |
 | tracker anchors | grep in `PROGRESS.md`, `DECISIONS.md` | `PROGRESS.md:4` (S1a bullet; `ad-1391-s1-selector-v2-rules.md` occurs once); `DECISIONS.md:26` (`S1a: no path is neutral`) |
 
-**Each SEARCH occurs exactly once at the base** (grep with line numbers; CRLF hides `$`, so anchors were checked by unique first lines and read context):
+**Round 1 amendment, verified on the staged S1b1 candidate (2026-11-30, base `192f193d`)**:
+
+| Claim | Command | Hit |
+|---|---|---|
+| P-7's newline test is on the stripped value | grep `"\\n" in value` in `scripts/select_tests.py` | `:807` `if not value or "\n" in value or len(value) > _LITERAL_MAX_LENGTH:` (the one line P-7 now changes) |
+| the false comment is P-9's | grep `only ever selects more` in `scripts/select_tests.py` | `:1079` only; P-9's comment keeps three lines, so no later line moves |
+| the false docstring is P-17's | grep `only ever selects more` in `tests/test_ad1270f_impact_selector.py` | `:956` (`test_load_map_reads_open_tracking_evidence`) |
+| the invariant's exact detail | read `scripts/select_tests.py:1501-1519` | `if not found:` / `unrelated.append(path)` / `if unrelated:` / `f"unknown-module: {path} resolved to zero tests; a changed "` `"path with no evidence is fail-broad, never neutral"` |
+| evidence adds no detail of its own | read `:1424-1433` | the evidence branch only sets `data_evidence[path]`, so a zero-node run's `details` is the invariant line alone |
+| `changed_paths` is a property, `_advance_main` sets `origin/main` | read `:1200-1202`; test file `:337-345` | `def changed_paths(self)`; `update-ref refs/remotes/origin/main` |
+| zero-node assertions before round 1 concern `.py` only | grep `resolved to zero tests` in the test file | `:647` (`src/probos/movable.py`), `:1097` (a `.py` case) |
+
+**Each SEARCH occurs exactly once at the base** (unchanged by round 1: the amendment edits REPLACE blocks only; grep with line numbers; CRLF hides `$`, so anchors were checked by unique first lines and read context):
 - P-1: `#: AD-1391 S1a (#1968) adds four` occurs only at `:197`; the block is `:200-202`.
 - P-2: `    "process-code",` as a tuple line occurs only at `:215`.
 - P-3: `SELECTOR_SELF_PATTERNS: tuple` occurs only at `:291`.
@@ -1576,6 +1658,7 @@ The consumers that must accept the change:
 | no test asserts `SELECTOR_SELF_PATTERNS` entries are tracked | grep `SELECTOR_SELF_PATTERNS` in `tests/` | none | yes; the two forward entries break nothing |
 | no test-selection row in the reference-projects list | grep `test.selection\|testmon\|ekstazi` (case-insensitive) in `docs/research/reference-projects.md` | 0 | yes |
 | no `TestMap` field named for open tracking already | read `:711-723` | eight fields, none for files opened | yes |
+| no other `.py` names `PROGRESS.md` as a whole literal (round 1) | grep `PROGRESS\.md` in `*.py` (count), then each hit | 6 files: the four whole-literal namers (section 13) plus `src/probos/cognitive/architect.py` (`"docs:PROGRESS.md"`, a key, not a path) and `tests/test_ad1184_ad_ledger.py` (`:7` a multi-line docstring, `:226` `"PROGRESS.md:1 AD-9999 deferred"`); `gen_ad_ledger.py`'s other four hits are docstring or message text | yes |
 
 **Not verified:** that every tracked `.py` parses under the venv's Python (no script was run). Step 2's measurement is the check, and a nonzero count is a hard stop.
 
@@ -1593,6 +1676,7 @@ Date used: 2026-11-30. The AD-1391 design consult did the broad review (pytest-c
 4. **An unparseable tracked `.py`** disables neutral for every data path and turns every test-less path into `data-read-by-code`. That is conservative. It is visible through `NameIndex.unreadable()` and S1b2's `unparsed .py files at tip` line.
 5. **`scripts/*.py` outside the gate tooling** is still `unknown-module` (the map measures `src/probos` only). The S1b2 reason table shows how often. A rule 3 analogue for loaded-by-path scripts is considered, deferred to after the probe.
 6. **Open-tracking evidence covers only paths that existed at the capture.** A data path created or renamed on main since the capture has no record, so with `data_readers` present and no name it would read neutral, even if a test now opens it through code. No live map has `data_readers` until S2, so nothing is neutral today. **S2's contract must close this:** neutral requires that the path existed in the map's base tree, and the audit hook records every tracked path a test opens, so that a missing key means "not opened".
+7. **Paths named only inside multi-line strings** (round 1). A literal whose raw value holds a newline names nothing, so a test that lists a path only in a multi-line string is not evidence. Such a path is full (`data-read-by-code` or `data-unmapped`) under v1 maps, and neutral only with open tracking, which records the real reader. Counting it would let prose stand in for the reader, which is the round 1 finding.
 
 ## 16. Review history (append-only)
 
@@ -1600,3 +1684,5 @@ Date used: 2026-11-30. The AD-1391 design consult did the broad review (pytest-c
   - **Needed from the orchestrator before S1b2 is drafted:** run `d:/ProbOS/.venv/Scripts/python.exe logs/architect/inputs/fallback_rate.py --tip 53fb5cfd68514e87c90a8b603abb086890e17078 --since "2026-11-10 00:00:00 +0000" --repo D:/ProbOS --list`, with `D:/ProbOS`'s working-tree `scripts/select_tests.py` at the AD-1270f blob `63580e668094d1ca298e2455a2b1e08373ea4274` (check with `git -C D:/ProbOS hash-object scripts/select_tests.py`). Report the merge count, which must be 79, and `F`, the "current path rules" full count. S1b2's command then carries `--expect-ad1270f F/79`.
   - **Done (2026-11-30, orchestrator):** the run at that tip and window read 79 merges and F = 79 (79 of 79 full under AD-1270f's path rules; reasons `unknown-module` 79, `blast-radius` 30, `change-deleted` 1; the selector blob was `63580e66...`). S1b2's command carries `--expect-ad1270f 79/79`.
 - **Rebased (2026-11-30, orchestrator).** S1a's first review (round 1) found two defects in S1a and the S1a prompt was amended in place (commit `434eb454`): `storage_code_sites` canonicalises class bases through the import aliases, and three test pins were added (S1a collects base + 36). The oracle applied this prompt's pairs P-1 to P-20 to the amended S1a result (temporary commit `a8b2fe05870ae331d4f86311a2d31e10e044132c`, tree `bf9a3d70030c5edfbce443c463f5f44e48c942f7`, never on a branch): every SEARCH still occurs exactly once, and the final blobs are `scripts/select_tests.py` `8172c4cd044e5a56eee12cbb1a13893ee28c3ee0`, `tests/test_ad1270f_impact_selector.py` `6dd48ea441d093504d416cbfed24ffb1ea56ac94`, `PROGRESS.md` `8d7d982c3d8030211fd49e496ca31f7ea694631b` and `DECISIONS.md` `882da2ac46275fe8f5d88ad52bdca7dbd8f5d3a1`. The Base blobs and the line citations in this prompt's header and sections 2, 13 and 14 refer to the earlier base. The amended S1a's blobs are `scripts/select_tests.py` `a254460d6f0d33cdfaa9cac15cd466f93da544b3` (2,170 lines) and `tests/test_ad1270f_impact_selector.py` `a84a20c1391f72c67e89b2233799668107f9d068` (2,281 lines): `storage_code_sites` grew by 6 lines, so citations after `:653` move by +6, and the test file's citations after the first inserted test move by the lines the S1a amendment added. The counts are unchanged (S1b1 collects its base + 31).
+- **Review round 1 (2026-11-30, Diff Reviewer gpt-6.1-sol): BLOCKED, 2 P2 + 2 P3, all new in S1b1, none a regression.** Candidate staged on base `192f193d` (main + amended S1a + this prompt), 189 collected = 158 + 31. Held: `main()` serialisation (`--select`, `--shadow --dry-run`), evidence union, neutral/absent tracking, undecodable tracked Python; live index 14.255 s, 3,108 reads, one git call, 0 unreadable; 30 of 31 new cases and all three modified tests fail against S1a (the Python-rename control passes); 11 differential `.py` probes identical to S1a; S1b2's 14 call sites accepted; facade AST extraction unchanged (42 patterns); `MAP_VERSION`, `capture_map`, `BLAST_RADIUS_PATTERNS`, `run_shadow` unchanged; ledger checks pass. Findings: (1) P2, `path_names` tested the newline after `.strip()`, so `"\ndata/catalog.json\n"` counted as naming and left a real reader out of a `selected` run; (2) P2, no test pinned property (b) for data evidence; (3) P3, "only ever selects more" is false (naming + valid opening evidence 4 of 5 nodes, absent or malformed 3 of 5); (4) P3, the `PROGRESS.md` namer count used the wrong definition.
+  - **Amendment (2026-11-30, `claude-architect`, drafting call; REPLACE blocks and prose only, no SEARCH changed):** P-7's line becomes `if not value or "\n" in node.value or len(value) > _LITERAL_MAX_LENGTH:` (everything else in `path_names` byte-identical). P-9's comment drops the false clause and keeps three lines. P-17 adds the `leading-newline` and `trailing-newline` cases, `test_naming_evidence_without_a_collected_node_falls_to_the_invariant` and `test_opening_evidence_without_a_collected_node_falls_to_the_invariant` (exact sole detail, each beside an `alpha.py` change that selects), and corrects the `test_load_map_reads_open_tracking_evidence` docstring. P-20's rule-3 bullet names the two code namers. Sections 2, 6, 7 (S1b-M18 to S1b-M20 and the rerun set), 10, 12, 13, 14 and 15 follow. Collected: base + 35 (193). P-19, the P-20 bullets other than the rule-3 one, and every S1b2 anchor are unchanged. Not run: pytest, any script, the mutation rows.
