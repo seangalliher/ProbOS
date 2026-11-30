@@ -15,6 +15,11 @@ prints one reply line: numbers measured from the sound, never samples. A request
 ``v`` other than 1 ends it (exit 4), and a profile or an import it cannot load ends it before any audio (exit 2). End of
 stdin before a request is exit 0. Logs go to stderr; library prints go there too.
 
+The Windows pipe rule: no thread blocks in a read of the inherited stdin pipe while anything else in the process can
+run (a blocked read stalls the next native import, numpy or librosa, for good). The request line is the only blocking
+read, on the main thread before any other thread starts; after it, ``stdin_reader`` watches the pipe by polling
+``PeekNamedPipe`` (``STDIN_POLL_S``), so ``watch_stdin`` never blocks in a read.
+
 Operator flags (the vessel never passes them): ``--clip WAV`` analyses a file and prints the reply, with no events;
 ``--capture-clip OUT --seconds N`` records the profile's channel to a 24-bit WAV, only under ``tools/hearing/clips/``;
 ``--devices`` lists the capture endpoints and opens nothing; ``--selftest`` synthesises its cases in memory, analyses
@@ -36,6 +41,7 @@ import argparse
 import functools
 import importlib.util
 import json
+import logging
 import math
 import os
 import queue
@@ -80,11 +86,16 @@ CAPTURE_BLOCKSIZE = 1024
 ANALYSIS_PACKAGES = ("librosa", "numba")  # what the analysis imports; checked before the input opens
 PORTAUDIO_UNSUPPORTED_CODES = (-9997, -9994)  # paInvalidSampleRate, paSampleFormatNotSupported
 POLL_S = 0.05
+STDIN_POLL_S = 0.05  # how long the stdin watcher waits between looks at an empty Windows pipe
+STDIN_CHUNK_BYTES = 4096
+FILE_TYPE_PIPE = 0x0003  # kernel32 GetFileType's answer for a pipe
+ERROR_BROKEN_PIPE = 109  # PeekNamedPipe's answer when the other end has closed: end of input
 YIN_MAX_CENTS = 50.0
 CLIP_LEVEL = 0.999  # a sample this close to full scale counts as clipped
 NOISE_FLOOR_PERCENTILE = 10.0
 CLIPS_DIR = Path(__file__).resolve().parents[1] / "tools" / "hearing" / "clips"
 _EPS = 1e-9  # float slack on the gate's accumulated seconds
+_logger = logging.getLogger("hearing_worker")  # unconfigured, logging's last-resort handler writes its WARNINGs to stderr
 
 # --level and --selftest.
 LEVEL_INTERVAL_S = 0.5  # one --level line per this many seconds of audio
@@ -1304,9 +1315,85 @@ class _Writer:
             raise _ClientGone() from exc
 
 
+def _pipe_poll(fd: int) -> Callable[[], int] | None:
+    """A function that counts the bytes waiting in the Windows pipe behind ``fd``, or None when ``fd`` is not one (a
+    file, the console, any other platform). ``ctypes`` and ``msvcrt`` are standard library, imported here and not at
+    module level; ``GetFileType`` is called here, once. The caller runs after the request line is read and before the
+    watcher starts, when no read is pending on the handle."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileType.argtypes = [wintypes.HANDLE]
+    kernel32.GetFileType.restype = wintypes.DWORD
+    kernel32.PeekNamedPipe.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPDWORD,
+    ]
+    kernel32.PeekNamedPipe.restype = wintypes.BOOL
+    handle = msvcrt.get_osfhandle(fd)
+    if kernel32.GetFileType(handle) != FILE_TYPE_PIPE:
+        return None
+
+    def waiting() -> int:
+        available = wintypes.DWORD()
+        if not kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(available), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return available.value
+
+    return waiting
+
+
+def stdin_reader(
+    fd: int,
+    *,
+    peek: Callable[[], int] | None = None,
+    read: Callable[[int, int], bytes] = os.read,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Callable[[], bytes]:
+    """The stdin watcher's read: what the listener sent next, or ``b""`` at the end of its pipe.
+
+    On Windows no thread may block in a read of an inherited pipe while anything else in the process can run: a thread
+    blocked in ``os.read`` stalls the next native import (numpy, librosa) for good. So on a Windows pipe each call
+    looks first: ``peek()`` is the number of bytes waiting; none, and it sleeps ``STDIN_POLL_S`` and looks again; some,
+    and it returns ``read(fd, min(waiting, STDIN_CHUNK_BYTES))``, which cannot block. A closed pipe
+    (``ERROR_BROKEN_PIPE``) is the end of input; any other error is logged once and also ends the input, so the
+    capture ends early. Anything else (a file, the console, POSIX) takes the blocking raw ``os.read``, unchanged (the
+    raw descriptor: no buffered-reader lock is held at interpreter exit).
+
+    ``peek`` None looks at ``fd``: it is the pipe's ``PeekNamedPipe`` on a Windows pipe, and otherwise the reader
+    blocks. A ``peek`` given always takes the pipe path, and raises ``OSError`` (``winerror`` the Win32 code) when it
+    cannot tell. The decision is made here, when called: call it after the request line is read and before the
+    watcher starts."""
+    poll = _pipe_poll(fd) if peek is None else peek
+    if poll is None:
+        return lambda: read(fd, STDIN_CHUNK_BYTES)
+
+    def read_chunk() -> bytes:
+        while True:
+            try:
+                waiting = poll()
+            except OSError as exc:
+                code = getattr(exc, "winerror", None)
+                if code != ERROR_BROKEN_PIPE:
+                    _logger.warning(
+                        "AD-1378: looking at stdin failed with Windows error %s; taking it as the end of input, so "
+                        "the capture ends now", code,
+                    )
+                return b""
+            if waiting > 0:
+                return read(fd, min(waiting, STDIN_CHUNK_BYTES))
+            sleep(STDIN_POLL_S)
+
+    return read_chunk
+
+
 def watch_stdin(read_chunk: Callable[[], bytes], stop: threading.Event) -> threading.Thread:
     """Sets ``stop`` when the pipe from the listener ends: closing it is how a capture is stopped early. Anything else
-    arriving on it is read and dropped (a listen is exactly one request)."""
+    arriving on it is read and dropped (a listen is exactly one request). ``read_chunk`` is ``stdin_reader``'s: on a
+    Windows pipe it never blocks in a read."""
 
     def watch() -> None:
         try:
@@ -1433,18 +1520,14 @@ def serve(
     analysis_check: Callable[[], str | None],
 ) -> int:
     """Reads the one request line (``stdin`` None is the process's own), answers it, returns the exit code: 0 after a
-    reply or at end of input before a request, 3 for a line it cannot read, 4 for a ``v`` that is not 1."""
+    reply or at end of input before a request, 3 for a line it cannot read, 4 for a ``v`` that is not 1. The request
+    line is the only blocking read: once it is read, the process's own stdin is watched through ``stdin_reader``."""
+    descriptor: int | None = None
     if stdin is None:
         reader: IO[bytes] = sys.stdin.buffer
         descriptor = sys.stdin.fileno()
-
-        def read_chunk() -> bytes:
-            return os.read(descriptor, 4096)  # the raw descriptor: no buffered-reader lock held at interpreter exit
     else:
         reader = stdin
-
-        def read_chunk() -> bytes:
-            return stdin.read(4096)
 
     raw = reader.readline(MAX_LINE_BYTES + 1)
     if not raw:
@@ -1461,6 +1544,7 @@ def serve(
         writer.send(build_refusal(exc.request_id, exc.code, exc.detail))
         return 0
     stop = threading.Event()
+    read_chunk = stdin_reader(descriptor) if descriptor is not None else functools.partial(reader.read, STDIN_CHUNK_BYTES)
     watch_stdin(read_chunk, stop)
     return listen(
         request, profile, stop=stop, writer=writer, log=log,

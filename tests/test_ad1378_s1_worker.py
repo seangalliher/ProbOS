@@ -9,7 +9,9 @@ import ast
 import importlib.util
 import io
 import json
+import logging
 import math
+import os
 import queue
 import subprocess
 import sys
@@ -371,6 +373,8 @@ def test_worker_imports_no_probos_and_only_stdlib_at_module_level(tmp_path: Path
     lazy = import_roots(source, in_functions=True)
     assert {"numpy", "sounddevice", "soundfile", "librosa"} <= lazy, "the loaders and helpers hold the third-party imports"
     assert "probos" not in lazy
+    # H3b: the Windows pipe helper imports ctypes and msvcrt when it runs, after the request line is read, never at module level
+    assert {"ctypes", "msvcrt"} <= lazy and not {"ctypes", "msvcrt"} & module_level
     # The premise: the same checker flags an import added on purpose to a scratch copy, however it is placed.
     offenders = {
         "import librosa": "librosa",
@@ -1271,6 +1275,245 @@ def test_a_failing_pipe_read_also_ends_the_wait() -> None:
     stopped = threading.Event()
     worker.watch_stdin(lambda: next(chunks), stopped).join(5)
     assert stopped.is_set(), "whatever follows the request is read and dropped until the pipe ends"
+
+
+# ---- the stdin watcher's reader: the Windows pipe rule (H3b, D-H3-1) --------------------------------------------
+
+
+def win_error(code: int) -> OSError:
+    """An ``OSError`` carrying a Win32 error code in ``winerror``, as ``ctypes.WinError`` makes one (set by hand, so that
+    these tests do not depend on the platform)."""
+    error = OSError(f"Windows error {code}")
+    error.winerror = code  # type: ignore[attr-defined]
+    return error
+
+
+class FakePipe:
+    """What ``stdin_reader`` is given in place of a pipe: ``peek`` answers from a script (the bytes waiting, or the error
+    to raise), ``read`` and ``sleep`` note their calls. ``read`` fails the test when nothing is waiting, as a real read of
+    an empty pipe would block."""
+
+    def __init__(self, script: list[int | OSError], data: bytes = b"") -> None:
+        self.script = iter(script)
+        self.waiting = 0
+        self.data = data
+        self.reads: list[tuple[int, int]] = []
+        self.sleeps: list[float] = []
+
+    def peek(self) -> int:
+        step = next(self.script)
+        if isinstance(step, OSError):
+            raise step
+        self.waiting = step
+        return step
+
+    def read(self, fd: int, count: int) -> bytes:
+        assert self.waiting > 0, "a read of an empty pipe blocks"
+        self.reads.append((fd, count))
+        return self.data[:count]
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+
+    def reader(self, fd: int = 7) -> Callable[[], bytes]:
+        return worker.stdin_reader(fd, peek=self.peek, read=self.read, sleep=self.sleep)
+
+
+def test_stdin_reader_never_reads_an_empty_pipe() -> None:
+    pipe = FakePipe([0, 0, 0, 5], data=b"hello")
+    assert pipe.reader()() == b"hello"
+    assert pipe.reads == [(7, 5)], "read is called once, when bytes are waiting"
+    assert pipe.sleeps == [worker.STDIN_POLL_S] * 3 and worker.STDIN_POLL_S == 0.05, "it looks again every 50 ms"
+
+
+def test_stdin_reader_reads_what_is_available_up_to_4096() -> None:
+    pipe = FakePipe([10_000, 100, 4096, 4097, 1], data=bytes(5000))
+    reader = pipe.reader(3)
+    chunks = [reader() for _ in range(5)]
+    assert pipe.reads == [(3, 4096), (3, 100), (3, 4096), (3, 4096), (3, 1)]
+    assert [len(chunk) for chunk in chunks] == [4096, 100, 4096, 4096, 1] and pipe.sleeps == []
+
+
+def test_stdin_reader_broken_pipe_is_end_of_input_and_stops_the_watch(caplog: pytest.LogCaptureFixture) -> None:
+    stop = threading.Event()
+    pipe = FakePipe([3, win_error(109)], data=b"abc")  # ERROR_BROKEN_PIPE: what is waiting is read first
+    with caplog.at_level(logging.WARNING, logger="hearing_worker"):
+        watcher = worker.watch_stdin(pipe.reader(), stop)
+        watcher.join(10)
+    assert not watcher.is_alive() and stop.is_set(), "a closed pipe is the end of input: the watch sets stop"
+    assert pipe.reads == [(7, 3)] and pipe.sleeps == []
+    assert caplog.records == [], "a closed pipe is how a capture is stopped, not a problem to report"
+    assert FakePipe([win_error(109)]).reader()() == b""
+
+
+def test_stdin_reader_other_error_ends_with_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    pipe = FakePipe([win_error(5)])  # ERROR_ACCESS_DENIED, say
+    with caplog.at_level(logging.WARNING, logger="hearing_worker"):
+        assert pipe.reader()() == b""
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING and "Windows error 5" in record.getMessage()
+    assert pipe.reads == [] and pipe.sleeps == []
+    stop = threading.Event()
+    with caplog.at_level(logging.WARNING, logger="hearing_worker"):
+        worker.watch_stdin(FakePipe([win_error(232)]).reader(), stop).join(10)  # ERROR_NO_DATA is not a closed pipe here
+    assert stop.is_set() and "Windows error 232" in caplog.records[-1].getMessage()
+
+
+def test_stdin_reader_blocks_on_a_file_console_or_posix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[tuple[int, int]] = []
+
+    def read(fd: int, count: int) -> bytes:
+        reads.append((fd, count))
+        return b"typed"
+
+    def never(*args: Any) -> Any:
+        raise AssertionError("the blocking path has nothing to look at and nothing to wait for")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sys, "platform", "linux")
+        assert worker.stdin_reader(7, read=read, sleep=never)() == b"typed"
+    assert reads == [(7, 4096)], "the raw descriptor, 4096 bytes: the read the watcher always made"
+    if sys.platform == "win32":
+        request = tmp_path / "request.txt"
+        request.write_bytes(b"one line\n")
+        for kind, target in (("a file", request), ("the console's kind: a character device", os.devnull)):
+            fd = os.open(target, os.O_RDONLY)
+            try:
+                reads.clear()
+                assert worker.stdin_reader(fd, read=read, sleep=never)() == b"typed", kind
+                assert reads == [(fd, 4096)], kind
+            finally:
+                os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PeekNamedPipe is Windows's")
+def test_stdin_reader_polls_a_real_pipe_and_sees_it_close(caplog: pytest.LogCaptureFixture) -> None:
+    read_fd, write_fd = os.pipe()
+    sent: list[bool] = []
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        assert len(sleeps) <= 3, "the reader never saw what the listener sent"
+        os.write(write_fd, b"abc")  # the listener sends something while the reader waits
+        sent.append(True)
+
+    def read(fd: int, count: int) -> bytes:
+        assert sent, "a read of an empty pipe blocks: the reader must look first"
+        return os.read(fd, count)
+
+    try:
+        reader = worker.stdin_reader(read_fd, read=read, sleep=sleep)
+        found: list[bytes] = []
+        looking = threading.Thread(target=lambda: found.append(reader()), daemon=True)  # a reader that spins must fail this test, not hang it
+        looking.start()
+        looking.join(10)
+        assert not looking.is_alive(), "the pipe was empty: the reader must wait and look again, not spin"
+        assert found == [b"abc"] and sleeps == [worker.STDIN_POLL_S], "it found the pipe empty, waited, looked again"
+        os.write(write_fd, b"xyz")
+        assert reader() == b"xyz" and len(sleeps) == 1, "bytes already waiting are read without a wait"
+        os.close(write_fd)
+        write_fd = -1
+        with caplog.at_level(logging.WARNING, logger="hearing_worker"):
+            assert reader() == b"" and reader() == b"", "the closed pipe is the end of input, however often it is asked"
+        assert caplog.records == []
+    finally:
+        os.close(read_fd)
+        if write_fd >= 0:
+            os.close(write_fd)
+
+
+def test_serve_reads_its_own_stdin_through_stdin_reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    trace: list[str] = []
+    asked = threading.Event()
+
+    class Stdin(io.BytesIO):
+        def readline(self, size: int | None = -1) -> bytes:
+            trace.append("request line read")
+            return super().readline(size)
+
+    def reader_for(fd: int, **injected: Any) -> Callable[[], bytes]:
+        trace.append(f"stdin_reader({fd})")
+
+        def end_of_input() -> bytes:
+            asked.set()
+            return b""
+
+        return end_of_input
+
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=Stdin(request_line()), fileno=lambda: 7))
+    monkeypatch.setattr(worker, "stdin_reader", reader_for)
+    capture, analysis = FakeCapture(trace), FakeAnalysis(trace)
+    code = worker.serve(
+        loaded_profile(tmp_path), None, worker._Writer(TraceStream(trace)), io.StringIO(),
+        capture_loader=lambda profile: capture, analysis_loader=lambda: analysis, analysis_check=lambda: None,
+    )
+    assert code == 0 and asked.wait(10), "the watcher reads through stdin_reader, not os.read"
+    assert trace[:3] == ["request line read", "stdin_reader(7)", "start"], "made after the request line, before the capture"
+
+
+NATIVE_IMPORT_CHILD = """
+import importlib.util, sys, threading
+
+spec = importlib.util.spec_from_file_location("hearing_worker_in_child", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+stop, entered = threading.Event(), threading.Event()
+read_chunk = module.stdin_reader(0)
+
+
+def watched():
+    entered.set()
+    return read_chunk()
+
+
+module.watch_stdin(watched, stop)
+entered.wait(10)
+import numpy  # a native import, with the watcher reading the open pipe
+print("imported", flush=True)
+stop.wait(60)
+print("stopped" if stop.is_set() else "still watching", flush=True)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the stall is an inherited Windows pipe's")
+def test_open_pipe_watch_lets_a_native_import_finish(tmp_path: Path) -> None:
+    """A real child, a real pipe the parent keeps open. A watcher blocked in ``os.read(0)`` stalls the child's next
+    native import for good (measured at H3); the polling reader lets it finish, and ends when the pipe closes."""
+    lines: queue.Queue[str] = queue.Queue()
+    errors = tmp_path / "child-stderr.txt"
+    with errors.open("wb") as stderr:
+        child = subprocess.Popen(
+            [sys.executable, "-I", "-c", NATIVE_IMPORT_CHILD, str(WORKER_PATH)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+        )
+    assert child.stdin is not None and child.stdout is not None
+
+    def pump() -> None:
+        for raw in child.stdout:  # type: ignore[union-attr]
+            lines.put(raw.decode("ascii").strip())
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    def next_line(seconds: float, expected: str) -> None:
+        try:
+            line = lines.get(timeout=seconds)
+        except queue.Empty:
+            pytest.fail(
+                f"no {expected!r} from the child within {seconds:g} s while its stdin pipe stayed open "
+                f"(a watcher blocked in a read stalls a native import); child stderr: {errors.read_text(errors='replace')!r}"
+            )
+        assert line == expected, errors.read_text(errors="replace")
+
+    try:
+        next_line(30.0, "imported")
+        child.stdin.close()  # the listener's way of stopping a capture
+        next_line(10.0, "stopped")
+        assert child.wait(timeout=10) == 0, errors.read_text(errors="replace")
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
 
 
 class FakeLibrosa:
