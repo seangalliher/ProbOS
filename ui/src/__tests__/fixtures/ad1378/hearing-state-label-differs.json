@@ -1,0 +1,22 @@
+{
+  "agents": [
+    {
+      "agent_id": "counselor-0",
+      "agent_type": "counselor",
+      "callsign": "Ezri",
+      "hearing": "on",
+      "muted": false,
+      "mute_changed_at": null,
+      "mute_durable": true,
+      "problem": null,
+      "listening": false,
+      "listen_id": null,
+      "listen_started_at": null
+    }
+  ],
+  "input": {
+    "label": "Line 3+4",
+    "device": "Analog (3+4) (RME Babyface Pro)",
+    "channel": 1
+  }
+}

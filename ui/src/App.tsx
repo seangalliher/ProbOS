@@ -36,9 +36,11 @@ import { WorkspacePanel } from './components/workspace/WorkspacePanel';
 import { ApprovalsCenterPanel } from './components/approvals/ApprovalsCenterPanel';
 import { useSettingsStore } from './store/useSettingsStore';
 import CameraLiveIndicator from './components/perception/CameraLiveIndicator';
+import HearingStatus from './components/perception/HearingStatus';
 import CameraPreviewPanel from './components/perception/CameraPreviewPanel';
 import { stopCameraStream } from './hooks/useCameraStream';
 import { startVoiceActivity, stopVoiceActivity } from './audio/voiceActivity';
+import { speechMicGuard } from './audio/speechMicGuard';
 
 // AD-944: the top-center "HXI panels" toolbar was retired — its nine launches
 // now live in the Bridge command stations (communications / personnel / science /
@@ -103,7 +105,7 @@ export default function App() {
       stopVoiceActivity();
       return;
     }
-    void startVoiceActivity();
+    void startVoiceActivity({ guard: speechMicGuard });
     return () => { stopVoiceActivity(); };
   }, [vadEnabled]);
 
@@ -134,6 +136,8 @@ export default function App() {
       <McpAppsPanel />
       <BrowserWorkstationPanel />
       <CameraLiveIndicator />
+      {/* AD-1378 S1-H (#1935): hearing on/muted, the listening indicator and the speech mic, always visible. */}
+      <HearingStatus />
       <CameraPreviewPanel />
       {/* AD-1201: the approve/deny experience. BF-710 mounted the two panels in a
           fixed top-right stack at `top: 12, right: 12` — the exact position of the

@@ -717,6 +717,31 @@ describe('issue1367 actual worker module over MessageChannel', () => {
     } finally { await harness.cleanup(); }
   });
 
+  it('actual worker drops repeated music tags through the extracted filter (AD-1378 S-2)', async () => {
+    const asr = Object.assign(vi.fn(async (_samples: Float32Array, options: { chunk_callback: (chunk: { text: string }) => void }) => {
+      options.chunk_callback({ text: '[Music] [Music]' });
+      return { text: '[Music] [Music]' };
+    }), { dispose: vi.fn(async () => {}) });
+    hoisted.pipeline.mockReset().mockImplementation(async () => asr);
+    const harness = await actualWorkerHarness();
+    try {
+      const scope = Symbol();
+      const transcript = vi.fn();
+      onTransformersTranscript(transcript, scope);
+      armTransformersStt(scope);
+      const tap = hoisted.captured.handler;
+      tap.onSpeechStart(0);
+      tap.onFrame(new Float32Array([1, 2]), 16000);
+      tap.onSpeechEnd(1);
+      await vi.waitFor(() => expect(harness.replies.filter(reply => reply.type === 'complete')).toHaveLength(1));
+      expect(asr).toHaveBeenCalledTimes(1);
+      // The marker never reaches a consumer: the worker settles the job with its empty final transcript.
+      expect(harness.replies.filter(reply => reply.type === 'transcript').map(reply => reply.text)).toEqual(['']);
+      expect(transcript.mock.calls).toEqual([['']]);
+      assertCorrelated(harness);
+    } finally { await harness.cleanup(); }
+  });
+
   it('validates request data and settles a running job on shutdown without late chunk delivery', async () => {
     let resolveInference!: (output: { text: string }) => void;
     let chunk!: (output: { text: string }) => void;

@@ -1,0 +1,9 @@
+{
+  "agent_id": "counselor-0",
+  "listen_id": "listen-1",
+  "listening": false,
+  "input_label": "Analog (3+4) (RME Babyface Pro)",
+  "channel": 1,
+  "started_at": "2026-12-01T18:00:00Z",
+  "ended_by": "phrase_end"
+}

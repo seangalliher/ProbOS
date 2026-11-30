@@ -22,6 +22,8 @@ import { isWorkspaceRoom } from './components/workspace/isWorkspaceRoom';
 import { resolveProfileThreadId } from './components/profile/profileThreadResolution';
 import { stopCameraStream } from './hooks/useCameraStream';
 import { startVoiceActivity, stopVoiceActivity } from './audio/voiceActivity';
+import { speechMicGuard } from './audio/speechMicGuard';
+import { useHearingLifecycle } from './components/perception/useHearingLifecycle';
 import { useSettingsStore } from './store/useSettingsStore';
 
 const AMBER = '#f0b060';
@@ -50,6 +52,8 @@ function switchToFull(): void {
 
 export default function CompactApp(): ReactElement {
   useWebSocket();
+  // AD-1378 S1-H: the compact root renders no hearing state, but its speech mic needs the same lifecycle.
+  useHearingLifecycle();
 
   const conversationRef = useRef<HTMLDivElement>(null);
   const agents = useStore((s) => s.agents);
@@ -135,7 +139,7 @@ export default function CompactApp(): ReactElement {
       stopVoiceActivity();
       return;
     }
-    void startVoiceActivity();
+    void startVoiceActivity({ guard: speechMicGuard });
     return () => { stopVoiceActivity(); };
   }, [vadEnabled]);
 

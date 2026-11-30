@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "code": "mute_not_durable",
+    "applied_until_restart": true
+  }
+}

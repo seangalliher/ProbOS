@@ -83,6 +83,9 @@ export interface SpeechEvent {
    *  Absent on every other utterance's 'end', which is always its last. The
    *  arbiter's wait for an entry ignores an 'end' whose `final` is `false`. */
   final?: boolean;
+  /** AD-1378 S2-H (#1935): on a server-path 'start' only, this sentence's expected playing time in ms
+   *  (the synthesizer's duration at the profile's rate). Absent when unknown. */
+  expected_ms?: number;
 }
 type SpeechListener = (e: SpeechEvent) => void;
 
@@ -801,7 +804,10 @@ async function _playPreparedSpeech(
         if (fireEnd) _fire({ type: 'end', agent_id, utterance: synth, source: 'server', utterance_id, ..._finalField(last, utterance_id) });
         resolve();
       };
-      audio.addEventListener('play', () => _fire({ type: 'start', agent_id, utterance: synth, source: 'server', utterance_id }));
+      audio.addEventListener('play', () => _fire({
+        type: 'start', agent_id, utterance: synth, source: 'server', utterance_id,
+        ...(prepared.playMs > 0 ? { expected_ms: prepared.playMs } : {}),
+      }));
       audio.addEventListener('playing', () => _notePlaying(utterance_id));
       audio.addEventListener('ended', () => {
         _sentenceEndedAt = { id: utterance_id, at: _voiceNow() };

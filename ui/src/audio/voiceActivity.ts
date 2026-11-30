@@ -34,6 +34,25 @@ interface VadOptions {
   minSpeechMs?: number;
   /** Score threshold; default 0.5 mirrors common Silero examples. */
   scoreThreshold?: number;
+  /** AD-1378 S1-H (#1935): checked after getUserMedia, before anything is wired. A refusal stops
+   *  the stream and leaves the loop unarmed. Absent: today's behaviour, byte for byte. */
+  guard?: SpeechMicGuard;
+}
+
+/**
+ * AD-1378 S1-H (#1935) — a veto on the opened speech microphone. ``check`` sees the stream
+ * ``getUserMedia`` returned and answers whether speech capture may arm on it (it may be async:
+ * the hearing state is read from the vessel). ``released`` is called when the loop stops.
+ * Both receive the owner of the startup they belong to: a check whose owner is no longer current
+ * publishes nothing, and a release clears only what that owner published.
+ */
+export interface SpeechMicOwner {
+  current(): boolean;
+}
+
+export interface SpeechMicGuard {
+  check(stream: MediaStream, owner?: SpeechMicOwner): Promise<boolean>;
+  released(owner?: SpeechMicOwner): void;
 }
 
 /**
@@ -96,9 +115,17 @@ interface LoopState {
   // BF-308: production capture chain — null in jsdom / test pumps.
   source: MediaStreamAudioSourceNode | null;
   workletNode: AudioWorkletNode | null;
+  // AD-1378 S1-H: the guard this loop was armed under, told when the loop stops.
+  guard: SpeechMicGuard | null;
+  guardOwner: SpeechMicOwner;
 }
 
 let _state: LoopState | null = null;
+
+// A loop that was stopped, replaced or latched off takes no further step of the frame it issued.
+function _loopStale(loop: LoopState): boolean {
+  return loop !== _state || !loop.active || loop.endpointOff;
+}
 
 /**
  * Internal: drive a single frame through the pipeline. Exported as a
@@ -106,9 +133,19 @@ let _state: LoopState | null = null;
  * actual ``MediaStream``.
  */
 export async function _processFrame(buffer: Float32Array, now: number = Date.now()): Promise<void> {
-  if (!_state || !_state.active || !_state.session) return;
-  if (_state.endpointOff) return;
-  const score = await _state.session.score(buffer);
+  const loop = _state;
+  if (!loop || !loop.active || !loop.session) return;
+  if (loop.endpointOff) return;
+  // The loop that issued this frame may have been stopped, replaced or latched off while the score
+  // was pending: such a frame is discarded, and nothing below may touch a loop other than ``loop``.
+  let score: number;
+  try {
+    score = await loop.session.score(buffer);
+  } catch (error) {
+    if (_loopStale(loop)) return;
+    throw error;
+  }
+  if (_loopStale(loop)) return;
   // AD-705a PCM tap — fan out the raw frame to any subscribers after
   // scoring so AD-760's barge-in detector receives the per-frame
   // Silero score without re-running the model. Subscribers cannot
@@ -116,6 +153,7 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
   // pre-AD-760 subscribers (e.g. whisperStt) continue to ignore it.
   if (_pcmSubscribers.size > 0) {
     for (const handler of _pcmSubscribers) {
+      if (_loopStale(loop)) return;
       try {
         handler.onFrame(buffer, SAMPLE_RATE, score);
       } catch {
@@ -124,16 +162,19 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
       }
     }
   }
+  // A handler may have stopped the loop: the rest of this frame is dropped.
+  if (_loopStale(loop)) return;
   // AD-705a speech-boundary fan-out: track threshold crossings
   // independently of the main loop's sustained-speech window so STT
   // consumers can window utterances at the same cadence Silero hears
   // them.
   if (_pcmSubscribers.size > 0) {
-    const aboveThreshold = score >= _state.options.scoreThreshold;
+    const aboveThreshold = score >= loop.options.scoreThreshold;
     if (aboveThreshold && !_speechActiveForTap) {
       _speechActiveForTap = true;
       _silenceStartAt = null;
       for (const handler of _pcmSubscribers) {
+        if (_loopStale(loop)) return;
         try {
           handler.onSpeechStart?.(now);
         } catch {
@@ -155,6 +196,7 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
         _speechActiveForTap = false;
         _silenceStartAt = null;
         for (const handler of _pcmSubscribers) {
+          if (_loopStale(loop)) return;
           try {
             handler.onSpeechEnd?.(now);
           } catch {
@@ -164,24 +206,24 @@ export async function _processFrame(buffer: Float32Array, now: number = Date.now
       }
     }
   }
-  if (score >= _state.options.scoreThreshold) {
-    if (_state.speechStartedAt === null) {
-      _state.speechStartedAt = now;
+  if (_loopStale(loop)) return;
+  if (score >= loop.options.scoreThreshold) {
+    if (loop.speechStartedAt === null) {
+      loop.speechStartedAt = now;
       return;
     }
-    const heldFor = now - _state.speechStartedAt;
-    if (heldFor >= _state.options.minSpeechMs) {
+    const heldFor = now - loop.speechStartedAt;
+    if (heldFor >= loop.options.minSpeechMs) {
       // Fire once; reset the window so the next event needs to re-arm.
-      _state.speechStartedAt = null;
-      await _emitSpeechEvent();
+      loop.speechStartedAt = null;
+      await _emitSpeechEvent(loop);
     }
   } else {
-    _state.speechStartedAt = null;
+    loop.speechStartedAt = null;
   }
 }
 
-async function _emitSpeechEvent(): Promise<void> {
-  if (!_state) return;
+async function _emitSpeechEvent(loop: LoopState): Promise<void> {
   // Update the local Zustand slice immediately so the SPEECH badge
   // flashes regardless of the network round-trip outcome (honest UX —
   // the browser heard the speech even if the backend is offline).
@@ -191,8 +233,10 @@ async function _emitSpeechEvent(): Promise<void> {
     // Tier-2: missing setter (unit-test seam without the store) is
     // never fatal — the network POST is the load-bearing side effect.
   }
+  // A store subscriber of the note may have stopped the loop.
+  if (_loopStale(loop)) return;
   const body: Record<string, string> = { source: 'vad' };
-  if (_state.options.agent) body.agent = _state.options.agent;
+  if (loop.options.agent) body.agent = loop.options.agent;
   try {
     const resp = await fetch('/api/perception/voice-activity', {
       method: 'POST',
@@ -200,7 +244,7 @@ async function _emitSpeechEvent(): Promise<void> {
       body: JSON.stringify(body),
     });
     if (resp.status === 503) {
-      _state.endpointOff = true;
+      loop.endpointOff = true;
     }
   } catch {
     // Tier-2: transient network failure — keep the loop armed. The
@@ -227,18 +271,81 @@ function _scheduleNextTick(): void {
  * Returns ``false`` when honest-degraded (runtime absent, mic denied,
  * etc.); returns ``true`` when armed.
  */
-export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
-  if (_state && _state.active) return true;
+export function startVoiceActivity(opts: VadOptions = {}): Promise<boolean> {
+  if (_state && _state.active) return Promise.resolve(true);
+  // AD-1378 S1-H: a second call while a startup is pending joins it (one getUserMedia).
+  if (_pending) return _pending;
+  const generation = ++_generation;
+  const startup: Promise<boolean> = _startup(opts, generation).finally(() => {
+    if (_pending === startup) _pending = null;
+  });
+  _pending = startup;
+  return startup;
+}
+
+// AD-1378 S1-H: ``stopVoiceActivity`` bumps the generation; a startup that finds its own
+// generation stale after an ``await`` releases what it acquired and returns false.
+let _generation = 0;
+let _pending: Promise<boolean> | null = null;
+
+async function _startup(opts: VadOptions, generation: number): Promise<boolean> {
   const options = {
     agent: opts.agent,
     minSpeechMs: opts.minSpeechMs ?? 400,
     scoreThreshold: opts.scoreThreshold ?? 0.5,
   };
-  const session = await createVadSession();
+  const cancelled = (): boolean => generation !== _generation;
+  const owner: SpeechMicOwner = { current: () => !cancelled() };
+  let stream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let workletNode: AudioWorkletNode | null = null;
+  let session: VadSession | null = null;
+  // Releases exactly what this startup has acquired so far; ``guardAnswered`` is set once the
+  // guard's check has returned, so a cancelled startup tells the guard it no longer holds the mic.
+  const abandon = (guardAnswered: boolean): false => {
+    try {
+      source?.disconnect();
+    } catch {
+      // Tier-2.
+    }
+    try {
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        workletNode.disconnect();
+      }
+    } catch {
+      // Tier-2.
+    }
+    try {
+      stream?.getTracks().forEach((t) => t.stop());
+    } catch {
+      // Tier-2: track.stop() throwing during teardown is non-actionable.
+    }
+    try {
+      void audioCtx?.close();
+    } catch {
+      // Tier-2: closing an already-closed context throws.
+    }
+    try {
+      session?.destroy();
+    } catch {
+      // Tier-2.
+    }
+    if (guardAnswered) {
+      try {
+        opts.guard?.released(owner);
+      } catch {
+        // Tier-2: a guard that throws must not keep the startup from releasing.
+      }
+    }
+    return false;
+  };
+  session = await createVadSession();
   if (!session) {
     return false;
   }
-  let stream: MediaStream | null = null;
+  if (cancelled()) return abandon(false);
   try {
     const md = (globalThis as any).navigator?.mediaDevices;
     if (!md || typeof md.getUserMedia !== 'function') {
@@ -259,9 +366,29 @@ export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean
     session.destroy();
     return false;
   }
+  if (cancelled()) return abandon(false);
+  // AD-1378 S1-H (#1935): the guard sees the opened device before anything is wired. A refusal
+  // (or a guard that throws) releases the microphone and leaves the loop unarmed.
+  if (opts.guard) {
+    let armed = false;
+    try {
+      armed = stream !== null && (await opts.guard.check(stream, owner));
+    } catch {
+      armed = false;
+    }
+    if (cancelled()) return abandon(true);
+    if (!armed) {
+      try {
+        stream?.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Tier-2: track.stop() throwing on a refused stream is non-actionable.
+      }
+      session.destroy();
+      return false;
+    }
+  }
   // AudioContext is best-effort in jsdom; absent context still leaves the
   // loop in the "armed for ``_processFrame`` test driver" state.
-  let audioCtx: AudioContext | null = null;
   try {
     const Ctor = (globalThis as any).AudioContext
       ?? (globalThis as any).webkitAudioContext;
@@ -278,12 +405,12 @@ export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean
   // it. jsdom does not implement AudioWorklet, so addModule throws —
   // we honest-degrade to the test-pump path (``_processFrame`` direct
   // invocation) without disabling the loop.
-  let source: MediaStreamAudioSourceNode | null = null;
-  let workletNode: AudioWorkletNode | null = null;
   if (audioCtx && stream && typeof (audioCtx as any).audioWorklet?.addModule === 'function') {
     try {
       const workletUrl = (await import('./pcmCaptureWorklet.js?url')).default;
+      if (cancelled()) return abandon(true);
       await (audioCtx as any).audioWorklet.addModule(workletUrl);
+      if (cancelled()) return abandon(true);
       source = audioCtx.createMediaStreamSource(stream);
       workletNode = new AudioWorkletNode(audioCtx, 'pcm-capture');
       workletNode.port.onmessage = (e: MessageEvent) => {
@@ -303,6 +430,7 @@ export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean
       workletNode.connect(muteGain);
       muteGain.connect(audioCtx.destination);
     } catch (err) {
+      if (cancelled()) return abandon(true);
       // Tier-2: worklet wiring failure leaves the mic stream open + the
       // loop "armed" so test pumps still work, but production capture is
       // dead. Logged so operators can diagnose (BF-307 retro: silent
@@ -324,6 +452,8 @@ export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean
     pendingTimer: null,
     source,
     workletNode,
+    guard: opts.guard ?? null,
+    guardOwner: owner,
   };
   _scheduleNextTick();
   return true;
@@ -333,6 +463,9 @@ export async function startVoiceActivity(opts: VadOptions = {}): Promise<boolean
  * Stop the loop and release the mic. Idempotent.
  */
 export function stopVoiceActivity(): void {
+  // AD-1378 S1-H: cancels a pending startup as well as stopping a running loop.
+  _generation += 1;
+  _pending = null;
   if (!_state) return;
   _state.active = false;
   if (_state.pendingTimer) {
@@ -368,6 +501,12 @@ export function stopVoiceActivity(): void {
     _state.session?.destroy();
   } catch {
     // Tier-2.
+  }
+  // AD-1378 S1-H: tell the guard this loop no longer holds the microphone.
+  try {
+    _state.guard?.released(_state.guardOwner);
+  } catch {
+    // Tier-2: a guard that throws must not keep the loop from stopping.
   }
   _state = null;
 }
