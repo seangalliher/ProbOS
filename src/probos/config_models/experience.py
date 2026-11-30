@@ -826,6 +826,65 @@ class SpatialExplorerConfig(BaseModel):
     spatial_layout_path: str = ""  # empty → resolves to config/ontology/spatial.yaml then to _DEFAULT_LAYOUT
 
 
+class MusicConfig(BaseModel):
+    """AD-1378 (#1935) S0 -- the music host behind the expressive-output faculty and the play_synth_phrase tool, off by default.
+
+    The operator installs the host with ``scripts/musichost-fetch.ps1`` (``tools/musichost/``,
+    gitignored) and keeps the machine, instrument and engine settings in that directory's
+    ``host.json``, which only the worker reads, so none of them is a field here. Relative paths
+    anchor to the ProbOS install root, never the process CWD (AD-1025), as ``tts.kokoro``'s do.
+    The tool also needs ``dm_agentic.enabled`` and ``creative_expression.enabled``.
+    """
+
+    enabled: bool = False
+    """The master switch. ``false`` offers the music tool to no agent."""
+
+    crew_allowlist: list[str] = Field(default_factory=list)
+    """The crew roles (an ``agent_type``, for example ``counselor``) that are offered
+    ``play_synth_phrase`` when ``enabled`` is true. Empty by default, so enabling the host names
+    no one. A misspelt role matches no crew member and offers the tool to no one."""
+
+    python_path: str = "tools/musichost/venv/Scripts/python"
+    """The interpreter of the operator's music-host venv, which cannot import ``probos``."""
+
+    host_config_path: str = "tools/musichost/host.json"
+    """The operator's instrument profile: engine, instrument, output device, control map,
+    parameter overrides and safety limits."""
+
+    max_phrase_seconds: float = Field(default=45.0, gt=0.0, le=120.0, allow_inf_nan=False)
+    """The longest take, in seconds, counting the count-in, the phrase and the one-second tail.
+    At most 120: the host's render margin is sized for that ceiling."""
+
+    @field_validator("python_path", "host_config_path")
+    @classmethod
+    def _paths_can_name_a_file(cls, value: str) -> str:
+        """A path is non-blank and holds no NUL character, which no file system accepts."""
+        if not value.strip() or "\x00" in value:
+            raise ValueError("music: a path must be non-blank and must not contain a NUL character")
+        return value
+
+    @field_validator("crew_allowlist")
+    @classmethod
+    def _entries_are_role_names(cls, value: list[str]) -> list[str]:
+        """An entry is an ``agent_type``: lowercase letters, digits and ``_``, at most 64
+        characters, not a name AD-741 treats as a secret field, and listed once."""
+        seen: set[str] = set()
+        for role in value:
+            if not _ROLE_NAME.fullmatch(role):
+                raise ValueError(f"music.crew_allowlist: {role!r} is not a role name (an agent_type)")
+            if is_secret_field_id(role):
+                # The config API reads a list as one leaf and would not hide an entry; the rule keeps
+                # one role name valid here and in tts.kokoro.agent_voices, which it does hide.
+                raise ValueError(
+                    f"music.crew_allowlist: {role!r} contains secret, token, password, api_key or "
+                    "private_key, which tts.kokoro.agent_voices refuses for a role name too (AD-741)"
+                )
+            if role in seen:
+                raise ValueError(f"music.crew_allowlist: {role!r} is listed more than once")
+            seen.add(role)
+        return value
+
+
 class TTSConfig(BaseModel):
     """AD-738 — Server-side TTS backend selection.
 
