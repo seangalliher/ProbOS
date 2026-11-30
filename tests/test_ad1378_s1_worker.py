@@ -2101,3 +2101,503 @@ def test_the_double_exits_like_the_worker(tmp_path: Path) -> None:
     assert run(request_line().replace(REQUEST_ID.encode(), b"short")) == 3
     assert run(request_line(), "--frames", str(tmp_path / "none.json")) == 2
     assert run(request_line(), "--fail", "not_a_code") == 2
+
+
+# ---- --selftest and --level (H3) --------------------------------------------------------------------------------
+
+NO_DEVICE: dict[str, Any] = {"meter_loader": unexpected_loader, "devices_loader": unexpected_loader, "clip_writer": unexpected_loader}
+SELFTEST_NAMES = [
+    "tone-g3", "tone-d4", "tone-a4", "tone-e5", "tone-a4-plus-7-cents", "tone-a4-minus-13-cents", "reattack-four-notes",
+    "silence",
+]
+
+
+def selftest_run(argv: list[str] | None = None, analysis: Any = None, **kwargs: Any) -> tuple[int, list[dict[str, Any]], str, Any]:
+    trace: list[str] = []
+    fake = FakeAnalysis(trace) if analysis is None else analysis
+    code, lines, log = run_main(["--selftest"] if argv is None else argv, trace=trace, analysis=fake, **NO_DEVICE, **kwargs)
+    return code, lines, log, fake
+
+
+@pytest.fixture(scope="module")
+def selftest_cases() -> dict[str, Any]:
+    return {case.name: case for case in worker.selftest_cases()}
+
+
+def tree(root: Path) -> dict[str, bytes | None]:
+    return {str(path.relative_to(root)): (path.read_bytes() if path.is_file() else None) for path in sorted(root.rglob("*"))}
+
+
+def test_selftest_prints_every_case_with_its_frames_and_ground_truth() -> None:
+    code, lines, log, analysis = selftest_run()
+    assert (code, log) == (0, "")
+    assert [line["case"] for line in lines] == SELFTEST_NAMES
+    assert all(set(line) == {"case", "truth", "reply"} for line in lines)
+    truths = {line["case"]: line["truth"] for line in lines}
+    held = [truths[name] for name in SELFTEST_NAMES[:6]]
+    assert [(t["notes"][0]["midi"], t["notes"][0]["cents"]) for t in held] == [
+        (55, 0.0), (62, 0.0), (69, 0.0), (76, 0.0), (69, 7.0), (69, -13.0),
+    ]
+    assert all(t["kind"] == "tone" and (t["notes"][0]["start_s"], t["notes"][0]["dur_s"]) == (0.0, 3.0) for t in held)
+    assert [(n["midi"], n["start_s"], n["dur_s"]) for n in truths["reattack-four-notes"]["notes"]] == [
+        (69, 0.3, 0.7), (69, 1.0, 0.7), (76, 1.7, 0.7), (76, 2.4, 0.7),
+    ]
+    assert (truths["silence"]["kind"], truths["silence"]["notes"]) == ("silence", [])
+    ids = [line["reply"]["id"] for line in lines]
+    assert len(set(ids)) == 8 and all(re_id(value) for value in ids)
+    for line, seconds in zip(lines, (3.0,) * 6 + (3.4, 2.0), strict=True):
+        reply = line["reply"]
+        assert reply["ok"] is True and reply["engine"] == "librosa"
+        assert (reply["window"]["captured_s"], reply["window"]["ended_by"], reply["window"]["overflows"]) == (seconds, "max_seconds", 0)
+        assert reply["window"]["gate_dbfs"] == -45.0
+        assert reply["frames"]["hop_s"] == round(512 / 44100, 4) and reply["frames"]["f0_hz"][0] is None
+    assert analysis.calls == [(len(case.samples), 44100, 175.0, 1760.0) for case in worker.selftest_cases()]
+    waits = [line["reply"]["window"]["waited_s"] for line in lines]
+    assert waits[:6] == [0.0] * 6, "a tone is sound from its first block"
+    assert 0.3 - 1024 / RATE <= waits[6] <= 0.3 + 1024 / RATE, "the sequence's wait is the gate's: the first block loud enough"
+    assert waits[7] == 2.0, "silence has no first sound: the wait is the whole capture"
+
+
+def test_selftest_gate_is_the_profiles_when_given_and_the_default_otherwise(tmp_path: Path) -> None:
+    _, lines, _, _ = selftest_run()
+    assert {line["reply"]["window"]["gate_dbfs"] for line in lines} == {-45.0}
+    quiet_room = profile_dict(gate={"sound_dbfs": -52.0, "min_sound_s": 0.2, "phrase_gap_s": 1.5}, pitch={"fmin_hz": 300.0, "fmax_hz": 400.0})
+    code, lines, _, analysis = selftest_run(["--selftest", "--profile", str(write_profile(tmp_path, quiet_room))])
+    assert code == 0 and {line["reply"]["window"]["gate_dbfs"] for line in lines} == {-52.0}
+    assert {call[2:] for call in analysis.calls} == {(175.0, 1760.0)}, "the profile's pitch range is not the self-test's"
+    bad = write_profile(tmp_path, profile_dict(volume=1), "bad.json")
+    code, lines, log, _ = selftest_run(["--selftest", "--profile", str(bad)])
+    assert (code, lines) == (2, []) and log == "hearing.json: volume: is not a hearing.json v1 key\n"
+
+
+def test_selftest_opens_no_device_and_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "keep.txt").write_text("kept", encoding="utf-8")
+    before = tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code, lines, _, _ = selftest_run()  # the capture, meter, devices and clip-writer loaders all fail the test if called
+    assert code == 0 and len(lines) == 8
+    assert tree(tmp_path) == before
+
+
+def test_selftest_levels_sit_on_the_right_side_of_the_default_gate(selftest_cases: dict[str, Any]) -> None:
+    gate = worker.DEFAULT_SOUND_DBFS
+
+    def level(case: str, first: float, last: float) -> float:
+        samples = selftest_cases[case].samples
+        return worker.block_dbfs(samples[int(first * RATE):int(last * RATE)])
+
+    for name in SELFTEST_NAMES[:6]:
+        truth = selftest_cases[name].truth
+        assert truth["tone_dbfs"] == truth["tone_min_dbfs"] == -25.0 and truth["noise_dbfs"] == -55.0
+        assert level(name, 0.5, 2.5) == pytest.approx(-25.0, abs=0.1), "the tone, 20 dB above the gate"
+        assert level(name, 0.5, 2.5) - gate >= 19.0
+    sequence = selftest_cases["reattack-four-notes"]
+    assert sequence.truth["tone_dbfs"] == -25.0 and sequence.truth["tone_min_dbfs"] == -37.0 and sequence.truth["noise_dbfs"] == -55.0
+    assert sequence.truth["tone_min_dbfs"] - gate >= 7.0 and gate - sequence.truth["noise_dbfs"] >= 9.0
+    lead_in, tail = level("reattack-four-notes", 0.0, 0.28), level("reattack-four-notes", 3.12, 3.4)
+    assert lead_in == pytest.approx(-55.0, abs=0.3) and tail == pytest.approx(-55.0, abs=0.3), "noise alone, 10 dB below the gate"
+    samples = sequence.samples
+    for note in sequence.truth["notes"]:
+        start = int((note["start_s"] + 0.03) * RATE)
+        blocks = [worker.block_dbfs(samples[at:at + 1024]) for at in range(start, start + int(0.65 * RATE) - 1024, 1024)]
+        assert min(blocks) > gate + 5.0, "every block of every note, down to the end of its fade, is above the gate"
+    assert not selftest_cases["silence"].samples.any() and selftest_cases["silence"].truth["noise_dbfs"] == -200.0
+    assert len(selftest_cases["silence"].samples) == 2 * RATE
+
+
+def test_selftest_tones_are_a_fundamental_and_eight_harmonics_at_one_over_k(selftest_cases: dict[str, Any]) -> None:
+    def amplitude(case: str, hz: float) -> float:
+        samples = selftest_cases[case].samples[int(0.5 * RATE):int(2.5 * RATE)].astype(np.float64)
+        seconds = (np.arange(len(samples)) + int(0.5 * RATE)) / RATE
+        return float(2.0 * abs(np.sum(samples * np.exp(-2j * np.pi * hz * seconds))) / len(samples))
+
+    for name, hz in (("tone-g3", 195.9977), ("tone-a4", 440.0), ("tone-e5", 659.2551), ("tone-a4-plus-7-cents", 441.7827)):
+        fundamental = amplitude(name, hz)
+        for order in range(2, 10):
+            assert amplitude(name, order * hz) / fundamental == pytest.approx(1.0 / order, rel=0.01), (name, order)
+        assert amplitude(name, 10 * hz) / fundamental < 0.001, "nothing above the eighth harmonic"
+    assert amplitude("tone-a4-plus-7-cents", 441.7827) > 5 * amplitude("tone-a4-plus-7-cents", 440.0)
+    assert amplitude("tone-a4-minus-13-cents", 436.7084) > 5 * amplitude("tone-a4-minus-13-cents", 440.0)
+    attack = selftest_cases["tone-a4"].samples
+
+    def rms(first: float, last: float) -> float:
+        return float(np.sqrt(np.mean(attack[int(first * RATE):int(last * RATE)].astype(np.float64) ** 2)))
+
+    steady = rms(0.5, 1.0)
+    assert rms(0.0205, 0.0205 + 4 / 440) / steady == pytest.approx(0.5, abs=0.1), "a 50 ms ramp is half way at 25 ms"
+    assert rms(0.0, 0.005) / steady < 0.15 and rms(0.06, 0.06 + 16 / 440) / steady == pytest.approx(1.0, abs=0.03)
+
+
+def test_selftest_sequence_is_struck_again_at_each_known_onset(selftest_cases: dict[str, Any]) -> None:
+    samples = selftest_cases["reattack-four-notes"].samples
+
+    def level(first: float, last: float) -> float:
+        return worker.block_dbfs(samples[int(first * RATE):int(last * RATE)])
+
+    notes = selftest_cases["reattack-four-notes"].truth["notes"]
+    for note in notes:
+        onset = note["start_s"]
+        assert level(onset + 0.015, onset + 0.03) - level(onset - 0.03, onset - 0.015) >= 8.0, onset
+        assert 8.0 <= level(onset + 0.05, onset + 0.1) - level(onset + 0.6, onset + 0.68) <= 12.0, "each note fades, then is struck"
+    assert [round(second["start_s"] - first["start_s"], 4) for first, second in zip(notes, notes[1:])] == [0.7, 0.7, 0.7]
+
+
+def test_selftest_is_the_same_every_run() -> None:
+    first, second = worker.selftest_cases(), worker.selftest_cases()
+    assert [case.name for case in first] == SELFTEST_NAMES
+    assert all(a.samples.dtype == np.float32 and np.array_equal(a.samples, b.samples) and a.truth == b.truth for a, b in zip(first, second))
+
+
+def test_selftest_a_case_the_analysis_cannot_do_is_a_refusal_and_the_rest_still_print() -> None:
+    class Flaky(FakeAnalysis):
+        def analyse(self, samples: Any, sample_rate: int, fmin_hz: float, fmax_hz: float) -> dict[str, Any]:
+            super().analyse(samples, sample_rate, fmin_hz, fmax_hz)
+            if len(self.calls) == 3:
+                raise RuntimeError("pyin blew up")
+            if len(self.calls) == 5:
+                raise worker.WorkerError("unsupported", "too many frames")
+            return canned_result()
+
+    code, lines, log, _ = selftest_run(analysis=Flaky([]))
+    assert code == 0 and len(lines) == 8
+    assert [line["reply"]["ok"] for line in lines] == [True, True, False, True, False, True, True, True]
+    assert lines[2]["reply"] == {
+        "v": 1, "id": f"{3:032x}", "ok": False, "error": "analysis_failed", "detail": "RuntimeError: pyin blew up",
+    }
+    assert (lines[4]["reply"]["error"], lines[4]["reply"]["detail"]) == ("unsupported", "too many frames")
+    assert "pyin blew up" in log
+
+
+def test_selftest_without_its_packages_is_exit_2_with_one_line_and_no_output() -> None:
+    def no_librosa() -> Any:
+        raise ModuleNotFoundError("No module named 'librosa'")
+
+    code, lines, log = run_main(["--selftest"], analysis_loader=no_librosa, **NO_DEVICE)
+    assert (code, lines) == (2, []) and log.count("\n") == 1 and "librosa" in log
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--profile", "p.json", "--level"],
+        ["--profile", "p.json", "--level", "--seconds", "0.5"],
+        ["--profile", "p.json", "--level", "--seconds", "61"],
+        ["--profile", "p.json", "--level", "--seconds", "nan"],
+        ["--level", "--seconds", "5"],
+        ["--profile", "p.json", "--level", "--clip", "a.wav"],
+        ["--profile", "p.json", "--level", "--capture-clip", "x.wav", "--seconds", "5"],
+        ["--selftest", "--seconds", "3"],
+        ["--selftest", "--clip", "a.wav"],
+        ["--profile", "p.json", "--selftest", "--devices"],
+        ["--profile", "p.json", "--selftest", "--level", "--seconds", "5"],
+    ],
+)
+def test_level_and_selftest_usage_errors_exit_2(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as usage:
+        worker.main(argv)
+    assert usage.value.code == 2
+
+
+def level_run(
+    tmp_path: Path, script: list[Any], *, seconds: str = "1", channel: int = 1, sd: Any = None, **input_overrides: Any,
+) -> tuple[int, list[dict[str, Any]], str, Any, list[Any]]:
+    sd = FakeSounddevice(script=script) if sd is None else sd
+    meters: list[Any] = []
+
+    def meter_loader(profile: Any) -> Any:
+        meters.append(worker.load_meter(profile, sounddevice=sd))
+        return meters[-1]
+
+    profile = write_profile(tmp_path, profile_dict(input={**profile_dict()["input"], "channel": channel, **input_overrides}))
+    code, lines, log = run_main(["--level", "--seconds", seconds, "--profile", str(profile)], meter_loader=meter_loader)
+    return code, lines, log, sd, meters
+
+
+def test_level_prints_each_channels_loudest_block_twice_a_second_then_a_summary(tmp_path: Path) -> None:
+    loud, quiet = stereo_block(0.1, 0.001), stereo_block(0.001, 0.001)
+    script = [quiet] * 10 + [loud] + [quiet] * 33  # 44 blocks: a second of audio; one loud block in the first half second
+    code, lines, log, sd, _ = level_run(tmp_path, script)
+    assert (code, log) == (0, "")
+    assert lines[:2] == [
+        {"line": "level", "t_s": 0.5, "block_rms_dbfs": [-20.0, -60.0]},
+        {"line": "level", "t_s": 1.0, "block_rms_dbfs": [-60.0, -60.0]},
+    ], "a row is each channel's loudest block of its half second; device channel 1 first"
+    assert len(lines) == 3 and lines[2]["line"] == "summary"
+    assert {key: value for key, value in lines[2].items() if key != "line"} == {
+        "channel": 1, "channels_open": 2, "sample_rate": 44100, "exclusive": False, "seconds": 1.0,
+        "noise_floor_dbfs": -60.0, "loudest_dbfs": -20.0, "suggested_gate_dbfs": -45.0, "overflows": 0,
+    }
+    assert sd.streams[0].calls == ["start", "stop", "close"]
+
+
+def test_level_shows_every_half_second_and_a_last_partial_one() -> None:
+    meter_rows: list[dict[str, Any]] = []
+    levels = worker._Levels(2, 0, int(1.3 * RATE), RATE)
+    block = stereo_block(0.01, 0.0)
+    for _ in range(56):
+        levels.on_block(block, BLOCK, None, SimpleNamespace(input_overflow=False))
+    while not levels.rows.empty():
+        meter_rows.append(levels.rows.get_nowait())
+    assert [row["t_s"] for row in meter_rows] == [0.5, 1.0, 1.3]
+    assert levels.done.is_set() and levels.samples == int(1.3 * RATE)
+    levels.on_block(block, BLOCK, None, SimpleNamespace(input_overflow=False))
+    assert levels.rows.empty() and levels.samples == int(1.3 * RATE), "a block after the end is ignored"
+
+
+@pytest.mark.parametrize(
+    ("amplitude", "floor", "suggested"),
+    [(0.001, -60.0, -45.0), (0.01, -40.0, -25.0), (0.1, -20.0, -10.0), (0.5, -6.0, -10.0), (0.0, -200.0, -90.0)],
+)
+def test_level_suggests_the_noise_floor_plus_fifteen_db_within_the_gate_range(
+    tmp_path: Path, amplitude: float, floor: float, suggested: float,
+) -> None:
+    code, lines, _, _, _ = level_run(tmp_path, [stereo_block(amplitude, 0.3)] * 44)
+    assert code == 0
+    summary = lines[-1]
+    assert (summary["noise_floor_dbfs"], summary["suggested_gate_dbfs"]) == (floor, suggested)
+    assert worker.GATE_MARGIN_DB == 15.0 and worker.GATE_SOUND_DBFS_RANGE == (-90.0, -10.0)
+
+
+def test_level_noise_floor_is_the_tenth_percentile_of_the_profile_channels_blocks(tmp_path: Path) -> None:
+    quiet, loud = stereo_block(0.001, 0.0), stereo_block(0.1, 0.0)
+    code, lines, _, _, _ = level_run(tmp_path, [quiet] * 6 + [loud] * 38)  # 6 of 44 blocks are quiet: 13.6 %
+    assert code == 0 and lines[-1]["noise_floor_dbfs"] == -60.0 and lines[-1]["loudest_dbfs"] == -20.0
+    code, lines, _, _, _ = level_run(tmp_path, [quiet] * 5 + [loud] * 39)  # rank 4.3 of 44: a third of the way up from -60 to -20 dB, as numpy
+    assert code == 0 and lines[-1]["noise_floor_dbfs"] == -48.0
+    code, lines, _, _, _ = level_run(tmp_path, [quiet] * 4 + [loud] * 40)  # 4 quiet blocks are 9.1 %: below the 10th percentile
+    assert code == 0 and lines[-1]["noise_floor_dbfs"] == -20.0
+
+
+def test_level_reads_the_profiles_channel_for_the_floor_and_shows_both(tmp_path: Path) -> None:
+    script = [stereo_block(0.1, 0.001)] * 44
+    _, first, _, _, _ = level_run(tmp_path, script, channel=1)
+    _, second, _, _, _ = level_run(tmp_path, script, channel=2)
+    assert first[0]["block_rms_dbfs"] == second[0]["block_rms_dbfs"] == [-20.0, -60.0], "every channel, whichever the profile names"
+    assert (first[-1]["channel"], first[-1]["noise_floor_dbfs"], first[-1]["suggested_gate_dbfs"]) == (1, -20.0, -10.0)
+    assert (second[-1]["channel"], second[-1]["noise_floor_dbfs"], second[-1]["suggested_gate_dbfs"]) == (2, -60.0, -45.0)
+
+
+def test_level_counts_overflows_and_keeps_no_audio(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 44, overflow_blocks=(3, 9))
+    work = tmp_path / "work"
+    work.mkdir()
+    before = tree(work)
+    code, lines, _, _, meters = level_run(tmp_path, [], sd=sd)
+    assert code == 0 and lines[-1]["overflows"] == 2
+    levels = meters[0]._levels
+    assert not any(isinstance(value, np.ndarray) for value in vars(levels).values()), "levels only: no sample is kept"
+    assert levels.rows.empty() and all(type(block) is float for block in levels.blocks) and len(levels.blocks) == 44
+    assert tree(work) == before
+
+
+class FaithfulSounddevice(FakeSounddevice):
+    """``WasapiSettings`` takes only the keywords the real ``sounddevice.WasapiSettings`` takes, and each call is recorded."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.settings_calls: list[dict[str, Any]] = []
+
+    def WasapiSettings(self, **kwargs: Any) -> Any:  # noqa: N802 - sounddevice's own name
+        unexpected = set(kwargs) - {"exclusive", "auto_convert", "explicit_sample_format"}
+        if unexpected:
+            raise TypeError(f"WasapiSettings() got an unexpected keyword argument {sorted(unexpected)[0]!r}")
+        self.settings_calls.append(kwargs)
+        return SimpleNamespace(**kwargs)
+
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.made: list[tuple[int, int, int]] = []
+
+    def make(self, channels: int, column: int, rate: int) -> Any:
+        self.made.append((channels, column, rate))
+        return self
+
+    def on_block(self, indata: Any, frames: int, time_info: Any, status: Any) -> None:
+        pass
+
+
+OPEN_VARIANTS = [
+    ({}, INPUT_INDEX, 1, 44100, {"exclusive": False}),
+    ({"channel": 2}, INPUT_INDEX, 2, 44100, {"exclusive": False}),
+    ({"exclusive": True, "sample_rate": 48000}, INPUT_INDEX, 1, 48000, {"exclusive": True}),
+    ({"device": "Microphone (BRIO)", "host_api": "wasapi"}, 3, 1, 48000, {"exclusive": False}),
+    ({"device": "Microphone (BRIO)", "host_api": "mme"}, 0, 1, 48000, None),
+]
+
+
+def test_the_faithful_sounddevice_refuses_a_keyword_the_pinned_wasapi_settings_does_not_have() -> None:
+    with pytest.raises(TypeError, match="grow_on_underrun"):
+        FaithfulSounddevice().WasapiSettings(exclusive=False, grow_on_underrun=True)
+    assert FaithfulSounddevice().WasapiSettings(exclusive=True, auto_convert=False, explicit_sample_format=False).exclusive is True
+
+
+@pytest.mark.parametrize(("overrides", "index", "channel", "rate", "settings"), OPEN_VARIANTS)
+def test_the_one_endpoint_opening_path_gives_the_stream_exactly_the_profiles_endpoint(
+    tmp_path: Path, overrides: dict[str, Any], index: int, channel: int, rate: int, settings: dict[str, Any] | None,
+) -> None:
+    spec = loaded_profile(tmp_path, input={**profile_dict()["input"], **overrides})["input"]
+    sd, sink = FaithfulSounddevice(), RecordingSink()
+    opened = worker.open_endpoint(sd, spec, sink.make)
+    assert sd.settings_calls == ([] if settings is None else [settings])
+    (stream,) = sd.streams
+    assert stream.kwargs == {
+        "device": index, "channels": 2, "samplerate": rate, "dtype": "float32", "blocksize": worker.CAPTURE_BLOCKSIZE,
+        "extra_settings": None if settings is None else SimpleNamespace(**settings), "callback": sink.on_block,
+    }
+    assert stream.calls == ["start"] and sink.made == [(2, channel - 1, rate)]
+    assert (opened.stream, opened.sink, opened.channels, opened.rate) == (stream, sink, 2, rate)
+
+
+def test_the_one_endpoint_opening_path_refuses_and_cleans_up_as_the_capture_always_did(tmp_path: Path) -> None:
+    def refusal(overrides: dict[str, Any], sd: Any) -> tuple[Any, RecordingSink]:
+        spec = loaded_profile(tmp_path, input={**profile_dict()["input"], **overrides})["input"]
+        sink = RecordingSink()
+        with pytest.raises(worker.WorkerError) as caught:
+            worker.open_endpoint(sd, spec, sink.make)
+        return caught.value, sink
+
+    for overrides in ({"device": "Not here"}, {"channel": 3}, {"device": "Microphone (BRIO)", "host_api": "mme", "exclusive": True}):
+        sd = FaithfulSounddevice()
+        error, sink = refusal(overrides, sd)
+        assert (sd.streams, sink.made, sd.settings_calls) == ([], [], []), overrides
+        assert error.code == ("unsupported" if "exclusive" in overrides else "device_unavailable"), overrides
+        assert ("needs the WASAPI host API" in error.detail) == ("exclusive" in overrides)
+    busy = FaithfulSounddevice(refuse_open=True)
+    error, _ = refusal({}, busy)
+    assert error.code == "device_busy" and busy.streams[0].calls == ["start", "close"], "a stream that failed to start is closed"
+
+
+@pytest.mark.parametrize("consumer", ["capture", "meter"])
+def test_the_capture_and_the_level_meter_both_open_through_the_one_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, consumer: str,
+) -> None:
+    profile = loaded_profile(tmp_path)
+    sd = FaithfulSounddevice(script=[stereo_block(0.1, 0.1)] * 3)
+    calls: list[tuple[Any, Any]] = []
+    real = worker.open_endpoint
+
+    def spy(given_sd: Any, spec: Any, make_sink: Any) -> Any:
+        calls.append((given_sd, spec))
+        return real(given_sd, spec, make_sink)
+
+    monkeypatch.setattr(worker, "open_endpoint", spy)
+    if consumer == "capture":
+        facts = worker.load_capture(profile, sounddevice=sd).start(1.0, a_gate("window_end"))
+    else:
+        facts = worker.load_meter(profile, sounddevice=sd).start(1.0)
+    assert calls == [(sd, profile["input"])] and len(sd.streams) == 1
+    assert (facts["channel"], facts["channels_open"], facts["sample_rate"], facts["exclusive"]) == (1, 2, RATE, False)
+
+
+def test_level_refusals_are_exit_2_with_one_stderr_line_and_no_summary(tmp_path: Path) -> None:
+    class Refusing(FakeSounddevice):
+        def InputStream(self, **kwargs: Any) -> Any:  # noqa: N802
+            raise FakePortAudioError("Invalid sample rate [PaErrorCode -9997]", -9997)
+
+    cases: list[tuple[dict[str, Any], Any, str]] = [
+        ({"device": "Not here"}, FakeSounddevice(), "device_unavailable"),
+        ({"channel": 3}, FakeSounddevice(), "device_unavailable"),
+        ({}, FakeSounddevice(refuse_open=True), "device_busy"),
+        ({"sample_rate": 96000}, Refusing(), "unsupported"),
+        ({}, FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 5, lose_after_script=True), "device_lost"),
+    ]
+    for overrides, sd, code_word in cases:
+        code, lines, log, _, _ = level_run(tmp_path, [], seconds="5", sd=sd, **overrides)
+        assert code == 2 and log.count("\n") == 1 and f"--level failed: {code_word}:" in log, (overrides, log)
+        assert not any(line.get("line") == "summary" for line in lines)
+    clip_profile = write_profile(tmp_path, profile_dict(input={"clip": str(tmp_path / "a.wav")}), "clip.json")
+    code, lines, log = run_main(["--level", "--seconds", "5", "--profile", str(clip_profile)], meter_loader=unexpected_loader)
+    assert (code, lines) == (2, []) and "input.clip" in log and log.count("\n") == 1
+
+    def no_sounddevice(profile: Any) -> Any:
+        raise ModuleNotFoundError("No module named 'sounddevice'")
+
+    code, lines, log = run_main(["--level", "--seconds", "5", "--profile", str(write_profile(tmp_path))], meter_loader=no_sounddevice)
+    assert (code, lines) == (2, []) and "sounddevice" in log and log.count("\n") == 1
+
+
+def test_level_a_stream_that_delivers_too_little_ends_at_the_deadline_with_what_it_has(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 10)  # 0.23 s of the 1 s asked for, and the stream stays up
+    meter = worker.load_meter(loaded_profile(tmp_path), sounddevice=sd)
+    meter.start(1.0)
+    ticks = iter([0.0, 100.0])
+    rows: list[dict[str, Any]] = []
+    summary = meter.finish(rows.append, clock=lambda: next(ticks))
+    assert rows == [] and summary["seconds"] == round(10 * BLOCK / RATE, 4) and summary["noise_floor_dbfs"] == -20.0
+    assert sd.streams[0].calls == ["start", "stop", "close"]
+    empty = worker.load_meter(loaded_profile(tmp_path), sounddevice=FakeSounddevice(script=[]))
+    empty.start(1.0)
+    ticks = iter([0.0, 100.0])
+    with pytest.raises(worker.WorkerError) as nothing:
+        empty.finish(rows.append, clock=lambda: next(ticks))
+    assert nothing.value.code == "device_lost" and "no audio" in nothing.value.detail
+    with pytest.raises(worker.WorkerError) as unstarted:
+        worker.load_meter(loaded_profile(tmp_path), sounddevice=FakeSounddevice()).finish(rows.append)
+    assert unstarted.value.code == "device_lost"
+
+
+def test_level_close_problems_are_logged_not_fatal(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 44, close_error=OSError("gone"))
+    code, lines, log, _, _ = level_run(tmp_path, [], sd=sd)
+    assert code == 0 and lines[-1]["line"] == "summary"
+    assert log == "AD-1378: the input did not close cleanly: OSError: gone\n"
+
+
+def test_level_lines_are_plain_ascii_json_and_nothing_else_reaches_stdout(tmp_path: Path) -> None:
+    trace: list[str] = []
+    stdout = TraceStream(trace)
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.001)] * 44)
+    profile = write_profile(tmp_path)
+    worker.main(
+        ["--level", "--seconds", "1", "--profile", str(profile)], stdin=io.BytesIO(b""), stdout=stdout, log=io.StringIO(),
+        meter_loader=lambda p: worker.load_meter(p, sounddevice=sd),
+    )
+    raw = stdout.getvalue()
+    assert raw.isascii() and raw.endswith(b"\n") and b" " not in raw
+    assert [json.loads(line)["line"] for line in raw.splitlines()] == ["level", "level", "summary"]
+
+
+def frame_pitches(result: dict[str, Any]) -> tuple[Any, Any]:
+    f0 = np.asarray(result["f0_hz"], dtype=np.float64)
+    return f0, np.arange(len(f0)) * result["analysis"]["hop_length"] / worker.SELFTEST_RATE
+
+
+def test_pyin_selftest_tones_within_two_cents() -> None:
+    pytest.importorskip("librosa")
+    analysis = worker.load_analysis()
+    for case in worker.selftest_cases()[:6]:
+        note = case.truth["notes"][0]
+        result = analysis.analyse(case.samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
+        f0, times = frame_pitches(result)
+        held = (times >= 0.5) & (times <= 2.5)
+        voiced = held & np.isfinite(f0)
+        assert voiced.sum() >= 0.9 * held.sum(), f"{case.name}: the tone is voiced throughout"
+        cents = 1200.0 * np.log2(f0[voiced] / note["hz"])
+        assert np.all(np.abs(cents) < 50.0), f"{case.name}: no octave or semitone error in any frame"
+        assert abs(float(np.median(cents))) <= 2.0, f"{case.name}: {float(np.median(cents)):+.2f} cents"
+        assert result["analysis"]["refined_fraction"] > 0.9, "YIN refines a clean harmonic tone"
+
+
+def test_onsets_selftest_within_25_ms() -> None:
+    pytest.importorskip("librosa")
+    from probos.audio.hearing.features import FrameTrack, segment
+
+    analysis = worker.load_analysis()
+    case = next(case for case in worker.selftest_cases() if case.name == "reattack-four-notes")
+    result = analysis.analyse(case.samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
+    track = FrameTrack(
+        hop_s=result["analysis"]["hop_length"] / worker.SELFTEST_RATE,
+        f0_hz=tuple(None if math.isnan(value) else value for value in result["f0_hz"]),
+        voiced_p=tuple(result["voiced_p"]),
+        rms_dbfs=tuple(result["rms_dbfs"]),
+    )
+    notes = [note for phrase in segment(track, result["onsets_s"], gate_dbfs=worker.DEFAULT_SOUND_DBFS) for note in phrase.notes]
+    truth = case.truth["notes"]
+    assert len(notes) == len(truth) == 4, "four notes heard: none missed and none extra"
+    for heard, expected in zip(notes, truth, strict=True):
+        assert heard.midi == expected["midi"]
+        assert abs(heard.start_s - expected["start_s"]) <= 0.025, (heard.start_s, expected["start_s"])
+    silence = next(case for case in worker.selftest_cases() if case.name == "silence")
+    quiet = analysis.analyse(silence.samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
+    assert not any(value > -150.0 for value in quiet["rms_dbfs"]) and quiet["onsets_s"] == []

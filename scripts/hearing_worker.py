@@ -17,7 +17,10 @@ stdin before a request is exit 0. Logs go to stderr; library prints go there too
 
 Operator flags (the vessel never passes them): ``--clip WAV`` analyses a file and prints the reply, with no events;
 ``--capture-clip OUT --seconds N`` records the profile's channel to a 24-bit WAV, only under ``tools/hearing/clips/``;
-``--devices`` lists the capture endpoints and opens nothing.
+``--devices`` lists the capture endpoints and opens nothing; ``--selftest`` synthesises its cases in memory, analyses
+them and prints each case's frames and ground truth (no device, no file, and ``--profile`` only for its gate);
+``--level --seconds N`` reads the profile's input for N seconds and prints each channel's level twice a second, then
+the profile channel's noise floor and a suggested ``gate.sound_dbfs`` (it opens the device, keeps no audio).
 
 License posture: this file imports only the standard library at module level. numpy (BSD-3-Clause), sounddevice (MIT,
 with PortAudio, MIT-style) and soundfile (BSD-3-Clause, bundling libsndfile, LGPL-2.1-or-later) are imported inside
@@ -35,6 +38,7 @@ import importlib.util
 import json
 import math
 import os
+import queue
 import re
 import sys
 import threading
@@ -81,6 +85,33 @@ CLIP_LEVEL = 0.999  # a sample this close to full scale counts as clipped
 NOISE_FLOOR_PERCENTILE = 10.0
 CLIPS_DIR = Path(__file__).resolve().parents[1] / "tools" / "hearing" / "clips"
 _EPS = 1e-9  # float slack on the gate's accumulated seconds
+
+# --level and --selftest.
+LEVEL_INTERVAL_S = 0.5  # one --level line per this many seconds of audio
+LEVEL_GRACE_S = 5.0  # how long past --seconds a stream that delivers too little is waited for
+GATE_MARGIN_DB = 15.0  # the suggested gate.sound_dbfs: the profile channel's noise floor plus this
+SELFTEST_RATE = 44100
+SELFTEST_PITCH_HZ = (175.0, 1760.0)  # the example profile's range, whatever range the operator's profile names
+SELFTEST_TONE_DBFS = -25.0  # a tone's RMS at its loudest: 20 dB above the default gate
+SELFTEST_NOISE_BELOW_DB = 30.0  # the white noise under every tone and under the sequence: -55 dBFS, 10 dB below the default gate
+SELFTEST_HARMONICS = 8  # on top of the fundamental, at 1/k
+SELFTEST_ATTACK_S = 0.05
+SELFTEST_TONE_S = 3.0
+SELFTEST_SILENCE_S = 2.0
+SELFTEST_SEED = 1378
+SELFTEST_TONES = (  # (name, MIDI number, cents from it)
+    ("tone-g3", 55, 0.0),
+    ("tone-d4", 62, 0.0),
+    ("tone-a4", 69, 0.0),
+    ("tone-e5", 76, 0.0),
+    ("tone-a4-plus-7-cents", 69, 7.0),
+    ("tone-a4-minus-13-cents", 69, -13.0),
+)
+SELFTEST_SEQUENCE = (69, 69, 76, 76)  # A4 A4 E5 E5: a repeated note is the hard re-attack
+SELFTEST_NOTE_S = 0.7  # each note is struck, fades by SELFTEST_NOTE_DECAY_DB and is struck again: no silence between
+SELFTEST_NOTE_ATTACK_S = 0.015
+SELFTEST_NOTE_DECAY_DB = 12.0
+SELFTEST_LEAD_S = 0.3  # noise alone before the first note and after the last
 
 # hearing.json v1.
 LABEL_MAX_CHARS = 60
@@ -665,6 +696,99 @@ def measure_window(samples: Any, frame_dbfs: Any) -> dict[str, Any]:
     return {"peak_dbfs": to_dbfs(peak), "noise_floor_dbfs": floor, "clipped": peak >= CLIP_LEVEL}
 
 
+# ---- the self-test's cases (numpy, imported inside each body) ----------------------------------------------------
+
+
+class SelftestCase(NamedTuple):
+    """One synthetic input and what it is. ``truth`` is plain JSON: ``kind`` (tone, sequence or silence), ``notes`` (each
+    ``midi``, ``cents``, ``hz``, ``start_s`` and ``dur_s``), ``tone_dbfs`` (the tone's RMS at its loudest), ``tone_min_dbfs``
+    (at its quietest while a note sounds) and ``noise_dbfs`` (the RMS of the noise under it)."""
+
+    name: str
+    samples: Any
+    truth: dict[str, Any]
+
+
+def midi_hz(midi: int, cents: float = 0.0) -> float:
+    """The frequency of a MIDI number plus ``cents``: equal temperament, A4 = 440 Hz."""
+    return 440.0 * 2.0 ** ((midi - 69) / 12.0 + cents / 1200.0)
+
+
+def _harmonics(np: Any, hz: float, count: int) -> Any:
+    """``count`` samples of the fundamental plus ``SELFTEST_HARMONICS`` harmonics at 1/k, at ``SELFTEST_TONE_DBFS`` RMS."""
+    orders = np.arange(1, SELFTEST_HARMONICS + 2)
+    phase = 2.0 * math.pi * hz * np.arange(count)[:, None] * orders[None, :] / SELFTEST_RATE
+    wave = (np.sin(phase) / orders).sum(axis=1)
+    return wave * (10.0 ** (SELFTEST_TONE_DBFS / 20.0) / math.sqrt(float((1.0 / orders**2).sum()) / 2.0))
+
+
+def _noise(np: Any, rng: Any, count: int) -> Any:
+    """White noise of exactly ``SELFTEST_NOISE_BELOW_DB`` below ``SELFTEST_TONE_DBFS``, in RMS."""
+    noise = rng.standard_normal(count)
+    return noise * (10.0 ** ((SELFTEST_TONE_DBFS - SELFTEST_NOISE_BELOW_DB) / 20.0) / math.sqrt(float(np.mean(noise * noise))))
+
+
+def _truth_note(midi: int, cents: float, start_s: float, dur_s: float) -> dict[str, Any]:
+    return {"midi": midi, "cents": cents, "hz": round(midi_hz(midi, cents), 4), "start_s": start_s, "dur_s": dur_s}
+
+
+def _tone_case(np: Any, name: str, midi: int, cents: float, seed: int) -> SelftestCase:
+    count = int(round(SELFTEST_TONE_S * SELFTEST_RATE))
+    attack = np.minimum(np.arange(count) / (SELFTEST_ATTACK_S * SELFTEST_RATE), 1.0)
+    noise = _noise(np, np.random.default_rng(seed), count)
+    truth = {
+        "kind": "tone",
+        "notes": [_truth_note(midi, cents, 0.0, SELFTEST_TONE_S)],
+        "tone_dbfs": SELFTEST_TONE_DBFS,
+        "tone_min_dbfs": SELFTEST_TONE_DBFS,
+        "noise_dbfs": _db(block_dbfs(noise)),
+    }
+    return SelftestCase(name, (_harmonics(np, midi_hz(midi, cents), count) * attack + noise).astype(np.float32), truth)
+
+
+def _sequence_case(np: Any, seed: int) -> SelftestCase:
+    rate = SELFTEST_RATE
+    per_note = int(round(SELFTEST_NOTE_S * rate))
+    lead = int(round(SELFTEST_LEAD_S * rate))
+    signal = np.zeros(2 * lead + len(SELFTEST_SEQUENCE) * per_note)
+    seconds = np.arange(per_note) / rate
+    fade = 10.0 ** (-SELFTEST_NOTE_DECAY_DB * seconds / SELFTEST_NOTE_S / 20.0)
+    envelope = np.minimum(seconds / SELFTEST_NOTE_ATTACK_S, 1.0) * fade
+    notes = []
+    for index, midi in enumerate(SELFTEST_SEQUENCE):
+        first = lead + index * per_note
+        signal[first:first + per_note] = _harmonics(np, midi_hz(midi), per_note) * envelope
+        notes.append(_truth_note(midi, 0.0, _time(first / rate), SELFTEST_NOTE_S))
+    noise = _noise(np, np.random.default_rng(seed), len(signal))
+    truth = {
+        "kind": "sequence",
+        "notes": notes,
+        "tone_dbfs": SELFTEST_TONE_DBFS,
+        "tone_min_dbfs": SELFTEST_TONE_DBFS - SELFTEST_NOTE_DECAY_DB,
+        "noise_dbfs": _db(block_dbfs(noise)),
+    }
+    return SelftestCase("reattack-four-notes", (signal + noise).astype(np.float32), truth)
+
+
+def _silence_case(np: Any) -> SelftestCase:
+    truth = {"kind": "silence", "notes": [], "tone_dbfs": None, "tone_min_dbfs": None, "noise_dbfs": RMS_FLOOR_DBFS}
+    return SelftestCase("silence", np.zeros(int(round(SELFTEST_SILENCE_S * SELFTEST_RATE)), dtype=np.float32), truth)
+
+
+def selftest_cases() -> list[SelftestCase]:
+    """The self-test's eight cases, in memory and deterministic: harmonic tones at MIDI 55, 62, 69 and 76 and A4 detuned by
+    +7 and -13 cents (3 s each, 50 ms attack), a four-note re-attacked sequence with known onsets, and 2 s of silence. The
+    tones and the sequence carry white noise 30 dB below the tone; the silence is digital zeros."""
+    import numpy as np
+
+    cases = [
+        _tone_case(np, name, midi, cents, SELFTEST_SEED + index) for index, (name, midi, cents) in enumerate(SELFTEST_TONES)
+    ]
+    cases.append(_sequence_case(np, SELFTEST_SEED + len(SELFTEST_TONES)))
+    cases.append(_silence_case(np))
+    return cases
+
+
 # ---- capture, analysis and their loaders -----------------------------------------------------------------------
 
 
@@ -706,6 +830,57 @@ def _open_failure(exc: Exception, rate: int) -> WorkerError:
             "mix rate, so leave sample_rate out of hearing.json or set it to that rate",
         )
     return WorkerError("device_busy", f"the input could not be opened: {type(exc).__name__}: {_one_line(exc)}")
+
+
+class OpenedEndpoint(NamedTuple):
+    stream: Any
+    sink: Any
+    channels: int
+    rate: int
+
+
+def open_endpoint(sd: Any, spec: Mapping[str, Any], make_sink: Callable[[int, int, int], Any]) -> OpenedEndpoint:
+    """The one path that opens the profile's endpoint: every input channel it has, the profile's channel as ``column``,
+    shared mode unless ``exclusive`` (and exclusive needs WASAPI), the profile's rate or the endpoint's own. ``make_sink``
+    is called with ``(channels, column, rate)`` and returns the object whose ``on_block`` is the stream's callback. A
+    stream that fails to start is closed and reported by ``_open_failure``."""
+    devices = list_devices(sd)
+    index = find_input_device(devices, spec["device"], spec["host_api"])
+    endpoint = next(device for device in devices if device["index"] == index)
+    channels = endpoint["max_input_channels"]
+    try:
+        column = channel_index(spec["channel"], channels)
+    except ValueError:
+        raise WorkerError(
+            "device_unavailable",
+            f"{spec['device']!r} has {channels} input channels; the profile asks for channel {spec['channel']}",
+        ) from None
+    wasapi = "wasapi" in endpoint["host_api"].casefold()
+    if spec["exclusive"] and not wasapi:
+        raise WorkerError("unsupported", f"exclusive mode needs the WASAPI host API, not {endpoint['host_api']!r}")
+    rate = spec["sample_rate"] or int(round(endpoint["default_samplerate"]))
+    settings = sd.WasapiSettings(exclusive=spec["exclusive"]) if wasapi else None
+    sink = make_sink(channels, column, rate)
+    stream = None
+    try:
+        stream = sd.InputStream(
+            device=index,
+            channels=channels,
+            samplerate=rate,
+            dtype="float32",
+            blocksize=CAPTURE_BLOCKSIZE,
+            extra_settings=settings,
+            callback=sink.on_block,
+        )
+        stream.start()
+    except Exception as exc:  # PortAudio or the host API refusing the endpoint, the rate or the mode
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:  # the open already failed; its own report stands
+                pass
+        raise _open_failure(exc, rate) from None
+    return OpenedEndpoint(stream, sink, channels, rate)
 
 
 class _Recorder:
@@ -759,43 +934,10 @@ class DeviceCapture:
         self._problem: str | None = None
 
     def start(self, max_s: float, gate: PhraseGate) -> dict[str, Any]:
-        spec, sd = self._spec, self._sd
-        devices = list_devices(sd)
-        index = find_input_device(devices, spec["device"], spec["host_api"])
-        endpoint = next(device for device in devices if device["index"] == index)
-        channels = endpoint["max_input_channels"]
-        try:
-            column = channel_index(spec["channel"], channels)
-        except ValueError:
-            raise WorkerError(
-                "device_unavailable",
-                f"{spec['device']!r} has {channels} input channels; the profile asks for channel {spec['channel']}",
-            ) from None
-        wasapi = "wasapi" in endpoint["host_api"].casefold()
-        if spec["exclusive"] and not wasapi:
-            raise WorkerError("unsupported", f"exclusive mode needs the WASAPI host API, not {endpoint['host_api']!r}")
-        rate = spec["sample_rate"] or int(round(endpoint["default_samplerate"]))
-        settings = sd.WasapiSettings(exclusive=spec["exclusive"]) if wasapi else None
-        recorder = _Recorder(self._np, column, int(max_s * rate), rate, gate)
-        stream = None
-        try:
-            stream = sd.InputStream(
-                device=index,
-                channels=channels,
-                samplerate=rate,
-                dtype="float32",
-                blocksize=CAPTURE_BLOCKSIZE,
-                extra_settings=settings,
-                callback=recorder.on_block,
-            )
-            stream.start()
-        except Exception as exc:  # PortAudio or the host API refusing the endpoint, the rate or the mode
-            if stream is not None:
-                try:
-                    stream.close()
-                except Exception:  # the open already failed; its own report stands
-                    pass
-            raise _open_failure(exc, rate) from None
+        spec = self._spec
+        stream, recorder, channels, rate = open_endpoint(
+            self._sd, spec, lambda channels, column, rate: _Recorder(self._np, column, int(max_s * rate), rate, gate),
+        )
         self._stream, self._recorder, self._rate, self._max_s = stream, recorder, rate, max_s
         return {
             "channel": spec["channel"],
@@ -848,6 +990,140 @@ class DeviceCapture:
                 try:
                     step()
                 except Exception as exc:  # the device may be gone; the capture's own outcome stands
+                    problems.append(f"{type(exc).__name__}: {_one_line(exc)}")
+            if problems:
+                self._problem = "the input did not close cleanly: " + "; ".join(problems)
+        return self._problem
+
+
+class _Levels:
+    """What the level stream's callback fills: for every half second the loudest block level of each channel, and every
+    block level of the profile's channel (for the noise floor). It never keeps a sample."""
+
+    def __init__(self, channels: int, column: int, capacity: int, rate: int) -> None:
+        self.rows: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
+        self.blocks: list[float] = []
+        self.samples = 0
+        self.overflows = 0
+        self.done = threading.Event()
+        self._channels = channels
+        self._column = column
+        self._capacity = capacity
+        self._rate = rate
+        self._interval = max(1, int(LEVEL_INTERVAL_S * rate))
+        self._loudest = [RMS_FLOOR_DBFS] * channels
+        self._rows = 0
+
+    def on_block(self, indata: Any, frames: int, time_info: Any, status: Any) -> None:
+        """The PortAudio callback: the level of this block in every channel, and a row when a half second is complete or
+        the requested length is reached."""
+        if self.done.is_set():
+            return
+        if status.input_overflow:
+            self.overflows += 1
+        take = min(frames, self._capacity - self.samples)
+        block = indata[:take]
+        for channel in range(self._channels):
+            level = block_dbfs(block[:, channel])
+            self._loudest[channel] = max(self._loudest[channel], level)
+            if channel == self._column:
+                self.blocks.append(level)
+        self.samples += take
+        finished = self.samples >= self._capacity
+        complete = self.samples >= (self._rows + 1) * self._interval
+        if complete or finished:
+            t_s = (self._rows + 1) * LEVEL_INTERVAL_S if complete else round(self.samples / self._rate, 2)
+            self.rows.put({"t_s": t_s, "block_rms_dbfs": [_db(level) for level in self._loudest]})
+            self._loudest = [RMS_FLOOR_DBFS] * self._channels
+            self._rows += 1
+        if finished:
+            self.done.set()
+
+
+class LevelMeter:
+    """``--level``: the profile's endpoint opened as ``DeviceCapture`` opens it (every input channel it has, shared mode
+    unless the profile says ``exclusive``, no fallback), read for ``seconds`` and measured, never recorded: each channel's
+    loudest block (1024 samples) twice a second, then the profile channel's noise floor (the 10th percentile of its block
+    levels, as ``measure_window`` defines it) and a suggested ``gate.sound_dbfs`` of that floor plus ``GATE_MARGIN_DB``."""
+
+    def __init__(self, sounddevice: Any, spec: Mapping[str, Any]) -> None:
+        self._sd = sounddevice
+        self._spec = spec
+        self._stream: Any = None
+        self._levels: _Levels | None = None
+        self._facts: dict[str, Any] = {}
+        self._rate = 0
+        self._seconds = 0.0
+        self._closed = False
+        self._problem: str | None = None
+
+    def start(self, seconds: float) -> dict[str, Any]:
+        spec = self._spec
+        stream, levels, channels, rate = open_endpoint(
+            self._sd, spec, lambda channels, column, rate: _Levels(channels, column, int(seconds * rate), rate),
+        )
+        self._stream, self._levels, self._rate, self._seconds = stream, levels, rate, seconds
+        self._facts = {"channel": spec["channel"], "channels_open": channels, "sample_rate": rate, "exclusive": spec["exclusive"]}
+        return dict(self._facts)
+
+    def finish(
+        self, emit: Callable[[dict[str, Any]], None], *, clock: Callable[[], float] = time.monotonic,
+    ) -> dict[str, Any]:
+        """Passes each half-second row to ``emit`` as it arrives, until ``seconds`` of audio have been read or the wall
+        clock has passed them by ``LEVEL_GRACE_S``; closes the stream; returns the summary. A stream that stops delivering
+        is ``device_lost``."""
+        levels, stream = self._levels, self._stream
+        if levels is None or stream is None:
+            raise WorkerError("device_lost", "the level read was never started")
+        lost = False
+        deadline = clock() + self._seconds + LEVEL_GRACE_S
+        try:
+            while True:
+                try:
+                    row = levels.rows.get(timeout=POLL_S)
+                except queue.Empty:
+                    row = None
+                if row is not None:
+                    emit(row)
+                    continue
+                if levels.done.is_set() or clock() >= deadline:
+                    break
+                if not stream.active:
+                    lost = True
+                    break
+        finally:
+            self.close()
+        while not levels.rows.empty():  # a row queued after the last wait, before the stream stopped
+            emit(levels.rows.get_nowait())
+        if lost:
+            raise WorkerError("device_lost", "the input stopped delivering audio during the level read")
+        if not levels.blocks:
+            raise WorkerError("device_lost", "the input delivered no audio during the level read")
+        return self._summary(levels)
+
+    def _summary(self, levels: _Levels) -> dict[str, Any]:
+        import numpy as np
+
+        floor = _db(float(np.percentile(levels.blocks, NOISE_FLOOR_PERCENTILE)))
+        low, high = GATE_SOUND_DBFS_RANGE
+        return {
+            **self._facts,
+            "seconds": _time(levels.samples / self._rate),
+            "noise_floor_dbfs": floor,
+            "loudest_dbfs": _db(max(levels.blocks)),
+            "suggested_gate_dbfs": _db(min(max(floor + GATE_MARGIN_DB, low), high)),
+            "overflows": levels.overflows,
+        }
+
+    def close(self) -> str | None:
+        if not self._closed:
+            self._closed = True
+            stream, self._stream = self._stream, None
+            problems: list[str] = []
+            for step in (stream.stop, stream.close) if stream is not None else ():
+                try:
+                    step()
+                except Exception as exc:  # the device may be gone; the measurement's own outcome stands
                     problems.append(f"{type(exc).__name__}: {_one_line(exc)}")
             if problems:
                 self._problem = "the input did not close cleanly: " + "; ".join(problems)
@@ -975,6 +1251,16 @@ def load_capture(profile: Mapping[str, Any], *, sounddevice: Any = None, soundfi
     if sounddevice is None:
         import sounddevice
     return DeviceCapture(np, sounddevice, spec)
+
+
+def load_meter(profile: Mapping[str, Any], *, sounddevice: Any = None) -> LevelMeter:
+    """The profile's device as a level meter. numpy and sounddevice are imported here, before any audio is touched: the
+    stream's callback must never pay for the first import. A module may be passed in place of sounddevice."""
+    import numpy  # noqa: F401
+
+    if sounddevice is None:
+        import sounddevice
+    return LevelMeter(sounddevice, profile["input"])
 
 
 def load_analysis(*, librosa: Any = None) -> Analysis:
@@ -1252,18 +1538,123 @@ def _record_clip(
     return 0
 
 
+def _first_sound_s(samples: Any, rate: int, gate_values: Mapping[str, float]) -> float:
+    """Where the first sound run the gate accepts begins: the capture's ``waited_s``. The whole length when none does."""
+    gate = PhraseGate(until="window_end", **gate_values)
+    for position in range(0, len(samples), CAPTURE_BLOCKSIZE):
+        block = samples[position:position + CAPTURE_BLOCKSIZE]
+        gate.feed(block_dbfs(block), len(block) / rate)
+    return len(samples) / rate if gate.sound_started_s is None else gate.sound_started_s
+
+
+def run_selftest(
+    profile: Mapping[str, Any] | None,
+    writer: _Writer,
+    log: IO[str],
+    analysis_loader: Callable[[], Analysis],
+) -> int:
+    """``--selftest``: the synthetic cases analysed as a clip would be, one ``{"case", "truth", "reply"}`` line each. The
+    reply is built by ``build_reply`` as a listen's is, so it carries ``window.gate_dbfs``: the profile's
+    ``gate.sound_dbfs``, or ``DEFAULT_SOUND_DBFS`` when no profile is given. The pitch range is ``SELFTEST_PITCH_HZ``
+    whatever the profile says. A case the analysis cannot do is a refusal in its ``reply``, and the rest still print.
+    Verdicts are the caller's: ``scripts/hearing_smoke.py`` reads them with the faculty's own ``segment``. Opens no
+    device and writes no file; returns 0, or 2 when the analysis packages will not load."""
+    gate = dict(profile["gate"]) if profile is not None else {
+        "sound_dbfs": DEFAULT_SOUND_DBFS, "min_sound_s": DEFAULT_MIN_SOUND_S, "phrase_gap_s": DEFAULT_PHRASE_GAP_S,
+    }
+    try:
+        cases = selftest_cases()
+        analysis = analysis_loader()
+    except Exception as exc:  # numpy or librosa would not import
+        _log(log, f"AD-1378: cannot start; the self-test packages did not load: {type(exc).__name__}: {_one_line(exc)}")
+        return EXIT_CANNOT_START
+    for number, case in enumerate(cases, start=1):
+        request_id = f"{number:032x}"
+        try:
+            result = analysis.analyse(case.samples, SELFTEST_RATE, *SELFTEST_PITCH_HZ)
+            window = {
+                "captured_s": len(case.samples) / SELFTEST_RATE,
+                "ended_by": "max_seconds",
+                "waited_s": _first_sound_s(case.samples, SELFTEST_RATE, gate),
+                "overflows": 0,
+                "gate_dbfs": gate["sound_dbfs"],
+                **result["levels"],
+            }
+            reply = build_reply(
+                request_id,
+                engine_version=result["engine_version"],
+                analysis=result["analysis"],
+                window=window,
+                f0_hz=result["f0_hz"],
+                voiced_p=result["voiced_p"],
+                rms_dbfs=result["rms_dbfs"],
+                onsets_s=result["onsets_s"],
+            )
+        except WorkerError as exc:
+            reply = build_refusal(request_id, exc.code, exc.detail)
+        except Exception as exc:  # a librosa error: this case fails, the others still run
+            traceback.print_exc(file=log)
+            reply = build_refusal(request_id, "analysis_failed", f"{type(exc).__name__}: {_one_line(exc)}")
+        writer.send({"case": case.name, "truth": case.truth, "reply": reply})
+    return 0
+
+
+def _run_level(
+    profile: Mapping[str, Any],
+    seconds: float,
+    meter_loader: Callable[[Mapping[str, Any]], LevelMeter],
+    writer: _Writer,
+    log: IO[str],
+) -> int:
+    """``--level``: ``{"line": "level", "t_s", "block_rms_dbfs": [one per channel]}`` twice a second, then one
+    ``{"line": "summary", ...}`` with the profile channel's noise floor and the suggested gate. Nothing but numbers is
+    printed, no audio is kept, and any failure is one stderr line and exit 2, as ``--capture-clip``'s."""
+    if "clip" in profile["input"]:
+        _log(log, "AD-1378: --level reads a device, and hearing.json has input.clip")
+        return EXIT_CANNOT_START
+    try:
+        meter = meter_loader(profile)
+    except Exception as exc:
+        _log(log, f"AD-1378: cannot start; the capture packages did not load: {type(exc).__name__}: {_one_line(exc)}")
+        return EXIT_CANNOT_START
+    try:
+        meter.start(seconds)
+        summary = meter.finish(lambda row: writer.send({"line": "level", **row}))
+    except WorkerError as exc:
+        _log(log, f"AD-1378: --level failed: {exc}")
+        return EXIT_CANNOT_START
+    finally:
+        problem = meter.close()
+        if problem:
+            _log(log, f"AD-1378: {problem}")
+    writer.send({"line": "summary", **summary})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hearing_worker.py", description="The AD-1378 hearing worker: one listen per process.", allow_abbrev=False,
     )
-    parser.add_argument("--profile", help="the operator's hearing.json (v1); required except with --devices")
+    parser.add_argument("--profile", help="the operator's hearing.json (v1); required except with --devices and --selftest")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--clip", metavar="WAV", help="analyse a WAV file and print the reply, with no events")
     modes.add_argument(
         "--capture-clip", metavar="OUT", help="record the profile's channel to a 24-bit WAV under tools/hearing/clips/",
     )
     modes.add_argument("--devices", action="store_true", help="list the capture endpoints; opens nothing")
-    parser.add_argument("--seconds", type=float, help="the length of a --capture-clip recording, 1 to 60")
+    modes.add_argument(
+        "--selftest",
+        action="store_true",
+        help="analyse synthetic cases and print each one's frames and ground truth; opens no device, writes no file "
+        "(--profile only for its gate)",
+    )
+    modes.add_argument(
+        "--level",
+        action="store_true",
+        help="read the profile's input for --seconds and print each channel's level, the noise floor and a suggested "
+        "gate; keeps no audio",
+    )
+    parser.add_argument("--seconds", type=float, help="the length of a --capture-clip recording or a --level read, 1 to 60")
     return parser
 
 
@@ -1271,14 +1662,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """The command line; a usage error is exit 2, argparse's own."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.profile is None and not args.devices:
+    if args.profile is None and not (args.devices or args.selftest):
         parser.error("--profile is required")
-    if args.capture_clip is not None:
+    if args.capture_clip is not None or args.level:
         low, high = MAX_S_RANGE
+        flag = "--level" if args.level else "--capture-clip"
         if args.seconds is None or not low <= args.seconds <= high:
-            parser.error(f"--capture-clip needs --seconds from {low:g} to {high:g}")
+            parser.error(f"{flag} needs --seconds from {low:g} to {high:g}")
     elif args.seconds is not None:
-        parser.error("--seconds goes with --capture-clip")
+        parser.error("--seconds goes with --capture-clip or --level")
     return args
 
 
@@ -1292,6 +1684,7 @@ def main(
     analysis_loader: Callable[[], Analysis] = load_analysis,
     find_spec: Callable[[str], Any] = importlib.util.find_spec,
     devices_loader: Callable[[], list[dict[str, Any]]] = load_devices,
+    meter_loader: Callable[[Mapping[str, Any]], LevelMeter] = load_meter,
     clip_writer: Callable[[Path, Any, int], None] = write_clip,
     clips_dir: Path = CLIPS_DIR,
 ) -> int:
@@ -1329,7 +1722,11 @@ def main(
             for entry in device_report(devices, profile):
                 writer.send(entry)
             return 0
+        if args.selftest:
+            return run_selftest(profile, writer, log, analysis_loader)
         operating = cast(dict[str, Any], profile)
+        if args.level:
+            return _run_level(operating, args.seconds, meter_loader, writer, log)
         if destination is not None:
             return _record_clip(operating, args.seconds, destination, capture_loader, clip_writer, log)
         if args.clip is not None:
