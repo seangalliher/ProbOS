@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "code": "hearing_muted",
+    "message": "Hearing is muted for Ezri. Unmute it in the HXI to start a lesson; the lesson service never unmutes it."
+  }
+}

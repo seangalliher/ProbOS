@@ -6,7 +6,7 @@ vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => {} }));
 vi.mock('../audio/voice', () => ({
   flushSpeechQueue: vi.fn(), getServerPiperVoices: vi.fn(async () => null),
   speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
-  onSpeechEvent: vi.fn(() => () => {}), prewarmTts: vi.fn(),
+  onSpeechEvent: vi.fn(() => () => {}), prewarmTts: vi.fn(), setSpeechPlaybackHold: vi.fn(),
 }));
 vi.mock('../audio/speechInput', () => ({ isSpeechRecognitionSupported: () => false, startListening: vi.fn() }));
 vi.mock('../audio/voiceActivity', () => ({

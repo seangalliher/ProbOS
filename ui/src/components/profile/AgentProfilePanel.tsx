@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, type SetStateAction, type RefObject } from 'react';
 import { useStore } from '../../store/useStore';
+import { useLessonsStore } from '../../store/useLessonsStore';
 import { ProfileChatTab } from './ProfileChatTab';
 import { ArtifactDrawer } from '../artifacts/ArtifactDrawer';
 import type { ArtifactOpenRequest } from '../artifacts/ArtifactCard';
@@ -10,6 +11,7 @@ import { ProfileServiceTab } from './ProfileServiceTab';
 import { ProfileHealthTab } from './ProfileHealthTab';
 import { ProfileMemoryTab } from './ProfileMemoryTab';
 import { SelfImageTab } from './SelfImageTab';
+import { ProfileLessonsTab } from './ProfileLessonsTab';
 import { CrewAvatarPopout } from './CrewAvatarPopout';
 import { deriveAgentSignals } from './avatarSignals';
 import { isGroupChat, chatDisplayName, hostAgentId } from '../chats/chatFilters';
@@ -18,7 +20,7 @@ import { profileSampleTime, useProfileResource, validProfile } from '../../hooks
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type { AvatarDSLDict } from '../../store/types';
 
-type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service';
+type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
 
 const TAB_LABELS: { key: ProfileTab; label: string }[] = [
   { key: 'chat', label: 'Chat' },
@@ -28,6 +30,7 @@ const TAB_LABELS: { key: ProfileTab; label: string }[] = [
   { key: 'service', label: 'Service' },
   { key: 'health', label: 'Health' },
   { key: 'self_image', label: 'Self-image' },
+  { key: 'lessons', label: 'Lessons' },
 ];
 
 const DEPT_COLORS: Record<string, string> = {
@@ -350,6 +353,16 @@ export function AgentProfilePanel() {
     setPendingArtifactOpen(current => current === request ? null : current);
   };
 
+  // AD-1378 S2-H (#1935): the Lessons tab shows only for a crew member the lesson service lists. The status
+  // is read for the panel's agent on open and whenever the stream restarts or repairs (BF-017: crew until the
+  // profile says otherwise).
+  const lessonsEnabled = useLessonsStore(state => state.enabled);
+  const lessonsAgents = useLessonsStore(state => state.agents);
+  const lessonsCrew = profileData?.isCrew ?? true;
+  useEffect(() => {
+    if (agentId && lessonsCrew) void useLessonsStore.getState().load();
+  }, [agentId, lessonsCrew, connected, liveGeneration, liveRepairEpoch]);
+
   if (!agentId || !agent) return null;
 
   const callsign = profileData?.callsign || agent.callsign || '';
@@ -369,11 +382,14 @@ export function AgentProfilePanel() {
 
   // BF-017: Filter tabs — non-crew agents don't get Chat tab.
   // AD-965: a group surface is Chat-only (the other tabs are agent-scoped).
-  const visibleTabs = isGroupSurface
+  const lessonsVisible = isCrew && !isGroupSurface && !!agentId
+    && lessonsEnabled && lessonsAgents.some(lessonAgent => lessonAgent.agent_id === agentId);
+  const visibleTabs = (isGroupSurface
     ? TAB_LABELS.filter(t => t.key === 'chat')
     : isCrew
       ? TAB_LABELS
-      : TAB_LABELS.filter(t => t.key !== 'chat' && t.key !== 'memory' && t.key !== 'self_image' && t.key !== 'service');
+      : TAB_LABELS.filter(t => t.key !== 'chat' && t.key !== 'memory' && t.key !== 'self_image' && t.key !== 'service'))
+    .filter(t => t.key !== 'lessons' || lessonsVisible);
 
   // If current tab is hidden for non-crew, switch to profile
   const effectiveTab = visibleTabs.some(t => t.key === activeTab) ? activeTab : (isGroupSurface ? 'chat' : 'profile');
@@ -754,6 +770,9 @@ export function AgentProfilePanel() {
         {effectiveTab === 'memory' && <ProfileMemoryTab key={agentId} agentId={agentId} subjectId={profileData?.sovereignId || profileData?.memoryCountMetadata?.subjectId || undefined} />}
         {effectiveTab === 'self_image' && isCrew && (
           <SelfImageTab agentId={agentId} isActive={effectiveTab === 'self_image'} />
+        )}
+        {effectiveTab === 'lessons' && lessonsVisible && (
+          <ProfileLessonsTab key={agentId} agentId={agentId} threadId={artifactThreadId ?? null} callsign={callsign} />
         )}
       </div>
       {/* AD-721: 3D avatar popout. */}

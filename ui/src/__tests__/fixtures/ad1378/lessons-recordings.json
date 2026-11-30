@@ -1,0 +1,161 @@
+{
+  "lessons": [
+    {
+      "lesson_id": "lesson-0003",
+      "phrase_label": "Ode to Joy, bars 1-4",
+      "started_at": "2026-12-03T18:00:00Z",
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "callsign": "Ezri",
+      "recordings": [
+        {
+          "recording_id": "rec-0003-a",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 1,
+          "beat": "phrase",
+          "seconds": 12.5,
+          "bytes": 640000,
+          "created_at": "2026-12-03T18:02:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        },
+        {
+          "recording_id": "rec-0003-b",
+          "label": "Ezri, playing a synthesizer voice",
+          "kind": "agent",
+          "round": 1,
+          "beat": "attempt",
+          "seconds": 13.2,
+          "bytes": 676000,
+          "created_at": "2026-12-03T18:03:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        },
+        {
+          "recording_id": "rec-0003-c",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 1,
+          "beat": "model",
+          "seconds": 9.8,
+          "bytes": 502000,
+          "created_at": "2026-12-03T18:05:00Z",
+          "status": "removed",
+          "removed_by_captain_at": "2026-12-04T09:30:00Z",
+          "removed_note": null
+        },
+        {
+          "recording_id": "rec-0003-d",
+          "label": "Ezri, playing a synthesizer voice",
+          "kind": "agent",
+          "round": 1,
+          "beat": "retry",
+          "seconds": 10.1,
+          "bytes": 517000,
+          "created_at": "2026-12-03T18:06:00Z",
+          "status": "removed",
+          "removed_by_captain_at": "2026-12-04T09:30:00Z",
+          "removed_note": "FIXTURE note: removed on request."
+        },
+        {
+          "recording_id": "rec-0003-e",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 2,
+          "beat": "phrase",
+          "seconds": 11.9,
+          "bytes": 609000,
+          "created_at": "2026-12-03T18:10:00Z",
+          "status": "pending_unlink",
+          "removed_by_captain_at": "2026-12-04T09:31:00Z",
+          "removed_note": null
+        }
+      ]
+    },
+    {
+      "lesson_id": "lesson-0002",
+      "phrase_label": "Scale in D",
+      "started_at": "2026-12-02T18:00:00Z",
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "callsign": "Ezri",
+      "recordings": [
+        {
+          "recording_id": "rec-0002-a",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 1,
+          "beat": "phrase",
+          "seconds": 8.0,
+          "bytes": 410000,
+          "created_at": "2026-12-02T18:02:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        }
+      ]
+    },
+    {
+      "lesson_id": "lesson-0000e",
+      "phrase_label": "Earlier crew label, bars 1-4",
+      "started_at": "2026-11-20T18:00:00Z",
+      "timeline_id": "tl-earlier-0000",
+      "crew": "earlier",
+      "callsign": "Odo",
+      "recordings": [
+        {
+          "recording_id": "rec-0000e-a",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 1,
+          "beat": "phrase",
+          "seconds": 11.0,
+          "bytes": 563000,
+          "created_at": "2026-11-20T18:02:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        },
+        {
+          "recording_id": "rec-0000e-b",
+          "label": "Odo, playing a synthesizer voice",
+          "kind": "agent",
+          "round": 1,
+          "beat": "attempt",
+          "seconds": 11.4,
+          "bytes": 583000,
+          "created_at": "2026-11-20T18:03:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        }
+      ]
+    },
+    {
+      "lesson_id": "lesson-0000n",
+      "phrase_label": "Unattributed label, bars 1-4",
+      "started_at": "2026-11-10T18:00:00Z",
+      "timeline_id": null,
+      "crew": "not_attributed",
+      "callsign": "Ezri",
+      "recordings": [
+        {
+          "recording_id": "rec-0000n-a",
+          "label": "The Captain's violin",
+          "kind": "captain",
+          "round": 1,
+          "beat": "phrase",
+          "seconds": 10.2,
+          "bytes": 522000,
+          "created_at": "2026-11-10T18:02:00Z",
+          "status": "kept",
+          "removed_by_captain_at": null,
+          "removed_note": null
+        }
+      ]
+    }
+  ]
+}

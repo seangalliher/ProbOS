@@ -1,0 +1,110 @@
+{
+  "phrase_key": "ode-to-joy-bars-1-4",
+  "series": [
+    {
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "rows": [
+        {
+          "lesson_id": "lesson-0001",
+          "date": "2026-12-01",
+          "first_attempt": {
+            "note_errors": 5,
+            "wrong_notes": 2,
+            "missed": 2,
+            "extra": 1,
+            "median_abs_onset_ms": 61
+          },
+          "retention": null,
+          "rounds_completed": 2,
+          "clean_retries": 0,
+          "stasis_before": false
+        },
+        {
+          "lesson_id": "lesson-0003",
+          "date": "2026-12-03",
+          "first_attempt": {
+            "note_errors": 3,
+            "wrong_notes": 1,
+            "missed": 1,
+            "extra": 1,
+            "median_abs_onset_ms": 48
+          },
+          "retention": {
+            "note_errors": 4,
+            "wrong_notes": 2,
+            "missed": 1,
+            "extra": 1,
+            "median_abs_onset_ms": 55
+          },
+          "rounds_completed": 3,
+          "clean_retries": 1,
+          "stasis_before": true
+        }
+      ],
+      "direction": {
+        "note_errors": "fell",
+        "median_abs_onset_ms": "fell",
+        "retention_note_errors": "insufficient"
+      },
+      "caveat": "FIXTURE caveat: rows as measured."
+    },
+    {
+      "timeline_id": "tl-earlier-0000",
+      "crew": "earlier",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "rows": [
+        {
+          "lesson_id": "lesson-0000e",
+          "date": "2026-11-20",
+          "first_attempt": {
+            "note_errors": 7,
+            "wrong_notes": 3,
+            "missed": 3,
+            "extra": 1,
+            "median_abs_onset_ms": 80
+          },
+          "retention": null,
+          "rounds_completed": 1,
+          "clean_retries": 0,
+          "stasis_before": false
+        }
+      ],
+      "direction": {
+        "note_errors": "insufficient",
+        "median_abs_onset_ms": "insufficient",
+        "retention_note_errors": "insufficient"
+      },
+      "caveat": "FIXTURE caveat: earlier crew, rows as measured."
+    },
+    {
+      "timeline_id": null,
+      "crew": "not_attributed",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "rows": [
+        {
+          "lesson_id": "lesson-0000n",
+          "date": "2026-11-10",
+          "first_attempt": {
+            "note_errors": 9,
+            "wrong_notes": 4,
+            "missed": 4,
+            "extra": 1,
+            "median_abs_onset_ms": 95
+          },
+          "retention": null,
+          "rounds_completed": 1,
+          "clean_retries": 0,
+          "stasis_before": false
+        }
+      ],
+      "direction": {
+        "note_errors": "insufficient",
+        "median_abs_onset_ms": "insufficient",
+        "retention_note_errors": "insufficient"
+      },
+      "caveat": "FIXTURE caveat: not attributed, rows as measured."
+    }
+  ]
+}
