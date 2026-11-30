@@ -564,12 +564,14 @@
     },
     {
       "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1030 S3"
+      ],
       "issue": 1967,
-      "mechanism": "The nested pytest ended 0xC0000005 (assert 3221225477 == 0) after \"1 passed\" with empty stderr: bf-1008-b (2026-11-29, before BF-1030 S1) and ad-1378-s0 run 1 (2026-11-30, 12 workers, on S1's shape, unchanged since 53fb5cfd), which reopened #1967. Suspected, not reproduced: faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, so a 1 s dump that meets a thread running Python can follow a stale frame pointer. BF-1030 S3 owns the repair.",
+      "mechanism": "The nested pytest ended 0xC0000005 after \"1 passed\" with empty stderr (bf-1008-b 2026-11-29; ad-1378-s0 2026-11-30, on BF-1030 S1's shape). Reproduced in amplification, not in this test (CPython 3.12.13 (main, Mar 3 2026, 15:01:35) [MSC v.1944 64 bit (AMD64)], 2026-11-30): a 1 ms repeating faulthandler dump against a thread that re-reads a file through pathlib crashed 6 of 6 runs with an access violation in a non-Python thread, the same dump against a thread that calls only C functions crashed 0 of 30, and this test's own nested command crashed 0 of 600. Faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, and on CPython 3.12 a thread's _PyCFrame lives on its C stack, so a 1 s dump that met a thread running Python (S1's polling thread; before S1, the thread's exit and finalization) could follow a stale pointer. BF-1030 S3 holds the process open with a thread blocked in one lock wait and ends it once a dump shows threading._shutdown: once that thread is in its lock wait and the main thread in threading._shutdown, no thread runs Python during a dump, and the process never finalizes with the timer armed. Before that, the main thread runs milliseconds of pytest shutdown under the armed 1 s timer; a dump meets it only if it runs more than 1 s past the plugin's last arm.",
       "evidence": [
         {
           "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
