@@ -1,6 +1,7 @@
 # AD-1378 HXI — hearing on/muted, the listening indicator, the speech-mic guard, and the Lessons tab (S1-H and S2-H)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
+**Revised by:** the orchestrator (HXI lane), 2026-11-29, revision 1a: it records the repairs decided after the first review of UH1. Section 18 lists them and the sections they change (6b, 6d, 6e, 6h, 9, 11, 15 and 17 are updated in place); nothing else in the Architect's text changed.
 
 **One line:** The HXI lane's two `ui/`-only slices of AD-1378. **UH1 (S1-H)** shows, app-wide and always, whether each hearing crew member's hearing is on or muted, with the Captain's Mute/Unmute control (the server's answer only, never an optimistic flip), a separate and more prominent listening indicator, the speech-mic guard, the transcript-filter markers, the worklet channel-0 pin and the TTS playback signal. **UH2 (S2-H)** adds one `Lessons` tab to her profile: start (mute-aware), the live panel with the paused banner, recordings (bearer-fetched playback, confirmed deletion), progress with earlier crews kept apart, and the speech deferral. Both are built now against mocked routes whose shapes are fixed by the S1 and S2 contracts.
 
@@ -45,7 +46,7 @@ Events reach the stores through the existing `useStore.handleEvent` switch (one 
 | 3 | "Recent labels" for Start | **Kept, from `GET /api/lessons?agent_id=<id>&limit=100`** (S2 section 10, `:297`): distinct `phrase_label`s of lessons whose `crew` is `"current"`, newest first, at most 8, offered through a `<datalist>`; free text stays allowed. The same list feeds the progress section's phrase keys, so it costs no extra call. | The route already returns lesson summaries; it needs `phrase_label` and `phrase_key` in each summary (amendment S2-A5). Without them the datalist is empty and the field is still free text (no fabricated suggestions). |
 | 4 | How `Play` plays, and the auth helper | **New `ui/src/utils/crewScopeFetch.ts`** (`crewScopeFetch(input, init)`: same-origin, `redirect: 'error'`, `cache: 'no-store'`, `Authorization: Bearer <?token=>` merged into `init.headers`). Play: `crewScopeFetch('/api/lessons/recordings/<id>/audio')` → 200 → `blob()` → `URL.createObjectURL` → one `<audio controls>` in the tab. **Lifecycle:** one object URL at a time; revoke it on the next Play (before assigning the new one), on the tab's unmount and on an agent change; never while it is the element's current source. 410 → the row shows as removed and the recordings reload; 404 → "Recording not found." | No exported shared helper exists (A2); the three private copies are the pattern (`threadApi.ts:101-104`). Merging headers fixes the `useConsultedTrace.ts:92` loss for our POSTs. |
 | 5 | The guard when speech is not armed | Shown in `HearingStatus`'s speech line, `role="alert"`, wording pinned in 6e. 5b: **the deferral (S2-H item 6) runs while any `listening` is true**, lesson or not. | 6e gives each case. `HearingStatus` renders the speech line even while hearing is unavailable, so "show the opened device's label in any case" holds. |
-| 6 | Slicing and budgets | **Two Builder milestones**: UH1 about 90 tool calls, UH2 about 140. **Two review candidates**: R1 = UH1 (high risk: the privacy controls), R2 = UH2 (high risk: deletion). Mutation rows U1-U16 and V1-V17 (section 10). Focused commands in section 10. If UH2 passes 150 calls before 7e, stop and hand back; the orchestrator splits 7e-7f into UH2b. | Matches the expected 80/130; UH2 is near the size of S2's L2 (130). |
+| 6 | Slicing and budgets | **Two Builder milestones**: UH1 about 90 tool calls, UH2 about 140. **Two review candidates**: R1 = UH1 (high risk: the privacy controls), R2 = UH2 (high risk: deletion). Mutation rows U1-U34 (U17-U34 added by revision 1a) and V1-V17 (section 10). Focused commands in section 10. If UH2 passes 150 calls before 7e, stop and hand back; the orchestrator splits 7e-7f into UH2b. | Matches the expected 80/130; UH2 is near the size of S2's L2 (130). |
 | 7 | Contract changes | Nine requests to S2, four to S1 (section 12), none blocking: the fixtures use the requested shapes, and a changed answer edits only the fixtures and one validator. | The UI cannot render a shape the contract leaves open (the error envelope, the lesson snapshot, the recordings grouping, the progress series). |
 | 8 | Blockers before the routes exist | **None.** Fixtures are JSON files in `ui/src/__tests__/fixtures/ad1378/` that copy the contract shapes; one route helper mocks `fetch`. Amendments S1-A4 and S2-A10 ask the server tests to check their real answers against the same key sets, so drift fails a test on the server side (a cross-seam check, not two halves). | Section 4. |
 
@@ -125,10 +126,10 @@ export function errorMessage(body: unknown): string | null { /* section 4 */ }
 `hearingApi.ts`: `fetchHearingState(signal) -> {kind: 'ready', state} | {kind: 'unavailable'} | {kind: 'error', status: number | null}`: 200 with a valid body → ready; 503 with code `hearing_unavailable`, or **404** (a server without S1) → unavailable; anything else (network, timeout, invalid body, other status) → error. `postMute(agentId, muted) -> {kind: 'ok', answer} | {kind: 'refused', status, code, body} | {kind: 'error'}` (POST `/api/hearing/{encodeURIComponent(agentId)}/mute` or `/unmute`, no body). The validators `isHearingState`, `isMuteAnswer`, `isMuteChanged`, `isListeningChanged` are exported for the tests.
 
 `useHearingStore` (zustand, `create`, as `useSourceBindingsStore.ts:30`):
-- State: `status: 'unknown' | 'ready' | 'unavailable' | 'error'`; `stale: boolean`; `agents: Record<string, HearingAgentView>` (the 4a entry fields); `input`, `inputProblem`; `notice: Record<string, string | null>` (per agent, section 6d texts); `speech: {label: string, channelCount: number | null, armed: boolean, refusal: SpeechRefusal | null} | null`.
-- `load(): Promise<void>`: one in flight at a time (a second call while loading sets a `again` flag and re-runs once after). Stamps `liveReadFence.begin()`. On ready, for each agent applies the entry only if `liveReadFence.accepts('hearing:' + agent_id, issuedAt)` and then `markApplied`; if any was rejected, re-reads once. On unavailable: `status = 'unavailable'`, agents cleared. On error: `status` stays what it was if data exists, else `'error'`; `stale = true`.
-- `applyHearingEvent(type, data)` (exported function, called from `useStore`): validates; `observe('hearing:' + agent_id)`; `hearing_mute_changed` sets `muted`, `hearing` (`"muted"`/`"on"`), `mute_changed_at`, `mute_durable` and clears the agent's notice; `hearing_listening_changed` with `listening: true` sets `listening`, `listen_id`, `listen_started_at`, and the input label from `input_label`; with `listening: false` clears them **only if `listen_id` matches the stored one or none is stored** (a stale `false` for an older listen never closes a newer one). An event for an agent not in `agents` creates a minimal entry (callsign unknown) and calls `load()`. An invalid payload calls `load()`.
-- `mute(agentId)`, `unmute(agentId)`: post; **never change `muted` before the answer.** On `ok`: apply the answer's `muted`, `changed_at`, `durable`, then `load()`. On `refused`/`error`: set the notice (6d), then `load()`. A `pending: Record<string, boolean>` flag shows "Muting…"/"Unmuting…" text but **never disables the button**.
+- State: `status: 'unknown' | 'ready' | 'unavailable' | 'error'`; `stale: boolean`; `agents: Record<string, HearingAgent>`, where `HearingAgent = HearingAgentView & { muteKnown: boolean }` (the 4a entry fields; the wire types do not change; `muteKnown` is `false` only for the minimal entry a listening-only event creates for an agent not shown yet, until a GET, a mute event or a mute answer says whether she is muted); `input`, `inputProblem`; `notice: Record<string, string | null>` (per agent, section 6d texts); `speech: {label: string, channelCount: number | null, armed: boolean, refusal: SpeechRefusal | null} | null`.
+- `load(): Promise<void>`: one in flight at a time (a second call while loading sets a `again` flag and re-runs once after). Stamps `liveReadFence.begin()`. On ready, for each agent applies the entry (`muteKnown: true`) only if `liveReadFence.accepts('hearing:' + agent_id, issuedAt)` and then `markApplied`; if any was rejected, re-reads once. An accepted entry also clears the agent's notice **when that state disproves it**: the two `Still muted: …` notices when `muted` is false, `Muted until the next restart: …` when `muted` is false or the mute is durable, and `Could not reach the vessel. …` after any accepted entry; no other notice is cleared by a read, and an entry the fence rejected clears none. On unavailable: if the key of any agent already shown was overtaken by an event after the read was issued (`!accepts`), nothing changes and the read runs again (the event is news the 503 does not contradict); otherwise `status = 'unavailable'`, agents and notices cleared. On error: `status` stays what it was if data exists, else `'error'`; `stale = true`.
+- `applyHearingEvent(type, data)` (exported function, called from `useStore`): validates; `observe('hearing:' + agent_id)`; `hearing_mute_changed` sets `muted`, `hearing` (`"muted"`/`"on"`), `mute_changed_at`, `mute_durable`, `muteKnown: true` and clears the agent's notice; `hearing_listening_changed` with `listening: true` sets `listening`, `listen_id`, `listen_started_at`, and the input label from `input_label`; with `listening: false` clears them **only if `listen_id` matches the stored one or none is stored** (a stale `false` for an older listen never closes a newer one). An event for an agent not in `agents` creates a minimal entry (callsign unknown) and calls `load()`. An invalid payload calls `load()`.
+- `mute(agentId)`, `unmute(agentId)`: post; **never change `muted` before the answer.** Each POST is stamped `liveReadFence.begin()` when it is issued. On `ok`: the answer is applied (`muted`, `changed_at` **assigned as it is, null included**, `durable`, `muteKnown: true`; the notice cleared) **only if** `accepts('hearing:' + agent_id, issuedAt)`: an event for the agent that arrived after the POST was issued is newer than the answer, which describes the vessel as it was when it answered. A refused answer changes nothing; the `load()` that follows reconciles. An applied answer is `observe`d (it is newer than any read already on its way). With two POSTs in flight the first applied answer makes the second one older, so the second is refused and the follow-up read shows its result. On `refused`/`error`: set the notice (6d); then `load()`. A `pending: Record<string, boolean>` flag and a `pendingAction: Record<string, 'mute' | 'unmute'>` map (the direction of the latest POST in flight; removed when the last one settles) drive the "Muting…"/"Unmuting…" text, which follows the request and never the server's state; they **never disable the button**.
 - `setSpeech(next)`; `resetHearingStoreForTests()`.
 
 ### 6c. `useStore.ts` events (edit)
@@ -183,11 +184,11 @@ REPLACE:
 ```
 
 `HearingStatus` (default export):
-- `useEffect` on `[connected, liveGeneration, liveRepairEpoch]` → `useHearingStore.getState().load()`; `useEffect(() => startHearingLink(), [])` (6h).
-- **Position:** `position: fixed`, the corner of `useCameraStore.indicatorCorner`, vertical offset `36 × (cameraActive + screenActive)` from `useCameraStore.active` and `useScreenStore.active` (`CameraLiveIndicator.tsx:48-50`, `:114-120`); `zIndex: 999`; the same mono font and palette (`#f0b060` amber, `STROKE_DIM` `#666680`).
+- Calls the hook `useHearingLifecycle()` (new, `ui/src/components/perception/useHearingLifecycle.ts`), which holds the two effects: `useEffect` on `[connected, liveGeneration, liveRepairEpoch]` → `useHearingStore.getState().load()`, and `useEffect(() => startHearingLink(), [])` (6h). **`CompactApp` calls the same hook**, so compact mode also re-reads hearing after a reconnect or a repair, re-checks the speech mic and posts the TTS signal; it still renders no hearing state (follow-up F3).
+- **Position:** `position: fixed`, the corner of `useCameraStore.indicatorCorner`, vertical offset `36 × (cameraActive + screenActive)` from `useCameraStore.active` and `useScreenStore.active` (`CameraLiveIndicator.tsx:48-50`, `:114-120`); `zIndex: 999`; the same mono font and palette (`#f0b060` amber, `STROKE_DIM` `#666680`). **In either top corner it starts at least one step (36 px) down** (`top: 44` with no camera indicator): the navigation band, the BRIDGE toggle at `top: 12`, `right: 12` and the Crew button at the top left (y = 12 to 40), is never covered. Bottom corners are unchanged.
 - **Renders nothing** when `status` is `'unknown'` or `'unavailable'` (503 `hearing_unavailable` hides it, S1 item 1) **and** `speech` is null. With `status === 'unavailable'` and `speech` set, it renders only the speech line.
 - **Listening block (first, most prominent):** for each agent with `listening: true`: a 12 px pulsing red dot (the `CameraLiveIndicator.tsx:144-148` motion), **"LISTENING"**, the callsign and "input: <label>" (`input.label` from GET, or the event's `input_label`), on a red-tinted background (`rgba(180,40,40,0.15)`, border `#c84030`, as CAMERA LIVE, `:135-136`). `data-testid="hearing-listening-<agent_id>"`.
-- **On/muted rows:** for each agent: callsign, then **"Hearing on"**, or **"Hearing muted"** with `<time dateTime={mute_changed_at}>` (local `HH:MM`, and the local date when not today), or, with `problem === 'profile_missing'`, **"Hearing muted: no profile"**; then `<HearingMuteButton agentId=… />`. With `stale`: " (not current)" after the state. `data-testid="hearing-state-<agent_id>"`, `data-muted`.
+- **On/muted rows:** for each agent: callsign, then **"Hearing on"**, or **"Hearing muted"** with `<time dateTime={mute_changed_at}>` (local `HH:MM`, and the local date when not today), or, with `problem === 'profile_missing'`, **"Hearing muted: no profile"**; then `<HearingMuteButton agentId=… />`. With `stale`: " (not current)" after the state. While the mute state has not been read (`muteKnown` false) the text is **"Hearing: state not read yet"**, `data-muted="unknown"`, and the button (enabled; it says "Mute", the safe direction) has no `aria-pressed`. While a POST is in flight " Muting…" or " Unmuting…" follows **the request's direction** (`pendingAction`), never the server's state. `data-testid="hearing-state-<agent_id>"`, `data-muted`.
 - **Notices** (per agent, `role="alert"`), exact texts:
   - mute → 503 `mute_not_durable`: **"Muted until the next restart: the mute was not saved."**
   - unmute → 503 `mute_store_write_failed`: **"Still muted: the unmute was not saved."**
@@ -195,9 +196,10 @@ REPLACE:
   - any → 503 `hearing_unavailable`: no notice; the reload hides the block.
   - network failure: **"Could not reach the vessel. The state shown is the last one it reported."**
   - any other refusal: **"The vessel refused: <code or HTTP status>."**
+  - A notice goes away at the next mute action or mute event, and also when an accepted GET entry disproves it (6b); no other read clears one.
 - **Speech line** (6e).
 
-`HearingMuteButton({agentId})` (named export; UH2 reuses it): one `<button type="button">`, text **"Mute"** when the server says on, **"Unmute"** when muted; `aria-label` "Mute hearing for <callsign>" / "Unmute hearing for <callsign>"; `aria-pressed={muted}`; `aria-busy={pending}`; never `disabled`; calls `mute`/`unmute`. It sets no `outline: none` (keeps the browser's focus ring).
+`HearingMuteButton({agentId})` (named export; UH2 reuses it): one `<button type="button">`, text **"Mute"** when the server says on, **"Unmute"** when muted; `aria-label` "Mute hearing for <callsign>" / "Unmute hearing for <callsign>"; `aria-pressed={muted}` once the mute state is known and absent before it (`muteKnown` false); `aria-busy={pending}`; never `disabled`; calls `mute`/`unmute`. It sets no `outline: none` (keeps the browser's focus ring).
 
 ### 6e. The speech-mic guard (S1 item 3; S-2, S-4)
 
@@ -221,6 +223,8 @@ and export `interface SpeechMicGuard { check(stream: MediaStream): Promise<boole
 ```
 Store `guard: opts.guard ?? null` on `_state`, and call `_state.guard?.released()` in `stopVoiceActivity` (`:335`) inside its own try. `App.tsx:106` and `CompactApp.tsx:138` become `void startVoiceActivity({ guard: speechMicGuard });` (import from `./audio/speechMicGuard`). The existing `voiceActivity.test.ts` calls pass no guard and stay unchanged.
 
+**The startup is cancellable (review finding F1).** `_state` is assigned only at the end of the async startup, so a `stopVoiceActivity()` while it waits (on `createVadSession`, `getUserMedia`, the guard's check, the worklet import or `addModule`) would be a no-op and the startup would then arm. Keep a module-level generation counter and a single pending startup: `startVoiceActivity` takes a new generation after its idempotence check; **a second call while a startup is pending returns the pending promise** (no second `getUserMedia`); **after every `await` the startup checks its generation** and, when it changed, releases exactly what it had acquired (VAD session `destroy()`, the stream's tracks `stop()`, the audio context `close()`, the source and worklet node disconnected), calls `opts.guard.released()` in its own try if it had already passed the guard's check (so `speech.armed` ends `false`) and returns `false`. `stopVoiceActivity()` increments the generation and clears the pending startup **before** its `if (!_state) return`, so it cancels a pending startup as well as stopping a running loop. A start, stop, start sequence (React StrictMode runs effects that way) ends with exactly one loop and no leaked track. Without a guard every existing caller behaves as before.
+
 **`ui/src/audio/speechMicGuard.ts` (new).** The pure part:
 ```ts
 export type SpeechRefusal =
@@ -234,7 +238,7 @@ export function speechMicVerdict(
 ```
 Rules, in order: `status === 'unavailable'` → null (arm). `status === 'error'` → `unchecked`. `ready`: `inputDevice !== null && track.label === inputDevice` → `hearing_input` (exact string equality, as S1 says "equals"); `track.channelCount !== null && track.channelCount >= 2` → `multichannel` (amendment S1-A3: "2 or more"); else null. While hearing answers 200 the rule applies **muted or not** (S1 `:276`).
 
-`speechMicGuard: SpeechMicGuard`: `check(stream)` reads `stream.getAudioTracks?.()[0]`, `label` (empty → `""`), `getSettings?.().channelCount` (absent → null); if `useHearingStore.getState().status` is `'unknown'` it awaits `load()` bounded by **3 s** (`AbortController`); a timeout counts as `'error'`. It records `setSpeech({label, channelCount, armed, refusal})` and returns `refusal === null`. `released()` sets `speech.armed = false`.
+`speechMicGuard: SpeechMicGuard`: `check(stream)` reads `stream.getAudioTracks?.()[0]`, `label` (empty → `""`), `getSettings?.().channelCount` (absent → null); if `useHearingStore.getState().status` is `'unknown'` it starts `load(controller.signal)` and waits **only until the store's `status` leaves `'unknown'`** (the first accepted answer, good or failed: `useHearingStore.subscribe`) **or 3 s pass** (`AbortController`; the abort on timeout is unchanged), and in either case reads the store's current `status` and `input` afterwards: still `'unknown'` is `error` (`unchecked`), anything else is the verdict's input. It does not wait for a second read the fence asked for (review finding F9). It records `setSpeech({label, channelCount, armed, refusal})` and returns `refusal === null`. `released()` sets `speech.armed = false`.
 
 **Exact texts** in `HearingStatus`'s speech line (`data-testid="speech-mic"`; `role="alert"` when refused, plain text otherwise). `<label>` is the track label, or "an unnamed device" when empty:
 - armed: **"Speech mic: <label>"**; after `released()`: **"Speech mic: off"**.
@@ -242,7 +246,7 @@ Rules, in order: `status === 'unavailable'` → null (arm). `status === 'error'`
 - `multichannel`: **"Speech capture not armed: the speech path opened <label>, a <n>-channel device. Route your microphone to its own Windows input device, then reload."**
 - `unchecked`: **"Speech capture not armed: the speech path opened <label>, and the hearing input could not be checked because the vessel did not answer. Reload to retry."**
 
-**Re-check after each load** (in `hearingLink`, 6h): when `speech.armed` and `speechMicVerdict` now refuses (hearing was enabled by a restart while the tab stayed open), call `stopVoiceActivity()` and record the refusal.
+**Re-check after a read** (in `hearingLink`, 6h): when a read changes the hearing store's `status` or `input` and the new `status` is `ready`, and `speech.armed` with `speechMicVerdict` now refusing (hearing was enabled by a restart while the tab stayed open), call `stopVoiceActivity()` and record the refusal. A failed read never makes the status `ready`, so it re-checks nothing: an armed path stays armed on no news. That is narrower than the verdict's own `unchecked` rule for `error`; review finding F15 is recorded as a follow-up (section 17), and this paragraph states the behaviour as built.
 
 ### 6f. The transcript filter (S1 section 7 S-2)
 
@@ -277,9 +281,9 @@ REPLACE:
 - `start` with a numeric `utterance_id`: post `{"agent_id": e.agent_id ?? null, "utterance_id": String(e.utterance_id), "state": "start", "expected_s": e.expected_ms ? Math.min(600, e.expected_ms / 1000) : null}`. **Every sentence's `start` is posted** (under AD-1071 pipelining each sentence fires its own `start` with the reply's id, `voice.ts:71-79`), so each one renews the lease (amendment S2-A8).
 - `end` with `final !== false`, or `dropped`: post `state: "end"` with `expected_s: null`. An `end` with `final === false` posts nothing (more of the reply follows, `:80-84`).
 - An event without `utterance_id` posts nothing (it cannot be paired).
-- The body has exactly those four keys. A network failure is swallowed (D11: "a failed post is dropped silently"; the server degrades to its lease). **A 404 or 503 answer stops posting until `resume()`** (as `voiceActivity.ts:202-204` stops on 503), so a vessel without S2 is not sent a post per sentence.
+- The body has exactly those four keys. A network failure is swallowed (D11: "a failed post is dropped silently"; the server degrades to its lease). **A 404 or 503 answer stops posting until `resume()`** (as `voiceActivity.ts:202-204` stops on 503), so a vessel without S2 is not sent a post per sentence. **`resume()` increments an epoch and each post captures the epoch it was issued under; a 404 or 503 halts only while that epoch is still the current one**, so an old refusal never halts a signal that was already resumed (review finding F10).
 
-**`ui/src/audio/hearingLink.ts` (new):** `startHearingLink(): () => void`, called once by `HearingStatus` (6d). It starts the signal; on every change of `useStore`'s `liveRepairEpoch` or `liveGeneration` calls `signal.resume()`; subscribes `useHearingStore` for the guard re-check (6e); and in UH2 drives the speech hold (7g). It returns a cleanup that undoes all of it.
+**`ui/src/audio/hearingLink.ts` (new):** `startHearingLink(): () => void`, called once by `useHearingLifecycle()` (6d), which `HearingStatus` and `CompactApp` both call. It starts the signal; on every change of `useStore`'s `liveRepairEpoch` or `liveGeneration` calls `signal.resume()`; subscribes `useHearingStore` for the guard re-check (6e); and in UH2 drives the speech hold (7g). It returns a cleanup that undoes all of it.
 
 ## 7. Section 2 — UH2 (S2-H)
 
@@ -394,10 +398,11 @@ Choice: `polite`, not `assertive`, for the indicator and the banner: both toggle
 - `src/audio/__tests__/speechMicGuard.test.ts`: `arms_when_hearing_unavailable`, `refuses_label_equal_to_input_device`, `refuses_label_equal_even_when_muted`, `refuses_two_channels`, `arms_label_differs_mono`, `clip_input_compares_channels_only`, `unchecked_when_get_fails`, `unchecked_on_3s_timeout` (fake timers), `refusal_texts_exact` (all three, and "an unnamed device"), `recheck_after_load_stops_voice_activity`.
 - `src/audio/__tests__/voiceActivity.guard.test.ts`: `guard_refusal_stops_tracks_and_does_not_arm` (stubbed track with `label` and `getSettings`), `guard_absent_unchanged`, `released_called_on_stop`. **Extended, unchanged in behaviour:** `voiceActivity.test.ts` passes as is.
 - `src/audio/__tests__/transcriptFilter.test.ts`: `it.each` dropped: `[Music]`, `(music)`, `♪♪`, `[MUSIC PLAYING]`, `(violin playing)`, `[Music] [Music]`, `♪ (music) ♪`, `[BLANK_AUDIO]`, `>>`, `""`; kept: `Ezri, listen.`, `[Music] Ezri, listen.`, `A4`.
-- **Extended:** `src/__tests__/transformersStt.bf301.test.tsx`: one case in the "actual worker module" describe (`:630`), modelled on `:687-709`: the ASR returns `{text: '[Music] [Music]'}` and the scoped transcript listener is never called (the worker uses the extracted filter).
+- **Extended:** `src/__tests__/transformersStt.bf301.test.tsx`: one case in the "actual worker module" describe (`:630`), modelled on `:687-709`: the ASR returns `{text: '[Music] [Music]'}`; the marker never reaches a consumer: the worker settles the job with its **empty final transcript**, so the transcript replies are `['']` and the scoped listener's calls are exactly `[['']]` (as the silence cases of that describe do; the listener is called, with the empty final) (the worker uses the extracted filter).
 - `src/audio/__tests__/pcmCaptureWorklet.test.ts`: `two_channel_input_forwards_channel_0_unchanged`, `mono_input_forwards_frame`.
 - `src/audio/__tests__/ttsPlaybackSignal.test.ts`: `posts_start_with_expected_s`, `posts_end_on_final_end`, `no_post_on_nonfinal_end`, `posts_end_on_dropped`, `body_has_exactly_four_keys`, `no_post_without_utterance_id`, `failed_post_is_silent`, `stops_after_503_until_resume`, `stops_after_404_until_resume`.
 - `src/audio/__tests__/voice.expectedMs.test.tsx`: `server_start_carries_expected_ms` (copy `voice.serverTts.test.tsx`'s `FakeAudio`, `:23`, with `duration_ms: 1000`), `zero_duration_start_has_no_expected_ms`, `browser_start_has_no_expected_ms`.
+- **Revision 1a additions (the first review of UH1).** Store (`useHearingStore.test.ts`): `a_mute_answer_older_than_a_newer_unmute_event_is_not_applied`, `a_read_begun_while_the_post_was_in_flight_does_not_overwrite_its_answer`, `a_mute_answer_and_its_equal_event_end_in_one_state` (both orders), `a_mute_answer_makes_the_mute_state_known`, `a_null_changed_at_in_an_answer_is_authoritative`, `an_unavailable_read_overtaken_by_a_listening_event_keeps_it_and_rereads`, `an_unavailable_read_no_event_overtook_still_clears_the_agents_and_notices`, `a_listening_event_for_an_unseen_agent_invents_no_mute_state`, `a_mute_event_for_an_unseen_agent_makes_the_mute_state_known`, `a_notice_the_new_state_disproves_is_cleared` (`it.each` over the notices), `a_read_that_failed_or_was_overtaken_disproves_no_notice`, `the_pending_text_follows_the_request_not_the_server_state`, `with_two_posts_in_flight_the_latest_direction_shows_until_the_last_settles`. Status (`HearingStatus.test.tsx`): the unknown mute state (text, `data-muted="unknown"`, no `aria-pressed`), the pending text, the notice cleared by the new state, `the_top_corners_start_below_the_navigation_band`. Audio and compact root: `voiceActivity.startup.test.ts` (a stop during each wait releases everything and arms nothing; a hearing refusal during the worklet load leaves no active loop; a second start while one is pending joins it; start, stop, start ends with one loop and no leaked track), a `useHearingLifecycle` / `CompactApp` test (the compact root reads hearing on mount and after a repair, stops speech when hearing now names its device, posts the TTS signal), `speechMicGuard.test.ts` (`a_valid_answer_at_1s_is_used_when_a_second_read_is_still_pending`; `unchecked_on_3s_timeout` stays), `ttsPlaybackSignal.test.ts` (`an_older_refusal_does_not_halt_a_resumed_signal`).
 
 **UH2**
 - `src/store/__tests__/useLessonsStore.test.ts`: `status_404_is_unavailable`, `lesson_changed_applies_then_reloads`, `new_lesson_id_replaces_snapshot`, `recordings_removed_bumps_epoch`, `load_overtaken_by_event_is_discarded`, `useStore_delegates_lesson_events`.
@@ -418,6 +423,7 @@ Choice: `polite`, not `assertive`, for the indicator and the banner: both toggle
 
 **Commands** (from the worktree's `ui/`; `npm ci` once first):
 - UH1: `npx vitest run src/utils/__tests__/crewScopeFetch.test.ts src/store/__tests__/useHearingStore.test.ts src/components/perception src/audio/__tests__/speechMicGuard.test.ts src/audio/__tests__/voiceActivity.guard.test.ts src/audio/__tests__/voiceActivity.test.ts src/audio/__tests__/transcriptFilter.test.ts src/__tests__/transformersStt.bf301.test.tsx src/audio/__tests__/transformersStt.test.ts src/audio/__tests__/pcmCaptureWorklet.test.ts src/audio/__tests__/ttsPlaybackSignal.test.ts src/audio/__tests__/voice.expectedMs.test.tsx src/audio/__tests__/voice.test.ts src/audio/__tests__/voice.serverTts.test.tsx src/audio/__tests__/voice.pipelining.test.tsx src/audio/__tests__/voice.arbiter.test.ts src/__tests__/App.bf710.test.tsx src/store/__tests__/crewSessionLiveRefresh.test.ts src/store/__tests__/liveReadFence.test.ts src/__tests__/useStore.test.ts`
+- UH1, revision 1a: the UH1 command above plus `src/audio/__tests__/voice.balancedEnd.test.tsx src/__tests__/AgentProfilePanel src/__tests__/CompactApp.sidebar-integration.test.tsx` and the new compact-root hearing test; then `npx tsc --noEmit -p tsconfig.json`.
 - UH2: `npx vitest run src/store/__tests__/useLessonsStore.test.ts src/components/profile/__tests__/ProfileLessonsTab.test.tsx src/components/profile/__tests__/LessonRecordings.test.tsx src/components/profile/__tests__/LessonProgress.test.tsx src/audio/__tests__/voice.speechHold.test.tsx src/__tests__/ad1378Labels.test.tsx src/__tests__/AgentProfilePanel src/components/perception src/audio/__tests__/voice.test.ts src/audio/__tests__/voice.pipelining.test.tsx src/audio/__tests__/voice.arbiter.test.ts src/audio/__tests__/voice.balancedEnd.test.tsx src/store/__tests__/useHearingStore.test.ts src/__tests__/useStore.test.ts`
 - No broad gate in the Builder's hands; the orchestrator runs one receipted gate per slice.
 
@@ -446,6 +452,22 @@ Choice: `polite`, not `assertive`, for the indicator and the banner: both toggle
 | U15 | `load()` applies entries without `liveReadFence.accepts` | `load_overtaken_by_event_keeps_event_state_and_rereads` |
 | U16 | `HearingMuteButton` sets `disabled={pending}` | `button_never_disabled_while_pending` |
 
+Revision 1a rows (the first review of UH1; milestone r1a, then r1b; each recorded in the Builder's campaign with the test that killed it):
+
+| # | Mutant (UH1, revision 1a) | Must fail |
+|---|---|---|
+| U17 | A POST answer is applied without `accepts` | `a_mute_answer_older_than_a_newer_unmute_event_is_not_applied` |
+| U18 | The `unavailable` branch wipes the agents without the fence | `an_unavailable_read_overtaken_by_a_listening_event_keeps_it_and_rereads` |
+| U19 | `minimalEntry` says `muteKnown: true` | `a_listening_event_for_an_unseen_agent_invents_no_mute_state` |
+| U20 | An accepted GET entry never clears notices | `a_notice_the_new_state_disproves_is_cleared` |
+| U21 | The pending text derives from `agent.muted` | `the_pending_text_follows_the_request_not_the_server_state` |
+| U22 | An answer's null `changed_at` keeps the previous time | `a_null_changed_at_in_an_answer_is_authoritative` |
+| U23 | The top-left corner starts at offset 0 again | `the_top_corners_start_below_the_navigation_band` |
+| U24-U29 | No generation check after `getUserMedia`, after the guard's check, after the worklet load; `stopVoiceActivity` does not invalidate a pending startup; an abandoned post-guard startup does not call `released()`; a second start while one is pending starts again | the matching case in `voiceActivity.startup.test.ts` |
+| U30-U32 | `CompactApp` does not call the lifecycle hook; the hook drops `startHearingLink()`; the hook drops `liveRepairEpoch` from the load effect | the compact-root hearing test |
+| U33 | The guard awaits the whole `load()` cycle again | `a_valid_answer_at_1s_is_used_when_a_second_read_is_still_pending` |
+| U34 | The TTS signal ignores the resume epoch | `an_older_refusal_does_not_halt_a_resumed_signal` |
+
 | # | Mutant (UH2) | Must fail |
 |---|---|---|
 | V1 | Start ignores the muted rule | `start_disabled_while_muted_with_text_and_button` |
@@ -469,7 +491,7 @@ Choice: `polite`, not `assertive`, for the indicator and the banner: both toggle
 ## 11. What this does NOT change
 
 - Any Python file, route, event or config (`config/system.yaml` untouched); the server contracts (amendments are requests, section 12).
-- `CameraLiveIndicator`, `MicIndicator`, `MicPermissionHint`, `ProfileChatTab`, the existing tabs, the tab bar's styling, `CompactApp`'s layout (it only passes the guard), the browser output device (S1 `:556`), the Web Speech API path in `speechInput.ts` (blind spot B2).
+- `CameraLiveIndicator`, `MicIndicator`, `MicPermissionHint`, `ProfileChatTab`, the existing tabs, the tab bar's styling, `CompactApp`'s layout and rendered output (it passes the guard and calls the shared `useHearingLifecycle()` hook, 6d; it renders no hearing state), the browser output device (S1 `:556`), the Web Speech API path in `speechInput.ts` (blind spot B2).
 - `voice.ts` behaviour without a hold and for consumers that ignore `expected_ms`; `voiceActivity` without a guard.
 - The three existing private token readers (follow-up F1).
 - Navigation, menus, deep links (#1360).
@@ -527,7 +549,7 @@ Choice: `polite`, not `assertive`, for the indicator and the banner: both toggle
 **Blind spots.**
 - **B1:** a stale `listening: false` for an older listen closing a newer one: guarded by `listen_id` (U6).
 - **B2:** the browser's Web Speech API (`speechInput.ts:198`) opens the default microphone itself; the guard cannot see that device. Documented, not enforced (as D12); follow-up F2.
-- **B3:** `CompactApp` arms with the guard but shows no speech line; follow-up F3.
+- **B3:** `CompactApp` arms with the guard and runs the same hearing lifecycle (`useHearingLifecycle()`: reload after a reconnect or repair, the speech-mic re-check, the TTS signal) but shows no speech line or hearing state; follow-up F3.
 - **B4:** hearing enabled by a restart while the tab stays open: the re-check after each load stops an armed speech loop on the hearing device (6e).
 - **B5:** a lost `listening: false` would hold her speech: bounded at 65 s and logged (7g), and a reconnect reloads the state.
 - **B6:** the object URL of a long recording held in memory: one at a time, revoked as 7e says.
@@ -643,4 +665,28 @@ A6 CLAIM: voiceActivity.ts:251 is the only speech getUserMedia
 
 - **F1:** move `threadApi.ts:101-104`, `useConsultedTrace.ts:78-94` and `BridgeNotifications.tsx:36-39` onto `crewScopeFetch` (and fix `useConsultedTrace`'s header drop).
 - **F2:** the Web Speech API path (`speechInput.ts`) is outside the speech-mic guard; document it in `docs/architecture/hearing.md` (S1 H6) and decide whether it should be refused while hearing is enabled.
-- **F3:** `CompactApp` shows no hearing state or speech line; mount `HearingStatus` there when the compact layout is next touched.
+- **F3:** `CompactApp` shows no hearing state or speech line (it does run the lifecycle, revision 1a); mount `HearingStatus` there when the compact layout is next touched.
+- **Recorded from the first review of UH1 (revision 1a, section 18):** F11 `hearingApi.ts` accepts a hearing input with neither source key (injected-only P2); F12 a well-shaped mute answer naming another agent updates the requested one (injected-only P2); F14 the omitted-agent retention test does not discriminate retention (injected-only P3); F15 the re-check after a read skips a failed read although the verdict says `unchecked` (injected-only P3; the comment now says what the code does).
+
+---
+
+## 18. Revision 1a: the first review of UH1 (2026-11-29, the orchestrator)
+
+The Diff Reviewer's first round on UH1 was NOT READY with 16 findings. Findings 1 to 10, 13 and 16 are repaired in two milestones (the store and the status block, then the audio side), and the text above is updated in place:
+
+| Finding | Severity | Repair | Sections |
+|---|---|---|---|
+| F1 | P1 | a cancellable, single-flight startup with a generation check after every `await` | 6e, 9 |
+| F2 | P1 | each POST is stamped; its answer applies only if no newer event for the agent arrived | 6b, 9 |
+| F3 | P1 | an `unavailable` read an event overtook keeps what the event reported and reads again | 6b, 9 |
+| F4 | P1 | `useHearingLifecycle()` shared by `HearingStatus` and `CompactApp` | 6d, 6h, 9, 11, 15, 17 |
+| F5 | P2 | `muteKnown`: a listening-only event invents no mute state | 6b, 6d, 9 |
+| F6 | P2 | both top corners start below the navigation band | 6d, 9 |
+| F7 | P2 | an accepted GET entry clears the notices its state disproves | 6b, 6d, 9 |
+| F8 | P2 | the pending text follows the request's direction | 6b, 6d, 9 |
+| F9 | P2 | the guard waits for the first accepted answer or 3 s, then reads the store | 6e, 9 |
+| F10 | P2 | the TTS signal's resume epoch | 6h, 9 |
+| F13 | P3 | a null `changed_at` in an answer is assigned as it is | 6b, 9 |
+| F16 | P4 | the BF-301 case expects the honest empty final `[['']]`, not an uncalled listener | 9 |
+
+F11, F12, F14 and F15 are recorded in section 17 and are not repaired in UH1.
