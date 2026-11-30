@@ -5,8 +5,8 @@
 ``FILE_AGENT_ATTRIBUTED_STATE_SCOPES`` give scopes and an author name for the files whose rows are pending for AD-1346
 M3e4d.
 
-- WF1  every file the scan finds is a row of ``FILE_WRITE_FILES`` and every row is one: 73 files (3 pending for
-       AD-1346 M3e4d, 68 the ship's and 2 command-line), and 214 points counted by name.
+- WF1  every file the scan finds is a row of ``FILE_WRITE_FILES`` and every row is one: 74 files (3 pending for
+       AD-1346 M3e4d, 69 the ship's and 2 command-line), and 219 points counted by name.
 - WF2  the scan on a synthetic module: the seven methods of ``FILE_WRITE_METHODS``, the seven functions of
        ``MODULE_WRITES``, ``os.open`` with a write flag, ``open`` and ``fdopen`` with a mode that writes (by position
        and by keyword), a ``Path`` replace and rename with one argument, the three methods of ``PINNED_WRITES``, a
@@ -164,22 +164,23 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 74, len(found)
+    assert len(found) == 75, len(found)  # AD-1378: 73 before it; S0's host client and S2's recording store each add one file
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 69, "OutsideRuntime": 2}, kinds
+    assert kinds == {"Pending M3e4d": 3, "System": 70, "OutsideRuntime": 2}, kinds
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
+        # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
         # AD-1378 S2 L2 (audio/recordings.py): unlink +4, replace +1, open +2 (the discard marker is created in place).
         "write_text": 58,
         "write_bytes": 7,
         "unlink": 71,
-        "rmtree": 13,
+        "rmtree": 15,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
         "replace": 26,
         "rename": 2,
-        "open": 19,
+        "open": 20,
         "fdopen": 10,
         "write": 2,
         "link": 4,

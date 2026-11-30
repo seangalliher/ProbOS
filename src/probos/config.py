@@ -49,6 +49,7 @@ from probos.config_models.experience import (
     KnowledgeBrowserConfig,
     KokoroTTSConfig,
     LipSyncConfig,
+    MusicConfig,
     OnboardingConfig,
     ScreenStreamConfig,
     SlackConfig,
@@ -4026,6 +4027,7 @@ class SystemConfig(BaseModel):
     cloud_pickers: CloudPickersConfig = Field(default_factory=CloudPickersConfig)  # AD-720c
     lipsync: LipSyncConfig = Field(default_factory=LipSyncConfig)  # AD-721b-1 (Wave 155)
     tts: TTSConfig = Field(default_factory=TTSConfig)  # AD-738 (Wave 157)
+    music: MusicConfig = Field(default_factory=MusicConfig)  # AD-1378 (#1935), off by default
     spatial_explorer: SpatialExplorerConfig = Field(default_factory=SpatialExplorerConfig)  # AD-520
     knowledge_browser: KnowledgeBrowserConfig = Field(default_factory=KnowledgeBrowserConfig)  # AD-562
     extensions: ExtensionsConfig = Field(default_factory=ExtensionsConfig)  # AD-481

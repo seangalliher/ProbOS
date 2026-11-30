@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     import httpx
 
     from probos.config import SystemConfig
+    from probos.knowledge.records_git_reading import RecordsGitReading  # BF-1009
     from datetime import datetime
 
     from probos.knowledge.archive_ledger import ArchiveLedger, SnapshotEntry
@@ -564,6 +565,57 @@ def _render_boot_summary(status: dict, verbose: bool) -> list[str]:
     return lines
 
 
+#: BF-1009: seconds the boot summary waits for the records-history watch's first reading.
+_BOOT_RECORDS_WAIT_S = 5.0
+
+
+def _render_records_history(reading: RecordsGitReading | None, read_failed: bool, verbose: bool) -> list[str]:
+    """BF-1009: the boot summary's Ship's Records history lines (Rich markup).
+
+    A reading over a threshold gets its own lines in both modes: the headline with the repository, the doctor's
+    line for each part over its threshold, and where the operator steps are. A healthy reading shows only with
+    ``--verbose``. A repository the watch does not read (records disabled, auto_commit off, none yet) shows
+    nothing; a reading that failed shows one line in both modes.
+    """
+    from rich.markup import escape
+
+    from probos.bridge_alerts import RECORDS_OPERATOR_STEPS_URL
+    from probos.knowledge.records_git_reading import LEVEL_FAIL, LEVEL_OK
+
+    if reading is None:
+        if read_failed:
+            return ["  [yellow]![/yellow] Ship's Records git: not read at boot; the log has the error, and probos doctor reads it"]
+        return []
+    if reading.alert_level == LEVEL_OK:
+        if not verbose:
+            return []
+        mark = "[green]\u2713[/green]" if reading.level == LEVEL_OK else "[yellow]![/yellow]"
+        return [f"  {mark} {escape(reading.message)}"]
+    mark = "[red]\u2717[/red]" if reading.alert_level == LEVEL_FAIL else "[yellow]![/yellow]"
+    lines = [f"  {mark} {escape(reading.alert_message)}"]
+    lines.extend(f"      {escape(part.line)}" for part in reading.parts if part.read and part.level != LEVEL_OK)
+    lines.append(f"      Run probos doctor for the readings; operator steps: {RECORDS_OPERATOR_STEPS_URL}")
+    return lines
+
+
+async def _records_history_boot_lines(runtime: ProbOSRuntime, verbose: bool) -> list[str]:
+    """BF-1009: the boot summary's records-history lines, from the watch's first reading.
+
+    Waits at most ``_BOOT_RECORDS_WAIT_S`` for that reading and never raises, so it can neither fail the boot nor
+    hold it longer than that.
+    """
+    try:
+        watch = runtime.records_history_watch
+        if watch is None:
+            return []
+        if not await watch.wait_first_reading(_BOOT_RECORDS_WAIT_S):
+            return ["  [dim]Ship's Records git: still being read at boot; the watch keeps reading[/dim]"] if verbose else []
+        return _render_records_history(watch.last_reading, watch.read_failed, verbose)
+    except Exception:  # BF-1009: log and degrade; the boot summary loses a line, never the boot
+        logging.getLogger(__name__).warning("BF-1009: the boot summary's records-history line failed", exc_info=True)
+        return []
+
+
 async def _boot_runtime(
     config_path: Path | None = None,
     fresh: bool = False,
@@ -664,6 +716,9 @@ async def _boot_runtime(
     status = runtime.status()
     for _summary_line in _render_boot_summary(status, verbose):
         console.print(_summary_line)
+    # BF-1009 (#1895): a stalled Ship's Records history names itself here, not only in the notice count below.
+    for _records_line in await _records_history_boot_lines(runtime, verbose):
+        console.print(_records_line)
     console.print()
     console.print("[bold green]ProbOS ready.[/bold green]")
 

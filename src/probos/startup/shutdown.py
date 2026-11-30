@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from probos.crew_utils import is_crew_agent
+from probos.audio.expressive.host_client import MusicHostClient
 from probos.audio.tts.resident import VoiceSynthesisService
 from probos.execution.long_runs import LONG_RUN_SETTLE_SECONDS, LongRunService
 from probos.execution.workspace_results import resolve_workspace_results
@@ -119,6 +120,21 @@ def _close_voice_synthesis(runtime: Any) -> None:
         voice_service.close()
     except Exception:
         logger.warning("BF-918: voice synthesis close failed", exc_info=True)
+
+
+def _close_music_host(runtime: Any) -> None:
+    """AD-1378 S0 (#1935): stop the music host's worker, the pipes and the client's threads.
+
+    Synchronous and idempotent; never raises (a phrase is not worth a failed shutdown). A phrase in flight answers
+    ``cancelled``. A runtime without the client, or with music off, has nothing to stop.
+    """
+    client = getattr(runtime, "music_host", None)
+    if not isinstance(client, MusicHostClient):
+        return
+    try:
+        client.close()
+    except Exception:
+        logger.warning("AD-1378: music host close failed", exc_info=True)
 
 
 def _close_attachment_store(runtime: Any) -> None:
@@ -1666,6 +1682,7 @@ async def shutdown(
 
     # BF-918: stop the resident Piper processes and the voice executor.
     _close_voice_synthesis(runtime)
+    _close_music_host(runtime)
 
     # AD-733-1: Stop attachment retention reaper.
     if hasattr(runtime, 'attachment_reaper') and runtime.attachment_reaper is not None:
@@ -1697,6 +1714,16 @@ async def shutdown(
         except Exception:
             logger.warning("AD-986d: transcript_reaper.stop() failed", exc_info=True)
         runtime.transcript_reaper = None
+
+    # BF-1009 (#1895): stop the Ship's Records history watch. A reading already in its thread finishes there.
+    # Read with getattr, as its neighbours are: shutdown's hosts include partially built runtimes.
+    records_watch = getattr(runtime, "records_history_watch", None)
+    if records_watch is not None:
+        try:
+            await records_watch.stop()
+        except Exception:
+            logger.warning("BF-1009: records_history_watch.stop() failed", exc_info=True)
+        runtime.records_history_watch = None
 
     # AD-1270 (#1324): stop the working-memory cognition cycle before working memory is frozen below.
     await _stop_working_memory_cognition(runtime)

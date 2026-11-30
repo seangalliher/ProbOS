@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1893
-  field_definitions: 1888
+  canonical_dump_leaves: 1897
+  field_definitions: 1894
   incidental: 13
-  own_models: 229
-  owned: 298
-  public_names: 311
-canonical_dump_sha256: 1902a2bfc3c9ac1f0858a4c9b54d45b8653cb8720514b6c78e35e7efaaa2629c
+  own_models: 230
+  owned: 299
+  public_names: 312
+canonical_dump_sha256: 4431953f395b4226911416c18bbea0f26bb2f8b22c24d3f56fc98b5c18c699ba
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -305,6 +305,7 @@ names:
   MeshConfig: {kind: model, tier: owned}
   MetabolismConfig: {kind: model, tier: owned}
   ModelRoutingConfig: {kind: model, tier: owned}
+  MusicConfig: {kind: model, tier: owned}
   NLGraphQueryConfig: {kind: model, tier: owned}
   NamingConfig: {kind: model, tier: owned}
   NativeSWEHarnessConfig: {kind: model, tier: owned}
@@ -2500,6 +2501,18 @@ models:
     fields:
     - {default: 'True', name: enabled}
     - {default: None, name: cost_ceiling_per_million_output_tokens}
+  MusicConfig:
+    qualname: MusicConfig
+    bases:
+    - BaseModel
+    - object
+    schema_sha256: 74b06bafdda348e2a63379f3d76feddd9d8358dd21b9fc9a004a1cd931f8216d
+    fields:
+    - {default: 'False', name: enabled}
+    - {default: <required>, has_default_factory: true, name: crew_allowlist}
+    - {default: '''tools/musichost/venv/Scripts/python''', name: python_path}
+    - {default: '''tools/musichost/host.json''', name: host_config_path}
+    - {default: '45.0', name: max_phrase_seconds}
   NLGraphQueryConfig:
     qualname: NLGraphQueryConfig
     bases:
@@ -3429,7 +3442,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 6597e68ea9baeeb0dd9694c688d4fa017a24511b37e0a6cdfe91f731b8874b8f
+    schema_sha256: e3ac83eb1f007162b85a8cd1c936bfbe97861bac5d5da633cc828ec4a048c68c
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3535,6 +3548,7 @@ models:
     - {default: <required>, has_default_factory: true, name: cloud_pickers}
     - {default: <required>, has_default_factory: true, name: lipsync}
     - {default: <required>, has_default_factory: true, name: tts}
+    - {default: <required>, has_default_factory: true, name: music}
     - {default: <required>, has_default_factory: true, name: spatial_explorer}
     - {default: <required>, has_default_factory: true, name: knowledge_browser}
     - {default: <required>, has_default_factory: true, name: extensions}

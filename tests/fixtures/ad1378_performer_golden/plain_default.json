@@ -1,0 +1,84 @@
+{
+  "name": "plain_default",
+  "about": "No intent given, so every default (mf, steady, detache, vibrato on long notes, medium width and speed, normal bow). At 120 bpm the first note lasts exactly long_note_s (0.5 s): it vibrates, the two eighths do not.",
+  "pitch_range": [55, 100],
+  "phrase": {
+    "tempo_bpm": 120,
+    "key": "D major",
+    "notes": [
+      {"pitch": "D4", "beat": 0, "beats": 1},
+      {"pitch": "E4", "beat": 1, "beats": 0.5},
+      {"pitch": "F#4", "beat": 1.5, "beats": 0.5},
+      {"pitch": "G4", "beat": 2, "beats": 2},
+      {"pitch": "A4", "beat": 5, "beats": 1.5, "velocity": 96}
+    ]
+  },
+  "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
+  "expected": {
+    "rules_id": "violin/builtin/1",
+    "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
+    "joins": [false, false, false, false, false],
+    "dropped_controls": [],
+    "curves": {
+      "bow_pressure": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.5],
+          [0.5, 0.5],
+          [0.5, 0.5],
+          [0.75, 0.5],
+          [0.75, 0.5],
+          [1.0, 0.5],
+          [1.0, 0.5],
+          [2.0, 0.5],
+          [2.5, 0.5],
+          [3.25, 0.5]
+        ]
+      },
+      "expression": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.392],
+          [0.06, 0.56],
+          [0.425, 0.56],
+          [0.5, 0.476],
+          [0.5, 0.392],
+          [0.56, 0.56],
+          [0.7125, 0.56],
+          [0.75, 0.476],
+          [0.75, 0.392],
+          [0.81, 0.56],
+          [0.9625, 0.56],
+          [1.0, 0.476],
+          [1.0, 0.392],
+          [1.06, 0.56],
+          [1.85, 0.56],
+          [2.0, 0.476],
+          [2.5, 0.392],
+          [2.56, 0.56],
+          [3.1375, 0.56],
+          [3.25, 0.476]
+        ]
+      },
+      "vibrato_depth": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.0],
+          [0.2, 0.0],
+          [0.5, 0.3857],
+          [0.5, 0.0],
+          [0.75, 0.0],
+          [1.0, 0.0],
+          [1.2, 0.0],
+          [1.55, 0.45],
+          [2.0, 0.45],
+          [2.5, 0.0],
+          [2.7, 0.0],
+          [3.05, 0.45],
+          [3.25, 0.45]
+        ]
+      },
+      "vibrato_rate": {"interp": "step", "points": [[0.0, 0.5]]}
+    }
+  }
+}

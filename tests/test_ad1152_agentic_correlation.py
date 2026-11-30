@@ -340,8 +340,9 @@ async def _off_observation(
     # AD-1346 M3c's shadow-admission section was added after this capture too. Its switch defaults on, and it is
     # read in ProbOSRuntime.start, which this observation never calls.
     assert config.pop("admission") == {"shadow_enabled": True}
-    # BF-957's three records-git thresholds were added after this capture too. Only the doctor's records_git check
-    # reads them, and the store's behaviour does not depend on them; this observation runs no doctor check.
+    # BF-957's three records-git thresholds were added after this capture too. The doctor's records_git check and,
+    # from BF-1009, the records-history watch that ProbOSRuntime.start launches read them; the store's behaviour does
+    # not depend on them, and this observation runs neither.
     assert config["records"].pop("git_lock_stale_minutes") == 10.0
     assert config["records"].pop("git_uncommitted_warn_paths") == 50
     assert config["records"].pop("git_last_commit_warn_hours") == 24.0
@@ -355,6 +356,12 @@ async def _off_observation(
         "voices_path": "tools/kokoro/voices-v1.0.bin", "voice": "af_heart", "speed": 1.0, "threads": 4,
         # AD-738g S2 adds the boot warm-up switch (default on); it too acts only when tts.backend is "kokoro".
         "timeout_seconds": 30.0, "agent_voices": {}, "prewarm": True,
+    }
+    # AD-1378's music section was added after this capture too. It is default off, and while off no agent is offered the
+    # tool and no host starts; this agentic-loop observation plays no music.
+    assert config.pop("music") == {
+        "enabled": False, "crew_allowlist": [], "python_path": "tools/musichost/venv/Scripts/python",
+        "host_config_path": "tools/musichost/host.json", "max_phrase_seconds": 45.0,
     }
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.

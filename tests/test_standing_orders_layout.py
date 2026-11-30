@@ -126,6 +126,9 @@ PROCEDURE = (
     "d:/ProbOS/logs/session-log-status.json",
     "d:/ProbOS/logs/trim-request.json",
     "Stopped for log trim",
+    "Read it after every merge, even while an overlapped consult is still running",
+    "Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`",
+    "While `trim_due` is `true`, start no new background consult or overlapped preparation",
 )
 
 # Shared rules the constitution keeps.
@@ -644,6 +647,125 @@ def test_review_summaries_state_the_size_findings_count() -> None:
     end = orchestrator.index("\n## ", start + len(REVIEW_ROUNDS_HEADING))
     assert start < orchestrator.index(SIZE_COUNT_MARKER) < end, "the count paragraph is outside its section"
     assert "Size findings: <n>" not in _size_findings_paragraph(), "the count sentence is inside the pinned paragraph"
+
+
+# --- the log trim: read after every merge, stated in each progress comment, no overlap while due (BF-1031) -------
+
+TRIM_SECTION_HEADING = "\n## Session Log Trim (Standing Order)\n"
+TRIM_READ_RULE = "Read it after every merge, even while an overlapped consult is still running"
+TRIM_PROGRESS_RULE = (
+    "Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`"
+)
+TRIM_NO_CONSULT_RULE = "While `trim_due` is `true`, start no new background consult or overlapped preparation"
+TRIM_RULES = (
+    ("post-merge-read", TRIM_READ_RULE),
+    ("progress-log-rule", TRIM_PROGRESS_RULE),
+    ("no-new-consult", TRIM_NO_CONSULT_RULE),
+)
+PROGRESS_MARKER = "**Progress comments (Captain, 2026-10-15).**"
+PROGRESS_LINE_CAP = "At most five lines"
+PROGRESS_TEMPLATE_LINES = 5  # the number PROGRESS_LINE_CAP states
+PROGRESS_LOG_LINE = "Log: <size_mib> MiB, trim_due <true | false>"
+OVERLAP_MARKER = "\n**Overlap waiting with read-only preparation (Captain, 2026-10-14).**"
+OVERLAP_POINTER = "Prepare nothing while a log trim is due (**Session Log Trim**)."
+_FENCE = "`" * 3  # the Markdown code fence around the progress template
+_PROGRESS_TEMPLATE = re.compile(r"[^\n]*\n\n" + _FENCE + r"text\n(.*?)\n" + _FENCE + r"\n", re.DOTALL)
+
+
+def _paragraph_after(text: str, marker: str) -> str | None:
+    """The text after ``marker`` up to the next blank line, or None unless the marker occurs exactly once."""
+    if text.count(marker) != 1:
+        return None
+    return text.split(marker, 1)[1].split("\n\n", 1)[0]
+
+
+def _log_trim_problems(text: str) -> list[str]:
+    """The labels of the log-trim rules an orchestrator profile ``text`` breaks, in a fixed order.
+
+    Session Log Trim owns three rules: each occurs once in the profile, inside that section. The progress
+    template carries the Log line within the cap its paragraph states, and the Overlap paragraph points to the owner.
+    """
+    problems: list[str] = []
+    section = ""
+    if text.count(TRIM_SECTION_HEADING) == 1:
+        start = text.index(TRIM_SECTION_HEADING) + len(TRIM_SECTION_HEADING)
+        end = text.find("\n## ", start)
+        section = text[start:] if end == -1 else text[start:end]
+    for label, rule in TRIM_RULES:
+        if text.count(rule) != 1 or section.count(rule) != 1:
+            problems.append(label)
+    lines: list[str] | None = None
+    if text.count(PROGRESS_MARKER) == 1:
+        template = _PROGRESS_TEMPLATE.match(text.split(PROGRESS_MARKER, 1)[1])
+        if template is not None:
+            lines = template.group(1).split("\n")
+    if lines is None or not any(line.startswith(PROGRESS_LOG_LINE) for line in lines):
+        problems.append("template-log-line")
+    paragraph = _paragraph_after(text, PROGRESS_MARKER)
+    over_cap = lines is None or len(lines) > PROGRESS_TEMPLATE_LINES
+    if over_cap or paragraph is None or PROGRESS_LINE_CAP not in paragraph:
+        problems.append("five-lines")
+    overlap = _paragraph_after(text, OVERLAP_MARKER)
+    if overlap is None or OVERLAP_POINTER not in overlap:
+        problems.append("overlap-pointer")
+    return problems
+
+
+# Each planted case is the live profile after its edits (each old text occurs once when its edit is made), and
+# exactly one rule refuses it: a checker that refused nothing would pass a broken profile, and one that refused
+# for two reasons would name the wrong rule.
+TRIM_PLANTED: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
+    ("read-rule-reverted", ((TRIM_READ_RULE, "Read it at each safe point"),), "post-merge-read"),
+    (
+        "read-rule-copied-elsewhere",
+        ((TRIM_SECTION_HEADING, "\n" + TRIM_READ_RULE + ".\n" + TRIM_SECTION_HEADING),),
+        "post-merge-read",
+    ),
+    (
+        "read-rule-moved-out",
+        (
+            (TRIM_READ_RULE, "Read it at each safe point"),
+            (TRIM_SECTION_HEADING, "\n" + TRIM_READ_RULE + ".\n" + TRIM_SECTION_HEADING),
+        ),
+        "post-merge-read",
+    ),
+    ("progress-rule-dropped", ((TRIM_PROGRESS_RULE, "Each progress comment states the log"),), "progress-log-rule"),
+    (
+        "no-consult-rule-dropped",
+        ((TRIM_NO_CONSULT_RULE, "While `trim_due` is `true`, prepare as usual"),),
+        "no-new-consult",
+    ),
+    ("template-line-reworded", ((PROGRESS_LOG_LINE, "Status: <size_mib> MiB"),), "template-log-line"),
+    (
+        "template-sixth-line",
+        (("\nBlocker: <none, or one line>\n", "\nBlocker: <none, or one line>\nNext: <one line>\n"),),
+        "five-lines",
+    ),
+    ("five-lines-cap-raised", ((PROGRESS_LINE_CAP, "At most six lines"),), "five-lines"),
+    ("overlap-pointer-dropped", ((" " + OVERLAP_POINTER, ""),), "overlap-pointer"),
+)
+
+
+def test_log_trim_rules_hold_in_the_profile() -> None:
+    """BF-1031 (#1970): the trim check ran only at a safe point, which needs nothing running, and an overlapped
+    consult was often still running at a merge, so the check stopped for days. The profile reads the status file
+    after every merge, states it in each progress comment and starts no overlapped work while a trim is due."""
+    assert all(rule in PROCEDURE for _, rule in TRIM_RULES), "premise: the constitution check covers the trim rules"
+    assert _log_trim_problems(_text(ORCHESTRATOR)) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "edits", "refused_by"), TRIM_PLANTED, ids=[label for label, _, _ in TRIM_PLANTED],
+)
+def test_log_trim_checker_refuses_each_planted_case_by_one_rule(
+    label: str, edits: tuple[tuple[str, str], ...], refused_by: str,
+) -> None:
+    planted = _text(ORCHESTRATOR)
+    assert _log_trim_problems(planted) == [], "premise: the live profile keeps every log-trim rule"
+    for old, new in edits:
+        assert planted.count(old) == 1, f"premise of {label}: {old[:60]!r} does not occur exactly once"
+        planted = planted.replace(old, new, 1)
+    assert _log_trim_problems(planted) == [refused_by], f"{label} must be refused by {refused_by} alone"
 
 
 # ── pointers and the retired profiles ──────────────────────────────
