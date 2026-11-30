@@ -5,7 +5,7 @@
 **Status:** ready to build. **Owning issue:** #1967. The PR body says `Refs #1967` and has no `Closes` or `Fixes`. The orchestrator marks #1967 complete itself, under the completion rule in section 9. No commit closes it.
 **Base:** main `528a7064` (tree `4d14e70e`), the merge of BF-1009 (#1971). The design consult `q1030-1` read `a787a618`. Between the two, BF-1009 changed 21 files, none of them a gate file or a test this contract touches (`git diff --name-only a787a618..528a7064`). Every citation below was checked again at `528a7064`.
 **Number:** BF-1030 is #1967's own number. Nothing new is allocated. The AD ceiling is AD-1391 (`scripts/ad_ceiling.py`, from GitHub issue titles; next AD-1392).
-**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. Nothing else changed.
+**Orchestrator readings (2026-11-30, after the draft):** the draft could not search GitHub, so the open entries' owners were found afterwards by the orchestrator's duplicate search of all issues (open and closed, with a control), and the contract was revised only where that search changed a fact: section 3 rows 15, 20, 25 and 26, the follow-up paragraph of section 9, blind spots 1 and 2 of section 16, and the `issue` and `mechanism` fields of the record's four open entries. ad963a is #1754 GATE-F1 `[#1720]`. issue1419 is #1820 item bf-985 F3, and its mechanism is known: the JUnit's differing item is a leftover `KnowledgeStore._flush_pending` task. The ci_shard test's `0xC0000005` is #1905 F6. Blind spot 2 is #1876 G1. ad1195 and knowledge_store go to #1876 as a new item G5 at completion. No new follow-up issue is filed for the open entries. The census size is 183 full gates and 51 not passing: the draft's first read of 178 and 47 had missed two directories that hold five more gates (none is a same-tree pair, so the seed is unchanged). Nothing else changed.
 **Dependencies:** none. In-flight work touching these files: none (the orchestrator's first-hand check, 2026-11-30 03:20Z: open PRs #1953, #1943, #1912 and #1885, remote branches ahead of main and ten other-lane worktrees).
 **Estimated tests:**
 - S1: 3 tests rewritten.
@@ -20,8 +20,8 @@ Nothing is removed.
 
 ## 1. Problem
 
-The canonical gate fails on unchanged code often enough to cost a 25-minute rerun about once in nine full gates (#1967). The orchestrator's census of the manifests on disk (`logs/architect/inputs/flake-census.txt`, `flake-seed.json`) covers 178 full gates from 2026-08-31 to 2026-11-30:
-- 47 did not pass.
+The canonical gate fails on unchanged code often enough to cost a 25-minute rerun about once in nine full gates (#1967). The orchestrator's census of the manifests on disk (`logs/architect/inputs/flake-census.txt`, `flake-seed.json`) covers 183 full gates from 2026-08-31 to 2026-11-30 (a first read of 178 had missed two directories that hold five more gates; none of the five is a same-tree pair, so the seed did not change):
+- 51 did not pass.
 - **21 tests are provably flaky:** each failed in one canonical full gate and passed in another on the same tree. There are 25 such failing/passing pairs, on 14 trees.
 - 9 of the 21 are among #1967's 14 named tests and 12 are not.
 - The other 5 named tests failed, but never have a passing run on the same tree.
@@ -1441,7 +1441,7 @@ CREATE: docs/development/gate-flake-record.json
   "last_reviewed": "2026-11-30",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
-    "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 178 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
+    "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
     "Tree: a manifest written before BF-1030 has no tested_tree, so its pairs use the tree of snapshot_before.head (git rev-parse HEAD^{tree}); a canonical full gate runs a committed, clean tree, so the two are equal. From BF-1030 on, a manifest records tested_tree itself (git write-tree in the materialized gate root).",
     "logs/gates/ is not tracked and its files are swept, so each pair carries its evidence in full here, not only a file name. A pair found by --write takes its failure text from the controller's <stem>.failures.jsonl; an empty message means that file was gone.",
     "status: open (not repaired), fixed (repaired; repaired_by names the commit or slice), watch (marked process_timing; AD-1391's serial pass is to run it). class: A made deterministic, B marked process_timing, C already repaired, R record only. status follows class and marked: R is open; otherwise watch when marked, else fixed.",
@@ -2703,7 +2703,7 @@ REPLACE:
   - The supervisor's parent-death test waits for the child's pid with no cap and gives the supervisor 30 s.
   - The lowered-run test lowers 30 s to 20 s instead of 5 s to 2 s.
 - **Marked (S2a).** `process_timing(reason=...)` is registered in `pyproject.toml` (`addopts` untouched) and marks the BF-893 file, the AD-1198 cluster gate, AD-1246 M2, BF-874's two linearity tests and AD-822b's criterion-7 budget, now a test of its own. `tests/test_bf1030_process_timing_marker.py` refuses a mark without a literal reason. The marker changes nothing in today's gates; AD-1391 (#1968) is to add the serial pass.
-- **The record (S2b).** The gate plugin's controller writes `<stem>.failures.jsonl`. Manifests gain `tested_tree`, `failed_nodeids` and `flake_listed` (the receipt is unchanged). `scripts/gate_flake_record.py --check|--write` (stdlib) groups manifests by tested tree, and `docs/development/gate-flake-record.json` holds the 21 seeded tests (25 pairs from 178 full gates; 6 open). No retry and no new dependency. Contract `prompts/bf-1030-flaky-tests-and-flake-record.md`.
+- **The record (S2b).** The gate plugin's controller writes `<stem>.failures.jsonl`. Manifests gain `tested_tree`, `failed_nodeids` and `flake_listed` (the receipt is unchanged). `scripts/gate_flake_record.py --check|--write` (stdlib) groups manifests by tested tree, and `docs/development/gate-flake-record.json` holds the 21 seeded tests (25 pairs from 183 full gates; 6 open). No retry and no new dependency. Contract `prompts/bf-1030-flaky-tests-and-flake-record.md`.
 
 **BF-1009 (2026-11-29), #1895
 ```
