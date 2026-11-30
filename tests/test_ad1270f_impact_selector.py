@@ -65,6 +65,9 @@ FIRING_TESTS: dict[str, str] = {
     "merge-base-unknown": "test_merge_base_unknown_fails_broad",
     "process-code": "test_process_code_fails_broad",
     "storage-code": "test_storage_code_fails_broad",
+    # AD-1391 S1b (#1968).
+    "data-read-by-code": "test_data_read_by_code_fails_broad",
+    "data-unmapped": "test_data_unmapped_fails_broad",
 }
 
 
@@ -624,6 +627,12 @@ def test_no_changed_path_reads_as_neutral_without_evidence(
     import). At the base, the selection guard looked only at the whole change
     set, so ``alpha.py``'s tests made this change read ``selected`` and
     ``movable.py`` contributed nothing.
+
+    The one recorded exception (AD-1391 S1b): a non-``.py`` path that the
+    map's open-tracking evidence shows nothing opens, and that no tracked
+    ``.py`` file names, is neutral. It appears in ``details`` as ``neutral:``,
+    never silently, and only with that evidence: without it the same path is
+    ``data-unmapped``.
     """
     repo, head = _make_repo(tmp_path)
     (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
@@ -640,6 +649,396 @@ def test_no_changed_path_reads_as_neutral_without_evidence(
     )
     assert not any("src/probos/alpha.py resolved" in d for d in result.details)
     assert result.nodes == result.full_nodes
+
+    # The one recorded exception (AD-1391 S1b).
+    _git(repo, "checkout", "--", "src/probos/movable.py")
+    (repo / "notes").mkdir()
+    (repo / "notes" / "plan.txt").write_text("plan\n", encoding="utf-8")
+    _git(repo, "add", "notes/plan.txt")
+    with_evidence = _select(
+        selector, repo, _map(selector, repo, head, data_readers={})
+    )
+    assert with_evidence.changed_paths == ("notes/plan.txt", "src/probos/alpha.py")
+    assert with_evidence.verdict == "selected"
+    assert [d for d in with_evidence.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
+    without_evidence = _select(selector, repo, _map(selector, repo, head))
+    assert without_evidence.verdict == "fail-broad"
+    assert without_evidence.reasons == ("data-unmapped",)
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 S1b (#1968): rules 3 and 4, changed non-.py paths
+# ---------------------------------------------------------------------------
+
+
+def _make_data_repo(tmp_path: Path, *, test_names_it: bool) -> tuple[Path, str]:
+    """``_make_repo`` plus a data file a module names, committed as main.
+
+    ``src/probos/loader.py`` names ``data/catalog.json``; with
+    ``test_names_it`` the test file names it too. ``docs/guide.md`` is named
+    by nothing.
+    """
+    repo, _ = _make_repo(tmp_path)
+    (repo / "data").mkdir()
+    (repo / "data" / "catalog.json").write_text('{"catalog": 1}\n', encoding="utf-8")
+    (repo / "src" / "probos" / "loader.py").write_text(
+        'CATALOG = "data/catalog.json"\n', encoding="utf-8"
+    )
+    if test_names_it:
+        (repo / "tests" / "test_alpha.py").write_text(
+            'FIXTURE = "data/catalog.json"\n\n\n'
+            "def test_one():\n    pass\n\n\ndef test_two():\n    pass\n\n\n"
+            "def test_three():\n    pass\n",
+            encoding="utf-8",
+        )
+    head = _advance_main(repo, "docs/guide.md", "# guide\n")
+    return repo, head
+
+
+def test_data_read_by_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """Only non-test code names the path. The tests that reach it through that
+    code are unknown until S2's open tracking, so the run is full."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-read-by-code",)
+    assert (
+        "data-read-by-code: data/catalog.json: no test file opens or names it, "
+        "and non-test code may read it, first=src/probos/loader.py"
+    ) in result.details
+
+
+def test_data_unmapped_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """Nothing names the path and the map has no open-tracking evidence (every
+    v1 map): no evidence is full, never neutral."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: docs/guide.md: no test file names it and the map has no "
+        "open-tracking evidence"
+    ) in result.details
+
+
+def test_a_test_that_names_a_data_path_selects_its_file(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The control for both data rules: a test file names the path, so its
+    nodes are selected, though code names it too (the design's rule 3)."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert result.nodes == FULL_NODES
+
+
+def test_open_tracking_evidence_selects_the_test_files_that_opened_the_path(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    readers = {"docs/guide.md": ("tests/test_alpha.py",)}
+    result = _select(
+        selector, repo, _map(selector, repo, head, data_readers=readers)
+    )
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert result.nodes == FULL_NODES
+
+
+def test_naming_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b): a test file names the path but collects no node. The path
+    resolves to zero tests, so the S1a invariant fails the run broad, though
+    ``alpha.py``'s change selects nodes of its own."""
+    repo, _ = _make_data_repo(tmp_path, test_names_it=False)
+    head = _advance_main(
+        repo, "tests/test_gamma.py", 'FIXTURE = "data/catalog.json"\n'
+    )
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.changed_paths == ("data/catalog.json", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: data/catalog.json resolved to zero tests; a changed "
+        "path with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
+def test_opening_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b) for open-tracking evidence: the map records a test file
+    that opened the path, but no collected node belongs to that file."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    readers = {"docs/guide.md": ("tests/test_gone.py",)}
+    result = _select(
+        selector, repo, _map(selector, repo, head, data_readers=readers)
+    )
+    assert result.changed_paths == ("docs/guide.md", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: docs/guide.md resolved to zero tests; a changed path "
+        "with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
+def test_an_unnamed_file_under_tests_is_data_unmapped_despite_evidence(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Rule 4: a non-.py file under tests/ that nothing opens or names is full,
+    even when the map carries open-tracking evidence."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "tests" / "fixtures").mkdir()
+    (repo / "tests" / "fixtures" / "sample.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "add", "tests/fixtures/sample.json")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: tests/fixtures/sample.json: under tests/, and no test "
+        "file opens or names it"
+    ) in result.details
+
+
+def test_a_deleted_data_file_goes_through_rule_3_not_change_deleted(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    (repo / "data" / "catalog.json").unlink()
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert [(entry.status, entry.path) for entry in result.changed] == [
+        ("D", "data/catalog.json")
+    ]
+    assert "change-deleted" not in result.reasons
+    assert result.verdict == "selected"
+    assert result.nodes == FULL_NODES
+
+
+def test_a_renamed_data_file_goes_through_rule_3_on_both_sides(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The test names the old path and nothing names the new one: with
+    open-tracking evidence the new side is neutral, never ``change-renamed``."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    _git(repo, "mv", "data/catalog.json", "data/catalog-v2.json")
+    _commit(repo, "rename the catalog")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in result.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert "change-renamed" not in result.reasons
+    assert result.verdict == "selected"
+    assert (
+        "neutral: data/catalog-v2.json: open-tracking evidence shows no test "
+        "opens it and no tracked .py file names it"
+    ) in result.details
+
+
+def test_a_python_file_renamed_to_data_still_fires_change_renamed(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    _git(repo, "mv", "src/probos/movable.py", "src/probos/movable.txt")
+    _commit(repo, "rename to data")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "change-renamed" in result.reasons
+    assert any(
+        detail.startswith(
+            "change-renamed: src/probos/movable.py -> src/probos/movable.txt"
+        )
+        for detail in result.details
+    )
+
+
+def test_a_python_file_that_cannot_be_parsed_may_name_any_path(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Doubt: an unparseable tracked .py file could name the changed path, so
+    while it exists no path is neutral and no test-less path is selectable."""
+    repo, _ = _make_repo(tmp_path)
+    (repo / "scripts" / "broken.py").write_text("def (\n", encoding="utf-8")
+    head = _advance_main(repo, "docs/guide.md", "# guide\n")
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-read-by-code",)
+    assert (
+        "data-read-by-code: docs/guide.md: no test file opens or names it, and "
+        "non-test code may read it, first=scripts/broken.py"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "others", "named"),
+    [
+        pytest.param(
+            'P = "docs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="exact-path",
+        ),
+        pytest.param(
+            r'P = ".\\docs\\development\\seams\\a.yaml"' + "\n",
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="windows-separators",
+        ),
+        pytest.param(
+            'ROOT = "docs/development"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="two-segment-directory",
+        ),
+        pytest.param(
+            'ROOT = "docs"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="one-segment-directory",
+        ),
+        pytest.param(
+            'P = f"docs/development/seams/{name}"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="f-string-part",
+        ),
+        pytest.param(
+            'GLOB = "prompts/*.md"\n', "prompts/ad-1-x.md", (), True, id="glob-directory"
+        ),
+        pytest.param('GLOB = "*.md"\n', "prompts/ad-1-x.md", (), False, id="bare-glob"),
+        pytest.param(
+            'NAME = "a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="distinctive-basename",
+        ),
+        pytest.param(
+            'NAME = "a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            ("config/a.yaml",),
+            False,
+            id="shared-basename",
+        ),
+        pytest.param(
+            "X = 1  # docs/development/seams/a.yaml\n",
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="comment",
+        ),
+        pytest.param(
+            'MESSAGE = "see docs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="prose",
+        ),
+        pytest.param(
+            'P = "\\ndocs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="leading-newline",
+        ),
+        pytest.param(
+            'P = "docs/development/seams/a.yaml\\n"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="trailing-newline",
+        ),
+    ],
+)
+def test_the_name_index_matches_as_rule_3_defines(
+    selector: ModuleType,
+    source: str,
+    path: str,
+    others: tuple[str, ...],
+    named: bool,
+) -> None:
+    reader = "tests/test_reader.py"
+    index = selector.name_index(
+        (path, reader, *others), {reader: selector.path_names(source)}
+    )
+    assert index.namers(path) == ((reader,) if named else ())
+
+
+def test_path_names_reads_nothing_from_an_unparseable_file(
+    selector: ModuleType,
+) -> None:
+    assert selector.path_names("def (\n") is None
+    assert selector.path_names("X = 1\n") == selector.PathNames(
+        frozenset(), frozenset()
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param(
+            {"docs/guide.md": ["tests\\test_alpha.py"]},
+            {"docs/guide.md": ("tests/test_alpha.py",)},
+            id="present",
+        ),
+        pytest.param(None, None, id="absent"),
+        pytest.param(
+            {"docs/guide.md": "tests/test_alpha.py"}, None, id="value-not-a-list"
+        ),
+        pytest.param(["docs/guide.md"], None, id="not-a-mapping"),
+    ],
+)
+def test_load_map_reads_open_tracking_evidence(
+    selector: ModuleType, tmp_path: Path, raw: object, expected: object
+) -> None:
+    """Anything but a mapping of lists is absent (``None``): no path can then
+    be neutral."""
+    payload: dict[str, object] = {"contexts": {}}
+    if raw is not None:
+        payload["data_readers"] = raw
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    test_map, errors = selector.load_map(path)
+    assert errors == []
+    assert test_map.data_readers == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("tests/test_alpha.py", True),
+        ("tests/unit/test_beta.py", True),
+        ("tests/gamma_test.py", True),
+        ("tests/conftest.py", False),
+        ("tests/fixtures/helper.py", False),
+        ("src/probos/test_widget.py", False),
+    ],
+)
+def test_a_test_file_is_a_pytest_default_name_under_tests(
+    selector: ModuleType, path: str, expected: bool
+) -> None:
+    assert selector.is_test_file(path) is expected
 
 
 # ---------------------------------------------------------------------------
@@ -718,19 +1117,25 @@ def test_a_changed_data_file_fails_broad(
     _git(repo, "add", "config/system.yaml")
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.verdict == "fail-broad"
-    assert "unknown-module" in result.reasons
-    assert any("cannot be related to any test" in d for d in result.details)
+    # AD-1391: config/ is in the always-full tier (S1a), and a non-.py path goes
+    # through rule 3, not unknown-module (S1b). Rule 3 skips a path the
+    # always-full tier already sends to the full suite.
+    assert "blast-radius: config/system.yaml matches config/*" in result.details
+    assert "unknown-module" not in result.reasons
+    assert "data-unmapped" not in result.reasons
 
 
 def test_a_changed_markdown_file_fails_broad(
     selector: ModuleType, tmp_path: Path
 ) -> None:
+    """AD-1391 S1b: no test opens or names it, and a v1 map has no
+    open-tracking evidence, so it is ``data-unmapped``, never neutral."""
     repo, head = _make_repo(tmp_path)
     (repo / "README.md").write_text("# docs\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.verdict == "fail-broad"
-    assert "unknown-module" in result.reasons
+    assert result.reasons == ("data-unmapped",)
 
 
 def test_an_empty_selection_for_a_real_change_fails_broad(

@@ -86,7 +86,13 @@ What this does NOT catch
     change set fails broad by construction. Measured on the live tree: the
     three doc-only edits present during this build selected **0 of 26,340**
     nodes before that widening, which is the exact miss shape the ledger would
-    have recorded as a clean ``selected`` verdict.
+    have recorded as a clean ``selected`` verdict. AD-1391 S1b (#1968)
+    replaces the widening for non-``.py`` paths with rule 3
+    (:func:`classify_data_path`): the test files that open or name the path
+    are selected; a path only code names fails broad (``data-read-by-code``);
+    a path nothing names fails broad (``data-unmapped``) unless the map's
+    open-tracking evidence shows nothing opens it, and then it is neutral,
+    recorded in ``details``.
 7.  **The 1.74x coverage multiplier is a 466-node subset figure**, not a
     suite-wide measurement. Coverage overhead scales with executed bytecode,
     not wall time.
@@ -199,6 +205,11 @@ TARGET_RUNS = 20
 #: ``merge-base-unknown`` (the change's own diff cannot be measured), and
 #: ``process-code`` and ``storage-code`` (a changed non-test module starts or
 #: signals a process, or touches SQLite storage).
+#:
+#: AD-1391 S1b adds two for a changed non-``.py`` path (rules 3 and 4, see
+#: :func:`classify_data_path`): ``data-read-by-code`` (no test file opens or
+#: names it, but non-test code may read it) and ``data-unmapped`` (no test
+#: file opens or names it, and the map cannot show that nothing does).
 FAIL_BROAD_RULES: tuple[str, ...] = (
     "map-missing",
     "map-schema",
@@ -214,6 +225,8 @@ FAIL_BROAD_RULES: tuple[str, ...] = (
     "dynamic-import",
     "process-code",
     "storage-code",
+    "data-read-by-code",
+    "data-unmapped",
     "uncontexted-test",
     "selector-self-change",
 )
@@ -291,6 +304,10 @@ BLAST_RADIUS_PATTERNS: tuple[str, ...] = (
 SELECTOR_SELF_PATTERNS: tuple[str, ...] = (
     "scripts/select_tests.py",
     "tests/test_ad1270f_impact_selector.py",
+    # AD-1391 S1b2 creates these two: the selection probe loads this module and
+    # projects its rules over past merges.
+    "scripts/selection_probe.py",
+    "tests/test_ad1391_selection_probe.py",
     "docs/development/test-selection-shadow-ledger.jsonl",
     "logs/gates/testmap-*.json",
 )
@@ -330,6 +347,17 @@ STORAGE_PROTOCOL = "ConnectionFactory"
 DEFAULT_BASE_REF = "origin/main"
 
 _MEASURED_SOURCE_PREFIX = "src/probos/"
+
+#: Rule 3 (AD-1391 S1b): a string literal longer than this, or with a newline,
+#: is prose, never a repository path.
+_LITERAL_MAX_LENGTH = 260
+#: A literal holding any of these is a glob; the directory before the first
+#: one names every path under it.
+_GLOB_CHARACTERS = "*?["
+#: A directory literal names the paths under it only from two segments up.
+#: ``"docs"`` or ``"tests"`` alone appears in hundreds of files as a path
+#: piece; as evidence it would let any of them stand in for the real reader.
+_MIN_PREFIX_SEGMENTS = 2
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +522,16 @@ def changed_entries(
         detail = "git is unavailable" if completed is None else completed.stderr.strip()
         return (), (f"git diff against {base} failed: {detail or 'unknown error'}",)
 
-    fields = [item for item in (completed.stdout or "").split("\0") if item]
+    return parse_name_status(completed.stdout or ""), ()
+
+
+def parse_name_status(output: str) -> tuple[ChangeEntry, ...]:
+    """Entries of ``git diff --name-status -M -z`` output, sorted by path.
+
+    Shared with the AD-1391 S1b2 probe, which diffs two commits instead of the
+    working tree.
+    """
+    fields = [item for item in output.split("\0") if item]
     entries: list[ChangeEntry] = []
     index = 0
     while index < len(fields):
@@ -514,7 +551,7 @@ def changed_entries(
             path = fields[index].replace("\\", "/")
             index += 1
             entries.append(ChangeEntry(letter, raw_status, path))
-    return tuple(sorted(entries, key=lambda item: (item.path, item.status))), ()
+    return tuple(sorted(entries, key=lambda item: (item.path, item.status)))
 
 
 def changed_paths(entries: Sequence[ChangeEntry]) -> tuple[str, ...]:
@@ -666,6 +703,284 @@ def storage_code_sites(source: str, path: str) -> list[str]:
     return sorted(findings)
 
 
+def code_findings(
+    path: str, source: str | None, error: str = ""
+) -> list[tuple[str, str]]:
+    """``(rule, detail)`` pairs for one changed ``.py`` file's content.
+
+    ``dynamic-import`` reads every file. ``process-code`` and ``storage-code``
+    read non-test modules only: about 270 test files use a process or SQLite
+    API for their own fixtures (git, temporary databases), and a changed test
+    file already selects its own nodes. ``source`` ``None`` means the file
+    could not be read, and doubt fires every rule that applies. Shared by
+    :func:`select` and the AD-1391 S1b2 probe.
+    """
+    code_rules = not path.startswith("tests/")
+    if source is None:
+        unread = (
+            ("dynamic-import", "process-code", "storage-code")
+            if code_rules
+            else ("dynamic-import",)
+        )
+        return [(rule, f"{path} could not be read: {error}") for rule in unread]
+    findings = [
+        ("dynamic-import", found) for found in dynamic_import_sites(source, path)
+    ]
+    if code_rules:
+        findings.extend(
+            ("process-code", found) for found in process_code_sites(source, path)
+        )
+        findings.extend(
+            ("storage-code", found) for found in storage_code_sites(source, path)
+        )
+    return findings
+
+
+def change_findings(entry: ChangeEntry) -> list[tuple[str, str]]:
+    """``change-deleted`` or ``change-renamed`` when either side is ``.py``.
+
+    AD-1391 S1b (#1968): a deleted or renamed non-``.py`` path goes through
+    rule 3 on both sides instead (:func:`classify_data_path`), so a test that
+    names it is selected and doubt still fails broad.
+    """
+    if not (entry.path.endswith(".py") or (entry.old_path or "").endswith(".py")):
+        return []
+    if entry.status == "D":
+        return [("change-deleted", entry.path)]
+    if entry.status in {"R", "C"}:
+        return [
+            (
+                "change-renamed",
+                f"{entry.old_path} -> {entry.path} ({entry.raw_status})",
+            )
+        ]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Data paths: rules 3 and 4 (AD-1391 S1b, #1968)
+# ---------------------------------------------------------------------------
+
+
+def is_test_file(path: str) -> bool:
+    """A ``.py`` under ``tests/`` with a pytest default name.
+
+    Every other tracked ``.py`` file, ``tests/`` helpers and fixtures included,
+    is code: a path it names is read by code, not by a test.
+    """
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("tests/") and (
+        fnmatch.fnmatchcase(name, "test_*.py") or fnmatch.fnmatchcase(name, "*_test.py")
+    )
+
+
+@dataclass(frozen=True)
+class PathNames:
+    """The string literals of one ``.py`` file that can name a path."""
+
+    literals: frozenset[str]
+    glob_dirs: frozenset[str]
+
+
+def path_names(source: str) -> PathNames | None:
+    """Every ``str`` constant in ``source``, normalised as a repo-relative path.
+
+    AST only: a name in a comment is never seen, and a docstring or a message
+    never equals a path, because a literal names a path only as a whole. A
+    glob such as ``prompts/*.md`` also yields the directory before its first
+    wildcard. ``None`` when ``source`` cannot be parsed: the caller treats the
+    file as code that may name anything.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    literals: set[str] = set()
+    glob_dirs: set[str] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        value = node.value.strip().replace("\\", "/")
+        while value.startswith("./"):
+            value = value[2:]
+        value = value.rstrip("/")
+        if not value or "\n" in node.value or len(value) > _LITERAL_MAX_LENGTH:
+            continue
+        literals.add(value)
+        cut = min(
+            (value.find(mark) for mark in _GLOB_CHARACTERS if mark in value),
+            default=-1,
+        )
+        if cut >= 0 and "/" in value[:cut]:
+            glob_dirs.add(value[:cut].rsplit("/", 1)[0])
+    return PathNames(frozenset(literals), frozenset(glob_dirs))
+
+
+@dataclass(frozen=True)
+class NameIndex:
+    """Which tracked ``.py`` files name a path in a string literal.
+
+    ``files`` holds every tracked ``.py`` file's :class:`PathNames`, or ``None``
+    when it could not be read or parsed. ``owners`` maps each basename to the
+    tracked paths carrying it, so a basename names a path only when no other
+    tracked path carries it.
+    """
+
+    files: dict[str, PathNames | None]
+    owners: dict[str, tuple[str, ...]]
+
+    def namers(self, path: str) -> tuple[str, ...]:
+        """Files with a literal naming ``path``: the exact path, a directory
+        prefix of at least two segments, a glob's directory, or a distinctive
+        basename."""
+        parts = path.split("/")
+        candidates = {path}
+        candidates.update(
+            "/".join(parts[:count])
+            for count in range(_MIN_PREFIX_SEGMENTS, len(parts))
+        )
+        if set(self.owners.get(parts[-1], ())) <= {path}:
+            candidates.add(parts[-1])
+        found = [
+            name
+            for name, names in self.files.items()
+            if names is not None
+            and (
+                names.literals & candidates
+                or any(path.startswith(f"{folder}/") for folder in names.glob_dirs)
+            )
+        ]
+        return tuple(sorted(found))
+
+    def unreadable(self) -> tuple[str, ...]:
+        """Tracked ``.py`` files that could not be read or parsed."""
+        return tuple(sorted(name for name, names in self.files.items() if names is None))
+
+
+def name_index(tracked: Iterable[str], files: dict[str, PathNames | None]) -> NameIndex:
+    """A :class:`NameIndex` from the tracked paths and the ``.py`` files' names.
+
+    Pure: the selector feeds it the working tree, the S1b2 probe git blobs.
+    """
+    owners: dict[str, list[str]] = {}
+    for path in tracked:
+        owners.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    return NameIndex(
+        files=dict(files),
+        owners={name: tuple(sorted(found)) for name, found in owners.items()},
+    )
+
+
+def build_name_index(repo_root: Path) -> NameIndex | None:
+    """The name index of the working tree's tracked files, or ``None`` when git
+    cannot list them. Reads every tracked ``.py`` file, so :func:`select` builds
+    it only when the change has a path for rule 3."""
+    tracked = tracked_files(repo_root)
+    if tracked is None:
+        return None
+    files: dict[str, PathNames | None] = {}
+    for name in tracked:
+        if not name.endswith(".py"):
+            continue
+        target = repo_root / name
+        if not target.is_file():
+            continue  # deleted in the working tree: it names nothing there
+        try:
+            files[name] = path_names(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            files[name] = None
+    return name_index(tracked, files)
+
+
+@dataclass(frozen=True)
+class DataDisposition:
+    """How rules 3 and 4 relate one changed non-``.py`` path to tests.
+
+    ``rule`` is a fail-broad rule id, or empty. With no rule, ``evidence`` lists
+    the test files to select, or ``neutral`` is true: the one neutral
+    disposition, which the caller records in ``details``.
+    """
+
+    path: str
+    rule: str
+    detail: str
+    evidence: tuple[str, ...] = ()
+    neutral: bool = False
+
+
+def classify_data_path(
+    path: str,
+    index: NameIndex | None,
+    data_readers: dict[str, tuple[str, ...]] | None,
+) -> DataDisposition:
+    """Rules 3 and 4 of AD-1391 (#1968) for one changed non-``.py`` path.
+
+    1. Test files open it (``data_readers``) or name it: select them.
+    2. Otherwise non-test code names it, or a ``.py`` file that cannot be
+       parsed might: ``data-read-by-code``.
+    3. Otherwise it is under ``tests/`` (rule 4), or the map has no
+       open-tracking evidence (every v1 map): ``data-unmapped``.
+    4. Otherwise neutral: the evidence shows nothing opens or names it.
+    """
+    if index is None:
+        return DataDisposition(
+            path, "data-unmapped", f"{path}: the name index could not be built"
+        )
+    readers = data_readers.get(path, ()) if data_readers is not None else ()
+    namers = index.namers(path)
+    tests = sorted({*readers, *(name for name in namers if is_test_file(name))})
+    if tests:
+        return DataDisposition(
+            path,
+            "",
+            f"{path} is opened or named by {len(tests)} test file(s), "
+            f"first={tests[0]}",
+            evidence=tuple(tests),
+        )
+    code = sorted(
+        {*(name for name in namers if not is_test_file(name)), *index.unreadable()}
+    )
+    if code:
+        return DataDisposition(
+            path,
+            "data-read-by-code",
+            f"{path}: no test file opens or names it, and non-test code may "
+            f"read it, first={code[0]}",
+        )
+    if path.startswith("tests/"):
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: under tests/, and no test file opens or names it",
+        )
+    if data_readers is None:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: no test file names it and the map has no open-tracking "
+            "evidence",
+        )
+    return DataDisposition(
+        path,
+        "",
+        f"{path}: open-tracking evidence shows no test opens it and no tracked "
+        ".py file names it",
+        neutral=True,
+    )
+
+
+def data_paths(paths: Iterable[str]) -> tuple[str, ...]:
+    """The changed paths rule 3 classifies: not ``.py``, and not already sent
+    to the full suite by the always-full or selector tier."""
+    return tuple(
+        path
+        for path in paths
+        if not path.endswith(".py")
+        and matches_any(path, BLAST_RADIUS_PATTERNS) is None
+        and matches_any(path, SELECTOR_SELF_PATTERNS) is None
+    )
+
+
 # ---------------------------------------------------------------------------
 # Seam manifest input
 # ---------------------------------------------------------------------------
@@ -726,6 +1041,11 @@ class TestMap:
     contexts: dict[str, tuple[str, ...]]
     measured_files: tuple[str, ...]
     uncontexted_tests: tuple[str, ...]
+    #: AD-1391 S1b (#1968): data path -> the test files that opened it during
+    #: the capture. ``None`` (every v1 map) means no open-tracking evidence, so
+    #: no path can be neutral. S2's audit hook fills it; ``MAP_VERSION`` stays
+    #: ``"1"`` because the field is optional.
+    data_readers: dict[str, tuple[str, ...]] | None = None
 
     def files_to_contexts(self) -> dict[str, tuple[str, ...]]:
         reverse: dict[str, list[str]] = {}
@@ -755,6 +1075,20 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
     }
     measured = payload.get("measured_files")
     uncontexted = payload.get("uncontexted_tests")
+    # AD-1391 S1b: optional open-tracking evidence. Anything but a mapping of
+    # lists reads as absent (``None``): without evidence no path is neutral,
+    # though a path a test names is still selected.
+    readers_raw = payload.get("data_readers")
+    data_readers: dict[str, tuple[str, ...]] | None = None
+    if isinstance(readers_raw, dict) and all(
+        isinstance(files, list) for files in readers_raw.values()
+    ):
+        data_readers = {
+            str(name).replace("\\", "/"): tuple(
+                sorted(str(found).replace("\\", "/") for found in files)
+            )
+            for name, files in readers_raw.items()
+        }
     return (
         TestMap(
             schema_version=payload.get("schema_version"),
@@ -771,6 +1105,7 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             uncontexted_tests=tuple(sorted(str(node) for node in uncontexted))
             if isinstance(uncontexted, list)
             else (),
+            data_readers=data_readers,
         ),
         [],
     )
@@ -1025,14 +1360,9 @@ def select(
             details.extend(diff_errors)
 
     for entry in entries:
-        if entry.status == "D":
-            reasons.add("change-deleted")
-            details.append(f"change-deleted: {entry.path}")
-        elif entry.status in {"R", "C"}:
-            reasons.add("change-renamed")
-            details.append(
-                f"change-renamed: {entry.old_path} -> {entry.path} ({entry.raw_status})"
-            )
+        for rule, detail in change_findings(entry):
+            reasons.add(rule)
+            details.append(f"{rule}: {detail}")
 
     paths = changed_paths(entries)
     for path in paths:
@@ -1054,6 +1384,10 @@ def select(
     # worst shape this tool can emit. A changed path is relatable only when the
     # map measures it, or when it is a test file whose own nodes are selectable.
     for path in paths:
+        if not path.endswith(".py"):
+            # AD-1391 S1b: rule 3 below relates a non-.py path, or fails broad
+            # with ``data-read-by-code`` or ``data-unmapped``.
+            continue
         if path in measured:
             continue
         if path.startswith("tests/") and path.endswith(".py"):
@@ -1069,34 +1403,34 @@ def select(
     for entry in entries:
         if entry.status == "D" or not entry.path.endswith(".py"):
             continue
-        # The code rules read non-test modules only: about 270 test files use a
-        # process or SQLite API for their own fixtures (git, temporary
-        # databases), and a changed test file already selects its own nodes.
-        code_rules = not entry.path.startswith("tests/")
         source_path = repo_root / entry.path
         try:
             source = source_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            unread = (
-                ("dynamic-import", "process-code", "storage-code")
-                if code_rules
-                else ("dynamic-import",)
-            )
-            for rule in unread:
-                reasons.add(rule)
-                details.append(f"{rule}: {entry.path} could not be read: {exc}")
-            continue
-        for finding in dynamic_import_sites(source, entry.path):
-            reasons.add("dynamic-import")
-            details.append(f"dynamic-import: {finding}")
-        if not code_rules:
-            continue
-        for finding in process_code_sites(source, entry.path):
-            reasons.add("process-code")
-            details.append(f"process-code: {finding}")
-        for finding in storage_code_sites(source, entry.path):
-            reasons.add("storage-code")
-            details.append(f"storage-code: {finding}")
+            findings = code_findings(entry.path, None, str(exc))
+        else:
+            findings = code_findings(entry.path, source)
+        for rule, detail in findings:
+            reasons.add(rule)
+            details.append(f"{rule}: {detail}")
+
+    # AD-1391 S1b, rules 3 and 4: a changed non-.py path is related to tests by
+    # the test files that open it (the map's open-tracking evidence) or name it.
+    data_evidence: dict[str, tuple[str, ...]] = {}
+    neutral: set[str] = set()
+    pending = data_paths(paths)
+    if pending:
+        names = build_name_index(repo_root)
+        for path in pending:
+            disposition = classify_data_path(path, names, test_map.data_readers)
+            if disposition.rule:
+                reasons.add(disposition.rule)
+                details.append(f"{disposition.rule}: {disposition.detail}")
+            elif disposition.neutral:
+                neutral.add(path)
+                details.append(f"neutral: {disposition.detail}")
+            else:
+                data_evidence[path] = disposition.evidence
 
     context_index = build_context_index(full)
     resolved: set[str] = set()
@@ -1151,11 +1485,19 @@ def select(
     selected.update(node for node in crossing if node in full_set)
     unrelated: list[str] = []
     for path in paths:
+        if path in neutral:
+            # The one neutral disposition (AD-1391 S1b): open-tracking evidence
+            # shows nothing opens it and no tracked .py file names it. It is in
+            # ``details`` already, never silent.
+            continue
         found: set[str] = set()
         for context in files_to_contexts.get(path, ()):
             found.update(context_index.get(context, ()))
         if path.endswith(".py"):
             found.update(node for node in full if node.split("::", 1)[0] == path)
+        else:
+            readers = set(data_evidence.get(path, ()))
+            found.update(node for node in full if node.split("::", 1)[0] in readers)
         if not found:
             unrelated.append(path)
         selected.update(found)
