@@ -13,7 +13,7 @@
 
 **Number:** AD-1391 is #1968's own number. Nothing new is allocated.
 **Dependencies:** none. BF-1031 (#1970) and BF-1030 S1b (#1967) may land first: they touch `PROGRESS.md` and `DECISIONS.md` in other places, and section 9's anchors are chosen to survive that.
-**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 14 tests plus 3 parametrized tests (25 cases), and its live-pattern check is rewritten (11 cases become 19). Net +33 collected cases in that file. No other test file changes.
+**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 14 tests plus 4 parametrized tests (28 cases), and its live-pattern check is rewritten (11 cases become 19). Net +36 collected cases in that file (+33 before the round 1 amendment, section 16). No other test file changes.
 **Scope:** `scripts/select_tests.py` and its test file, plus the tracker entries. The selector stays **shadow-only**: no gate, receipt, map capture, serial pass, `--select` consumer, nightly or standing order changes. Nothing under `src/probos` changes, so the vessel needs no restart.
 **Line endings:** the four working copies are CRLF (`git ls-files --eol`: `i/lf w/crlf`). The blocks below are LF, so match after normalising. All text is ASCII.
 
@@ -416,12 +416,15 @@ def process_code_sites(source: str, path: str) -> list[str]:
 def storage_code_sites(source: str, path: str) -> list[str]:
     """Every SQLite import or storage-protocol class in ``source`` (AST only).
 
+    A base is compared after alias canonicalisation, as process names are:
+    ``CF`` bound by ``from ... import ConnectionFactory as CF`` is the protocol.
     A file that cannot be parsed is a finding: doubt fails broad.
     """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return [f"{path}: could not be parsed"]
+    aliases = import_aliases(tree)
     findings: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -432,7 +435,10 @@ def storage_code_sites(source: str, path: str) -> list[str]:
             if node.module.split(".")[0] in STORAGE_MODULES:
                 findings.add(f"{path}:{node.lineno}: from {node.module} import")
         elif isinstance(node, ast.ClassDef):
-            bases = [render_callee(base).rsplit(".", 1)[-1] for base in node.bases]
+            bases = [
+                canonical_callee(render_callee(base), aliases).rsplit(".", 1)[-1]
+                for base in node.bases
+            ]
             if node.name.endswith(STORAGE_PROTOCOL) or STORAGE_PROTOCOL in bases:
                 findings.add(
                     f"{path}:{node.lineno}: class {node.name} implements "
@@ -1010,11 +1016,28 @@ def _advance_main(repo: Path, relative: str, text: str) -> str:
     return commit
 
 
-def test_map_stale_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
-    """An always-full path merged since the capture still invalidates the map,
-    though it is no longer part of the change set."""
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("pyproject.toml", "[project]\nname = 'x'\n"),
+        ("scripts/select_tests.py", "SELECTOR = 3\n"),
+    ],
+    ids=["always-full", "selector-only"],
+)
+def test_map_stale_fails_broad(
+    selector: ModuleType, tmp_path: Path, relative: str, text: str
+) -> None:
+    """An always-full or selector path merged since the capture still
+    invalidates the map, though it is no longer part of the change set.
+
+    ``scripts/select_tests.py`` matches ``SELECTOR_SELF_PATTERNS`` and no
+    always-full pattern, so in that case the selector path is the only drift.
+    """
     repo, head = _make_repo(tmp_path)
-    merged = _advance_main(repo, "pyproject.toml", "[project]\nname = 'x'\n")
+    assert (relative == "pyproject.toml") == (
+        selector.matches_any(relative, selector.BLAST_RADIUS_PATTERNS) is not None
+    ), "premise: only the always-full case matches an always-full pattern"
+    merged = _advance_main(repo, relative, text)
     (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 5\n", encoding="utf-8")
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.diff_base == merged
@@ -1022,8 +1045,11 @@ def test_map_stale_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
     assert result.verdict == "fail-broad"
     assert "map-stale" in result.reasons
     assert "blast-radius" not in result.reasons
+    assert "selector-self-change" not in result.reasons
     assert any(
-        detail.startswith("map-stale: pyproject.toml changed") for detail in result.details
+        detail.startswith(f"map-stale: {relative} changed")
+        and detail.endswith(f"it matches {relative}")
+        for detail in result.details
     )
 
 
@@ -1176,6 +1202,25 @@ def test_process_code_ignores_a_name_in_prose(
     assert result.verdict == "selected"
 
 
+def test_storage_code_ignores_a_name_in_prose(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AST only: SQLite or the storage protocol named in prose is not storage."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        '"""Never import sqlite3 here; implement ConnectionFactory instead."""\n'
+        "# import aiosqlite\n"
+        "# class Store(ConnectionFactory): pass\n"
+        "TEXT = 'from aiosqlite import connect'\n"
+        "NOTE = 'class SQLiteConnectionFactory(ConnectionFactory):'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "storage-code" not in result.reasons
+    assert not any(detail.startswith("storage-code") for detail in result.details)
+    assert result.verdict == "selected"
+
+
 def test_code_rules_skip_test_files(selector: ModuleType, tmp_path: Path) -> None:
     """A test's own fixtures may spawn git or open SQLite; its nodes are selected."""
     repo, head = _make_repo(tmp_path)
@@ -1200,8 +1245,16 @@ def test_code_rules_skip_test_files(selector: ModuleType, tmp_path: Path) -> Non
         "class SQLiteConnectionFactory:\n    pass\n",
         "from probos import protocols\n\n\n"
         "class Store(protocols.ConnectionFactory):\n    pass\n",
+        "from probos.protocols import ConnectionFactory as CF\n\n\n"
+        "class Store(CF):\n    pass\n",
     ],
-    ids=["import-sqlite3", "from-aiosqlite", "factory-by-name", "factory-by-base"],
+    ids=[
+        "import-sqlite3",
+        "from-aiosqlite",
+        "factory-by-name",
+        "factory-by-base",
+        "factory-by-aliased-base",
+    ],
 )
 def test_storage_code_sees_imports_and_the_protocol(
     selector: ModuleType, tmp_path: Path, source: str
@@ -1365,7 +1418,7 @@ def test_the_always_full_tier_covers_tooling_config_and_security(
 
 | Test | Property | Fails at the base? |
 |---|---|---|
-| `test_map_stale_fails_broad` | A `pyproject.toml` merged since the capture fires `map-stale`, not `blast-radius`; the change set is the change alone. | yes |
+| `test_map_stale_fails_broad` (2 cases) | A path merged since the capture fires `map-stale`, not `blast-radius` or `selector-self-change`; the change set is the change alone. `always-full`: `pyproject.toml`. `selector-only`: `scripts/select_tests.py`, which matches only `SELECTOR_SELF_PATTERNS` (the test asserts the premise), so it is the only drift; the detail ends `it matches scripts/select_tests.py`. | yes |
 | `test_merge_base_unknown_fails_broad` | No merge base: fail-broad, empty change set, no fall-back. | yes |
 | `test_process_code_fails_broad` | `subprocess.run` in a changed `src` module; the exact detail. | yes |
 | `test_storage_code_fails_broad` | `import aiosqlite`; the exact detail. | yes |
@@ -1376,8 +1429,9 @@ def test_the_always_full_tier_covers_tooling_config_and_security(
 | `test_a_map_newer_than_the_merge_base_is_not_an_ancestor` | Ancestry is checked against the merge base. | yes |
 | `test_process_code_sees_ordinary_styles` (5 cases) | from-import alias, asyncio, `os.kill`, `os.spawnv`, a reference that is not a call. | yes |
 | `test_process_code_ignores_a_name_in_prose` | AST only. | no (control) |
+| `test_storage_code_ignores_a_name_in_prose` | AST only: `sqlite3`, `aiosqlite` and `ConnectionFactory` in a docstring, comments and strings fire no `storage-code` reason or detail. | no (control) |
 | `test_code_rules_skip_test_files` | `tests/` is exempt from both code rules. | no (control) |
-| `test_storage_code_sees_imports_and_the_protocol` (4 cases) | Both imports, a factory by name and by base. | yes |
+| `test_storage_code_sees_imports_and_the_protocol` (5 cases) | Both imports, a factory by name, by dotted base and by aliased base (`from probos.protocols import ConnectionFactory as CF`; the import itself is not a storage module, so only the canonicalised base fires). | yes |
 | `test_process_code_absent_for_an_ordinary_module`, `test_storage_code_absent_for_an_ordinary_module` | Non-firing controls on `benign`. | no (controls) |
 | `test_an_unparseable_or_unreadable_module_fails_every_code_rule` (2 cases) | Doubt fires every code rule. | yes |
 | `test_no_changed_path_reads_as_neutral_without_evidence` | **The review invariant**: a path with no contributing test fails broad even when other paths select. | yes |
@@ -1396,7 +1450,7 @@ Existing tests that must still pass unchanged, and why:
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1270f_impact_selector.py tests/test_ad1270e1_config_facade.py tests/test_ad1185_config_profiles.py tests/test_ad1270e2_config_models.py tests/test_ad1270e2b_cognition_models.py tests/test_ad1270e2c_experience_models.py tests/test_ad1270e2d_integrations_models.py tests/test_ad1270e2e_operations_models.py tests/test_ad1270e2f_knowledge_models.py tests/test_ad1270e2g_crew_models.py tests/test_ad1270e2h_emergence_models.py tests/test_ad1270e2i_agentic_models.py -q -n 0 -p no:randomly
 ```
-Expected: all pass. `tests/test_ad1270f_impact_selector.py` collects **base + 33** (the Builder records both numbers). Also run `d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --check`. It is read-only and must exit 0: the ledger is untouched.
+Expected: all pass. `tests/test_ad1270f_impact_selector.py` collects **base + 36** (the Builder records both numbers). Derivation: P-16 adds 28 collected cases (14 plain tests, plus `test_map_stale_fails_broad` 2, `test_process_code_sees_ordinary_styles` 5, `test_storage_code_sees_imports_and_the_protocol` 5 and `test_an_unparseable_or_unreadable_module_fails_every_code_rule` 2); P-17 removes 11 cases and adds 19 (+8). Round 1's amendment moved it from +33: one `map-stale` case, one storage case and the storage prose control. Also run `d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --check`. It is read-only and must exit 0: the ledger is untouched.
 
 ## 7. Mutation rows
 
@@ -1420,10 +1474,15 @@ These were not executed by the Architect (drafting call, no pytest). They are th
 | S1a-M8 | `process_code_sites`: the test becomes `if name in {"subprocess.run", "subprocess.Popen"}:`. | Killed by the `asyncio`, `os-kill` and `os-spawn` cases. |
 | S1a-M9 | `process_code_sites` body replaced by `return [path] if "subprocess." in source or "os.kill" in source else []` (a text scan). | Killed by `test_process_code_ignores_a_name_in_prose`. |
 | S1a-M10 | `code_rules = not entry.path.startswith("tests/")` becomes `code_rules = True`. | Killed by `test_code_rules_skip_test_files`. |
-| S1a-M11 | `storage_code_sites`: the `elif isinstance(node, ast.ClassDef):` branch's test becomes `elif False:`. | Killed by the `factory-by-name` and `factory-by-base` cases. |
+| S1a-M11 | `storage_code_sites`: the `elif isinstance(node, ast.ClassDef):` branch's test becomes `elif False:`. | Killed by the `factory-by-name`, `factory-by-base` and (round 1) `factory-by-aliased-base` cases. |
 | S1a-M12 | The unread branch's `unread = (...)` becomes `unread = ("dynamic-import",)`. | Killed by the `unreadable` case. |
 | S1a-M13 | `if unrelated:` becomes `if paths and not selected:`. | Killed by `test_no_changed_path_reads_as_neutral_without_evidence`. |
 | S1a-M14 | Delete the `"config/*",` line from `BLAST_RADIUS_PATTERNS`. | Killed by the `config/system.yaml` and `config/standing_orders/ship.md` cases. |
+| S1a-M15 (round 1) | `storage_code_sites`: the line `canonical_callee(render_callee(base), aliases).rsplit(".", 1)[-1]` becomes `render_callee(base).rsplit(".", 1)[-1]` (bases not canonicalised). | Killed by the `factory-by-aliased-base` case only; `factory-by-base` survives it by design (its last segment is already `ConnectionFactory`). |
+| S1a-M16 (round 1) | `stale_map_paths`: the line `path, SELECTOR_SELF_PATTERNS` becomes `path, ()` (selector paths ignored). | Killed by the `selector-only` case of `test_map_stale_fails_broad` (verdict `selected`); the `always-full` case survives it by design. |
+| S1a-M17 (round 1) | `storage_code_sites`: the line `tree = ast.parse(source)` becomes `return [path] if "sqlite" in source or STORAGE_PROTOCOL in source else []` (a text scan; the rest of the body is dead). | Killed by `test_storage_code_ignores_a_name_in_prose`. |
+
+**Round 1 amendment, which rows to run.** `scripts/select_tests.py` and the test file both change, so the campaign of record (its sha256 pins) is retaken on the repaired files. Run S1a-M0 (the new count), S1a-M15, S1a-M16 and S1a-M17. Rerun S1a-M11 (same function; it must now also die in `factory-by-aliased-base`), S1a-M4 and S1a-M1 (their killing test `test_map_stale_fails_broad` is now parametrized; each must die in both cases). The other rows (S1a-M2, M3, M5 to M10, M12 to M14 and S1a-C1) carry over: neither the mutated line nor the killing test changed, and the amendment adds no line they read. The Builder records the carry-over and the new sha256 pins.
 | S1a-C1 (consumer control) | `BLAST_RADIUS_PATTERNS` is written as `_UNSEEN + _HUBS`, two literal tuples of the same strings. | Killed by `tests/test_ad1270e1_config_facade.py::test_blast_radius_patterns_parses_the_literal_tuple`. It proves the literal-tuple constraint (section 4) is live. |
 
 ## 8. Gate and completion
@@ -1496,7 +1555,7 @@ Scope: the S1a diff of `scripts/select_tests.py` and `tests/test_ad1270f_impact_
 - **(a) No path reads as neutral without evidence.** On every path to a `selected` verdict, each changed path contributed at least one node; otherwise the verdict is `fail-broad`.
 - **(b) The change set is the change's own diff, and failure never falls back.** No code path measures from the map's base, including when `git merge-base` fails, `base_ref` is missing, or `--base` is set.
 - **(c) Moving the diff base opens no hole.** A merge since the capture that touches an always-full or selector path fails broad (`map-stale`), and a failed listing fails broad. A map newer than the merge base fails broad.
-- **(d) The code rules are AST only and fail broad on doubt.** Non-test `.py` only; unreadable or unparseable files fire every applicable rule; no text scan.
+- **(d) The code rules are AST only and fail broad on doubt.** Non-test `.py` only; unreadable or unparseable files fire every applicable rule; no text scan. Both detectors compare names after alias canonicalisation, including a class's bases (`Store(CF)` after `import ConnectionFactory as CF`), and both ignore names in strings, comments and docstrings (round 1).
 - **(e) The consumers accept it:**
   - `BLAST_RADIUS_PATTERNS` is still one literal tuple (`check_config_facade.py:1144-1153` reads it by AST);
   - the config-models tripwire (`:1175-1187`) and the ten config tests stay green;
@@ -1523,8 +1582,8 @@ The consumers that must accept the change:
 ## 12. Acceptance criteria
 
 1. On `53fb5cfd`, P-1 to P-17 applied in order, each SEARCH matching once; then P-18 and P-19; then the ledger regeneration with `--check` exit 0, and `tests/test_ad1184_ad_ledger.py` passes. The pair moved only as section 9 says.
-2. The focused command passes, and `tests/test_ad1270f_impact_selector.py` collects base + 33. `select_tests.py --check` exits 0.
-3. S1a-M1 to S1a-M14 are killed as section 7 says, and S1a-C1 is killed by its consumer test.
+2. The focused command passes, and `tests/test_ad1270f_impact_selector.py` collects base + 36. `select_tests.py --check` exits 0.
+3. S1a-M1 to S1a-M17 are killed as section 7 says, and S1a-C1 is killed by its consumer test.
 4. `FAIL_BROAD_RULES` has 16 ids, each with a firing test in `FIRING_TESTS`.
 5. No file outside `scripts/select_tests.py`, `tests/test_ad1270f_impact_selector.py`, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json` changes. No `.mutbak` file is left in the worktree.
 6. The Diff Reviewer's properties (a) to (g) hold.
@@ -1586,6 +1645,12 @@ The consumers that must accept the change:
 - P-16: `"SELECTOR = 2\n"` occurs only at `:314`.
 - P-17: `def test_blast_radius_pattern_matches_a_real_tracked_file` occurs only at `:1615`.
 
+**Round 1 amendment, verified 2026-11-30 at `83d6261d`** (the oracle's base; P-5's SEARCH and every other SEARCH are unchanged):
+- `git show 83d6261d:scripts/select_tests.py | grep -n` finds `def import_aliases` at `:460`, `def render_callee` at `:481`, `def canonical_callee` at `:490`, and `on a non-constant")` at `:525`: both helpers P-5 now calls are defined above its insertion point, with the signatures it uses (`import_aliases(tree)`, `canonical_callee(rendered, aliases)`).
+- The staged candidate (old pairs) has `bases = [render_callee(base).rsplit(".", 1)[-1] for base in node.bases]` at `:654`, the line P-5 replaces.
+- `scripts/select_tests.py` matches no `BLAST_RADIUS_PATTERNS` entry (read `:238-287` of the candidate: the `scripts/` entries are `run_test_gate.py`, `_gate_*`, `_ci_*` and `ci_*`) and matches `SELECTOR_SELF_PATTERNS` (`:292`). `_make_repo` tracks `scripts/select_tests.py` (test file `:128`), and `selector-self-change` reads only the change set (`select_tests.py:1031-1040`), so in the `selector-only` case neither `blast-radius` nor `selector-self-change` can fire.
+- P-16's new text contains no other pair's SEARCH: P-17's SEARCH starts with `@pytest.mark.parametrize(` followed by `"pattern",`, and the new `map-stale` parametrize names `("relative", "text")`.
+
 ## 14. Absence Verified (2026-11-30)
 
 | Claim | Run | Found | Holds |
@@ -1615,3 +1680,5 @@ Date used: 2026-11-30. The design consult (`2920a9ec`) did the external review f
 ## 16. Review history (append-only)
 
 - **Draft (2026-11-30).** Drafted by `claude-architect` (headless). S1 split into S1a, S1b and S1c (section 2); this prompt is S1a. Not run: pytest, any script, the mutation rows. Not read: the orchestrator's `fallback-rate.txt` (the 77/77 figure is quoted from the design answer, line 10), and the Captain's checkout's `logs/gates/` (whether a live test map exists).
+- **Round 1 (2026-11-30, Diff Reviewer gpt-6.1-sol): BLOCKED, two P2 findings, both omissions of the contract (the candidate matched the oracle's emission at `83d6261d`).** (1) `storage_code_sites` compared class bases without alias canonicalisation, so `Store(CF)` after `from x import ConnectionFactory as CF` read `selected`; the orchestrator reproduced it. (2) No test pinned selector-only drift in `stale_map_paths`, and no test pinned that storage detection ignores prose. Everything else the reviewer checked held.
+- **Round 1 amendment (2026-11-30, `claude-architect`, headless).** No design change. P-5: `storage_code_sites` computes `aliases = import_aliases(tree)` and canonicalises each base through `canonical_callee` before taking its last segment, as `process_code_sites` does; the docstring says so; every detail text is unchanged. P-16: `test_map_stale_fails_broad` is parametrized (`always-full`, `selector-only`) with a premise assertion and a `selector-self-change` absence; `test_storage_code_sees_imports_and_the_protocol` gains the case `factory-by-aliased-base`; new control `test_storage_code_ignores_a_name_in_prose`. Count +33 becomes +36 (section 6). Mutation rows S1a-M15 to M17 added, with the rerun list (section 7). Section 10 (d) and section 12 updated. Not run: pytest, the mutation rows, the oracle.
