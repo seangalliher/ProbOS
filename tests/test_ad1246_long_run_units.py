@@ -622,9 +622,12 @@ async def test_lowered_run_that_finishes_carries_no_wall_clock(
     monkeypatch.setattr(code_execution_tool, "plan_long_run", _recording_plan)
     service = LongRunService()
     runtime = SimpleNamespace(
-        # H-4: the validator refuses a 2 s reach, so this config is built without it.
+        # BF-1030 (#1967): max_runtime_seconds lowers a 30 s request to 20 s (it lowered 5 s to 2 s). A 0.3 s child
+        # under the 2 s clock lost it to a slow start under gate load (wave-1817-1796, 3 workers: success was False).
+        # The property here is that a lowered run which finishes carries no wall_clock, not how fast a child starts.
+        # H-4: the validator refuses a 20 s reach, so this config is built without it.
         config=SimpleNamespace(execution=ExecutionConfig.model_construct(
-            enabled=True, scratch_dir=str(tmp_path / "scratch"), max_runtime_seconds=2.0,
+            enabled=True, scratch_dir=str(tmp_path / "scratch"), max_runtime_seconds=20.0,
         )),
         audit_log=AuditLog(),
         execution_long_runs=service,
@@ -634,20 +637,20 @@ async def test_lowered_run_that_finishes_carries_no_wall_clock(
     try:
         result = await asyncio.wait_for(
             tool.invoke(
-                {"code": "import time\ntime.sleep(0.3)\nprint('done')\n", "timeout": 5}, context,
+                {"code": "import time\ntime.sleep(0.3)\nprint('done')\n", "timeout": 30}, context,
             ),
-            timeout=30,
+            timeout=60,
         )
         # Premise: the request was lowered, so an explanation existed for this call ...
         assert len(planned) == 1 and planned[0] is not None
-        assert planned[0].timeout_seconds == 2.0
+        assert planned[0].timeout_seconds == 20.0
         assert planned[0].wall_clock is not None
         assert planned[0].wall_clock["reason"] == "max_runtime"
         records = [
             json.loads(entry.detail) for entry in runtime.audit_log.entries
             if entry.category == "code_execution"
         ]
-        assert len(records) == 1 and records[0]["timeout_seconds"] == 2.0
+        assert len(records) == 1 and records[0]["timeout_seconds"] == 20.0
         # ... but the run finished inside the lowered clock, so nothing was cut short.
         assert result.output["success"] is True
         assert result.output["timed_out"] is False
