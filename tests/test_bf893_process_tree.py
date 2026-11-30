@@ -63,6 +63,15 @@ from probos.execution.command_env import build_command_env
 from probos.execution.process_tree import ProcessTree, ProcessTreeSlot, process_tree_popen_kwargs
 from probos.types import IntentMessage, IntentResult, VerificationResult
 
+# BF-1030 (#1967): the whole file is one subject, process trees killed on time. Its slot tests use doubles and run in
+# milliseconds; marking them too costs AD-1391's serial pass seconds and keeps the file one unit.
+pytestmark = pytest.mark.process_timing(
+    reason=(
+        "BF-893/BF-981: real process trees must start, time out and be killed inside production deadlines "
+        "(3 s to 30 s) on the host's scheduler"
+    )
+)
+
 _ON_WINDOWS = sys.platform == "win32"
 
 #: How long the grandchild sleeps before it writes its marker (the contract's S).

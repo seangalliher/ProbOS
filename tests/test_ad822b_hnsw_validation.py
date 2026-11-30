@@ -116,8 +116,17 @@ def test_validate_healthy_dir_returns_ok(tmp_path: Path) -> None:
     assert result.ok
     assert result.errors == ()
     assert result.dirs_checked == 1
-    # Acceptance criterion 7: validation runs in <50ms on healthy dir -- judged on the median, so one call stalled by
-    # gate load cannot fail it (#1876 G3: one call took 58.75 ms in a 16-worker gate).
+
+
+@pytest.mark.process_timing(
+    reason="AD-822b criterion 7: validating a healthy directory takes under 50 ms (median of 7 calls)"
+)
+def test_validate_healthy_dir_meets_the_criterion_7_budget(tmp_path: Path) -> None:
+    """Acceptance criterion 7, on its own (BF-1030, #1967), so the correctness assertions above never wait on the
+    host's scheduler. Judged on the median, so one call stalled by gate load cannot fail it (#1876 G3: one call took
+    58.75 ms in a 16-worker gate); what the budget stands for is pinned without a clock by the header-only test."""
+    _write_valid_hnsw_dir(tmp_path)
+    assert validate_hnsw_files(tmp_path).ok, "premise: the directory is healthy"
     median, times = _median_ms(lambda: validate_hnsw_files(tmp_path))
     print(f"validate_hnsw_files median {median:.2f}ms of {[round(t, 2) for t in times]}")
     assert median < _BUDGET_MS, f"validation took a median {median:.2f}ms (>{_BUDGET_MS}ms budget): {times}"

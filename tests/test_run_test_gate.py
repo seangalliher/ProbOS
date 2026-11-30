@@ -3517,21 +3517,169 @@ def test_the_budget_is_built_from_exactly_the_validated_worker_files(
     assert seen == [["gw0", "gw1", "gw2"]]
 
 
-def test_gate_result_ends_with_four_trailing_optional_fields(gate: ModuleType) -> None:
-    """Formerly ``test_gate_result_gains_two_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume`` and
-    ``worker_exit_log_path`` after the two duration-budget fields; every earlier field stays required."""
+def test_gate_result_ends_with_seven_trailing_optional_fields(gate: ModuleType) -> None:
+    """Formerly ``test_gate_result_ends_with_four_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume``
+    and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967) adds the flake record's three
+    inputs after them. Every earlier field stays required, so no existing constructor changes."""
     import dataclasses
 
     fields = dataclasses.fields(gate.GateResult)
 
-    assert all(field.default is dataclasses.MISSING for field in fields[:-4])
-    assert [field.name for field in fields[-4:]] == [
+    assert all(field.default is dataclasses.MISSING for field in fields[:-7])
+    assert [field.name for field in fields[-7:]] == [
         "duration_budget",
         "duration_budget_skipped",
         "temp_volume",
         "worker_exit_log_path",
+        "tested_tree",
+        "failed_nodeids",
+        "flake_listed",
     ]
-    assert [field.default for field in fields[-4:]] == [None, None, None, None]
+    assert [field.default for field in fields[-7:]] == [None] * 7
+
+
+def test_read_failed_nodeids_tells_no_record_from_no_failure(gate: ModuleType, tmp_path: Path) -> None:
+    """BF-1030 (#1967): only a file the controller wrote says what failed; anything else is unknown (None)."""
+    path = tmp_path / "run.failures.jsonl"
+    assert gate._read_failed_nodeids(path) is None, "no file is no record, never 'none failed'"
+    path.write_text("", encoding="utf-8")
+    assert gate._read_failed_nodeids(path) == []
+    path.write_text(
+        '{"nodeid": "tests/b.py::t"}\n{"nodeid": "tests/a.py::t"}\n{"nodeid": "tests/b.py::t"}\n', encoding="utf-8"
+    )
+    assert gate._read_failed_nodeids(path) == ["tests/a.py::t", "tests/b.py::t"]
+    path.write_text('{"nodeid": "tests/a.py::t"}\nnot json\n', encoding="utf-8")
+    assert gate._read_failed_nodeids(path) is None
+    path.write_text('{"node": "tests/a.py::t"}\n', encoding="utf-8")
+    assert gate._read_failed_nodeids(path) is None
+
+
+def test_the_wrapper_readers_take_json_too_deep_to_parse_for_no_record(gate: ModuleType, tmp_path: Path) -> None:
+    """BF-1030 (#1967), S2b review round 1 (F2): valid JSON nested past the parser's recursion limit raises
+    RecursionError, not ValueError. Both new readers return None, so the exit code and receipt never depend on it."""
+    too_deep = "[" * 100_000 + "]" * 100_000
+    failures = tmp_path / "run.failures.jsonl"
+    failures.write_text(too_deep + "\n", encoding="utf-8")
+    record = tmp_path / "docs" / "development" / "gate-flake-record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(too_deep, encoding="utf-8")
+
+    assert gate._read_failed_nodeids(failures) is None
+    assert gate._flake_listed(tmp_path, ["tests/a.py::t"]) is None
+
+
+def _manifest_path(repo: Path) -> Path:
+    return next(
+        path
+        for path in (repo / "logs" / "gates").glob("*.json")
+        if not path.name.endswith((".receipt.json", ".collection.json"))
+    )
+
+
+def _passed_nodeids(repo: Path) -> list[str]:
+    """The node ids the gate plugin's controller wrote to ``<stem>.passed.jsonl``."""
+    text = _manifest_path(repo).with_suffix(".passed.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines()]
+
+
+def _head_tree(repo: Path) -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip()
+
+
+def test_main_records_the_tested_tree_and_no_failure_on_a_green_full_gate(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tests" / "test_green.py").write_text("def test_green():\n    assert True\n", encoding="utf-8")
+    _commit_paths(repo, "tests/test_green.py", message="green fixture")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+    receipt_path = repo / "logs" / "gates" / "green.receipt.json"
+
+    exit_code = gate.main(
+        ["--repo-root", str(repo), "--workers", "1", "--label", "green", "--receipt", str(receipt_path)]
+    )
+    manifest = _only_manifest(repo)
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+
+    assert exit_code == 0
+    assert manifest["tested_tree"] == _head_tree(repo)
+    assert manifest["failed_nodeids"] == []
+    assert manifest["flake_listed"] is None, "the fixture repository has no flake record"
+    assert _passed_nodeids(repo) == ["tests/test_green.py::test_green"]
+    assert set(receipt) == _RECEIPT_KEYS, "the receipt is unchanged"
+
+
+def test_main_records_exactly_the_failed_nodes_and_which_the_record_lists(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tests" / "test_mixed.py").write_text(
+        "import pytest\n\n\n"
+        "def test_ok():\n    assert True\n\n\n"
+        "def test_listed_failure():\n    assert False, 'bf1030 planted listed'\n\n\n"
+        "def test_new_failure():\n    assert False, 'bf1030 planted new'\n\n\n"
+        "@pytest.mark.skip(reason='bf1030 planted skip')\n"
+        "def test_skipped():\n    pass\n",
+        encoding="utf-8",
+    )
+    record = repo / "docs" / "development" / "gate-flake-record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        json.dumps({"schema_version": 1, "entries": [{"nodeid": "tests/test_mixed.py::test_listed_failure"}]}),
+        encoding="utf-8",
+    )
+    _commit_paths(repo, "tests/test_mixed.py", "docs/development/gate-flake-record.json", message="mixed fixture")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+
+    exit_code = gate.main(["--repo-root", str(repo), "--workers", "1", "--label", "mixed"])
+    console = capsys.readouterr().out
+    manifest = _only_manifest(repo)
+    failures = [
+        json.loads(line)
+        for line in _manifest_path(repo).with_suffix(".failures.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+
+    assert exit_code == 1
+    assert manifest["tested_tree"] == _head_tree(repo)
+    assert manifest["failed_nodeids"] == [
+        "tests/test_mixed.py::test_listed_failure",
+        "tests/test_mixed.py::test_new_failure",
+    ]
+    assert manifest["flake_listed"] == ["tests/test_mixed.py::test_listed_failure"]
+    assert [(failure["nodeid"], failure["when"]) for failure in failures] == [
+        ("tests/test_mixed.py::test_listed_failure", "call"),
+        ("tests/test_mixed.py::test_new_failure", "call"),
+    ]
+    assert "bf1030 planted listed" in failures[0]["message"]
+    assert _passed_nodeids(repo) == ["tests/test_mixed.py::test_ok"], "a skipped node is not a pass (review round 1, F1)"
+    assert "Flake record: 2 failed, 1 listed in docs/development/gate-flake-record.json" in console
+
+
+def test_a_preflight_only_run_records_the_staged_tree_it_tested(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tracked.txt").write_text("staged for bf1030\n", encoding="utf-8")
+    _git(repo, "add", "tracked.txt")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+
+    exit_code = gate.main(["--repo-root", str(repo), "--preflight-only", "--label", "staged-tree"])
+    manifest = _only_manifest(repo)
+    index_tree = subprocess.check_output(["git", "write-tree"], cwd=repo, text=True).strip()
+
+    assert exit_code == 0
+    assert index_tree != _head_tree(repo), "premise: the staged change is part of the tested tree"
+    assert manifest["tested_tree"] == index_tree
+    assert manifest["failed_nodeids"] is None and manifest["flake_listed"] is None
 
 
 def test_gate_timing_loader_registers_before_exec_and_is_reused(
