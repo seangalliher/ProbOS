@@ -164,21 +164,22 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 73, len(found)
+    assert len(found) == 74, len(found)
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 68, "OutsideRuntime": 2}, kinds
+    assert kinds == {"Pending M3e4d": 3, "System": 69, "OutsideRuntime": 2}, kinds
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
+        # AD-1378 S2 L2 (audio/recordings.py): unlink +4, replace +1, open +2 (the discard marker is created in place).
         "write_text": 58,
         "write_bytes": 7,
-        "unlink": 67,
+        "unlink": 71,
         "rmtree": 13,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
-        "replace": 25,
+        "replace": 26,
         "rename": 2,
-        "open": 17,
+        "open": 19,
         "fdopen": 10,
         "write": 2,
         "link": 4,
