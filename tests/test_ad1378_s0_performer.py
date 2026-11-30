@@ -2,7 +2,7 @@
 
 The golden fixtures in ``tests/fixtures/ad1378_performer_golden`` pin what ``perform`` gives under ``RULES_V1`` for
 eight intents: each holds the raw phrase, the controls the host names and the expected result. To change a rule,
-bump ``RULES_VERSION`` and ``RULES_ID``, rewrite each fixture's ``expected`` block from ``validate_phrase`` and
+bump ``RULES_VERSION`` and ``RULES_ID``, rewrite each fixture's ``expected`` block from ``read_take_request`` and
 ``perform``, and update ``PINNED_RULES_SHA256``, in one commit that says why.
 """
 
@@ -24,9 +24,10 @@ from typing import Any
 
 import pytest
 
-from probos.audio.expressive.phrase import INTENT_CHOICES, MAX_NOTES, Phrase, validate_phrase
+from probos.audio.expressive.phrase import MAX_NOTES, Phrase
 from probos.audio.expressive.protocol import MAX_CURVE_POINTS, MAX_PHRASE_CURVE_POINTS, encode_play
 from probos.skills.violin import performer
+from probos.skills.violin.intent import INTENT_CHOICES, Interpretation, read_take_request
 from probos.skills.violin.performer import (
     CONTROL_NAMES,
     K_BOUNDS,
@@ -72,10 +73,17 @@ PINNED_RULES_SHA256 = "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b
 INERT_UNDER_V1 = {("note_envelope", "articulations", "legato", "attack_from")}
 
 
-def _phrase(raw: dict[str, Any], *, max_seconds: float = LARGE_MAX_SECONDS) -> Phrase:
-    result = validate_phrase(raw, pitch_range=PITCH_RANGE, max_seconds=max_seconds)
-    assert isinstance(result, Phrase), result
+_Take = tuple[Phrase, Interpretation]
+
+
+def _take(raw: dict[str, Any], *, max_seconds: float = LARGE_MAX_SECONDS) -> _Take:
+    result = read_take_request(raw, pitch_range=PITCH_RANGE, max_seconds=max_seconds)
+    assert isinstance(result, tuple), result
     return result
+
+
+def _phrase(raw: dict[str, Any], *, max_seconds: float = LARGE_MAX_SECONDS) -> Phrase:
+    return _take(raw, max_seconds=max_seconds)[0]
 
 
 def _note(pitch: int, beat: float, beats: float, *marks: str, velocity: int = 80) -> dict[str, Any]:
@@ -98,8 +106,8 @@ def _perform(
     overrides: Mapping[str, float] | None = None,
     **intent: str,
 ) -> Performance:
-    phrase = _phrase(_raw(notes, tempo=tempo, **intent))
-    return perform(phrase, controls=controls, rules=rules, overrides=overrides)
+    phrase, interpretation = _take(_raw(notes, tempo=tempo, **intent))
+    return perform(phrase, interpretation, controls=controls, rules=rules, overrides=overrides)
 
 
 def _curve(performance: Performance, name: str) -> Curve:
@@ -110,10 +118,10 @@ def _golden(name: str) -> dict[str, Any]:
     return json.loads((FIXTURE_DIR / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def _golden_phrase(name: str) -> Phrase:
+def _golden_take(name: str) -> _Take:
     golden = _golden(name)
-    result = validate_phrase(golden["phrase"], pitch_range=golden["pitch_range"], max_seconds=GOLDEN_MAX_SECONDS)
-    assert isinstance(result, Phrase), result
+    result = read_take_request(golden["phrase"], pitch_range=golden["pitch_range"], max_seconds=GOLDEN_MAX_SECONDS)
+    assert isinstance(result, tuple), result
     return result
 
 
@@ -169,13 +177,13 @@ def _random_overrides(rng: random.Random) -> dict[str, float] | None:
     return {name: rng.choice((0.0, 2.0, 0.5, 1.5, round(rng.uniform(0.0, 2.0), 2))) for name in names}
 
 
-def _random_cases(count: int) -> list[tuple[Phrase, dict[str, float] | None]]:
+def _random_cases(count: int) -> list[tuple[_Take, dict[str, float] | None]]:
     rng = random.Random(1378)
-    return [(_phrase(_random_raw(rng)), _random_overrides(rng)) for _ in range(count)]
+    return [(_take(_random_raw(rng)), _random_overrides(rng)) for _ in range(count)]
 
 
-def _all_cases() -> list[tuple[Phrase, dict[str, float] | None]]:
-    return [(_golden_phrase(name), None) for name in GOLDEN_NAMES] + _random_cases(200)
+def _all_cases() -> list[tuple[_Take, dict[str, float] | None]]:
+    return [(_golden_take(name), None) for name in GOLDEN_NAMES] + _random_cases(200)
 
 
 def _mappings(table: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
@@ -201,14 +209,14 @@ def test_golden_fixtures_are_the_eight_of_section_1b() -> None:
 def test_golden_curves_per_intent(name: str) -> None:
     golden = _golden(name)
     assert golden["name"] == name
-    performance = perform(_golden_phrase(name), controls=golden["controls"])
+    performance = perform(*_golden_take(name), controls=golden["controls"])
     assert _expected_form(performance) == golden["expected"]
 
 
 def test_same_intent_and_rules_give_identical_curves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    phrase = _golden_phrase("captains_example")
-    first = perform(phrase, controls=CONTROL_NAMES)
-    second = perform(phrase, controls=CONTROL_NAMES)
+    take = _golden_take("captains_example")
+    first = perform(*take, controls=CONTROL_NAMES)
+    second = perform(*take, controls=CONTROL_NAMES)
     assert canonical_json(dataclasses.asdict(first)) == canonical_json(dataclasses.asdict(second))
 
     # A fresh import: a private copy of the module's source, imported and then reloaded, so no other test sees it.
@@ -217,7 +225,7 @@ def test_same_intent_and_rules_give_identical_curves(tmp_path: Path, monkeypatch
     fresh = importlib.import_module("ad1378_performer_fresh")
     try:
         fresh = importlib.reload(fresh)
-        third = fresh.perform(phrase, controls=CONTROL_NAMES)
+        third = fresh.perform(*take, controls=CONTROL_NAMES)
         fresh_hash = fresh.RULES_SHA256
     finally:
         sys.modules.pop("ad1378_performer_fresh", None)
@@ -228,12 +236,12 @@ def test_same_intent_and_rules_give_identical_curves(tmp_path: Path, monkeypatch
 def test_performer_never_changes_pitch_onset_duration_or_velocity() -> None:
     cases = _all_cases()
     assert len(cases) == 208
-    assert any("accent" in note.marks for phrase, _ in cases for note in phrase.notes)  # the accent case is reached
-    assert any(any(joined) for joined in (perform(phrase, controls=CONTROL_NAMES).joins for phrase, _ in cases))
-    for phrase, overrides in cases:
-        before = dataclasses.asdict(phrase)
-        performance = perform(phrase, controls=CONTROL_NAMES, overrides=overrides)
-        assert dataclasses.asdict(phrase) == before
+    assert any("accent" in marks for (_, interpretation), _ in cases for marks in interpretation.marks)  # the accent case is reached
+    assert any(any(joined) for joined in (perform(*take, controls=CONTROL_NAMES).joins for take, _ in cases))
+    for (phrase, interpretation), overrides in cases:
+        before = (dataclasses.asdict(phrase), dataclasses.asdict(interpretation))
+        performance = perform(phrase, interpretation, controls=CONTROL_NAMES, overrides=overrides)
+        assert (dataclasses.asdict(phrase), dataclasses.asdict(interpretation)) == before
         wire = encode_play(phrase, performance)["notes"]
         assert [(note["pitch"], note["start_s"], note["dur_s"], note["vel"]) for note in wire] == [
             (note.pitch, note.start_s, note.dur_s, note.velocity) for note in phrase.notes
@@ -253,8 +261,15 @@ def test_performer_never_changes_pitch_onset_duration_or_velocity() -> None:
 def test_rules_sha_pinned_to_rules_version() -> None:
     # bump RULES_VERSION and RULES_ID when this changes
     assert RULES_SHA256 == PINNED_RULES_SHA256
-    assert (RULES_ID, RULES_VERSION) == ("builtin/1", 1)
+    assert (RULES_ID, RULES_VERSION) == ("violin/builtin/1", 1)
     assert hashlib.sha256(_dump(_plain(RULES_V1))).hexdigest() == RULES_SHA256
+
+
+def test_rules_id_names_the_skill() -> None:
+    assert RULES_ID == "violin/builtin/1"
+    performance = perform(*_golden_take("plain_default"), controls=CONTROL_NAMES)
+    assert performance.rules_id == summarise(performance)["rules"] == RULES_ID
+    assert {_golden(name)["expected"]["rules_id"] for name in GOLDEN_NAMES} == {RULES_ID}
 
 
 def test_rules_table_is_read_only() -> None:
@@ -281,9 +296,9 @@ def test_every_rule_has_k_within_bounds() -> None:
 
 
 def test_override_changes_hash_and_is_recorded() -> None:
-    phrase = _golden_phrase("marcato_accents")
-    base = perform(phrase, controls=CONTROL_NAMES)
-    tuned = perform(phrase, controls=CONTROL_NAMES, overrides={"vibrato_onset": 0.5, "accent": 1.5})
+    take = _golden_take("marcato_accents")
+    base = perform(*take, controls=CONTROL_NAMES)
+    tuned = perform(*take, controls=CONTROL_NAMES, overrides={"vibrato_onset": 0.5, "accent": 1.5})
     assert base.rules_sha256 == RULES_SHA256
     assert base.overrides == ()
     assert tuned.overrides == (("accent", 1.5), ("vibrato_onset", 0.5))
@@ -296,10 +311,10 @@ def test_override_changes_hash_and_is_recorded() -> None:
     # The override reached the curves, not only the record, and a different k is a different table.
     assert _curve(tuned, "vibrato_depth") != _curve(base, "vibrato_depth")
     assert _curve(tuned, "expression") != _curve(base, "expression")
-    other = perform(phrase, controls=CONTROL_NAMES, overrides={"vibrato_onset": 0.5, "accent": 1.4})
+    other = perform(*take, controls=CONTROL_NAMES, overrides={"vibrato_onset": 0.5, "accent": 1.4})
     assert other.rules_sha256 not in (tuned.rules_sha256, RULES_SHA256)
     # A whole number is recorded and hashed as the float it stands for; the shared table is never touched.
-    whole = perform(phrase, controls=CONTROL_NAMES, overrides={"accent": 1})
+    whole = perform(*take, controls=CONTROL_NAMES, overrides={"accent": 1})
     assert whole.overrides == (("accent", 1.0),)
     assert hashlib.sha256(canonical_json(RULES_V1)).hexdigest() == RULES_SHA256
 
@@ -320,44 +335,44 @@ def test_override_changes_hash_and_is_recorded() -> None:
     ],
 )
 def test_override_out_of_bounds_or_unknown_rule_refused(overrides: dict[Any, Any], message: str) -> None:
-    phrase = _golden_phrase("plain_default")
+    take = _golden_take("plain_default")
     with pytest.raises(ValueError, match=message):
-        perform(phrase, controls=CONTROL_NAMES, overrides=overrides)
-    assert perform(phrase, controls=CONTROL_NAMES, overrides={"accent": 0.0}).overrides == (("accent", 0.0),)
-    assert perform(phrase, controls=CONTROL_NAMES, overrides={"accent": 2.0}).overrides == (("accent", 2.0),)
+        perform(*take, controls=CONTROL_NAMES, overrides=overrides)
+    assert perform(*take, controls=CONTROL_NAMES, overrides={"accent": 0.0}).overrides == (("accent", 0.0),)
+    assert perform(*take, controls=CONTROL_NAMES, overrides={"accent": 2.0}).overrides == (("accent", 2.0),)
 
 
 def test_controls_absent_from_hello_are_dropped_and_listed() -> None:
     assert CONTROL_NAMES == ("bow_pressure", "expression", "vibrato_depth", "vibrato_rate")
-    phrase = _golden_phrase("captains_example")
-    full = perform(phrase, controls=CONTROL_NAMES)
+    take = _golden_take("captains_example")
+    full = perform(*take, controls=CONTROL_NAMES)
     assert [curve.name for curve in full.curves] == list(CONTROL_NAMES)
     assert full.dropped_controls == ()
     two = ("expression", "vibrato_depth")
     for controls in (list(two), tuple(reversed(two)), frozenset(two)):
-        partial = perform(phrase, controls=controls)
+        partial = perform(*take, controls=controls)
         assert [curve.name for curve in partial.curves] == ["expression", "vibrato_depth"]
         assert partial.dropped_controls == ("bow_pressure", "vibrato_rate")
         assert partial.curves == (_curve(full, "expression"), _curve(full, "vibrato_depth"))
         assert partial.joins == full.joins
-    none = perform(phrase, controls=[])
+    none = perform(*take, controls=[])
     assert none.curves == ()
     assert none.dropped_controls == CONTROL_NAMES
     assert none.joins == full.joins
     # A control the host names that the performer has no curve for is not an error and not a curve.
-    extra = perform(phrase, controls=[*CONTROL_NAMES, "reverb_send"])
+    extra = perform(*take, controls=[*CONTROL_NAMES, "reverb_send"])
     assert extra.curves == full.curves
     assert extra.dropped_controls == ()
 
 
 def test_overrides_leave_the_callers_table_alone() -> None:
     rules = _plain(RULES_V1)
-    perform(_golden_phrase("plain_default"), controls=CONTROL_NAMES, rules=rules, overrides={"accent": 0.5})
+    perform(*_golden_take("plain_default"), controls=CONTROL_NAMES, rules=rules, overrides={"accent": 0.5})
     assert rules == _plain(RULES_V1)
 
 
 def test_performance_and_curve_are_frozen() -> None:
-    performance = perform(_golden_phrase("plain_default"), controls=CONTROL_NAMES)
+    performance = perform(*_golden_take("plain_default"), controls=CONTROL_NAMES)
     with pytest.raises(dataclasses.FrozenInstanceError):
         performance.joins = ()  # type: ignore[misc]
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -366,9 +381,9 @@ def test_performance_and_curve_are_frozen() -> None:
 
 def test_point_caps_hold_at_max_notes() -> None:
     notes = [_note(60 + index % 12, 1 + index, 1) for index in range(MAX_NOTES)]
-    phrase = _phrase(_raw(notes, tempo=100))
+    phrase, interpretation = _take(_raw(notes, tempo=100))
     assert len(phrase.notes) == MAX_NOTES
-    performance = perform(phrase, controls=CONTROL_NAMES)
+    performance = perform(phrase, interpretation, controls=CONTROL_NAMES)
     sizes = {curve.name: len(curve.points) for curve in performance.curves}
     assert sizes == {"bow_pressure": 513, "expression": 1025, "vibrato_depth": 1025, "vibrato_rate": 1}
     assert max(sizes.values()) <= MAX_CURVE_POINTS
@@ -378,13 +393,13 @@ def test_point_caps_hold_at_max_notes() -> None:
 
 def test_every_curve_has_a_point_at_zero_and_expression_is_positive_there() -> None:
     cases = _all_cases()
-    assert any(min(note.start_s for note in phrase.notes) > 0.0 for phrase, _ in cases)  # some start after a rest
-    for phrase, overrides in cases:
-        performance = perform(phrase, controls=CONTROL_NAMES, overrides=overrides)
+    assert any(min(note.start_s for note in take[0].notes) > 0.0 for take, _ in cases)  # some start after a rest
+    for take, overrides in cases:
+        performance = perform(*take, controls=CONTROL_NAMES, overrides=overrides)
         assert [curve.points[0][0] for curve in performance.curves] == [0.0, 0.0, 0.0, 0.0]
         if overrides is None:
             assert _curve(performance, "expression").points[0][1] > 0.0
-    swell = perform(_golden_phrase("swell"), controls=CONTROL_NAMES)
+    swell = perform(*_golden_take("swell"), controls=CONTROL_NAMES)
     for curve in swell.curves[:3]:
         assert curve.points[1][0] == 1.0  # the first note's onset
         assert curve.points[0][1] == curve.points[1][1]  # the time-0 point carries its value
@@ -392,9 +407,9 @@ def test_every_curve_has_a_point_at_zero_and_expression_is_positive_there() -> N
 
 def test_values_in_unit_range_and_times_non_decreasing() -> None:
     cases = _all_cases()
-    assert any(note.dur_s < 0.06 for phrase, _ in cases for note in phrase.notes)  # notes shorter than an attack
-    for phrase, overrides in cases:
-        performance = perform(phrase, controls=CONTROL_NAMES, overrides=overrides)
+    assert any(note.dur_s < 0.06 for take, _ in cases for note in take[0].notes)  # notes shorter than an attack
+    for (phrase, interpretation), overrides in cases:
+        performance = perform(phrase, interpretation, controls=CONTROL_NAMES, overrides=overrides)
         for curve in performance.curves:
             times = [time_s for time_s, _ in curve.points]
             values = [value for _, value in curve.points]
@@ -439,7 +454,7 @@ def test_same_pitch_touching_legato_pair_is_not_joined() -> None:
     for low, high in ((62, 64), (64, 62), (60, 72)):
         assert _perform([_note(low, 0, 1), _note(high, 1, 1)], tempo=60, articulation="legato").joins == (True, False)
     # The Captain's example repeats a pitch in six pairs; the other seven touching pairs are joined.
-    performance = perform(_golden_phrase("captains_example"), controls=CONTROL_NAMES)
+    performance = perform(*_golden_take("captains_example"), controls=CONTROL_NAMES)
     expected = (False, True, False, True, False, True, True, False, True, False, True, False, True, False)
     assert performance.joins == expected
     same_pitch = _perform(same, tempo=60, articulation="legato")
@@ -449,8 +464,8 @@ def test_same_pitch_touching_legato_pair_is_not_joined() -> None:
 
 def test_vibrato_only_on_long_notes_by_default_and_marks_override() -> None:
     def vibrating(notes: list[dict[str, Any]], **kwargs: Any) -> list[bool]:
-        phrase = _phrase(_raw(notes, tempo=120, **kwargs.pop("intent", {})))
-        depth = _curve(perform(phrase, controls=CONTROL_NAMES, **kwargs), "vibrato_depth")
+        phrase, interpretation = _take(_raw(notes, tempo=120, **kwargs.pop("intent", {})))
+        depth = _curve(perform(phrase, interpretation, controls=CONTROL_NAMES, **kwargs), "vibrato_depth")
         return [
             any(value > 0.0 for time_s, value in depth.points if note.start_s <= time_s <= note.start_s + note.dur_s)
             for note in phrase.notes
@@ -471,7 +486,7 @@ def test_vibrato_only_on_long_notes_by_default_and_marks_override() -> None:
 
 def test_summary_hashes_match_curves() -> None:
     controls = ["expression", "vibrato_depth", "vibrato_rate"]
-    performance = perform(_golden_phrase("marcato_accents"), controls=controls, overrides={"accent": 1.5})
+    performance = perform(*_golden_take("marcato_accents"), controls=controls, overrides={"accent": 1.5})
     summary = summarise(performance)
     keys = ["rules", "rules_version", "rules_sha256", "overrides", "joins", "dropped_controls", "curves"]
     assert list(summary) == keys
@@ -498,7 +513,7 @@ def test_summary_hashes_match_curves() -> None:
     moved = Curve(first.name, first.interp, (*first.points[:-1], (last_time, last_value + 0.0001)))
     assert curve_sha256(moved) != curve_sha256(first)
     # The joins the record counts are the joined notes, not the notes.
-    legato = summarise(perform(_golden_phrase("captains_example"), controls=CONTROL_NAMES))
+    legato = summarise(perform(*_golden_take("captains_example"), controls=CONTROL_NAMES))
     assert legato["joins"] == 7
     json.dumps(legato, allow_nan=False)
 
@@ -515,12 +530,12 @@ def test_module_imports_stdlib_only() -> None:
             modules.append(node.module)
     assert "hashlib" in modules  # the walk found the imports
     for module in modules:
-        assert module == "probos.audio.expressive.phrase" or module.split(".")[0] in sys.stdlib_module_names, module
+        assert module in ("probos.audio.expressive.phrase", "probos.skills.violin.intent") or module.split(".")[0] in sys.stdlib_module_names, module
 
 
 def test_performance_feeds_encode_play() -> None:
-    phrase = _golden_phrase("captains_example")
-    performance = perform(phrase, controls=["expression", "vibrato_depth"])
+    phrase, interpretation = _golden_take("captains_example")
+    performance = perform(phrase, interpretation, controls=["expression", "vibrato_depth"])
     wire = encode_play(phrase, performance)
     assert [curve["name"] for curve in wire["curves"]] == ["expression", "vibrato_depth"]
     assert [note["join"] for note in wire["notes"]] == list(performance.joins)
@@ -542,9 +557,18 @@ def test_canonical_json_is_sorted_compact_ascii_and_refuses_nan() -> None:
 
 
 def test_empty_phrase_is_refused() -> None:
-    phrase = dataclasses.replace(_phrase(_raw([_note(60, 0, 1)])), notes=())
+    phrase, interpretation = _take(_raw([_note(60, 0, 1)]))
     with pytest.raises(ValueError, match="at least one note"):
-        perform(phrase, controls=CONTROL_NAMES)
+        perform(dataclasses.replace(phrase, notes=()), interpretation, controls=CONTROL_NAMES)
+
+
+def test_marks_that_do_not_match_the_notes_are_refused() -> None:
+    phrase, interpretation = _take(_raw([_note(60, 0, 1), _note(62, 1, 1, "accent")]))
+    assert interpretation.marks == ((), ("accent",))
+    for marks in ((), ((),), ((), ("accent",), ())):
+        with pytest.raises(ValueError, match="holds marks for"):
+            perform(phrase, dataclasses.replace(interpretation, marks=marks), controls=CONTROL_NAMES)
+    assert perform(phrase, interpretation, controls=CONTROL_NAMES).joins == (False, False)
 
 
 def test_note_order_in_the_phrase_does_not_change_the_curves() -> None:
@@ -583,10 +607,10 @@ def test_tied_notes_give_the_same_curves_in_any_input_order() -> None:
     intent = {"articulation": "legato", "shape": "crescendo", "shape_amount": "strong"}
 
     def outcome(order: tuple[int, ...]) -> tuple[bytes, dict[Any, bool]]:
-        phrase = _phrase(_raw([notes[index] for index in order], tempo=60, **intent))
-        performance = perform(phrase, controls=CONTROL_NAMES)
+        phrase, interpretation = _take(_raw([notes[index] for index in order], tempo=60, **intent))
+        performance = perform(phrase, interpretation, controls=CONTROL_NAMES)
         curves = canonical_json([dataclasses.asdict(curve) for curve in performance.curves])
-        return curves, dict(zip(phrase.notes, performance.joins))
+        return curves, dict(zip(zip(phrase.notes, interpretation.marks), performance.joins))
 
     reference_curves, reference_joins = outcome(tuple(range(len(notes))))
     assert len(reference_joins) == len(notes) and {True, False} <= set(reference_joins.values())
@@ -686,8 +710,9 @@ def test_a_tenuto_note_ending_a_rounding_step_after_the_next_onset_keeps_the_nex
 ) -> None:
     # Tenuto puts the release start at the note's raw end, one float unit after the next onset here.
     notes = [_note(62, 0.03, 3.12, "tenuto"), _note(64, 3.15, 2)]
-    first, second = _phrase(_raw(notes, tempo=128)).notes
-    assert "tenuto" in first.marks
+    phrase, interpretation = _take(_raw(notes, tempo=128))
+    first, second = phrase.notes
+    assert "tenuto" in interpretation.marks[0]
     assert first.start_s + first.dur_s > second.start_s
     assert round(first.start_s + first.dur_s, 6) != round(second.start_s, 6)
     cut = round(second.start_s, 6)
@@ -778,9 +803,9 @@ def test_simultaneous_notes_are_not_limited_by_each_other_in_the_depth_curve() -
 
 def test_click_and_count_in_do_not_change_the_curves() -> None:
     raw = _golden("captains_example")["phrase"]
-    reference = perform(_phrase(raw), controls=CONTROL_NAMES)
+    reference = perform(*_take(raw), controls=CONTROL_NAMES)
     for change in ({"click": False}, {"count_in_beats": 0}, {"count_in_beats": 8, "click": False}):
-        assert perform(_phrase({**raw, **change}), controls=CONTROL_NAMES) == reference, change
+        assert perform(*_take({**raw, **change}), controls=CONTROL_NAMES) == reference, change
 
 
 def test_shape_runs_from_the_first_onset_to_the_end_of_the_last_note_in_time_order() -> None:
@@ -863,7 +888,7 @@ def test_every_rules_value_moves_a_golden_fixture(path: tuple[str, ...]) -> None
     moved = False
     for name in GOLDEN_NAMES:
         golden = _golden(name)
-        performance = perform(_golden_phrase(name), controls=golden["controls"], rules=edited)
+        performance = perform(*_golden_take(name), controls=golden["controls"], rules=edited)
         moved = moved or _expected_form(performance)["curves"] != golden["expected"]["curves"]
     if path in INERT_UNDER_V1:
         assert not moved, f"{'.'.join(path)} now shows in a curve: drop it from INERT_UNDER_V1"

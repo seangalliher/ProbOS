@@ -1886,7 +1886,7 @@ def test_one_writer_thread_writes_the_pipe_and_every_reply_is_queued_inside_its_
     assert "_write_lock" not in source
 
 
-def test_protocol_constants_equal_probos_music_protocol() -> None:
+def test_protocol_constants_equal_expressive_protocol() -> None:
     pinned = {
         protocol_module: {
             "PROTOCOL_VERSION": "PROTOCOL_VERSION",

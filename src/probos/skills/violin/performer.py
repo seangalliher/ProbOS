@@ -1,4 +1,4 @@
-"""AD-1378 S0 — the performer layer: a phrase's intent becomes controller curves under versioned rules (D15).
+"""AD-1378 S0 — the performer layer: a take's intent and note marks become controller curves under versioned rules (D15).
 
 Pure and standard library only, and deterministic: no clock, no randomness, times rounded to 1e-6 s and values
 to 1e-4. ``perform`` shapes four controller curves and the legato joins and nothing else: it never changes a
@@ -9,8 +9,9 @@ count-in; the host's own control map decides what a position means.
 The rules are the one constant ``RULES_V1``. Changing it means a new ``RULES_VERSION`` and ``RULES_ID``, a new
 pinned ``RULES_SHA256`` and regenerated golden fixtures, in one commit that says why. ``Phrase.notes`` keep the
 order the agent wrote them in; every time-ordered quantity here (the note a join looks at next, the phrase's first
-onset and last note end) is taken over the notes sorted by ``(start_s, pitch, dur_s, velocity, marks)``, a total order
-that gives the same curves for any input order, and ``Performance.joins`` stays indexed in the phrase's own order.
+onset and last note end) is taken over the notes sorted by ``(start_s, pitch, dur_s, velocity, marks)``, the marks being
+the interpretation's, a total order that gives the same curves for any input order, and ``Performance.joins`` stays
+indexed in the phrase's own order.
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ from types import MappingProxyType
 from typing import Any
 
 from probos.audio.expressive.phrase import Note, Phrase
+from probos.skills.violin.intent import Intent, Interpretation
 
-RULES_ID = "builtin/1"
+RULES_ID = "violin/builtin/1"
 RULES_VERSION = 1
 K_BOUNDS = (0.0, 2.0)
 CONTROL_NAMES = ("bow_pressure", "expression", "vibrato_depth", "vibrato_rate")
@@ -135,6 +137,8 @@ class Performance:
 @dataclass(frozen=True)
 class _Frame:
     phrase: Phrase
+    intent: Intent
+    marks: tuple[tuple[str, ...], ...]
     order: tuple[int, ...]
     joins: tuple[bool, ...]
     rules: Mapping[str, Any]
@@ -182,7 +186,9 @@ def _checked_overrides(
     return tuple(sorted(chosen.items()))
 
 
-def _joins(notes: tuple[Note, ...], order: tuple[int, ...], articulation: str) -> tuple[bool, ...]:
+def _joins(
+    notes: tuple[Note, ...], marks: tuple[tuple[str, ...], ...], order: tuple[int, ...], articulation: str
+) -> tuple[bool, ...]:
     """Which notes are joined to the next one in time.
 
     A pair is joined only if the notes touch, the articulation is ``legato``, the next note has no ``accent`` and the
@@ -195,7 +201,7 @@ def _joins(notes: tuple[Note, ...], order: tuple[int, ...], articulation: str) -
             gap = notes[here].start_s + notes[here].dur_s - notes[there].start_s
             joins[here] = (
                 abs(gap) < _JOIN_TOLERANCE_S
-                and "accent" not in notes[there].marks
+                and "accent" not in marks[there]
                 and notes[here].pitch != notes[there].pitch
             )
     return tuple(joins)
@@ -203,7 +209,7 @@ def _joins(notes: tuple[Note, ...], order: tuple[int, ...], articulation: str) -
 
 def _target(frame: _Frame, time_s: float) -> float:
     """The expression target ``T(t)``: the dynamic level plus the phrase shape's offset at ``time_s``."""
-    shape = frame.phrase.intent.shape
+    shape = frame.intent.shape
     span = frame.last_end - frame.first_onset
     offset = 0.0
     if span > 0.0 and shape != "steady":
@@ -239,7 +245,7 @@ def _cut_end(frame: _Frame, position: int, note: Note) -> float:
 
 def _expression(frame: _Frame) -> _Points:
     rule = frame.rules["note_envelope"]
-    envelope = rule["articulations"][frame.phrase.intent.articulation]
+    envelope = rule["articulations"][frame.intent.articulation]
     accent = frame.rules["accent"]
     per_note = []
     for position, index in enumerate(frame.order):
@@ -250,14 +256,14 @@ def _expression(frame: _Frame) -> _Points:
         attack_from = envelope["attack_from"]
         release_at = envelope["release_at"]
         release_to = envelope["release_to"]
-        if "tenuto" in note.marks:
+        if "tenuto" in frame.marks[index]:
             release_at = release_to = 1.0
         # A joined pair is one bow: nothing dips at the instant it is joined.
         if position > 0 and frame.joins[frame.order[position - 1]]:
             attack_from = 1.0
         if frame.joins[index]:
             release_to = 1.0
-        boost = accent["k"] * accent["boost"] if "accent" in note.marks else 0.0
+        boost = accent["k"] * accent["boost"] if "accent" in frame.marks[index] else 0.0
         attack_end = _cut(onset + envelope["attack_s"], limit)
         release_start = _cut(onset + release_at * note.dur_s, limit)
         per_note.append(
@@ -275,7 +281,7 @@ def _expression(frame: _Frame) -> _Points:
 
 def _bow_pressure(frame: _Frame) -> _Points:
     rule = frame.rules["bow_coupling"]
-    bow = rule["bows"][frame.phrase.intent.bow]
+    bow = rule["bows"][frame.intent.bow]
     swing = rule["k"] * rule["coupling"]
     per_note = []
     for position, index in enumerate(frame.order):
@@ -293,21 +299,21 @@ def _bow_pressure(frame: _Frame) -> _Points:
     return _assemble(per_note)
 
 
-def _vibrates(note: Note, mode: str, long_note_s: float) -> bool:
-    if mode == "none" or "no_vibrato" in note.marks:
+def _vibrates(marks: tuple[str, ...], dur_s: float, mode: str, long_note_s: float) -> bool:
+    if mode == "none" or "no_vibrato" in marks:
         return False
-    return mode == "all" or "vibrato" in note.marks or (mode == "long_notes" and note.dur_s >= long_note_s)
+    return mode == "all" or "vibrato" in marks or (mode == "long_notes" and dur_s >= long_note_s)
 
 
 def _vibrato_depth(frame: _Frame) -> _Points:
     rule = frame.rules["vibrato_onset"]
-    intent = frame.phrase.intent
+    intent = frame.intent
     width = _clamp(rule["k"] * rule["widths"][intent.vibrato_width])
     per_note = []
     for position, index in enumerate(frame.order):
         note = frame.phrase.notes[index]
         onset = note.start_s
-        if not _vibrates(note, intent.vibrato, rule["long_note_s"]):
+        if not _vibrates(frame.marks[index], note.dur_s, intent.vibrato, rule["long_note_s"]):
             per_note.append([_point(onset, 0.0)])
             continue
         end = _cut_end(frame, position, note)
@@ -326,7 +332,7 @@ def _vibrato_depth(frame: _Frame) -> _Points:
 
 def _vibrato_rate(frame: _Frame) -> _Points:
     rule = frame.rules["vibrato_rate"]
-    speed = rule["speeds"][frame.phrase.intent.vibrato_speed]
+    speed = rule["speeds"][frame.intent.vibrato_speed]
     return (_point(0.0, _NEUTRAL_RATE + rule["k"] * (speed - _NEUTRAL_RATE)),)
 
 
@@ -340,21 +346,26 @@ _BUILDERS = {
 
 def perform(
     phrase: Phrase,
+    interpretation: Interpretation,
     *,
     controls: Collection[str],
     rules: Mapping[str, Any] = RULES_V1,
     overrides: Mapping[str, float] | None = None,
 ) -> Performance:
-    """The curves and joins that perform ``phrase`` on a host that names ``controls``.
+    """The curves and joins that perform ``phrase`` as ``interpretation`` asks, on a host that names ``controls``.
 
-    A curve for a control the host does not name is dropped and listed in ``dropped_controls``. ``overrides``
-    maps a rule name to its quantity ``k`` (1.0 is the table's own value, 0.0 disables the rule); a name the
-    table does not hold, or a ``k`` outside ``K_BOUNDS``, is a ``ValueError``. ``rules_sha256`` hashes the table
+    ``interpretation.marks`` holds one entry per note, in the phrase's own note order; any other count is a
+    ``ValueError``. A curve for a control the host does not name is dropped and listed in ``dropped_controls``.
+    ``overrides`` maps a rule name to its quantity ``k`` (1.0 is the table's own value, 0.0 disables the rule); a name
+    the table does not hold, or a ``k`` outside ``K_BOUNDS``, is a ``ValueError``. ``rules_sha256`` hashes the table
     as resolved, base plus overrides; ``rules_id`` names the built-in table the call started from.
     """
     notes = phrase.notes
     if not notes:
         raise ValueError("a phrase needs at least one note")
+    marks = interpretation.marks
+    if len(marks) != len(notes):
+        raise ValueError(f"the interpretation holds marks for {len(marks)} notes, and the phrase has {len(notes)}")
     chosen = _checked_overrides(rules, overrides)
     resolved = _thaw(rules)
     for name, k in chosen:
@@ -368,18 +379,20 @@ def perform(
                 notes[index].pitch,
                 notes[index].dur_s,
                 notes[index].velocity,
-                notes[index].marks,
+                marks[index],
             ),
         )
     )
-    intent = phrase.intent
+    intent = interpretation.intent
     level = resolved["dynamic_level"]
     shape = resolved["phrase_shape"]
     last = notes[order[-1]]
     frame = _Frame(
         phrase=phrase,
+        intent=intent,
+        marks=marks,
         order=order,
-        joins=_joins(notes, order, intent.articulation),
+        joins=_joins(notes, marks, order, intent.articulation),
         rules=resolved,
         base=_clamp(_NEUTRAL_LEVEL + level["k"] * (level["levels"][intent.dynamics] - _NEUTRAL_LEVEL)),
         amount=shape["k"] * shape["amounts"][intent.shape_amount],

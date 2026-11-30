@@ -15,23 +15,18 @@ from typing import Any
 
 import pytest
 
-import probos.audio.expressive as music_package
+import probos.audio.expressive as expressive_package
 import probos.audio.expressive.phrase as phrase_module
 import probos.audio.expressive.protocol as protocol_module
 from probos.audio.expressive.phrase import (
     COUNT_IN_MAX,
-    INTENT_CHOICES,
-    INTENT_DEFAULTS,
-    MAX_MARKS,
     MAX_NOTE_BEATS,
     MAX_NOTES,
-    NOTE_MARKS,
     PHRASE_KEYS,
     PROBLEM_CODES,
     TAIL_S,
     TEMPO_MAX,
     TEMPO_MIN,
-    Intent,
     Phrase,
     PhraseProblem,
     pitch_number,
@@ -59,8 +54,10 @@ def _raw(**overrides: Any) -> dict[str, Any]:
     return raw
 
 
-def _validate(raw: object, *, pitch_range: tuple[int, int] = PITCH_RANGE, max_seconds: float = MAX_SECONDS) -> Any:
-    return validate_phrase(raw, pitch_range=pitch_range, max_seconds=max_seconds)
+def _validate(
+    raw: object, *, pitch_range: tuple[int, int] = PITCH_RANGE, max_seconds: float = MAX_SECONDS, **caller_keys: Any
+) -> Any:
+    return validate_phrase(raw, pitch_range=pitch_range, max_seconds=max_seconds, **caller_keys)
 
 
 def _accepted(raw: object, **kwargs: Any) -> Phrase:
@@ -73,10 +70,6 @@ def _refused(raw: object, **kwargs: Any) -> PhraseProblem:
     result = _validate(raw, **kwargs)
     assert isinstance(result, PhraseProblem), f"accepted: {result}"
     return result
-
-
-def _marked(*marks: str) -> dict[str, Any]:
-    return _raw(notes=[{**NOTE, "marks": list(marks)}])
 
 
 @dataclass(frozen=True)
@@ -102,15 +95,15 @@ class _Performance:
 def test_beats_convert_to_seconds_at_tempo() -> None:
     raw = _raw(
         tempo_bpm=80,
-        notes=[dict(NOTE), {"pitch": "F#4", "beat": 1, "beats": 1.5, "velocity": 100, "marks": ["tenuto"]}],
+        notes=[dict(NOTE), {"pitch": "F#4", "beat": 1, "beats": 1.5, "velocity": 100}],
     )
     phrase = _accepted(raw)
     first, second = phrase.notes
     assert (first.start_s, first.dur_s) == (0.0, 0.75)
     assert (second.start_s, second.dur_s) == (0.75, 1.125)
     assert (first.pitch, second.pitch) == (62, 66)
-    assert (second.beat, second.beats, second.velocity, second.marks) == (1.0, 1.5, 100, ("tenuto",))
-    assert (first.velocity, first.marks) == (80, ())
+    assert (second.beat, second.beats, second.velocity) == (1.0, 1.5, 100)
+    assert first.velocity == 80
     assert phrase.tempo_bpm == 80.0
     assert (phrase.count_in_s, phrase.phrase_s, phrase.total_s) == (3.0, 1.875, 5.875)
 
@@ -244,10 +237,7 @@ def test_empty_notes_refused() -> None:
 def test_unknown_nested_key_refused() -> None:
     problem = _refused(_raw(notes=[dict(NOTE), {**NOTE, "volume": 3}]))
     assert problem.code == "bad_request"
-    assert problem.message == "note 2: unknown key 'volume'; the keys are pitch, beat, beats, velocity, marks"
-    problem = _refused(_raw(intent={"tempo": "fast"}))
-    assert problem.code == "bad_request"
-    assert problem.message.startswith("intent: unknown key 'tempo'; the keys are dynamics, shape,")
+    assert problem.message == "note 2: unknown key 'volume'; the keys are pitch, beat, beats, velocity"
 
 
 def test_problem_is_one_plain_sentence() -> None:
@@ -263,10 +253,7 @@ def test_problem_is_one_plain_sentence() -> None:
         _raw(notes=[{"pitch": "D4\nE4", "beat": 0, "beats": 1}]),
         _raw(notes=[{**NOTE, "beat": 10**400}]),
         _raw(notes=[{**NOTE, "beat": 1e308, "beats": 32}]),
-        _raw(notes=[{**NOTE, "marks": ["\n" * 50]}]),
         _raw(notes=[{**NOTE, "x" * 500: 1}]),
-        _raw(intent={"dynamics": "loud\nquiet" * 100}),
-        _raw(intent={"x" * 500: 1}),
         _raw(**{"y" * 500: 1}),
         _raw(notes=[deep]),
     )
@@ -277,64 +264,21 @@ def test_problem_is_one_plain_sentence() -> None:
         assert len(problem.message) <= 300, problem.message
 
 
-def test_intent_defaults_filled() -> None:
-    assert _accepted(_raw()).intent == Intent()
-    assert _accepted(_raw(intent={})).intent == Intent()
-    captains = _accepted(
-        _raw(intent={"articulation": "legato", "shape": "crescendo", "shape_amount": "slight", "vibrato": "long_notes"})
-    )
-    assert dataclasses.asdict(captains.intent) == {
-        "dynamics": "mf",
-        "shape": "crescendo",
-        "shape_amount": "slight",
-        "articulation": "legato",
-        "vibrato": "long_notes",
-        "vibrato_width": "medium",
-        "vibrato_speed": "medium",
-        "bow": "normal",
-    }
-    assert dict(INTENT_DEFAULTS) == dataclasses.asdict(Intent())
-    # the vocabulary, the defaults and the dataclass describe the same eight keys, and every default is a choice
-    assert list(INTENT_CHOICES) == list(INTENT_DEFAULTS) == [field.name for field in dataclasses.fields(Intent)]
-    assert all(INTENT_DEFAULTS[key] in choices for key, choices in INTENT_CHOICES.items())
-    for key, choices in INTENT_CHOICES.items():
-        for choice in choices:
-            assert getattr(_accepted(_raw(intent={key: choice})).intent, key) == choice
-
-
-def test_unknown_intent_value_refused_listing_the_choices() -> None:
-    for key, choices in INTENT_CHOICES.items():
-        problem = _refused(_raw(intent={key: "wobbly"}))
-        assert problem.code == "bad_request"
-        assert problem.message == f"intent {key} must be one of {', '.join(choices)}, not 'wobbly'"
-    problem = _refused(_raw(intent={"dynamics": "loud"}))
-    assert "pp, p, mp, mf, f, ff" in problem.message
-    for bad in (5, None, True, ["mf"], {"mf": 1}):
-        assert _refused(_raw(intent={"dynamics": bad})).message.startswith("intent dynamics must be one of"), repr(bad)
-    for bad in ("mf", [], None, 5, ["dynamics"]):
-        assert _refused(_raw(intent=bad)).message.startswith("intent must be an object"), repr(bad)
-    # a later key is still reached: the first problem wins, in the order written
-    assert "'x'" in _refused(_raw(intent={"dynamics": "mf", "x": 1, "bow": "wobbly"})).message
-
-
-def test_note_marks_closed_set_and_exclusive_vibrato_marks() -> None:
-    for mark in NOTE_MARKS:
-        assert _accepted(_marked(mark)).notes[0].marks == (mark,)
-    assert _accepted(_raw()).notes[0].marks == ()
-    assert _accepted(_marked()).notes[0].marks == ()
-    at_most = ("accent", "tenuto", "no_vibrato")
-    assert len(at_most) == MAX_MARKS
-    assert _accepted(_marked(*at_most)).notes[0].marks == at_most
-
-    unknown = _refused(_marked("staccato"))
-    assert unknown.message == "note 1: unknown mark 'staccato'; the marks are accent, tenuto, vibrato, no_vibrato"
-    assert _refused(_marked("accent", "accent")).message == "note 1: marks must not repeat"
-    both = _refused(_marked("vibrato", "no_vibrato"))
-    assert both == PhraseProblem("bad_request", "note 1: vibrato and no_vibrato cannot both be marked")
-    too_many = _refused(_marked("accent", "tenuto", "vibrato", "no_vibrato"))
-    assert too_many.code == "out_of_range" and "at most 3" in too_many.message
-    for bad in ("accent", {"accent": 1}, None, [1], [None], [["accent"]], [{"accent"}]):
-        assert _refused(_raw(notes=[{**NOTE, "marks": bad}])).code == "bad_request", repr(bad)
+def test_caller_keys_are_allowed_listed_and_never_read() -> None:
+    raw = _raw(settings="anything", notes=[{**NOTE, "extras": object(), "volume": [1]}])
+    problem = _refused(raw)
+    assert problem.message == f"unknown parameter 'settings'; the parameters are {', '.join(PHRASE_KEYS)}"
+    own = {"caller_parameters": ("settings",), "caller_note_keys": ("extras", "volume")}
+    phrase = _accepted(raw, **own)
+    assert phrase == _accepted(_raw())  # the caller's keys change nothing the faculty reads
+    named = _refused(_raw(colour=1), **own)
+    assert named.message == f"unknown parameter 'colour'; the parameters are {', '.join(PHRASE_KEYS)}, settings"
+    named = _refused(_raw(notes=[{**NOTE, "pan": 0}]), **own)
+    assert named.message == "note 1: unknown key 'pan'; the keys are pitch, beat, beats, velocity, extras, volume"
+    assert _refused("phrase", **own).message == f"the phrase must be an object with the parameters {', '.join(PHRASE_KEYS)}, settings"
+    assert _refused(_raw(notes=[5]), **own).message == "note 1 must be an object with the keys pitch, beat, beats, velocity, extras, volume"
+    # a key the caller names is still not exempt from the faculty's own limits
+    assert _refused(_raw(tempo_bpm=0, settings=1), **own).message.startswith("tempo_bpm must be a number")
 
 
 def test_raw_controls_are_an_undeclared_parameter() -> None:
@@ -346,7 +290,6 @@ def test_raw_controls_are_an_undeclared_parameter() -> None:
         assert problem.message == f"unknown parameter '{name}'; the parameters are {', '.join(PHRASE_KEYS)}"
     assert "controls" not in PHRASE_KEYS and "curves" not in PHRASE_KEYS
     assert "unknown key 'controls'" in _refused(_raw(notes=[{**NOTE, "controls": controls}])).message
-    assert "unknown key 'curves'" in _refused(_raw(intent={"curves": []})).message
     _accepted(_raw())
 
 
@@ -391,14 +334,12 @@ def test_note_fields_are_bounded() -> None:
 def test_phrase_types_are_frozen_and_closed() -> None:
     phrase = _accepted(_raw())
     problem = _refused({})
-    for frozen, field in ((phrase, "key"), (phrase.notes[0], "pitch"), (phrase.intent, "bow"), (problem, "message")):
+    for frozen, field in ((phrase, "key"), (phrase.notes[0], "pitch"), (problem, "message")):
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(frozen, field, "other")
-    assert isinstance(phrase.notes, tuple) and isinstance(phrase.notes[0].marks, tuple)
-    with pytest.raises(TypeError):
-        INTENT_CHOICES["bow"] = ()  # type: ignore[index]
-    with pytest.raises(TypeError):
-        INTENT_DEFAULTS["bow"] = "firm"  # type: ignore[index]
+    assert isinstance(phrase.notes, tuple)
+    assert {field.name for field in dataclasses.fields(phrase.notes[0])} == {"pitch", "beat", "beats", "velocity", "start_s", "dur_s"}
+    assert "intent" not in {field.name for field in dataclasses.fields(Phrase)}
     with pytest.raises(ValueError):
         PhraseProblem("invalid_phrase", "not one of the closed codes")
     assert set(PROBLEM_CODES) <= set(ERROR_CODES)
@@ -792,7 +733,7 @@ def test_run_contract_probes_a_name_the_worker_does_not_map() -> None:
 
 
 def test_music_modules_import_stdlib_only() -> None:
-    for module in (music_package, phrase_module, protocol_module):
+    for module in (expressive_package, phrase_module, protocol_module):
         tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -804,3 +745,50 @@ def test_music_modules_import_stdlib_only() -> None:
                 continue
             for name in imported:
                 assert name.split(".")[0] in sys.stdlib_module_names or name.startswith("probos.audio.expressive"), (module.__name__, name)
+
+
+def _imported_names(source: str, package: str) -> set[str]:
+    """Every absolute module name ``source`` imports: statements (a relative one resolved against ``package``), the
+    names a ``from`` statement takes, and the literal argument of ``import_module`` and ``__import__``."""
+    parts = package.split(".")
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = ".".join(parts[: len(parts) - node.level + 1]) if node.level else ""
+            module = ".".join(part for part in (base, node.module) if part)
+            names.add(module)
+            names.update(f"{module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+            callee = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if callee in ("import_module", "__import__") and isinstance(node.args[0].value, str):
+                names.add(node.args[0].value)
+    return names
+
+
+def _is_skill_module(name: str) -> bool:
+    return name == "probos.skills" or name.startswith("probos.skills.")
+
+
+def test_expressive_faculty_imports_no_skill() -> None:
+    package = "probos.audio.expressive"
+    modules = sorted(Path(expressive_package.__file__).parent.glob("*.py"))
+    # The premise: the scan reaches the whole faculty, and it flags every way a module could name a skill.
+    assert {path.stem for path in modules} >= {"__init__", "phrase", "protocol", "host_client"}
+    for sample in (
+        "import probos.skills",
+        "import probos.skills.violin.intent as intent",
+        "from probos.skills.violin import performer",
+        "from probos import skills",
+        "from ...skills.violin import intent",
+        "from ... import skills",
+        "import importlib\nimportlib.import_module('probos.skills.violin')",
+        "__import__('probos.skills')",
+    ):
+        assert any(_is_skill_module(name) for name in _imported_names(sample, package)), sample
+    for sample in ("import probos.audio.tts", "from . import phrase", "from probos import audio", "import skills"):
+        assert not any(_is_skill_module(name) for name in _imported_names(sample, package)), sample
+    for path in modules:
+        found = sorted(name for name in _imported_names(path.read_text(encoding="utf-8"), package) if _is_skill_module(name))
+        assert not found, (path.name, found)

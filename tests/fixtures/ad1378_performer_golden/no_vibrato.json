@@ -14,7 +14,7 @@
   },
   "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
   "expected": {
-    "rules_id": "builtin/1",
+    "rules_id": "violin/builtin/1",
     "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
     "joins": [false, false, false],
     "dropped_controls": [],
