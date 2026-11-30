@@ -81,6 +81,9 @@ Projects appear here only as technical design references. Positioning against th
 | Project | Last reviewed | Depth | Where recorded |
 |---|---|---|---|
 | Kokoro / misaki / HeadTTS / mlx-audio | 2026-11-28 | checked | AD-738g (#1662) Prior Art; S1 contract `prompts/ad-738g-s1-local-kokoro-voice.md`: kokoro-onnx 0.6.1 and its dependencies (phonemizer GPL-3; espeakng-loader bundles espeak-ng with no licence file), model-files-v1.0 hashes from the Hugging Face LFS ids, and that release's `kokoro-v1.0.onnx` has no `duration` output. S3a contract `prompts/ad-738g-s3a-synthesizer-timed-lipsync.md`: release `model-files-v1.1` re-exports the same weights with a `duration` output that kokoro-onnx 0.6.1 reads (`has_timings`, `create_timed`); its asset digests from the GitHub API; HeadTTS's viseme timing offsets (`deltaStart` -10 ms, `deltaEnd` +10 ms) |
+| pedalboard (Spotify; VST3 and Audio Unit plug-in host, offline renderer; GPL-3.0) | 2026-11-29 | checked | AD-1378 (#1935) S0, `prompts/ad-1378-s0-music-host-and-note-events.md` sections 3, 4 and 16: 0.9.26 loaded SWAM Violin 3 headless and rendered it offline in the spike (G-B1 to G-B4, G-B7, G-C1); `reset=False` on repeated `process` calls (API reference, first half re-read 2026-11-29); GPL-3.0 with statically linked JUCE 6 and the VST3 SDK, which is why the worker runs in its own venv behind a pipe (`THIRD_PARTY_LICENSES.md`) |
+| DawDreamer | 2026-11-29 | checked | the same contract, section 3 (H2): GPL-3.0; the alternative host, not needed once pedalboard passed the spike, so not built |
+| Windows MIDI Services | 2026-11-29 | checked | the same contract, section 3 (H3): MIT; MIDI out to SWAM's standalone app over a loopback, kept as the fallback if a later SWAM update breaks headless loading; not built |
 
 ## Research lines (interval: 180 days)
 

@@ -321,6 +321,22 @@ violations:
   rationale: Crosses the repository's stated SRP review trigger. No decomposition AD owns this class yet; frozen so a new oversized class cannot land unreviewed.
   review_by: AD-1270h closeout
 - category: srp-size
+  key: probos.audio.expressive.host_client::MusicHostClient
+  triggers:
+  - methods
+  disposition: debt
+  owner: AD-1378
+  rationale: New in AD-1378 S0 M3 over the SRP review trigger. The client of one worker process. Accepted as debt, not as its shape, because splitting it would restart a candidate frozen mid-review.
+  review_by: AD-1378 follow-up to decompose MusicHostClient and _Worker, before S3 or S4 next edits host_client.py
+- category: srp-size
+  key: probos.audio.expressive.host_client::_Worker
+  triggers:
+  - methods
+  disposition: debt
+  owner: AD-1378
+  rationale: New in AD-1378 S0 M3 over the SRP review trigger. The state of one worker process. Accepted as debt, not as its shape, because splitting it would restart a candidate frozen mid-review.
+  review_by: AD-1378 follow-up to decompose MusicHostClient and _Worker, before S3 or S4 next edits host_client.py
+- category: srp-size
   key: probos.boot_camp::BootCampCoordinator
   triggers:
   - methods

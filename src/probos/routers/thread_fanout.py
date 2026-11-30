@@ -61,6 +61,7 @@ from probos.crew_profile import (
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_GROUP_FANOUT, active_stop
 from probos.crew_utils import is_crew_agent
+from probos.execution.turn_provenance import captain_conversation
 from probos.mesh.pre_intent_auth import IntentAuthorizationDenied
 from probos.types import IntentMessage
 
@@ -528,6 +529,7 @@ async def _fan_one_round(
     max_speakers_override: int | None = None,
     _semantic_replies: list[dict[str, str]] | None = None,
     current_input_hashes: list[str] | None = None,
+    captain_turn: bool = False,
 ) -> list[dict[str, Any]]:
     """One reactivity round (AD-935): facilitate over ``candidate_ids`` (minus
     ``exclude_ids``) using ``trigger_body`` for mention/relevance, dispatch the
@@ -543,6 +545,9 @@ async def _fan_one_round(
     INCLUDES the just-persisted prior-round replies (each speaker sees the full
     transcript). Per-agent dispatch is Tier-2 log-and-degrade: one agent's
     failure never blocks the others.
+
+    ``captain_turn`` (AD-1378 S0) marks each send as the Captain's own words to the addressed agent; only round 0
+    of a Captain-opened fan-out passes it.
     """
     candidate_pool = [a for a in candidate_ids if a not in exclude_ids]
     if not candidate_pool:
@@ -791,7 +796,8 @@ async def _fan_one_round(
             hook twice for one turn -- the exact harm BF-771's evaluate-once
             rule exists to prevent."""
             try:
-                res = await runtime.intent_bus.send(intent, raise_on_denial=True)
+                with captain_conversation(agent_id if captain_turn else None):
+                    res = await runtime.intent_bus.send(intent, raise_on_denial=True)
             except IntentAuthorizationDenied as exc:
                 logger.info(
                     "AD-914 fan-out send to %s refused by pre-intent policy "
@@ -1667,6 +1673,7 @@ async def group_chat_fanout(
         max_speakers_override=_speakers_override,
         _semantic_replies=semantic_replies,
         current_input_hashes=current_input_hashes,
+        captain_turn=opener_id is None,
     )
     all_replies.extend(round0)
 

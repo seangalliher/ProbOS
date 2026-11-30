@@ -1,0 +1,91 @@
+{
+  "name": "wide_fast_vibrato_firm_bow",
+  "about": "f with a wide, fast vibrato on every note and a firm bow. At 120 bpm the notes end inside the vibrato delay (0.125 s), inside its ramp (0.25 s, 0.5 s) and after it (1.0 s); the last is marked no_vibrato.",
+  "pitch_range": [55, 100],
+  "phrase": {
+    "tempo_bpm": 120,
+    "key": "D major",
+    "notes": [
+      {"pitch": "D4", "beat": 0, "beats": 0.25},
+      {"pitch": "E4", "beat": 0.25, "beats": 0.5},
+      {"pitch": "F#4", "beat": 0.75, "beats": 1},
+      {"pitch": "G4", "beat": 1.75, "beats": 2},
+      {"pitch": "A4", "beat": 3.75, "beats": 2, "marks": ["no_vibrato"]}
+    ],
+    "intent": {
+      "dynamics": "f",
+      "vibrato": "all",
+      "vibrato_width": "wide",
+      "vibrato_speed": "fast",
+      "bow": "firm"
+    }
+  },
+  "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
+  "expected": {
+    "rules_id": "violin/builtin/1",
+    "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
+    "joins": [false, false, false, false, false],
+    "dropped_controls": [],
+    "curves": {
+      "bow_pressure": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.692],
+          [0.125, 0.692],
+          [0.125, 0.692],
+          [0.375, 0.692],
+          [0.375, 0.692],
+          [0.875, 0.692],
+          [0.875, 0.692],
+          [1.875, 0.692],
+          [1.875, 0.692],
+          [2.875, 0.692]
+        ]
+      },
+      "expression": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.49],
+          [0.06, 0.7],
+          [0.10625, 0.7],
+          [0.125, 0.595],
+          [0.125, 0.49],
+          [0.185, 0.7],
+          [0.3375, 0.7],
+          [0.375, 0.595],
+          [0.375, 0.49],
+          [0.435, 0.7],
+          [0.8, 0.7],
+          [0.875, 0.595],
+          [0.875, 0.49],
+          [0.935, 0.7],
+          [1.725, 0.7],
+          [1.875, 0.595],
+          [1.875, 0.49],
+          [1.935, 0.7],
+          [2.725, 0.7],
+          [2.875, 0.595]
+        ]
+      },
+      "vibrato_depth": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.0],
+          [0.125, 0.0],
+          [0.125, 0.0],
+          [0.325, 0.0],
+          [0.375, 0.0929],
+          [0.375, 0.0],
+          [0.575, 0.0],
+          [0.875, 0.5571],
+          [0.875, 0.0],
+          [1.075, 0.0],
+          [1.425, 0.65],
+          [1.875, 0.65],
+          [1.875, 0.0]
+        ]
+      },
+      "vibrato_rate": {"interp": "step", "points": [[0.0, 0.7]]}
+    }
+  }
+}

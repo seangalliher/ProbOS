@@ -45,6 +45,7 @@ from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_DM_ROUTE, active_stop
 from probos.cognitive.context_manifest import context_manifest_metadata  # AD-1357
 from probos.crew_utils import is_crew_agent
+from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
 from probos.mesh.intent import IntentAuthorizationDenied
 from probos.cognitive.commands.personality_command import (
     handle_personality_command,
@@ -3592,6 +3593,8 @@ async def _agent_chat_impl(
             "AD-733a: scene-context injection failed for %s",
             agent_id, exc_info=True,
         )
+    # AD-1378 S0: a system-originated trigger (the call-open greeting) is not a Captain utterance.
+    _captain_utterance = req.system_trigger is not True
     _params: dict[str, object] = {
         "text": message_text,
         # BF-632: the RAW Captain message, BEFORE the HXI router prepends the
@@ -3687,6 +3690,9 @@ async def _agent_chat_impl(
     # context and a held turn all carry.
     if _plan_mode_gate is not None and _plan_mode_gate.planned_at_dispatch:
         _params[AGENT_MODE_FLOOR_PARAM] = AGENT_MODE_PLAN
+    # AD-1378 S0: the held turn carries whether it was a Captain utterance, so its replay marks the same way.
+    if _captain_utterance:
+        _params[CAPTAIN_UTTERANCE_PARAM] = True
 
     # AD-1230: a thread whose earlier turn is still held takes no new work. The
     # check is here rather than after the send so a blocked thread does not
@@ -3703,9 +3709,13 @@ async def _agent_chat_impl(
     # sent) or raised (a denial or any other exception, which propagates unchanged).
     _sent = "raised"
     try:
-        result = None if _held_notice else await runtime.intent_bus.send(
-            intent, raise_on_denial=True,
-        )
+        if _held_notice:
+            result = None
+        else:
+            with captain_conversation(agent_id if _captain_utterance else None):
+                result = await runtime.intent_bus.send(
+                    intent, raise_on_denial=True,
+                )
         _sent = "no" if _held_notice else "yes"
     finally:
         _t_send1 = time.perf_counter()
