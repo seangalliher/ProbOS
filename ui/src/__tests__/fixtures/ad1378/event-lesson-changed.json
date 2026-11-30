@@ -1,0 +1,13 @@
+{
+  "lesson_id": "lesson-0004",
+  "agent_id": "counselor-0",
+  "thread_id": "thread-ezri-1",
+  "timeline_id": "tl-current-0001",
+  "phrase_key": "ode-to-joy-bars-1-4",
+  "status": "open",
+  "state": "awaiting_attempt",
+  "round": 1,
+  "paused": null,
+  "records_audio": true,
+  "ended_by": null
+}
