@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
-from probos.music.phrase import TAIL_S, Phrase
+from probos.audio.expressive.phrase import TAIL_S, Phrase
 
 PROTOCOL_VERSION = 1
 OPS = ("hello", "play", "probe", "stop", "health", "shutdown")

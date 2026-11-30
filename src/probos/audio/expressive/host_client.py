@@ -2,7 +2,7 @@
 
 ``MusicHostClient`` starts the worker (``scripts/musichost_worker.py``, under the operator's own interpreter, so no GPL or
 audio package enters this process) when a call first needs it, asks it ``hello`` once and caches the answer for the worker's
-life, and speaks ``probos.music.protocol``'s v1 lines to it. A worker's failure is logged and degraded to a status or a
+life, and speaks ``probos.audio.expressive.protocol``'s v1 lines to it. A worker's failure is logged and degraded to a status or a
 refusal; nothing a worker does raises out of the async API, and the vessel keeps running.
 
 Threads. The spawn and every pipe read and write run on the client's own ``ThreadPoolExecutor`` (``probos-music`` threads:
@@ -35,10 +35,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import IO, Any
 
+from probos.audio.expressive.phrase import Phrase
+from probos.audio.expressive.protocol import PerformanceLike, decode_reply, encode_play, encode_request
 from probos.audio.tts.piper_backend import anchor_install_path, resolve_executable_path
 from probos.execution.command_env import trusted_command_env
-from probos.music.phrase import Phrase
-from probos.music.protocol import PerformanceLike, decode_reply, encode_play, encode_request
 
 logger = logging.getLogger(__name__)
 
@@ -502,7 +502,7 @@ class MusicHostClient:
     def exchange(self, line: bytes) -> bytes:
         """Write one request line and return the raw reply line for that line's id, undecoded, within ``HELLO_TIMEOUT_S``.
 
-        For ``probos.music.protocol.run_contract`` and the smoke script. Starts the worker if need be. Blocks, so it must
+        For ``probos.audio.expressive.protocol.run_contract`` and the smoke script. Starts the worker if need be. Blocks, so it must
         not be called on the event-loop thread, and it is not for use beside typed calls in flight. A request line with no
         text id raises ``ValueError``; a host that is refused, stopped or silent raises ``OSError`` (``TimeoutError`` when
         silent; the worker is then killed).

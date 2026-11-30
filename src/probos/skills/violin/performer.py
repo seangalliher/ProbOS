@@ -23,7 +23,7 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import Any
 
-from probos.music.phrase import Note, Phrase
+from probos.audio.expressive.phrase import Note, Phrase
 
 RULES_ID = "builtin/1"
 RULES_VERSION = 1

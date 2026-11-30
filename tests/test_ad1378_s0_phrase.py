@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-import probos.music as music_package
-import probos.music.phrase as phrase_module
-import probos.music.protocol as protocol_module
-from probos.music.phrase import (
+import probos.audio.expressive as music_package
+import probos.audio.expressive.phrase as phrase_module
+import probos.audio.expressive.protocol as protocol_module
+from probos.audio.expressive.phrase import (
     COUNT_IN_MAX,
     INTENT_CHOICES,
     INTENT_DEFAULTS,
@@ -37,7 +37,7 @@ from probos.music.phrase import (
     pitch_number,
     validate_phrase,
 )
-from probos.music.protocol import (
+from probos.audio.expressive.protocol import (
     ERROR_CODES,
     MAX_CURVE_POINTS,
     MAX_CURVES,
@@ -803,4 +803,4 @@ def test_music_modules_import_stdlib_only() -> None:
             else:
                 continue
             for name in imported:
-                assert name.split(".")[0] in sys.stdlib_module_names or name.startswith("probos.music"), (module.__name__, name)
+                assert name.split(".")[0] in sys.stdlib_module_names or name.startswith("probos.audio.expressive"), (module.__name__, name)

@@ -1,7 +1,7 @@
 """AD-1378 S0 (#1935) M2: the music-host worker loop, its pure helpers and its test double.
 
 The real ``scripts/musichost_worker.py`` runs as a ``python -I`` subprocess with the stand-in engine of
-``tests/fixtures/fake_musichost_worker.py``. The tests speak to it through the real ``probos.music.protocol`` codecs, so
+``tests/fixtures/fake_musichost_worker.py``. The tests speak to it through the real ``probos.audio.expressive.protocol`` codecs, so
 every reply the worker writes has to pass ``decode_reply`` and every request is built by ``encode_request``. The pure
 helpers (``expand_curves``, ``order_note_events``, the validators) are loaded from the worker by path and called
 directly, and two AST tests hold the worker to the standard library at module level. No hardware.
@@ -28,10 +28,10 @@ from typing import Any
 
 import pytest
 
-import probos.music.phrase as phrase_module
-import probos.music.protocol as protocol_module
-from probos.music.phrase import validate_phrase
-from probos.music.protocol import decode_reply, encode_play, encode_request
+import probos.audio.expressive.phrase as phrase_module
+import probos.audio.expressive.protocol as protocol_module
+from probos.audio.expressive.phrase import validate_phrase
+from probos.audio.expressive.protocol import decode_reply, encode_play, encode_request
 
 REPO = Path(__file__).resolve().parents[1]
 WORKER_PATH = REPO / "scripts" / "musichost_worker.py"

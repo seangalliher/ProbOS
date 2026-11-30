@@ -1,4 +1,4 @@
-"""AD-1378 S0, milestone M1b: the performer layer (``probos.music.performer``). Pure: no hardware, no clock.
+"""AD-1378 S0, milestone M1b: the performer layer (``probos.skills.violin.performer``). Pure: no hardware, no clock.
 
 The golden fixtures in ``tests/fixtures/ad1378_performer_golden`` pin what ``perform`` gives under ``RULES_V1`` for
 eight intents: each holds the raw phrase, the controls the host names and the expected result. To change a rule,
@@ -24,8 +24,10 @@ from typing import Any
 
 import pytest
 
-from probos.music import performer
-from probos.music.performer import (
+from probos.audio.expressive.phrase import INTENT_CHOICES, MAX_NOTES, Phrase, validate_phrase
+from probos.audio.expressive.protocol import MAX_CURVE_POINTS, MAX_PHRASE_CURVE_POINTS, encode_play
+from probos.skills.violin import performer
+from probos.skills.violin.performer import (
     CONTROL_NAMES,
     K_BOUNDS,
     RULES_ID,
@@ -39,8 +41,6 @@ from probos.music.performer import (
     perform,
     summarise,
 )
-from probos.music.phrase import INTENT_CHOICES, MAX_NOTES, Phrase, validate_phrase
-from probos.music.protocol import MAX_CURVE_POINTS, MAX_PHRASE_CURVE_POINTS, encode_play
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "ad1378_performer_golden"
 GOLDEN_NAMES = (
@@ -515,7 +515,7 @@ def test_module_imports_stdlib_only() -> None:
             modules.append(node.module)
     assert "hashlib" in modules  # the walk found the imports
     for module in modules:
-        assert module == "probos.music.phrase" or module.split(".")[0] in sys.stdlib_module_names, module
+        assert module == "probos.audio.expressive.phrase" or module.split(".")[0] in sys.stdlib_module_names, module
 
 
 def test_performance_feeds_encode_play() -> None:

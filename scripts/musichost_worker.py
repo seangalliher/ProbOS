@@ -1,10 +1,10 @@
 """AD-1378 S0 (#1935): the music-host worker. ProbOS starts it; it is not part of the ProbOS process.
 
-Run by ``MusicHostClient`` (``src/probos/music/host_client.py``) as
+Run by ``MusicHostClient`` (``src/probos/audio/expressive/host_client.py``) as
 ``<tools/musichost/venv python> -I scripts/musichost_worker.py --host-config <tools/musichost/host.json>``. ``-I`` keeps
 ``PYTHON*`` variables, the user site, this directory and the working directory off ``sys.path``. It cannot import
 ``probos`` because ``tools/musichost/venv`` does not contain it (the installer checks), not because of ``-I``, so the
-protocol constants below are its own copies; ``tests/test_ad1378_s0_worker.py`` pins them equal to ``probos.music``'s.
+protocol constants below are its own copies; ``tests/test_ad1378_s0_worker.py`` pins them equal to ``probos.audio.expressive``'s.
 
 Protocol (v1, the contract's section 6): one ASCII JSON object per line each way. A request is
 ``{"v": 1, "id": <32 hex>, "op": <op>, ...the op's fields}``. A reply is ``{"v": 1, "id", "ok": true, ...}`` or
@@ -44,7 +44,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import IO, Any, Protocol
 
-# The protocol's constants. ``probos.music.protocol`` and ``probos.music.phrase`` hold the originals; this process
+# The protocol's constants. ``probos.audio.expressive.protocol`` and ``probos.audio.expressive.phrase`` hold the originals; this process
 # cannot import them, so the test pins each copy equal.
 PROTOCOL_VERSION = 1
 OPS = ("hello", "play", "probe", "stop", "health", "shutdown")

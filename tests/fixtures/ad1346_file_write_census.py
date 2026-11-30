@@ -203,6 +203,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     # AD-1346 M3e4c3d: the ship's (D239, D269).
     "src/probos/attachments/filesystem_store.py": System(SHIP, "FilesystemAttachmentStore.write writes a blob named by the content hash it is passed and an index entry of its origin, time, MIME type and size, with no author id (D239); unlink and unlink_if_unchanged delete blobs"),
     "src/probos/attachments/image_budget_store.py": System(SHIP, "save writes the timestamps and image counts of each key of the budget tracker: no text"),
+    "src/probos/audio/expressive/host_client.py": System(SHIP, "MusicHostClient._launch opens a file in a temporary directory as the stderr of the music host process, and a failed launch or _Worker._remove_directory removes the directory: no text"),
     "src/probos/audio/tts/resident.py": System(SHIP, "PiperWorker._spawn opens a file in a temporary directory as the stderr of a Piper process, _request deletes the output file of a request and _release removes the directory"),
     "src/probos/avatars/blender_renderer.py": System(SHIP, "BlenderRenderer.render writes the AvatarDSL it is passed as YAML and JSON drafts named by the agent id it is passed (D239), and deletes a rejected VRM output"),
     "src/probos/avatars/rhubarb_backend.py": System(SHIP, "_convert_to_wav and generate_visemes delete the temporary WAV file that ffmpeg converts an audio file into: no text"),
@@ -217,7 +218,6 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/integrations/template_registry.py": System(SHIP, "TemplateRegistry.create_from_template writes a template filled with the substitutions it is passed, with no author id (D239), and rewrites the template index with its use count"),
     "src/probos/maintenance/episodic_backup.py": System(SHIP, "snapshot_episodic writes a tar of the Chroma artifacts it finds under the data directory (D218); _prune_old_snapshots deletes older snapshots"),
     "src/probos/migration/__init__.py": System(SHIP, "execute_plan copies the files of a migration plan from their source paths to their target paths: no author id"),
-    "src/probos/music/host_client.py": System(SHIP, "MusicHostClient._launch opens a file in a temporary directory as the stderr of the music host process, and a failed launch or _Worker._remove_directory removes the directory: no text"),
     "src/probos/ontology/loader.py": System(SHIP, "OntologyLoader._load_or_generate_instance_id_sync writes a new instance id: no text"),
     "src/probos/perception/identity.py": System(SHIP, "IdentityResolver.enroll writes a face embedding, a model id and a version, and revoke deletes them: no text"),
     "src/probos/perception/vision_overrides.py": System(SHIP, "_persist_locked writes a vision-capability setting for each agent type: no text"),

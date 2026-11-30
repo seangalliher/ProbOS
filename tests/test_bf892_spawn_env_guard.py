@@ -84,6 +84,7 @@ TRUSTED_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("src/probos/__main__.py", "_check_nats"): (1, "nats-server, fixed argv"),
     ("src/probos/__main__.py", "_cmd_reset"): (2, "git add/commit in the Captain's repo during reset"),
     ("src/probos/agents/code_search.py", "CodeSearchAgent._search_rg"): (1, "rg; model text only as a bound --regexp/--glob value; RIPGREP_CONFIG_PATH"),
+    ("src/probos/audio/expressive/host_client.py", "MusicHostClient._launch"): (1, "the music host worker: python -I scripts/musichost_worker.py, note events as JSON lines on stdin (AD-1378)"),
     ("src/probos/audio/tts/resident.py", "PiperWorker._spawn"): (1, "resident piper --json-input; text as JSON lines on stdin (BF-918)"),
     ("src/probos/avatars/blender_renderer.py", "BlenderRenderer.render"): (1, "blender running ProbOS's own script"),
     ("src/probos/avatars/rhubarb_backend.py", "_convert_to_wav._run_sync"): (1, "ffmpeg, fixed argv"),
@@ -100,7 +101,6 @@ TRUSTED_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("src/probos/integrations/mcp_bridge/transport.py", "StdioTransport.start"): (1, "operator-approved MCP server (follow-up: narrow)"),
     ("src/probos/knowledge/records_store.py", "RecordsStore._git_sync"): (1, "git on the records repo"),
     ("src/probos/knowledge/store.py", "KnowledgeStore._git_run"): (1, "git on the knowledge repo"),
-    ("src/probos/music/host_client.py", "MusicHostClient._launch"): (1, "the music host worker: python -I scripts/musichost_worker.py, note events as JSON lines on stdin (AD-1378)"),
     ("src/probos/security/container_sandbox.py", "DockerContainerSandbox.run"): (1, "docker CLI on the host; the container gets only -e"),
     ("src/probos/worktree_manager.py", "WorktreeManager._run_git"): (1, "git worktree verbs"),
 }

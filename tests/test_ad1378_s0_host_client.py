@@ -1,4 +1,4 @@
-"""AD-1378 S0 (M3): ``probos.music.host_client`` against the M2 double, as a real ``python -I`` subprocess. No hardware.
+"""AD-1378 S0 (M3): ``probos.audio.expressive.host_client`` against the M2 double, as a real ``python -I`` subprocess. No hardware.
 
 Every success path waits generously (the gate runs this on a loaded machine); the module's constants are shrunk only for
 the failure path under test, and the harness itself widens the stop grace and the health wait to ``WAIT_S``. A bound the
@@ -30,9 +30,8 @@ from typing import Any
 
 import pytest
 
-from probos.audio.tts.piper_backend import anchor_install_path, resolve_executable_path
-from probos.music import host_client as hc
-from probos.music.host_client import (
+from probos.audio.expressive import host_client as hc
+from probos.audio.expressive.host_client import (
     PLAY_STATUSES,
     REFUSAL_CODES,
     HostDescription,
@@ -40,8 +39,9 @@ from probos.music.host_client import (
     MusicHostClient,
     PlayOutcome,
 )
-from probos.music.phrase import Phrase, validate_phrase
-from probos.music.protocol import ERROR_CODES, decode_reply, encode_play, encode_request, run_contract
+from probos.audio.expressive.phrase import Phrase, validate_phrase
+from probos.audio.expressive.protocol import ERROR_CODES, decode_reply, encode_play, encode_request, run_contract
+from probos.audio.tts.piper_backend import anchor_install_path, resolve_executable_path
 
 REPO = Path(__file__).resolve().parents[1]
 FAKE_PATH = REPO / "tests" / "fixtures" / "fake_musichost_worker.py"
