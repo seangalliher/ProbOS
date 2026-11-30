@@ -1,0 +1,2103 @@
+"""AD-1378 S1 (#1935), H2: the hearing worker (``scripts/hearing_worker.py``) and its test double
+(``tests/fixtures/fake_hearing_worker.py``). No hardware and no librosa: the worker's pure helpers run as they are, its
+loaders and its protocol loop run against the fake libraries below, and the double runs as a process. The librosa side is
+H3's self-test (``importorskip``), the evidence of record for what the real library does."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import io
+import json
+import math
+import queue
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+WORKER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "hearing_worker.py"
+FAKE_PATH = Path(__file__).resolve().parent / "fixtures" / "fake_hearing_worker.py"
+REQUEST_ID = "0123456789abcdef" * 2
+DEVICE_NAME = "Analog (3+4) (RME Babyface Pro)"
+RATE = 44100
+BLOCK = 1024
+
+
+def load_module(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+worker = load_module(WORKER_PATH, "hearing_worker_under_test")
+
+
+def request_line(drop: tuple[str, ...] = (), **overrides: Any) -> bytes:
+    body: dict[str, Any] = {
+        "v": 1, "id": REQUEST_ID, "op": "listen", "max_s": 5.0, "until": "phrase_end", "fmin_hz": None, "fmax_hz": None,
+    }
+    body.update(overrides)
+    for key in drop:
+        del body[key]
+    return (json.dumps(body, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def profile_dict(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "v": 1,
+        "input": {"device": DEVICE_NAME, "host_api": "wasapi", "channel": 1, "exclusive": False, "sample_rate": None},
+        "label": "the Captain's electric violin",
+        "pitch": {"fmin_hz": 175.0, "fmax_hz": 1760.0},
+        "gate": {"sound_dbfs": -45.0, "min_sound_s": 0.2, "phrase_gap_s": 1.5},
+    }
+    body.update(overrides)
+    return body
+
+
+def write_profile(directory: Path, body: Any = None, name: str = "hearing.json") -> Path:
+    path = directory / name
+    path.write_text(json.dumps(profile_dict() if body is None else body), encoding="utf-8")
+    return path
+
+
+def loaded_profile(directory: Path, **overrides: Any) -> dict[str, Any]:
+    return worker.load_profile(write_profile(directory, profile_dict(**overrides)))
+
+
+def a_gate(until: str = "phrase_end") -> Any:
+    return worker.PhraseGate(sound_dbfs=-45.0, min_sound_s=0.2, phrase_gap_s=1.5, until=until)
+
+
+# ---- fake sounddevice: the callback is fed scripted blocks when the stream starts ------------------------------
+
+
+class FakePortAudioError(Exception):
+    pass
+
+
+class FakeWasapiSettings:
+    def __init__(self, exclusive: bool = False, auto_convert: bool = False) -> None:
+        self.exclusive = exclusive
+
+
+HOST_APIS = [{"name": "MME"}, {"name": "Windows DirectSound"}, {"name": "Windows WASAPI"}]
+
+
+def device(name: str, hostapi: int, inputs: int, outputs: int, rate: float) -> dict[str, Any]:
+    return {
+        "name": name, "hostapi": hostapi, "max_input_channels": inputs, "max_output_channels": outputs,
+        "default_samplerate": rate,
+    }
+
+
+DEVICES = [
+    device("Microphone (BRIO)", 0, 2, 0, 48000.0),
+    device(DEVICE_NAME, 2, 0, 2, 44100.0),  # the output endpoint, listed before its input: same name, same host API
+    device(DEVICE_NAME, 2, 2, 0, 44100.0),
+    device("Microphone (BRIO)", 2, 2, 0, 48000.0),
+]
+INPUT_INDEX = 2
+
+
+def stereo_block(left: float, right: float, frames: int = BLOCK) -> Any:
+    return np.column_stack([np.full(frames, left, dtype=np.float32), np.full(frames, right, dtype=np.float32)])
+
+
+class FakeStream:
+    def __init__(self, owner: FakeSounddevice, kwargs: dict[str, Any]) -> None:
+        self.owner = owner
+        self.kwargs = kwargs
+        self.active = False
+        self.calls: list[str] = []
+
+    def start(self) -> None:
+        self.calls.append("start")
+        if self.owner.refuse_open:
+            raise self.owner.PortAudioError("Unanticipated host error [PaErrorCode -9999]: device in use")
+        self.active = True
+        for index, block in enumerate(self.owner.script):
+            status = SimpleNamespace(input_overflow=index in self.owner.overflow_blocks)
+            self.kwargs["callback"](block, block.shape[0], None, status)
+        if self.owner.lose_after_script:
+            self.active = False
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+        self.active = False
+        if self.owner.stop_error is not None:
+            raise self.owner.stop_error
+
+    def close(self) -> None:
+        self.calls.append("close")
+        if self.owner.close_error is not None:
+            raise self.owner.close_error
+
+
+class FakeSounddevice:
+    PortAudioError = FakePortAudioError
+    WasapiSettings = FakeWasapiSettings
+
+    def __init__(
+        self,
+        devices: list[dict[str, Any]] | None = None,
+        *,
+        script: list[Any] | None = None,
+        refuse_open: bool = False,
+        lose_after_script: bool = False,
+        overflow_blocks: tuple[int, ...] = (),
+        stop_error: Exception | None = None,
+        close_error: Exception | None = None,
+    ) -> None:
+        self.devices = DEVICES if devices is None else devices
+        self.script = script or []
+        self.refuse_open = refuse_open
+        self.lose_after_script = lose_after_script
+        self.overflow_blocks = overflow_blocks
+        self.stop_error = stop_error
+        self.close_error = close_error
+        self.streams: list[FakeStream] = []
+
+    def query_devices(self) -> list[dict[str, Any]]:
+        return list(self.devices)
+
+    def query_hostapis(self, index: int) -> dict[str, Any]:
+        return HOST_APIS[index]
+
+    def InputStream(self, **kwargs: Any) -> FakeStream:  # noqa: N802 - sounddevice's own name
+        stream = FakeStream(self, kwargs)
+        self.streams.append(stream)
+        return stream
+
+
+class FakeSoundFile:
+    """soundfile.SoundFile as a context manager over an array, and ``write`` recording its call."""
+
+    def __init__(self, data: Any = None, rate: int = RATE, error: Exception | None = None) -> None:
+        self.data = data
+        self.rate = rate
+        self.error = error
+        self.writes: list[tuple[Any, ...]] = []
+        self.read_calls: list[dict[str, Any]] = []
+
+    def SoundFile(self, path: str) -> Any:  # noqa: N802 - soundfile's own name
+        if self.error is not None:
+            raise self.error
+        outer = self
+
+        class Handle:
+            samplerate = outer.rate
+            channels = outer.data.shape[1]
+
+            def __enter__(self) -> Any:
+                return self
+
+            def __exit__(self, *exc: Any) -> None:
+                return None
+
+            def read(self, **kwargs: Any) -> Any:
+                outer.read_calls.append(kwargs)
+                return outer.data[: kwargs["frames"]]
+
+        return Handle()
+
+    def write(self, *args: Any, **kwargs: Any) -> None:
+        self.writes.append((args, kwargs))
+
+
+# ---- fake capture and analysis for the protocol loop ----------------------------------------------------------
+
+
+def canned_result() -> dict[str, Any]:
+    return {
+        "engine_version": "1.0.1",
+        "analysis": {
+            "frame_length": 4096, "hop_length": 512, "sample_rate": RATE, "fmin_hz": 175.0, "fmax_hz": 1760.0,
+            "refined_fraction": 0.5,
+        },
+        "levels": {"peak_dbfs": -12.3456, "noise_floor_dbfs": -80.04, "clipped": False},
+        "f0_hz": [float("nan"), 440.004, 440.126],
+        "voiced_p": [0.0, 0.9996, 0.5],
+        "rms_dbfs": [-200.0, -20.04, -19.96],
+        "onsets_s": [0.01161, 0.0464],
+    }
+
+
+class TraceStream(io.BytesIO):
+    """The protocol pipe; each line written is noted in the shared trace as its event, ``reply`` or ``refusal``."""
+
+    def __init__(self, trace: list[str]) -> None:
+        super().__init__()
+        self.trace = trace
+
+    def write(self, data: Any) -> int:
+        for line in bytes(data).splitlines():
+            body = json.loads(line)
+            self.trace.append(body.get("event") or ("reply" if body.get("ok") else "refusal"))
+        return super().write(data)
+
+
+class FakeCapture:
+    def __init__(
+        self,
+        trace: list[str],
+        *,
+        ended_by: str = "phrase_end",
+        start_error: Exception | None = None,
+        finish_error: Exception | None = None,
+        chatter: bool = False,
+        problem: str | None = None,
+    ) -> None:
+        self.trace = trace
+        self.ended_by = ended_by
+        self.start_error = start_error
+        self.finish_error = finish_error
+        self.chatter = chatter
+        self.problem = problem
+        self.closed = False
+        self.started_with: tuple[float, Any] | None = None
+
+    def start(self, max_s: float, gate: Any) -> dict[str, Any]:
+        self.trace.append("start")
+        self.started_with = (max_s, gate)
+        if self.chatter:
+            print("library chatter during start")
+        if self.start_error is not None:
+            raise self.start_error
+        return {
+            "channel": 1, "channels_open": 2, "sample_rate": RATE, "exclusive": False, "source": "device", "started_ns": 1,
+        }
+
+    def finish(self, stop: threading.Event) -> Any:
+        self.close()
+        if self.finish_error is not None:
+            raise self.finish_error
+        return worker.Recording(np.zeros(RATE // 2, dtype=np.float32), RATE, 0.5, self.ended_by, 0.1, 0)
+
+    def close(self) -> str | None:
+        if not self.closed:
+            self.closed = True
+            self.trace.append("device closed")
+        return self.problem
+
+
+class FakeAnalysis:
+    def __init__(
+        self, trace: list[str], *, error: Exception | None = None, chatter: bool = False, result: dict[str, Any] | None = None,
+    ) -> None:
+        self.trace = trace
+        self.error = error
+        self.chatter = chatter
+        self.result = result
+        self.calls: list[tuple[int, int, float, float]] = []
+
+    def analyse(self, samples: Any, sample_rate: int, fmin_hz: float, fmax_hz: float) -> dict[str, Any]:
+        self.trace.append("analyse")
+        self.calls.append((len(samples), sample_rate, fmin_hz, fmax_hz))
+        if self.chatter:
+            print("library chatter during analysis")
+        if self.error is not None:
+            raise self.error
+        return canned_result() if self.result is None else self.result
+
+
+def unexpected_loader(*args: Any, **kwargs: Any) -> Any:
+    raise AssertionError("this loader must not be called")
+
+
+def run_main(
+    argv: list[str],
+    stdin: bytes = b"",
+    *,
+    trace: list[str] | None = None,
+    capture: Any = None,
+    analysis: Any = None,
+    **kwargs: Any,
+) -> tuple[int, list[dict[str, Any]], str]:
+    """``worker.main`` in this process: its exit code, the protocol lines it wrote, and its log. A loader not given is one
+    that fails the test if the worker calls it; ``kwargs`` override any argument of ``main``."""
+    stdout = TraceStream([] if trace is None else trace)
+    log = io.StringIO()
+    arguments: dict[str, Any] = {
+        "stdin": io.BytesIO(stdin),
+        "stdout": stdout,
+        "log": log,
+        "capture_loader": unexpected_loader if capture is None else (lambda profile: capture),
+        "analysis_loader": unexpected_loader if analysis is None else (lambda: analysis),
+        "find_spec": lambda name: object(),  # this venv has no librosa; the preflight has tests of its own
+    }
+    arguments.update(kwargs)
+    code = worker.main(argv, **arguments)
+    return code, [json.loads(line) for line in stdout.getvalue().splitlines()], log.getvalue()
+
+
+# ---- the module boundary ----------------------------------------------------------------------------------------
+
+
+def import_roots(source: str, *, in_functions: bool) -> set[str]:
+    """The top-level package of every import that runs at module level (``in_functions`` False) or only inside a
+    function body (True). A relative import is ``.``; imports under ``try``, ``if`` and the like count as module level."""
+    roots: set[str] = set()
+
+    def visit(node: ast.AST, inside: bool) -> None:
+        for child in ast.iter_child_nodes(node):
+            now_inside = inside or isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            if now_inside == in_functions:
+                if isinstance(child, ast.Import):
+                    roots.update(alias.name.split(".")[0] for alias in child.names)
+                elif isinstance(child, ast.ImportFrom):
+                    roots.add("." * child.level + (child.module or "").split(".")[0])
+            visit(child, now_inside)
+
+    visit(ast.parse(source), False)
+    return roots
+
+
+def test_worker_imports_no_probos_and_only_stdlib_at_module_level(tmp_path: Path) -> None:
+    source = WORKER_PATH.read_text(encoding="utf-8")
+    module_level = import_roots(source, in_functions=False)
+    assert {"json", "sys", "threading"} <= module_level, "the checker must see the module's own imports"
+    assert "probos" not in module_level
+    assert module_level <= sys.stdlib_module_names, sorted(module_level - sys.stdlib_module_names)
+    lazy = import_roots(source, in_functions=True)
+    assert {"numpy", "sounddevice", "soundfile", "librosa"} <= lazy, "the loaders and helpers hold the third-party imports"
+    assert "probos" not in lazy
+    # The premise: the same checker flags an import added on purpose to a scratch copy, however it is placed.
+    offenders = {
+        "import librosa": "librosa",
+        "from probos.audio import hearing": "probos",
+        "import numpy as np": "numpy",
+        "try:\n    import soundfile\nexcept ImportError:\n    soundfile = None": "soundfile",
+        "if False:\n    import sounddevice": "sounddevice",
+        "from . import neighbour": ".",
+    }
+    for index, (added, root) in enumerate(offenders.items()):
+        scratch = tmp_path / f"scratch_{index}.py"
+        scratch.write_text(source + "\n" + added + "\n", encoding="utf-8")
+        flagged = import_roots(scratch.read_text(encoding="utf-8"), in_functions=False) - sys.stdlib_module_names
+        assert flagged == {root}, added
+
+
+# ---- hearing.json -----------------------------------------------------------------------------------------------
+
+
+def test_profile_refuses_unknown_keys_and_names_the_key(tmp_path: Path) -> None:
+    device = profile_dict()["input"]
+    cases = [
+        ({"volume": 3}, "volume"),
+        ({"input": {**device, "gain": 2}}, "input.gain"),
+        ({"pitch": {"fmin_hz": 175.0, "fmax_hz": 1760.0, "fmid_hz": 440.0}}, "pitch.fmid_hz"),
+        ({"gate": {"sound_dbfs": -45.0, "threshold": 1}}, "gate.threshold"),
+        ({"input": {"clip": "a.wav", "device": "Some device"}}, "input.device"),
+    ]
+    for overrides, key in cases:
+        with pytest.raises(worker.ProfileError) as refused:
+            loaded_profile(tmp_path, **overrides)
+        assert refused.value.key == key, overrides
+    # The command line says so on stderr, in one line, before it touches anything, and exits 2.
+    path = write_profile(tmp_path, profile_dict(volume=3))
+    code, lines, log = run_main(["--profile", str(path)], request_line())
+    assert (code, lines) == (2, [])
+    assert log == "hearing.json: volume: is not a hearing.json v1 key\n"
+
+
+def test_profile_clip_or_device_form(tmp_path: Path) -> None:
+    device = worker.load_profile(write_profile(tmp_path))
+    assert device["input"] == {
+        "device": DEVICE_NAME, "host_api": "wasapi", "channel": 1, "exclusive": False, "sample_rate": None,
+    }
+    assert device["label"] == "the Captain's electric violin"
+    assert device["pitch"] == {"fmin_hz": 175.0, "fmax_hz": 1760.0}
+    assert device["gate"] == {"sound_dbfs": -45.0, "min_sound_s": 0.2, "phrase_gap_s": 1.5}
+    # What the contract gives a default is optional; the rest is required.
+    minimal = {
+        "v": 1, "input": {"device": "D", "host_api": "wasapi", "channel": 2}, "label": "x",
+        "pitch": {"fmin_hz": 20, "fmax_hz": 4200},
+    }
+    spare = worker.load_profile(write_profile(tmp_path, minimal, "minimal.json"))
+    assert spare["input"] == {"device": "D", "host_api": "wasapi", "channel": 2, "exclusive": False, "sample_rate": None}
+    assert spare["gate"] == device["gate"]
+    assert spare["pitch"] == {"fmin_hz": 20.0, "fmax_hz": 4200.0}
+    named = profile_dict(input={**profile_dict()["input"], "exclusive": True, "sample_rate": 48000})
+    assert worker.load_profile(write_profile(tmp_path, named, "named.json"))["input"]["sample_rate"] == 48000
+    # The clip form: only the path, taken from the profile's own directory when relative.
+    relative = worker.load_profile(write_profile(tmp_path, profile_dict(input={"clip": "clips/a.wav"}), "clip.json"))
+    assert relative["input"] == {"clip": str(tmp_path.resolve() / "clips" / "a.wav")}
+    absolute = str(tmp_path.resolve() / "b.wav")
+    assert worker.load_profile(write_profile(tmp_path, profile_dict(input={"clip": absolute}), "abs.json"))["input"] == {
+        "clip": absolute,
+    }
+    for body in (profile_dict(input={"clip": ""}), profile_dict(input={"clip": 5}), profile_dict(input={})):
+        with pytest.raises(worker.ProfileError):
+            worker.load_profile(write_profile(tmp_path, body, "bad.json"))
+
+
+BAD_VALUES = [
+    ({"v": 2}, "v"),
+    ({"v": True}, "v"),
+    ({"label": ""}, "label"),
+    ({"label": "x" * 61}, "label"),
+    ({"label": 5}, "label"),
+    ({"pitch": {"fmin_hz": 19.9, "fmax_hz": 1760.0}}, "pitch.fmin_hz"),
+    ({"pitch": {"fmin_hz": 2000.1, "fmax_hz": 4200.0}}, "pitch.fmin_hz"),
+    ({"pitch": {"fmin_hz": 500.0, "fmax_hz": 500.0}}, "pitch.fmin_hz"),
+    ({"pitch": {"fmin_hz": 175.0, "fmax_hz": 4200.1}}, "pitch.fmax_hz"),
+    ({"pitch": {"fmin_hz": 175.0}}, "pitch.fmax_hz"),
+    ({"pitch": {"fmin_hz": "175", "fmax_hz": 1760.0}}, "pitch.fmin_hz"),
+    ({"gate": {"sound_dbfs": -90.1}}, "gate.sound_dbfs"),
+    ({"gate": {"sound_dbfs": -9.9}}, "gate.sound_dbfs"),
+    ({"gate": {"sound_dbfs": True}}, "gate.sound_dbfs"),
+    ({"gate": {"min_sound_s": 0.0}}, "gate.min_sound_s"),
+    ({"gate": {"phrase_gap_s": 61}}, "gate.phrase_gap_s"),
+    ({"input": {**profile_dict()["input"], "channel": 0}}, "input.channel"),
+    ({"input": {**profile_dict()["input"], "channel": 65}}, "input.channel"),
+    ({"input": {**profile_dict()["input"], "channel": 1.0}}, "input.channel"),
+    ({"input": {**profile_dict()["input"], "exclusive": "yes"}}, "input.exclusive"),
+    ({"input": {**profile_dict()["input"], "sample_rate": 100}}, "input.sample_rate"),
+    ({"input": {**profile_dict()["input"], "sample_rate": 44100.5}}, "input.sample_rate"),
+    ({"input": {**profile_dict()["input"], "device": " "}}, "input.device"),
+    ({"input": {**profile_dict()["input"], "host_api": ""}}, "input.host_api"),
+    ({"input": "Analog"}, "input"),
+    ({"pitch": [175, 1760]}, "pitch"),
+    ({"gate": 3}, "gate"),
+]
+
+
+@pytest.mark.parametrize(("overrides", "key"), BAD_VALUES)
+def test_profile_bounds_name_the_key(tmp_path: Path, overrides: dict[str, Any], key: str) -> None:
+    with pytest.raises(worker.ProfileError) as refused:
+        loaded_profile(tmp_path, **overrides)
+    assert refused.value.key == key
+    assert str(refused.value).startswith(f"{key}: ")
+
+
+@pytest.mark.parametrize("key", ["v", "input", "label", "pitch"])
+def test_profile_required_keys(tmp_path: Path, key: str) -> None:
+    body = profile_dict()
+    del body[key]
+    with pytest.raises(worker.ProfileError) as refused:
+        worker.load_profile(write_profile(tmp_path, body))
+    assert (refused.value.key, refused.value.problem) == (key, "is required")
+    for field in ("device", "host_api", "channel"):
+        body = profile_dict()
+        del body["input"][field]
+        with pytest.raises(worker.ProfileError) as refused:
+            worker.load_profile(write_profile(tmp_path, body))
+        assert refused.value.key == f"input.{field}"
+
+
+def test_profile_bounds_include_their_limits(tmp_path: Path) -> None:
+    edge = profile_dict(
+        input={**profile_dict()["input"], "channel": 64, "sample_rate": 192000},
+        label="x" * 60,
+        pitch={"fmin_hz": 2000.0, "fmax_hz": 4200.0},
+        gate={"sound_dbfs": -10.0, "min_sound_s": 0.01, "phrase_gap_s": 60.0},
+    )
+    assert worker.load_profile(write_profile(tmp_path, edge))["gate"]["sound_dbfs"] == -10.0
+    low = profile_dict(pitch={"fmin_hz": 20.0, "fmax_hz": 20.5}, gate={"sound_dbfs": -90.0})
+    assert worker.load_profile(write_profile(tmp_path, low))["pitch"]["fmin_hz"] == 20.0
+
+
+def test_profile_file_problems_name_no_key(tmp_path: Path) -> None:
+    for name, content in (
+        ("missing.json", None),
+        ("binary.json", b"\xff\xfe\x00"),
+        ("broken.json", b'{"v": 1,'),
+        ("list.json", b"[1]"),
+        ("twice.json", b'{"v": 1, "v": 1}'),
+        ("nan.json", b'{"v": NaN}'),
+        ("deep.json", b"[" * 100000),
+    ):
+        path = tmp_path / name
+        if content is not None:
+            path.write_bytes(content)
+        with pytest.raises(worker.ProfileError) as refused:
+            worker.load_profile(path)
+        assert refused.value.key in (None, "v"), name
+    twice = tmp_path / "twice.json"
+    with pytest.raises(worker.ProfileError) as refused:
+        worker.load_profile(twice)
+    assert (refused.value.key, refused.value.problem) == ("v", "appears more than once")
+    bom = tmp_path / "bom.json"
+    bom.write_bytes(b"\xef\xbb\xbf" + json.dumps(profile_dict()).encode("utf-8"))
+    assert worker.load_profile(bom)["v"] == 1
+
+
+# ---- devices and channels ---------------------------------------------------------------------------------------
+
+
+def test_device_lookup_exact_name_among_inputs_only() -> None:
+    devices = worker.list_devices(FakeSounddevice())
+    assert devices[INPUT_INDEX] == {
+        "index": INPUT_INDEX, "name": DEVICE_NAME, "host_api": "Windows WASAPI", "max_input_channels": 2,
+        "default_samplerate": 44100.0,
+    }
+    # The output endpoint (index 1) has the same name and host API and comes first: it must never be the answer.
+    assert worker.find_input_device(devices, DEVICE_NAME, "wasapi") == INPUT_INDEX
+    assert worker.find_input_device(devices, DEVICE_NAME, "Windows WASAPI") == INPUT_INDEX
+    assert worker.find_input_device(devices, "Microphone (BRIO)", "mme") == 0
+    assert worker.find_input_device(devices, "Microphone (BRIO)", "WASAPI") == 3
+    outputs_only = [device_row for device_row in devices if device_row["max_input_channels"] == 0]
+    refusals = [
+        (outputs_only, DEVICE_NAME, "wasapi"),
+        (devices, "Analog (3+4)", "wasapi"),
+        (devices, DEVICE_NAME.lower(), "wasapi"),
+        (devices, DEVICE_NAME, "directsound"),
+        (devices, "Not here", "wasapi"),
+    ]
+    for rows, name, host in refusals:
+        with pytest.raises(worker.WorkerError) as refused:
+            worker.find_input_device(rows, name, host)
+        assert refused.value.code == "device_unavailable", (name, host)
+        assert name in refused.value.detail
+    twins = [*devices, {**devices[INPUT_INDEX], "index": 4}]
+    with pytest.raises(worker.WorkerError) as ambiguous:  # an endpoint the profile cannot single out is never opened
+        worker.find_input_device(twins, DEVICE_NAME, "wasapi")
+    assert ambiguous.value.code == "device_unavailable" and "2 input devices" in ambiguous.value.detail
+
+
+def test_channel_one_only_never_a_mix() -> None:
+    def record(channel: int, columns: tuple[float, ...]) -> Any:
+        """The production callback fed two blocks of an endpoint that opened ``len(columns)`` channels."""
+        recorder = worker._Recorder(np, worker.channel_index(channel, len(columns)), 3 * BLOCK, RATE, a_gate("window_end"))
+        block = np.column_stack([np.full(BLOCK, value, dtype=np.float32) for value in columns])
+        for _ in range(2):
+            recorder.on_block(block, BLOCK, None, SimpleNamespace(input_overflow=False))
+        assert recorder.filled == 2 * BLOCK
+        return recorder.buffer[: recorder.filled]
+
+    for channel, kept in ((1, 0.1), (2, 0.9)):
+        assert np.all(record(channel, (0.1, 0.9)) == np.float32(kept))
+    for channel, kept in ((1, 0.1), (2, 0.5), (3, 0.9)):
+        assert np.all(record(channel, (0.1, 0.5, 0.9)) == np.float32(kept))
+    assert (worker.channel_index(1, 2), worker.channel_index(2, 2)) == (0, 1)
+    assert worker.channel_index(3, 3) == 2
+    for channel, count in ((0, 2), (3, 2), (-1, 2), (True, 2), (1.0, 2)):
+        with pytest.raises(ValueError):
+            worker.channel_index(channel, count)  # type: ignore[arg-type]
+    assert not hasattr(worker, "select_channel")
+
+
+def test_stream_opens_every_endpoint_channel(tmp_path: Path) -> None:
+    for channel, kept in ((1, 0.1), (2, 0.9)):
+        sd = FakeSounddevice(script=[stereo_block(0.1, 0.9)] * 5)
+        profile = loaded_profile(tmp_path, input={**profile_dict()["input"], "channel": channel})
+        capture = worker.load_capture(profile, sounddevice=sd)
+        listening = capture.start(1.0, a_gate("window_end"))
+        stop = threading.Event()
+        stop.set()
+        recording = capture.finish(stop)
+        stream = sd.streams[0]
+        assert stream.kwargs["device"] == INPUT_INDEX
+        assert stream.kwargs["channels"] == 2, "every channel the endpoint has, never fewer"
+        assert (stream.kwargs["samplerate"], stream.kwargs["dtype"], stream.kwargs["blocksize"]) == (44100, "float32", 1024)
+        settings = stream.kwargs["extra_settings"]
+        assert isinstance(settings, FakeWasapiSettings) and settings.exclusive is False
+        assert callable(stream.kwargs["callback"])
+        assert stream.calls == ["start", "stop", "close"], "the device is closed when the capture finishes"
+        assert {key: value for key, value in listening.items() if key != "started_ns"} == {
+            "channel": channel, "channels_open": 2, "sample_rate": 44100, "exclusive": False, "source": "device",
+        }
+        assert isinstance(listening["started_ns"], int)
+        assert recording.samples.shape == (5 * BLOCK,) and recording.samples.dtype == np.float32
+        assert np.all(recording.samples == np.float32(kept)), "the callback keeps one column: no other channel, no mix"
+        assert (recording.sample_rate, recording.ended_by, recording.overflows) == (44100, "stop", 0)
+
+
+# ---- the gate and the frames ------------------------------------------------------------------------------------
+
+
+def feed(gate: Any, level: float, seconds: float, block_s: float = 0.05) -> None:
+    for _ in range(round(seconds / block_s)):
+        gate.feed(level, block_s)
+
+
+def test_phrase_gate_needs_sound_first() -> None:
+    gate = a_gate()
+    feed(gate, -90.0, 2.0)  # longer than the 1.5 s gap, but no sound has begun
+    assert not gate.begun and not gate.ended
+    assert gate.sound_started_s is None
+    feed(gate, -30.0, 0.15)  # shorter than min_sound_s
+    assert not gate.begun
+    feed(gate, -30.0, 0.05)
+    assert gate.begun and not gate.ended
+    assert gate.sound_started_s == pytest.approx(2.0)
+    feed(gate, -90.0, 1.4)
+    assert not gate.ended
+
+
+def test_phrase_gate_ends_after_the_gap() -> None:
+    gate = a_gate()
+    feed(gate, -30.0, 0.3)
+    assert gate.begun
+    feed(gate, -90.0, 1.45)
+    assert not gate.ended
+    feed(gate, -30.0, 0.05)  # a note inside the phrase restarts the count
+    feed(gate, -90.0, 1.45)
+    assert not gate.ended
+    feed(gate, -90.0, 0.05)
+    assert gate.ended
+    feed(gate, -30.0, 1.0)  # nothing after the end changes the verdict
+    assert gate.ended and gate.begun
+    window = a_gate("window_end")
+    feed(window, -30.0, 0.3)
+    feed(window, -90.0, 5.0)
+    assert window.begun and not window.ended, "a window runs to its end however long the silence"
+
+
+def test_phrase_gate_thresholds_are_inclusive_and_runs_must_be_unbroken() -> None:
+    edge = worker.PhraseGate(sound_dbfs=-45.0, min_sound_s=0.2, phrase_gap_s=1.5, until="phrase_end")
+    edge.feed(-45.0001, 0.2)
+    assert not edge.begun
+    edge.feed(-45.0, 0.2)  # at the threshold counts as sound
+    assert edge.begun and edge.sound_started_s == pytest.approx(0.2)
+    blips = a_gate()
+    for _ in range(5):  # 0.15 s of sound, then a quiet block, five times: never 0.2 s unbroken
+        feed(blips, -30.0, 0.15)
+        feed(blips, -90.0, 0.05)
+    assert not blips.begun
+    gap = a_gate()
+    feed(gap, -30.0, 0.2)
+    feed(gap, -45.0, 3.0)  # a level exactly at the threshold is still sound, so the gap never accumulates
+    assert gap.begun and not gap.ended
+    with pytest.raises(ValueError):
+        worker.PhraseGate(sound_dbfs=-45.0, min_sound_s=0.2, phrase_gap_s=1.5, until="forever")
+
+
+def test_frame_params_by_rate() -> None:
+    for rate, expected in (
+        (8000, (2048, 256)), (22050, (2048, 256)), (32000, (2048, 256)), (32001, (4096, 512)),
+        (44100, (4096, 512)), (44100.0, (4096, 512)), (48000, (4096, 512)), (96000, (4096, 512)),
+    ):
+        assert worker.frame_params(rate) == expected, rate
+    assert round(512 / 44100 * 1000, 1) == 11.6  # the contract's hop at 44.1 kHz
+    for bad in (0, -44100, float("nan"), float("inf"), True, "44100"):
+        with pytest.raises(ValueError):
+            worker.frame_params(bad)  # type: ignore[arg-type]
+
+
+# ---- numpy helpers ----------------------------------------------------------------------------------------------
+
+
+def test_refine_pitch_accepts_within_50_cents_only() -> None:
+    base = 440.0
+    offsets = (0.0, 3.0, 49.9, -49.9, 50.1, -50.1, 200.0, 500.0, 1200.0, -1200.0)  # the last two are octave errors
+    yin = [base * 2 ** (offset / 1200) for offset in offsets]
+    refined, fraction = worker.refine_pitch([base] * len(offsets), [True] * len(offsets), yin)
+    for value, offset, estimate in zip(refined, offsets, yin):
+        assert value == pytest.approx(estimate if abs(offset) < 50 else base), offset
+    assert fraction == pytest.approx(4 / len(offsets))
+    # max_cents is the knob; the default is 50
+    wide, _ = worker.refine_pitch([base], [True], [base * 2 ** (50.1 / 1200)], max_cents=100.0)
+    assert wide[0] == pytest.approx(base * 2 ** (50.1 / 1200))
+
+
+def test_refine_pitch_keeps_pyin_where_yin_cannot_speak() -> None:
+    refined, fraction = worker.refine_pitch([np.nan, 440.0], [False, True], [441.0, 441.0])
+    assert math.isnan(refined[0]) and refined[1] == 441.0 and fraction == 1.0  # unvoiced stays NaN and is not counted
+    refined, fraction = worker.refine_pitch([440.0, 440.0], [False, True], [441.0, 441.0])
+    assert list(refined) == [440.0, 441.0] and fraction == 1.0, "a frame pYIN calls unvoiced is never refined"
+    refined, fraction = worker.refine_pitch([np.nan] * 3, [False] * 3, [440.0] * 3)
+    assert np.isnan(refined).all() and fraction == 0.0
+    refined, fraction = worker.refine_pitch([440.0] * 4, [True] * 4, [np.nan, 0.0, -440.0, np.inf])
+    assert list(refined) == [440.0] * 4 and fraction == 0.0
+    refined, fraction = worker.refine_pitch([], [], [])
+    assert len(refined) == 0 and fraction == 0.0
+    for arrays in (([440.0], [True, True], [440.0]), ([[440.0]], [[True]], [[440.0]])):
+        with pytest.raises(ValueError):
+            worker.refine_pitch(*arrays)
+
+
+def test_levels_are_floored_not_infinite() -> None:
+    assert worker.to_dbfs(1.0) == 0.0
+    assert worker.to_dbfs(0.5) == pytest.approx(-6.0206, abs=1e-3)
+    for silent in (0.0, -1.0, 1e-12, float("nan"), float("inf"), float("-inf")):
+        assert worker.to_dbfs(silent) == -200.0, silent
+    levels = worker.rms_dbfs([1.0, 0.5, 0.0, 1e-12, float("nan"), float("inf")])
+    assert list(levels) == pytest.approx([0.0, -6.0206, -200.0, -200.0, -200.0, -200.0], abs=1e-3)
+    assert np.isfinite(levels).all()
+    assert worker.block_dbfs(np.full(1024, 0.5, dtype=np.float32)) == pytest.approx(-6.0206, abs=1e-3)
+    assert worker.block_dbfs(np.zeros(1024)) == -200.0 and worker.block_dbfs([]) == -200.0
+
+
+def test_window_measurements() -> None:
+    quiet_then_loud = [-80.0] * 9 + [-10.0]
+    stats = worker.measure_window(np.array([0.0, -0.25, 0.5], dtype=np.float32), quiet_then_loud)
+    assert stats == {"peak_dbfs": pytest.approx(-6.0206, abs=1e-3), "noise_floor_dbfs": -80.0, "clipped": False}
+    assert worker.measure_window(np.array([0.999], dtype=np.float64), [])["clipped"] is True
+    assert worker.measure_window(np.array([-0.998]), [])["clipped"] is False
+    assert worker.measure_window(np.array([-1.0]), [])["clipped"] is True
+    empty = worker.measure_window(np.zeros(0, dtype=np.float32), [])
+    assert empty == {"peak_dbfs": -200.0, "noise_floor_dbfs": -200.0, "clipped": False}
+
+
+# ---- the reply --------------------------------------------------------------------------------------------------
+
+ANALYSIS = {
+    "frame_length": 4096, "hop_length": 512, "sample_rate": 44100, "fmin_hz": 175.0, "fmax_hz": 1760.0,
+    "refined_fraction": 0.12345,
+}
+WINDOW = {
+    "captured_s": 1.23456, "ended_by": "phrase_end", "waited_s": 0.00004, "noise_floor_dbfs": -80.04,
+    "peak_dbfs": -12.3456, "clipped": True, "overflows": 2, "gate_dbfs": -52.04,
+}
+
+
+def a_reply(**overrides: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "engine_version": "1.0.1", "analysis": ANALYSIS, "window": WINDOW, "f0_hz": [440.0], "voiced_p": [0.5],
+        "rms_dbfs": [-20.0], "onsets_s": [0.0],
+    }
+    fields.update(overrides)
+    return worker.build_reply(REQUEST_ID, **fields)
+
+
+def test_reply_rounding_floor_and_caps() -> None:
+    reply = a_reply(
+        f0_hz=[float("nan"), 440.004, 440.126, None, float("inf")],
+        voiced_p=[0.0, 0.9996, 0.12349, float("nan"), 0.5],
+        rms_dbfs=[-200.0, -19.94, -250.0, float("-inf"), float("nan")],
+        onsets_s=[-0.00001, 0.01161, 0.04646],
+    )
+    assert reply == {
+        "v": 1, "id": REQUEST_ID, "ok": True, "engine": "librosa", "engine_version": "1.0.1",
+        "analysis": {
+            "method": "pyin+yin", "frame_length": 4096, "hop_length": 512, "sample_rate": 44100, "fmin_hz": 175.0,
+            "fmax_hz": 1760.0, "refined_fraction": 0.123,
+        },
+        "window": {
+            "captured_s": 1.2346, "ended_by": "phrase_end", "waited_s": 0.0, "noise_floor_dbfs": -80.0,
+            "peak_dbfs": -12.3, "clipped": True, "overflows": 2, "gate_dbfs": -52.0,
+        },
+        "frames": {
+            "hop_s": 0.0116,
+            "f0_hz": [None, 440.0, 440.13, None, None],
+            "voiced_p": [0.0, 1.0, 0.123, 0.0, 0.5],
+            "rms_dbfs": [-200.0, -19.9, -200.0, -200.0, -200.0],
+        },
+        "onsets_s": [0.0, 0.0116, 0.0465],
+    }
+    assert list(reply) == ["v", "id", "ok", "engine", "engine_version", "analysis", "window", "frames", "onsets_s"]
+    assert math.copysign(1.0, reply["onsets_s"][0]) == 1.0, "a rounded -0.0 is sent as 0.0"
+    line = worker.encode_line(reply)  # every number is a finite plain number: the line encodes and decodes to the same
+    assert line.endswith(b"\n") and b" " not in line and line.isascii()
+    assert json.loads(line) == reply
+    numpy_in = a_reply(f0_hz=np.array([440.004, np.nan]), voiced_p=np.array([0.5, 0.25]), rms_dbfs=np.array([-20.0, -30.0]),
+                       onsets_s=np.array([0.25]))
+    assert json.loads(worker.encode_line(numpy_in))["frames"]["f0_hz"] == [440.0, None]
+    # caps: at most 8000 frames, equal arrays; the end of a phrase is never silently dropped
+    full = a_reply(f0_hz=[440.0] * 8000, voiced_p=[0.5] * 8000, rms_dbfs=[-20.0] * 8000)
+    assert len(full["frames"]["f0_hz"]) == 8000 and len(worker.encode_line(full)) < 1 << 20
+    with pytest.raises(worker.WorkerError) as over:
+        a_reply(f0_hz=[440.0] * 8001, voiced_p=[0.5] * 8001, rms_dbfs=[-20.0] * 8001)
+    assert over.value.code == "unsupported" and "8000" in over.value.detail
+    with pytest.raises(worker.WorkerError) as uneven:
+        a_reply(f0_hz=[440.0, 440.0], voiced_p=[0.5], rms_dbfs=[-20.0, -20.0])
+    assert uneven.value.code == "analysis_failed"
+    with pytest.raises(ValueError):
+        a_reply(window={**WINDOW, "ended_by": "session_closed"})
+    empty = a_reply(f0_hz=[], voiced_p=[], rms_dbfs=[], onsets_s=[])
+    assert empty["frames"] == {"hop_s": 0.0116, "f0_hz": [], "voiced_p": [], "rms_dbfs": []}
+    at_48k = a_reply(analysis={**ANALYSIS, "sample_rate": 48000})  # hop_s follows the rate: 512 / 48000
+    assert at_48k["frames"]["hop_s"] == 0.0107 and at_48k["analysis"]["sample_rate"] == 48000
+
+
+def test_refusals_and_lines_follow_the_wire() -> None:
+    refusal = worker.build_refusal(REQUEST_ID, "device_busy", "x" * 500)
+    assert refusal == {"v": 1, "id": REQUEST_ID, "ok": False, "error": "device_busy", "detail": "x" * 300}
+    odd = worker.build_refusal(REQUEST_ID, "exploded", "boom")
+    assert (odd["error"], odd["detail"]) == ("analysis_failed", "exploded: boom")
+    for code in worker.ERROR_CODES:
+        assert worker.build_refusal(REQUEST_ID, code, "d")["error"] == code
+    assert worker.encode_line({"a": 1, "b": "\u00e9"}) == b'{"a":1,"b":"\\u00e9"}\n'
+    for number in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            worker.encode_line({"x": number})
+    with pytest.raises(worker.WorkerError) as huge:
+        worker.encode_line({"x": "a" * (1 << 20)})
+    assert huge.value.code == "unsupported"
+
+
+# ---- the request ------------------------------------------------------------------------------------------------
+
+
+def test_request_parses_exactly_one_listen() -> None:
+    assert worker.parse_request(request_line()) == {
+        "id": REQUEST_ID, "max_s": 5.0, "until": "phrase_end", "fmin_hz": None, "fmax_hz": None,
+    }
+    parsed = worker.parse_request(request_line(max_s=60, until="window_end", fmin_hz=196, fmax_hz=1000.5))
+    assert parsed == {"id": REQUEST_ID, "max_s": 60.0, "until": "window_end", "fmin_hz": 196.0, "fmax_hz": 1000.5}
+    assert type(parsed["max_s"]) is float and type(parsed["fmin_hz"]) is float
+    assert worker.parse_request(request_line(max_s=1))["max_s"] == 1.0
+    assert worker.parse_request(request_line().rstrip(b"\n") + b"\r\n")["id"] == REQUEST_ID
+    assert worker.parse_request(request_line().rstrip(b"\n"))["id"] == REQUEST_ID
+
+
+BAD_REQUESTS = [
+    ({"extra": 1}, "unknown request field 'extra'"),
+    ({"drop": ("max_s",)}, "needs max_s"),
+    ({"drop": ("until",)}, "needs until"),
+    ({"drop": ("fmin_hz",)}, "needs fmin_hz"),
+    ({"drop": ("fmax_hz",)}, "needs fmax_hz"),
+    ({"drop": ("op",)}, "needs op"),
+    ({"op": "stop"}, "unknown op"),
+    ({"op": 5}, "unknown op"),
+    ({"max_s": 0.99}, "max_s must be a number from 1 to 60"),
+    ({"max_s": 60.01}, "max_s must be a number from 1 to 60"),
+    ({"max_s": True}, "max_s must be a finite number"),
+    ({"max_s": 10**400}, "max_s must be a finite number"),
+    ({"max_s": "5"}, "max_s must be a finite number"),
+    ({"max_s": None}, "max_s must be a finite number"),
+    ({"until": "later"}, "until must be one of"),
+    ({"until": 1}, "until must be one of"),
+    ({"fmin_hz": "175"}, "fmin_hz must be a finite number"),
+    ({"fmin_hz": True}, "fmin_hz must be a finite number"),
+    ({"fmax_hz": [1]}, "fmax_hz must be a finite number"),
+]
+
+
+@pytest.mark.parametrize(("arguments", "detail"), BAD_REQUESTS)
+def test_request_breaches_are_bad_request_with_the_id(arguments: dict[str, Any], detail: str) -> None:
+    with pytest.raises(worker.RequestError) as refused:
+        worker.parse_request(request_line(**arguments))
+    assert (refused.value.code, refused.value.request_id) == ("bad_request", REQUEST_ID)
+    assert detail in refused.value.detail
+
+
+def test_request_numbers_must_be_finite() -> None:
+    for text in (b'"max_s":1e999', b'"fmin_hz":1e999'):
+        key = text.split(b":")[0]
+        line = request_line().replace(key + b":5.0", text).replace(key + b":null", text)
+        with pytest.raises(worker.RequestError):
+            worker.parse_request(line)
+
+
+UNREADABLE = [
+    b"not json\n",
+    b"\n",
+    b"[1]\n",
+    b'"text"\n',
+    b"{}\n",
+    "caf\u00e9\n".encode("utf-8"),
+    b'{"v":1,"id":"' + b"A" * 32 + b'"}\n',
+    b'{"v":1,"id":"abc"}\n',
+    b'{"v":1,"id":5}\n',
+    b'{"v":1}\n',
+    b'{"v":1,"v":1,"id":"' + REQUEST_ID.encode() + b'"}\n',
+    b'{"v":1,"id":"' + REQUEST_ID.encode() + b'","max_s":NaN}\n',
+    pytest.param(b"{" * 100000 + b"\n", id="nested-too-deeply"),
+    pytest.param(b"[" * 100000 + b"\n", id="array-nested-too-deeply"),
+    pytest.param(b"{" + b" " * (1 << 20) + b"}\n", id="longer-than-one-mib"),
+]
+
+
+@pytest.mark.parametrize("raw", UNREADABLE)
+def test_unreadable_lines_are_not_requests(raw: bytes) -> None:
+    with pytest.raises(worker.UnreadableLine):
+        worker.parse_request(raw)
+
+
+@pytest.mark.parametrize("version", [2, 0, "1", True, 1.0, None, [1]])
+def test_a_version_other_than_one_is_refused_as_a_version(version: Any) -> None:
+    with pytest.raises(worker.WrongVersion):
+        worker.parse_request(request_line(v=version))
+
+
+def test_request_pitch_range_must_lie_inside_the_profile(tmp_path: Path) -> None:
+    profile = loaded_profile(tmp_path)
+
+    def resolve(**given: Any) -> tuple[float, float]:
+        return worker.resolve_pitch(worker.parse_request(request_line(**given)), profile)
+
+    assert resolve() == (175.0, 1760.0)  # null is the profile's own value
+    assert resolve(fmin_hz=196.0) == (196.0, 1760.0)
+    assert resolve(fmax_hz=1000.0) == (175.0, 1000.0)
+    assert resolve(fmin_hz=175.0, fmax_hz=1760.0) == (175.0, 1760.0)
+    assert resolve(fmin_hz=300, fmax_hz=400) == (300.0, 400.0)
+    for given in (
+        {"fmin_hz": 174.9}, {"fmax_hz": 1760.1}, {"fmin_hz": 1800.0}, {"fmax_hz": 100.0},
+        {"fmin_hz": 500.0, "fmax_hz": 500.0}, {"fmin_hz": 900.0, "fmax_hz": 800.0},
+    ):
+        with pytest.raises(worker.RequestError) as refused:
+            resolve(**given)
+        assert (refused.value.code, refused.value.request_id) == ("bad_request", REQUEST_ID), given
+
+
+# ---- --capture-clip ---------------------------------------------------------------------------------------------
+
+
+def test_capture_clip_refuses_a_path_outside_clips(tmp_path: Path) -> None:
+    clips = tmp_path / "clips"
+    (clips / "sub").mkdir(parents=True)
+    outside = tmp_path / "outside.wav"
+    for bad in (
+        outside,
+        clips / ".." / "dotdot.wav",
+        clips,
+        clips / "missing" / "x.wav",
+        Path("relative.wav"),
+        tmp_path / "clipsy" / "x.wav",
+    ):
+        with pytest.raises(ValueError):
+            worker.check_clip_destination(bad, clips)
+    assert worker.check_clip_destination(clips / "ok.wav", clips) == (clips / "ok.wav").resolve()
+    assert worker.check_clip_destination(clips / "sub" / "ok.wav", clips) == (clips / "sub" / "ok.wav").resolve()
+    # Through main: refused before the profile is used, the device is touched or a file is written.
+    profile = write_profile(tmp_path)
+    for target in (outside, clips / ".." / "dotdot.wav"):
+        code, lines, log = run_main(
+            ["--profile", str(profile), "--capture-clip", str(target), "--seconds", "3"],
+            clips_dir=clips, clip_writer=unexpected_loader,
+        )
+        assert (code, lines) == (2, [])
+        assert log.startswith("AD-1378: --capture-clip refused:") and log.count("\n") == 1
+        assert not target.exists() and not (tmp_path / "dotdot.wav").exists()
+
+
+def test_capture_clip_records_the_profile_channel_and_prints_nothing(tmp_path: Path) -> None:
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    profile = write_profile(tmp_path)
+    written: list[tuple[Path, int, int]] = []
+    trace: list[str] = []
+    capture = FakeCapture(trace)
+    code, lines, log = run_main(
+        ["--profile", str(profile), "--capture-clip", str(clips / "take.wav"), "--seconds", "3"],
+        trace=trace, capture=capture, clips_dir=clips,
+        clip_writer=lambda path, samples, rate: written.append((path, len(samples), rate)),
+    )
+    assert (code, lines, log) == (0, [], "")
+    assert written == [((clips / "take.wav").resolve(), RATE // 2, RATE)]
+    max_s, gate = capture.started_with  # type: ignore[misc]
+    assert max_s == 3.0
+    feed(gate, -90.0, 5.0)
+    feed(gate, -30.0, 0.3)
+    feed(gate, -90.0, 3.0)
+    assert gate.begun and not gate.ended, "a recording runs its seconds, whatever the gate hears"
+    assert trace == ["start", "device closed"]
+    clip_input = write_profile(tmp_path, profile_dict(input={"clip": "a.wav"}), "clip.json")
+    code, lines, log = run_main(
+        ["--profile", str(clip_input), "--capture-clip", str(clips / "x.wav"), "--seconds", "3"],
+        clips_dir=clips,
+    )
+    assert (code, lines) == (2, []) and "input.clip" in log
+    noisy = FakeCapture([], problem="the input did not close cleanly: OSError: gone")
+    code, lines, log = run_main(
+        ["--profile", str(profile), "--capture-clip", str(clips / "y.wav"), "--seconds", "3"],
+        capture=noisy, clips_dir=clips, clip_writer=lambda path, samples, rate: None,
+    )
+    assert (code, lines) == (0, []) and log == "AD-1378: the input did not close cleanly: OSError: gone\n"
+
+
+def test_capture_clip_failures_are_exit_2_with_one_stderr_line(tmp_path: Path) -> None:
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    argv = ["--profile", str(write_profile(tmp_path)), "--capture-clip", str(clips / "take.wav"), "--seconds", "3"]
+
+    def no_packages(profile: Any) -> Any:
+        raise ModuleNotFoundError("No module named 'sounddevice'")
+
+    code, lines, log = run_main(argv, clips_dir=clips, capture_loader=no_packages)
+    assert (code, lines) == (2, []) and log.count("\n") == 1 and "sounddevice" in log
+    gone = FakeCapture([], start_error=worker.WorkerError("device_unavailable", "no input device named 'x'"))
+    code, lines, log = run_main(argv, capture=gone, clips_dir=clips)
+    assert (code, lines) == (2, []) and "--capture-clip failed" in log and "device_unavailable" in log
+
+    def full_disk(path: Path, samples: Any, rate: int) -> None:
+        raise OSError("disk full")
+
+    code, lines, log = run_main(argv, capture=FakeCapture([]), clips_dir=clips, clip_writer=full_disk)
+    assert (code, lines) == (2, []) and "could not write" in log and "OSError: disk full" in log
+    assert not (clips / "take.wav").exists()
+
+
+def test_write_clip_is_a_24_bit_wav(tmp_path: Path) -> None:
+    soundfile = FakeSoundFile()
+    samples = np.zeros(10, dtype=np.float32)
+    worker.write_clip(tmp_path / "a.wav", samples, 44100, soundfile=soundfile)
+    (args, kwargs), = soundfile.writes
+    assert args == (str(tmp_path / "a.wav"), samples, 44100)
+    assert kwargs == {"subtype": "PCM_24", "format": "WAV"}
+
+
+# ---- the capture classes against fake libraries ----------------------------------------------------------------
+
+
+def device_capture(tmp_path: Path, sd: FakeSounddevice, **input_overrides: Any) -> Any:
+    profile = loaded_profile(tmp_path, input={**profile_dict()["input"], **input_overrides})
+    return worker.load_capture(profile, sounddevice=sd)
+
+
+def test_stream_stops_at_the_phrase_end_and_keeps_the_wait(tmp_path: Path) -> None:
+    loud, quiet = stereo_block(0.5, 0.0), stereo_block(0.0, 0.0)
+    sd = FakeSounddevice(script=[quiet] * 70 + [loud] * 13 + [quiet] * 80)  # 1.6 s of silence before the phrase
+    capture = device_capture(tmp_path, sd)
+    capture.start(30.0, a_gate())
+    recording = capture.finish(threading.Event())
+    assert recording.ended_by == "phrase_end"
+    assert recording.waited_s == pytest.approx(70 * BLOCK / RATE), "silence before the first sound is the wait, not a gap"
+    assert recording.samples.shape == ((70 + 13 + 65) * BLOCK,), "the capture ends at the first block past 1.5 s of quiet"
+    assert recording.captured_s == pytest.approx((70 + 13 + 65) * BLOCK / RATE)
+    assert sd.streams[0].calls == ["start", "stop", "close"]
+
+
+def test_stream_fills_the_buffer_to_max_seconds(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.5, 0.0)] * 50)
+    capture = device_capture(tmp_path, sd)
+    capture.start(1.0, a_gate("window_end"))
+    recording = capture.finish(threading.Event())
+    assert recording.ended_by == "max_seconds"
+    assert recording.samples.shape == (RATE,) and recording.captured_s == 1.0
+    assert recording.waited_s == 0.0
+
+
+def test_the_wall_clock_ends_a_capture_the_buffer_never_fills(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.5, 0.0)] * 5)
+    capture = device_capture(tmp_path, sd)
+    capture.start(0.2, a_gate("window_end"))  # the buffer holds 8820 samples; the stream delivered 5120
+    began = time.monotonic()
+    recording = capture.finish(threading.Event())
+    assert 0.15 <= time.monotonic() - began < 5.0
+    assert recording.ended_by == "max_seconds" and recording.samples.shape == (5 * BLOCK,)
+
+
+def test_overflows_are_counted_per_callback(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 4, overflow_blocks=(1, 3))
+    capture = device_capture(tmp_path, sd)
+    capture.start(5.0, a_gate())
+    stop = threading.Event()
+    stop.set()
+    assert capture.finish(stop).overflows == 2
+
+
+def test_a_lost_stream_discards_the_capture(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.5, 0.0)] * 3, lose_after_script=True)
+    capture = device_capture(tmp_path, sd)
+    capture.start(5.0, a_gate())
+    with pytest.raises(worker.WorkerError) as lost:
+        capture.finish(threading.Event())
+    assert lost.value.code == "device_lost" and "discarded" in lost.value.detail
+    assert sd.streams[0].calls == ["start", "stop", "close"]
+
+
+def test_a_refused_open_is_device_busy_and_closes_what_it_made(tmp_path: Path) -> None:
+    sd = FakeSounddevice(refuse_open=True)
+    with pytest.raises(worker.WorkerError) as busy:
+        device_capture(tmp_path, sd).start(5.0, a_gate())
+    assert busy.value.code == "device_busy" and "FakePortAudioError" in busy.value.detail
+    assert sd.streams[0].calls == ["start", "close"]
+
+    sd = FakeSounddevice(refuse_open=True, close_error=OSError("already gone"))
+    with pytest.raises(worker.WorkerError) as still_busy:  # a close that fails too does not replace the open's own report
+        device_capture(tmp_path, sd).start(5.0, a_gate())
+    assert still_busy.value.code == "device_busy" and "device in use" in still_busy.value.detail
+    assert sd.streams[0].calls == ["start", "close"]
+
+
+def test_invalid_rate_at_open_is_unsupported_other_failures_busy(tmp_path: Path) -> None:
+    def refusing(error: Exception) -> Any:
+        class Refusing(FakeSounddevice):
+            def InputStream(self, **kwargs: Any) -> Any:  # noqa: N802
+                raise error
+
+        return Refusing()
+
+    for code, label in ((-9997, "Invalid sample rate"), (-9994, "Sample format not supported")):
+        error = FakePortAudioError(f"{label} [PaErrorCode {code}]", code)
+        with pytest.raises(worker.WorkerError) as refused:
+            device_capture(tmp_path, refusing(error), sample_rate=96000).start(5.0, a_gate())
+        assert refused.value.code == "unsupported", code
+        assert "96000 Hz" in refused.value.detail and str(code) in refused.value.detail
+        assert "busy" not in refused.value.detail and len(refused.value.detail) <= worker.DETAIL_MAX_CHARS
+    # the rate named is the one the stream was asked for: the endpoint's own when the profile names none
+    error = FakePortAudioError("Invalid sample rate [PaErrorCode -9997]", -9997)
+    with pytest.raises(worker.WorkerError) as at_default:
+        device_capture(tmp_path, refusing(error)).start(5.0, a_gate())
+    assert at_default.value.code == "unsupported" and "44100 Hz" in at_default.value.detail
+    for other in (
+        FakePortAudioError("Device unavailable [PaErrorCode -9985]", -9985),
+        FakePortAudioError("Invalid sample rate [PaErrorCode -9997]"),  # no code in args[1]: never read from the text
+        FakePortAudioError("Invalid sample rate", "-9997"),
+        OSError("no code at all"),
+    ):
+        with pytest.raises(worker.WorkerError) as busy:
+            device_capture(tmp_path, refusing(other), sample_rate=96000).start(5.0, a_gate())
+        assert busy.value.code == "device_busy", other
+    sd = FakeSounddevice(refuse_open=True)  # the stream object exists and is closed again, whatever the code
+    with pytest.raises(worker.WorkerError):
+        device_capture(tmp_path, sd).start(5.0, a_gate())
+    assert sd.streams[0].calls == ["start", "close"]
+
+
+def test_a_profile_the_endpoint_cannot_serve_is_refused_before_a_stream_opens(tmp_path: Path) -> None:
+    cases = (
+        ({"device": "Not here"}, "device_unavailable"),
+        ({"channel": 3}, "device_unavailable"),  # the endpoint has two input channels
+        ({"device": "Microphone (BRIO)", "host_api": "mme", "exclusive": True}, "unsupported"),  # no silent fallback
+    )
+    for overrides, code in cases:
+        sd = FakeSounddevice()
+        with pytest.raises(worker.WorkerError) as refused:
+            device_capture(tmp_path, sd, **overrides).start(5.0, a_gate())
+        assert refused.value.code == code, overrides
+        assert sd.streams == []
+
+
+def test_exclusive_mode_the_named_rate_and_other_host_apis_reach_the_stream(tmp_path: Path) -> None:
+    sd = FakeSounddevice()
+    device_capture(tmp_path, sd, exclusive=True, sample_rate=48000).start(5.0, a_gate())
+    kwargs = sd.streams[0].kwargs
+    assert (kwargs["samplerate"], kwargs["extra_settings"].exclusive) == (48000, True)
+    sd = FakeSounddevice()
+    listening = device_capture(tmp_path, sd, device="Microphone (BRIO)", host_api="mme").start(5.0, a_gate())
+    assert sd.streams[0].kwargs["extra_settings"] is None and sd.streams[0].kwargs["samplerate"] == 48000
+    assert (listening["sample_rate"], listening["exclusive"]) == (48000, False)
+
+
+def clip_capture(tmp_path: Path, soundfile: FakeSoundFile) -> Any:
+    clip = tmp_path / "a.wav"
+    clip.write_bytes(b"RIFF")
+    return worker.load_capture(loaded_profile(tmp_path, input={"clip": str(clip)}), soundfile=soundfile)
+
+
+def test_a_clip_is_played_through_the_gate_and_its_first_channel_is_the_input(tmp_path: Path) -> None:
+    first = np.concatenate([np.full(13230, 0.5), np.zeros(RATE * 2)]).astype(np.float32)  # 0.3 s of tone, 2 s of quiet
+    data = np.column_stack([first, np.full(first.shape, 0.9, dtype=np.float32)])
+    soundfile = FakeSoundFile(data)
+    capture = clip_capture(tmp_path, soundfile)
+    listening = capture.start(10.0, a_gate())
+    assert {key: value for key, value in listening.items() if key != "started_ns"} == {
+        "channel": 1, "channels_open": 2, "sample_rate": RATE, "exclusive": False, "source": "clip",
+    }
+    assert soundfile.read_calls == [{"frames": 10 * RATE, "dtype": "float32", "always_2d": True}]
+    recording = capture.finish(threading.Event())
+    assert recording.ended_by == "phrase_end" and recording.waited_s == 0.0 and recording.overflows == 0
+    assert recording.samples.shape == (78 * BLOCK,)  # 13 blocks reach the tone's end, then 65 quiet ones make 1.5 s
+    assert recording.samples.max() == np.float32(0.5), "never the second channel"
+    assert capture.close() is None
+
+
+def test_a_clip_that_ends_first_ends_the_window(tmp_path: Path) -> None:
+    data = np.concatenate([np.full(13230, 0.5), np.zeros(RATE)]).astype(np.float32).reshape(-1, 1)
+    capture = clip_capture(tmp_path, FakeSoundFile(data))
+    capture.start(10.0, a_gate())
+    recording = capture.finish(threading.Event())
+    assert recording.ended_by == "max_seconds" and recording.samples.shape == (len(data),)
+    assert recording.captured_s == pytest.approx(len(data) / RATE)
+    empty = clip_capture(tmp_path, FakeSoundFile(np.zeros((0, 1), dtype=np.float32)))
+    empty.start(10.0, a_gate())
+    nothing = empty.finish(threading.Event())
+    assert nothing.samples.shape == (0,) and nothing.captured_s == 0.0 and nothing.waited_s == 0.0
+
+
+def test_a_clip_ends_with_the_stop_signal_and_keeps_what_was_consumed(tmp_path: Path) -> None:
+    # K1 r1 finding 2; the contract: "End of stdin during capture ends the capture (ended_by: "stop")"
+    class StopsAfter(threading.Event):
+        def __init__(self, blocks: int) -> None:
+            super().__init__()
+            self.checks, self.blocks = 0, blocks
+
+        def is_set(self) -> bool:
+            self.checks += 1
+            return self.checks > self.blocks
+
+    data = np.full((RATE, 1), 0.5, dtype=np.float32)  # one second of tone: 44 blocks
+    capture = clip_capture(tmp_path, FakeSoundFile(data))
+    capture.start(10.0, a_gate("window_end"))
+    stopped = StopsAfter(2)
+    recording = capture.finish(stopped)
+    assert recording.ended_by == "stop" and recording.samples.shape == (2 * BLOCK,)
+    assert recording.captured_s == pytest.approx(2 * BLOCK / RATE) and recording.waited_s == recording.captured_s
+    assert stopped.checks == 3, "the signal is read before each block, so at most one block is read after it is set"
+    before_any = clip_capture(tmp_path, FakeSoundFile(data))
+    before_any.start(10.0, a_gate("window_end"))
+    already = threading.Event()
+    already.set()
+    nothing = before_any.finish(already)
+    assert nothing.ended_by == "stop" and nothing.samples.shape == (0,) and nothing.captured_s == 0.0
+
+
+def test_a_clip_that_is_missing_or_unreadable_is_refused(tmp_path: Path) -> None:
+    missing = worker.load_capture(loaded_profile(tmp_path, input={"clip": "nowhere.wav"}), soundfile=FakeSoundFile())
+    with pytest.raises(worker.WorkerError) as gone:
+        missing.start(10.0, a_gate())
+    assert gone.value.code == "device_unavailable" and "nowhere.wav" in gone.value.detail
+    broken = clip_capture(tmp_path, FakeSoundFile(error=RuntimeError("Format not recognised.")))
+    with pytest.raises(worker.WorkerError) as unreadable:
+        broken.start(10.0, a_gate())
+    assert unreadable.value.code == "unsupported" and "RuntimeError: Format not recognised." in unreadable.value.detail
+
+
+def test_a_device_that_will_not_close_cleanly_is_reported_not_fatal(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.1, 0.1)] * 3, stop_error=OSError("the device went away"))
+    capture = device_capture(tmp_path, sd)
+    capture.start(5.0, a_gate())
+    stop = threading.Event()
+    stop.set()
+    assert capture.finish(stop).samples.shape == (3 * BLOCK,)
+    problem = capture.close()
+    assert problem == "the input did not close cleanly: OSError: the device went away"
+    assert capture.close() == problem
+    assert sd.streams[0].calls == ["start", "stop", "close"], "close was still attempted after stop failed"
+
+
+def test_a_capture_that_never_started_cannot_finish(tmp_path: Path) -> None:
+    clip = worker.load_capture(loaded_profile(tmp_path, input={"clip": "a.wav"}), soundfile=FakeSoundFile())
+    for capture in (device_capture(tmp_path, FakeSounddevice()), clip):
+        with pytest.raises(worker.WorkerError) as early:
+            capture.finish(threading.Event())
+        assert early.value.code == "device_lost" and "never started" in early.value.detail
+        assert capture.close() is None
+
+
+def test_a_failing_pipe_read_also_ends_the_wait() -> None:
+    stop = threading.Event()
+
+    def broken() -> bytes:
+        raise OSError("the pipe broke")
+
+    worker.watch_stdin(broken, stop).join(5)
+    assert stop.is_set()
+    chunks = iter([b"left over", b"more", b""])
+    stopped = threading.Event()
+    worker.watch_stdin(lambda: next(chunks), stopped).join(5)
+    assert stopped.is_set(), "whatever follows the request is read and dropped until the pipe ends"
+
+
+class FakeLibrosa:
+    """The four librosa calls of the wire's analysis paragraph, recording their arguments."""
+
+    __version__ = "1.0.1"
+
+    def __init__(self) -> None:
+        self.calls: dict[str, Any] = {}
+        self.feature = SimpleNamespace(rms=self._rms)
+        self.onset = SimpleNamespace(onset_detect=self._onset_detect)
+
+    def pyin(self, y: Any, **kwargs: Any) -> Any:
+        self.calls["pyin"] = (y, kwargs)
+        frames = 1 + len(y) // kwargs["hop_length"]
+        f0 = np.full(frames, 440.0)
+        f0[0] = np.nan
+        voiced = np.ones(frames, dtype=bool)
+        voiced[0] = False
+        return f0, voiced, np.full(frames, 0.9)
+
+    def yin(self, y: Any, **kwargs: Any) -> Any:
+        self.calls["yin"] = (y, kwargs)
+        return np.full(1 + len(y) // kwargs["hop_length"], 441.0)
+
+    def _rms(self, **kwargs: Any) -> Any:
+        self.calls["rms"] = kwargs
+        return np.full((1, 1 + len(kwargs["y"]) // kwargs["hop_length"]), 0.1)
+
+    def _onset_detect(self, **kwargs: Any) -> Any:
+        self.calls["onset_detect"] = kwargs
+        return np.array([0.0116, 0.0464])
+
+
+def test_analysis_asks_librosa_what_the_wire_says() -> None:
+    lib = FakeLibrosa()
+    samples = np.zeros(5120, dtype=np.float32)
+    result = worker.load_analysis(librosa=lib).analyse(samples, RATE, 175.0, 1760.0)
+    common = {"fmin": 175.0, "fmax": 1760.0, "sr": RATE, "frame_length": 4096, "hop_length": 512, "center": True}
+    pyin_y, pyin_kwargs = lib.calls["pyin"]
+    assert pyin_y is samples and set(pyin_kwargs) == {*common, "fill_na"} and np.isnan(pyin_kwargs.pop("fill_na"))
+    assert pyin_kwargs == common
+    assert lib.calls["yin"][0] is samples and lib.calls["yin"][1] == common
+    rms = lib.calls["rms"]
+    assert rms["y"] is samples and {key: rms[key] for key in rms if key != "y"} == {
+        "frame_length": 4096, "hop_length": 512, "center": True,
+    }
+    onsets = lib.calls["onset_detect"]
+    assert onsets.pop("y") is samples
+    assert onsets == {"sr": RATE, "hop_length": 512, "backtrack": True, "units": "time"}
+    assert result["engine_version"] == "1.0.1"
+    assert result["analysis"] == {
+        "frame_length": 4096, "hop_length": 512, "sample_rate": RATE, "fmin_hz": 175.0, "fmax_hz": 1760.0,
+        "refined_fraction": 1.0,
+    }
+    assert math.isnan(result["f0_hz"][0]) and result["f0_hz"][1:] == [441.0] * 10, "YIN's value where it agrees with pYIN"
+    assert result["voiced_p"] == [0.9] * 11 and result["rms_dbfs"] == pytest.approx([-20.0] * 11)
+    assert result["onsets_s"] == [0.0116, 0.0464]
+    assert result["levels"] == {"peak_dbfs": -200.0, "noise_floor_dbfs": pytest.approx(-20.0), "clipped": False}
+
+
+def test_fewer_samples_than_one_frame_give_empty_arrays() -> None:
+    for rate, frame_length in ((RATE, 4096), (22050, 2048)):
+        lib = FakeLibrosa()
+        analysis = worker.load_analysis(librosa=lib)
+        short = analysis.analyse(np.zeros(frame_length - 1, dtype=np.float32), rate, 175.0, 1760.0)
+        assert lib.calls == {}, "librosa is not asked about a signal shorter than its frame"
+        assert (short["f0_hz"], short["voiced_p"], short["rms_dbfs"], short["onsets_s"]) == ([], [], [], [])
+        assert short["analysis"]["refined_fraction"] == 0.0 and short["analysis"]["frame_length"] == frame_length
+        analysis.analyse(np.zeros(frame_length, dtype=np.float32), rate, 175.0, 1760.0)
+        assert "pyin" in lib.calls
+
+
+# ---- the protocol loop ------------------------------------------------------------------------------------------
+
+
+def test_listen_prints_listening_then_captured_then_the_reply(tmp_path: Path) -> None:
+    trace: list[str] = []
+    capture, analysis = FakeCapture(trace), FakeAnalysis(trace)
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))],
+        request_line(max_s=7.0, until="window_end", fmin_hz=196.0),
+        trace=trace, capture=capture, analysis=analysis,
+    )
+    assert (code, log) == (0, "")
+    assert trace == ["start", "listening", "device closed", "captured", "analyse", "reply"]
+    listening, captured, reply = lines
+    assert listening == {
+        "v": 1, "id": REQUEST_ID, "event": "listening", "input_label": "the Captain's electric violin", "channel": 1,
+        "channels_open": 2, "sample_rate": RATE, "exclusive": False, "source": "device", "started_ns": 1,
+    }
+    assert captured == {"v": 1, "id": REQUEST_ID, "event": "captured", "captured_s": 0.5, "ended_by": "phrase_end"}
+    assert reply["ok"] is True and reply["id"] == REQUEST_ID and reply["engine_version"] == "1.0.1"
+    assert reply["window"] == {
+        "captured_s": 0.5, "ended_by": "phrase_end", "waited_s": 0.1, "noise_floor_dbfs": -80.0, "peak_dbfs": -12.3,
+        "clipped": False, "overflows": 0, "gate_dbfs": -45.0,
+        }
+    assert reply["frames"] == {
+        "hop_s": 0.0116, "f0_hz": [None, 440.0, 440.13], "voiced_p": [0.0, 1.0, 0.5], "rms_dbfs": [-200.0, -20.0, -20.0],
+    }
+    assert reply["onsets_s"] == [0.0116, 0.0464]
+    assert analysis.calls == [(RATE // 2, RATE, 196.0, 1760.0)], "the request's fmin and the profile's fmax"
+    max_s, gate = capture.started_with  # type: ignore[misc]
+    assert max_s == 7.0
+    feed(gate, -30.0, 0.3)
+    feed(gate, -90.0, 5.0)
+    assert gate.begun and not gate.ended, "until: window_end reached the gate"
+
+
+def test_reply_echoes_the_profile_gate(tmp_path: Path) -> None:
+    trace: list[str] = []
+    profile = write_profile(tmp_path, profile_dict(gate={"sound_dbfs": -52.0}))
+    code, lines, _ = run_main(
+        ["--profile", str(profile)], request_line(), trace=trace, capture=FakeCapture(trace), analysis=FakeAnalysis(trace),
+    )
+    assert code == 0 and lines[-1]["window"]["gate_dbfs"] == -52.0
+    assert worker.load_profile(profile)["gate"]["sound_dbfs"] == -52.0, "the number the capture was gated with"
+    trace = []
+    code, lines, _ = run_main(  # the default gate is echoed too, and only to 0.1 dB
+        ["--profile", str(write_profile(tmp_path, profile_dict(gate={"sound_dbfs": -52.04}), "other.json"))],
+        request_line(), trace=trace, capture=FakeCapture(trace), analysis=FakeAnalysis(trace),
+    )
+    assert code == 0 and lines[-1]["window"]["gate_dbfs"] == -52.0
+
+
+def test_missing_analysis_package_exits_2_before_the_input_opens(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def find_spec(name: str) -> Any:
+        seen.append(name)
+        return None if name == "numba" else object()
+
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(),
+        capture_loader=unexpected_loader, analysis_loader=unexpected_loader, find_spec=find_spec,
+    )
+    assert (code, lines) == (2, []), "exit 2 and nothing on stdout: no listening line, so no phrase is spent"
+    assert log == "AD-1378: cannot start; numba is not installed\n" and seen == ["librosa", "numba"]
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(),
+        capture_loader=unexpected_loader, analysis_loader=unexpected_loader, find_spec=lambda name: None,
+    )
+    assert (code, lines, log) == (2, [], "AD-1378: cannot start; librosa is not installed\n")
+    assert worker.ANALYSIS_PACKAGES == ("librosa", "numba")
+    assert worker.check_analysis_installed(lambda name: object()) is None
+    assert worker.check_analysis_installed(lambda name: None if name == "numba" else object()) == "numba"
+    # --clip runs the same preflight
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path)), "--clip", str(tmp_path / "a.wav")],
+        capture_loader=unexpected_loader, analysis_loader=unexpected_loader, find_spec=lambda name: None,
+    )
+    assert (code, lines) == (2, []) and "is not installed" in log
+
+
+@pytest.mark.parametrize("code", ["device_unavailable", "device_busy", "unsupported"])
+def test_a_capture_that_cannot_start_is_a_refusal_with_no_events(tmp_path: Path, code: str) -> None:
+    trace: list[str] = []
+    capture = FakeCapture(trace, start_error=worker.WorkerError(code, "no such input"))
+    exit_code, lines, log = run_main(["--profile", str(write_profile(tmp_path))], request_line(), trace=trace, capture=capture)
+    assert (exit_code, log) == (0, "")
+    assert lines == [{"v": 1, "id": REQUEST_ID, "ok": False, "error": code, "detail": "no such input"}]
+    assert trace == ["start", "device closed", "refusal"], "the device is closed before anything more is said"
+
+
+def test_a_lost_device_is_a_refusal_after_listening_and_there_is_no_captured_event(tmp_path: Path) -> None:
+    trace: list[str] = []
+    capture = FakeCapture(trace, finish_error=worker.WorkerError("device_lost", "the input stopped delivering audio"))
+    exit_code, lines, _ = run_main(["--profile", str(write_profile(tmp_path))], request_line(), trace=trace, capture=capture)
+    assert exit_code == 0
+    assert [line.get("event", line.get("error")) for line in lines] == ["listening", "device_lost"]
+    assert trace == ["start", "listening", "device closed", "refusal"]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"extra": 1}, {"op": "stop"}, {"max_s": 0.5}, {"until": "later"}, {"fmin_hz": 100.0}, {"fmax_hz": 4000.0}, {"drop": ("op",)}],
+)
+def test_bad_requests_get_a_reply_and_exit_0_before_anything_is_opened(tmp_path: Path, arguments: dict[str, Any]) -> None:
+    code, lines, log = run_main(["--profile", str(write_profile(tmp_path))], request_line(**arguments))
+    assert (code, log) == (0, "")
+    assert len(lines) == 1 and lines[0]["ok"] is False and lines[0]["error"] == "bad_request"
+    assert lines[0]["id"] == REQUEST_ID and 0 < len(lines[0]["detail"]) <= 300
+
+
+def test_exit_codes_for_no_request_an_unreadable_line_and_another_version(tmp_path: Path) -> None:
+    argv = ["--profile", str(write_profile(tmp_path))]
+    assert run_main(argv, b"") == (0, [], "")  # end of stdin before a request: nothing was opened
+    for stdin, code, message in (
+        (b"garbage\n", 3, "unreadable request line"),
+        (b"\n", 3, "unreadable request line"),
+        (request_line(v=2), 4, "request version is not 1"),
+    ):
+        exit_code, lines, log = run_main(argv, stdin)
+        assert (exit_code, lines) == (code, [])
+        assert message in log and log.count("\n") == 1, "one stderr line naming the cause"
+
+
+def test_a_failed_import_is_exit_2_with_one_stderr_line(tmp_path: Path) -> None:
+    argv = ["--profile", str(write_profile(tmp_path))]
+
+    def no_sounddevice(profile: Any) -> Any:
+        raise ModuleNotFoundError("No module named 'sounddevice'")
+
+    code, lines, log = run_main(argv, request_line(), capture_loader=no_sounddevice)
+    assert (code, lines) == (2, [])
+    assert log.count("\n") == 1 and "sounddevice" in log and "ModuleNotFoundError" in log
+    trace: list[str] = []
+    capture = FakeCapture(trace)
+
+    def no_librosa() -> Any:
+        raise ImportError("No module named 'librosa'\nsecond line")
+
+    code, lines, log = run_main(argv, request_line(), trace=trace, capture=capture, analysis_loader=no_librosa)
+    assert code == 2 and trace == ["start", "listening", "device closed", "captured"], "the device was closed first"
+    assert log.count("\n") == 1 and "librosa" in log and "second line" in log
+
+
+def test_an_analysis_that_fails_is_a_reply_not_a_crash(tmp_path: Path) -> None:
+    argv = ["--profile", str(write_profile(tmp_path))]
+    trace: list[str] = []
+    analysis = FakeAnalysis(trace, error=RuntimeError("pYIN needs\na longer signal"))
+    code, lines, log = run_main(argv, request_line(), trace=trace, capture=FakeCapture(trace), analysis=analysis)
+    assert code == 0 and "Traceback" in log
+    assert lines[-1] == {
+        "v": 1, "id": REQUEST_ID, "ok": False, "error": "analysis_failed", "detail": "RuntimeError: pYIN needs a longer signal",
+    }
+    assert [line.get("event") for line in lines[:-1]] == ["listening", "captured"]
+    # a number the wire cannot carry is the same: the agent is told, nothing invalid is printed
+    nan_result = canned_result()
+    nan_result["analysis"] = {**nan_result["analysis"], "refined_fraction": float("nan")}
+    code, lines, log = run_main(
+        argv, request_line(), trace=[], capture=FakeCapture([]), analysis=FakeAnalysis([], result=nan_result),
+    )
+    assert code == 0 and lines[-1]["error"] == "analysis_failed" and "ValueError" in lines[-1]["detail"]
+    # librosa's arrays disagreeing in length is named, not trimmed to fit
+
+    class ShortYin(FakeLibrosa):
+        def yin(self, y: Any, **kwargs: Any) -> Any:
+            return super().yin(y, **kwargs)[:-1]
+
+    capture = FakeCapture([])
+    capture.finish = lambda stop: worker.Recording(  # type: ignore[method-assign]
+        np.zeros(5120, dtype=np.float32), RATE, 5120 / RATE, "stop", 0.0, 0,
+    )
+    code, lines, _ = run_main(argv, request_line(), capture=capture, analysis_loader=lambda: worker.load_analysis(librosa=ShortYin()))
+    assert code == 0 and lines[-1]["error"] == "analysis_failed" and "differ in shape" in lines[-1]["detail"]
+
+
+def test_a_reply_the_wire_cannot_carry_is_a_refusal_not_a_truncation(tmp_path: Path) -> None:
+    frames = 8001
+    long_result = {
+        **canned_result(), "f0_hz": [440.0] * frames, "voiced_p": [0.5] * frames, "rms_dbfs": [-20.0] * frames,
+    }
+    trace: list[str] = []
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(), trace=trace, capture=FakeCapture(trace),
+        analysis=FakeAnalysis(trace, result=long_result),
+    )
+    assert (code, log) == (0, "")
+    assert [line.get("event", line.get("error")) for line in lines] == ["listening", "captured", "unsupported"]
+    assert "8001 frames" in lines[-1]["detail"] and "8000" in lines[-1]["detail"]
+
+
+def test_end_of_stdin_stops_the_capture_and_the_worker_still_replies(tmp_path: Path) -> None:
+    sd = FakeSounddevice(script=[stereo_block(0.3, 0.0)] * 5)  # 5120 samples: the phrase has not begun
+    lib = FakeLibrosa()
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))],
+        request_line(max_s=30.0),  # the pipe ends right after the request line
+        capture_loader=lambda profile: worker.load_capture(profile, sounddevice=sd),
+        analysis_loader=lambda: worker.load_analysis(librosa=lib),
+    )
+    assert (code, log) == (0, "")
+    listening, captured, reply = lines
+    assert listening["channels_open"] == 2 and listening["sample_rate"] == RATE
+    assert captured["ended_by"] == "stop" and captured["captured_s"] == round(5120 / RATE, 4)
+    assert reply["ok"] is True and reply["window"]["ended_by"] == "stop" and reply["window"]["captured_s"] == 0.1161
+    assert len(reply["frames"]["f0_hz"]) == 11 and reply["frames"]["hop_s"] == 0.0116
+    assert reply["analysis"]["refined_fraction"] == 1.0 and reply["frames"]["f0_hz"][:2] == [None, 441.0]
+    assert sd.streams[0].calls == ["start", "stop", "close"]
+
+
+def test_stdout_carries_protocol_lines_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pipe = io.BytesIO()
+    standard_error = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=pipe))
+    monkeypatch.setattr(sys, "stderr", standard_error)
+    trace: list[str] = []
+    capture, analysis = FakeCapture(trace, chatter=True), FakeAnalysis(trace, chatter=True)
+    code = worker.main(
+        ["--profile", str(write_profile(tmp_path))],
+        stdin=io.BytesIO(request_line()),
+        capture_loader=lambda profile: capture,
+        analysis_loader=lambda: analysis,
+        find_spec=lambda name: object(),
+    )
+    assert code == 0
+    lines = pipe.getvalue().splitlines()
+    assert [json.loads(line).get("event", "reply") for line in lines] == ["listening", "captured", "reply"]
+    assert b"chatter" not in pipe.getvalue()
+    assert "library chatter during start" in standard_error.getvalue()
+    assert "library chatter during analysis" in standard_error.getvalue()
+
+
+def test_a_closed_pipe_ends_the_worker_quietly_with_the_device_closed(tmp_path: Path) -> None:
+    class ClosedPipe(io.BytesIO):
+        def write(self, data: Any) -> int:
+            raise BrokenPipeError("the listener is gone")
+
+    trace: list[str] = []
+    capture = FakeCapture(trace)
+    log = io.StringIO()
+    code = worker.main(
+        ["--profile", str(write_profile(tmp_path))],
+        stdin=io.BytesIO(request_line()), stdout=ClosedPipe(), log=log,
+        capture_loader=lambda profile: capture, analysis_loader=unexpected_loader, find_spec=lambda name: object(),
+    )
+    assert code == 0 and capture.closed and "closed the pipe" in log.getvalue()
+
+
+def test_close_problems_are_logged_not_fatal(tmp_path: Path) -> None:
+    trace: list[str] = []
+    capture = FakeCapture(trace, problem="the input did not close cleanly: OSError: gone")
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(), trace=trace, capture=capture, analysis=FakeAnalysis(trace),
+    )
+    assert code == 0 and lines[-1]["ok"] is True
+    assert log == "AD-1378: the input did not close cleanly: OSError: gone\n"
+
+
+def test_clip_mode_prints_the_reply_alone(tmp_path: Path) -> None:
+    clip = tmp_path / "a.wav"
+    clip.write_bytes(b"RIFF")
+    trace: list[str] = []
+    capture, analysis = FakeCapture(trace), FakeAnalysis(trace)
+    inputs: list[Any] = []
+
+    def loader(profile: Any) -> Any:
+        inputs.append(profile["input"])
+        return capture
+
+    code, lines, log = run_main(
+        ["--profile", str(write_profile(tmp_path)), "--clip", str(clip)],
+        trace=trace, capture_loader=loader, analysis=analysis,
+    )
+    assert (code, log) == (0, "")
+    assert inputs == [{"clip": str(clip.resolve())}]
+    assert len(lines) == 1 and lines[0]["ok"] is True and re_id(lines[0]["id"])
+    assert trace == ["start", "device closed", "analyse", "reply"], "no events"
+    assert capture.started_with[0] == 60.0  # type: ignore[index]
+    assert analysis.calls == [(RATE // 2, RATE, 175.0, 1760.0)]
+
+
+def re_id(value: str) -> bool:
+    return len(value) == 32 and all(character in "0123456789abcdef" for character in value)
+
+
+def test_devices_lists_the_capture_endpoints_and_marks_the_profile_one(tmp_path: Path) -> None:
+    sd = FakeSounddevice()
+
+    def loader() -> Any:
+        return worker.load_devices(sounddevice=sd)
+
+    code, lines, log = run_main(["--devices", "--profile", str(write_profile(tmp_path))], devices_loader=loader)
+    assert (code, log) == (0, "")
+    assert [(line["index"], line["host_api"], line["input_channels"], line["selected"]) for line in lines] == [
+        (0, "MME", 2, False), (2, "Windows WASAPI", 2, True), (3, "Windows WASAPI", 2, False),
+    ], "the output endpoint (index 1) is not a capture endpoint"
+    assert lines[1] == {
+        "index": 2, "host_api": "Windows WASAPI", "name": DEVICE_NAME, "input_channels": 2, "default_rate": 44100.0,
+        "selected": True,
+    }
+    assert sd.streams == [], "listing opens nothing"
+    code, lines, _ = run_main(["--devices"], devices_loader=loader)
+    assert code == 0 and [line["selected"] for line in lines] == [False, False, False]
+    elsewhere = write_profile(tmp_path, profile_dict(input={**profile_dict()["input"], "device": "Not here"}), "other.json")
+    code, lines, _ = run_main(["--devices", "--profile", str(elsewhere)], devices_loader=loader)
+    assert code == 0 and len(lines) == 3 and not any(line["selected"] for line in lines)
+
+    def no_sounddevice() -> Any:
+        raise ModuleNotFoundError("No module named 'sounddevice'")
+
+    code, lines, log = run_main(["--devices"], devices_loader=no_sounddevice)
+    assert (code, lines) == (2, []) and log.count("\n") == 1 and "sounddevice" in log
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--clip", "a.wav"],
+        ["--profile", "p.json", "--capture-clip", "x.wav"],
+        ["--profile", "p.json", "--capture-clip", "x.wav", "--seconds", "0.5"],
+        ["--profile", "p.json", "--capture-clip", "x.wav", "--seconds", "61"],
+        ["--profile", "p.json", "--capture-clip", "x.wav", "--seconds", "nan"],
+        ["--profile", "p.json", "--seconds", "3"],
+        ["--profile", "p.json", "--clip", "a.wav", "--devices"],
+    ],
+)
+def test_usage_errors_exit_2(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as usage:
+        worker.main(argv)
+    assert usage.value.code == 2
+
+
+# ---- the real script as a process -------------------------------------------------------------------------------
+
+
+def run_script(args: list[str], stdin: bytes) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run([sys.executable, "-I", str(WORKER_PATH), *args], input=stdin, capture_output=True, timeout=60)
+
+
+def stderr_lines(result: subprocess.CompletedProcess[bytes]) -> list[str]:
+    return result.stderr.decode("utf-8").splitlines()
+
+
+def test_script_exit_codes_and_streams(tmp_path: Path) -> None:
+    argv = ["--profile", str(write_profile(tmp_path))]
+    eof = run_script(argv, b"")
+    assert (eof.returncode, eof.stdout, eof.stderr) == (0, b"", b"")
+    for stdin, code in ((b"garbage\n", 3), (request_line(v=2), 4)):
+        result = run_script(argv, stdin)
+        assert (result.returncode, result.stdout) == (code, b"")
+        assert len(stderr_lines(result)) == 1
+    refused = run_script(argv, request_line(max_s=0.5))
+    assert refused.returncode == 0 and refused.stderr == b""
+    detail = "max_s must be a number from 1 to 60"
+    assert refused.stdout == worker.encode_line(worker.build_refusal(REQUEST_ID, "bad_request", detail))
+    assert refused.stdout.isascii() and refused.stdout.count(b"\n") == 1
+    bad = write_profile(tmp_path, profile_dict(volume=1), "bad.json")
+    result = run_script(["--profile", str(bad)], request_line())
+    assert (result.returncode, result.stdout) == (2, b"")
+    assert stderr_lines(result) == ["hearing.json: volume: is not a hearing.json v1 key"]
+    missing = run_script(["--profile", str(tmp_path / "none.json")], request_line())
+    assert missing.returncode == 2 and stderr_lines(missing)[0].startswith("hearing.json: cannot read ")
+    usage = run_script([], b"")
+    assert usage.returncode == 2 and usage.stdout == b""
+
+
+# ---- the test double --------------------------------------------------------------------------------------------
+
+
+class Session:
+    """The double as a process, its lines read on a thread so that a wait that never ends fails the test, not hangs it."""
+
+    def __init__(self, *args: str) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", str(FAKE_PATH), *args],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.lines: queue.Queue[bytes] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            self.lines.put(line)
+        self.lines.put(b"")
+
+    def send(self, request: bytes) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(request)
+        self.process.stdin.flush()
+
+    def next(self, timeout: float = 15.0) -> dict[str, Any] | None:
+        line = self.lines.get(timeout=timeout)
+        return json.loads(line) if line else None
+
+    def everything(self) -> list[dict[str, Any]]:
+        seen = []
+        while (line := self.next()) is not None:
+            seen.append(line)
+        return seen
+
+    def close_stdin(self) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.close()
+
+    def finish(self, timeout: float = 15.0) -> int:
+        return self.process.wait(timeout)
+
+    def kill(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):
+            if pipe is not None:
+                pipe.close()
+
+
+@pytest.fixture
+def fake() -> Iterator[Callable[..., Session]]:
+    sessions: list[Session] = []
+
+    def start(*args: str) -> Session:
+        sessions.append(Session(*args))
+        return sessions[-1]
+
+    yield start
+    for session in sessions:
+        session.kill()
+
+
+def test_the_double_speaks_listening_captured_then_the_reply(fake: Callable[..., Session]) -> None:
+    session = fake("--profile", "unused.json")
+    session.send(request_line())
+    listening, captured, reply = session.next(), session.next(), session.next()
+    assert listening is not None and captured is not None and reply is not None
+    assert [line["id"] for line in (listening, captured, reply)] == [REQUEST_ID] * 3
+    assert (listening["event"], captured["event"], reply["ok"]) == ("listening", "captured", True)
+    assert (captured["captured_s"], captured["ended_by"]) == (0.5, "phrase_end"), "the default reply's own window"
+    assert len(reply["frames"]["f0_hz"]) == len(reply["frames"]["voiced_p"]) == len(reply["frames"]["rms_dbfs"]) == 43
+    session.close_stdin()
+    assert session.next() is None and session.finish() == 0
+
+
+def test_the_double_and_the_worker_agree_on_the_wire(fake: Callable[..., Session], tmp_path: Path) -> None:
+    session = fake()
+    session.send(request_line())
+    double_lines = [session.next(), session.next(), session.next()]
+    trace: list[str] = []
+    _, real_lines, _ = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(), trace=trace,
+        capture=FakeCapture(trace), analysis=FakeAnalysis(trace),
+    )
+    for double, real in zip(double_lines, real_lines):
+        assert double is not None and list(double) == list(real)
+    assert double_lines[2] is not None
+    for part in ("analysis", "window", "frames"):
+        assert list(double_lines[2][part]) == list(real_lines[2][part]), part
+    double_module = load_module(FAKE_PATH, "fake_hearing_worker_under_test")
+    assert (double_module.ERROR_CODES, double_module.PROTOCOL_VERSION) == (worker.ERROR_CODES, worker.PROTOCOL_VERSION)
+    assert double_module.MAX_LINE_BYTES == worker.MAX_LINE_BYTES
+
+
+def test_the_double_imports_only_the_standard_library() -> None:
+    source = FAKE_PATH.read_text(encoding="utf-8")
+    for in_functions in (False, True):
+        assert import_roots(source, in_functions=in_functions) <= sys.stdlib_module_names
+
+
+def read_timeline(path: Path, *names: str) -> dict[str, float]:
+    """The double's own clock at each step (``--timeline``, one JSON object per line): nothing here depends on when the
+    test's reader runs. The last value of a repeated name wins; a mark in ``names`` that is absent fails by name. A last
+    line with no terminating newline is a write still in progress and is skipped; a terminated line that is not JSON
+    raises."""
+    marks: dict[str, float] = {}
+    lines = path.read_text(encoding="utf-8").split("\n")
+    lines.pop()  # what follows the last newline: empty when the last record is complete, else the unfinished one
+    for line in lines:
+        mark = json.loads(line)
+        marks[mark["name"]] = mark["t"]
+    for name in names:
+        assert name in marks, f"the timeline has no {name} mark (it has {sorted(marks)})"
+    return marks
+
+
+def test_the_double_waits_its_hold_then_captures(fake: Callable[..., Session], tmp_path: Path) -> None:
+    timeline = tmp_path / "timeline.json"
+    session = fake("--hold", "0.6", "--timeline", str(timeline))
+    session.send(request_line())
+    listening = session.next()
+    assert listening is not None and listening["event"] == "listening"
+    captured = session.next()
+    assert captured is not None
+    marks = read_timeline(timeline, "listening_at", "hold_began_at", "captured_at")
+    assert marks["listening_at"] <= marks["hold_began_at"]
+    assert marks["captured_at"] - marks["hold_began_at"] >= 0.5, "the double itself waited out its hold"
+    assert captured["ended_by"] == "phrase_end", "stdin was still open: nothing stopped the hold"
+
+
+def test_the_double_holds_the_window_open_until_stdin_closes(fake: Callable[..., Session]) -> None:
+    session = fake("--hold", "60")
+    session.send(request_line())
+    assert session.next() is not None
+    with pytest.raises(queue.Empty):
+        session.next(timeout=0.5)  # held: no captured yet
+    session.close_stdin()
+    captured, reply = session.next(), session.next()
+    assert captured is not None and reply is not None
+    assert captured["ended_by"] == "stop" and 0.4 <= captured["captured_s"] < 30
+    assert reply["window"]["ended_by"] == "stop" and reply["window"]["captured_s"] == captured["captured_s"]
+    assert reply["ok"] is True and session.finish() == 0
+
+
+def test_the_double_sends_the_reply_in_its_frames_file(fake: Callable[..., Session], tmp_path: Path) -> None:
+    body = {
+        "v": 9, "id": "not the request's", "engine": "librosa", "engine_version": "9.9",
+        "window": {"captured_s": 3.2, "ended_by": "max_seconds"},
+        "frames": {"hop_s": 0.0116, "f0_hz": [440.0], "voiced_p": [1.0], "rms_dbfs": [-20.0]},
+        "onsets_s": [],
+    }
+    track = tmp_path / "track.json"
+    track.write_text(json.dumps(body), encoding="utf-8")
+    session = fake("--frames", str(track))
+    session.send(request_line())
+    _, captured, reply = session.everything()
+    assert (captured["captured_s"], captured["ended_by"]) == (3.2, "max_seconds")
+    assert reply == {"v": 1, "id": REQUEST_ID, "ok": True, **{k: v for k, v in body.items() if k not in ("v", "id")}}
+    refusal = tmp_path / "refusal.json"
+    refusal.write_text(json.dumps({"ok": False, "error": "analysis_failed", "detail": "from the file"}), encoding="utf-8")
+    session = fake("--frames", str(refusal))
+    session.send(request_line())
+    assert session.everything()[-1] == {
+        "v": 1, "id": REQUEST_ID, "ok": False, "error": "analysis_failed", "detail": "from the file",
+    }
+
+
+@pytest.mark.parametrize("code", ["bad_request", "device_unavailable", "device_busy", "unsupported"])
+def test_the_double_refuses_before_any_event(fake: Callable[..., Session], code: str) -> None:
+    session = fake("--fail", code)
+    session.send(request_line())
+    assert session.everything() == [{
+        "v": 1, "id": REQUEST_ID, "ok": False, "error": code, "detail": f"fake hearing worker: refusing with {code}",
+    }]
+    assert session.finish() == 0
+
+
+@pytest.mark.parametrize(
+    ("code", "sequence"),
+    [("device_lost", ["listening", "device_lost"]), ("analysis_failed", ["listening", "captured", "analysis_failed"])],
+)
+def test_the_double_fails_where_the_real_worker_fails(fake: Callable[..., Session], code: str, sequence: list[str]) -> None:
+    session = fake("--fail", code)
+    session.send(request_line())
+    assert [line.get("event", line.get("error")) for line in session.everything()] == sequence
+    assert session.finish() == 0
+
+
+@pytest.mark.parametrize(("moment", "events"), [("listening", ["listening"]), ("captured", ["listening", "captured"])])
+def test_the_double_crashes_after_an_event_with_no_reply(fake: Callable[..., Session], moment: str, events: list[str]) -> None:
+    session = fake("--crash-after", moment)
+    session.send(request_line())
+    assert [line["event"] for line in session.everything()] == events
+    assert session.finish() == 9
+
+
+def test_the_double_hangs_after_captured_until_it_is_killed(fake: Callable[..., Session]) -> None:
+    session = fake("--hang")
+    session.send(request_line())
+    assert [session.next()["event"], session.next()["event"]] == ["listening", "captured"]  # type: ignore[index]
+    session.close_stdin()  # a closed pipe does not end a hang
+    with pytest.raises(queue.Empty):
+        session.next(timeout=0.5)
+    assert session.process.poll() is None
+    session.kill()
+    assert session.process.returncode != 0
+
+
+def test_fake_worker_reply_delay_is_killable(fake: Callable[..., Session], tmp_path: Path) -> None:
+    timeline = tmp_path / "timeline.json"
+    quick = fake("--reply-delay", "0.6", "--timeline", str(timeline))
+    quick.send(request_line())
+    assert quick.next()["event"] == "listening"  # type: ignore[index]
+    assert quick.next()["event"] == "captured"  # type: ignore[index]
+    reply = quick.next()
+    assert reply is not None and reply["ok"] is True
+    marks = read_timeline(timeline, "captured_at", "reply_delay_began_at", "reply_at")
+    assert marks["captured_at"] <= marks["reply_delay_began_at"]
+    assert marks["reply_at"] - marks["reply_delay_began_at"] >= 0.5, "the reply comes after the delay"
+    session = fake("--reply-delay", "60")
+    session.send(request_line())
+    assert [session.next()["event"], session.next()["event"]] == ["listening", "captured"]  # type: ignore[index]
+    with pytest.raises(queue.Empty):
+        session.next(timeout=0.5)  # the captured line is out and the reply is not
+    assert session.process.poll() is None
+    session.kill()
+    assert session.process.returncode != 0
+    assert session.lines.get(timeout=5) == b"", "a kill during the wait wrote no reply"
+
+
+def test_the_double_is_slow_to_listen_on_request(fake: Callable[..., Session], tmp_path: Path) -> None:
+    timeline = tmp_path / "timeline.json"
+    session = fake("--slow-listening", "0.6", "--timeline", str(timeline))
+    session.send(request_line())
+    listening = session.next()
+    assert listening is not None and listening["event"] == "listening"
+    marks = read_timeline(timeline, "request_at", "listening_at")
+    assert marks["listening_at"] - marks["request_at"] >= 0.5
+
+
+def test_a_reader_holding_the_timeline_open_does_not_stop_the_double(fake: Callable[..., Session], tmp_path: Path) -> None:
+    # H12-b published each mark by renaming a file onto the timeline, which Windows refuses while a reader holds the
+    # file open: the double died after "listening" with no "captured" and no reply
+    timeline = tmp_path / "timeline.json"
+    session = fake("--hold", "0.6", "--timeline", str(timeline))
+    session.send(request_line())
+    listening = session.next()
+    assert listening is not None and listening["event"] == "listening"
+    with timeline.open("r", encoding="utf-8") as reader:  # open across the marks the double has still to write
+        reader.read()
+        rest = session.everything()
+        stderr = session.process.stderr.read() if session.process.stderr else b""
+        assert session.finish() == 0, stderr
+        assert [line.get("event", "reply") for line in rest] == ["captured", "reply"], stderr
+        assert rest[1]["ok"] is True
+    marks = read_timeline(timeline, "request_at", "listening_at", "hold_began_at", "captured_at", "reply_at")
+    assert marks["hold_began_at"] <= marks["captured_at"] <= marks["reply_at"]
+
+
+def test_a_timeline_that_cannot_be_written_never_stops_the_double(fake: Callable[..., Session], tmp_path: Path) -> None:
+    session = fake("--timeline", str(tmp_path))  # a directory: every append fails
+    session.send(request_line())
+    assert [line["event"] if "event" in line else "reply" for line in session.everything()] == [
+        "listening", "captured", "reply",
+    ]
+    assert session.finish() == 0
+    assert session.process.stderr is not None
+    assert b"timeline mark request_at not written" in session.process.stderr.read()
+
+
+def test_read_timeline_keeps_the_last_value_and_names_a_missing_mark(tmp_path: Path) -> None:
+    timeline = tmp_path / "timeline.json"
+    timeline.write_text('{"name": "request_at", "t": 1.0}\n{"name": "request_at", "t": 2.5}\n', encoding="utf-8")
+    assert read_timeline(timeline, "request_at") == {"request_at": 2.5}
+    with pytest.raises(AssertionError, match="no reply_at mark"):
+        read_timeline(timeline, "request_at", "reply_at")
+
+
+def test_read_timeline_skips_only_an_unterminated_last_line(tmp_path: Path) -> None:
+    # K1 r3 R3-2: a write still in progress leaves a partial last line; the marks before it are complete
+    timeline = tmp_path / "timeline.json"
+    timeline.write_text('{"name": "request_at", "t": 1.0}\n{"name": "listening_at", "t"', encoding="utf-8")
+    assert read_timeline(timeline, "request_at") == {"request_at": 1.0}
+    with pytest.raises(AssertionError, match="no listening_at mark"):
+        read_timeline(timeline, "request_at", "listening_at")
+    timeline.write_text('{"name": "request_at", "t": 1.0}\n{"name": "listening_at", "t"\n', encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):  # the same text, terminated: a malformed record, not one in progress
+        read_timeline(timeline, "request_at")
+    timeline.write_text("", encoding="utf-8")
+    assert read_timeline(timeline) == {}
+
+
+def double_reply(**analysis: Any) -> dict[str, Any]:
+    """The double's default reply with the given ``analysis`` fields replaced, its hop following the rate."""
+    reply = load_module(FAKE_PATH, "fake_hearing_worker_for_replies").DEFAULT_REPLY
+    reply = json.loads(json.dumps(reply))
+    reply["analysis"].update(analysis)
+    reply["frames"]["hop_s"] = reply["analysis"]["hop_length"] / reply["analysis"]["sample_rate"]
+    return reply
+
+
+def frames_a_capture_holds(captured_s: float, analysis: dict[str, Any]) -> int:
+    samples = int(captured_s * analysis["sample_rate"])
+    return 0 if samples < analysis["frame_length"] else 1 + samples // analysis["hop_length"]
+
+
+@pytest.mark.parametrize("wait_s", [0.0, 0.3, 0.7])
+def test_a_stopped_capture_keeps_its_measurements_consistent(
+    fake: Callable[..., Session], wait_s: float
+) -> None:
+    # K1 r1 finding 5: captured_s, the frame arrays, the onsets and waited_s describe one and the same window. However
+    # long the test is delayed (0.7 s is already more than the default reply's 43 frames), the reply never holds more
+    # frames than it supplies, and never more than the window it reports.
+    session = fake("--hold", "60")
+    session.send(request_line())
+    assert session.next() is not None
+    if wait_s:
+        time.sleep(wait_s)
+    session.close_stdin()
+    captured, reply = session.next(), session.next()
+    assert captured is not None and reply is not None
+    window, frames = reply["window"], reply["frames"]
+    assert (window["ended_by"], window["captured_s"]) == ("stop", captured["captured_s"])
+    assert captured["ended_by"] == "stop"
+    supplied = len(double_reply()["frames"]["f0_hz"])
+    held = min(supplied, frames_a_capture_holds(window["captured_s"], reply["analysis"]))
+    assert {len(frames[key]) for key in ("f0_hz", "voiced_p", "rms_dbfs")} == {held}
+    assert all(onset <= window["captured_s"] for onset in reply["onsets_s"])
+    assert window["waited_s"] <= window["captured_s"]
+    if wait_s:
+        assert held > 0, "a capture of at least 0.3 s holds frames"
+
+
+def test_a_stopped_capture_cuts_the_onsets_and_the_wait_to_its_window(fake: Callable[..., Session], tmp_path: Path) -> None:
+    body = double_reply()
+    body["window"].update(captured_s=30.0, waited_s=20.0)
+    body["onsets_s"] = [0.0, 1.0, 25.0]
+    track = tmp_path / "long.json"
+    track.write_text(json.dumps(body), encoding="utf-8")
+    session = fake("--frames", str(track), "--hold", "60")
+    started = time.monotonic()
+    session.send(request_line())
+    assert session.next() is not None
+    session.close_stdin()
+    captured, reply = session.next(), session.next()
+    elapsed = time.monotonic() - started
+    assert captured is not None and reply is not None
+    held = reply["window"]["captured_s"]
+    assert captured["ended_by"] == "stop" and reply["window"]["ended_by"] == "stop", "the capture was stopped, not finished"
+    assert held == captured["captured_s"] and reply["window"]["waited_s"] == min(20.0, held)
+    assert held <= elapsed + 0.001, "the window is the time the double held, not the 30 s of the reply file"
+    assert reply["onsets_s"] == [value for value in (0.0, 1.0, 25.0) if value <= held]
+    assert all(len(array) <= 1 + int(held * 44100) // 512 for array in reply["frames"].values() if isinstance(array, list))
+
+
+def test_the_listening_event_names_the_rate_the_analysis_names(fake: Callable[..., Session], tmp_path: Path) -> None:
+    # K1 r1 finding 5: a reply analysed at 48 kHz was announced as 44.1 kHz
+    body = double_reply(sample_rate=48000)
+    track = tmp_path / "track48.json"
+    track.write_text(json.dumps(body), encoding="utf-8")
+    session = fake("--frames", str(track))
+    session.send(request_line())
+    listening, _, reply = session.everything()
+    assert listening["sample_rate"] == reply["analysis"]["sample_rate"] == 48000
+    plain = fake()
+    plain.send(request_line())
+    assert plain.next()["sample_rate"] == 44100  # type: ignore[index]
+
+
+def test_the_double_records_the_request_it_received(fake: Callable[..., Session], tmp_path: Path) -> None:
+    record = tmp_path / "request.json"
+    session = fake("--record", str(record))
+    line = request_line(max_s=12.0, until="window_end", fmin_hz=196.0)
+    session.send(line)
+    session.everything()
+    assert record.read_bytes() == line
+
+
+def test_the_double_exits_like_the_worker(tmp_path: Path) -> None:
+    def run(stdin: bytes, *args: str) -> int:
+        result = subprocess.run([sys.executable, "-I", str(FAKE_PATH), *args], input=stdin, capture_output=True, timeout=60)
+        return result.returncode
+
+    assert run(b"") == 0
+    assert run(b"garbage\n") == 3
+    assert run(request_line(v=2)) == 4
+    assert run(request_line().replace(REQUEST_ID.encode(), b"short")) == 3
+    assert run(request_line(), "--frames", str(tmp_path / "none.json")) == 2
+    assert run(request_line(), "--fail", "not_a_code") == 2
