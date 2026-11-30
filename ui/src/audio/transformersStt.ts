@@ -3,7 +3,7 @@
  *
  * Replaces the AD-705a whisper.cpp WASM path (abandoned upstream — HF tag
  * deleted, CDN dead, npm package incomplete). Uses ``@huggingface/transformers``
- * v3 ``pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en')``
+ * v4 ``pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en')``
  * running inside a dedicated Web Worker for thread isolation. Browser
  * Cache API persists model shards on first use; subsequent loads hit cache.
  *
@@ -71,7 +71,8 @@ const DEFAULT_MODEL = 'Xenova/whisper-tiny.en';
 const HEALTH_TIMEOUT_MS = 3000;
 const MAX_QUEUED_BEFORE_INIT = 4;
 const MAX_TRACKED_FILES = 64;
-// BF-1011 R1: copied from isValidHfModelId in @huggingface/transformers 3.8.1 (src/utils/hub.js);
+// BF-1011 R1: copied from isValidHfModelId in @huggingface/transformers 3.8.1 (src/utils/hub.js),
+// unchanged in 4.3.2 (src/utils/hub/constants.js and src/utils/hub/utils.js);
 // the check here must stay at least as strict as the library's, so a rejected id never reaches pipeline().
 const MODEL_ID_PATTERN = /^(\b[\w\-.]+\b\/)?\b[\w\-.]{1,96}\b$/;
 const FAILURE_REASON: Record<TransformersSttFailure, string> = {

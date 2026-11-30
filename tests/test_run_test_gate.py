@@ -1649,25 +1649,50 @@ def test_main_records_interruption_as_non_success(
     assert manifest["phases"][0]["exit_code"] == 130
 
 
+_PROBE_TIMEOUT_S = 30
+
+
 def _process_exists(process_id: int) -> bool:
+    """Whether *process_id* exists. On Windows a PowerShell probe answers, bounded at 30 s.
+
+    BF-1030 S1c (#1967): a probe that times out raises ``AssertionError`` naming the pid and the seconds; it never
+    returns False, so ``assert not _process_exists(pid)`` cannot pass on a probe that gave no answer. In a wait loop
+    the raise ends the wait as a failure; a cleanup that must go on catches it.
+    """
     if os.name == "nt":
-        completed = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                f"if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}",
-            ],
-            check=False,
-            capture_output=True,
-        )
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"if (Get-Process -Id {process_id} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}",
+        ]
+        try:
+            completed = subprocess.run(command, check=False, capture_output=True, timeout=_PROBE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"liveness probe of pid {process_id}: no answer within {_PROBE_TIMEOUT_S} s") from None
         return completed.returncode == 0
     try:
         os.kill(process_id, 0)
     except ProcessLookupError:
         return False
     return True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the PowerShell probe is the Windows branch")
+def test_a_liveness_probe_that_times_out_raises_instead_of_reading_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BF-1030 S1c (#1967): the probe passes its timeout, and a probe that times out fails; it never reads as gone."""
+    seen: dict[str, object] = {}
+
+    def stalled(command: list[str], **kwargs: object) -> object:
+        seen.update(kwargs)
+        raise subprocess.TimeoutExpired(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", stalled)
+
+    with pytest.raises(AssertionError, match=r"pid 4242: no answer within 30 s"):
+        _process_exists(4242)
+    assert seen.get("timeout") == 30
 
 
 def test_terminate_process_tree_reaps_child_and_grandchild(
@@ -1853,70 +1878,161 @@ def test_streaming_supervisor_kills_resistant_orphan_after_leader_exits(
     finally:
         if pid_file.exists():
             orphan_pid = int(pid_file.read_text())
-            if _process_exists(orphan_pid):
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/PID", str(orphan_pid), "/T", "/F"],
-                        check=False,
-                        capture_output=True,
-                    )
-                else:
-                    try:
-                        os.kill(orphan_pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+            # BF-1030 S1c (#1967): no liveness probe here. A probe that times out raises, which would skip the
+            # kill; killing a pid that is already gone is harmless (taskkill reports it, ProcessLookupError is caught).
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(orphan_pid), "/T", "/F"],
+                    check=False,
+                    capture_output=True,
+                )
+            else:
+                try:
+                    os.kill(orphan_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def test_supervisor_parent_death_terminates_child(tmp_path: Path) -> None:
+    """The supervisor ends its command when the process it watches dies, and returns only after joining it.
+
+    BF-1030 (#1967). The old test started a parent script that started the supervisor, so it held a handle on neither
+    the supervisor nor the child. It gave the child 5 s to start and the supervisor 5 s to notice, and lost that clock
+    on a loaded host (2026-09-06: the child still existed). Here the test starts the supervisor itself and gives it the
+    pid of a watched process it also owns, which stands in for the parent. Once the child has written its pid, the test
+    kills and reaps the watched process (on POSIX an unreaped zombie still passes the supervisor's ``os.kill(pid, 0)``
+    probe), requires ``sup.wait(timeout=30) == 125``, and then requires the child to be gone. 125 is the parent-death
+    path, which ends the child and waits for it before it returns (``scripts/_gate_process_supervisor.py:217-220``).
+    The refusals that also return 125 (``:169-184``) start no child, so the pid-file premise fails before them.
+
+    Modelling: the watched process is not the supervisor's OS parent; this test is. The supervisor never uses its OS
+    parentage. It detects the death only through ``_parent_is_alive(parent_pid)`` (``:217``, a pid probe at
+    ``:48-74``), and it reads stdin once, for the ``G`` release (``:181-184``). The wrapper passes its own pid as
+    ``--parent-pid`` (``scripts/run_test_gate.py:985``).
+
+    Cleanup. The ``finally`` creates a stop file that the child polls every 0.1 s, kills and reaps the watched
+    process, closes the supervisor's stdin and gives the supervisor 10 s to return, then terminates it and waits 10 s,
+    then kills it and waits 10 s. Then it looks at the child, whatever happened before: it reads the child's pid file
+    and polls that pid until it is gone, for about 10 s. The deadline is checked between probes, so a probe in flight
+    is not cut short. Each probe is bounded at 30 s; one that times out raises, ending the observation with a note,
+    so the observation ends within about 40 s. The poll only looks; it never sends a signal. Each of these
+    operations catches ``Exception`` and records a note. Building a note can itself still raise, and an interruption
+    such as ``KeyboardInterrupt`` propagates and ends the cleanup. The notes are attached to the test's own failure, or
+    fail the test when there is none. A child still alive after the poll is reported as a survivor, not prevented. On
+    an unmodified supervisor that takes two faults: a supervisor ended without joining its child (killed, or
+    terminated on Windows) and a stop file that could not be created. The child then lives until about 120 s after
+    it published its pid (its own deadline, checked before each 0.1 s sleep), and the test reports it.
+    """
     pid_file = tmp_path / "liveness-child.txt"
-    supervisor_pid_file = tmp_path / "supervisor-pid.txt"
+    stop_file = tmp_path / "stop-child.txt"
     child_code = (
-        "from pathlib import Path; import os,time; "
-        f"Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-        "time.sleep(60)"
+        "import os, time\n"
+        "from pathlib import Path\n"
+        f"pid_file = Path({str(pid_file)!r})\n"
+        "staging = pid_file.with_name(pid_file.name + '.tmp')\n"
+        "staging.write_text(str(os.getpid()))\n"
+        "os.replace(staging, pid_file)\n"
+        f"stop = Path({str(stop_file)!r})\n"
+        "end = time.monotonic() + 120\n"
+        "while not stop.exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.1)\n"
     )
     supervisor = REPO_ROOT / "scripts" / "_gate_process_supervisor.py"
-    parent_code = (
-        "from pathlib import Path\n"
-        "import os, subprocess, sys, time\n"
-        "process = subprocess.Popen(\n"
-        "    [sys.executable, "
-        f"{str(supervisor)!r}, '--parent-pid', str(os.getpid()), '--', "
-        f"sys.executable, '-c', {child_code!r}],\n"
-        "    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, "
-        "stderr=subprocess.DEVNULL,\n"
-        ")\n"
-        f"Path({str(supervisor_pid_file)!r}).write_text(str(process.pid))\n"
-        "process.stdin.write(b'G')\n"
-        "process.stdin.close()\n"
-        f"target = Path({str(pid_file)!r})\n"
-        "for _ in range(100):\n"
-        "    if target.exists():\n"
-        "        break\n"
-        "    time.sleep(0.05)\n"
-        "os._exit(0)\n"
-    )
-    parent = subprocess.Popen([sys.executable, "-c", parent_code])
+    watched = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    sup: subprocess.Popen[bytes] | None = None
+    primary: BaseException | None = None
     try:
-        parent.wait(timeout=10)
-        deadline = time.monotonic() + 5
+        sup = subprocess.Popen(
+            [
+                sys.executable,
+                str(supervisor),
+                "--parent-pid",
+                str(watched.pid),
+                "--",
+                sys.executable,
+                "-c",
+                child_code,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert sup.stdin is not None
+        sup.stdin.write(b"G")
+        sup.stdin.close()
+        deadline = time.monotonic() + 60
         while not pid_file.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert pid_file.exists(), "the supervised child never started"
+        assert pid_file.exists(), "premise: the supervised child never wrote its pid file within 60 s"
         child_pid = int(pid_file.read_text())
-        supervisor_pid = int(supervisor_pid_file.read_text())
 
-        deadline = time.monotonic() + 5
-        while (
-            _process_exists(child_pid) or _process_exists(supervisor_pid)
-        ) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert not _process_exists(child_pid)
-        assert not _process_exists(supervisor_pid)
+        watched.kill()
+        watched.wait(timeout=10)
+        try:
+            exit_code: int | None = sup.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            exit_code = None
+        assert exit_code == 125, (
+            f"the supervisor {sup.pid} did not end and join its child {child_pid} within 30 s of the watched "
+            f"process's death (wait returned {exit_code!r}; None is a timeout)"
+        )
+        assert not _process_exists(child_pid), (
+            f"the supervised child {child_pid} still exists after the supervisor returned 125"
+        )
+    except BaseException as error:
+        primary = error
+        raise
     finally:
-        if parent.poll() is None:
-            parent.kill()
-            parent.wait()
+        problems: list[str] = []
+        try:
+            stop_file.write_text("")
+        except Exception as fault:
+            problems.append(f"the stop file could not be created: {fault!r}")
+        try:
+            if watched.poll() is None:
+                watched.kill()
+            watched.wait(timeout=10)
+        except Exception as fault:
+            problems.append(f"the watched process {watched.pid} was not reaped: {fault!r}")
+        if sup is not None:
+            try:
+                if sup.stdin is not None:
+                    sup.stdin.close()  # an unreleased supervisor reads EOF and refuses (125) without a child
+            except Exception as fault:
+                problems.append(f"the supervisor's stdin could not be closed: {fault!r}")
+            try:
+                try:
+                    sup.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    sup.terminate()
+                    try:
+                        sup.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        sup.kill()
+                        sup.wait(timeout=10)
+            except Exception as fault:
+                problems.append(f"the supervisor {sup.pid} was not reaped: {fault!r}")
+        # Look, do not infer: whatever path ended the supervisor, the child's own pid says whether it is gone.
+        try:
+            if pid_file.exists():
+                observed_pid = int(pid_file.read_text())
+                deadline = time.monotonic() + 10
+                alive = _process_exists(observed_pid)
+                while alive and time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    alive = _process_exists(observed_pid)
+                if alive:
+                    problems.append(f"survivor: child {observed_pid} still exists 10 s after cleanup")
+            else:
+                problems.append("child never wrote its pid; not observable")
+        except Exception as fault:
+            problems.append(f"the supervised child could not be observed: {fault!r}")
+        if problems:
+            if primary is not None:
+                for problem in problems:
+                    primary.add_note(f"BF-1030 cleanup: {problem}")
+            else:
+                pytest.fail("BF-1030 cleanup: " + "; ".join(problems))
 
 
 def _worktree_listing(repo: Path) -> str | None:
@@ -3517,21 +3633,169 @@ def test_the_budget_is_built_from_exactly_the_validated_worker_files(
     assert seen == [["gw0", "gw1", "gw2"]]
 
 
-def test_gate_result_ends_with_four_trailing_optional_fields(gate: ModuleType) -> None:
-    """Formerly ``test_gate_result_gains_two_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume`` and
-    ``worker_exit_log_path`` after the two duration-budget fields; every earlier field stays required."""
+def test_gate_result_ends_with_seven_trailing_optional_fields(gate: ModuleType) -> None:
+    """Formerly ``test_gate_result_ends_with_four_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume``
+    and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967) adds the flake record's three
+    inputs after them. Every earlier field stays required, so no existing constructor changes."""
     import dataclasses
 
     fields = dataclasses.fields(gate.GateResult)
 
-    assert all(field.default is dataclasses.MISSING for field in fields[:-4])
-    assert [field.name for field in fields[-4:]] == [
+    assert all(field.default is dataclasses.MISSING for field in fields[:-7])
+    assert [field.name for field in fields[-7:]] == [
         "duration_budget",
         "duration_budget_skipped",
         "temp_volume",
         "worker_exit_log_path",
+        "tested_tree",
+        "failed_nodeids",
+        "flake_listed",
     ]
-    assert [field.default for field in fields[-4:]] == [None, None, None, None]
+    assert [field.default for field in fields[-7:]] == [None] * 7
+
+
+def test_read_failed_nodeids_tells_no_record_from_no_failure(gate: ModuleType, tmp_path: Path) -> None:
+    """BF-1030 (#1967): only a file the controller wrote says what failed; anything else is unknown (None)."""
+    path = tmp_path / "run.failures.jsonl"
+    assert gate._read_failed_nodeids(path) is None, "no file is no record, never 'none failed'"
+    path.write_text("", encoding="utf-8")
+    assert gate._read_failed_nodeids(path) == []
+    path.write_text(
+        '{"nodeid": "tests/b.py::t"}\n{"nodeid": "tests/a.py::t"}\n{"nodeid": "tests/b.py::t"}\n', encoding="utf-8"
+    )
+    assert gate._read_failed_nodeids(path) == ["tests/a.py::t", "tests/b.py::t"]
+    path.write_text('{"nodeid": "tests/a.py::t"}\nnot json\n', encoding="utf-8")
+    assert gate._read_failed_nodeids(path) is None
+    path.write_text('{"node": "tests/a.py::t"}\n', encoding="utf-8")
+    assert gate._read_failed_nodeids(path) is None
+
+
+def test_the_wrapper_readers_take_json_too_deep_to_parse_for_no_record(gate: ModuleType, tmp_path: Path) -> None:
+    """BF-1030 (#1967), S2b review round 1 (F2): valid JSON nested past the parser's recursion limit raises
+    RecursionError, not ValueError. Both new readers return None, so the exit code and receipt never depend on it."""
+    too_deep = "[" * 100_000 + "]" * 100_000
+    failures = tmp_path / "run.failures.jsonl"
+    failures.write_text(too_deep + "\n", encoding="utf-8")
+    record = tmp_path / "docs" / "development" / "gate-flake-record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(too_deep, encoding="utf-8")
+
+    assert gate._read_failed_nodeids(failures) is None
+    assert gate._flake_listed(tmp_path, ["tests/a.py::t"]) is None
+
+
+def _manifest_path(repo: Path) -> Path:
+    return next(
+        path
+        for path in (repo / "logs" / "gates").glob("*.json")
+        if not path.name.endswith((".receipt.json", ".collection.json"))
+    )
+
+
+def _passed_nodeids(repo: Path) -> list[str]:
+    """The node ids the gate plugin's controller wrote to ``<stem>.passed.jsonl``."""
+    text = _manifest_path(repo).with_suffix(".passed.jsonl").read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines()]
+
+
+def _head_tree(repo: Path) -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, text=True).strip()
+
+
+def test_main_records_the_tested_tree_and_no_failure_on_a_green_full_gate(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tests" / "test_green.py").write_text("def test_green():\n    assert True\n", encoding="utf-8")
+    _commit_paths(repo, "tests/test_green.py", message="green fixture")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+    receipt_path = repo / "logs" / "gates" / "green.receipt.json"
+
+    exit_code = gate.main(
+        ["--repo-root", str(repo), "--workers", "1", "--label", "green", "--receipt", str(receipt_path)]
+    )
+    manifest = _only_manifest(repo)
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+
+    assert exit_code == 0
+    assert manifest["tested_tree"] == _head_tree(repo)
+    assert manifest["failed_nodeids"] == []
+    assert manifest["flake_listed"] is None, "the fixture repository has no flake record"
+    assert _passed_nodeids(repo) == ["tests/test_green.py::test_green"]
+    assert set(receipt) == _RECEIPT_KEYS, "the receipt is unchanged"
+
+
+def test_main_records_exactly_the_failed_nodes_and_which_the_record_lists(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tests" / "test_mixed.py").write_text(
+        "import pytest\n\n\n"
+        "def test_ok():\n    assert True\n\n\n"
+        "def test_listed_failure():\n    assert False, 'bf1030 planted listed'\n\n\n"
+        "def test_new_failure():\n    assert False, 'bf1030 planted new'\n\n\n"
+        "@pytest.mark.skip(reason='bf1030 planted skip')\n"
+        "def test_skipped():\n    pass\n",
+        encoding="utf-8",
+    )
+    record = repo / "docs" / "development" / "gate-flake-record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(
+        json.dumps({"schema_version": 1, "entries": [{"nodeid": "tests/test_mixed.py::test_listed_failure"}]}),
+        encoding="utf-8",
+    )
+    _commit_paths(repo, "tests/test_mixed.py", "docs/development/gate-flake-record.json", message="mixed fixture")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+
+    exit_code = gate.main(["--repo-root", str(repo), "--workers", "1", "--label", "mixed"])
+    console = capsys.readouterr().out
+    manifest = _only_manifest(repo)
+    failures = [
+        json.loads(line)
+        for line in _manifest_path(repo).with_suffix(".failures.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+
+    assert exit_code == 1
+    assert manifest["tested_tree"] == _head_tree(repo)
+    assert manifest["failed_nodeids"] == [
+        "tests/test_mixed.py::test_listed_failure",
+        "tests/test_mixed.py::test_new_failure",
+    ]
+    assert manifest["flake_listed"] == ["tests/test_mixed.py::test_listed_failure"]
+    assert [(failure["nodeid"], failure["when"]) for failure in failures] == [
+        ("tests/test_mixed.py::test_listed_failure", "call"),
+        ("tests/test_mixed.py::test_new_failure", "call"),
+    ]
+    assert "bf1030 planted listed" in failures[0]["message"]
+    assert _passed_nodeids(repo) == ["tests/test_mixed.py::test_ok"], "a skipped node is not a pass (review round 1, F1)"
+    assert "Flake record: 2 failed, 1 listed in docs/development/gate-flake-record.json" in console
+
+
+def test_a_preflight_only_run_records_the_staged_tree_it_tested(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_gate_repo(tmp_path)
+    (repo / "tracked.txt").write_text("staged for bf1030\n", encoding="utf-8")
+    _git(repo, "add", "tracked.txt")
+    monkeypatch.setattr(gate, "_running_pytest_processes", lambda: [])
+    monkeypatch.setattr(
+        gate, "_preflight_specs", lambda _root: [gate.PhaseSpec("preflight", [sys.executable, "-c", "pass"])]
+    )
+
+    exit_code = gate.main(["--repo-root", str(repo), "--preflight-only", "--label", "staged-tree"])
+    manifest = _only_manifest(repo)
+    index_tree = subprocess.check_output(["git", "write-tree"], cwd=repo, text=True).strip()
+
+    assert exit_code == 0
+    assert index_tree != _head_tree(repo), "premise: the staged change is part of the tested tree"
+    assert manifest["tested_tree"] == index_tree
+    assert manifest["failed_nodeids"] is None and manifest["flake_listed"] is None
 
 
 def test_gate_timing_loader_registers_before_exec_and_is_reused(

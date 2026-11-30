@@ -177,6 +177,7 @@ if TYPE_CHECKING:
     from probos.cognitive.elastic_team_store import ElasticTeamStore  # AD-1286
     from probos.assignment import AssignmentService
     from probos.bridge_alerts import BridgeAlertService
+    from probos.records_history_watch import RecordsHistoryWatch  # BF-1009
     from probos.capability_request import CapabilityRequestStore
     from probos.clearance_grants import ClearanceGrantStore
     from probos.cognitive.agent_patcher import AgentPatcher
@@ -512,6 +513,7 @@ class ProbOSRuntime:
     ward_room_router: WardRoomRouter | None
     assignment_service: AssignmentService | None
     bridge_alerts: BridgeAlertService | None
+    records_history_watch: RecordsHistoryWatch | None  # BF-1009
     clearance_grant_store: ClearanceGrantStore | None
     clinical_notes_store: ClinicalNotesStore | None
     capability_request_store: CapabilityRequestStore | None
@@ -1117,6 +1119,9 @@ class ProbOSRuntime:
 
         # --- Bridge Alerts (AD-410) ---
         self.bridge_alerts: BridgeAlertService | None = None
+
+        # --- BF-1009: the Ship's Records history watch (started in start(), stopped in shutdown) ---
+        self.records_history_watch: RecordsHistoryWatch | None = None
 
         # --- Clearance Grants (AD-622) ---
         self.clearance_grant_store: ClearanceGrantStore | None = None
@@ -3739,6 +3744,17 @@ class ProbOSRuntime:
         self.ward_room_router = fin.ward_room_router
         self.self_mod_manager = fin.self_mod_manager
         self.dream_adapter = fin.dream_adapter
+
+        # BF-1009 (#1895): the Ship's Records history watch, now that finalization has built the Ward Room router it
+        # alerts through. Its first reading runs at once, beside the boot summary; it never fails the start.
+        from probos.records_history_watch import start_records_history_watch
+
+        self.records_history_watch = await start_records_history_watch(
+            self.config.records,
+            self.data_dir,
+            alerts=self.bridge_alerts,
+            router=self.ward_room_router,
+        )
 
         # BF-906: every crew member must now hold an ACM lifecycle record and a
         # commissioning; a breach is an ERROR naming the agents, never silent.

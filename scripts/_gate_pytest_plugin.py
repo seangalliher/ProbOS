@@ -177,6 +177,119 @@ def pytest_runtest_logfinish(nodeid: str) -> None:
     _guarded(_note_test_end, nodeid)
 
 
+# BF-1030 (#1967): the failures the controller saw, for the gate flake record. Only the controller
+# writes them: it receives every report, a lost worker's crash report included (xdist's
+# handle_crashitem). At its session finish it writes one JSON object per failed node (the node id,
+# the phase of its first failure and that failure's crash text), in node order, to
+# ``<collection directory>.failures.jsonl``: beside the directory, so the worker files inside it
+# and their readers are unchanged. The wrapper names the directory ``<stem>.collection-workers``,
+# so the file is ``<stem>.failures.jsonl`` beside the manifest ``<stem>.json``, and it reads the
+# file for the manifest's ``failed_nodeids``. Measurement only: a report whose outcome, node id or
+# phase cannot be read, or a fault while writing, leaves no file, which the wrapper reads as "no
+# record" (null), never as "no failures". S1c: a failure whose crash text cannot be rendered keeps
+# its node id and phase, and its message names the exception type.
+_FAILURES: dict[str, dict[str, str]] = {}
+_FAILURES_SUFFIX = ".failures.jsonl"
+_FAILURE_TEXT_LIMIT = 500
+_FAILURE_FAULTS = 0
+# BF-1030 (#1967), S2b review round 1: the nodes the controller saw pass, the record's pass evidence. A
+# green run's exit code shows that no node failed, not that a given node ran and passed: it may have
+# been skipped, xfailed or xpassed. A node passed when its call phase passed without an xfail mark and
+# none of its phases failed or was skipped. The controller writes them, sorted, one JSON string per
+# line, to ``<collection directory>.passed.jsonl`` (``<stem>.passed.jsonl``). A fault while recording an
+# outcome withholds the whole file, which the record reads as "no evidence", never as "nothing passed"
+# or "everything passed".
+_PASSED_SUFFIX = ".passed.jsonl"
+_PASSED_CALLS: set[str] = set()
+_NOT_PASSED: set[str] = set()
+_OUTCOME_FAULTS = 0
+
+
+def _failure_text(report: Any) -> str:
+    """The crash message of a failed report, or its representation's last line; at most 500 characters."""
+    longrepr = getattr(report, "longrepr", None)
+    message = getattr(getattr(longrepr, "reprcrash", None), "message", None)
+    if not isinstance(message, str) or not message.strip():
+        lines = [line for line in str(longrepr or "").splitlines() if line.strip()]
+        message = lines[-1] if lines else ""
+    return message[:_FAILURE_TEXT_LIMIT]
+
+
+def _note_failure(report: Any) -> None:
+    """Record a failed report's node once, with its first failure; never raises (measurement only).
+
+    BF-1030 S1c (#1967): a report whose outcome, node id or phase cannot be read counts a fault, which
+    withholds the failures file. A failure whose crash text cannot be rendered keeps its node id and
+    phase, and its message names the exception type.
+    """
+    global _FAILURE_FAULTS
+    try:
+        if not report.failed:
+            return
+        nodeid = str(report.nodeid)
+        when = str(report.when)
+    except Exception:
+        _FAILURE_FAULTS += 1
+        return
+    if nodeid in _FAILURES:
+        return
+    try:
+        message = _failure_text(report)
+    except Exception as fault:
+        message = f"failure text not rendered: {type(fault).__name__}"
+    _FAILURES[nodeid] = {"nodeid": nodeid, "when": when, "message": message}
+
+
+def _note_outcome(report: Any) -> None:
+    """Record whether a report shows its node passing; a fault withholds the passed file (measurement only)."""
+    global _OUTCOME_FAULTS
+    try:
+        nodeid = str(report.nodeid)
+        # pytest marks an xfailed or xpassed report with ``wasxfail`` (_pytest/skipping.py); neither is a pass.
+        if report.failed or report.skipped or hasattr(report, "wasxfail"):
+            _NOT_PASSED.add(nodeid)
+        elif report.when == "call" and report.passed:
+            _PASSED_CALLS.add(nodeid)
+    except Exception:
+        _OUTCOME_FAULTS += 1
+
+
+def _failures_body() -> str | None:
+    """The failures file's text, or None after a failure fault: no file, so this run is no record."""
+    if _FAILURE_FAULTS:
+        return None
+    return "".join(
+        json.dumps(_FAILURES[nodeid], sort_keys=True, ensure_ascii=True) + "\n" for nodeid in sorted(_FAILURES)
+    )
+
+
+def _passed_body() -> str | None:
+    """The passed file's text, or None after an outcome fault: no file, so this run is no pass evidence."""
+    if _OUTCOME_FAULTS:
+        return None
+    return "".join(json.dumps(nodeid, ensure_ascii=True) + "\n" for nodeid in sorted(_PASSED_CALLS - _NOT_PASSED))
+
+
+def _write_beside(collection_dir: Path, suffix: str, build: Callable[[], str | None]) -> None:
+    """Write what ``build`` returns beside ``collection_dir`` under ``suffix``, atomically; nothing for None.
+
+    Never raises (measurement only): ``build`` runs inside the guard, and a fault leaves no file.
+    """
+    try:
+        body = build()
+        if body is None:
+            return
+        target = collection_dir.with_suffix(suffix)
+        temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(body, encoding="utf-8")
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except Exception:
+        return
+
+
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     terminal = report.when == "call" or (
         report.when in {"setup", "teardown"} and (report.failed or report.skipped)
@@ -184,13 +297,19 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     if terminal:
         _EXECUTED_NODES.add(report.nodeid)
     _guarded(_note_report_duration, report)
+    _note_failure(report)
+    _note_outcome(report)
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     _guarded(_note_event, "session_finish")
     worker_input = getattr(session.config, "workerinput", None)
     output_dir = os.environ.get("PROBOS_GATE_COLLECTION_DIR")
-    if not isinstance(worker_input, dict) or not output_dir:
+    if not output_dir:
+        return
+    if not isinstance(worker_input, dict):
+        _write_beside(Path(output_dir), _FAILURES_SUFFIX, _failures_body)
+        _write_beside(Path(output_dir), _PASSED_SUFFIX, _passed_body)
         return
     worker_id = str(worker_input.get("workerid", "unknown"))
     payload: dict[str, object] = {

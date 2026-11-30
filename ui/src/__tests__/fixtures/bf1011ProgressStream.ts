@@ -1,4 +1,4 @@
-// BF-1011 A2: the recorded transformers.js 3.8.1 load of Xenova/whisper-small.en (producer values).
+// BF-1011 A2: the recorded transformers.js 4.3.2 load of Xenova/whisper-small.en (producer values).
 import raw from './bf1011_progress_stream_whisper_small.json?raw';
 
 export const RECORDED_MODEL = 'Xenova/whisper-small.en';

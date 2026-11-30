@@ -466,6 +466,9 @@ async def _drain_owned_tasks_through_cancellation(tasks: set[asyncio.Task[Any]])
     await asyncio.wait_for(_drain(), timeout=15)
 
 
+@pytest.mark.process_timing(
+    reason="BF-981: the long child must write a beat within 2.5 s of the acknowledgement, before the 3.0 s watchdog"
+)
 async def test_m2_bf733_cancel_kills_the_long_child_and_the_report_is_true(
     tmp_path: Path, conversation_stores: Any,
 ) -> None:

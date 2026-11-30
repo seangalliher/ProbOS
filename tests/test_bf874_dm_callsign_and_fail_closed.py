@@ -272,6 +272,7 @@ def test_withhold_dm_blocks_after_the_dm_step_reports_only_what_the_step_left(ca
     assert "1 unsent" in msg  # without the DM step, a readable block was never sent
 
 
+@pytest.mark.process_timing(reason="BF-874: a 40 KB whitespace run is scanned in under 1.0 s (the linearity bound)")
 def test_dm_patterns_stay_linear_on_a_long_whitespace_run() -> None:
     text = "[DM" + " " * 40_000
     t0 = time.perf_counter()
@@ -286,6 +287,9 @@ def test_dm_patterns_stay_linear_on_a_long_whitespace_run() -> None:
     "[DM @Troi] a [DM@B] b [/DM] c [/DM] " * 5_000,
     "[" + " " * 100_000 + "/DM]",
 ], ids=["openers", "closers", "blocks", "orphans", "spaced-closer"])
+@pytest.mark.process_timing(
+    reason="BF-874: each adversarial tag run (up to 200 KB) is scanned in under 1.0 s (the linearity bound)"
+)
 def test_dm_scanner_stays_linear_on_long_tag_runs(text: str) -> None:
     t0 = time.perf_counter()
     strip_dm_blocks(text)

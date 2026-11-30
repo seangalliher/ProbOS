@@ -144,6 +144,39 @@ jobs:
       - name: Verify every test ran exactly once across the shards
         run: python scripts/ci_shards.py verify --evidence-root "${{ runner.temp }}/ci-shard-evidence" --shard-count 3
 
+  # BF-1008 (#1881): the desktop tray host (desktop/, AD-759) had no CI job. This one installs its committed lock and
+  # runs its vitest files and its electron-vite build. --ignore-scripts skips electron's binary download and
+  # get-windows' native install: the tests mock both modules, the build does not load them, and an install script
+  # that downloads from a GitHub release once stopped ui-tests (BF-938). python-tests does not wait for this job;
+  # it checks the Python shards' evidence only.
+  desktop-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Show the Node and npm versions
+        run: node --version && npm --version
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci --ignore-scripts
+
+      - name: Run tests
+        working-directory: desktop
+        run: npm run test
+
+      - name: Build
+        working-directory: desktop
+        run: npm run build
+
   ui-tests:
     runs-on: ubuntu-latest
     # BF-322: bumped 10 -> 15. AD-733c-7 / AD-705a / AD-747 / AD-746

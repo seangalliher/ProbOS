@@ -197,6 +197,14 @@ class GateResult:
     # A failed run has no receipt, and its triage starts from these.
     temp_volume: str | None = None
     worker_exit_log_path: str | None = None
+    # BF-1030 (#1967): the flake record's inputs. ``tested_tree`` is the tree object the run tested
+    # (``git write-tree`` in the materialized root). ``failed_nodeids`` lists the node ids the pytest
+    # controller saw fail, sorted: null when pytest did not run or left no record, [] when none failed.
+    # ``flake_listed`` lists those of them that docs/development/gate-flake-record.json holds (null when
+    # either side is unavailable). The success receipt records none of the three.
+    tested_tree: str | None = None
+    failed_nodeids: list[str] | None = None
+    flake_listed: list[str] | None = None
 
 
 class GateLock:
@@ -1584,6 +1592,77 @@ def _write_manifest(path: Path, result: GateResult) -> None:
     )
 
 
+# BF-1030 (#1967): scripts/_gate_pytest_plugin.py writes the controller's failures to
+# ``<collection directory>.failures.jsonl``, which is ``<stem>.failures.jsonl`` beside the manifest.
+_FAILURES_SUFFIX = ".failures.jsonl"
+_FLAKE_RECORD = Path("docs") / "development" / "gate-flake-record.json"
+
+
+def _tested_tree(gate_root: Path) -> str | None:
+    """The tree object this run tests: ``git write-tree`` of the materialized root's index.
+
+    A full gate refuses an index that differs from HEAD, so there it is ``HEAD^{tree}``; a
+    preflight-only run includes the staged diff. Measurement only: None when git cannot write it.
+    """
+    try:
+        tree = _git_bytes(gate_root, "write-tree").decode().strip()
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    return tree or None
+
+
+def _read_failed_nodeids(failures_path: Path) -> list[str] | None:
+    """The node ids the pytest controller saw fail, sorted; None when it left no readable record.
+
+    A missing or malformed file is None ("unknown"), never [] ("none failed"): only a file the
+    controller wrote, empty or not, says what failed. A line of valid JSON nested too deep to parse
+    raises RecursionError, not ValueError, and is malformed too.
+    """
+    try:
+        lines = failures_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return None
+    nodeids: set[str] = set()
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(record, dict) or not isinstance(record.get("nodeid"), str):
+            return None
+        nodeids.add(record["nodeid"])
+    return sorted(nodeids)
+
+
+def _flake_listed(repo_root: Path, failed_nodeids: list[str] | None) -> list[str] | None:
+    """The failed node ids the flake record lists, in their order; None when either side is unavailable.
+
+    The record is read from the source checkout, which the gate refuses to let change while it runs.
+    A record nested too deep to parse (RecursionError) is unavailable, like any other unreadable one.
+    """
+    if failed_nodeids is None:
+        return None
+    try:
+        record = json.loads((repo_root / _FLAKE_RECORD).read_text(encoding="utf-8"))
+        listed = {entry["nodeid"] for entry in record["entries"]}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return [nodeid for nodeid in failed_nodeids if nodeid in listed]
+
+
+def _flake_line(
+    *, pytest_ran: bool, failed_nodeids: list[str] | None, flake_listed: list[str] | None
+) -> str | None:
+    """The console line that names a run's failures and which of them the flake record lists."""
+    if failed_nodeids is None:
+        return "Flake record: the pytest controller left no failure record\n" if pytest_ran else None
+    if not failed_nodeids:
+        return None
+    count = "an unknown number (the record is unreadable)" if flake_listed is None else str(len(flake_listed))
+    names = ", ".join(flake_listed or []) or "none"
+    return f"Flake record: {len(failed_nodeids)} failed, {count} listed in {_FLAKE_RECORD.as_posix()}: {names}\n"
+
+
 def _load_gate_timing() -> ModuleType:
     """Load the sibling timing helper by path, once per process."""
     name = "_gate_timing"
@@ -1870,6 +1949,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     collection_dir = junit_path.with_suffix(".collection-workers")
     collection_path = junit_path.with_suffix(".collection.json")
     worker_exit_log_path = junit_path.with_suffix(".workers.jsonl")
+    failures_path = collection_dir.with_suffix(_FAILURES_SUFFIX)
     # BF-1006 (#1870): the pytest child inherits this process's TEMP, TMP and TMPDIR (_subprocess_env),
     # so its temporary files land on this volume.
     temp_volume = _volume_of(tempfile.gettempdir())
@@ -1906,6 +1986,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     junit_totals: JUnitTotals | None = None
     collection_totals: CollectionTotals | None = None
+    tested_tree: str | None = None
+    failed_nodeids: list[str] | None = None
 
     try:
         with log_path.open("x", encoding="utf-8") as log, GateLock(lock_path):
@@ -1940,6 +2022,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     repo_root, source_snapshot_before
                 ) as gate_root:
                     snapshot_before = _snapshot_tree(gate_root)
+                    tested_tree = _tested_tree(gate_root)
                     env = _subprocess_env(gate_root)
                     try:
                         for spec in _preflight_specs(gate_root):
@@ -1990,6 +2073,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 results=phases,
                             )
                             wrapper_exit_code = pytest_exit_code
+                            failed_nodeids = _read_failed_nodeids(failures_path)
                             if junit_path.exists():
                                 try:
                                     junit_totals = _parse_junit(
@@ -2119,6 +2203,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             collection_totals=collection_totals,
             expected_workers=args.workers,
         )
+        flake_listed = _flake_listed(repo_root, failed_nodeids)
         log_text = (
             log_path.read_text(encoding="utf-8", errors="replace")
             if log_path.exists()
@@ -2161,6 +2246,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 if worker_exit_log_path.exists()
                 else None
             ),
+            tested_tree=tested_tree,
+            failed_nodeids=failed_nodeids,
+            flake_listed=flake_listed,
         )
         _write_manifest(manifest_path, result)
         if receipt_path is not None and wrapper_exit_code == 0:
@@ -2188,6 +2276,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 )
                 _write_manifest(manifest_path, result)
                 _write_console(f"GATE ERROR: {receipt_error}\n")
+        flake_line = _flake_line(
+            pytest_ran=pytest_exit_code is not None,
+            failed_nodeids=failed_nodeids,
+            flake_listed=flake_listed,
+        )
+        if flake_line is not None:
+            _write_console(flake_line)
         if duration_budget is not None:
             _write_console(_duration_budget_line(duration_budget))
         _write_console(
