@@ -34,7 +34,13 @@ from tests.test_ad1196_did_key_binding import (  # noqa: F401 -- importing the a
     _no_real_os_keyring,
 )
 
-pytestmark = [pytest.mark.slow, pytest.mark.heavy_fixture]
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.heavy_fixture,
+    pytest.mark.process_timing(
+        reason="AD-1198: two real node processes exchange ZeroMQ forwards against 2 s and 10 s forward budgets (BF-1030)"
+    ),
+]
 
 _DUPLICATE = "AD-1197: envelope 'intent_request' from 'node-1' rejected (duplicate)"
 _STALE_KEY = "AD-1197: envelope 'intent_request' from 'node-1' rejected (stale key)"

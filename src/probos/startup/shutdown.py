@@ -1698,6 +1698,16 @@ async def shutdown(
             logger.warning("AD-986d: transcript_reaper.stop() failed", exc_info=True)
         runtime.transcript_reaper = None
 
+    # BF-1009 (#1895): stop the Ship's Records history watch. A reading already in its thread finishes there.
+    # Read with getattr, as its neighbours are: shutdown's hosts include partially built runtimes.
+    records_watch = getattr(runtime, "records_history_watch", None)
+    if records_watch is not None:
+        try:
+            await records_watch.stop()
+        except Exception:
+            logger.warning("BF-1009: records_history_watch.stop() failed", exc_info=True)
+        runtime.records_history_watch = None
+
     # AD-1270 (#1324): stop the working-memory cognition cycle before working memory is frozen below.
     await _stop_working_memory_cognition(runtime)
 
