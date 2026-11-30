@@ -1,0 +1,84 @@
+{
+  "name": "swell",
+  "about": "mp with a moderate swell, after a one-beat rest: the first onset is after time 0, so every curve gets its time-0 point from the first note's onset value.",
+  "pitch_range": [55, 100],
+  "phrase": {
+    "tempo_bpm": 60,
+    "key": "A major",
+    "notes": [
+      {"pitch": "A4", "beat": 1, "beats": 2},
+      {"pitch": "B4", "beat": 3, "beats": 2},
+      {"pitch": "C#5", "beat": 5, "beats": 2},
+      {"pitch": "A4", "beat": 7, "beats": 2}
+    ],
+    "intent": {"dynamics": "mp", "shape": "swell"}
+  },
+  "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
+  "expected": {
+    "rules_id": "violin/builtin/1",
+    "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
+    "joins": [false, false, false, false],
+    "dropped_controls": [],
+    "curves": {
+      "bow_pressure": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.464],
+          [1.0, 0.464],
+          [3.0, 0.4752],
+          [3.0, 0.4752],
+          [5.0, 0.4865],
+          [5.0, 0.4865],
+          [7.0, 0.4752],
+          [7.0, 0.4752],
+          [9.0, 0.464]
+        ]
+      },
+      "expression": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.308],
+          [1.0, 0.308],
+          [1.06, 0.4411],
+          [2.7, 0.4719],
+          [3.0, 0.4059],
+          [3.0, 0.3342],
+          [3.06, 0.4786],
+          [4.7, 0.5094],
+          [5.0, 0.4377],
+          [5.0, 0.3605],
+          [5.06, 0.5139],
+          [6.7, 0.4831],
+          [7.0, 0.4059],
+          [7.0, 0.3342],
+          [7.06, 0.4764],
+          [8.7, 0.4456],
+          [9.0, 0.374]
+        ]
+      },
+      "vibrato_depth": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.0],
+          [1.0, 0.0],
+          [1.2, 0.0],
+          [1.55, 0.45],
+          [3.0, 0.45],
+          [3.0, 0.0],
+          [3.2, 0.0],
+          [3.55, 0.45],
+          [5.0, 0.45],
+          [5.0, 0.0],
+          [5.2, 0.0],
+          [5.55, 0.45],
+          [7.0, 0.45],
+          [7.0, 0.0],
+          [7.2, 0.0],
+          [7.55, 0.45],
+          [9.0, 0.45]
+        ]
+      },
+      "vibrato_rate": {"interp": "step", "points": [[0.0, 0.5]]}
+    }
+  }
+}
