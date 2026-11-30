@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1030 -- the gate's flaky tests are made deterministic or marked, and a flake record lists same-tree flakes (2026-11-30, #1967)
+
+- *Same tree means `tested_tree`.* It is the tree object the run tested (`git write-tree` in the materialized root), not the commit (an amend or rebase keeps the tree) and not `snapshot_before.head` (a preflight run adds the staged diff). A flake is a node that failed in one run and passed in a green full gate of the same tree.
+- *Passed means the controller saw it pass.* The pass evidence is the controller's `<stem>.passed.jsonl`, not the green run's exit code, which shows that no node failed but not that a given node ran and passed (it may have been skipped, xfailed or xpassed). A green run without that file is no evidence, so a fault loses a pair and never invents one.
+- *No flake-specific retry.* A retry would hide the recurrence the record exists to catch and would break the exactly-once proof. A listed failure is still a red gate. xdist's own recovery from a lost worker is unchanged.
+- *The marker before the pass.* `process_timing` is metadata until AD-1391 (#1968) designs its serial pass, together with the change to the "no collection changes" rule that its selected gate needs.
+- *M2 stays repaired, not rewritten.* No recurrence since `a316b4c0`; the rewrite would have patched a private method across a module boundary.
+- *Failure texts* travel in the controller's `<stem>.failures.jsonl`, not in the manifest, which keeps three fields that AD-1391 reads by name.
+
 ### BF-1009 -- a stalled Ship's Records history raises one Bridge alert and names itself in the boot summary (2026-11-29, #1895)
 
 - *Scope.* New `src/probos/knowledge/records_git_reading.py` and `src/probos/records_history_watch.py`. Changed: the doctor's `records_git` check, `bridge_alerts.py` (`is_suppressed`, `check_records_history`, two keys, the #1760 link), `ward_room_router.py` (`deliver_bridge_alert` reports whether it posted), `runtime.py` (start), `startup/shutdown.py` (stop) and `__main__.py` (the boot lines). Contract `prompts/bf-1009-records-history-alert.md`.
