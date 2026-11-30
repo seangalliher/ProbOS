@@ -18,6 +18,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *The marker before the pass.* `process_timing` is metadata until AD-1391 (#1968) designs its serial pass, together with the change to the "no collection changes" rule that its selected gate needs.
 - *M2 stays repaired, not rewritten.* No recurrence since `a316b4c0`; the rewrite would have patched a private method across a module boundary.
 - *Failure texts* travel in the controller's `<stem>.failures.jsonl`, not in the manifest, which keeps three fields that AD-1391 reads by name.
+- *S1b, observe, do not infer.* The supervisor's parent-death test was split off as slice S1b at S1's second brake (`Design: holds`). At the S1b brake, R1: after cleanup the test looks at the child's pid, because each review round had found another path where reading the child's state from how the supervisor ended was wrong. The bound on that observation got a one-step repair, not R2: its unbounded part is the shared Windows probe's missing timeout, which R2 would call the same way. R2 (widen the base test's two 5 s windows) stays the decided fallback.
 
 ### BF-1009 -- a stalled Ship's Records history raises one Bridge alert and names itself in the boot summary (2026-11-29, #1895)
 
