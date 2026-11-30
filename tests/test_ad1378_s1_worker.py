@@ -689,6 +689,67 @@ def test_frame_params_by_rate() -> None:
             worker.frame_params(bad)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "rate", [8000, 11025, 12000, 16000, 22050, 24000, 32000, 32001, 44100, 48000, 88200, 96000, 192000]
+)
+def test_every_supported_rate_gives_a_hop_under_min_note_s(rate: int) -> None:
+    # These are the worker's accepted range (SAMPLE_RATE_RANGE, 8000 to 192000 Hz), enforced for every input by build_reply.
+    from probos.audio.hearing.features import MIN_NOTE_S
+
+    _frame_length, hop = worker.frame_params(rate)
+    assert hop / rate < MIN_NOTE_S
+
+
+@pytest.mark.parametrize("rate", [1, 4000, 4266, 7999, 192001, 384000])
+def test_a_reply_outside_the_analysed_rate_range_is_refused_unsupported(rate: int) -> None:
+    _frame_length, hop = worker.frame_params(rate)
+    with pytest.raises(worker.WorkerError) as refused:
+        a_reply(analysis={**ANALYSIS, "sample_rate": rate, "hop_length": hop})
+    assert refused.value.code == "unsupported"
+    assert str(rate) in refused.value.detail and "8000 to 192000" in refused.value.detail
+
+
+@pytest.mark.parametrize(
+    ("rate", "lengths", "ended_by", "code", "present", "absent"),
+    [
+        pytest.param(384000, (2, 1, 2), "phrase_end", "unsupported", "8000 to 192000", "differ in length", id="rate-over-length-384k"),
+        pytest.param(4000, (2, 1, 2), "phrase_end", "unsupported", "8000 to 192000", "differ in length", id="rate-over-length-4k"),
+        pytest.param(384000, (8001, 8001, 8001), "phrase_end", "unsupported", "8000 to 192000", "exceed", id="rate-over-cap-384k"),
+        pytest.param(4000, (8001, 8001, 8001), "phrase_end", "unsupported", "8000 to 192000", "exceed", id="rate-over-cap-4k"),
+        pytest.param(384000, (1, 1, 1), "session_closed", "unsupported", "8000 to 192000", "", id="rate-over-ended-by"),
+        pytest.param(44100, (8001, 8000, 8000), "phrase_end", "analysis_failed", "differ in length", "exceed", id="length-over-cap"),
+        pytest.param(44100, (2, 1, 2), "session_closed", "analysis_failed", "differ in length", "", id="length-over-ended-by"),
+        pytest.param(44100, (8001, 8001, 8001), "session_closed", "unsupported", "exceed", "", id="cap-over-ended-by"),
+    ],
+)
+def test_build_reply_refuses_in_the_order_rate_length_cap_ended_by(
+    rate: int, lengths: tuple[int, int, int], ended_by: str, code: str, present: str, absent: str
+) -> None:
+    # The frame-cap refusal says "name a lower sample_rate": wrong advice for a rate the worker cannot analyse at all.
+    frame_length, hop = worker.frame_params(rate)
+    f0_count, voiced_count, rms_count = lengths
+    with pytest.raises(worker.WorkerError) as refused:  # a ValueError from ended_by is not a WorkerError, so it fails here
+        a_reply(
+            analysis={**ANALYSIS, "sample_rate": rate, "frame_length": frame_length, "hop_length": hop},
+            window={**WINDOW, "ended_by": ended_by},
+            f0_hz=[440.0] * f0_count, voiced_p=[0.5] * voiced_count, rms_dbfs=[-20.0] * rms_count,
+        )
+    assert refused.value.code == code
+    assert present in refused.value.detail
+    assert not absent or absent not in refused.value.detail
+
+
+@pytest.mark.parametrize("rate", [8000, 192000])
+def test_a_reply_at_the_edge_of_the_range_decodes(rate: int) -> None:
+    from probos.audio.hearing import features, protocol
+
+    frame_length, hop = worker.frame_params(rate)
+    reply = a_reply(analysis={**ANALYSIS, "sample_rate": rate, "frame_length": frame_length, "hop_length": hop})
+    assert reply["frames"]["hop_s"] < features.MIN_NOTE_S - features._EPS
+    decoded = protocol.decode_line(worker.encode_line(reply), REQUEST_ID)
+    assert isinstance(decoded, protocol.ListenReply)
+
+
 # ---- numpy helpers ----------------------------------------------------------------------------------------------
 
 
@@ -1639,6 +1700,39 @@ def test_reply_echoes_the_profile_gate(tmp_path: Path) -> None:
     assert code == 0 and lines[-1]["window"]["gate_dbfs"] == -52.0
 
 
+class RatedCapture(FakeCapture):
+    def __init__(self, trace: list[str], rate: int) -> None:
+        super().__init__(trace)
+        self.rate = rate
+
+    def finish(self, stop: threading.Event) -> Any:
+        self.close()
+        return worker.Recording(np.zeros(self.rate // 2, dtype=np.float32), self.rate, 0.5, self.ended_by, 0.1, 0)
+
+
+@pytest.mark.parametrize(("rate", "answer"), [(4000, "refusal"), (8000, "reply")])
+def test_worker_to_decoder_at_a_low_capture_rate(tmp_path: Path, rate: int, answer: str) -> None:
+    # Drives worker.main (the listen path) with a capture and an analysis that report ``rate``, then the faculty's decoder.
+    from probos.audio.hearing import protocol
+
+    frame_length, hop = worker.frame_params(rate)
+    result = canned_result()
+    result["analysis"] = {**result["analysis"], "sample_rate": rate, "frame_length": frame_length, "hop_length": hop}
+    trace: list[str] = []
+    code, lines, _ = run_main(
+        ["--profile", str(write_profile(tmp_path))], request_line(),
+        trace=trace, capture=RatedCapture(trace, rate), analysis=FakeAnalysis(trace, result=result),
+    )
+    assert code == 0 and trace[-1] == answer
+    decoded = protocol.decode_line(worker.encode_line(lines[-1]), REQUEST_ID)
+    if answer == "refusal":
+        assert lines[-1]["ok"] is False and lines[-1]["error"] == "unsupported"
+        assert isinstance(decoded, protocol.ListenRefusal)
+    else:
+        assert lines[-1]["ok"] is True
+        assert isinstance(decoded, protocol.ListenReply)
+
+
 def test_missing_analysis_package_exits_2_before_the_input_opens(tmp_path: Path) -> None:
     seen: list[str] = []
 
@@ -2352,6 +2446,9 @@ NO_DEVICE: dict[str, Any] = {"meter_loader": unexpected_loader, "devices_loader"
 SELFTEST_NAMES = [
     "tone-g3", "tone-d4", "tone-a4", "tone-e5", "tone-a4-plus-7-cents", "tone-a4-minus-13-cents", "reattack-four-notes",
     "silence",
+    # H3b (D-H3-3): two cases with the noise 45 dB below the tone (-70 dBFS), appended after the eight so that
+    # SELFTEST_NAMES[:6] and selftest_cases()[:6] stay the six tones at -55 dBFS
+    "tone-a4-noise70", "reattack-four-notes-noise70",
 ]
 
 
@@ -2386,9 +2483,12 @@ def test_selftest_prints_every_case_with_its_frames_and_ground_truth() -> None:
         (69, 0.3, 0.7), (69, 1.0, 0.7), (76, 1.7, 0.7), (76, 2.4, 0.7),
     ]
     assert (truths["silence"]["kind"], truths["silence"]["notes"]) == ("silence", [])
+    quiet_tone, quiet_sequence = truths["tone-a4-noise70"], truths["reattack-four-notes-noise70"]
+    assert (quiet_tone["kind"], quiet_tone["notes"]) == ("tone", truths["tone-a4"]["notes"])
+    assert (quiet_sequence["kind"], quiet_sequence["notes"]) == ("sequence", truths["reattack-four-notes"]["notes"])
     ids = [line["reply"]["id"] for line in lines]
-    assert len(set(ids)) == 8 and all(re_id(value) for value in ids)
-    for line, seconds in zip(lines, (3.0,) * 6 + (3.4, 2.0), strict=True):
+    assert len(set(ids)) == 10 and all(re_id(value) for value in ids)
+    for line, seconds in zip(lines, (3.0,) * 6 + (3.4, 2.0, 3.0, 3.4), strict=True):
         reply = line["reply"]
         assert reply["ok"] is True and reply["engine"] == "librosa"
         assert (reply["window"]["captured_s"], reply["window"]["ended_by"], reply["window"]["overflows"]) == (seconds, "max_seconds", 0)
@@ -2399,6 +2499,8 @@ def test_selftest_prints_every_case_with_its_frames_and_ground_truth() -> None:
     assert waits[:6] == [0.0] * 6, "a tone is sound from its first block"
     assert 0.3 - 1024 / RATE <= waits[6] <= 0.3 + 1024 / RATE, "the sequence's wait is the gate's: the first block loud enough"
     assert waits[7] == 2.0, "silence has no first sound: the wait is the whole capture"
+    assert waits[8] == 0.0, "the quieter noise changes nothing: a tone is sound from its first block"
+    assert 0.3 - 1024 / RATE <= waits[9] <= 0.3 + 1024 / RATE, "and the sequence's first sound is still its first note"
 
 
 def test_selftest_gate_is_the_profiles_when_given_and_the_default_otherwise(tmp_path: Path) -> None:
@@ -2418,7 +2520,7 @@ def test_selftest_opens_no_device_and_writes_nothing(tmp_path: Path, monkeypatch
     before = tree(tmp_path)
     monkeypatch.chdir(tmp_path)
     code, lines, _, _ = selftest_run()  # the capture, meter, devices and clip-writer loaders all fail the test if called
-    assert code == 0 and len(lines) == 8
+    assert code == 0 and len(lines) == 10  # H3b: ten cases (the two -70 dBFS cases are new)
     assert tree(tmp_path) == before
 
 
@@ -2446,6 +2548,20 @@ def test_selftest_levels_sit_on_the_right_side_of_the_default_gate(selftest_case
         assert min(blocks) > gate + 5.0, "every block of every note, down to the end of its fade, is above the gate"
     assert not selftest_cases["silence"].samples.any() and selftest_cases["silence"].truth["noise_dbfs"] == -200.0
     assert len(selftest_cases["silence"].samples) == 2 * RATE
+
+
+def test_selftest_quiet_cases_have_the_noise_45_db_below_the_tone(selftest_cases: dict[str, Any]) -> None:
+    # H3b (D-H3-3): the same tone and sequence with white noise at -70 dBFS, 25 dB below the default gate
+    tone, sequence = selftest_cases["tone-a4-noise70"], selftest_cases["reattack-four-notes-noise70"]
+    for case, loud in ((tone, selftest_cases["tone-a4"]), (sequence, selftest_cases["reattack-four-notes"])):
+        assert case.truth["noise_dbfs"] == -70.0 and case.truth["tone_dbfs"] == -25.0
+        assert case.truth["tone_min_dbfs"] == loud.truth["tone_min_dbfs"] and case.truth["notes"] == loud.truth["notes"]
+        assert len(case.samples) == len(loud.samples) and not np.array_equal(case.samples, loud.samples)
+    assert worker.DEFAULT_SOUND_DBFS - tone.truth["noise_dbfs"] == 25.0
+    lead_in = worker.block_dbfs(sequence.samples[:int(0.28 * RATE)])
+    assert lead_in == pytest.approx(-70.0, abs=0.3), "noise alone before the first note: 25 dB below the gate"
+    assert worker.block_dbfs(tone.samples[int(0.5 * RATE):int(2.5 * RATE)]) == pytest.approx(-25.0, abs=0.1)
+    assert selftest_cases["tone-a4"].truth["noise_dbfs"] == -55.0, "the first eight cases keep their noise"
 
 
 def test_selftest_tones_are_a_fundamental_and_eight_harmonics_at_one_over_k(selftest_cases: dict[str, Any]) -> None:
@@ -2502,8 +2618,8 @@ def test_selftest_a_case_the_analysis_cannot_do_is_a_refusal_and_the_rest_still_
             return canned_result()
 
     code, lines, log, _ = selftest_run(analysis=Flaky([]))
-    assert code == 0 and len(lines) == 8
-    assert [line["reply"]["ok"] for line in lines] == [True, True, False, True, False, True, True, True]
+    assert code == 0 and len(lines) == 10  # H3b: ten cases
+    assert [line["reply"]["ok"] for line in lines] == [True, True, False, True, False, True, True, True, True, True]
     assert lines[2]["reply"] == {
         "v": 1, "id": f"{3:032x}", "ok": False, "error": "analysis_failed", "detail": "RuntimeError: pyin blew up",
     }
@@ -2827,20 +2943,32 @@ def test_onsets_selftest_within_25_ms() -> None:
     from probos.audio.hearing.features import FrameTrack, segment
 
     analysis = worker.load_analysis()
-    case = next(case for case in worker.selftest_cases() if case.name == "reattack-four-notes")
-    result = analysis.analyse(case.samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
-    track = FrameTrack(
-        hop_s=result["analysis"]["hop_length"] / worker.SELFTEST_RATE,
-        f0_hz=tuple(None if math.isnan(value) else value for value in result["f0_hz"]),
-        voiced_p=tuple(result["voiced_p"]),
-        rms_dbfs=tuple(result["rms_dbfs"]),
-    )
-    notes = [note for phrase in segment(track, result["onsets_s"], gate_dbfs=worker.DEFAULT_SOUND_DBFS) for note in phrase.notes]
-    truth = case.truth["notes"]
-    assert len(notes) == len(truth) == 4, "four notes heard: none missed and none extra"
-    for heard, expected in zip(notes, truth, strict=True):
-        assert heard.midi == expected["midi"]
-        assert abs(heard.start_s - expected["start_s"]) <= 0.025, (heard.start_s, expected["start_s"])
-    silence = next(case for case in worker.selftest_cases() if case.name == "silence")
+    cases = {case.name: case for case in worker.selftest_cases()}
+
+    def heard(name: str) -> list[Any]:
+        result = analysis.analyse(cases[name].samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
+        track = FrameTrack(
+            hop_s=result["analysis"]["hop_length"] / worker.SELFTEST_RATE,
+            f0_hz=tuple(None if math.isnan(value) else value for value in result["f0_hz"]),
+            voiced_p=tuple(result["voiced_p"]),
+            rms_dbfs=tuple(result["rms_dbfs"]),
+        )
+        return [note for phrase in segment(track, result["onsets_s"], gate_dbfs=worker.DEFAULT_SOUND_DBFS) for note in phrase.notes]
+
+    # G-H2, revision 2f: every re-attack within 25 ms of the truth, with the noise at -55 dBFS and at -70 dBFS
+    for name in ("reattack-four-notes", "reattack-four-notes-noise70"):
+        notes = heard(name)
+        truth = cases[name].truth["notes"]
+        assert len(notes) == len(truth) == 4, f"{name}: four notes heard: none missed and none extra"
+        for note, expected in zip(notes, truth, strict=True):
+            assert note.midi == expected["midi"]
+            assert abs(note.start_s - expected["start_s"]) <= 0.025, (name, note.start_s, expected["start_s"])
+    # and one note per tone and no extra note, at both noise levels: the onsets the noise makes inside a steady tone split nothing
+    tones = [name for name, case in cases.items() if case.truth["kind"] == "tone"]
+    assert len(tones) == 7 and "tone-a4-noise70" in tones
+    for name in tones:
+        notes = heard(name)
+        assert [note.midi for note in notes] == [cases[name].truth["notes"][0]["midi"]], f"{name}: one note, named right"
+    silence = cases["silence"]
     quiet = analysis.analyse(silence.samples, worker.SELFTEST_RATE, *worker.SELFTEST_PITCH_HZ)
     assert not any(value > -150.0 for value in quiet["rms_dbfs"]) and quiet["onsets_s"] == []

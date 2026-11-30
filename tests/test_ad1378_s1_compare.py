@@ -24,7 +24,8 @@ from probos.audio.hearing.features import HeardNote, HeardPhrase, note_name
 
 
 def _heard(midi: int, start_s: float, dur_s: float = 0.5, cents: float = 0.0) -> HeardNote:
-    return HeardNote(note_name(midi), midi, cents, 440.0, 0.0, start_s, dur_s, -20.0, "energy")
+    # H3b: HeardNote gained timed_by; compare reads neither it nor onset, so any value stands for the note's timing
+    return HeardNote(note_name(midi), midi, cents, 440.0, 0.0, start_s, dur_s, -20.0, "energy", "onset")
 
 
 def _model(*notes: HeardNote) -> HeardPhrase:

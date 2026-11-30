@@ -104,7 +104,8 @@ GATE_MARGIN_DB = 15.0  # the suggested gate.sound_dbfs: the profile channel's no
 SELFTEST_RATE = 44100
 SELFTEST_PITCH_HZ = (175.0, 1760.0)  # the example profile's range, whatever range the operator's profile names
 SELFTEST_TONE_DBFS = -25.0  # a tone's RMS at its loudest: 20 dB above the default gate
-SELFTEST_NOISE_BELOW_DB = 30.0  # the white noise under every tone and under the sequence: -55 dBFS, 10 dB below the default gate
+SELFTEST_NOISE_BELOW_DB = 30.0  # the white noise under the first eight cases' tones and sequence: -55 dBFS, 10 dB below the default gate
+SELFTEST_QUIET_NOISE_BELOW_DB = 45.0  # the last two cases' (tone-a4-noise70, reattack-four-notes-noise70): -70 dBFS
 SELFTEST_HARMONICS = 8  # on top of the fundamental, at 1/k
 SELFTEST_ATTACK_S = 0.05
 SELFTEST_TONE_S = 3.0
@@ -588,8 +589,15 @@ def build_reply(
     ``ended_by``, ``waited_s``, ``noise_floor_dbfs``, ``peak_dbfs``, ``clipped``, ``overflows`` and ``gate_dbfs`` (the
     ``gate.sound_dbfs`` the capture was gated with, 0.1 dB; the faculty segments with it). ``frames.hop_s`` is
     ``hop_length / sample_rate``. Every number is a finite plain number. The arrays must be equal in length: a mismatch is
-    ``analysis_failed``, and more than ``MAX_FRAMES`` frames is ``unsupported`` (a reply never carries what the decoder
-    would refuse, and never silently drops the end of a phrase)."""
+    ``analysis_failed``, a ``sample_rate`` outside ``SAMPLE_RATE_RANGE`` is ``unsupported`` (a clip carries its own rate,
+    and below 4267 Hz the hop passes ``MIN_NOTE_S``), and more than ``MAX_FRAMES`` frames is ``unsupported`` (a reply
+    never carries what the decoder would refuse, and never silently drops the end of a phrase)."""
+    low, high = SAMPLE_RATE_RANGE
+    if not low <= analysis["sample_rate"] <= high:
+        raise WorkerError(
+            "unsupported",
+            f"a {analysis['sample_rate']} Hz input is outside the {low} to {high} Hz range the hearing worker analyses",
+        )
     count = len(f0_hz)
     if len(voiced_p) != count or len(rms_dbfs) != count:
         raise WorkerError("analysis_failed", f"the frame arrays differ in length: {count}, {len(voiced_p)}, {len(rms_dbfs)}")
@@ -733,20 +741,22 @@ def _harmonics(np: Any, hz: float, count: int) -> Any:
     return wave * (10.0 ** (SELFTEST_TONE_DBFS / 20.0) / math.sqrt(float((1.0 / orders**2).sum()) / 2.0))
 
 
-def _noise(np: Any, rng: Any, count: int) -> Any:
-    """White noise of exactly ``SELFTEST_NOISE_BELOW_DB`` below ``SELFTEST_TONE_DBFS``, in RMS."""
+def _noise(np: Any, rng: Any, count: int, below_db: float = SELFTEST_NOISE_BELOW_DB) -> Any:
+    """White noise of exactly ``below_db`` below ``SELFTEST_TONE_DBFS``, in RMS."""
     noise = rng.standard_normal(count)
-    return noise * (10.0 ** ((SELFTEST_TONE_DBFS - SELFTEST_NOISE_BELOW_DB) / 20.0) / math.sqrt(float(np.mean(noise * noise))))
+    return noise * (10.0 ** ((SELFTEST_TONE_DBFS - below_db) / 20.0) / math.sqrt(float(np.mean(noise * noise))))
 
 
 def _truth_note(midi: int, cents: float, start_s: float, dur_s: float) -> dict[str, Any]:
     return {"midi": midi, "cents": cents, "hz": round(midi_hz(midi, cents), 4), "start_s": start_s, "dur_s": dur_s}
 
 
-def _tone_case(np: Any, name: str, midi: int, cents: float, seed: int) -> SelftestCase:
+def _tone_case(
+    np: Any, name: str, midi: int, cents: float, seed: int, noise_below_db: float = SELFTEST_NOISE_BELOW_DB,
+) -> SelftestCase:
     count = int(round(SELFTEST_TONE_S * SELFTEST_RATE))
     attack = np.minimum(np.arange(count) / (SELFTEST_ATTACK_S * SELFTEST_RATE), 1.0)
-    noise = _noise(np, np.random.default_rng(seed), count)
+    noise = _noise(np, np.random.default_rng(seed), count, noise_below_db)
     truth = {
         "kind": "tone",
         "notes": [_truth_note(midi, cents, 0.0, SELFTEST_TONE_S)],
@@ -757,7 +767,9 @@ def _tone_case(np: Any, name: str, midi: int, cents: float, seed: int) -> Selfte
     return SelftestCase(name, (_harmonics(np, midi_hz(midi, cents), count) * attack + noise).astype(np.float32), truth)
 
 
-def _sequence_case(np: Any, seed: int) -> SelftestCase:
+def _sequence_case(
+    np: Any, seed: int, name: str = "reattack-four-notes", noise_below_db: float = SELFTEST_NOISE_BELOW_DB,
+) -> SelftestCase:
     rate = SELFTEST_RATE
     per_note = int(round(SELFTEST_NOTE_S * rate))
     lead = int(round(SELFTEST_LEAD_S * rate))
@@ -770,7 +782,7 @@ def _sequence_case(np: Any, seed: int) -> SelftestCase:
         first = lead + index * per_note
         signal[first:first + per_note] = _harmonics(np, midi_hz(midi), per_note) * envelope
         notes.append(_truth_note(midi, 0.0, _time(first / rate), SELFTEST_NOTE_S))
-    noise = _noise(np, np.random.default_rng(seed), len(signal))
+    noise = _noise(np, np.random.default_rng(seed), len(signal), noise_below_db)
     truth = {
         "kind": "sequence",
         "notes": notes,
@@ -778,7 +790,7 @@ def _sequence_case(np: Any, seed: int) -> SelftestCase:
         "tone_min_dbfs": SELFTEST_TONE_DBFS - SELFTEST_NOTE_DECAY_DB,
         "noise_dbfs": _db(block_dbfs(noise)),
     }
-    return SelftestCase("reattack-four-notes", (signal + noise).astype(np.float32), truth)
+    return SelftestCase(name, (signal + noise).astype(np.float32), truth)
 
 
 def _silence_case(np: Any) -> SelftestCase:
@@ -787,9 +799,11 @@ def _silence_case(np: Any) -> SelftestCase:
 
 
 def selftest_cases() -> list[SelftestCase]:
-    """The self-test's eight cases, in memory and deterministic: harmonic tones at MIDI 55, 62, 69 and 76 and A4 detuned by
+    """The self-test's ten cases, in memory and deterministic: harmonic tones at MIDI 55, 62, 69 and 76 and A4 detuned by
     +7 and -13 cents (3 s each, 50 ms attack), a four-note re-attacked sequence with known onsets, and 2 s of silence. The
-    tones and the sequence carry white noise 30 dB below the tone; the silence is digital zeros."""
+    tones and the sequence carry white noise 30 dB below the tone (-55 dBFS); the silence is digital zeros. Then, appended
+    after those eight, the A4 tone and the sequence again with the noise 45 dB below the tone (-70 dBFS):
+    ``tone-a4-noise70`` and ``reattack-four-notes-noise70`` (G-H2 holds at both noise levels)."""
     import numpy as np
 
     cases = [
@@ -797,6 +811,9 @@ def selftest_cases() -> list[SelftestCase]:
     ]
     cases.append(_sequence_case(np, SELFTEST_SEED + len(SELFTEST_TONES)))
     cases.append(_silence_case(np))
+    quiet_seed = SELFTEST_SEED + len(SELFTEST_TONES) + 1
+    cases.append(_tone_case(np, "tone-a4-noise70", 69, 0.0, quiet_seed, SELFTEST_QUIET_NOISE_BELOW_DB))
+    cases.append(_sequence_case(np, quiet_seed + 1, "reattack-four-notes-noise70", SELFTEST_QUIET_NOISE_BELOW_DB))
     return cases
 
 

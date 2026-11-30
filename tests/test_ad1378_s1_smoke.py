@@ -36,6 +36,8 @@ STUB_PATH = Path(__file__).resolve().parent / "fixtures" / "hearing_stub_worker.
 SELFTEST_NAMES = [
     "tone-g3", "tone-d4", "tone-a4", "tone-e5", "tone-a4-plus-7-cents", "tone-a4-minus-13-cents", "reattack-four-notes",
     "silence",
+    # H3b (D-H3-3): the worker's two cases with the noise 45 dB below the tone, appended after the original eight
+    "tone-a4-noise70", "reattack-four-notes-noise70",
 ]
 
 
@@ -144,7 +146,8 @@ LEVEL_PLAN = {"--level": {"stdout": LEVEL_LINES}}
 
 class OracleAnalysis:
     """What a perfect tracker would say about each self-test case, read off its ground truth in the worker's own case order.
-    ``change(name, result)`` may then spoil one case."""
+    ``change(name, result)`` may then spoil one case. H3b: a sequence's notes fade by the worker's own decay and are struck
+    again at their onsets, as the real cases are, because an onset splits a repeated note only across a rise in level."""
 
     def __init__(self, change: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None) -> None:
         self.cases = [(case.name, case.truth) for case in worker.selftest_cases()]
@@ -162,6 +165,8 @@ class OracleAnalysis:
         for note in truth["notes"]:
             inside = (times >= note["start_s"]) & (times < note["start_s"] + note["dur_s"])
             f0[inside], voiced[inside], rms[inside] = note["hz"], 0.95, -28.0
+            if truth["kind"] == "sequence":
+                rms[inside] = -28.0 - worker.SELFTEST_NOTE_DECAY_DB * (times[inside] - note["start_s"]) / note["dur_s"]
         result = {
             "engine_version": "oracle",
             "analysis": {
@@ -321,19 +326,22 @@ def test_the_workers_own_selftest_lines_pass_through_the_faculty(
     outcome = run_smoke(tmp_path, monkeypatch, {"--selftest": {"stdout": perfect_lines}}, "--selftest")
     assert (outcome.code, outcome.err) == (0, ""), outcome.out
     assert outcome.call == {"argv": ["--selftest"], "isolated": True}, "no --profile unless the caller named one"
-    for name in SELFTEST_NAMES[:7]:
+    for name in [*SELFTEST_NAMES[:7], *SELFTEST_NAMES[8:]]:  # every case with notes; silence is the eighth
         assert cells(outcome, name) == ("PASS", "PASS"), row(outcome, name)
     assert cells(outcome, "silence") == ("n/a", "PASS"), "no note to name"
     assert "FAIL" not in outcome.out
     assert outcome.out.splitlines()[-3:] == [
-        "G-H1 PASS: 7 of 7 cases with notes have every note named right and within 2 cents (no octave error)",
-        "G-H2 PASS: 8 of 8 cases have as many notes as were played, each re-attack within 25 ms",
+        # H3b: ten cases, nine of them with notes (the two -70 dBFS cases are new)
+        "G-H1 PASS: 9 of 9 cases with notes have every note named right and within 2 cents (no octave error)",
+        "G-H2 PASS: 10 of 10 cases have as many notes as were played, each re-attack within 25 ms",
         "self-test PASS",
     ]
     assert "tone -25.0 dBFS at its quietest, noise -55.0 dBFS, gate -45.0 dBFS" in row(outcome, "tone-a4")
     assert "A4 +7.0 cents (truth +7.0, error +0.0)" in row(outcome, "tone-a4-plus-7-cents")
     sequence = [line for line in outcome.out.splitlines() if line.strip().startswith("note ")]
-    assert len(sequence) == 4 and "(truth 0.300" in sequence[0] and "voicing" in sequence[0] and "energy" in sequence[1]
+    assert len(sequence) == 8, "the sequence at -55 dBFS and at -70 dBFS"  # H3b: the second sequence case is new
+    for first in (0, 4):
+        assert "(truth 0.300" in sequence[first] and "voicing" in sequence[first] and "energy" in sequence[first + 1]
     assert "no note heard" in row(outcome, "silence")
 
 
@@ -363,6 +371,9 @@ def split_note(result: dict[str, Any]) -> None:
 
 def late_note(result: dict[str, Any]) -> None:
     mute(result, 1.0, 1.04)
+    # H3b: an onset times a note's start, so a tracker that is late must be late with its onset too (a perfect onset at
+    # 1.0 s would start the note on time, up to START_REACH_S before the first stable frame)
+    result["onsets_s"] = [0.3, 1.04, 1.7, 2.4]
 
 
 def an_octave_up(result: dict[str, Any]) -> None:
@@ -390,7 +401,7 @@ def a_phantom_note(result: dict[str, Any]) -> None:
         ("tone-d4", a_semitone_up, "heard D#4 for MIDI 62", "FAIL", "PASS"),
         ("reattack-four-notes", drop_note, "heard 3 notes, expected 4", "PASS", "FAIL"),
         ("reattack-four-notes", split_note, "heard 5 notes, expected 4", "PASS", "FAIL"),
-        ("reattack-four-notes", late_note, "note 2: onset is +45 ms out; the limit is 25", "PASS", "FAIL"),
+        ("reattack-four-notes", late_note, "note 2: onset is +40 ms out; the limit is 25", "PASS", "FAIL"),
         ("silence", a_phantom_note, "heard 1 notes, expected 0", "n/a", "FAIL"),
     ],
 )
@@ -405,7 +416,7 @@ def test_selftest_fails_what_the_faculty_hears_wrongly(
     assert [name for name in SELFTEST_NAMES if "FAIL" not in cells(outcome, name)] == [name for name in SELFTEST_NAMES if name != case]
     summary = outcome.out.splitlines()[-3:]
     assert summary[-1] == "self-test FAIL"
-    assert (summary[0].startswith("G-H1 FAIL: 6 of 7 ") if pitch == "FAIL" else summary[1].startswith("G-H2 FAIL: 7 of 8 ")), summary
+    assert (summary[0].startswith("G-H1 FAIL: 8 of 9 ") if pitch == "FAIL" else summary[1].startswith("G-H2 FAIL: 9 of 10 ")), summary
 
 
 def test_selftest_segments_with_the_replys_own_gate_never_a_constant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -422,8 +433,13 @@ def test_selftest_segments_with_the_replys_own_gate_never_a_constant(tmp_path: P
 def test_selftest_lists_the_notes_a_failing_case_heard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lines = workers_selftest_lines(OracleAnalysis(spoiled("reattack-four-notes", split_note)))
     outcome = run_smoke(tmp_path, monkeypatch, {"--selftest": {"stdout": lines}}, "--selftest")
-    listed = [line.strip() for line in outcome.out.splitlines() if line.strip().startswith("note ")]
-    assert len(listed) == 5 and listed[0].startswith("note 1: A4 +0.0 cents, starts 0.302 s, ") and all("s long" in line for line in listed)
+    printed = outcome.out.splitlines()
+    block = printed[printed.index(row(outcome, "reattack-four-notes")) + 1:]  # H3b: the -70 dBFS sequence prints notes too
+    listed = [line.strip() for line in block[:5]]
+    assert block[5].startswith("silence "), "five notes, then the next case's row"
+    # H3b: the oracle's onset at 0.3 s times the first note, so it starts there and not at its first stable frame (0.302 s)
+    assert all(line.startswith("note ") for line in listed) and listed[0].startswith("note 1: A4 +0.0 cents, starts 0.300 s, ")
+    assert all("s long" in line for line in listed)
 
 
 @pytest.mark.parametrize(
