@@ -198,4 +198,5 @@ markers = [
     "live_llm: tests requiring live LLM backends (Ollama/Copilot proxy)",
     "slow: tests with real wall-clock waits (deselect with -m 'not slow')",
     "heavy_fixture: tests with expensive setup that should run isolated (BF #466)",
+    "process_timing(reason): the verdict depends on the host's scheduler: a real child process that must start, or work that must finish, inside a wall-clock bound; reason names the bound (BF-1030, #1967). It changes nothing in today's gates; AD-1391 (#1968) is to run these in a serial pass",
 ]
