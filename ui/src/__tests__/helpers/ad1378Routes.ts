@@ -102,10 +102,11 @@ function parseBody(body: unknown): unknown {
   }
 }
 
-function toResponse(spec: RouteSpec): Response {
+async function toResponse(spec: RouteSpec): Promise<Response> {
   const status = spec.status ?? 200;
   if (spec.blob !== undefined) {
-    return new Response(spec.blob, { status, headers: { 'Content-Type': spec.blob.type || 'application/octet-stream' } });
+    // jsdom's Blob has no stream(), which Node 22's Response asks of a Blob body: the bytes go in instead.
+    return new Response(await spec.blob.arrayBuffer(), { status, headers: { 'Content-Type': spec.blob.type || 'application/octet-stream' } });
   }
   if (spec.text !== undefined) return new Response(spec.text, { status });
   if (spec.body === undefined) return new Response(null, { status });

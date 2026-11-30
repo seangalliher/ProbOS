@@ -140,7 +140,12 @@ describe('Play', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].headers.authorization).toBe('Bearer tok-123');
     expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+    // The object URL is made from the fetched bytes. Node's Response builds its Blob in its own realm, which on Node 22 is not
+    // jsdom's `Blob`, so the check is the tag, the type and the content rather than `instanceof Blob`.
+    const fetched = createObjectURL.mock.calls[0][0];
+    expect(Object.prototype.toString.call(fetched)).toBe('[object Blob]');
+    expect(fetched.type).toBe('audio/wav');
+    expect(await fetched.text()).toBe('RIFF....WAVE');
     // The element plays the blob URL: the route itself is never its source.
     expect(player.getAttribute('src')).toBe('blob:fixture-1');
     expect(player.getAttribute('src')).not.toContain('/api/lessons');
