@@ -688,6 +688,14 @@ violations:
   rationale: Crosses the repository's stated SRP review trigger. No decomposition AD owns this class yet; frozen so a new oversized class cannot land unreviewed.
   review_by: AD-1270h closeout
 - category: srp-size
+  key: probos.events::EventType
+  triggers:
+  - lines
+  disposition: debt
+  owner: AD-1378
+  rationale: Flat event-name registry; AD-1378 S1 H4 added HEARING_MUTE_CHANGED and HEARING_LISTENING_CHANGED and the span went from 500 to 504. Size, not mixed responsibility.
+  review_by: EventType split into per-domain declarations (#1991)
+- category: srp-size
   key: probos.experience.renderer::ExecutionRenderer
   triggers:
   - lines

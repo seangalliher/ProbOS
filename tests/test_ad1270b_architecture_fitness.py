@@ -1162,10 +1162,11 @@ def test_json_report_carries_the_categories_block(tmp_path: Path) -> None:
     # fell from 508 to 500 lines; the trigger is more than 500).
     # AD-1378 S0 (M3) took it from 90 to 92: the music host's client and its worker state
     # (`MusicHostClient`, `_Worker`) are two new frozen debt rows, owner AD-1378.
+    # AD-1378 S1 H4 took it from 92 to 93: EventType re-crossed 500 lines.
     assert categories["srp-size"] == {
         "mode": "gating",
-        "current": 92,
-        "baseline": 92,
+        "current": 93,
+        "baseline": 93,
     }
     assert categories["layer-import"]["current"] == 0
     assert categories["private-access"]["mode"] == "report-only"

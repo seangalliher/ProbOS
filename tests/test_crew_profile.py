@@ -160,6 +160,68 @@ class TestProfileStore:
         store.close()
         assert store._conn is None
 
+    def test_failed_commit_leaves_nothing_pending_for_a_later_update(self, tmp_path) -> None:
+        # AD-1378 S1 (#1935): a refused COMMIT must not leave its INSERT to be committed by another agent's update.
+        import contextlib
+        import sqlite3
+        from probos.crew_profile import ProfileStore, Rank
+
+        db = tmp_path / "crew_profiles.db"
+        with contextlib.closing(ProfileStore(str(db))) as store:
+            first = store.get_or_create("agent-1")
+            store.get_or_create("agent-2")
+            assert store._conn is not None
+            store._conn.execute("PRAGMA busy_timeout=0")
+            with contextlib.closing(sqlite3.connect(str(db))) as reader:
+                # AD-1378 S1 (#1935): the cursor closes on every path; left open when the raises block fails, it keeps the file locked.
+                with contextlib.closing(reader.execute("SELECT agent_id FROM crew_profiles")) as cursor:
+                    cursor.fetchone()  # an unfinished SELECT holds a SHARED lock, so the store's COMMIT is refused
+                    first.rank = Rank.SENIOR
+                    with pytest.raises(sqlite3.OperationalError, match="locked"):
+                        store.update(first)
+            assert store._conn.in_transaction is False
+            second = store.get("agent-2")
+            assert second is not None
+            second.rank = Rank.COMMANDER
+            store.update(second)
+            store.close()
+            with contextlib.closing(ProfileStore(str(db))) as reopened:
+                agent_1, agent_2 = reopened.get("agent-1"), reopened.get("agent-2")
+        assert agent_1 is not None and agent_2 is not None
+        assert agent_1.rank != Rank.SENIOR  # the refused write did not become durable later
+        assert agent_2.rank == Rank.COMMANDER
+
+    def test_refused_insert_leaves_nothing_pending_for_a_later_update(self, tmp_path) -> None:
+        # AD-1378 S1 (#1935): a write refused at the INSERT (an IntegrityError, not an OperationalError) must also be rolled back.
+        import contextlib
+        import sqlite3
+        from probos.crew_profile import ProfileStore, Rank
+
+        db = tmp_path / "crew_profiles.db"
+        with contextlib.closing(ProfileStore(str(db))) as store:
+            first = store.get_or_create("agent-1")
+            store.get_or_create("agent-2")
+            assert store._conn is not None
+            store._conn.execute(
+                "CREATE TRIGGER refuse_one BEFORE INSERT ON crew_profiles WHEN new.agent_id = 'agent-1' "
+                "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            )
+            assert store._conn.in_transaction is False
+            first.rank = Rank.SENIOR
+            with pytest.raises(sqlite3.IntegrityError, match="refused"):
+                store.update(first)
+            assert store._conn.in_transaction is False
+            second = store.get("agent-2")
+            assert second is not None
+            second.rank = Rank.COMMANDER
+            store.update(second)
+            store.close()
+            with contextlib.closing(ProfileStore(str(db))) as reopened:
+                agent_1, agent_2 = reopened.get("agent-1"), reopened.get("agent-2")
+        assert agent_1 is not None and agent_2 is not None
+        assert agent_1.rank != Rank.SENIOR  # the refused write did not become durable later
+        assert agent_2.rank == Rank.COMMANDER
+
 
 class TestSeedProfiles:
     def test_load_seed_builder(self) -> None:

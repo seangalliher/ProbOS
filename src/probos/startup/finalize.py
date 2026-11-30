@@ -288,6 +288,56 @@ def _wire_music(*, runtime: Any, config: "SystemConfig") -> bool:
     return True
 
 
+def _wire_hearing(*, runtime: Any, config: "SystemConfig") -> bool:
+    """AD-1378 S1 (#1935): build the hearing listener and the mute control.
+
+    Off unless ``config.hearing.enabled``; off or on, both runtime attributes exist, and off they are ``None``. The control
+    reads and writes the Captain's mute in ``runtime.profile_store`` and reports through ``runtime.emit_event``. Starts
+    nothing: the worker starts on the first listen. The tool itself is registered and offered per run by
+    ``WorkItemAgenticExecutor``.
+    """
+    runtime.hearing_listener = None  # public attributes (Wave 5 convention #1)
+    runtime.hearing_control = None
+    cfg = getattr(config, "hearing", None)
+    if getattr(cfg, "enabled", False) is not True:
+        return False
+    profiles = getattr(runtime, "profile_store", None)
+    if profiles is None:
+        logger.warning(
+            "AD-1378: hearing is enabled but the runtime has no crew profile store, so the Captain's mute could not be "
+            "kept; hearing stays off"
+        )
+        return False
+
+    from probos.audio.hearing.control import HearingControl, iso_z
+    from probos.audio.hearing.listener import HearingListener
+
+    control = HearingControl(runtime.emit_event, profiles=profiles)
+    runtime.hearing_listener = HearingListener(python_path=cfg.python_path, profile_path=cfg.profile_path)
+    runtime.hearing_control = control
+    registry = getattr(runtime, "registry", None)
+    callsigns = getattr(runtime, "callsign_registry", None)
+    crew = list(registry.all()) if registry is not None else []
+    for role in cfg.crew_allowlist:
+        callsign = (callsigns.get_callsign(role) if callsigns is not None else "") or "(no crew member)"
+        states: list[str] = []
+        for member in sorted((a for a in crew if getattr(a, "agent_type", None) == role), key=lambda a: str(a.id)):
+            state = control.state(member.id)
+            if state.problem is not None:
+                states.append("profile missing: treated as muted")
+            elif state.muted:
+                states.append(f"hearing muted since {iso_z(state.mute_changed_at)}" if state.mute_changed_at else "hearing muted")
+            else:
+                states.append("hearing on")
+        logger.info(
+            "AD-1378: hearing built, nothing started (the worker starts on the first listen); %s (%s): %s",
+            role,
+            callsign,
+            ", ".join(states) or "profile missing: treated as muted",
+        )
+    return True
+
+
 def _wire_classification_gate(*, runtime: Any, config: "SystemConfig") -> bool:
     """AD-530 v1: Wire ClassificationGate observational disclosure gate."""
     cfg = getattr(config, "classification_gate", None)
@@ -4284,6 +4334,7 @@ async def finalize_startup(
         logger.info("AD-525: Creative Expression v1 wired during finalization")
 
     _wire_music(runtime=runtime, config=config)  # after the creative writer it records through; logs its own line
+    _wire_hearing(runtime=runtime, config=config)  # after the crew profile store it reads the mute from; logs its own lines
 
     if _wire_classification_gate(runtime=runtime, config=config):
         logger.info("AD-530: ClassificationGate v1 built, not invoked (BF-927, #1657)")

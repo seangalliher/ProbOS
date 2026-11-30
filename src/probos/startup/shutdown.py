@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 from probos.crew_utils import is_crew_agent
 from probos.audio.expressive.host_client import MusicHostClient
+from probos.audio.hearing.control import HearingControl
+from probos.audio.hearing.listener import HearingListener
 from probos.audio.tts.resident import VoiceSynthesisService
 from probos.execution.long_runs import LONG_RUN_SETTLE_SECONDS, LongRunService
 from probos.execution.workspace_results import resolve_workspace_results
@@ -135,6 +137,22 @@ def _close_music_host(runtime: Any) -> None:
         client.close()
     except Exception:
         logger.warning("AD-1378: music host close failed", exc_info=True)
+
+
+def _close_hearing(runtime: Any) -> None:
+    """AD-1378 S1 (#1935): end a listen in flight, then stop the hearing listener.
+
+    Synchronous and idempotent; never raises, and a failure to close the control does not skip the listener. The control
+    goes first: it kills the live listen and reports ``listening: false`` with ``ended_by: "shutdown"``. The Captain's mute
+    is not touched. A runtime without them (hearing off) has nothing to stop.
+    """
+    for part, kind in ((getattr(runtime, "hearing_control", None), HearingControl), (getattr(runtime, "hearing_listener", None), HearingListener)):
+        if not isinstance(part, kind):
+            continue
+        try:
+            part.close()
+        except Exception:
+            logger.warning("AD-1378 S1: hearing %s close failed", kind.__name__, exc_info=True)
 
 
 def _close_attachment_store(runtime: Any) -> None:
@@ -1683,6 +1701,7 @@ async def shutdown(
     # BF-918: stop the resident Piper processes and the voice executor.
     _close_voice_synthesis(runtime)
     _close_music_host(runtime)
+    _close_hearing(runtime)  # the control first: it ends a listen in flight; the listener's worker dies with it
 
     # AD-733-1: Stop attachment retention reaper.
     if hasattr(runtime, 'attachment_reaper') and runtime.attachment_reaper is not None:

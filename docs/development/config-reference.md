@@ -2091,6 +2091,18 @@ AD-1378 (#1935) S0 -- the music host behind the expressive-output faculty and th
 | `host_config_path` | `str` | `'tools/musichost/host.json'` | — |  |
 | `max_phrase_seconds` | `float` | `45.0` | > 0.0, ≤ 120.0 |  |
 
+## `hearing`
+
+AD-1378 (#1935) S1 -- the hearing faculty's worker and the listen_to_sound tool, off by default. The Captain's mute is runtime state in the crew profile, not config.
+
+| Field | Type | Default | Bounds | Description |
+|---|---|---|---|---|
+| `enabled` | `bool` | `False` | — |  |
+| `crew_allowlist` | `list[str]` | `[]` | — |  |
+| `python_path` | `str` | `'tools/hearing/venv/Scripts/python'` | — |  |
+| `profile_path` | `str` | `'tools/hearing/hearing.json'` | — |  |
+| `max_listen_seconds` | `float` | `30.0` | ≥ 1.0, ≤ 60.0 |  |
+
 ## `spatial_explorer`
 
 AD-520: Spatial Knowledge Explorer (Phase 1 Knowledge Graph View + Phase 2 Spatial Ship Layout).

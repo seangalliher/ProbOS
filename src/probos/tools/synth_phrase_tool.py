@@ -25,6 +25,7 @@ from probos.audio.expressive.phrase import COUNT_IN_MAX, MAX_NOTE_BEATS, MAX_NOT
 from probos.audio.expressive.protocol import SILENT_DBFS
 from probos.skills.violin.intent import INTENT_CHOICES, INTENT_DEFAULTS, MAX_MARKS, NOTE_MARKS, read_take_request
 from probos.skills.violin.performer import Performance, perform
+from probos.tools.conversation_scope import in_conversation_thread
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 
 if TYPE_CHECKING:
@@ -99,23 +100,6 @@ def allowlisted_agent_type(runtime: Any, agent_id: str) -> str | None:
         return None
     agent_type = getattr(registry.get(agent_id), "agent_type", None)
     return agent_type if type(agent_type) is str and agent_type in allowlist else None
-
-
-async def in_conversation_thread(runtime: Any, agent_id: str, thread_id: object) -> bool:
-    """D12: ``thread_id`` names a stored chat thread the agent is in; false for anything unreadable (it fails closed)."""
-    store = getattr(runtime, "chat_thread_store", None)
-    if store is None or type(agent_id) is not str or not agent_id or type(thread_id) is not str or not thread_id:
-        return False
-    try:
-        thread = await asyncio.to_thread(store.get_thread, thread_id)
-    except Exception:
-        logger.warning("AD-1378: thread %s could not be read to confirm the conversation; nothing is played", thread_id, exc_info=True)
-        return False
-    if thread is None:
-        return False
-    from probos.threads import thread_includes_agent
-
-    return thread_includes_agent(thread, agent_id)
 
 
 def _not_played(reason: str, message: str | None = None) -> _Answer:

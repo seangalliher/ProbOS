@@ -164,22 +164,23 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 74, len(found)
+    assert len(found) == 75, len(found)  # AD-1378 S1 (#1935): + audio/hearing/listener.py (74 -> 75)
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 69, "OutsideRuntime": 2}, kinds
+    assert kinds == {"Pending M3e4d": 3, "System": 70, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935): System 69 -> 70
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
+        # AD-1378 S1 (#1935) (hearing/listener.py): rmtree +1 (_remove_directory), open +1 (the stderr file).
         "write_text": 58,
         "write_bytes": 7,
         "unlink": 67,
-        "rmtree": 15,
+        "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
         "replace": 25,
         "rename": 2,
-        "open": 18,
+        "open": 19,
         "fdopen": 10,
         "write": 2,
         "link": 4,
