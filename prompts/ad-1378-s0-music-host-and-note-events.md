@@ -7,7 +7,7 @@
 
 **One line:** Ezri plays a phrase on a synthesizer voice (the Captain's SWAM Violin 3, a modelled VST3 instrument) from note events and a musical intent. The phrase goes through a general **expressive-output faculty** (`probos.audio.expressive`: note events, musical time, named controller curves, and a supervised operator-installed host process) and is shaped by the **violin skill** she is acquiring (`probos.skills.violin`: the intent vocabulary, the performer rules, the practice record). Each take is recorded in Ship's Records next to her note events, her intent and the rules version, with the Captain's next words in the thread, verbatim, as his verdict.
 
-**Status:** draft, **revision 3d**. M1 (`ea71ff67`), M1b (`ce6cff6c`), M2 (`90eafb19`) and M3 (`841b03f5`) are committed. M3b (the seams move) is built and in review; M4, M5 and M6 build from this revision. The spike reported on 2026-11-29 (section 4). Only three things remain open: G-B8 (legato, judged by ear), G-B13 (latency alignment, measured in M6), and the Captain's go for A2, A3 and A5 (section 4). **Owning issue:** #1935, which stays open for S1, S2, solo practice and the Captain's live check. Commits say `Refs #1935.` and never use a closing keyword.
+**Status:** draft, **revision 3e**. M1 (`ea71ff67`), M1b (`ce6cff6c`), M2 (`90eafb19`) and M3 (`841b03f5`) are committed. M3b (the seams move) is built and in review; M4, M5 and M6 build from this revision. The spike reported on 2026-11-29 (section 4). Only three things remain open: G-B8 (legato, judged by ear), G-B13 (latency alignment, measured in M6), and the Captain's go for A2, A3 and A5 (section 4). **Owning issue:** #1935, which stays open for S1, S2, solo practice and the Captain's live check. Commits say `Refs #1935.` and never use a closing keyword.
 **Dependencies:** BF-1012 (#1899) is merged. S0 needs nothing from BF-1018 (#1927). S2 ships with its one BF-1018 test marked as waiting if BF-1018 has not merged, and never works around the decay (section 19, revision 3b).
 **Verified at:** revision 1 at `38e5de63`; revision 2 at `9ae5c29a`. Revision 3 at this worktree's HEAD `9ae5c29a`, with `origin/main` now at `3ac56582` (that range touches only `THIRD_PARTY_LICENSES.md`, +9 lines at :34, and `pyproject.toml` floors; section 23). The code in flight was read in `D:\ProbOS-worktrees\speech-ad1378`.
 **AD number:** AD-1378 is allocated (#1935). This revision allocates no new AD or BF. The same-pitch defect (D20) is in unmerged code and is repaired inside its milestone.
@@ -57,6 +57,16 @@
 |---|---|---|---|
 | R20 | **`validate_phrase` takes the keys its caller reads itself.** Revision 3c's rule (copy `raw`, strip `intent` and each note's `marks`, validate the rest) cannot give the "same text for the same input" property: four faculty sentences list the keys a request may carry, and a strip drops `intent` and `marks` from those lists. `validate_phrase(raw, *, pitch_range, max_seconds, caller_parameters=(), caller_note_keys=())` allows and lists the caller's keys after its own and never reads them; `read_take_request` passes `("intent",)` and `("marks",)`, copies and strips nothing, and still validates the faculty's part first. The faculty names no skill key. Three mutation rows (X26 to X28). | sections 3b, 7, 11 (3b), 12, 13 | the Architect, option A of four (the Builder's reading) |
 | R21 | **`perform` refuses marks that are not one per note:** `ValueError` when `len(interpretation.marks) != len(phrase.notes)` (two internal components disagreeing on an invariant the contract already states). `_quoted` and `_list` stay private in both modules. | section 7b | the Architect, M3b readings (a) and (b) |
+
+### Revision 3e (2026-11-29; the Architect's D9 decision at M4b, plus two measured facts; text only, no code of its own)
+
+**Amended by:** the HXI-lane orchestrator, 2026-11-29 ~20:55 MST, applying the Architect's decision (`arch-m4b-d9-answer.txt`, `claude-architect` session `44768344-83a1-4f3b-a0ad-aea386f243b2`). The D9 wording is the Architect's.
+
+| # | Change | Where | Source |
+|---|---|---|---|
+| R22 | **D9 narrows to the Captain's own words.** `role == "captain"` is not proof of authorship: AD-839 (`cognitive_agent.py:2314-2322`) posts a work item's agent-authored title and description as `role="captain"` with `metadata.source == "work_item_dispatch"`. A message is bound only when `role == "captain"` and its `metadata` is a mapping whose `source` is absent or in `CAPTAIN_SOURCES = {inline_callsign, multi_agent_chat, captain_chat_vision}`; every other `role="captain"` row is skipped without using a slot. The `ThreadMessage` Protocol gains `metadata`. It fails closed (a new Captain channel that sets a `source` is added on purpose). Property 6, the guards and two mutation rows (X5b, X5c) follow. **S2 inherits the same rule** (its D13 says the verdict stays S0's mechanism); S2's P1 is amended in its own contract. A spoken verdict that posts through the chat route with no `source` binds as it stands; if the speech HXI ever adds a `source` to spoken posts, it must add that value to `CAPTAIN_SOURCES`. | sections 5 (D9), 9, 13, 14 | the Architect, option B of four (an allow-list that fails closed) |
+| R23 | **The section 6 example `instrument_path` is the measured path** on this machine (`C:/Program Files/Common Files/VST3/SWAM/Strings/SWAM Violin 3.vst3/Contents/x86_64-win/SWAM Violin 3.vst3`), which the spike scripts use and the worker's `load_host_config` accepts; the earlier example (without `SWAM/Strings/`) was refused by it. M6c's installer block and its test already use the measured path. | section 6 | the orchestrator, from M6c's finding; the Architect agreed |
+| R24 | **numpy is a ProbOS core dependency** (`pyproject.toml:86`); only `pedalboard` and `sounddevice` are operator-only, GPL-boundary packages. M6b's `test_engine_imports_stay_inside_the_loader` therefore forbids those two outside the loader's body and does not forbid numpy. The wire `tail_s` may be 0.0: the engine passes `plan_render` a `total_s` strictly past the last event (or maps the refusal to `render_failed`). | sections 11 (M6), 12 | the orchestrator, from M6c's and M6a's findings; the Architect agreed on numpy |
 
 Two markers are used. `SPIKE-DEPENDENT` now marks only G-B8 and G-B13. `CAPTAIN-ANSWER` marks a question asked on #1935; the contract uses the stated default until he answers.
 
@@ -211,7 +221,7 @@ The orchestrator ran it with the Captain's installed plug-in, from a scratch fol
 | D6 | The click is rendered by the worker into the same buffer as the instrument, sample-aligned (after the G-B13 compensation, D21), at `click.level_dbfs` (default -18). | One clock. |
 | D7 | Config `music` (`MusicConfig`), **off by default**: `enabled: false`, `crew_allowlist: []`, `python_path`, `host_config_path`, `max_phrase_seconds: 45`. Unchanged by the seams. | P12. |
 | D8 | "Creative, no write or approval effects": as revision 2 (the only effect is sound; the service writes the record; no approval on its one route; withheld from plan mode, confined work and child runs; `critical` by omission; serial). | P8. |
-| D9 | The verdict comes from the chat thread: as revision 2. | Honest and verbatim. |
+| D9 | The verdict comes from the chat thread, as in revision 2, **narrowed in revision 3e to the Captain's own words.** A message is bound only when `role == "captain"` **and** its `metadata` is a mapping whose `source` is absent or is in `CAPTAIN_SOURCES` (`inline_callsign`, `multi_agent_chat`, `captain_chat_vision`: the HXI chat routes, measured 2026-11-29; the Captain's DM path writes no `source`). Every other `role="captain"` row is skipped, notably AD-839's work-item dispatch (`source: "work_item_dispatch"`: an agent-authored title and description, `cognitive_agent.py:2314-2322`). This fails closed: a new Captain channel that sets a `source` is added to the set on purpose, and until then its messages are not bound. A skipped row does not use up one of the three verdict slots. | Honest and verbatim; nothing an agent wrote is attributed to him. |
 | D10 | One record entry per take. | Bounded size. |
 | D11 | **Audio retention: answered (2026-11-29, section 4a).** **S0 reads no input and writes no audio**: no capture, no file, no audio field in protocol v1, `audio_kept: false`, `recording: null`. S1 inherits the input routing and its three test cases. S2 inherits storage, management, deletion and the retention guards. SP inherits "existing recordings only". | The Captain's answers. Nothing in them forces anything into S0. |
 | D12 | The tool refuses unless the context's `thread_id` names a chat thread whose `participants` include the agent. | Keeps a scheduled run from playing through his headphones. |
@@ -274,7 +284,7 @@ The orchestrator ran it with the Captain's installed plug-in, from a scratch fol
 **`host.json` v1** (read only by the worker; validated at start; exit 2 naming the first bad key):
 ```json
 {"v": 1, "engine": "pedalboard",
- "instrument_path": "C:/Program Files/Common Files/VST3/SWAM Violin 3.vst3/Contents/x86_64-win/SWAM Violin 3.vst3",
+ "instrument_path": "C:/Program Files/Common Files/VST3/SWAM/Strings/SWAM Violin 3.vst3/Contents/x86_64-win/SWAM Violin 3.vst3",
  "instrument_state_path": null,
  "parameters": {},
  "output": {"device": "Analog (3+4) (RME Babyface Pro)", "channels": [1, 2], "exclusive": false, "sample_rate": null},
@@ -412,7 +422,7 @@ Every curve gets a point at 0.0. `expression`, `bow_pressure` and `vibrato_depth
   ```
   The record's `phrase.intent` and `notes[].marks` come from the `Interpretation`, with defaults filled. **What stays out:** audio bytes and audio paths; the curve points (they can be reproduced, and each has a hash); the plug-in state bytes (only the setup hash).
 - **What S1, S2 and SP extend:** S1 fills `measured`. S2 fills `round`, `session` and **`recording`** (S2 decides its shape; recommended: a recording id under the vessel's data directory, plus `removed_by_captain_at` once he deletes it, never an absolute path). SP fills `practice`. A field that becomes required bumps `v` to 2, and readers treat a missing field as null.
-- **Guards:** the service never writes `text` it did not read from the thread store, never accepts verdict text from the agent, never writes audio bytes or an audio path, and in S0 always writes `"recording": null`.
+- **Guards:** the service never writes `text` it did not read from the thread store, never accepts verdict text from the agent, never binds a `role="captain"` row whose source is not the Captain's (revision 3e), never writes audio bytes or an audio path, and in S0 always writes `"recording": null`.
 
 ## 10. Files and placement
 
@@ -591,6 +601,8 @@ The broad gate runs once for S0, after C6's findings are repaired and the last c
 | X3 | Drop `plan_mode_tool_ids is None` | `test_absent_in_plan_mode` (may survive as the expected defence-in-depth survivor) |
 | X4 | Drop `confinement is None` | `test_absent_under_confinement` |
 | X5 | Bind verdict messages of any role | `test_verdict_ignores_agent_and_system_roles` |
+| X5b | Bind a `role="captain"` row of any `source` (revision 3e) | `test_verdict_skips_captain_role_rows_from_other_sources` |
+| X5c | Refuse a `role="captain"` row that has no `source` (revision 3e) | `test_verdict_binds_captain_rows_without_a_source_or_from_a_captain_source` |
 | X6 | Leave the count-in out of the duration cap | `test_total_seconds_counts_count_in_and_tail` |
 | X7 | Skip `stop` on caller cancellation | `test_cancelled_caller_sends_stop_and_reraises` |
 | X8 | Report `played` after a crash | `test_crash_mid_play_is_host_failed_and_next_call_restarts`, the e2e crash test |
@@ -626,7 +638,7 @@ The broad gate runs once for S0, after C6's findings are repaired and the last c
 > 3. `play_synth_phrase` is in none of `PLAN_MODE_TOOL_IDS`, `ROUTINE_TOOL_IDS`, `ELEVATED_TOOL_IDS` or `PARALLEL_SAFE_TOOL_IDS`.
 > 4. A crash, hang or missing instrument leaves the vessel running, answers `not_played` with a plain sentence and never reports `played`; the restart budget stops reload loops.
 > 5. No audio bytes or audio paths are written; `audio_kept` is false and `recording` is null.
-> 6. Verdict text comes only from `role == "captain"` messages in the take's window, verbatim.
+> 6. Verdict text comes only from `role == "captain"` messages in the take's window whose `metadata.source` is absent or in `CAPTAIN_SOURCES`, verbatim (revision 3e).
 > 7. Every string the agent or the Captain sees says "synthesizer voice"; none says she plays the violin or heard the phrase.
 > 8. Blocking pipe I/O never runs on the event loop or the voice executor; `close()` is idempotent and called at shutdown.
 > 9. The decoder checks exact types and the version; one bad line cannot crash the client.
