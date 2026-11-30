@@ -11,7 +11,7 @@
   ],
   "watch": {
     "issue": 1967,
-    "after_commit": null,
+    "after_commit": "53fb5cfd68514e87c90a8b603abb086890e17078",
     "required_consecutive_runs": 20,
     "rule": "Count the 20 consecutive canonical full-suite wrapper runs after after_commit (the BF-1030 merge commit): any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails and then passes on one tested_tree inside that window reopens #1967; it gets no new BF."
   },
@@ -22,8 +22,8 @@
       "class": "R",
       "marked": false,
       "repaired_by": [],
-      "issue": 1876,
-      "mechanism": "An xdist worker crashed during setup of this test: on 2026-11-04 (8 workers), and twice on 2026-11-24 (gw5, then gw1, at 16 workers, each with an internal error). The cause was not recorded: the worker-exit log (BF-1006) did not exist yet.",
+      "issue": 1523,
+      "mechanism": "Recorded as a pytest-timeout kill (180 s; its thread method ends the worker with os._exit(1), which xdist reports as a crashed worker): twice on 2026-11-24 at 16 workers, in BF-981's gates, where the order of the deaths matched each worker's last test directory plus 180 s; and on 2026-11-04 at 8 workers, inferred from the same run family, in which an outside monitor logged exit code 1 at exactly 180 s for two other tests. Item F-757 of #1523 (comments 6624551722, 6625137993 and 7136234751) records the cause: the gate's workers wait on synchronous-write latency, and above about four syncing writers every drive falls to a 30 ms regime. The comment gives 18.4 s for this test when its file runs alone and 31.8 s in the last green gate. Not repaired: record only. Since BF-1006 (#1870) the worker-exit log (<stem>.workers.jsonl) attributes a lost worker.",
       "evidence": [
         {
           "tree": "2cdd6db0b5b802fe2a1b00c8398e571b937a0b2b",
@@ -655,8 +655,8 @@
       "class": "R",
       "marked": false,
       "repaired_by": [],
-      "issue": 1876,
-      "mechanism": "An xdist worker crashed during setup (8 workers, 2026-11-04, the same run family as the ad1195 crash). The cause was not recorded.",
+      "issue": 1523,
+      "mechanism": "pytest-timeout (180 s; its thread method ends the worker with os._exit(1)) ended the worker that was running this test (8 workers, 2026-11-04, the same run family as the ad1195 crash): an outside monitor logged exit code 1, exactly 180 s after the test's directory appeared. Item F-757 of #1523 (comment 6625137993) records the cause: the gate's workers wait on synchronous-write latency. Not repaired: record only. Since BF-1006 (#1870) the worker-exit log (<stem>.workers.jsonl) attributes a lost worker.",
       "evidence": [
         {
           "tree": "2cdd6db0b5b802fe2a1b00c8398e571b937a0b2b",
