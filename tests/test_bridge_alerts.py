@@ -1,5 +1,9 @@
 """Tests for Bridge Alert Service (AD-410)."""
 
+import logging
+import time
+from types import SimpleNamespace
+
 import pytest
 from unittest.mock import MagicMock, AsyncMock
 
@@ -415,6 +419,102 @@ class TestAlertDelivery:
 
         # No Captain notification for info severity
         notify_fn.assert_not_called()
+
+    async def test_delivery_reports_whether_the_thread_was_posted(self):
+        """BF-1009: True only for a created thread; no Ward Room, no channel or a failed post is False."""
+        ward_room, event_log = _bf1009_ward_room(), MagicMock(spec=EventLog)
+        event_log.log = AsyncMock()
+        alert = _bf1009_alert()
+
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is True
+        assert await _bf1009_router(None, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        ward_room.get_channel_by_type = AsyncMock(return_value=None)
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        ward_room = _bf1009_ward_room()
+        ward_room.create_thread = AsyncMock(side_effect=RuntimeError("database is locked"))
+        assert await _bf1009_router(ward_room, event_log, MagicMock()).deliver_bridge_alert(alert) is False
+        event_log.log.assert_awaited_once()  # only the posted alert has its audit row
+
+    @pytest.mark.parametrize("failure", ["notification", "audit row"])
+    async def test_a_failure_after_the_post_still_reports_it_posted(self, failure, caplog):
+        """BF-1009: after the thread is created, a failed notification or audit row is logged; the call is True."""
+        ward_room, event_log = _bf1009_ward_room(), MagicMock(spec=EventLog)
+        event_log.log = AsyncMock(side_effect=RuntimeError("events.db is locked") if failure == "audit row" else None)
+        notify_fn = MagicMock(side_effect=RuntimeError("no Captain session") if failure == "notification" else None)
+        caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
+
+        assert await _bf1009_router(ward_room, event_log, notify_fn).deliver_bridge_alert(_bf1009_alert()) is True
+
+        ward_room.create_thread.assert_awaited_once()
+        notify_fn.assert_called_once()
+        event_log.log.assert_awaited_once()  # a failed notification does not skip the audit row
+        assert any(
+            r.name == "probos.ward_room_router" and "records_history_stopped" in r.getMessage() for r in caplog.records
+        )
+
+    @pytest.mark.parametrize("lookup", ["stored", "not stored", "lookup raises"])
+    async def test_a_post_that_raises_is_looked_up_and_counts_only_when_stored(self, lookup, caplog):
+        """BF-1009: create_thread can raise after its commit; only a thread the lookup finds counts as posted."""
+        title = "[ALERT] Ship's Records git: history has stopped"
+        later, earlier = time.time() + 60.0, time.time() - 60.0
+        near_misses = [  # each differs from the posted thread in one field
+            SimpleNamespace(author_id="captain", title=title, created_at=earlier),
+            SimpleNamespace(author_id="captain", title="[ALERT] Another alert", created_at=later),
+            SimpleNamespace(author_id="crew-1", title=title, created_at=later),
+        ]
+        stored = [SimpleNamespace(author_id="captain", title=title, created_at=later)] if lookup == "stored" else []
+        ward_room, event_log, notify_fn = _bf1009_ward_room(), MagicMock(spec=EventLog), MagicMock()
+        event_log.log = AsyncMock()
+        ward_room.create_thread = AsyncMock(side_effect=RuntimeError("the thread-created listener failed"))
+        ward_room.list_threads = AsyncMock(
+            return_value=near_misses + stored,
+            side_effect=RuntimeError("database is locked") if lookup == "lookup raises" else None,
+        )
+        caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
+
+        posted = await _bf1009_router(ward_room, event_log, notify_fn).deliver_bridge_alert(_bf1009_alert())
+
+        ward_room.list_threads.assert_awaited_once_with("ship-ch")
+        assert posted is (lookup == "stored")
+        assert (notify_fn.call_count, event_log.log.await_count) == ((1, 1) if lookup == "stored" else (0, 0))
+        messages = [r.getMessage() for r in caplog.records if r.name == "probos.ward_room_router"]
+        assert any("WR post failed" in m for m in messages) is (lookup != "stored")
+        assert any("raised after its commit" in m for m in messages) is (lookup == "stored")
+
+
+def _bf1009_alert() -> BridgeAlert:
+    return BridgeAlert(
+        id="bf1009", severity=AlertSeverity.ALERT, source="records_history_watch",
+        alert_type="records_history_stopped", title="Ship's Records git: history has stopped",
+        detail="index.lock: present for 120 min", department="engineering", dedup_key="records_history:stopped",
+    )
+
+
+def _bf1009_ward_room() -> MagicMock:
+    ship_channel = MagicMock()
+    ship_channel.id = "ship-ch"
+    ward_room = MagicMock(spec=WardRoomService)
+    ward_room.get_channel_by_type = AsyncMock(return_value=ship_channel)
+    ward_room.get_channel_by_department = AsyncMock(return_value=None)
+    ward_room.create_thread = AsyncMock()
+    return ward_room
+
+
+def _bf1009_router(ward_room, event_log, notify_fn) -> WardRoomRouter:
+    return WardRoomRouter(
+        ward_room=ward_room,
+        registry=MagicMock(spec=AgentRegistry),
+        intent_bus=MagicMock(spec=IntentBus),
+        trust_network=MagicMock(spec=TrustNetwork),
+        ontology=None,
+        callsign_registry=MagicMock(spec=CallsignRegistry),
+        episodic_memory=None,
+        event_emitter=MagicMock(),
+        event_log=event_log,
+        config=SystemConfig(),
+        notify_fn=notify_fn,
+        proactive_loop=None,
+    )
 
 
 # ---------------------------------------------------------------------------

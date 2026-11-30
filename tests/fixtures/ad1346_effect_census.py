@@ -140,6 +140,7 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/episodic_health.py", "check_episodic_health"): (1, System(SHIP, "ProbOS's own probe module")),
     ("src/probos/execution/authority.py", "_ManifestPreparer._repository_binding"): (3, System(SHIP, "the protected execution authority's manifest git")),
     ("src/probos/integrations/mcp_bridge/transport.py", "StdioTransport.start"): (1, System(SHIP, "an operator-approved MCP server")),
+    ("src/probos/knowledge/records_git_reading.py", "_git_read_sync"): (1, System(SHIP, "read-only git status/log on the records repo, for probos doctor and the records-history watch (BF-1009)")),
     ("src/probos/knowledge/records_store.py", "RecordsStore._git_sync"): (1, System(SHIP, "git on the records repo")),
     ("src/probos/knowledge/store.py", "KnowledgeStore._git_run"): (1, System(SHIP, "git on the knowledge repo")),
     ("src/probos/worktree_manager.py", "WorktreeManager._run_git"): (1, System(SHIP, "git worktree verbs")),
@@ -147,7 +148,6 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/__main__.py", "_ensure_ollama"): (1, OutsideRuntime("ollama serve")),
     ("src/probos/__main__.py", "_check_nats"): (1, OutsideRuntime("nats-server")),
     ("src/probos/__main__.py", "_cmd_reset"): (2, OutsideRuntime("git add and commit during probos reset")),
-    ("src/probos/doctor/checks/records_git_check.py", "_git_read_sync"): (1, OutsideRuntime("git status/log for probos doctor's records_git check")),
     ("src/probos/doctor/checks/sandbox_check.py", "_docker_info_sync"): (1, OutsideRuntime("docker info for probos doctor")),
 }
 
