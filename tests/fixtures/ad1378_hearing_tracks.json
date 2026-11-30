@@ -1,0 +1,131 @@
+{
+  "about": "Hand-made frame tracks for tests/test_ad1378_s1_features.py (AD-1378 S1, H1). Every track has hop_s 0.01 and a gate of -50 dBFS. A run is [frames, f0_hz or null, voiced_p, rms_dbfs]; the test file expands the runs into frames. The expected notes were derived by hand from section 9 of prompts/ad-1378-s1-hearing-the-violin.md, as each track's derivation lines show, not produced by the code under test.",
+  "hop_s": 0.01,
+  "gate_dbfs": -50.0,
+  "tracks": {
+    "open_a": {
+      "runs": [[20, null, 0.0, -90.0], [300, 440.7631, 0.95, -20.0], [20, null, 0.0, -90.0]],
+      "onsets_s": [0.2],
+      "derivation": [
+        "Frames 0-19 are silent, 20-319 are stable (300 frames), 320-339 are silent.",
+        "Frame 20 starts a note after the silence at the start of the track (voicing). The onset at 0.2 s lies within one hop of frames 19-21 and is spent by that start, so frame 21 starts nothing.",
+        "All 300 frames are 440.7631 Hz, so none is more than 50 cents from the running median. Three silent frames end the note at frame 319.",
+        "start = 20 x 0.01 = 0.2 s. dur = (319 - 20 + 1) x 0.01 = 3.0 s.",
+        "Pitch frames: drop the first ceil(0.05 / 0.01) = 5 and the last ceil(0.03 / 0.01) = 3 frames, leaving 292 (at least 5). Median 440.7631 Hz. 440 x 2^(3/1200) = 440.7631 Hz, so the pitch is +3.0 cents from A4 (MIDI 69). Spread 0. Level: the median of 300 x -20.0 is -20.0."
+      ],
+      "phrases": [
+        {
+          "start_s": 0.2,
+          "end_s": 3.2,
+          "notes": [
+            {"note": "A4", "midi": 69, "cents": 3.0, "pitch_hz": 440.7631, "pitch_spread_cents": 0.0, "start_s": 0.2, "dur_s": 3.0, "level_dbfs": -20.0, "onset": "voicing"}
+          ]
+        }
+      ]
+    },
+    "rebowed": {
+      "runs": [
+        [10, null, 0.0, -90.0],
+        [50, 440.0, 0.95, -22.0],
+        [1, null, 0.1, -70.0],
+        [50, 440.0, 0.95, -20.0],
+        [2, null, 0.1, -70.0],
+        [50, 440.0, 0.95, -18.0],
+        [1, null, 0.1, -70.0],
+        [50, 440.0, 0.95, -21.0],
+        [10, null, 0.0, -90.0]
+      ],
+      "onsets_s": [0.1, 0.61, 1.13, 1.64],
+      "derivation": [
+        "Frames: 0-9 silent; note 1 = 10-59; dip 60; note 2 = 61-110; dips 111-112; note 3 = 113-162; dip 163; note 4 = 164-213; 214-223 silent. Every stable frame is 440.0 Hz, so no frame is off pitch.",
+        "Frame 10 starts note 1 (voicing) and spends the onset at 0.1 s. Frame 61 is the first stable frame within one hop of 0.61 s (frame 60 is a dip, frame 59 is 0.02 s away), so it starts note 2 (energy); likewise frame 113 for 1.13 s (frame 110 is 0.03 s away) and frame 164 for 1.64 s.",
+        "A note ends at the frame before the next one starts: note 1 ends at 60, note 2 at 112, note 3 at 163; note 4 is ended by the silence at its last stable frame, 213.",
+        "start = first frame x 0.01: 0.10, 0.61, 1.13, 1.64. dur = (end - first + 1) x 0.01: (60 - 10 + 1) = 51 -> 0.51; (112 - 61 + 1) = 52 -> 0.52; (163 - 113 + 1) = 51 -> 0.51; (213 - 164 + 1) = 50 -> 0.50.",
+        "The dips are shorter than three frames, so there is one phrase: 0.10 to 1.64 + 0.50 = 2.14. Pitch 440.0 Hz = A4, 0 cents, spread 0. Level: the median of the note's 50 equal frames: -22, -20, -18, -21."
+      ],
+      "phrases": [
+        {
+          "start_s": 0.1,
+          "end_s": 2.14,
+          "notes": [
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 0.1, "dur_s": 0.51, "level_dbfs": -22.0, "onset": "voicing"},
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 0.61, "dur_s": 0.52, "level_dbfs": -20.0, "onset": "energy"},
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 1.13, "dur_s": 0.51, "level_dbfs": -18.0, "onset": "energy"},
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 1.64, "dur_s": 0.5, "level_dbfs": -21.0, "onset": "energy"}
+          ]
+        }
+      ]
+    },
+    "slurred": {
+      "runs": [[10, null, 0.0, -90.0], [50, 440.0, 0.95, -20.0], [50, 493.8833, 0.95, -20.0], [10, null, 0.0, -90.0]],
+      "onsets_s": [0.1],
+      "derivation": [
+        "Frames: 0-9 silent; A4 = 10-59; B4 = 60-109 with no dip and no onset; 110-119 silent. 440 x 2^(200/1200) = 493.8833 Hz.",
+        "Frame 10 starts note 1 (voicing). From frame 60 each frame is 1200 x log2(493.8833 / 440) = 200 cents from the running median, more than 50. Frames 60, 61, 62 are three in a row, so the pitch rule starts note 2 at the first of them, 60; note 1 ends at 59.",
+        "Note 2's own median is 493.8833, so frames 63-109 stay in it; the silence ends it at its last stable frame, 109.",
+        "start: 10 x 0.01 = 0.10 and 60 x 0.01 = 0.60. dur: (59 - 10 + 1) x 0.01 = 0.50 and (109 - 60 + 1) x 0.01 = 0.50. Pitch: 440.0 Hz = A4 (69), 493.8833 Hz = B4 (71), both 0 cents. One phrase, 0.10 to 1.10."
+      ],
+      "phrases": [
+        {
+          "start_s": 0.1,
+          "end_s": 1.1,
+          "notes": [
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 0.1, "dur_s": 0.5, "level_dbfs": -20.0, "onset": "voicing"},
+            {"note": "B4", "midi": 71, "cents": 0.0, "pitch_hz": 493.8833, "pitch_spread_cents": 0.0, "start_s": 0.6, "dur_s": 0.5, "level_dbfs": -20.0, "onset": "pitch"}
+          ]
+        }
+      ]
+    },
+    "blip": {
+      "runs": [[20, null, 0.0, -90.0], [4, 440.0, 0.95, -20.0], [40, null, 0.0, -90.0], [50, 440.0, 0.95, -20.0], [10, null, 0.0, -90.0]],
+      "onsets_s": [],
+      "derivation": [
+        "Frames: 0-19 silent; blip = 20-23 (4 frames, 40 ms); 24-63 silent (40 frames); note = 64-113; 114-123 silent.",
+        "The blip starts a note at frame 20 and the silence ends it at 23: dur = (23 - 20 + 1) x 0.01 = 0.04 s, shorter than 0.06 s, with nothing before it, so it is dropped.",
+        "Frame 64 starts a note (voicing) and the silence ends it at 113: start 0.64, dur (113 - 64 + 1) x 0.01 = 0.50. A4, level -20. It is the first note, so it opens the one phrase: 0.64 to 1.14."
+      ],
+      "phrases": [
+        {
+          "start_s": 0.64,
+          "end_s": 1.14,
+          "notes": [
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 0.64, "dur_s": 0.5, "level_dbfs": -20.0, "onset": "voicing"}
+          ]
+        }
+      ]
+    },
+    "two_phrases": {
+      "runs": [[10, null, 0.0, -90.0], [50, 440.0, 0.95, -20.0], [200, null, 0.0, -90.0], [50, 493.8833, 0.95, -20.0], [10, null, 0.0, -90.0]],
+      "onsets_s": [0.1, 2.6],
+      "derivation": [
+        "Frames: 0-9 silent; A4 = 10-59; 60-259 silent (200 frames); B4 = 260-309; 310-319 silent.",
+        "Each note starts after silence (voicing) and is ended by the silence at its last stable frame: A4 start 0.10, dur (59 - 10 + 1) x 0.01 = 0.50; B4 start 2.60, dur (309 - 260 + 1) x 0.01 = 0.50.",
+        "Between the last stable frame of A4 (59) and the first of B4 (260) there are 260 - 59 - 1 = 200 frames = 2.0 s without a stable frame, at least 1.5 s, so B4 opens a second phrase: 0.10 to 0.60, and 2.60 to 3.10."
+      ],
+      "phrases": [
+        {
+          "start_s": 0.1,
+          "end_s": 0.6,
+          "notes": [
+            {"note": "A4", "midi": 69, "cents": 0.0, "pitch_hz": 440.0, "pitch_spread_cents": 0.0, "start_s": 0.1, "dur_s": 0.5, "level_dbfs": -20.0, "onset": "voicing"}
+          ]
+        },
+        {
+          "start_s": 2.6,
+          "end_s": 3.1,
+          "notes": [
+            {"note": "B4", "midi": 71, "cents": 0.0, "pitch_hz": 493.8833, "pitch_spread_cents": 0.0, "start_s": 2.6, "dur_s": 0.5, "level_dbfs": -20.0, "onset": "voicing"}
+          ]
+        }
+      ]
+    },
+    "silence": {
+      "runs": [[100, null, 0.0, -90.0]],
+      "onsets_s": [0.5],
+      "derivation": [
+        "No frame has a pitch, so none is stable and no note can start, whatever the onset detector found at 0.5 s: no phrase."
+      ],
+      "phrases": []
+    }
+  }
+}
