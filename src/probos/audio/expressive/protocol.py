@@ -38,6 +38,7 @@ MAX_PHRASE_CURVE_POINTS = 4096
 MAX_CURVES = 8
 MAX_CONTROL_EVENTS = 50000
 SILENT_DBFS = -70.0
+RECORDING_CHANNELS = 2  # a recording is the render's stereo mix (AD-1378 S2, D6)
 EXIT_CANNOT_START = 2
 EXIT_UNREADABLE_LINE = 3
 EXIT_BAD_VERSION = 4
@@ -48,6 +49,8 @@ _MAX_NAMES = 32
 _STATES = ("idle", "playing")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _EFFECT_FIELDS = ("rms_db_delta", "centroid_hz_delta", "param_moved")
+_OPTIONAL_REQUEST_FIELDS = {"play": ("record_to",)}  # sent only when set: a play without a recording is S0's request, byte for byte
+_RECORDING_WHOLE = ("frames", "sample_rate", "channels", "bytes")
 
 
 def _encode_line(body: dict[str, Any]) -> bytes:
@@ -58,13 +61,17 @@ def encode_request(op: str, **fields: Any) -> tuple[str, bytes]:
     """One request line for ``op``: its fresh 32-hex id, and the ASCII JSON line with its newline.
 
     Raises ``ValueError`` for an op outside ``OPS`` (the reserved ones included), a field that would shadow
-    ``v`` or ``id``, or a NaN or an infinity; a value of a type JSON has no form for raises ``TypeError``.
+    ``v`` or ``id``, or a NaN or an infinity; a value of a type JSON has no form for raises ``TypeError``. A ``play``'s ``record_to``
+    that is None is left out, not sent as null: the request is then S0's, byte for byte.
     """
     if op not in OPS:
         raise ValueError(f"unknown op {op!r}")
     shadowed = [name for name in ("v", "id") if name in fields]
     if shadowed:
         raise ValueError(f"request fields cannot set {', '.join(shadowed)}")
+    for name in _OPTIONAL_REQUEST_FIELDS.get(op, ()):
+        if name in fields and fields[name] is None:
+            del fields[name]
     request_id = uuid.uuid4().hex
     return request_id, _encode_line({"v": PROTOCOL_VERSION, "id": request_id, "op": op, **fields})
 
@@ -283,6 +290,32 @@ def _choice_field(choices: Sequence[str], name: str, value: object) -> str:
     return value
 
 
+def _recording_field(name: str, value: object) -> dict[str, Any] | None:
+    """A play reply's ``recording`` (AD-1378 S2, D6): null, the written file's ``path`` with its positive ``frames``, ``sample_rate``,
+    ``channels`` and ``bytes``, or ``{"error": "write_failed", "detail": ...}``. Types and shape only: what the numbers must equal is the
+    client's to check, because only it knows the request and the hello."""
+    if value is None:
+        return None
+    if type(value) is not dict:
+        raise ValueError(f"reply field {name!r} must be null or an object")
+    if value.keys() == {"error", "detail"}:
+        return {
+            "error": _choice_field(("write_failed",), f"{name}.error", value["error"]),
+            "detail": _text_field(f"{name}.detail", value["detail"], _DETAIL_MAX_CHARS),
+        }
+    if value.keys() != {"path", *_RECORDING_WHOLE}:
+        raise ValueError(f"reply field {name!r} must hold path, frames, sample_rate, channels and bytes, or error and detail")
+    path = _text_field(f"{name}.path", value["path"])
+    if not path:
+        raise ValueError(f"reply field {name!r} must name a path")
+    recording: dict[str, Any] = {"path": path}
+    for key in _RECORDING_WHOLE:
+        if _whole_field(f"{name}.{key}", value[key]) < 1:
+            raise ValueError(f"reply field {name!r} must hold a positive {key}")
+        recording[key] = value[key]
+    return recording
+
+
 _REPLY_FIELDS: dict[str, Callable[[str, object], Any]] = {
     "engine": _text_field,
     "engine_version": _text_field,
@@ -303,6 +336,7 @@ _REPLY_FIELDS: dict[str, Callable[[str, object], Any]] = {
     "control_events": _whole_field,
     "started_ns": _whole_field,
     "ended_ns": _whole_field,
+    "recording": _recording_field,
     "effects": _effects_field,
     "state": functools.partial(_choice_field, _STATES),
     "error": functools.partial(_choice_field, ERROR_CODES),
