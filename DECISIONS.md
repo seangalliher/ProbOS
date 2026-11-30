@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1031 -- the log-trim status is read after every merge and stated in each progress comment; no overlapped work starts while a trim is due (2026-11-30, #1970)
+
+- *Scope.* `.github/agents/orchestrator.agent.md` (the Session Log Trim paragraph and its step 1, one line of the progress template, one sentence of Overlap waiting) and `tests/test_standing_orders_layout.py`. Contract `prompts/bf-1031-session-log-trim-rules.md`. The trim watcher on the Captain's machine is not in this repository.
+- *D1, read after every merge.* Reading the status file is decoupled from the safe point, because a read is harmless while a consult runs. A due trim then holds new work, lets what runs finish, and takes the trim steps at the first moment nothing runs. Rejected: cancelling a running consult (its answer would be lost to the restart).
+- *D2, no overlapped work while due.* The read before an overlapped consult lets the rule act before the merge, so the next merge is a safe point. The current item still goes on to its merge or park; stopping mid-item was rejected (a trim between a build and its review leaves an unreviewed candidate to resume).
+- *D3, the progress comment and the guard.* A fifth template line, `Log: <size_mib> MiB, trim_due <true | false> (or: unread)`, keeps "At most five lines" true; Session Log Trim owns the rule and Overlap waiting holds a pointer. The three rule texts join `PROCEDURE`, and one checker asserts each occurs once and inside its section, the template line within the cap, and the pointer; nine planted edits of the live profile are each refused by exactly one rule.
+- *Reversal.* Revert the commit. The watcher's escalation, on the Captain's machine, still nudges a session that misses the check.
+
 ### BF-1030 -- the gate's flaky tests are made deterministic or marked, and a flake record lists same-tree flakes (2026-11-30, #1967)
 
 - *Same tree means `tested_tree`.* It is the tree object the run tested (`git write-tree` in the materialized root), not the commit (an amend or rebase keeps the tree) and not `snapshot_before.head` (a preflight run adds the staged diff). A flake is a node that failed in one run and passed in a green full gate of the same tree.

@@ -1,5 +1,9 @@
 # ProbOS Progress
 
+**BF-1031 (2026-11-30), #1970 -- the orchestrator reads the log-trim status after every merge, states it in each progress comment, and starts no overlapped work while a trim is due.**
+- **Base.** Session Log Trim read `logs/session-log-status.json` only at a safe point, which needs nothing running, and an overlapped read-only consult was often still running at a merge; the check stopped, and the session log stayed past its threshold for days with no trim request.
+- **Change.** `.github/agents/orchestrator.agent.md`: the file is read after every merge (even while a consult runs), on a park, before each progress comment and before an overlapped consult; while `trim_due` is true no background consult or overlapped preparation starts, and the safe point is the first moment nothing runs after the merge or park. The progress template gains a fifth line, `Log:`, and the Overlap paragraph points to the owner. `tests/test_standing_orders_layout.py` pins the three rules inside their section, the template line within the five-line cap and the pointer, with nine planted cases each refused by one rule. Text and tests only; the trim watcher on the Captain's machine is outside the repository. Contract `prompts/bf-1031-session-log-trim-rules.md`.
+
 **BF-1030 (2026-11-30), #1967 -- the gate's flaky tests are made deterministic or marked, and a flake record lists the tests that failed and passed on one tree.**
 - **Deterministic (S1).**
   - The shutdown-dump test's leftover thread waits for its dump, then cancels the dump timer itself, so no dump runs through interpreter shutdown: the 2026-11-29 failure was an access violation.
