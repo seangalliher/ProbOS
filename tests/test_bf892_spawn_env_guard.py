@@ -85,6 +85,7 @@ TRUSTED_ENV_SITES: dict[tuple[str, str], tuple[int, str]] = {
     ("src/probos/__main__.py", "_cmd_reset"): (2, "git add/commit in the Captain's repo during reset"),
     ("src/probos/agents/code_search.py", "CodeSearchAgent._search_rg"): (1, "rg; model text only as a bound --regexp/--glob value; RIPGREP_CONFIG_PATH"),
     ("src/probos/audio/expressive/host_client.py", "MusicHostClient._launch"): (1, "the music host worker: python -I scripts/musichost_worker.py, note events as JSON lines on stdin (AD-1378)"),
+    ("src/probos/audio/hearing/listener.py", "HearingListener._spawn_sync"): (1, "the hearing worker: python -I scripts/hearing_worker.py --profile <hearing.json>, the listen request as one JSON line on stdin (AD-1378 S1)"),
     ("src/probos/audio/tts/resident.py", "PiperWorker._spawn"): (1, "resident piper --json-input; text as JSON lines on stdin (BF-918)"),
     ("src/probos/avatars/blender_renderer.py", "BlenderRenderer.render"): (1, "blender running ProbOS's own script"),
     ("src/probos/avatars/rhubarb_backend.py", "_convert_to_wav._run_sync"): (1, "ffmpeg, fixed argv"),

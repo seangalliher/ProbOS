@@ -16,11 +16,16 @@ worker's numbers with the faculty's own decoder and ``segment`` (``probos.audio.
                                 after A5
   --capture-clip OUT --seconds N  the worker records the profile's channel to a WAV under ``tools/hearing/clips/``. It
                                 runs after Q2
+  --listen [--max S]            one listen through the vessel's own ``HearingListener``, as the tool would run it (1 to
+                                60 s, default 15): the worker is started, the request written, the callbacks printed, and
+                                the reply read as ``--clip`` reads one. It reads the profile's input, so with a device
+                                profile it opens the device; it bypasses the mute (the Captain's own operator command)
+                                and says so. It holds the worker's stdin open, as the vessel does
 
 Nothing here plays a sound, uses the network or runs the vessel, and this script writes nothing: ``--capture-clip``'s file is
 written by the worker. Exit 0: it ran and everything passed. Exit 1: it ran and a check failed (a self-test case, an
-endpoint the profile does not select, a refusal from the worker). Exit 2: it could not run (a missing Python, worker or
-profile, a worker that exited non-zero, an unreadable line).
+endpoint the profile does not select, a refusal from the worker, a listen that measured nothing). Exit 2: it could not run (a
+missing Python, worker or profile, a worker that exited non-zero or would not start, an unreadable line).
 """
 
 from __future__ import annotations
@@ -40,7 +45,13 @@ if str(_REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT / "src"))
 
 from probos.audio.hearing.features import HeardNote, segment  # noqa: E402
-from probos.audio.hearing.protocol import ListenRefusal, ListenReply, decode_line  # noqa: E402
+from probos.audio.hearing.protocol import (  # noqa: E402
+    CapturedEvent,
+    ListenRefusal,
+    ListenReply,
+    ListeningEvent,
+    decode_line,
+)
 
 DEFAULT_PYTHON = _REPO_ROOT / "tools" / "hearing" / "venv" / "Scripts" / "python.exe"
 DEFAULT_PROFILE = _REPO_ROOT / "tools" / "hearing" / "hearing.json"
@@ -50,7 +61,8 @@ EXAMPLE_PROFILE_NAME = "hearing.example.json"
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_CANNOT_RUN = 2
-SECONDS_RANGE = (1.0, 60.0)  # the worker's own --seconds range
+SECONDS_RANGE = (1.0, 60.0)  # the worker's own --seconds range, and --listen's --max range
+DEFAULT_LISTEN_S = 15.0  # --listen's default, the tool's own default max_seconds
 PITCH_TOLERANCE_CENTS = 2.0  # G-H1
 ONSET_TOLERANCE_S = 0.025  # G-H2
 QUIET_SPREAD_DB = 20.0  # a --level run whose loudest block is less than this above its floor never fell quiet, or never moved
@@ -452,6 +464,12 @@ def show_clip(worker: Worker, clip: Path, out: TextIO) -> int:
         return EXIT_FAILED
     if not isinstance(decoded, ListenReply):
         raise SmokeError("the worker's --clip line is not a reply")
+    _show_reply(decoded, out)
+    return EXIT_OK
+
+
+def _show_reply(decoded: ListenReply, out: TextIO) -> None:
+    """What the worker measured, and what the faculty's own ``segment`` makes of it: the window, the analysis, each phrase."""
     window, analysis = decoded.window, decoded.analysis
     print(
         f"window: {window.captured_s:.2f} s captured, sound from {window.waited_s:.2f} s, noise floor "
@@ -477,6 +495,53 @@ def show_clip(worker: Worker, clip: Path, out: TextIO) -> int:
                 f"onset {note.onset}",
                 file=out,
             )
+
+
+# ---- --listen ----------------------------------------------------------------------------------------------------
+
+
+def show_listen(worker: Worker, max_s: float, out: TextIO) -> int:
+    # The one place in this script that imports more than the pure faculty (``features``, ``protocol``): only --listen runs
+    # the vessel's own listener, so every other mode stays free of asyncio and of the listener (pinned in
+    # tests/test_ad1378_s1_listener.py).
+    import asyncio
+
+    from probos.audio.hearing.listener import HearingListener, ListenOutcome
+
+    require_files(worker, profile=True)
+    print(
+        "One listen through HearingListener, as the tool would. This is the Captain's own operator command: it bypasses the "
+        "mute, which governs the vessel's agents and not this command.",
+        file=out,
+    )
+    out.flush()
+
+    def on_listening(event: ListeningEvent) -> None:
+        print(
+            f"listening: {event.input_label}, channel {event.channel} of {event.channels_open} at {event.sample_rate} Hz "
+            f"({event.source}); play now.",
+            file=out,
+        )
+        out.flush()
+
+    def on_captured(event: CapturedEvent) -> None:
+        print(f"captured {event.captured_s:.2f} s (ended by {event.ended_by}); the input is closed. Analysing ...", file=out)
+        out.flush()
+
+    async def listen_once() -> ListenOutcome:
+        listener = HearingListener(python_path=str(worker.python), profile_path=str(worker.profile), worker_script=str(worker.script))
+        try:
+            return await listener.listen(max_s=max_s, until="phrase_end", on_listening=on_listening, on_captured=on_captured)
+        finally:
+            listener.close()
+
+    outcome = asyncio.run(listen_once())
+    if outcome.status == "host_unavailable":
+        raise SmokeError(f"the hearing worker could not be started ({outcome.detail}); its stderr is in the log above")
+    if outcome.status != "ok" or outcome.reply is None:
+        print(f"nothing was measured: {outcome.status}" + (f" ({outcome.detail})" if outcome.detail else ""), file=out)
+        return EXIT_FAILED
+    _show_reply(outcome.reply, out)
     return EXIT_OK
 
 
@@ -577,7 +642,9 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--clip", type=Path, metavar="WAV", help="analyse a WAV file")
     modes.add_argument("--level", action="store_true", help="per-channel levels and a suggested gate (after A5)")
     modes.add_argument("--capture-clip", type=Path, metavar="OUT", help="record a clip under tools/hearing/clips/ (after Q2)")
+    modes.add_argument("--listen", action="store_true", help="one listen through the vessel's HearingListener; bypasses the mute")
     parser.add_argument("--seconds", type=float, help="the length of a --level read or a --capture-clip recording, 1 to 60")
+    parser.add_argument("--max", type=float, help=f"the longest --listen, 1 to 60 seconds (default {DEFAULT_LISTEN_S:g})")
     return parser
 
 
@@ -590,6 +657,13 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             parser.error(f"--level and --capture-clip need --seconds from {low:g} to {high:g}")
     elif args.seconds is not None:
         parser.error("--seconds goes with --level or --capture-clip")
+    if args.max is not None and not args.listen:
+        parser.error("--max goes with --listen")
+    if args.listen:
+        low, high = SECONDS_RANGE
+        args.max = DEFAULT_LISTEN_S if args.max is None else args.max
+        if not low <= args.max <= high:
+            parser.error(f"--max must be from {low:g} to {high:g} seconds")
     return args
 
 
@@ -608,6 +682,8 @@ def main(argv: Sequence[str] | None = None, *, out: TextIO | None = None, err: T
             return show_clip(worker, args.clip, out)
         if args.level:
             return show_levels(worker, args.seconds, out)
+        if args.listen:
+            return show_listen(worker, args.max, out)
         return capture_clip(worker, args.capture_clip, args.seconds, out)
     except SmokeError as exc:
         print(f"error: {exc}", file=err)

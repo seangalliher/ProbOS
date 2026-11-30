@@ -34,7 +34,10 @@ MAX_LINES = 500
 # srp-size rows it holds (MusicHostClient and _Worker) changed key; the architecture checker requires the rows to
 # follow in the same commit. The pin before AD-1378 S0 M3b was
 # d4fd33313f20075d3190850753db35a53993e1f7b1805075352b4a54c4e1d639.
-ARCHITECTURE_BASELINE_SHA256 = "02ec8781458e100a185f9fc86f13ec4c3f61c8c92ba19d7745053ead2e6379c3"
+# AD-1378 S1 H4 (#1935) re-added the EventType srp-size row: two hearing events took the span from 500 to 504; the
+# architecture checker requires the row and its pin to follow in the same commit. The pin before H4 was
+# 02ec8781458e100a185f9fc86f13ec4c3f61c8c92ba19d7745053ead2e6379c3.
+ARCHITECTURE_BASELINE_SHA256 = "200a0198ed357a207c5ad3161cb6b67f01d760a464c1886110cb6e84aec0c7e9"
 
 TARGETS = [
     ("swe_harness/agentic_loop.py", "AgenticLoop", 13),

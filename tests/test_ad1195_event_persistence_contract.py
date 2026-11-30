@@ -392,6 +392,7 @@ _GOLDEN_GRANDFATHERED = frozenset({
 })
 
 # DECL-4: the 30 routed values of the contract's DURABLE table (section 3.8), plus AD-1326's and AD-1337's.
+# AD-1378 S1 (#1935) adds the two hearing events, both routed DURABLE members: 30 -> 32.
 _CONTRACT_ROUTED_VALUES = frozenset({
     "capability_request_filed", "capability_request_decided", "capability_request_fulfilled",
     "tool_permission_denied", "tool_intervention_required",
@@ -405,6 +406,7 @@ _CONTRACT_ROUTED_VALUES = frozenset({
     "config_changed",
     "procedure_challenge_decided",
     "secret_masked",
+    "hearing_mute_changed", "hearing_listening_changed",
 })
 
 _CONTRACT_OPERATIONAL = frozenset({
@@ -445,7 +447,10 @@ def _problem_lines(text: str, kind: str) -> list[str]:
 
 
 def test_every_member_is_declared_or_grandfathered_never_both() -> None:
-    """DECL-1: 390 members = 42 declared + 348 grandfathered, disjoint (AD-1337 S2 declared SECRET_MASKED).
+    """DECL-1: 392 members = 44 declared + 348 grandfathered, disjoint (AD-1337 S2 declared SECRET_MASKED).
+
+    AD-1378 S1 (#1935) added HEARING_MUTE_CHANGED and HEARING_LISTENING_CHANGED, both declared DURABLE: 390 -> 392,
+    42 -> 44, 348 unchanged.
 
     AD-1270 (#1324) slice 4c deleted BOOT_CAMP_PHASE_ADVANCED with its one producer (AD-509's
     tracker): 397 -> 396, 356 -> 355; and BOOT_CAMP_PHASE_ADVANCE with AD-638's phases 2 and 3:
@@ -457,7 +462,7 @@ def test_every_member_is_declared_or_grandfathered_never_both() -> None:
     declared = set(ep.DECLARATIONS)
     assert not declared & ep.GRANDFATHERED
     assert declared | ep.GRANDFATHERED == names
-    assert (len(names), len(declared), len(ep.GRANDFATHERED)) == (390, 42, 348)
+    assert (len(names), len(declared), len(ep.GRANDFATHERED)) == (392, 44, 348)  # AD-1378 S1 (#1935): + two DURABLE hearing members
     assert isinstance(ep.GRANDFATHERED, frozenset)
     assert ep.assert_complete(EventType.__members__) is None
 
@@ -508,13 +513,14 @@ def test_snapshot_only_shrinks() -> None:
 
 
 def test_declared_counts_and_routed_values_match_the_contract() -> None:
-    """DECL-4: 38 DURABLE (8 owner, 30 routed), 4 OPERATIONAL, 0 DIAGNOSTIC."""
+    """DECL-4: 40 DURABLE (8 owner, 32 routed), 4 OPERATIONAL, 0 DIAGNOSTIC (AD-1378 S1 (#1935): 38 and 30 before the two hearing events)."""
     counts = Counter(ep.DECLARATIONS.values())
-    assert counts == {Persistence.DURABLE: 38, Persistence.OPERATIONAL: 4}
+    # AD-1378 S1 (#1935): the two hearing members are declared DURABLE, so this count goes from 38 to 40 (the same delta as test_ad1195_durable_event_seam and test_ad1195_durable_producers).
+    assert counts == {Persistence.DURABLE: 40, Persistence.OPERATIONAL: 4}
     assert counts[Persistence.DIAGNOSTIC] == 0
     assert len(ep.OWNER_RECORDS) == 8
     assert ROUTED_VALUES == _CONTRACT_ROUTED_VALUES
-    assert len(ROUTED_VALUES) == 30
+    assert len(ROUTED_VALUES) == 32  # AD-1378 S1 (#1935): + the two hearing events (30 -> 32)
     operational = {name for name, cls in ep.DECLARATIONS.items() if cls is Persistence.OPERATIONAL}
     assert operational == _CONTRACT_OPERATIONAL
     assert not any(ep.is_routed(name) for name in operational)
@@ -592,4 +598,4 @@ def test_every_member_keeps_str_equality_and_pickle_identity() -> None:
         )
     ]
     assert broken == []
-    assert len(EventType) == 390  # AD-1270 (#1324) slice 4c deleted two members; AD-1337 S2 (#1560) added SECRET_MASKED; AD-1355 S1 (#1700) deleted six
+    assert len(EventType) == 392  # AD-1270 (#1324) slice 4c deleted two members; AD-1337 S2 (#1560) added SECRET_MASKED; AD-1355 S1 (#1700) deleted six; AD-1378 S1 (#1935) added two hearing members

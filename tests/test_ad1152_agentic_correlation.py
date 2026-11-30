@@ -363,6 +363,12 @@ async def _off_observation(
         "enabled": False, "crew_allowlist": [], "python_path": "tools/musichost/venv/Scripts/python",
         "host_config_path": "tools/musichost/host.json", "max_phrase_seconds": 45.0,
     }
+    # AD-1378 S1 (#1935): the hearing section was added after this capture too. It is default off, and while off no agent
+    # is offered the listen_to_sound tool and no worker starts; this agentic-loop observation hears nothing.
+    assert config.pop("hearing") == {
+        "enabled": False, "crew_allowlist": [], "python_path": "tools/hearing/venv/Scripts/python",
+        "profile_path": "tools/hearing/hearing.json", "max_listen_seconds": 30.0,
+    }
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["system"].pop("loop_stall_warn_seconds") == 1.0

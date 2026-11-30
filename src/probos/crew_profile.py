@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MAX_MUTE_EPOCH_S = 32503680000.0  # 3000-01-01T00:00:00Z: a conservative display-time bound; iso_z formats past it here but fails by year 9999 on Windows
+
 
 class Rank(Enum):
     """Crew member rank — earned through sustained performance."""
@@ -354,6 +356,10 @@ class PerceptionProfile:
     bound_sources: list[str] = field(
         default_factory=lambda: ["camera", "screen"],
     )
+    # AD-1378 S1 (#1935): the Captain's mute of this agent's hearing. ``hearing_mute_changed_at`` is
+    # epoch seconds (0.0 = never changed). ``from_dict`` fails closed: see ``_read_hearing_muted``.
+    hearing_muted: bool = False
+    hearing_mute_changed_at: float = 0.0
 
     def __post_init__(self) -> None:
         # AD-746: validate bound_sources is a subset of the known set.
@@ -375,7 +381,7 @@ class PerceptionProfile:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PerceptionProfile":
+    def from_dict(cls, data: dict[str, Any], *, agent_id: str = "") -> "PerceptionProfile":
         raw_sources = data.get("bound_sources", ["camera", "screen"])
         if isinstance(raw_sources, (list, tuple)):
             sources_list = [str(s) for s in raw_sources if isinstance(s, str)]
@@ -386,7 +392,33 @@ class PerceptionProfile:
             initial_mode=str(data.get("initial_mode", "ambient")),
             camera_device_id=str(data.get("camera_device_id", "")),
             bound_sources=sources_list,
+            hearing_muted=_read_hearing_muted(data, agent_id),
+            hearing_mute_changed_at=_read_mute_time(data),
         )
+
+
+def _read_hearing_muted(data: dict[str, Any], agent_id: str) -> bool:
+    """AD-1378 S1 (5a-1): a missing key reads as on (a legacy profile); exactly ``False`` reads as on; ``True`` and
+    every other present value read as muted, the latter with a WARNING, so a corrupt or hand-edited value can
+    never unmute a privacy control."""
+    if "hearing_muted" not in data:
+        return False
+    raw = data["hearing_muted"]
+    if type(raw) is not bool:
+        logger.warning(
+            "AD-1378 S1: hearing_muted of %s is %.60r, not true or false; reading it as muted",
+            agent_id or "an unnamed agent", raw,
+        )
+    return raw is not False
+
+
+def _read_mute_time(data: dict[str, Any]) -> float:
+    """The mute's change time in epoch seconds; 0.0 for a missing, non-numeric or out-of-range value (never a failure:
+    a profile that raised here would not load at all). Comparisons only: no conversion of a huge int can raise."""
+    raw = data.get("hearing_mute_changed_at", 0.0)
+    if type(raw) not in (int, float) or not 0 <= raw <= _MAX_MUTE_EPOCH_S:
+        return 0.0
+    return float(raw)
 
 
 @dataclass
@@ -556,7 +588,7 @@ class CrewProfile:
         if "peer_perception" in data:
             profile.peer_perception = PeerPerceptionProfile.from_dict(data["peer_perception"])
         if "perception" in data:
-            profile.perception = PerceptionProfile.from_dict(data["perception"])
+            profile.perception = PerceptionProfile.from_dict(data["perception"], agent_id=profile.agent_id)
         if "custom_emotions" in data:
             profile.custom_emotions = {
                 k: EmotionProfile.from_dict(v)
@@ -645,11 +677,15 @@ class ProfileStore:
         profile = self._profiles.get(agent_id)
         if profile is None:
             return
-        self._conn.execute(
-            "INSERT OR REPLACE INTO crew_profiles (agent_id, data) VALUES (?, ?)",
-            (agent_id, json.dumps(profile.to_dict())),
-        )
-        self._conn.commit()
+        try:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO crew_profiles (agent_id, data) VALUES (?, ?)",
+                (agent_id, json.dumps(profile.to_dict())),
+            )
+            self._conn.commit()
+        except Exception:  # tier 2: a refused write must not stay pending for the next update's commit
+            self._conn.rollback()
+            raise
 
     def close(self) -> None:
         if self._conn:

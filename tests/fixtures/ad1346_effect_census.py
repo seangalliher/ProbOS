@@ -131,6 +131,7 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/cognitive/builder.py", "_is_dirty_working_tree"): (2, System(SHIP, "git rev-parse and status of the build tree, fixed argv")),
     ("src/probos/audio/tts/resident.py", "PiperWorker._spawn"): (1, System(SHIP, "resident piper; text on stdin")),
     ("src/probos/audio/expressive/host_client.py", "MusicHostClient._launch"): (1, System(SHIP, "the operator's music host worker (AD-1378), a separate process the operator installed and runs under its own interpreter; protocol lines on stdin")),
+    ("src/probos/audio/hearing/listener.py", "HearingListener._spawn_sync"): (1, System(SHIP, "the operator's hearing worker (AD-1378 S1), a separate process the operator installed and runs under its own interpreter; one listen request on stdin")),
     ("src/probos/avatars/blender_renderer.py", "BlenderRenderer.render"): (1, System(SHIP, "blender running ProbOS's own script")),
     ("src/probos/avatars/rhubarb_backend.py", "_convert_to_wav._run_sync"): (1, System(SHIP, "ffmpeg, fixed argv")),
     ("src/probos/avatars/rhubarb_backend.py", "probe_version._probe_sync"): (1, System(SHIP, "rhubarb --version")),

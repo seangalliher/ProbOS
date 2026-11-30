@@ -626,21 +626,120 @@ def test_the_read_only_modes_write_no_file_and_use_no_network(
     assert outcome.code == 0 and tree(tmp_path / "work") == before
 
 
-def test_the_smoke_imports_no_audio_network_or_vessel_package() -> None:
-    roots: set[str] = set()
-    for node in ast.walk(ast.parse(SMOKE_PATH.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            roots.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            roots.add((node.module or "").split(".")[0])
+def _import_names(node: ast.stmt) -> set[str]:
+    if isinstance(node, ast.Import):
+        return {alias.name for alias in node.names}
+    return {node.module or ""} if isinstance(node, ast.ImportFrom) else set()
+
+
+_FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_FORBIDDEN_ROOTS = {
+    "socket", "urllib", "http", "ssl", "asyncio", "sounddevice", "numpy", "librosa", "soundfile", "importlib",
+}
+_DYNAMIC_IMPORT_NAMES = {"__import__", "exec", "eval"}
+
+
+def _own_imports(node: ast.AST) -> list[ast.stmt]:
+    """The imports that run with ``node`` itself: every child except the bodies of functions and lambdas.
+
+    It names no statement field, so any block, class body, ``match`` case or later statement kind is covered."""
+    found: list[ast.stmt] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _FUNCTION_SCOPES):
+            continue
+        if isinstance(child, (ast.Import, ast.ImportFrom)):
+            found.append(child)
+        found += _own_imports(child)
+    return found
+
+
+def _check_smoke_imports(source: str) -> None:
+    tree = ast.parse(source)
+    loaded = _own_imports(tree)
+    roots = {name.split(".")[0] for node in loaded for name in _import_names(node)}
     assert {"json", "subprocess", "probos"} <= roots, "the checker must see the module's own imports"
-    assert roots <= sys.stdlib_module_names | {"probos"}, sorted(roots - sys.stdlib_module_names)
-    assert not roots & {"socket", "urllib", "http", "ssl", "asyncio", "sounddevice", "numpy", "librosa", "soundfile"}
-    faculty = {
-        node.module for node in ast.walk(ast.parse(SMOKE_PATH.read_text(encoding="utf-8")))
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("probos")
-    }
+    assert roots <= sys.stdlib_module_names | {"probos"}, f"not stdlib or probos: {sorted(roots - sys.stdlib_module_names)}"
+    assert not roots & _FORBIDDEN_ROOTS, f"a forbidden module loads with the script: {sorted(roots & _FORBIDDEN_ROOTS)}"
+    faculty = {name for node in loaded for name in _import_names(node) if name.startswith("probos")}
     assert faculty == {"probos.audio.hearing.features", "probos.audio.hearing.protocol"}, "the faculty's pure modules only"
+    dynamic = sorted({n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id in _DYNAMIC_IMPORT_NAMES})
+    assert not dynamic, f"a dynamic import: {dynamic}"
+    # R58: the one exception is the --listen runner, which imports asyncio and the listener inside its own body.
+    # A list, one entry per function that imports: a function's name does not identify it.
+    functions = [
+        (function.name, function.lineno, frozenset(name for node in _own_imports(function) for name in _import_names(node)))
+        for function in ast.walk(tree)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    importing = [entry for entry in functions if entry[2]]
+    assert [(name, names) for name, _, names in importing] == [
+        ("show_listen", frozenset({"asyncio", "probos.audio.hearing.listener"}))
+    ], f"function imports: {importing}"
+
+
+def test_the_smoke_imports_no_audio_network_or_vessel_package() -> None:
+    _check_smoke_imports(SMOKE_PATH.read_text(encoding="utf-8"))
+
+
+SYNTHETIC_HEAD = """import json
+import subprocess
+from probos.audio.hearing.features import extract
+from probos.audio.hearing.protocol import decode
+"""
+SYNTHETIC_LISTEN = """
+
+def show_listen():
+    import asyncio
+    from probos.audio.hearing.listener import run
+"""
+SYNTHETIC_ASYNCIO = "    import asyncio\n"
+IMPORT_ESCAPES = [
+    pytest.param(SYNTHETIC_HEAD + "import socket\n" + SYNTHETIC_LISTEN, "forbidden module", id="forbidden-module-level"),
+    pytest.param(SYNTHETIC_HEAD + "if json:\n    import asyncio\n" + SYNTHETIC_LISTEN, "forbidden module", id="in-a-block"),
+    pytest.param(SYNTHETIC_HEAD + "class C:\n    import asyncio\n" + SYNTHETIC_LISTEN, "forbidden module", id="in-a-class"),
+    pytest.param(SYNTHETIC_HEAD + "with open('x'):\n    import asyncio\n" + SYNTHETIC_LISTEN, "forbidden module", id="in-a-with"),
+    pytest.param(SYNTHETIC_HEAD + "while 0:\n    import asyncio\n" + SYNTHETIC_LISTEN, "forbidden module", id="in-a-while"),
+    pytest.param(
+        SYNTHETIC_HEAD + "match json:\n    case _:\n        import asyncio\n" + SYNTHETIC_LISTEN, "forbidden module", id="in-a-match-case",
+    ),
+    pytest.param(SYNTHETIC_HEAD + "import importlib\n" + SYNTHETIC_LISTEN, "forbidden module", id="importlib"),
+    pytest.param(
+        SYNTHETIC_HEAD + "from probos.audio.hearing.listener import run\n" + SYNTHETIC_LISTEN, "faculty", id="module-level-listener",
+    ),
+    pytest.param(SYNTHETIC_HEAD + "def show_listen():\n" + SYNTHETIC_ASYNCIO, "function imports", id="missing-nested-import"),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "    import json\n", "function imports", id="extra-nested-import",
+    ),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "    import socket\n", "function imports", id="forbidden-nested-import",
+    ),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "\n\ndef show_listen():\n    import json\n", "function imports", id="same-name-hides-an-import",
+    ),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "    import socket\n" + SYNTHETIC_LISTEN, "function imports", id="same-name-decoy-hides-an-import",
+    ),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "    def inner():\n        import json\n", "function imports", id="nested-function-imports",
+    ),
+    pytest.param(
+        SYNTHETIC_HEAD + SYNTHETIC_LISTEN + "\n\ndef main():\n    import asyncio\n", "function imports", id="asyncio-in-main",
+    ),
+    pytest.param(SYNTHETIC_HEAD + SYNTHETIC_LISTEN + '\n__import__("asyncio")\n', "dynamic import", id="dunder-import"),
+    pytest.param(SYNTHETIC_HEAD + SYNTHETIC_LISTEN + '\nexec("import asyncio")\n', "dynamic import", id="exec"),
+    pytest.param(SYNTHETIC_HEAD + SYNTHETIC_LISTEN + '\nx = eval("1")\n', "dynamic import", id="eval"),
+    pytest.param("import json\n" + SYNTHETIC_LISTEN, "must see the module's own imports", id="premise-imports-not-seen"),
+]
+
+
+def test_the_import_checker_accepts_the_shape_the_smoke_has() -> None:
+    _check_smoke_imports(SYNTHETIC_HEAD + SYNTHETIC_LISTEN)
+
+
+@pytest.mark.parametrize(("source", "message"), IMPORT_ESCAPES)
+def test_the_import_checker_refuses_every_escape(source: str, message: str) -> None:
+    with pytest.raises(AssertionError, match=message):
+        _check_smoke_imports(source)
 
 
 # ---- the installer (a real PowerShell process; uv is a stand-in) ------------------------------------------------
