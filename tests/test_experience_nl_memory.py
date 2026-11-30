@@ -251,9 +251,28 @@ class TestEpisodicMemoryIntegration:
         f1.write_text("first")
         await rt.process_natural_language(f"read the file at {f1}")
 
-        results = await rt.dream_adapter.recall_similar("read the file")
+        # #1905 F5: recall with the text stored, so the score does not depend on the temp path's dashes.
+        results = await rt.dream_adapter.recall_similar(f"read the file at {f1}")
         assert len(results) >= 1
         assert "first.txt" in results[0].user_input
+
+    @pytest.mark.asyncio
+    async def test_full_text_recall_survives_a_dashed_path(self, mem_runtime, tmp_path):
+        """#1905 F5: a recall with the text it stored is found, whatever dashes the path holds.
+
+        MockEpisodicMemory splits tokens on "-", so each dash-separated part of the path is one more token
+        of the stored text. Twelve parts give it at least 14 tokens, so "read the file" (2 tokens) would
+        score at most 2/14, under the fixture's 0.2 threshold, on any TEMP. The stored text scores 1.0.
+        """
+        rt, mem = mem_runtime
+        target = tmp_path / "-".join(f"w{i:02d}" for i in range(1, 13)) / "boundary.txt"
+        target.parent.mkdir()
+        target.write_text("boundary")
+        await rt.process_natural_language(f"read the file at {target}")
+
+        results = await rt.dream_adapter.recall_similar(f"read the file at {target}")
+        assert len(results) >= 1
+        assert "boundary.txt" in results[0].user_input
 
     @pytest.mark.asyncio
     async def test_episode_includes_agent_ids(self, mem_runtime, tmp_path):
@@ -326,7 +345,8 @@ class TestShellEpisodicCommands:
         f = tmp_path / "r.txt"
         f.write_text("recall test")
         await rt.process_natural_language(f"read the file at {f}")
-        await shell.execute_command("/recall read the file")
+        # #1905 F5: recall with the text stored, so the score does not depend on the temp path's dashes.
+        await shell.execute_command(f"/recall read the file at {f}")
         output = get_output(con)
         assert "read the file" in output
 
