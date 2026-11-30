@@ -654,7 +654,7 @@ async def test_without_git_the_lock_is_still_reported(tmp_path, monkeypatch):
     store = await _store(tmp_path)
     _plant_lock(store.repo_path)
     check = _check()
-    monkeypatch.setattr("probos.doctor.checks.records_git_check.shutil.which", lambda name: None)
+    monkeypatch.setattr("probos.knowledge.records_git_reading.shutil.which", lambda name: None)  # BF-1009: the reads moved
 
     result = await check.run(_ctx(tmp_path, _records(tmp_path)))
 
@@ -674,7 +674,7 @@ async def test_the_check_reads_git_with_optional_locks_off(tmp_path, monkeypatch
         seen.append((kwargs.get("env") or {}).get("GIT_OPTIONAL_LOCKS"))
         return real_run(argv, **kwargs)
 
-    monkeypatch.setattr("probos.doctor.checks.records_git_check.subprocess.run", spy)
+    monkeypatch.setattr("probos.knowledge.records_git_reading.subprocess.run", spy)  # BF-1009: the reads moved
     result = await check.run(_ctx(tmp_path, _records(tmp_path)))
 
     assert result.outcome == CheckOutcome.OK
