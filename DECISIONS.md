@@ -10,6 +10,19 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1009 -- a stalled Ship's Records history raises one Bridge alert and names itself in the boot summary (2026-11-29, #1895)
+
+- *Scope.* New `src/probos/knowledge/records_git_reading.py` and `src/probos/records_history_watch.py`. Changed: the doctor's `records_git` check, `bridge_alerts.py` (`is_suppressed`, `check_records_history`, two keys, the #1760 link), `ward_room_router.py` (`deliver_bridge_alert` reports whether it posted), `runtime.py` (start), `startup/shutdown.py` (stop) and `__main__.py` (the boot lines). Contract `prompts/bf-1009-records-history-alert.md`.
+- *D1, one reading.* The doctor and the watch read one module. Each part says whether it was read: the doctor's outcome is the worst part, and the alert's level is the worst part that was read, so a git failure is never an alert about the alert. A part not read raises nothing, resolves nothing and never lowers the raised level; the doctor still warns on it, so the two share thresholds, not every outcome. The pre-conditions are shared (`locate_records_repo`); the doctor keeps its own wording for each.
+- *D2, raised once per level.* Two keys, `records_history:attention` (ADVISORY) and `records_history:stopped` (ALERT). The watch remembers the key it raised and asks the service again only when the level changes, so AD-580's cooldown never re-sends a lasting alert, and a worse reading raises again. A key counts as raised only when the router reports the Ward Room thread posted; a refused or failed delivery is logged once and asked again at the next recheck.
+- *D3, resolution and recurrence.* A complete reading under every threshold calls AD-580's `resolve_alert`. The watch asks `is_suppressed` before it asks for an alert, which records no detection; a recurrence is therefore raised again one `resolve_clean_period` after the previous raise, instead of being held for as long as it lasts. The Captain's mute and dismissal are kept.
+- *D4, nothing repaired.* No path removes a lock, stages a file or commits (BF-957, decision 4).
+- *D5, the boot line.* It comes from the watch's first reading, bounded at 5 s, and prints in both modes when a threshold is crossed. The watch starts in `ProbOSRuntime.start` after finalization, because tests run `finalize_startup` on stand-in runtimes.
+- *D6, no new configuration.* The interval is a constant (600 s); the thresholds stay BF-957's three fields.
+- *D7, delivery is acceptance.* `WardRoomRouter.deliver_bridge_alert` returns True only for a created thread, and False for no Ward Room, no channel or a failed post. After the post, a failed Captain notification (WARNING) or audit row (ERROR) is logged and the call still returns True, so a retry never posts twice; the row is missing in that case just as it was when the failure propagated. Its other callers ignore the value. A `create_thread` that raises is looked up first (`list_threads`): it commits before its thread-created event and its checks, so a thread in the channel by the Captain's id with the posted title, created since the post began, counts as posted; a lookup that finds none, or raises, counts as not posted.
+- *Found, not changed.* `_should_emit` stamps a detection before checking suppression, so a resolved key never fires again through it, for every producer. Left for its own BF.
+- *Reversal.* Revert the batch's commits; the doctor's output is the same either way.
+
 ### BF-1008 batch G -- desktop/: a CI job, then electron-vite 3.1.0, vite 6.4.4 and vitest 4.1.12, one major version per slice (2026-11-29, #1881)
 
 - *Scope.* One new job in `.github/workflows/ci.yml`, three version ranges in `desktop/package.json`, and `desktop/package-lock.json` in four slices. Contract `prompts/bf-1008-batch-g-desktop.md`.
