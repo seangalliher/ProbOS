@@ -30,7 +30,11 @@ MAX_LINES = 500
 # EventType's class span fell from 508 to 500 lines (the trigger is more than 500) once its six
 # AD-486 members were deleted; the architecture checker requires both rows to follow in the same
 # commit. The pin before AD-1355 S1 was 59f090fd6c03496c17944ce05cbbd63ca5fc9bcfda0d8b6ac957c89ea7879098.
-ARCHITECTURE_BASELINE_SHA256 = "d4fd33313f20075d3190850753db35a53993e1f7b1805075352b4a54c4e1d639"
+# AD-1378 (#1935) S0 M3b moved the music host client from probos.music to probos.audio.expressive, so the two
+# srp-size rows it holds (MusicHostClient and _Worker) changed key; the architecture checker requires the rows to
+# follow in the same commit. The pin before AD-1378 S0 M3b was
+# d4fd33313f20075d3190850753db35a53993e1f7b1805075352b4a54c4e1d639.
+ARCHITECTURE_BASELINE_SHA256 = "02ec8781458e100a185f9fc86f13ec4c3f61c8c92ba19d7745053ead2e6379c3"
 
 TARGETS = [
     ("swe_harness/agentic_loop.py", "AgenticLoop", 13),

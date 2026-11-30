@@ -36,6 +36,7 @@ import dataclasses
 import logging
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -94,6 +95,9 @@ _RATIONALE_CHARS: Final = 280
 #: (``CognitiveAgent._run_agentic_dispatch``). Distinct from ``_crew_work_item_id``, which
 #: means "crew child" to AD-1324 and to the crew tools.
 DISPATCHED_WORK_ITEM_KEY: Final = "_dispatched_work_item_id"
+#: AD-1378 S0: set for the whole of a dispatched work item's run, on the AD-856 path and on the AD-839 fallback
+#: through the agent's DM thread, whatever the escalation wiring. A bool, so an empty id still marks the run.
+DISPATCHED_WORK_ITEM_RUN: Final[ContextVar[bool]] = ContextVar("probos_dispatched_work_item_run", default=False)
 
 
 @dataclass(frozen=True)

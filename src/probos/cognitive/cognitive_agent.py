@@ -2354,24 +2354,31 @@ class CognitiveAgent(BaseAgent):
         _work_chain = work_item_id if type(work_item_id) is str and work_item_id.strip() else ""
         if _work_registry is not None and _work_chain:
             _work_registry.register(_work_chain, kind="work_item")
-        with cycle_scope(_work_chain if _work_registry is not None else ""):
-            reply_text = await self._run_agentic_dispatch(
-                work_item_id=work_item_id,
-                task_text=task_text,
-                runtime=runtime,
-                failures_sink=_dispatch_failures,
-            )
-        _reply = None
-        if reply_text is None:
-            result = await self.handle_intent(dm)
-            reply_text = ""
-            if result is not None and getattr(result, "result", None):
-                # AD-1248: the fallback goes through the full lifecycle, so its
-                # attachments ride on the IntentResult rather than the sink.
-                from probos.dm_reply import DmReply
+        # AD-1378 S0: one span for the dedicated path and the fallback below; a work item is never a conversation.
+        from probos.execution.command_escalation import DISPATCHED_WORK_ITEM_RUN
 
-                _reply = DmReply.from_intent_result(result)
-                reply_text = _reply.body
+        _run_marker = DISPATCHED_WORK_ITEM_RUN.set(True)
+        _reply = None
+        try:
+            with cycle_scope(_work_chain if _work_registry is not None else ""):
+                reply_text = await self._run_agentic_dispatch(
+                    work_item_id=work_item_id,
+                    task_text=task_text,
+                    runtime=runtime,
+                    failures_sink=_dispatch_failures,
+                )
+            if reply_text is None:
+                result = await self.handle_intent(dm)
+                reply_text = ""
+                if result is not None and getattr(result, "result", None):
+                    # AD-1248: the fallback goes through the full lifecycle, so its
+                    # attachments ride on the IntentResult rather than the sink.
+                    from probos.dm_reply import DmReply
+
+                    _reply = DmReply.from_intent_result(result)
+                    reply_text = _reply.body
+        finally:
+            DISPATCHED_WORK_ITEM_RUN.reset(_run_marker)
 
         # AD-1248: compose BEFORE testing for emptiness. A run that produced no
         # prose but DID fail a tool has the disclosure as its only truthful

@@ -154,6 +154,9 @@ _GATED_TOOL_IDS = frozenset(
         "discover_work_items", "claim_work_item",
     }
 )
+# AD-1378 S0: tools offered only by their own block; a persisted grant never adds one. The id is
+# synth_phrase_tool.SYNTH_TOOL_ID, pinned equal by test_ad1378_s0_synth_tool.
+_BLOCK_ONLY_TOOL_IDS = frozenset({"play_synth_phrase"})
 
 # AD-1153 / DD-1: the ONLY browser actions the agentic loop may invoke.
 #
@@ -3132,6 +3135,7 @@ class WorkItemAgenticExecutor:
                 g.tool_id
                 for g in grants
                 if not g.is_restriction and g.tool_id not in _GATED_TOOL_IDS
+                and g.tool_id not in _BLOCK_ONLY_TOOL_IDS
                 and not _is_mcp_id(g.tool_id)
             ]
 
@@ -3306,6 +3310,63 @@ class WorkItemAgenticExecutor:
                     agent_id, exc_info=True,
                 )
                 receipt_ids = []
+
+        # AD-1378 S0 (#1935): the creative tool play_synth_phrase, offered to an allowlisted crew member's own
+        # conversation only. Off by default (music.enabled); never in plan mode, under a confinement or in a child run,
+        # and only once startup has wired the host client and the practice record service. The id is the tool
+        # module's constant, so no literal id reaches test_every_tool_the_executor_can_offer_is_classified.
+        synth_ids: list[str] = []
+        if (
+            getattr(getattr(getattr(runtime, "config", None), "music", None), "enabled", False) is True
+            and plan_mode_tool_ids is None
+            and confinement is None
+            and registry is not None
+            and getattr(runtime, "music_host", None) is not None
+            and getattr(runtime, "practice_records", None) is not None
+        ):
+            try:
+                from probos.execution.command_escalation import DISPATCHED_WORK_ITEM_RUN
+                from probos.execution.turn_provenance import CAPTAIN_CONVERSATION_AGENT
+                from probos.tools.synth_phrase_tool import (
+                    SYNTH_TOOL_ID,
+                    SYNTH_WITHHELD_CONTEXT_KEYS,
+                    SynthPhraseTool,
+                    allowlisted_agent_type,
+                    in_conversation_thread,
+                )
+
+                if (
+                    not SYNTH_WITHHELD_CONTEXT_KEYS.intersection(_context)
+                    and DISPATCHED_WORK_ITEM_RUN.get() is not True
+                    and isinstance(agent_id, str)
+                    and agent_id != ""
+                    and CAPTAIN_CONVERSATION_AGENT.get() == agent_id
+                    and allowlisted_agent_type(runtime, agent_id) is not None
+                    and await in_conversation_thread(runtime, agent_id, thread_id)
+                ):
+                    if registry.get(SYNTH_TOOL_ID) is None:
+                        registry.register(
+                            SynthPhraseTool(runtime=runtime),
+                            provider="AD-1378",
+                            tags=[SYNTH_TOOL_ID, "creative"],
+                        )
+                    synth_ids = [SYNTH_TOOL_ID]
+                    # The registry refuses a restricted agent at invoke; the offer follows the same decision.
+                    if not registry.check_permission(
+                        agent_id,
+                        SYNTH_TOOL_ID,
+                        ToolPermission.READ,
+                        agent_department=department,
+                        agent_rank=rank,
+                    ):
+                        synth_ids = []
+            except Exception:
+                logger.warning(
+                    "AD-1378: failed to register/offer the play_synth_phrase tool "
+                    "for agent %s; continuing without it",
+                    agent_id, exc_info=True,
+                )
+                synth_ids = []
 
         owned_steps_ids: list[str] = []
         if (
@@ -3639,6 +3700,7 @@ class WorkItemAgenticExecutor:
                 *search_ids, *delegate_ids, *event_log_ids, *oracle_ids,
                 *publish_ids, *work_pull_ids, *browser_ids, *self_query_ids,
                 *receipt_ids,
+                *synth_ids,
             ])
         )
         if getattr(runtime, "effect_broker", None) is not None:
