@@ -357,6 +357,12 @@ async def _off_observation(
         # AD-738g S2 adds the boot warm-up switch (default on); it too acts only when tts.backend is "kokoro".
         "timeout_seconds": 30.0, "agent_voices": {}, "prewarm": True,
     }
+    # AD-1378's music section was added after this capture too. It is default off, and while off no agent is offered the
+    # tool and no host starts; this agentic-loop observation plays no music.
+    assert config.pop("music") == {
+        "enabled": False, "crew_allowlist": [], "python_path": "tools/musichost/venv/Scripts/python",
+        "host_config_path": "tools/musichost/host.json", "max_phrase_seconds": 45.0,
+    }
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["system"].pop("loop_stall_warn_seconds") == 1.0

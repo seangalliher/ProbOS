@@ -249,6 +249,45 @@ def _wire_creative_expression(*, runtime: Any, config: "SystemConfig") -> bool:
     return True
 
 
+def _wire_music(*, runtime: Any, config: "SystemConfig") -> bool:
+    """AD-1378 S0 (#1935): build the music host client and the practice record service.
+
+    Off unless ``config.music.enabled``. Takes are written through ``runtime.creative_output_writer``, so without it the
+    tool stays unoffered. Starts nothing: the host's worker starts on the first call that needs it. The tool itself is
+    registered and offered per run by ``WorkItemAgenticExecutor``.
+    """
+    cfg = getattr(config, "music", None)
+    if getattr(cfg, "enabled", False) is not True:
+        return False
+    writer = getattr(runtime, "creative_output_writer", None)
+    if writer is None:
+        logger.warning(
+            "AD-1378: music is enabled but creative_expression is off, so takes could not be recorded; the tool stays unoffered"
+        )
+        return False
+    threads = getattr(runtime, "chat_thread_store", None)
+    callsigns = getattr(runtime, "callsign_registry", None)
+    if threads is None or callsigns is None:
+        logger.warning(
+            "AD-1378: music is enabled but the runtime has no chat thread store or callsign registry, so takes could not "
+            "be bound to the Captain's words; the tool stays unoffered"
+        )
+        return False
+
+    from probos.audio.expressive.host_client import MusicHostClient
+    from probos.skills.violin.practice_record import PracticeRecordService
+
+    runtime.music_host = MusicHostClient(python_path=cfg.python_path, host_config_path=cfg.host_config_path)  # public attribute (Wave 5 convention #1)
+    runtime.practice_records = PracticeRecordService(writer, threads, callsigns)  # public attribute (Wave 5 convention #1)
+    offered = ", ".join(f"{role} ({callsigns.get_callsign(role) or '(no crew member)'})" for role in cfg.crew_allowlist)
+    logger.info(
+        "AD-1378: music host client and practice record service built, nothing started (the host starts on the first call); "
+        "the synthesizer tool is offered to: %s",
+        offered or "(no one: music.crew_allowlist is empty)",
+    )
+    return True
+
+
 def _wire_classification_gate(*, runtime: Any, config: "SystemConfig") -> bool:
     """AD-530 v1: Wire ClassificationGate observational disclosure gate."""
     cfg = getattr(config, "classification_gate", None)
@@ -3105,6 +3144,7 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
 
     from probos.cognitive.agent_mode import AGENT_MODE_FLOOR_PARAM, open_plan_mode_replay_gate
     from probos.cognitive.deferred_turns import DeferredTurnQueue
+    from probos.execution.turn_provenance import CAPTAIN_UTTERANCE_PARAM, captain_conversation
     from probos.types import IntentMessage
 
     async def _dispatch(thread_id: str, agent_id: str, params: dict[str, Any]) -> str:
@@ -3120,13 +3160,14 @@ def _wire_deferred_turns(*, runtime: Any, config: "SystemConfig") -> bool:
         # A FRESH IntentMessage, never the original object: re-sending one
         # reuses its ``message_id``, and correlation maps keyed on that id treat
         # a duplicate live key as the same in-flight request.
-        result = await runtime.intent_bus.send(IntentMessage(
-            intent="direct_message",
-            params=dict(params),
-            target_agent_id=agent_id,
-            ttl_seconds=60.0,
-            thread_id=thread_id,
-        ))
+        with captain_conversation(agent_id if params.get(CAPTAIN_UTTERANCE_PARAM) is True else None):
+            result = await runtime.intent_bus.send(IntentMessage(
+                intent="direct_message",
+                params=dict(params),
+                target_agent_id=agent_id,
+                ttl_seconds=60.0,
+                thread_id=thread_id,
+            ))
         if result is not None:
             # AD-1248: this is a Captain-visible sink and it bypasses the reply
             # pipeline entirely, so it composes here. Composed BEFORE the
@@ -4241,6 +4282,8 @@ async def finalize_startup(
 
     if _wire_creative_expression(runtime=runtime, config=config):
         logger.info("AD-525: Creative Expression v1 wired during finalization")
+
+    _wire_music(runtime=runtime, config=config)  # after the creative writer it records through; logs its own line
 
     if _wire_classification_gate(runtime=runtime, config=config):
         logger.info("AD-530: ClassificationGate v1 built, not invoked (BF-927, #1657)")

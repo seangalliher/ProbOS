@@ -16,6 +16,7 @@ from probos.api_models import (
     EnrichRequest, SelfModRequest,
 )
 from probos.events import EventType
+from probos.execution.turn_provenance import captain_conversation
 # BF-790: the fan-out branch must tell a policy refusal from an outage.
 from probos.mesh.pre_intent_auth import IntentAuthorizationDenied
 from probos.cognitive.commands.personality_command import (
@@ -270,9 +271,10 @@ async def chat(
                     thread_id=(MAIN_CHAT_THREAD_ID if _main_thread_store is not None else None),  # AD-791g
                 )
                 try:
-                    result = await runtime.intent_bus.send(
-                        intent, raise_on_denial=True,
-                    )
+                    with captain_conversation(resolved["agent_id"]):
+                        result = await runtime.intent_bus.send(
+                            intent, raise_on_denial=True,
+                        )
                 except IntentAuthorizationDenied:
                     # BF-790: caught HERE, ahead of the broad catch below, for
                     # two reasons. Without the opt-in a denial returned ``None``
@@ -621,7 +623,8 @@ async def chat(
             # with nothing to say rather than a refused request. The only
             # ``except Exception`` after this wraps the thread append, so the
             # denial reaches the app-wide 403 handler.
-            result = await runtime.intent_bus.send(intent, raise_on_denial=True)
+            with captain_conversation(resolved["agent_id"]):
+                result = await runtime.intent_bus.send(intent, raise_on_denial=True)
             # AD-1248: composed ONCE for this route. It has TWO sinks -- the
             # HTTP response and the thread append below -- and review round 4
             # found exactly this shape concealing on one while disclosing on

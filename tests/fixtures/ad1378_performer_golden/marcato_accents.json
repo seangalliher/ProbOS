@@ -1,0 +1,91 @@
+{
+  "name": "marcato_accents",
+  "about": "Marcato with a slow vibrato and three accented notes, the last also tenuto. Accents add their boost to the onset and attack points only.",
+  "pitch_range": [55, 100],
+  "phrase": {
+    "tempo_bpm": 90,
+    "key": "G major",
+    "notes": [
+      {"pitch": "G4", "beat": 0, "beats": 1, "marks": ["accent"]},
+      {"pitch": "A4", "beat": 1, "beats": 1},
+      {"pitch": "B4", "beat": 2, "beats": 1, "marks": ["accent"]},
+      {"pitch": "A4", "beat": 3, "beats": 1},
+      {"pitch": "G4", "beat": 4, "beats": 2, "marks": ["accent", "tenuto"]}
+    ],
+    "intent": {"articulation": "marcato", "vibrato_speed": "slow"}
+  },
+  "controls": ["bow_pressure", "expression", "vibrato_depth", "vibrato_rate"],
+  "expected": {
+    "rules_id": "violin/builtin/1",
+    "rules_sha256": "0f548ec952366899d6eb07b21cbd0e2271576464db979e83e395db11b70b7ca4",
+    "joins": [false, false, false, false, false],
+    "dropped_controls": [],
+    "curves": {
+      "bow_pressure": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.5],
+          [0.666667, 0.5],
+          [0.666667, 0.5],
+          [1.333333, 0.5],
+          [1.333333, 0.5],
+          [2.0, 0.5],
+          [2.0, 0.5],
+          [2.666667, 0.5],
+          [2.666667, 0.5],
+          [4.0, 0.5]
+        ]
+      },
+      "expression": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.68],
+          [0.03, 0.68],
+          [0.266667, 0.56],
+          [0.666667, 0.392],
+          [0.666667, 0.56],
+          [0.696667, 0.56],
+          [0.933333, 0.56],
+          [1.333333, 0.392],
+          [1.333333, 0.68],
+          [1.363333, 0.68],
+          [1.6, 0.56],
+          [2.0, 0.392],
+          [2.0, 0.56],
+          [2.03, 0.56],
+          [2.266667, 0.56],
+          [2.666667, 0.392],
+          [2.666667, 0.68],
+          [2.696667, 0.68],
+          [4.0, 0.56]
+        ]
+      },
+      "vibrato_depth": {
+        "interp": "linear",
+        "points": [
+          [0.0, 0.0],
+          [0.2, 0.0],
+          [0.55, 0.45],
+          [0.666667, 0.45],
+          [0.666667, 0.0],
+          [0.866667, 0.0],
+          [1.216667, 0.45],
+          [1.333333, 0.45],
+          [1.333333, 0.0],
+          [1.533333, 0.0],
+          [1.883333, 0.45],
+          [2.0, 0.45],
+          [2.0, 0.0],
+          [2.2, 0.0],
+          [2.55, 0.45],
+          [2.666667, 0.45],
+          [2.666667, 0.0],
+          [2.866667, 0.0],
+          [3.216667, 0.45],
+          [4.0, 0.45]
+        ]
+      },
+      "vibrato_rate": {"interp": "step", "points": [[0.0, 0.3]]}
+    }
+  }
+}
