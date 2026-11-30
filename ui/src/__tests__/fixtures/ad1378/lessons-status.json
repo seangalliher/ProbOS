@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "agents": [
+    {
+      "agent_id": "counselor-0",
+      "callsign": "Ezri",
+      "slot_id": "counselor-0",
+      "hearing": "on"
+    }
+  ],
+  "timeline_id": "tl-current-0001",
+  "lesson": null,
+  "floor": {
+    "held": null,
+    "signal_seen": false
+  },
+  "recordings_bytes": 0
+}

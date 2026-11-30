@@ -16,13 +16,36 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from probos.knowledge.records_git_reading import RecordsGitReading
 
 logger = logging.getLogger(__name__)
 
 # AD-1270 (#1324): what of an event's payload a Night Orders alert may carry.
 _NIGHT_ORDERS_SUBJECT_MAX = 64
 _NIGHT_ORDERS_DETAIL_MAX = 500
+
+# BF-1009 (#1895): the Ship's Records history alert. One key per level of probos.knowledge.records_git_reading
+# ("warn", "fail"), so a worse reading raises again and each level is muted on its own.
+RECORDS_HISTORY_KEYS: dict[str, str] = {"warn": "records_history:attention", "fail": "records_history:stopped"}
+#: Where the operator's steps for a stopped records history are written (BF-957's issue).
+RECORDS_OPERATOR_STEPS_URL = "https://github.com/seangalliher/ProbOS/issues/1760"
+
+
+def _records_commit_date(timestamp: int | None) -> str:
+    """BF-1009: the last commit's date for the records-history alert; never raises.
+
+    A timestamp the host cannot show (win32's ``gmtime`` raises ``OSError`` past the year 3000; other hosts overflow)
+    is given as its number, so the alert is still built.
+    """
+    if timestamp is None:
+        return "not read"
+    try:
+        return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(timestamp))
+    except (OverflowError, OSError, ValueError):
+        return f"timestamp {timestamp}, not a date this host can show"
 
 
 def _score_text(value: Any) -> str:
@@ -175,6 +198,16 @@ class BridgeAlertService:
         """Remove indefinite suppression for an alert type."""
         self._muted.discard(dedup_key)
         logger.info("Alert unmuted: %s", dedup_key)
+
+    def is_suppressed(self, dedup_key: str) -> bool:
+        """BF-1009: whether AD-580 suppresses ``dedup_key`` now, without recording a detection.
+
+        Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection before it
+        checks, so a producer that asks it on every recheck of a lasting condition keeps a resolved key suppressed
+        for as long as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this
+        first and calls its ``check_*`` only when the key would fire.
+        """
+        return self._is_suppressed(dedup_key)
 
     def list_suppressed(self) -> list[dict]:
         """Return all currently suppressed alert keys with mode and expiry."""
@@ -872,6 +905,38 @@ class BridgeAlertService:
             detail=f"Source: {source}. Affected: {', '.join(affected)}. "
                    f"{cascade_result.get('detail', '')}",
             department=None,
+            dedup_key=key,
+        )
+        self._record(a)
+        return [a]
+
+    def check_records_history(self, reading: RecordsGitReading) -> list[BridgeAlert]:
+        """BF-1009: a Ship's Records history reading over a threshold, as one alert. No I/O.
+
+        ``reading`` is the one ``probos doctor`` reports (``probos.knowledge.records_git_reading``), so the alert
+        carries the doctor's lines. A stale lock (``fail``) is an ALERT and a warn reading an ADVISORY; a part that
+        could not be read raises nothing (``alert_level``). ``RecordsHistoryWatch`` asks once per level, after
+        ``is_suppressed``, and resolves the key itself (AD-580) when the readings are back under their thresholds.
+        """
+        level = reading.alert_level
+        key = RECORDS_HISTORY_KEYS.get(level)
+        if key is None or not self._should_emit(key):
+            return []
+        committed = _records_commit_date(reading.last_commit_at)
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ALERT if level == "fail" else AlertSeverity.ADVISORY,
+            source="records_history_watch",
+            alert_type=key.replace(":", "_"),
+            title=reading.alert_headline,
+            detail="\n".join((
+                f"Repository: {reading.repo}",
+                reading.detail,
+                f"Last commit date: {committed}",
+                f"What to do: {reading.remediation or 'run probos doctor for the readings.'}",
+                f"Operator steps: {RECORDS_OPERATOR_STEPS_URL}. ProbOS removes no lock and commits no backlog.",
+            )),
+            department="engineering",
             dedup_key=key,
         )
         self._record(a)

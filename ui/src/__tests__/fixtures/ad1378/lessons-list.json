@@ -1,0 +1,64 @@
+{
+  "lessons": [
+    {
+      "lesson_id": "lesson-0003",
+      "agent_id": "counselor-0",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "phrase_label": "Ode to Joy, bars 1-4",
+      "started_at": "2026-12-03T18:00:00Z",
+      "ended_at": "2026-12-03T18:40:00Z",
+      "status": "closed",
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "rounds_completed": 3
+    },
+    {
+      "lesson_id": "lesson-0002",
+      "agent_id": "counselor-0",
+      "phrase_key": "scale-in-d",
+      "phrase_label": "Scale in D",
+      "started_at": "2026-12-02T18:00:00Z",
+      "ended_at": "2026-12-02T18:30:00Z",
+      "status": "closed",
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "rounds_completed": 2
+    },
+    {
+      "lesson_id": "lesson-0001",
+      "agent_id": "counselor-0",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "phrase_label": "Ode to Joy, bars 1-4",
+      "started_at": "2026-12-01T18:00:00Z",
+      "ended_at": "2026-12-01T18:35:00Z",
+      "status": "closed",
+      "timeline_id": "tl-current-0001",
+      "crew": "current",
+      "rounds_completed": 2
+    },
+    {
+      "lesson_id": "lesson-0000e",
+      "agent_id": "counselor-0",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "phrase_label": "Earlier crew label, bars 1-4",
+      "started_at": "2026-11-20T18:00:00Z",
+      "ended_at": "2026-11-20T18:30:00Z",
+      "status": "closed",
+      "timeline_id": "tl-earlier-0000",
+      "crew": "earlier",
+      "rounds_completed": 1
+    },
+    {
+      "lesson_id": "lesson-0000n",
+      "agent_id": "counselor-0",
+      "phrase_key": "ode-to-joy-bars-1-4",
+      "phrase_label": "Unattributed label, bars 1-4",
+      "started_at": "2026-11-10T18:00:00Z",
+      "ended_at": "2026-11-10T18:30:00Z",
+      "status": "closed",
+      "timeline_id": null,
+      "crew": "not_attributed",
+      "rounds_completed": 1
+    }
+  ]
+}

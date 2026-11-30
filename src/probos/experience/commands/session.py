@@ -107,6 +107,7 @@ class SessionManager:
 
         from probos.types import IntentMessage, Episode, AnchorFrame, EPISODE_PLAN_MODE_KEY
         from probos.cycle_trace import result_cycle_id  # AD-1360 (#1828)
+        from probos.execution.turn_provenance import captain_conversation
 
         intent = IntentMessage(
             intent="direct_message",
@@ -136,7 +137,8 @@ class SessionManager:
             intent.params["thread_id"] = plan_gate.thread_id
         if plan_gate is not None and plan_gate.planned_at_dispatch:
             intent.params[AGENT_MODE_FLOOR_PARAM] = AGENT_MODE_PLAN
-        result = await runtime.intent_bus.send(intent)
+        with captain_conversation(self.agent_id):
+            result = await runtime.intent_bus.send(intent)
         response_text = ""
         if result is not None:
             # AD-1248: the shell is an egress sink -- it bypasses the reply

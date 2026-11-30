@@ -121,6 +121,16 @@ _CREW_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _CREW_SESSION_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def thread_includes_agent(thread: ChatThread, agent_id: str) -> bool:
+    """Whether ``agent_id`` is in ``thread``: on its roster, or the main chat, whose roster is empty by design."""
+    if type(agent_id) is not str or not agent_id:
+        return False
+    if getattr(thread, "id", None) == MAIN_CHAT_THREAD_ID:
+        return True
+    participants = getattr(thread, "participants", None)
+    return isinstance(participants, (list, tuple)) and agent_id in participants
+
+
 def _crew_session_json_equal(left: object, right: object) -> bool:
     try:
         return json.dumps(

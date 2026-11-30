@@ -1,0 +1,22 @@
+{
+  "lesson_id": "lesson-0004",
+  "agent_id": "counselor-0",
+  "thread_id": "thread-ezri-1",
+  "timeline_id": "tl-current-0001",
+  "phrase_key": "ode-to-joy-bars-1-4",
+  "status": "open",
+  "state": "retention_check",
+  "round": 0,
+  "paused": null,
+  "records_audio": true,
+  "ended_by": null,
+  "phrase_label": "Ode to Joy, bars 1-4",
+  "started_at": "2026-12-04T18:00:00Z",
+  "last_measured": null,
+  "start_check": {
+    "ok": false,
+    "findings": [
+      "Recording rec-0003-c is missing and has no removal record."
+    ]
+  }
+}

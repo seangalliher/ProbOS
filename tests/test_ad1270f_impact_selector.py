@@ -60,6 +60,14 @@ FIRING_TESTS: dict[str, str] = {
     "dynamic-import": "test_dynamic_import_fails_broad",
     "uncontexted-test": "test_unaccounted_collected_node_fails_broad",
     "selector-self-change": "test_selector_self_change_fails_broad",
+    # AD-1391 S1a (#1968).
+    "map-stale": "test_map_stale_fails_broad",
+    "merge-base-unknown": "test_merge_base_unknown_fails_broad",
+    "process-code": "test_process_code_fails_broad",
+    "storage-code": "test_storage_code_fails_broad",
+    # AD-1391 S1b (#1968).
+    "data-read-by-code": "test_data_read_by_code_fails_broad",
+    "data-unmapped": "test_data_unmapped_fails_broad",
 }
 
 
@@ -123,6 +131,9 @@ def _make_repo(tmp_path: Path) -> tuple[Path, str]:
     (repo / "scripts" / "select_tests.py").write_text("SELECTOR = 1\n", encoding="utf-8")
     _git(repo, "add", "-A")
     head = _commit(repo, "initial")
+    # AD-1391 S1a: the change set starts at git merge-base HEAD origin/main.
+    # The initial commit stands for main, so later commits are the change.
+    _git(repo, "update-ref", "refs/remotes/origin/main", head)
     return repo, head
 
 
@@ -167,6 +178,7 @@ def _select(selector: ModuleType, repo: Path, test_map, **kwargs):
         full_nodes=kwargs.pop("full_nodes", FULL_NODES),
         seams_dir=kwargs.pop("seams_dir", repo / "docs" / "development" / "seams"),
         base=kwargs.pop("base", None),
+        base_ref=kwargs.pop("base_ref", selector.DEFAULT_BASE_REF),
     )
 
 
@@ -318,6 +330,718 @@ def test_selector_self_change_fails_broad(selector: ModuleType, tmp_path: Path) 
 
 
 # ---------------------------------------------------------------------------
+# AD-1391 S1a (#1968): the change's own diff, the code rules, the invariant
+# ---------------------------------------------------------------------------
+
+
+def _advance_main(repo: Path, relative: str, text: str) -> str:
+    """Commit one file and move origin/main to it: a merge since the capture."""
+    target = repo / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    commit = _commit(repo, f"main advances: {relative}")
+    _git(repo, "update-ref", "refs/remotes/origin/main", commit)
+    return commit
+
+
+@pytest.mark.parametrize(
+    ("relative", "text"),
+    [
+        ("pyproject.toml", "[project]\nname = 'x'\n"),
+        ("scripts/select_tests.py", "SELECTOR = 3\n"),
+    ],
+    ids=["always-full", "selector-only"],
+)
+def test_map_stale_fails_broad(
+    selector: ModuleType, tmp_path: Path, relative: str, text: str
+) -> None:
+    """An always-full or selector path merged since the capture still
+    invalidates the map, though it is no longer part of the change set.
+
+    ``scripts/select_tests.py`` matches ``SELECTOR_SELF_PATTERNS`` and no
+    always-full pattern, so in that case the selector path is the only drift.
+    """
+    repo, head = _make_repo(tmp_path)
+    assert (relative == "pyproject.toml") == (
+        selector.matches_any(relative, selector.BLAST_RADIUS_PATTERNS) is not None
+    ), "premise: only the always-full case matches an always-full pattern"
+    merged = _advance_main(repo, relative, text)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 5\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.diff_base == merged
+    assert result.changed_paths == ("src/probos/alpha.py",)
+    assert result.verdict == "fail-broad"
+    assert "map-stale" in result.reasons
+    assert "blast-radius" not in result.reasons
+    assert "selector-self-change" not in result.reasons
+    assert any(
+        detail.startswith(f"map-stale: {relative} changed")
+        and detail.endswith(f"it matches {relative}")
+        for detail in result.details
+    )
+
+
+def test_merge_base_unknown_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """No merge base means no change set, never a fall-back to the map's base."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 6\n", encoding="utf-8")
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head),
+        base_ref="refs/remotes/origin/absent",
+    )
+    assert result.verdict == "fail-broad"
+    assert "merge-base-unknown" in result.reasons
+    assert result.diff_base == ""
+    assert result.changed == ()
+    assert result.nodes == result.full_nodes
+
+
+def test_process_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        "import subprocess\n\n\ndef run():\n"
+        "    return subprocess.run(['git', 'status'])\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "process-code" in result.reasons
+    assert "process-code: src/probos/alpha.py:5: subprocess.run" in result.details
+
+
+def test_storage_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        "import aiosqlite\n\nVALUE = 1\n", encoding="utf-8"
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "storage-code" in result.reasons
+    assert "storage-code: src/probos/alpha.py:1: import aiosqlite" in result.details
+
+
+def test_the_change_set_is_the_changes_own_diff_not_the_maps_base(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """A merge since the capture is not part of the next change (AD-1391 Q1).
+
+    Diffing against the map's base put every merge since the capture into
+    every later change set, so path rules fired on other people's merges.
+    """
+    repo, head = _make_repo(tmp_path)
+    merged = _advance_main(repo, "src/probos/beta.py", "VALUE = 20\n")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 21\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.changed_paths == ("src/probos/alpha.py",)
+    assert result.verdict == "selected"
+    assert "tests/test_alpha.py::test_two" not in result.nodes
+    assert "map-stale" not in result.reasons
+    report = result.to_report()
+    assert (report["base_commit"], report["diff_base"]) == (head, merged)
+
+
+def test_merge_base_unknown_absent_when_the_base_ref_resolves(benign) -> None:
+    _, head, result = benign
+    assert "merge-base-unknown" not in result.reasons
+    assert result.diff_base == head
+
+
+def test_map_stale_absent_when_nothing_unseen_changed_since_the_capture(
+    benign,
+) -> None:
+    assert "map-stale" not in benign[2].reasons
+
+
+def test_an_unmeasurable_drift_is_map_stale(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """A failed listing of the changes since the capture is doubt, not 'none'."""
+    repo, head = _make_repo(tmp_path)
+    result = _select(
+        selector, repo, _map(selector, repo, head), base="refs/heads/does-not-exist"
+    )
+    assert result.verdict == "fail-broad"
+    assert "map-stale" in result.reasons
+    assert any(
+        detail.startswith("map-stale: git diff") and "failed" in detail
+        for detail in result.details
+    )
+
+
+def test_a_map_newer_than_the_merge_base_is_not_an_ancestor(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The map's base must be an ancestor of the merge base, not only of HEAD."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "beta.py").write_text("VALUE = 30\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    newer = _commit(repo, "a commit the merge base does not have")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 31\n", encoding="utf-8")
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", newer, "HEAD"],
+        cwd=repo,
+        capture_output=True,
+    )
+    assert ancestor.returncode == 0, "premise: the map's base is an ancestor of HEAD"
+    result = _select(selector, repo, _map(selector, repo, newer))
+    assert result.diff_base == head
+    assert result.verdict == "fail-broad"
+    assert "map-not-ancestor" in result.reasons
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from subprocess import Popen as P\n\n\ndef go():\n    return P(['git'])\n",
+        "import asyncio\n\n\nasync def go():\n"
+        "    return await asyncio.create_subprocess_exec('git')\n",
+        "import os\n\n\ndef stop(pid):\n    os.kill(pid, 9)\n",
+        "import os\n\n\ndef go():\n    return os.spawnv(os.P_WAIT, 'git', ['git'])\n",
+        "import subprocess\n\n\ndef go(runner=subprocess.run):\n"
+        "    return runner(['git'])\n",
+    ],
+    ids=["from-import-alias", "asyncio", "os-kill", "os-spawn", "reference-not-call"],
+)
+def test_process_code_sees_ordinary_styles(
+    selector: ModuleType, tmp_path: Path, source: str
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(source, encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "process-code" in result.reasons
+
+
+def test_process_code_ignores_a_name_in_prose(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AST only: a process API named in a docstring, comment or string is not use."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        '"""Never call subprocess.run here."""\n'
+        "# os.kill(pid, 9)\n"
+        "TEXT = 'subprocess.Popen'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "process-code" not in result.reasons
+    assert result.verdict == "selected"
+
+
+def test_storage_code_ignores_a_name_in_prose(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AST only: SQLite or the storage protocol named in prose is not storage."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        '"""Never import sqlite3 here; implement ConnectionFactory instead."""\n'
+        "# import aiosqlite\n"
+        "# class Store(ConnectionFactory): pass\n"
+        "TEXT = 'from aiosqlite import connect'\n"
+        "NOTE = 'class SQLiteConnectionFactory(ConnectionFactory):'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "storage-code" not in result.reasons
+    assert not any(detail.startswith("storage-code") for detail in result.details)
+    assert result.verdict == "selected"
+
+
+def test_code_rules_skip_test_files(selector: ModuleType, tmp_path: Path) -> None:
+    """A test's own fixtures may spawn git or open SQLite; its nodes are selected."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "tests" / "test_alpha.py").write_text(
+        "import sqlite3\nimport subprocess\n\n\n"
+        "def test_one():\n    subprocess.run(['git', '--version'])\n\n\n"
+        "def test_two():\n    sqlite3.connect(':memory:').close()\n\n\n"
+        "def test_three():\n    pass\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert "process-code" not in result.reasons
+    assert "storage-code" not in result.reasons
+    assert result.verdict == "selected"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import sqlite3\n",
+        "from aiosqlite import connect\n",
+        "class SQLiteConnectionFactory:\n    pass\n",
+        "from probos import protocols\n\n\n"
+        "class Store(protocols.ConnectionFactory):\n    pass\n",
+        "from probos.protocols import ConnectionFactory as CF\n\n\n"
+        "class Store(CF):\n    pass\n",
+    ],
+    ids=[
+        "import-sqlite3",
+        "from-aiosqlite",
+        "factory-by-name",
+        "factory-by-base",
+        "factory-by-aliased-base",
+    ],
+)
+def test_storage_code_sees_imports_and_the_protocol(
+    selector: ModuleType, tmp_path: Path, source: str
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(source, encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "storage-code" in result.reasons
+
+
+def test_process_code_absent_for_an_ordinary_module(benign) -> None:
+    assert "process-code" not in benign[2].reasons
+
+
+def test_storage_code_absent_for_an_ordinary_module(benign) -> None:
+    assert "storage-code" not in benign[2].reasons
+
+
+@pytest.mark.parametrize(
+    "content", [b"def (\n", b"\xff\xfe\x00broken\n"], ids=["unparseable", "unreadable"]
+)
+def test_an_unparseable_or_unreadable_module_fails_every_code_rule(
+    selector: ModuleType, tmp_path: Path, content: bytes
+) -> None:
+    """Doubt fails broad under each rule, not only under the first to look."""
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_bytes(content)
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert {"dynamic-import", "process-code", "storage-code"} <= set(result.reasons)
+
+
+def test_no_changed_path_reads_as_neutral_without_evidence(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AD-1391's review property: every changed path selects at least one test,
+    or the run fails broad.
+
+    ``movable.py`` is measured but carries no context (its code runs only at
+    import). At the base, the selection guard looked only at the whole change
+    set, so ``alpha.py``'s tests made this change read ``selected`` and
+    ``movable.py`` contributed nothing.
+
+    The one recorded exception (AD-1391 S1b): a non-``.py`` path that the
+    map's open-tracking evidence shows nothing opens, and that no tracked
+    ``.py`` file names, is neutral. It appears in ``details`` as ``neutral:``,
+    never silently, and only with that evidence: without it the same path is
+    ``data-unmapped``.
+    """
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    (repo / "src" / "probos" / "movable.py").write_text(
+        "MOVED = 'stable content so rename detection has something to match!'\n",
+        encoding="utf-8",
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert any(
+        detail.startswith("unknown-module: src/probos/movable.py resolved to zero tests")
+        for detail in result.details
+    )
+    assert not any("src/probos/alpha.py resolved" in d for d in result.details)
+    assert result.nodes == result.full_nodes
+
+    # The one recorded exception (AD-1391 S1b).
+    _git(repo, "checkout", "--", "src/probos/movable.py")
+    (repo / "notes").mkdir()
+    (repo / "notes" / "plan.txt").write_text("plan\n", encoding="utf-8")
+    _git(repo, "add", "notes/plan.txt")
+    with_evidence = _select(
+        selector, repo, _map(selector, repo, head, data_readers={})
+    )
+    assert with_evidence.changed_paths == ("notes/plan.txt", "src/probos/alpha.py")
+    assert with_evidence.verdict == "selected"
+    assert [d for d in with_evidence.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
+    without_evidence = _select(selector, repo, _map(selector, repo, head))
+    assert without_evidence.verdict == "fail-broad"
+    assert without_evidence.reasons == ("data-unmapped",)
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 S1b (#1968): rules 3 and 4, changed non-.py paths
+# ---------------------------------------------------------------------------
+
+
+def _make_data_repo(tmp_path: Path, *, test_names_it: bool) -> tuple[Path, str]:
+    """``_make_repo`` plus a data file a module names, committed as main.
+
+    ``src/probos/loader.py`` names ``data/catalog.json``; with
+    ``test_names_it`` the test file names it too. ``docs/guide.md`` is named
+    by nothing.
+    """
+    repo, _ = _make_repo(tmp_path)
+    (repo / "data").mkdir()
+    (repo / "data" / "catalog.json").write_text('{"catalog": 1}\n', encoding="utf-8")
+    (repo / "src" / "probos" / "loader.py").write_text(
+        'CATALOG = "data/catalog.json"\n', encoding="utf-8"
+    )
+    if test_names_it:
+        (repo / "tests" / "test_alpha.py").write_text(
+            'FIXTURE = "data/catalog.json"\n\n\n'
+            "def test_one():\n    pass\n\n\ndef test_two():\n    pass\n\n\n"
+            "def test_three():\n    pass\n",
+            encoding="utf-8",
+        )
+    head = _advance_main(repo, "docs/guide.md", "# guide\n")
+    return repo, head
+
+
+def test_data_read_by_code_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """Only non-test code names the path. The tests that reach it through that
+    code are unknown until S2's open tracking, so the run is full."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-read-by-code",)
+    assert (
+        "data-read-by-code: data/catalog.json: no test file opens or names it, "
+        "and non-test code may read it, first=src/probos/loader.py"
+    ) in result.details
+
+
+def test_data_unmapped_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """Nothing names the path and the map has no open-tracking evidence (every
+    v1 map): no evidence is full, never neutral."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: docs/guide.md: no test file names it and the map has no "
+        "open-tracking evidence"
+    ) in result.details
+
+
+def test_a_test_that_names_a_data_path_selects_its_file(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The control for both data rules: a test file names the path, so its
+    nodes are selected, though code names it too (the design's rule 3)."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert result.nodes == FULL_NODES
+
+
+def test_open_tracking_evidence_selects_the_test_files_that_opened_the_path(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    readers = {"docs/guide.md": ("tests/test_alpha.py",)}
+    result = _select(
+        selector, repo, _map(selector, repo, head, data_readers=readers)
+    )
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert result.nodes == FULL_NODES
+
+
+def test_naming_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b): a test file names the path but collects no node. The path
+    resolves to zero tests, so the S1a invariant fails the run broad, though
+    ``alpha.py``'s change selects nodes of its own."""
+    repo, _ = _make_data_repo(tmp_path, test_names_it=False)
+    head = _advance_main(
+        repo, "tests/test_gamma.py", 'FIXTURE = "data/catalog.json"\n'
+    )
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.changed_paths == ("data/catalog.json", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: data/catalog.json resolved to zero tests; a changed "
+        "path with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
+def test_opening_evidence_without_a_collected_node_falls_to_the_invariant(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Property (b) for open-tracking evidence: the map records a test file
+    that opened the path, but no collected node belongs to that file."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    readers = {"docs/guide.md": ("tests/test_gone.py",)}
+    result = _select(
+        selector, repo, _map(selector, repo, head, data_readers=readers)
+    )
+    assert result.changed_paths == ("docs/guide.md", "src/probos/alpha.py")
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.details == (
+        "unknown-module: docs/guide.md resolved to zero tests; a changed path "
+        "with no evidence is fail-broad, never neutral",
+    )
+    assert result.nodes == result.full_nodes
+
+
+def test_an_unnamed_file_under_tests_is_data_unmapped_despite_evidence(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Rule 4: a non-.py file under tests/ that nothing opens or names is full,
+    even when the map carries open-tracking evidence."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "tests" / "fixtures").mkdir()
+    (repo / "tests" / "fixtures" / "sample.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "add", "tests/fixtures/sample.json")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: tests/fixtures/sample.json: under tests/, and no test "
+        "file opens or names it"
+    ) in result.details
+
+
+def test_a_deleted_data_file_goes_through_rule_3_not_change_deleted(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    (repo / "data" / "catalog.json").unlink()
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert [(entry.status, entry.path) for entry in result.changed] == [
+        ("D", "data/catalog.json")
+    ]
+    assert "change-deleted" not in result.reasons
+    assert result.verdict == "selected"
+    assert result.nodes == FULL_NODES
+
+
+def test_a_renamed_data_file_goes_through_rule_3_on_both_sides(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The test names the old path and nothing names the new one: with
+    open-tracking evidence the new side is neutral, never ``change-renamed``."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    _git(repo, "mv", "data/catalog.json", "data/catalog-v2.json")
+    _commit(repo, "rename the catalog")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in result.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert "change-renamed" not in result.reasons
+    assert result.verdict == "selected"
+    assert (
+        "neutral: data/catalog-v2.json: open-tracking evidence shows no test "
+        "opens it and no tracked .py file names it"
+    ) in result.details
+
+
+def test_a_python_file_renamed_to_data_still_fires_change_renamed(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    _git(repo, "mv", "src/probos/movable.py", "src/probos/movable.txt")
+    _commit(repo, "rename to data")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert "change-renamed" in result.reasons
+    assert any(
+        detail.startswith(
+            "change-renamed: src/probos/movable.py -> src/probos/movable.txt"
+        )
+        for detail in result.details
+    )
+
+
+def test_a_python_file_that_cannot_be_parsed_may_name_any_path(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """Doubt: an unparseable tracked .py file could name the changed path, so
+    while it exists no path is neutral and no test-less path is selectable."""
+    repo, _ = _make_repo(tmp_path)
+    (repo / "scripts" / "broken.py").write_text("def (\n", encoding="utf-8")
+    head = _advance_main(repo, "docs/guide.md", "# guide\n")
+    (repo / "docs" / "guide.md").write_text("# guide, revised\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("data-read-by-code",)
+    assert (
+        "data-read-by-code: docs/guide.md: no test file opens or names it, and "
+        "non-test code may read it, first=scripts/broken.py"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    ("source", "path", "others", "named"),
+    [
+        pytest.param(
+            'P = "docs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="exact-path",
+        ),
+        pytest.param(
+            r'P = ".\\docs\\development\\seams\\a.yaml"' + "\n",
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="windows-separators",
+        ),
+        pytest.param(
+            'ROOT = "docs/development"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="two-segment-directory",
+        ),
+        pytest.param(
+            'ROOT = "docs"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="one-segment-directory",
+        ),
+        pytest.param(
+            'P = f"docs/development/seams/{name}"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="f-string-part",
+        ),
+        pytest.param(
+            'GLOB = "prompts/*.md"\n', "prompts/ad-1-x.md", (), True, id="glob-directory"
+        ),
+        pytest.param('GLOB = "*.md"\n', "prompts/ad-1-x.md", (), False, id="bare-glob"),
+        pytest.param(
+            'NAME = "a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            True,
+            id="distinctive-basename",
+        ),
+        pytest.param(
+            'NAME = "a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            ("config/a.yaml",),
+            False,
+            id="shared-basename",
+        ),
+        pytest.param(
+            "X = 1  # docs/development/seams/a.yaml\n",
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="comment",
+        ),
+        pytest.param(
+            'MESSAGE = "see docs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="prose",
+        ),
+        pytest.param(
+            'P = "\\ndocs/development/seams/a.yaml"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="leading-newline",
+        ),
+        pytest.param(
+            'P = "docs/development/seams/a.yaml\\n"\n',
+            "docs/development/seams/a.yaml",
+            (),
+            False,
+            id="trailing-newline",
+        ),
+    ],
+)
+def test_the_name_index_matches_as_rule_3_defines(
+    selector: ModuleType,
+    source: str,
+    path: str,
+    others: tuple[str, ...],
+    named: bool,
+) -> None:
+    reader = "tests/test_reader.py"
+    index = selector.name_index(
+        (path, reader, *others), {reader: selector.path_names(source)}
+    )
+    assert index.namers(path) == ((reader,) if named else ())
+
+
+def test_path_names_reads_nothing_from_an_unparseable_file(
+    selector: ModuleType,
+) -> None:
+    assert selector.path_names("def (\n") is None
+    assert selector.path_names("X = 1\n") == selector.PathNames(
+        frozenset(), frozenset()
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param(
+            {"docs/guide.md": ["tests\\test_alpha.py"]},
+            {"docs/guide.md": ("tests/test_alpha.py",)},
+            id="present",
+        ),
+        pytest.param(None, None, id="absent"),
+        pytest.param(
+            {"docs/guide.md": "tests/test_alpha.py"}, None, id="value-not-a-list"
+        ),
+        pytest.param(["docs/guide.md"], None, id="not-a-mapping"),
+    ],
+)
+def test_load_map_reads_open_tracking_evidence(
+    selector: ModuleType, tmp_path: Path, raw: object, expected: object
+) -> None:
+    """Anything but a mapping of lists is absent (``None``): no path can then
+    be neutral."""
+    payload: dict[str, object] = {"contexts": {}}
+    if raw is not None:
+        payload["data_readers"] = raw
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    test_map, errors = selector.load_map(path)
+    assert errors == []
+    assert test_map.data_readers == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("tests/test_alpha.py", True),
+        ("tests/unit/test_beta.py", True),
+        ("tests/gamma_test.py", True),
+        ("tests/conftest.py", False),
+        ("tests/fixtures/helper.py", False),
+        ("src/probos/test_widget.py", False),
+    ],
+)
+def test_a_test_file_is_a_pytest_default_name_under_tests(
+    selector: ModuleType, path: str, expected: bool
+) -> None:
+    assert selector.is_test_file(path) is expected
+
+
+# ---------------------------------------------------------------------------
 # Non-firing tests -- one per rule ID, on a discriminating benign input
 # ---------------------------------------------------------------------------
 
@@ -393,19 +1117,25 @@ def test_a_changed_data_file_fails_broad(
     _git(repo, "add", "config/system.yaml")
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.verdict == "fail-broad"
-    assert "unknown-module" in result.reasons
-    assert any("cannot be related to any test" in d for d in result.details)
+    # AD-1391: config/ is in the always-full tier (S1a), and a non-.py path goes
+    # through rule 3, not unknown-module (S1b). Rule 3 skips a path the
+    # always-full tier already sends to the full suite.
+    assert "blast-radius: config/system.yaml matches config/*" in result.details
+    assert "unknown-module" not in result.reasons
+    assert "data-unmapped" not in result.reasons
 
 
 def test_a_changed_markdown_file_fails_broad(
     selector: ModuleType, tmp_path: Path
 ) -> None:
+    """AD-1391 S1b: no test opens or names it, and a v1 map has no
+    open-tracking evidence, so it is ``data-unmapped``, never neutral."""
     repo, head = _make_repo(tmp_path)
     (repo / "README.md").write_text("# docs\n", encoding="utf-8")
     _git(repo, "add", "README.md")
     result = _select(selector, repo, _map(selector, repo, head))
     assert result.verdict == "fail-broad"
-    assert "unknown-module" in result.reasons
+    assert result.reasons == ("data-unmapped",)
 
 
 def test_an_empty_selection_for_a_real_change_fails_broad(
@@ -1596,30 +2326,69 @@ def _tracked(*patterns: str) -> list[str]:
     return [name.replace("\\", "/") for name in completed.stdout.split("\0") if name]
 
 
+#: Always-full patterns that match nothing tracked today, listed so a file
+#: appearing later is caught without a code change. Every other pattern must
+#: match a tracked file, so the list claims nothing that does not exist.
+FORWARD_LOOKING_PATTERNS = frozenset(
+    {"requirements*", ".gitattributes", ".coveragerc", "pytest.ini", "setup.cfg", "tox.ini"}
+)
+
+
+def test_every_blast_radius_pattern_matches_a_tracked_file(
+    selector: ModuleType,
+) -> None:
+    tracked = _tracked("*")
+    assert FORWARD_LOOKING_PATTERNS <= set(selector.BLAST_RADIUS_PATTERNS)
+    unmatched = [
+        pattern
+        for pattern in selector.BLAST_RADIUS_PATTERNS
+        if pattern not in FORWARD_LOOKING_PATTERNS
+        and not any(selector.matches_any(name, (pattern,)) for name in tracked)
+    ]
+    assert unmatched == [], f"patterns matching nothing on the live tree: {unmatched}"
+
+
+def test_forward_looking_patterns_match_nothing_tracked_yet(
+    selector: ModuleType,
+) -> None:
+    """When one starts to match, move it out of the forward-looking set."""
+    tracked = _tracked("*")
+    for pattern in sorted(FORWARD_LOOKING_PATTERNS):
+        assert not any(
+            selector.matches_any(name, (pattern,)) for name in tracked
+        ), pattern
+    for name in ("requirements.txt", "requirements-dev.in", ".gitattributes", "pytest.ini"):
+        assert selector.matches_any(name, selector.BLAST_RADIUS_PATTERNS), name
+
+
 @pytest.mark.parametrize(
-    "pattern",
+    "path",
     [
-        "src/probos/runtime.py",
-        "src/probos/startup/*",
-        "src/probos/config.py",
-        "src/probos/types.py",
-        "src/probos/*protocol*.py",
-        "src/probos/*event*.py",
         "pyproject.toml",
-        "*conftest.py",
+        "uv.lock",
+        "ui/package-lock.json",
+        "tests/conftest.py",
         "scripts/run_test_gate.py",
-        "scripts/_gate_pytest_plugin.py",
+        "scripts/_gate_timing.py",
         "scripts/_gate_process_supervisor.py",
+        "scripts/_ci_shard_pytest_plugin.py",
+        "scripts/ci_shards.py",
+        "config/system.yaml",
+        "config/standing_orders/ship.md",
+        "src/probos/config.py",
+        "src/probos/config_models/core.py",
+        "src/probos/security/permission_model.py",
+        "src/probos/credential_store.py",
+        "src/probos/routers/auth.py",
+        "src/probos/cognitive/code_validator.py",
     ],
 )
-def test_blast_radius_pattern_matches_a_real_tracked_file(
-    selector: ModuleType, pattern: str
+def test_the_always_full_tier_covers_tooling_config_and_security(
+    selector: ModuleType, path: str
 ) -> None:
-    assert pattern in selector.BLAST_RADIUS_PATTERNS
-    tracked = _tracked("*")
-    assert any(
-        selector.matches_any(name, (pattern,)) for name in tracked
-    ), f"{pattern} matches nothing on the live tree"
+    """AD-1391 Q1's UNSEEN tier, by representative tracked path."""
+    assert path in _tracked(path), f"premise: {path} is tracked"
+    assert selector.matches_any(path, selector.BLAST_RADIUS_PATTERNS), path
 
 
 def test_conftest_pattern_is_a_glob_not_a_hardcoded_pair(selector: ModuleType) -> None:

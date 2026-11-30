@@ -130,6 +130,7 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/cognitive/builder.py", "_run_git._sync_run"): (1, System(SHIP, "the build pipeline's git verbs, hardened (BF-904a); names and messages are data")),
     ("src/probos/cognitive/builder.py", "_is_dirty_working_tree"): (2, System(SHIP, "git rev-parse and status of the build tree, fixed argv")),
     ("src/probos/audio/tts/resident.py", "PiperWorker._spawn"): (1, System(SHIP, "resident piper; text on stdin")),
+    ("src/probos/audio/expressive/host_client.py", "MusicHostClient._launch"): (1, System(SHIP, "the operator's music host worker (AD-1378), a separate process the operator installed and runs under its own interpreter; protocol lines on stdin")),
     ("src/probos/avatars/blender_renderer.py", "BlenderRenderer.render"): (1, System(SHIP, "blender running ProbOS's own script")),
     ("src/probos/avatars/rhubarb_backend.py", "_convert_to_wav._run_sync"): (1, System(SHIP, "ffmpeg, fixed argv")),
     ("src/probos/avatars/rhubarb_backend.py", "probe_version._probe_sync"): (1, System(SHIP, "rhubarb --version")),
@@ -140,6 +141,7 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/episodic_health.py", "check_episodic_health"): (1, System(SHIP, "ProbOS's own probe module")),
     ("src/probos/execution/authority.py", "_ManifestPreparer._repository_binding"): (3, System(SHIP, "the protected execution authority's manifest git")),
     ("src/probos/integrations/mcp_bridge/transport.py", "StdioTransport.start"): (1, System(SHIP, "an operator-approved MCP server")),
+    ("src/probos/knowledge/records_git_reading.py", "_git_read_sync"): (1, System(SHIP, "read-only git status/log on the records repo, for probos doctor and the records-history watch (BF-1009)")),
     ("src/probos/knowledge/records_store.py", "RecordsStore._git_sync"): (1, System(SHIP, "git on the records repo")),
     ("src/probos/knowledge/store.py", "KnowledgeStore._git_run"): (1, System(SHIP, "git on the knowledge repo")),
     ("src/probos/worktree_manager.py", "WorktreeManager._run_git"): (1, System(SHIP, "git worktree verbs")),
@@ -147,7 +149,6 @@ SUBPROCESS_SITES: Final[dict[tuple[str, str], tuple[int, Sink | System | Outside
     ("src/probos/__main__.py", "_ensure_ollama"): (1, OutsideRuntime("ollama serve")),
     ("src/probos/__main__.py", "_check_nats"): (1, OutsideRuntime("nats-server")),
     ("src/probos/__main__.py", "_cmd_reset"): (2, OutsideRuntime("git add and commit during probos reset")),
-    ("src/probos/doctor/checks/records_git_check.py", "_git_read_sync"): (1, OutsideRuntime("git status/log for probos doctor's records_git check")),
     ("src/probos/doctor/checks/sandbox_check.py", "_docker_info_sync"): (1, OutsideRuntime("docker info for probos doctor")),
 }
 

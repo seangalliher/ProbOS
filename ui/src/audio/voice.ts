@@ -12,8 +12,11 @@ import {
   type SpeechQueueEntry,
   type SpeechQueueState,
 } from './speechQueueStore';
+import { isSpeechPlaybackHeld, onSpeechHoldTaken, speechHoldReleased } from './speechHold';
 
 export type { SpeechClass } from './speechQueueStore';
+// AD-1378 S2-H: the hold lives in speechHold.ts (no imports, so hearingLink needs nothing from here).
+export { SPEECH_HOLD_MAX_MS, setSpeechPlaybackHold, isSpeechPlaybackHeld, _resetSpeechHoldForTests } from './speechHold';
 
 /** AD-1291 (was BF-764's `SPEECH_JOIN_TIMEOUT_MS`, moved here with the queue).
  *  Ceiling on how long the arbiter waits for one entry's terminal 'end' before
@@ -83,6 +86,9 @@ export interface SpeechEvent {
    *  Absent on every other utterance's 'end', which is always its last. The
    *  arbiter's wait for an entry ignores an 'end' whose `final` is `false`. */
   final?: boolean;
+  /** AD-1378 S2-H (#1935): on a server-path 'start' only, this sentence's expected playing time in ms
+   *  (the synthesizer's duration at the profile's rate). Absent when unknown. */
+  expected_ms?: number;
 }
 type SpeechListener = (e: SpeechEvent) => void;
 
@@ -232,6 +238,8 @@ export function _resetTtsStatusForTests(): void {
   _ttsStatusInflight = null;
   _activeAudio = null;
   _activeUtteranceId = null;
+  _pendingFirstSound = null;
+  _wakeFirstSoundGates();
   _dispatchStartedAt = null;
   _sentenceEndedAt = null;
   _endSentenceQueueWait = null;
@@ -443,6 +451,10 @@ async function _drainSpeechQueue(): Promise<void> {
   try {
     for (;;) {
       if (state.abandoned) return;
+      // AD-1378 S2-H: hold before dispatch, so a held entry is still unstarted (flushable, droppable
+      // by barge-in) and no join timer runs. Not held: no await, so the idle-queue path stays synchronous.
+      const held = speechHoldReleased();
+      if (held !== null) { await held; continue; }
       const entry = state.entries[0];
       if (entry === undefined) return;
       entry.started = true;
@@ -457,6 +469,69 @@ async function _drainSpeechQueue(): Promise<void> {
   }
 }
 
+/** AD-1378 UH2 r1b: the join timer of one dispatched entry, which the first-sound gate suspends while the
+ *  entry waits for a hold to end and re-arms in full when it passes. Keyed by entry id; deleted in `done`. */
+interface JoinControl { suspend: () => void; resume: () => void }
+const _joinControls = new Map<number, JoinControl>();
+
+/** AD-1378 UH2 r1b: wakes every utterance waiting in a first-sound gate so it re-checks that it still
+ *  owns the device. A stop, a takeover and the test reset call it; a hold's release wakes the gate itself. */
+const _gateWakers = new Set<() => void>();
+
+function _wakeFirstSoundGates(): void {
+  if (_gateWakers.size === 0) return;
+  const wakers = [..._gateWakers];
+  _gateWakers.clear();
+  for (const wake of wakers) wake();
+}
+
+/** AD-1378 UH2 r2b: test seam for the gate's cleanup invariant (no waker or join control outlives its utterance). */
+export function _firstSoundGateCountsForTests(): { wakers: number; joins: number } {
+  return { wakers: _gateWakers.size, joins: _joinControls.size };
+}
+
+/** AD-1378 UH2 r2b: the hold-pause of the first server sentence that is still pending, or null. A hold taken
+ *  while that sentence has called `play()` but not made its first sound (not paused, media clock at 0)
+ *  pauses it; the first-sound gate then owns its completion (`_playPreparedSpeech`). No media event is proof
+ *  of onset: it is cleared only when a hold reads the clock advanced on a playing element, and when the
+ *  sentence settles. */
+let _pendingFirstSound: (() => void) | null = null;
+
+// Registered once at module load; speechHold.ts calls it only when a hold is taken, never on a renewal.
+onSpeechHoldTaken(() => { if (_pendingFirstSound !== null) _pendingFirstSound(); });
+
+/** AD-1378 UH2 r3: the first-sound gate only waits; it decides nothing. It returns when no hold is live or the
+ *  utterance lost the device. Callers never keep what it implies: each reads `_firstSoundClearance` in the same
+ *  synchronous turn as its first-sound side effect, and enters the gate again on 'wait'. Callers await it only
+ *  when a hold is active, so the no-hold path gains no await. The entry's join timer is suspended while it waits
+ *  (again on every entry, in the same turn), and the measure of first audio is not taken for a held utterance. */
+async function _awaitFirstSoundGate(utterance_id: number): Promise<void> {
+  if (_activeUtteranceId !== utterance_id) return;
+  if (_dispatchStartedAt !== null && _dispatchStartedAt.id === utterance_id) _dispatchStartedAt = null;
+  const control = _joinControls.get(utterance_id);
+  control?.suspend();
+  for (;;) {
+    const released = speechHoldReleased();
+    if (released === null) break;
+    let wake!: () => void;
+    const woken = new Promise<void>((resolve) => { wake = resolve; });
+    _gateWakers.add(wake);
+    await Promise.race([released, woken]);
+    _gateWakers.delete(wake);
+    if (_activeUtteranceId !== utterance_id) return;
+  }
+  control?.resume();
+}
+
+/** AD-1378 UH2 r3: may this utterance make its first sound now? 'lost' when it no longer owns the device, 'wait'
+ *  while a hold is live, else 'go'. Read from the live hold and the live ownership, never cached: a first-sound
+ *  side effect runs only in the same synchronous turn as the read that allows it ('go' for `play()` and `speak()`,
+ *  'lost' for a terminal the gate settles). */
+function _firstSoundClearance(utterance_id: number): 'go' | 'wait' | 'lost' {
+  if (_activeUtteranceId !== utterance_id) return 'lost';
+  return isSpeechPlaybackHeld() ? 'wait' : 'go';
+}
+
 /** AD-1291: dispatch ONE entry and resolve when its terminal 'end' arrives.
  *  Carries both BF-764 guards verbatim in intent -- a wedged queue turns an
  *  audio-quality defect into a silence defect, which is strictly worse than
@@ -464,11 +539,13 @@ async function _drainSpeechQueue(): Promise<void> {
 function _awaitEntry(state: SpeechQueueState, entry: SpeechQueueEntry): Promise<void> {
   return new Promise<void>((resolve) => {
     let settled = false;
+    let suspended = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const done = (): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
+      _joinControls.delete(entry.id);
       if (state.settleActive === done) state.settleActive = null;
       // Deliberately does NOT clear `_activeUtteranceId`. Under AD-1071
       // pipelining every SENTENCE of one reply fires an 'end' carrying the
@@ -496,19 +573,32 @@ function _awaitEntry(state: SpeechQueueState, entry: SpeechQueueEntry): Promise<
       // Each earlier 'end' re-arms GUARD 2, which then bounds the silence between two
       // events of this entry, not the length of the whole reply.
       if (event.type === 'end' && event.final === false) {
-        if (timer !== undefined) { clearTimeout(timer); timer = setTimeout(done, SPEECH_JOIN_TIMEOUT_MS); }
+        if (timer !== undefined && !suspended) { clearTimeout(timer); timer = setTimeout(done, SPEECH_JOIN_TIMEOUT_MS); }
         return;
       }
       done();
     });
     state.settleActive = done;
+    // The first-sound gate suspends GUARD 2 while this entry waits for a hold, and re-arms it in full.
+    _joinControls.set(entry.id, {
+      suspend: () => {
+        suspended = true;
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      },
+      resume: () => {
+        suspended = false;
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        if (!settled) timer = setTimeout(done, SPEECH_JOIN_TIMEOUT_MS);
+      },
+    });
     // GUARD 1: no engine on this path, so nothing will ever emit an 'end'.
     // Without this the queue wedges on entry one (the BF-290 shape).
     if (!_playNow(entry, done)) { done(); return; }
     // GUARD 2: a lost 'end' must not strand every later entry. Skipped when the
     // dispatch already settled synchronously, so a normal fast path arms no
     // timer at all.
-    if (!settled) timer = setTimeout(done, SPEECH_JOIN_TIMEOUT_MS);
+    if (!settled && !suspended) timer = setTimeout(done, SPEECH_JOIN_TIMEOUT_MS);
   });
 }
 
@@ -568,6 +658,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
   // have let a merely QUEUED reply truncate the sentence queue of the one
   // actually playing.
   _activeUtteranceId = utterance_id;
+  _wakeFirstSoundGates();
   // BF-918: first audio is measured from here, where the device becomes this utterance's.
   _dispatchStartedAt = { id: utterance_id, at: _voiceNow() };
   _sentenceEndedAt = null;
@@ -594,6 +685,16 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
     // that this utterance still owns the device. Stopped during the probe: speak nothing.
     if (_activeUtteranceId !== utterance_id) { _fireDropped(entry, CANCELLED_BEFORE_AUDIO); return; }
     if (status === null || !status.enabled || status.backend === 'browser') {
+      // AD-1378 UH2 r1b, G1: a hold that began during the probe keeps this utterance's first sound back. UH2 r2b: the
+      // ownership recheck follows the await with nothing in between, so a stop that lands as the gate passes is seen.
+      if (isSpeechPlaybackHeld()) {
+        let clearance: 'go' | 'wait' | 'lost';
+        do {
+          await _awaitFirstSoundGate(utterance_id);
+          clearance = _firstSoundClearance(utterance_id);
+        } while (clearance === 'wait');
+        if (clearance === 'lost') { _fireDropped(entry, CANCELLED_BEFORE_AUDIO); return; }
+      }
       _speakBrowserFallback(text, profile, agent_id, utterance_id);
       return;
     }
@@ -613,11 +714,18 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
         // last (`final`), and while this queue runs a stop ends the arbiter's wait.
         _endSentenceQueueWait = endWait;
         let played = 0;
+        // The first sentence was cancelled at the first-sound gate (or lost the device before any 'start'): it counts
+        // as played to the queue runner, but nothing sounded, so the utterance is dropped like one stopped before its audio.
+        let gateCancelled = false;
         try {
           played = await runPrefetchQueue<PreparedSpeech>(
             sentences,
             (sentence) => _prepareServerSpeech(sentence, profile, emotion, agent_id),
-            (prepared, sentence, index) => _playPreparedSpeech(prepared, sentence, profile, agent_id, utterance_id, index === last),
+            // The play promise is returned as it is for every sentence: wrapping it would add a microtask at the boundary.
+            (prepared, sentence, index) => _playPreparedSpeech(
+              prepared, sentence, profile, agent_id, utterance_id, index === last, index === 0,
+              index === 0 ? () => { gateCancelled = true; } : undefined,
+            ) as unknown as Promise<void>,
             () => _activeUtteranceId === utterance_id,
             TTS_PREFETCH_LOOKAHEAD,
             _discardPreparedSpeech,
@@ -628,7 +736,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
         }
         // BF-918 (review round 1, D7a): stopped before its first sentence played. No
         // 'start' fired, so no 'end' will: 'dropped' ends this utterance for the arbiter.
-        if (played === 0) _fireDropped(entry, CANCELLED_BEFORE_AUDIO);
+        if (played === 0 || gateCancelled) _fireDropped(entry, CANCELLED_BEFORE_AUDIO);
         return;
       }
     }
@@ -672,8 +780,7 @@ async function _synthesizeAndPlay(
 ): Promise<boolean> {
   const prepared = await _prepareServerSpeech(text, profile, emotion, agent_id);
   if (_activeUtteranceId !== utterance_id) { _discardPreparedSpeech(prepared); return false; }
-  await _playPreparedSpeech(prepared, text, profile, agent_id, utterance_id);
-  return true;
+  return await _playPreparedSpeech(prepared, text, profile, agent_id, utterance_id, undefined, true);
 }
 
 /** BF-918: the network half. POST the text and make (but do not play) its <audio>.
@@ -764,7 +871,10 @@ async function _fetchDeferredVisemes(attachmentId: string): Promise<LipSyncFrame
  *  `null` (its preparation failed) speaks it through the browser instead, as
  *  before. Each call fires its own balanced 'start'/'end' and injects its own
  *  visemes. BF-918 M5: `last` is set only by the AD-1071 queue (is this the reply's
- *  last sentence); it gives this sentence's 'end' its `final` field. */
+ *  last sentence); it gives this sentence's 'end' its `final` field. AD-1378 UH2 r1b: `first` is set for an
+ *  utterance's first sentence, the only one a hold gates (`_awaitFirstSoundGate`). Resolves `false`, with
+ *  the prepared audio discarded and nothing sounded, when that gate was cancelled by a stop or a takeover;
+ *  `true` otherwise. */
 async function _playPreparedSpeech(
   prepared: PreparedSpeech | null,
   text: string,
@@ -772,11 +882,27 @@ async function _playPreparedSpeech(
   agent_id: string | undefined,
   utterance_id: number,
   last?: boolean,
-): Promise<void> {
+  first = false,
+  onUnsounded?: () => void,
+): Promise<boolean> {
+  if (first && isSpeechPlaybackHeld()) {
+    // UH2 r3: the clearance read follows the await with nothing in between, and nothing awaits between a 'go' and the
+    // first sound below (the executor of the promise that calls `play()` runs synchronously).
+    let clearance: 'go' | 'wait' | 'lost';
+    do {
+      await _awaitFirstSoundGate(utterance_id);
+      clearance = _firstSoundClearance(utterance_id);
+    } while (clearance === 'wait');
+    if (clearance === 'lost') {
+      _discardPreparedSpeech(prepared);
+      onUnsounded?.();
+      return false;
+    }
+  }
   if (prepared === null) {
     _sentenceEndedAt = null; // a browser-spoken sentence is not a gap between two server ones
     _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
-    return;
+    return true;
   }
   const { audio, visemes, deferredVisemes } = prepared;
   try {
@@ -788,34 +914,121 @@ async function _playPreparedSpeech(
     audio.volume = Math.max(0, Math.min(1, effective.volume ?? 0.8));
     audio.playbackRate = _playbackRate(effective.rate);
     try { (audio as any).preservesPitch = false; } catch { /* not supported */ }
-    await new Promise<void>((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       let _settled = false;
+      let _playEventSeen = false;
+      // UH2 r2b: the first-sound gate owns this sentence's completion while it is G3-waiting (play() was refused
+      // before any 'play') or held-paused (a hold paused it before its first sound). The element's 'error'/'ended'
+      // are recorded in `gateFailed`, not settled, and its 'pause' is the gate's own.
+      let gateOwned = false;
+      let gateFailed = false;
+      let pauseOwed = 0;
+      let attempt = 0;
       // BF-655: fireEnd=false is now used ONLY by the play()-reject path below,
       // where the 'play' event never fired so no 'start' was emitted — firing
       // no 'end' there keeps start/end balanced. Every path that DID emit
       // 'start' (ended / error / pause) fires exactly one terminal 'end'.
-      const _finish = (fireEnd: boolean) => {
+      // `sounded=false` says nothing was emitted: the caller's `onUnsounded` runs before the promise resolves.
+      const _finish = (fireEnd: boolean, sounded = true) => {
         if (_settled) return;
         _settled = true;
+        if (_pendingFirstSound === holdIfPending) _pendingFirstSound = null;
         if (_activeAudio === audio) _activeAudio = null;
         if (fireEnd) _fire({ type: 'end', agent_id, utterance: synth, source: 'server', utterance_id, ..._finalField(last, utterance_id) });
-        resolve();
+        if (!sounded) onUnsounded?.();
+        resolve(sounded);
       };
-      audio.addEventListener('play', () => _fire({ type: 'start', agent_id, utterance: synth, source: 'server', utterance_id }));
-      audio.addEventListener('playing', () => _notePlaying(utterance_id));
+      // Held-paused or G3 gate lost the device: `end` iff its `start` was emitted, else nothing was emitted. UH2 r3
+      // (F2): a settlement the gate owns invalidates every earlier `play()` attempt, so a rejection that arrives later
+      // (a pause()'s AbortError can follow the 'error' and the release) produces no event and no browser speech.
+      const settleUnsounded = (): void => {
+        attempt += 1;
+        if (_playEventSeen) _finish(true); else _finish(false, false);
+      };
+      const startPlay = (): void => {
+        attempt += 1;
+        const mine = attempt;
+        audio.play().then(undefined, () => onPlayRejected(mine));
+      };
+      // UH2 r3 (F1): the gate only waits, and this step decides, in the same synchronous turn as the side effect it
+      // allows. 'wait' (a hold was taken again) enters the gate again with `gateOwned` still set; only 'go' or 'lost'
+      // gives the element back, and then `onGo` or `onLost` runs at once.
+      const afterGate = (onGo: () => void, onLost: () => void): void => {
+        const step = (): void => {
+          const clearance = _firstSoundClearance(utterance_id);
+          if (clearance === 'wait') { void _awaitFirstSoundGate(utterance_id).then(step); return; }
+          gateOwned = false;
+          if (clearance === 'lost') onLost(); else onGo();
+        };
+        void _awaitFirstSoundGate(utterance_id).then(step);
+      };
+      // A hold was taken while this first sentence has called play() but not made its first sound: pause it, and
+      // the first-sound gate owns its completion until the hold ends.
+      const holdIfPending = (): void => {
+        if (_settled || gateOwned || _activeUtteranceId !== utterance_id || _activeAudio !== audio || audio.paused) return;
+        if (audio.currentTime !== 0) {
+          if (typeof audio.currentTime === 'number' && audio.currentTime > 0 && _pendingFirstSound === holdIfPending) _pendingFirstSound = null;
+          return;
+        }
+        gateOwned = true;
+        pauseOwed += 1;
+        try { audio.pause(); } catch { pauseOwed -= 1; }
+        afterGate(resumeAfterHold, lostWhileHeldPaused);
+      };
+      const lostWhileHeldPaused = (): void => {
+        _discardPreparedSpeech(prepared);
+        settleUnsounded();
+      };
+      const resumeAfterHold = (): void => {
+        if (_activeAudio !== audio) {
+          lostWhileHeldPaused();
+          return;
+        }
+        if (gateFailed) {
+          settleUnsounded();
+          return;
+        }
+        try {
+          startPlay();
+        } catch (err) {
+          console.warn('[voice] AD-1378: re-play after the speech hold failed', err);
+          settleUnsounded();
+        }
+      };
+      audio.addEventListener('play', () => {
+        if (_playEventSeen || _settled) return;
+        _playEventSeen = true;
+        _fire({
+          type: 'start', agent_id, utterance: synth, source: 'server', utterance_id,
+          ...(prepared.playMs > 0 ? { expected_ms: prepared.playMs } : {}),
+        });
+      });
+      audio.addEventListener('playing', () => {
+        _notePlaying(utterance_id);
+      });
       audio.addEventListener('ended', () => {
+        if (gateOwned) { gateFailed = true; return; }
         _sentenceEndedAt = { id: utterance_id, at: _voiceNow() };
         _finish(true);
       });
-      audio.addEventListener('error', () => _finish(true));
+      audio.addEventListener('error', () => {
+        if (gateOwned) { gateFailed = true; return; }
+        _finish(true);
+      });
       // BF-655 (refines AD-1071): a newer speakResponse, or a barge-in (BF-918),
       // pauses _activeAudio to end this utterance. Fire the terminal 'end' (same
       // agent_id, source:'server'): the utterance is genuinely over, so the
       // modulation icon, avatar head-bob and PTT gate MUST reset. The _settled
       // guard above makes this a no-op if 'ended'/'error' already ran, so there is
       // no double-'end'. The pipelined queue stops on its own predicate, not this
-      // event, and _finish still resolve()s.
-      audio.addEventListener('pause', () => _finish(true));
+      // event, and _finish still resolve()s. UH2 r2b: the gate's own pause() (one 'pause' event per
+      // `pauseOwed`, which can arrive after a quick release and re-play) and any 'pause' while it owns the
+      // completion are not a stop.
+      audio.addEventListener('pause', () => {
+        if (pauseOwed > 0) { pauseOwed -= 1; return; }
+        if (gateOwned) return;
+        _finish(true);
+      });
       // AD-738: feed visemes directly to useLipSyncCapture via the injection setter.
       if (visemes !== null) {
         if (visemes.length > 0) {
@@ -840,21 +1053,49 @@ async function _playPreparedSpeech(
           }
         });
       }
-      audio.play().then(undefined, () => {
+      const onPlayRejected = (mine: number): void => {
+        // The gate's own pause() aborts the pending play(), and a re-play supersedes the attempt it replaced: neither is a refusal.
+        if (gateOwned || mine !== attempt) return;
         // BF-918 (review round 1): pausing a play() that has not started playback
         // rejects it (AbortError) AFTER the 'pause' listener above fired this
         // utterance's one terminal 'end'. A stop or a newer dispatch did that, so it
         // was cancelled, not failed: speak nothing in its place.
         if (_activeUtteranceId !== utterance_id) { _finish(false); return; }
+        // A re-play after a held-pause was refused: its `start` stands, so this ends like an error after start.
+        if (mine > 1 && _playEventSeen) {
+          console.warn('[voice] AD-1378: re-play after the speech hold was refused');
+          _finish(true);
+          return;
+        }
         // play() rejected — fall back to browser for THIS utterance, resolve.
         if (_activeAudio === audio) _activeAudio = null;
+        // AD-1378 UH2 r1b, G3: a first play() that was rejected before any 'play' event sounded nothing,
+        // so the fallback is this utterance's first sound and a hold keeps it back too. UH2 r2b: the gate then
+        // owns the completion (an 'error' meanwhile is recorded, not settled).
+        if (first && !_playEventSeen && isSpeechPlaybackHeld()) {
+          gateOwned = true;
+          afterGate(
+            () => {
+              _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+              _finish(false);
+            },
+            () => {
+              _discardPreparedSpeech(prepared);
+              _finish(false, false);
+            },
+          );
+          return;
+        }
         _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
         _finish(false);
-      });
+      };
+      startPlay();
+      if (first) _pendingFirstSound = holdIfPending;
     });
   } catch {
     _invalidateTtsStatus();
     _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+    return true;
   }
 }
 
@@ -983,6 +1224,7 @@ export function stopSpeaking(): void {
   // this, cancelling the current utterance would let its remaining sentences
   // keep synthesizing over the Captain.
   _activeUtteranceId = null;
+  _wakeFirstSoundGates();
   if ('speechSynthesis' in window) {
     speechSynthesis.cancel();
   }
