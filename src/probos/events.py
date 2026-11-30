@@ -485,6 +485,10 @@ class EventType(str, Enum):
     CREATIVE_WORK_PUBLISHED = "creative_work_published"  # AD-525
     CREATIVE_SKILL_AFFINITY_QUERIED = "creative_skill_affinity_queried"  # AD-525
 
+    # ── Hearing (AD-1378 S1) ───────────────────────────────────────
+    HEARING_MUTE_CHANGED = "hearing_mute_changed"  # AD-1378 S1
+    HEARING_LISTENING_CHANGED = "hearing_listening_changed"  # AD-1378 S1
+
     # ── Crew Development (AD-507) ──────────────────────────────────
     CURRICULUM_MODULE_QUERIED = "curriculum_module_queried"  # AD-507
 

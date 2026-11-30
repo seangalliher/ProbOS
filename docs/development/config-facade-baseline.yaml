@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1897
-  field_definitions: 1894
+  canonical_dump_leaves: 1901
+  field_definitions: 1900
   incidental: 13
-  own_models: 230
-  owned: 299
-  public_names: 312
-canonical_dump_sha256: 4431953f395b4226911416c18bbea0f26bb2f8b22c24d3f56fc98b5c18c699ba
+  own_models: 231
+  owned: 300
+  public_names: 313
+canonical_dump_sha256: b12cf0d75ea9807398d038ced931cf9a25400aba0f450a92e6b40bee53985a77
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -269,6 +269,7 @@ names:
   GroundTruthConfig: {kind: model, tier: owned}
   GroundingConfig: {kind: model, tier: owned}
   GroupChatConfig: {kind: model, tier: owned}
+  HearingConfig: {kind: model, tier: owned}
   HolodeckScenarioConfig: {kind: model, tier: owned}
   HolodeckTeamSimulationConfig: {kind: model, tier: owned}
   HooksConfig: {kind: model, tier: owned}
@@ -2092,6 +2093,18 @@ models:
     - {default: 'False', name: scale_aware_facilitation_enabled}
     - {default: '5', name: facilitation_gate_threshold}
     - {default: '0', name: force_facilitation_min}
+  HearingConfig:
+    qualname: HearingConfig
+    bases:
+    - BaseModel
+    - object
+    schema_sha256: e337165d8c0943844ea2ea4146f8ac2ce505f2147e01c2648dc4c5fa6cbc5fb1
+    fields:
+    - {default: 'False', name: enabled}
+    - {default: <required>, has_default_factory: true, name: crew_allowlist}
+    - {default: '''tools/hearing/venv/Scripts/python''', name: python_path}
+    - {default: '''tools/hearing/hearing.json''', name: profile_path}
+    - {default: '30.0', name: max_listen_seconds}
   HolodeckScenarioConfig:
     qualname: HolodeckScenarioConfig
     bases:
@@ -3442,7 +3455,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: e3ac83eb1f007162b85a8cd1c936bfbe97861bac5d5da633cc828ec4a048c68c
+    schema_sha256: 97ab1119792e29025d8730a8ff54bcd7e6122cf2a12f06ce43a1a038a42a6aa8
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
@@ -3549,6 +3562,7 @@ models:
     - {default: <required>, has_default_factory: true, name: lipsync}
     - {default: <required>, has_default_factory: true, name: tts}
     - {default: <required>, has_default_factory: true, name: music}
+    - {default: <required>, has_default_factory: true, name: hearing}
     - {default: <required>, has_default_factory: true, name: spatial_explorer}
     - {default: <required>, has_default_factory: true, name: knowledge_browser}
     - {default: <required>, has_default_factory: true, name: extensions}

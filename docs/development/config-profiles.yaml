@@ -12,18 +12,17 @@ baseline_id: ad-1185-config-profiles-v1
 tracking_issue: 1121
 smoke_test_node_id: tests/test_ad1185_config_profiles.py::test_supported_profile_boots_and_reads_a_file
 census:
-  measured_at_commit: AD-1378 S0 (issue 1935) M4a on origin/main at a787a618, every count re-measured
-    with this instrument (M4a adds music.enabled, default-False and never armed; the base
-    measured 447, 226, 221, 85 and 141, since the default-True tts.kokoro.prewarm of AD-738g S2
-    had left the reachable and default-True counts one short)
+  measured_at_commit: AD-1378 S1 (issue 1935) H4 on feat/ad-1378-s1-hearing-20261129 at ea9d6a27 (main
+    46b1b1eb merged), every count re-measured with this instrument (H4 adds hearing.enabled,
+    default-False and never armed; the base measured 448, 227, 221, 85 and 142)
   instrument: scripts/check_config_profiles.py default_false_flags() -- walks the nested Pydantic
     model tree from SystemConfig, each model type visited once per path, cycle-guarded. Armed
     counts compare against config/system.yaml loaded through load_config.
-  boolean_fields_reachable: 448
-  default_false: 227
+  boolean_fields_reachable: 449
+  default_false: 228
   default_true: 221
   default_false_armed_by_system_yaml: 85
-  default_false_never_armed: 142
+  default_false_never_armed: 143
   unattributable_deltas:
   - measure: default-OFF boolean count
     this_manifest: 202
@@ -525,6 +524,19 @@ flags:
     VST3 instrument the Captain installs.
   requires:
   - creative_expression.enabled
+  - dm_agentic.enabled
+  conflicts_with: []
+- path: hearing.enabled
+  kind: product-feature
+  profiles: []
+  evidence_to_promote: tests/test_ad1378_s1_e2e.py::test_e2e_hearing_on_by_default_ezri_hears_an_open_a
+    -- a real agentic run for an allowlisted agent is offered the tool with the on note, a scripted
+    model calls it, the real listener drives the fake hearing worker with the open-A track, the
+    result reads A4 about 3 cents flat with hearing on, and the listening events and the state
+    route agree; the OFF tests prove the offered tool list unchanged.
+  external_dependency: The operator-installed hearing worker (scripts/hearing-fetch.ps1) and an
+    instrument input the Captain connects.
+  requires:
   - dm_agentic.enabled
   conflicts_with: []
 - path: dm_agentic.agent_modes_enabled
