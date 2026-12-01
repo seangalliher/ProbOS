@@ -7,7 +7,7 @@
 **Status:** ready to build after S4b2 is committed. **Owning issue:** #1968 (AD-1391). Commit and PR text say `Refs #1968`, with no `Closes` or `Fixes`. **Number:** none allocated.
 **Design this builds:** the S4 design's launcher (`prompts/ad-1391-s4-nightly-gate.md`, section 2: *Paths and safety*, the runner's `reexec`; Q4's steps 1 and 2 and the Captain's steps, `logs/architect/inputs/ad1391-design-answer.md:136-171`), with S4b2's deviation 2 (two locks).
 **Base:** `526fbb3d8689e5779af9fd2b37533e71bf8ac5c4` plus S4b1 and S3a2 (batch B2a, merged to `main`; B2b's worktree starts from `main` after that merge) and S4b2. Files: `scripts/nightly_gate.py` exactly as S4b2's P-1 creates it (C-1 to C-7); `PROGRESS.md`, `DECISIONS.md` after S4b2 (C-11, C-12). New: `tests/test_ad1391_nightly_launcher.py` (C-8), `docs/development/nightly-gate.md` (C-9).
-**Estimated tests:** the new file: 10 functions, **16 collected**. `tests/test_ad1391_nightly_gate.py` (S4b2) is unchanged and still collects 48.
+**Estimated tests:** the new file: 14 functions, **21 collected** (round 1 repair). `tests/test_ad1391_nightly_gate.py` (S4b2) is unchanged here and collects 59 (S4b2's round 1 repair).
 **Line endings:** create new files with LF; tracker blocks match after normalising. ASCII only.
 
 ---
@@ -22,15 +22,15 @@ S4b2's run stage runs a night in whatever the nightly worktree holds. Nothing fe
 
 1. Take `<state root>/launch.lock` (`GateLock`); a second launcher exits 4.
 2. `git fetch --quiet origin main` in the main repository (`--repo`, default `D:\ProbOS`), then `git rev-parse --verify --quiet refs/remotes/origin/main^{commit}`.
-3. The worktree (`--worktree`, default `D:\ProbOS-worktrees\nightly`): **missing** is created with `git worktree add --detach <worktree> <commit>`; **present** must be listed by `git worktree list --porcelain` and have no changes (`git status --porcelain --untracked-files=all`; `logs/` and `__pycache__/` are ignored, `.gitignore:8`, `:121`), then `git checkout --quiet --detach <commit>`.
-4. Re-run: `runner.reexec(<worktree>/scripts/nightly_gate.py, ["--stage", "run", "--state-root", ..., "--worktree", ..., "--python", ..., ("--workers", N only when given), "--deadline", HH:MM | "--now"], <state root>/nightly-launch.log)`. The launcher waits and returns the child's exit code. The child takes `nightly.lock` and records the night (S4b2).
-5. A refusal in steps 2 or 3 (`LaunchRefused`, a git `RuntimeError`, an `OSError`) is recorded as an **error night**, `error = "launch: <why>"`, under `nightly.lock`, through S4b2's `_record_under_lock`. So a dirty worktree or a failed fetch counts towards the two-error-night report instead of going unseen.
+3. The worktree (`--worktree`, default `D:\ProbOS-worktrees\nightly`): the main checkout itself (equal to `--repo` once both are resolved) is refused before the fetch; **missing** is created with `git worktree add --detach <worktree> <commit>`; **present** must be listed by `git worktree list --porcelain`, have the repository's git common directory (`git rev-parse --git-common-dir` in each, so a separate clone at a registered path is refused and the nightly shares the lanes' gate lock) and have no changes (`git status --porcelain --untracked-files=all`; `logs/` and `__pycache__/` are ignored, `.gitignore:8`, `:121`), then `git checkout --quiet --detach <commit>`.
+4. Re-run: `runner.reexec(<worktree>/scripts/nightly_gate.py, ["--stage", "run", "--state-root", ..., "--worktree", ..., "--python", ..., ("--workers", N only when given), "--deadline", HH:MM | "--now"], <state root>/nightly-launch.log)`. The launcher waits and returns the child's exit code. Every path option (`--state-root`, `--repo`, `--worktree`, `--python`) is made absolute where the parser reads it (S4b2's `_path_argument`), so the child, whose working directory is the worktree, receives the launcher's own paths. The child takes `nightly.lock` and records the night (S4b2).
+5. A refusal in steps 2 or 3 (`LaunchRefused`, a git `RuntimeError`, an `OSError`) is recorded as an **error night**, `error = "launch: <why>"`, under `nightly.lock`, through S4b2's `_record_under_lock`. So a dirty worktree or a failed fetch counts towards the two-error-night report instead of going unseen. Any other exception is a defect, not a refusal: `main` logs it with its traceback to `nightly-gate.log` and lets it propagate (the task's last result is 1), recording no night.
 
 The launcher's git commands are exactly `fetch`, `rev-parse`, `worktree list`, `worktree add`, `status` and `checkout`; `SystemRunner.git` still refuses `push`, `remote`, `credential` and `config` (S4b2). `reexec` runs `sys.executable` (the task's `pythonw.exe`) with `CREATE_NO_WINDOW`, the child's console going to `nightly-launch.log`, where a crash's traceback lands.
 
 **The document**, `docs/development/nightly-gate.md` (C-9): what runs, where everything is, the Captain's one-time steps (worktree, wake timers, `Register-ScheduledTask`, the first run and how to check it), what to do when the machine slept, the exit codes, `--now`, the red procedure, the manual bisect and removal. A test (C-8) parses its `-Argument` line with the launcher's own parser and pins the paths and settings, so the document cannot drift from the code.
 
-**The task's settings, decided** (decision 3 of the brief; Q4's block, kept): `pythonw.exe` from `D:\ProbOS\.venv\Scripts` (it exists beside `python.exe`; the venv is CPython 3.12.13, `pyvenv.cfg:4`); the script is the worktree's own copy; working directory the worktree; daily at 01:00; `-StartWhenAvailable` (a missed start runs on wake, and S4b2's deviation 3 caps its wait at 4 h); `-WakeToRun`; `-MultipleInstances IgnoreNew`; `-ExecutionTimeLimit` 6 h (4 h of waiting plus a flagged gate of about 40 minutes stays under it; a task started on demand bypasses the limit, [Microsoft](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-executiontimelimit)); the Captain's own account, `-LogonType Interactive` (git fetch needs the signed-in session's credentials, and S4U has none), `-RunLevel Limited`; the argument `--workers 8` (S4b2's option, passed on to the run stage; the measured reason and how the Captain changes it are in the document's *Why these settings*).
+**The task's settings, decided** (decision 3 of the brief; Q4's block, kept): `pythonw.exe` from `D:\ProbOS\.venv\Scripts` (it exists beside `python.exe`; the venv is CPython 3.12.13, `pyvenv.cfg:4`); the script is the worktree's own copy; working directory the worktree; daily at 01:00 local time all year (`New-ScheduledTaskTrigger -At` writes a UTC `StartBoundary`, measured `2026-12-01T08:00:00Z` on this host, which would start the task at 02:00 in summer; the document sets a local one without an offset); `-StartWhenAvailable` (a missed start runs on wake, and S4b2's deviation 3 caps its wait at 4 h); `-WakeToRun`; `-MultipleInstances IgnoreNew`; `-ExecutionTimeLimit` 6 h (4 h of waiting plus a flagged gate of about 40 minutes stays under it; a task started on demand bypasses the limit, [Microsoft](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-executiontimelimit)); the Captain's own account, `-LogonType Interactive` (git fetch needs the signed-in session's credentials, and S4U has none), `-RunLevel Limited`; the argument `--workers 8` (S4b2's option, passed on to the run stage; the measured reason and how the Captain changes it are in the document's *Why these settings*).
 
 **Heavier designs rejected:**
 - *A task that points at `D:\ProbOS\scripts\nightly_gate.py`.* The main checkout is the Captain's working lane and may be on any branch or dirty; the worktree's copy is main's.
@@ -68,22 +68,27 @@ A SEARCH that does not match once is a hard stop.
 
 SEARCH:
 ```
-Every side effect goes through ``NightlyRunner``; ``SystemRunner`` is the only implementation that
-spawns anything. Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``,
-which has no console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
+The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
+``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
+archive, the record, the nightly's lock files and the log are file operations under the state root.
+Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which has no
+console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
 """
 ```
 REPLACE:
 ```
 AD-1391 S4c: the default stage, ``launch``, comes first. Holding ``launch.lock``, it fetches
 ``origin main`` in the main repository, checks that commit out detached in the nightly worktree
-(creating the worktree when it is missing, refusing one that has changes or is not the
-repository's), and re-runs this script from the worktree with ``--stage run``, so every night runs
-main's own copy of the nightly. A refusal is recorded as an error night.
+(creating the worktree when it is missing, refusing the main checkout itself and one that has
+changes or is not the repository's), and re-runs this script from the worktree with
+``--stage run``, so every night runs main's own copy of the nightly. A refusal is recorded as an
+error night.
 
-Every side effect goes through ``NightlyRunner``; ``SystemRunner`` is the only implementation that
-spawns anything. Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``,
-which has no console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
+The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
+``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
+archive, the record, the nightly's lock files and the log are file operations under the state root.
+Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which has no
+console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
 """
 ```
 
@@ -184,9 +189,12 @@ def _registered(porcelain: str, worktree: Path) -> bool:
 def prepare_worktree(runner: NightlyRunner, repo: Path, worktree: Path) -> str:
     """Fetch main and check it out detached in the nightly worktree: the commit. Never pushes.
 
-    A missing worktree is created from ``repo``. A directory that is not one of ``repo``'s
-    worktrees, or a worktree with changes, is refused with ``LaunchRefused``.
+    A missing worktree is created from ``repo``. The main checkout itself, a directory that is not
+    one of ``repo``'s worktrees, one whose git common directory is not ``repo``'s (a separate clone
+    at a registered path), or a worktree with changes, is refused with ``LaunchRefused``.
     """
+    if os.path.normcase(str(worktree.resolve())) == os.path.normcase(str(repo.resolve())):
+        raise LaunchRefused(f"the nightly worktree is the main checkout: {worktree}")
     runner.git(repo, ["fetch", "--quiet", "origin", "main"])
     commit = runner.git(
         repo, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"]
@@ -198,6 +206,13 @@ def prepare_worktree(runner: NightlyRunner, repo: Path, worktree: Path) -> str:
         return commit
     if not _registered(runner.git(repo, ["worktree", "list", "--porcelain"]), worktree):
         raise LaunchRefused(f"{worktree} exists but is not a worktree of {repo}")
+    if os.path.normcase(str(gate_lock_path(runner, worktree))) != os.path.normcase(
+        str(gate_lock_path(runner, repo))
+    ):
+        raise LaunchRefused(
+            f"{worktree} is a checkout of another repository: its git common directory is not "
+            f"{repo}'s"
+        )
     changes = runner.git(worktree, ["status", "--porcelain", "--untracked-files=all"]).strip()
     if changes:
         raise LaunchRefused(f"the nightly worktree has changes: {changes.splitlines()[0][:200]}")
@@ -274,7 +289,10 @@ REPLACE:
         help="launch: update the nightly worktree, then run its copy; run: one night in this worktree",
     )
     parser.add_argument(
-        "--repo", type=Path, default=DEFAULT_REPO, help="the main repository the launcher fetches in"
+        "--repo",
+        type=_path_argument,
+        default=DEFAULT_REPO,
+        help="the main repository the launcher fetches in",
     )
 ```
 
@@ -290,6 +308,9 @@ REPLACE:
         if args.stage == "run":
             return _run_stage(options, active, hook or default_map_hook())
         return _launch_stage(options, args.repo, active)
+    except Exception:  # propagate, logged: under pythonw.exe nothing else keeps the traceback
+        LOG.exception("the %s stage failed unexpectedly", args.stage)
+        raise
 ```
 
 S4b2's tests pass `--stage run` wherever they reach a stage, and its no-state-root test returns before the dispatch, so `tests/test_ad1391_nightly_gate.py` passes unchanged.
@@ -364,6 +385,7 @@ class LauncherRunner:
         changes: str = "",
         registered: bool = True,
         fetch_fails: bool = False,
+        foreign: bool = False,
         commit: str = COMMIT,
         child: Callable[[list[str]], int] = lambda args: 0,
     ) -> None:
@@ -373,6 +395,7 @@ class LauncherRunner:
         self.changes = changes
         self.registered = registered
         self.fetch_fails = fetch_fails
+        self.foreign = foreign
         self.commit = commit
         self.child = child
         self.calls: list[tuple[Any, ...]] = []
@@ -391,6 +414,9 @@ class LauncherRunner:
             return ""
         if args[:2] == ["rev-parse", "--verify"]:
             return f"{self.commit}\n"
+        if args == ["rev-parse", "--git-common-dir"]:
+            common = "foreign" if self.foreign and Path(cwd) == self.worktree else "common"
+            return f"{self.root / common}\n"
         if args[:2] == ["worktree", "list"]:
             listed = [self.repo, *([self.worktree] if self.registered else [])]
             return "".join(f"worktree {path.as_posix()}\nHEAD {COMMIT}\ndetached\n\n" for path in listed)
@@ -436,6 +462,8 @@ class GreenRunner:
             return f"{COMMIT}\n"
         if list(args) == ["rev-parse", "--git-common-dir"]:
             return f"{self.root / 'common'}\n"
+        if list(args) == ["rev-parse", "--verify", f"{COMMIT}^{{tree}}"]:
+            return f"{TREE}\n"
         raise AssertionError(f"unexpected git {list(args)}")
 
     def gate_lock_free(self, lock_path: Path) -> bool:
@@ -445,13 +473,17 @@ class GreenRunner:
         label = argv[list(argv).index("--label") + 1]
         gates = Path(cwd) / "logs" / "gates"
         gates.mkdir(parents=True, exist_ok=True)
+        stem = f"20261201T000000.000001Z-{label}-0123456789ab-p4242-00000001"
+        (gates / f"{stem}.xml").write_text("<testsuites/>", encoding="utf-8")
+        (gates / f"{stem}.collection.json").write_text("{}", encoding="utf-8")
         manifest = dict.fromkeys(self.fields)
         manifest.update(
             label=label, wrapper_exit_code=0, pytest_exit_code=0, interrupted=False,
             tree_changed=False, error="", elapsed_seconds=1800.0, tested_tree=TREE,
             failed_nodeids=[], flake_listed=[], serial_pass={"version": 1, "ran": True, "reason": None},
+            junit_path=f"logs/gates/{stem}.xml",
+            collection_path=f"logs/gates/{stem}.collection.json",
         )
-        stem = f"20261201T000000.000001Z-{label}-0123456789ab-p4242-00000001"
         (gates / f"{stem}.json").write_text(json.dumps(manifest), encoding="utf-8")
         (Path(cwd) / argv[list(argv).index("--receipt") + 1]).write_bytes(b'{"status": "passed"}\n')
         return 0
@@ -505,6 +537,8 @@ def test_the_launcher_updates_the_worktree_then_runs_its_copy(tmp_path: Path) ->
         ("git", repo, "fetch", "--quiet", "origin", "main"),
         ("git", repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"),
         ("git", repo, "worktree", "list", "--porcelain"),
+        ("git", worktree, "rev-parse", "--git-common-dir"),
+        ("git", repo, "rev-parse", "--git-common-dir"),
         ("git", worktree, "status", "--porcelain", "--untracked-files=all"),
         ("git", worktree, "checkout", "--quiet", "--detach", COMMIT),
         _child_tail(tmp_path, "--deadline", "05:00"),
@@ -526,10 +560,11 @@ def test_a_missing_worktree_is_created_detached_at_main(tmp_path: Path) -> None:
     [
         ({"changes": " M scripts/x.py\n"}, "launch: the nightly worktree has changes: M scripts/x.py"),
         ({"registered": False}, "exists but is not a worktree of"),
+        ({"foreign": True}, "is a checkout of another repository"),
         ({"fetch_fails": True}, "launch: git fetch --quiet origin main exited 128"),
         ({"commit": ""}, "launch: origin/main is not a commit: ''"),
     ],
-    ids=["dirty", "not-registered", "fetch-fails", "not-a-commit"],
+    ids=["dirty", "not-registered", "foreign", "fetch-fails", "not-a-commit"],
 )
 def test_a_refused_launch_is_recorded_as_an_error_night(
     tmp_path: Path, planted: dict[str, Any], fragment: str
@@ -543,6 +578,50 @@ def test_a_refused_launch_is_recorded_as_an_error_night(
     assert problems == [] and status["verdict"] == "error" and fragment in status["error"]
     assert (status["consecutive_error"], status["gate_ran"]) == (1, False)
     assert not any(call[0] == "reexec" or "checkout" in call for call in runner.calls)
+
+
+def test_the_main_checkout_is_never_the_nightly_worktree(tmp_path: Path) -> None:
+    _dirs(tmp_path)
+    runner = LauncherRunner(tmp_path)
+    arguments = _arguments(tmp_path)
+    arguments[arguments.index("--worktree") + 1] = str(tmp_path / "worktree" / ".." / "repo")
+
+    assert ng.main(arguments, runner=runner, environ={}) == ng.EXIT_RECORDED
+
+    status, problems = ns.read_status(tmp_path / "state" / ns.STATUS_NAME)
+    assert problems == [] and status["verdict"] == "error"
+    assert status["error"].startswith("launch: the nightly worktree is the main checkout: ")
+    assert runner.calls == []
+
+
+def test_relative_paths_reach_the_child_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _dirs(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    runner = LauncherRunner(tmp_path)
+    arguments = ["--state-root", "state", "--repo", "repo", "--worktree", "worktree", "--python", "python.exe"]
+
+    assert ng.main(arguments, runner=runner, environ={}) == 0
+
+    assert runner.calls[0] == ("git", tmp_path / "repo", "fetch", "--quiet", "origin", "main")
+    assert runner.calls[-1] == _child_tail(tmp_path, "--deadline", "05:00")
+
+
+def test_an_unexpected_fault_is_logged_before_it_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _dirs(tmp_path)
+    runner = LauncherRunner(tmp_path)
+
+    def broken(cwd: Path, args: Sequence[str]) -> str:
+        raise ValueError("planted fault")
+
+    monkeypatch.setattr(runner, "git", broken)
+    with pytest.raises(ValueError, match="planted fault"):
+        ng.main(_arguments(tmp_path), runner=runner, environ={})
+
+    log = (tmp_path / "state" / ng.LOG_NAME).read_text(encoding="utf-8")
+    assert "the launch stage failed unexpectedly" in log and "ValueError: planted fault" in log
+    assert not (tmp_path / "state" / ns.STATUS_NAME).exists()
 
 
 def test_a_second_launcher_is_refused_by_the_launch_lock(gate: ModuleType, tmp_path: Path) -> None:
@@ -635,6 +714,7 @@ def test_the_document_registers_what_the_launcher_accepts() -> None:
     assert f"-WorkingDirectory '{worktree}'" in text
     for setting in (
         "-Daily -At 01:00",
+        "$t.StartBoundary = (Get-Date -Hour 1 -Minute 0 -Second 0).ToString(\"yyyy-MM-dd'T'HH:mm:ss\")",
         "-StartWhenAvailable",
         "-WakeToRun",
         "-MultipleInstances IgnoreNew",
@@ -645,6 +725,19 @@ def test_the_document_registers_what_the_launcher_accepts() -> None:
     ):
         assert setting in text, setting
     assert ng.MAX_WAIT + timedelta(hours=1, minutes=45) < timedelta(hours=6), "the time limit outlasts the longest night, at 3 workers too"
+
+
+def test_the_documents_powershell_blocks_can_be_pasted() -> None:
+    """No block holds a <placeholder> (PowerShell reserves '<'); the bisect sets PYTHONPATH and
+    answers git from pytest's exit code. pwsh is not on Linux CI, so its parser cannot be used here."""
+    text = DOC.read_text(encoding="utf-8")
+    blocks = re.findall(r"^(?:```|~~~)powershell\n(.*?)^(?:```|~~~)$", text, re.M | re.S)
+    assert len(blocks) == 11, len(blocks)
+    for block in blocks:
+        assert not re.search(r"<[A-Za-z][^>\n]*>", block), block
+    joined = "\n".join(blocks)
+    assert "$env:PYTHONPATH = 'D:\\ProbOS-worktrees\\bisect\\src'" in joined
+    assert "if ($code -eq 0) { git bisect good } elseif ($code -eq 1) { git bisect bad }" in joined
 ```
 
 ### Section 3: the Captain's document (`docs/development/nightly-gate.md`, new, LF)
@@ -708,6 +801,7 @@ All three `Test-Path` lines must print `True`. The task runs `pythonw.exe`; the 
 $py = 'D:\ProbOS\.venv\Scripts\pythonw.exe'
 $a = New-ScheduledTaskAction -Execute $py -Argument '"D:\ProbOS-worktrees\nightly\scripts\nightly_gate.py" --deadline 05:00 --workers 8' -WorkingDirectory 'D:\ProbOS-worktrees\nightly'
 $t = New-ScheduledTaskTrigger -Daily -At 01:00
+$t.StartBoundary = (Get-Date -Hour 1 -Minute 0 -Second 0).ToString("yyyy-MM-dd'T'HH:mm:ss")
 $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 6) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'ProbOS nightly gate' -Action $a -Trigger $t -Settings $s -Principal $p -Description 'AD-1391 nightly full gate (#1968)'
@@ -716,9 +810,10 @@ Register-ScheduledTask -TaskName 'ProbOS nightly gate' -Action $a -Trigger $t -S
 Why these settings:
 - **Interactive logon, your own account.** The task runs only while you are signed in (a locked screen is fine), because `git fetch` needs your signed-in session's credentials. Stay signed in overnight; signing out stops the nightly.
 - **`-StartWhenAvailable`.** If the machine was asleep or off at 01:00, the task starts as soon as it can. Such a late night still waits at most 4 hours for the gate lock.
+- **The start time is local all year.** `New-ScheduledTaskTrigger -At 01:00` writes the start in UTC, which would start the task at 02:00 by the clock in summer; the `StartBoundary` line replaces it with the same local time without an offset, so the task starts at 01:00 by the wall clock all year. On the night the clocks go forward, the run stage reads its 05:00 deadline at the start's offset, so it stops waiting at 06:00 by the new clock, still 4 hours after the start; on the night they go back, the 4-hour cap ends the wait at 04:00 by the new clock.
 - **`-ExecutionTimeLimit` of 6 hours.** The longest night is 4 hours of waiting plus one gate. A task you start by hand is not held to this limit.
 - **`-MultipleInstances IgnoreNew`.** A start while a night is still running is dropped; the launcher's own lock refuses one too.
-- **`--workers 8`.** The gate's worker count, passed on to `run_test_gate.py`. Gates run at the wrapper's default of 12 only while the commit charge before them is at or below about 51% of the commit limit (the Gate workers standing order). This machine's resident load keeps it at 58 to 65% day and night, and two 8-worker gates on it peaked at 86.3% and 99.0% (#1968). Near the limit, tests fail with memory errors, and a red night stops merges. Nobody watches at 01:00, so the count is set here. Read *Committed* in Task Manager (*Performance*, *Memory*) at night with your usual programs open: at or below 51%, remove `--workers 8`; above 60%, use `--workers 3` (a gate of roughly 1 h 40 min, estimated, still inside the 6-hour limit). To change it, run step 3 again with `-Force` added to `Register-ScheduledTask`.
+- **`--workers 8`.** The gate's worker count, passed on to `run_test_gate.py`. The Gate workers standing order runs gates at the wrapper's default of 12 and allows a lower count (8, then 3) only with a measured reason recorded. For the nightly, the Architect's ruling on #1968 (comments 7289929587 and 7305668742) sets the count by the commit charge before the gate: at or below 51% of the commit limit, 12; above 51%, 8; above 60%, 3. The measurements behind `--workers 8`: B1's two 8-worker gates on this machine started at 58.0% and 64.7% and peaked at 86.3% and 99.0% (#1968). Near the limit, tests fail with memory errors, and a red night stops merges. Nobody watches at 01:00, so the count is set here. Read *Committed* in Task Manager (*Performance*, *Memory*) at night with your usual programs open: at or below 51%, remove `--workers 8`; above 60%, use `--workers 3` (a gate of roughly 1 h 40 min, estimated, still inside the 6-hour limit). To change it, run step 3 again with `-Force` added to `Register-ScheduledTask`.
 
 **4. Run it once now and check it.**
 
@@ -728,9 +823,9 @@ Start-ScheduledTask -TaskName 'ProbOS nightly gate'
 
 The night starts at once if the gate lock is free and takes about 40 minutes. While it runs, `Get-ScheduledTaskInfo -TaskName 'ProbOS nightly gate'` shows `LastTaskResult` 267009 (running). When it finishes, `LastTaskResult` is 0 and the status command above prints `nightly: green ... trigger=scheduled ... map=not-built`. A first night that is red follows the red procedure below; an error night prints its reason, and `nightly-gate.log` has the detail.
 
-**The task's last result** is the script's exit code, never the verdict: **0** a night was recorded (read the verdict with the status command), **2** no `LOCALAPPDATA` and no `--state-root`, or a bad argument, **4** another launcher or nightly was running, **6** the record could not be written (see `nightly-gate.log`), **1** Python failed before it could log (see `nightly-launch.log` for the run stage).
+**The task's last result** is the script's exit code, never the verdict: **0** a night was recorded (read the verdict with the status command), **2** no `LOCALAPPDATA` and no `--state-root`, or a bad argument, **4** another launcher or nightly was running, **6** the record could not be written (see `nightly-gate.log`), **1** an unexpected fault: its traceback is in `nightly-gate.log` once the script has opened it (for the run stage, its console is in `nightly-launch.log` too).
 
-**When the launcher refuses.** A worktree with changes, a path that is not a worktree of `D:\ProbOS`, or a failed fetch is recorded as an error night whose reason starts with `launch:`. Fix the cause (for changes: `git -C D:\ProbOS-worktrees\nightly status`, then remove them; nothing in that worktree is ever yours to keep) and the next night runs.
+**When the launcher refuses.** A worktree with changes, a path that is not a worktree of `D:\ProbOS` (or is `D:\ProbOS` itself, or a separate clone), or a failed fetch is recorded as an error night whose reason starts with `launch:`. Fix the cause (for changes: `git -C D:\ProbOS-worktrees\nightly status`, then remove them; nothing in that worktree is ever yours to keep) and the next night runs.
 
 ## A night on demand (`--now`)
 
@@ -747,34 +842,68 @@ AD-1391 S5 makes this a standing order; until it merges, it is this page's guida
 A red night means pytest reported failures on main. While the last night is red, only a revert of the culprit, or a fix gated full, may merge.
 
 1. If every failed node is flake-listed (the status command marks them), run one `--now` night. The record counts it.
-2. Otherwise run the failing files serially at the red commit (step 1 of the bisect below creates a worktree there): `D:\ProbOS\.venv\Scripts\pytest.exe <failing files> -q -n 0 -p no:randomly`. This run is diagnostic only: it is never gate evidence. If the files pass, it is a new flake: record it as the flake record's procedure says (`scripts/gate_flake_record.py`, BF-1030), then run `--now`.
-3. If they fail again, bisect (below), revert the culprit by pull request through the normal workflow, then run `--now` until a night is green.
+2. Otherwise run the failing files serially at the red commit: blocks 1 and 2 of the bisect below make a worktree there and run them. This run is diagnostic only: it is never gate evidence, and a serial pass is not yet a flake. If they pass serially, clean up (bisect block 5) and run one `--now` night, the canonical full gate. If that night is green on the red night's tree (main has not moved: the same `tree` in both records), the pair is flake evidence: `D:\ProbOS\.venv\Scripts\python.exe D:\ProbOS-worktrees\nightly\scripts\gate_flake_record.py --check` lists it, reading the nightly worktree's `logs\gates`. Write the record from a branch lane, never in the nightly worktree (a change there stops the next night): `scripts/gate_flake_record.py --write --gates-dir D:\ProbOS-worktrees\nightly\logs\gates`; the Architect classifies the entry and it lands by pull request (the Flake record standing order). If the `--now` night is red again, go to step 3 and bisect at its worker count.
+3. If they fail serially, bisect (below), revert the culprit by pull request through the normal workflow, then run `--now` until a night is green.
 4. If two bisect attempts find no culprit, or the revert conflicts, the freeze holds: work goes on on branches without merges, and the Captain is told.
 5. Two skipped nights in a row, two error nights in a row, or a `STALE` line: tell the Captain. None of them blocks a merge.
 
 ## The manual bisect
 
-Its inputs are the red night (from the status command: the commit and the failed nodes) and the last green night:
+Bisect in a worktree of its own, never in the nightly's. Run the blocks below in one PowerShell window, in order: they share its variables. Every pytest command runs with `PYTHONPATH` set to the bisect worktree's `src`, because the venv's editable install points at `D:\ProbOS\src`: without it, pytest would import the main checkout's `probos`, not the commit under test. Block 5 restores `PYTHONPATH`.
 
-```powershell
-Get-Content "$env:LOCALAPPDATA\ProbOS-gate\nightly\nightly-ledger.jsonl" | ConvertFrom-Json | Where-Object verdict -eq 'green' | Select-Object -Last 1 run_id, commit
-```
+**1. The inputs, from the ledger:** the last red night, the last green night and the red night's failing files.
 
-Bisect in a worktree of its own, never in the nightly's:
+~~~powershell
+$rows = Get-Content "$env:LOCALAPPDATA\ProbOS-gate\nightly\nightly-ledger.jsonl" | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json }
+$redNight = $rows | Where-Object verdict -eq 'red' | Select-Object -Last 1
+$greenNight = $rows | Where-Object verdict -eq 'green' | Select-Object -Last 1
+$red = $redNight.commit
+$green = $greenNight.commit
+$failing = @(@($redNight.failed_nodeids) | Where-Object { $_ } | ForEach-Object { ($_ -split '::')[0] } | Select-Object -Unique)
+"red $($redNight.run_id) $red; green $($greenNight.run_id) $green"
+$failing
+~~~
 
-```powershell
-git -C D:\ProbOS worktree add --detach D:\ProbOS-worktrees\bisect <red commit>
+Stop if `$failing` is empty or the green night is newer than the red one: there is nothing to bisect.
+
+**2. A worktree at the red commit, and the serial check** (the red procedure's step 2):
+
+~~~powershell
+git -C D:\ProbOS worktree add --detach D:\ProbOS-worktrees\bisect $red
 Set-Location D:\ProbOS-worktrees\bisect
-git log --first-parent --oneline <green commit>..<red commit>
-git bisect start --first-parent <red commit> <green commit>
-D:\ProbOS\.venv\Scripts\pytest.exe <failing files> -q -n 0 -p no:randomly
-git bisect good
+$savedPythonPath = $env:PYTHONPATH
+$env:PYTHONPATH = 'D:\ProbOS-worktrees\bisect\src'
+if ($failing.Count) { D:\ProbOS\.venv\Scripts\pytest.exe @failing -q -n 0 -p no:randomly } else { 'no failing files: run block 1' }
+~~~
+
+If they pass, go to block 5, then back to the red procedure. If they fail (pytest exits 1), bisect:
+
+**3. Start the bisect** over main's merges between the two nights:
+
+~~~powershell
+git log --first-parent --oneline "$green..$red"
+git bisect start --first-parent $red $green
+~~~
+
+**4. One step.** Paste this block, read git's answer, and paste it again until git prints `... is the first bad commit`:
+
+~~~powershell
+if ($failing.Count) { D:\ProbOS\.venv\Scripts\pytest.exe @failing -q -n 0 -p no:randomly; $code = $LASTEXITCODE } else { 'no failing files: run block 1'; $code = $null }
+if ($code -eq 0) { git bisect good } elseif ($code -eq 1) { git bisect bad } else { "no answer given to git (pytest exit $code)" }
+~~~
+
+Exit 0 answers `good` and exit 1 `bad`. Any other code gives no answer: 4 usually means a failing file does not exist yet at that commit (answer `git bisect skip`); otherwise read pytest's output and answer by hand. About 4 steps cover 12 merges.
+
+**5. Clean up**, when git has named the first bad merge or you stop:
+
+~~~powershell
 git bisect reset
+$env:PYTHONPATH = $savedPythonPath
 Set-Location D:\ProbOS
 git -C D:\ProbOS worktree remove D:\ProbOS-worktrees\bisect
-```
+~~~
 
-Run the failing files at each step and answer `git bisect good` when they pass, `git bisect bad` when they fail, until git names the first bad merge; about 4 steps cover 12 merges. If the files do not fail serially at the red commit, run them at the red night's worker count instead (its manifest's `collection_totals.workers`; `-n 8` as registered); if neither reproduces, the failure is not reproducible and step 4 of the red procedure applies. `--first-parent` needs git 2.29 or later.
+If the files do not fail serially at the red commit, run blocks 2 and 4 with the red night's worker count (its manifest's `collection_totals.workers`; `-n 8` as registered) in place of `-n 0`. If neither reproduces, the failure is not reproducible and step 4 of the red procedure applies. `--first-parent` needs git 2.29 or later.
 
 ## Removing it
 
@@ -792,26 +921,30 @@ The record under `%LOCALAPPDATA%\ProbOS-gate` stays until you delete it.
 |---|---|---|
 | `test_the_launcher_updates_the_worktree_then_runs_its_copy` | the exact git commands and the child's command, in order | M9 |
 | `test_a_missing_worktree_is_created_detached_at_main` | `worktree add --detach` at the fetched commit, then the child | M3 |
-| `test_a_refused_launch_is_recorded_as_an_error_night` (4) | dirty, not registered, failed fetch, not a commit: an error night, no checkout, no child | M1, M2, M4, M8 |
+| `test_a_refused_launch_is_recorded_as_an_error_night` (5) | dirty, not registered, another repository's common directory, failed fetch, not a commit: an error night, no checkout, no child | M1, M2, M4, M8, M14 |
+| `test_the_main_checkout_is_never_the_nightly_worktree` | round 1, S4c-1: the main checkout, named through an alias, is refused before any git command; an error night | M13 |
+| `test_relative_paths_reach_the_child_absolute` | S4c-3: relative `--state-root`, `--repo`, `--worktree`, `--python` reach git and the child absolute | M15, M16 |
+| `test_an_unexpected_fault_is_logged_before_it_propagates` | S4c-8: logged with its traceback in `nightly-gate.log`, propagated, no night recorded | M17 |
 | `test_a_second_launcher_is_refused_by_the_launch_lock` | exit 4, nothing runs | M6 |
 | `test_the_launcher_and_its_run_stage_record_one_green_night` | the seam: launcher, child run stage, one valid green record | M9 |
 | `test_the_run_stage_takes_no_launch_lock` | deviation 2: the child runs while the launcher holds `launch.lock` | (control) |
 | `test_the_child_runs_the_launchers_night_and_its_code_is_returned` (4) | the trigger, deadline and worker count passed on; the child's exit code returned | M5, M12 |
 | `test_the_default_stage_is_the_launcher` | the task's command reaches the launcher | M7 |
 | `test_the_child_runs_under_this_interpreter_from_the_worktree` | `sys.executable`, the script, the worktree as working directory | M10, M11 |
-| `test_the_document_registers_what_the_launcher_accepts` | the document's task line parses to the launcher; paths and settings pinned | M7 |
+| `test_the_document_registers_what_the_launcher_accepts` | the document's task line parses to the launcher; paths and settings pinned, the local `StartBoundary` included | M7, M20 |
+| `test_the_documents_powershell_blocks_can_be_pasted` | S4c-4, S4c-5: 11 blocks, none with a `<...>` placeholder; the bisect sets `PYTHONPATH` and answers git from pytest's exit code | M18, M19 |
 
-Counts: 10 functions; 1 + 1 + 4 + 1 + 1 + 1 + 4 + 1 + 1 + 1 = **16 collected**.
+Counts: 14 functions; 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 = **21 collected**.
 
 **Focused command:**
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_nightly_launcher.py tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_status.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly
 ```
-Expected: all pass; 16, 48 and 101 collected in the first three files.
+Expected: all pass; 21, 59 and 101 collected in the first three files.
 
 ## 7. Mutation rows
 
-Not run by the Architect. Mutate `scripts/nightly_gate.py` in place (keep a `.mutbak`), run the first two files of the focused command, restore. Killed by at least the named tests. One campaign of record: the sha256 of `scripts/nightly_gate.py`, the new test file and the document.
+Not run by the Architect. Mutate `scripts/nightly_gate.py` in place (M18 to M20: `docs/development/nightly-gate.md`) (keep a `.mutbak`), run the first two files of the focused command, restore. Round 1 repair: the campaign of record is redone in full, M0 to M20, on the repaired blobs (both fakes changed). Killed by at least the named tests. One campaign of record: the sha256 of `scripts/nightly_gate.py`, the new test file and the document.
 
 | Row | Mutant | Killed by (at least) |
 |---|---|---|
@@ -823,11 +956,19 @@ Not run by the Architect. Mutate `scripts/nightly_gate.py` in place (keep a `.mu
 | S4c-M5 | `if options.trigger == "now":` becomes `if False:` | the `now` case |
 | S4c-M6 | `stack.enter_context(_gate_module().GateLock(options.state_root / LAUNCH_LOCK_NAME))` becomes `pass` | the second-launcher test |
 | S4c-M7 | `default="launch",` becomes `default="run",` | the default-stage test, the document test |
-| S4c-M8 | the refusal's `return _record_under_lock(...)` becomes `return EXIT_RECORDED` | all four refusal cases (no record) |
+| S4c-M8 | the refusal's `return _record_under_lock(...)` becomes `return EXIT_RECORDED` | all five refusal cases (no record) |
 | S4c-M9 | in `main`, `if args.stage == "run":` becomes `if True:` | the launcher-order test, the seam test |
 | S4c-M10 | `[sys.executable, str(script), *args]` becomes `[sys.executable, *args]` | the interpreter test |
 | S4c-M11 | `cwd=script.parent.parent,` becomes `cwd=script.parent,` | the interpreter test |
 | S4c-M12 | in `child_arguments`, `if options.workers is not None:` becomes `if False:` | the `workers` case |
+| S4c-M13 | in `prepare_worktree`, `if os.path.normcase(str(worktree.resolve())) == os.path.normcase(str(repo.resolve())):` becomes `if False:` | the main-checkout test |
+| S4c-M14 | `if os.path.normcase(str(gate_lock_path(runner, worktree))) != os.path.normcase(` becomes `if False and os.path.normcase(str(gate_lock_path(runner, worktree))) != os.path.normcase(` | `foreign` |
+| S4c-M15 | in `_parser`, the `--repo` option's `type=_path_argument,` becomes `type=Path,` | the relative-paths test (the fetch's directory) |
+| S4c-M16 | in `_parser`, `"--state-root", type=_path_argument,` becomes `"--state-root", type=Path,` | the relative-paths test (the child's `--state-root`) |
+| S4c-M17 | in `main`, delete `LOG.exception("the %s stage failed unexpectedly", args.stage)` | the unexpected-fault test |
+| S4c-M18 | the document, bisect block 2: `worktree add --detach D:\ProbOS-worktrees\bisect $red` becomes `worktree add --detach D:\ProbOS-worktrees\bisect <red commit>` | the blocks test |
+| S4c-M19 | the document: delete `$env:PYTHONPATH = 'D:\ProbOS-worktrees\bisect\src'` | the blocks test |
+| S4c-M20 | the document: delete the `$t.StartBoundary = ...` line | the document test |
 
 ## 8. Gate and completion
 
@@ -844,7 +985,7 @@ SEARCH:
 ```
 REPLACE:
 ```
-- **S4c, the nightly launcher and the Captain's steps.** `nightly_gate.py`'s default stage, `launch`, holds `launch.lock`, fetches `origin main` in `D:\ProbOS`, checks it out detached in `D:\ProbOS-worktrees\nightly` (creating a missing worktree, refusing one with changes or one that is not the repository's, each refusal recorded as an error night), and re-runs the worktree's copy with `--stage run`, returning its exit code. `docs/development/nightly-gate.md` holds the Captain's `Register-ScheduledTask` steps (01:00 daily, `pythonw.exe`, Interactive logon, wake and late-start rules), the exit codes, `--now`, the red procedure and the manual bisect; a test parses the task's argument line with the launcher's parser. The Captain registers the task after the batch merges. Contract `prompts/ad-1391-s4c-nightly-launcher.md`.
+- **S4c, the nightly launcher and the Captain's steps.** `nightly_gate.py`'s default stage, `launch`, holds `launch.lock`, fetches `origin main` in `D:\ProbOS`, checks it out detached in `D:\ProbOS-worktrees\nightly` (creating a missing worktree, refusing the main checkout itself, one with changes, or one that is not the repository's (unlisted, or with another git common directory), each refusal recorded as an error night), and re-runs the worktree's copy with `--stage run`, returning its exit code; path options reach the child absolute, and an unexpected fault is logged with its traceback and propagates. `docs/development/nightly-gate.md` holds the Captain's `Register-ScheduledTask` steps (01:00 local time daily, `pythonw.exe`, Interactive logon, wake and late-start rules), the exit codes, `--now`, the red procedure and the manual bisect; a test parses the task's argument line with the launcher's parser. The Captain registers the task after the batch merges. Contract `prompts/ad-1391-s4c-nightly-launcher.md`.
 
 **#1905 F5 (2026-11-30), BF-1008 residual findings -- the two episodic recall tests no longer depend on the temp path's shape.**
 ```
@@ -857,7 +998,7 @@ SEARCH:
 ```
 REPLACE:
 ```
-- *S4c: every night runs main's own copy of the nightly.* The task starts the worktree's script, whose launcher fetches main, checks it out and re-runs the new copy, so a fix to the nightly takes effect the night after it merges. The launcher and the run stage hold separate locks (`launch.lock`, `nightly.lock`), because a child process cannot hold a lock its parent holds. A launcher that refuses (changes in the worktree, a failed fetch) records an error night, so the two-error-night report surfaces it.
+- *S4c: every night runs main's own copy of the nightly.* The task starts the worktree's script, whose launcher fetches main, checks it out and re-runs the new copy, so a fix to the nightly takes effect the night after it merges. The launcher and the run stage hold separate locks (`launch.lock`, `nightly.lock`), because a child process cannot hold a lock its parent holds. A launcher that refuses (changes in the worktree, a failed fetch) records an error night, so the two-error-night report surfaces it. An unexpected exception is a defect, not a refusal: it is logged with its traceback and propagates, recording no night (the task's last result and the `STALE` line surface it). The task starts at 01:00 local time all year (a `StartBoundary` without an offset).
 - *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
 ```
 
@@ -866,10 +1007,10 @@ Then regenerate the AD ledger pair as S4b1's section 9 says.
 ## 10. Diff Reviewer: properties to verify
 
 - **(a) No push.** The launcher's git commands are exactly section 2's; `SystemRunner.git` still refuses the four words; nothing writes to `D:\ProbOS`'s checkout beyond `fetch` and `worktree add`.
-- **(b) Refusals are recorded.** Every refusal path in `prepare_worktree` reaches `_record_under_lock` with `launch:` in the error; no refusal reaches `reexec` or `checkout`.
+- **(b) Refusals are recorded.** Every refusal path in `prepare_worktree` reaches `_record_under_lock` with `launch:` in the error; no refusal reaches `reexec` or `checkout`. The main checkout (by resolved path) is refused before the fetch; a worktree whose git common directory is not the repository's is refused before `status` and `checkout`. An unexpected exception is logged with its traceback in `nightly-gate.log` and propagates.
 - **(c) Locks.** The launcher holds `launch.lock` across `prepare_worktree` and the child's run; the child takes `nightly.lock` (S4b2) and never `launch.lock`.
-- **(d) The child** is `sys.executable <worktree>/scripts/nightly_gate.py --stage run ...` with the launcher's state root, worktree, interpreter and trigger or deadline; its exit code is returned unchanged.
-- **(e) The document agrees with the code and the standing orders.** Its task line parses to the launcher; the paths, the time limit and the 4-hour wait agree with `DEFAULT_WORKTREE`, `DEFAULT_REPO` and `MAX_WAIT`; it states that S5 makes the red procedure a standing order and that a serial rerun is diagnostic only (`.github/agents/orchestrator.agent.md`, the gate section); it gives no step to the Builder or the orchestrator that the standing orders forbid.
+- **(d) The child** is `sys.executable <worktree>/scripts/nightly_gate.py --stage run ...` with the launcher's state root, worktree, interpreter and trigger or deadline, every path absolute; its exit code is returned unchanged.
+- **(e) The document agrees with the code and the standing orders.** Its task line parses to the launcher; the paths, the time limit and the 4-hour wait agree with `DEFAULT_WORKTREE`, `DEFAULT_REPO` and `MAX_WAIT`; it states that S5 makes the red procedure a standing order and that a serial rerun is diagnostic only (`.github/agents/orchestrator.agent.md`, the gate section); it gives no step to the Builder or the orchestrator that the standing orders forbid. Every PowerShell block pastes as written (no `<...>` placeholder); diagnostic pytest runs set `PYTHONPATH` to the bisect worktree's `src`; the red procedure takes the canonical `--now` night before any flake record and writes the record outside the nightly worktree; the trigger's start is local; the worker thresholds are cited as the Architect's ruling on #1968 and the charge figures as measurements.
 - **(f) Hermetic tests.** Every path is under `tmp_path`; no real git, task, sleep or `LOCALAPPDATA`.
 - **(g) Scope.** C-1 to C-7 in the script, two new files, two tracker hunks and the ledger pair. `tests/test_ad1391_nightly_gate.py` is unchanged.
 
@@ -882,8 +1023,8 @@ The run stage's behaviour (S4b2), the record (S4a, S4b1), the wrapper, the selec
 ## 12. Acceptance criteria
 
 1. C-1 to C-7, C-11 and C-12 each match once on S4b2's commit; C-8 and C-9 create the two files; the ledger regenerates with `--check` exit 0.
-2. The focused command passes; the new file collects 16 and S4b2's file still 48.
-3. S4c-M1 to M12 are killed as section 7 says.
+2. The focused command passes; the new file collects 21 and S4b2's file still 59.
+3. S4c-M1 to M20 are killed as section 7 says.
 4. B2b's section 8 (S4b2's prompt) passes.
 5. Section 10's properties hold.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -903,7 +1044,7 @@ The run stage's behaviour (S4b2), the record (S4a, S4b1), the wrapper, the selec
 | the retired-name scan does not cover `docs/` | read `tests/test_standing_orders_layout.py:161` | `(".github", "scripts", "src", "tests")` |
 | a task started on demand bypasses the time limit | [TaskSettings.ExecutionTimeLimit](https://learn.microsoft.com/en-us/windows/win32/taskschd/tasksettings-executiontimelimit) | "a task that is started on demand will not be terminated if it exceeds the ExecutionTimeLimit" |
 
-**Each SEARCH occurs exactly once** in S4b2's P-1: C-1 `Every side effect goes through ``NightlyRunner``` (the docstring's last paragraph); C-2 `NIGHTLY_LOCK_NAME = "nightly.lock"`; C-3 the protocol's `run_wrapper` (the only one with that docstring); C-4 `return completed.returncode` followed by `def now` (the `SystemRunner` block; `git` returns `completed.stdout`); C-5 `def _clock_argument(`; C-6 `choices=("run",)`; C-7 `return _run_stage(options, runner or SystemRunner(), hook or default_map_hook())`. C-11 and C-12: S4b1's section 13 anchors, still once after S4b1 to S4b2.
+**Each SEARCH occurs exactly once** in S4b2's P-1: C-1 the docstring's last paragraph (`The processes the nightly spawns, ...`, as S4b2's round-1 repair left it); C-2 `NIGHTLY_LOCK_NAME = "nightly.lock"`; C-3 the protocol's `run_wrapper` (the only one with that docstring); C-4 `return completed.returncode` followed by `def now` (the `SystemRunner` block; `git` returns `completed.stdout`); C-5 `def _clock_argument(`; C-6 `choices=("run",)`; C-7 `return _run_stage(options, runner or SystemRunner(), hook or default_map_hook())`. C-11 and C-12: S4b1's section 13 anchors, still once after S4b1 to S4b2.
 
 ## 14. Absence Verified (2026-12-01)
 
@@ -922,10 +1063,11 @@ Date used: 2026-12-01. No reference-project row covers schedulers (S4a section 1
 1. **Signing out** stops the nightly (Interactive logon); the `STALE` line reports it after 30 hours. The document says so.
 2. **A post-checkout hook** in `D:\ProbOS\.git\hooks` would run on every nightly checkout; none is configured in the repository (section 14), and the Captain's local hooks were not read.
 3. **A fetch racing the main lane's own fetch** can fail on a ref lock; it is recorded as an error night and the next night retries.
-4. **The launcher's own crash under `pythonw.exe`** leaves no traceback (no stderr): the task's last result is 1 and `nightly-gate.log` stops early. The run stage's crash goes to `nightly-launch.log`.
+4. **An unexpected exception under `pythonw.exe`** has no console: `main` logs it with its traceback to `nightly-gate.log` and propagates (the task's last result is 1); one raised before the log is open (creating the state root) leaves only the last result. The run stage's console goes to `nightly-launch.log`.
 5. **A lane in a separate clone** does not share the gate lock (the document says so).
 
 ## 16. Review history (append-only)
 
 - **Draft (2026-12-01).** Drafted by `claude-architect` (headless), against S4b2's P-1 text at base `526fbb3d`. Not run: pytest, the mutation rows, any script or PowerShell command.
 - **Revision (2026-12-01, about 06:15Z): the B2 batching decision (read-only consult b2plan; recorded on #1968, comment `7302476812`).** Decided: S4c joins S4b2 in batch B2b, whose gate is the live `--stage run --now` run (S4b2's section 8), so the live run covers C-6's and C-7's code (the launcher stage itself still runs only after the merge, the Captain's step 4). Dispositions: the header, section 3's step 5, section 8 and acceptance item 4 name B2b; the C-9 document's heading "after batch B2 merges" becomes "after AD-1391's S4c merges" (C-9 is a new file, so no SEARCH moves; no C-8 test reads that heading, grep `Registering` finds it once). No SEARCH, test, mutation row or tracker hunk changed; C-1 to C-7, C-11 and C-12 are as drafted.
+- **Round 1 repair (2026-12-01, about 13:00Z): nine Diff Reviewer findings and one base finding, read-only consult, together with S4b2's round 1.** All repaired. S4c-1: `prepare_worktree` refuses a worktree equal to `--repo` (resolved, case-folded) before the fetch. S4c-2: a present worktree's git common directory must be the repository's (`gate_lock_path` in each). S4c-3: every path option is made absolute where the parser reads it (S4b2's `_path_argument`; C-6's `--repo` uses it). S4c-4 to S4c-7 and S4c-9, the document: the bisect is five blocks fed from the ledger (no placeholders, good/bad answered from pytest's exit code, cleanup separate); every diagnostic pytest runs with `PYTHONPATH` on the bisect worktree's `src`; the red procedure takes the canonical `--now` night before any flake record and writes the record from a branch lane; the trigger's `StartBoundary` is a local time without an offset; the worker thresholds are cited as the Architect's ruling on #1968 and the charge figures as measurements. S4c-8: `main` logs an unexpected exception with its traceback and propagates; it records no night, because such an exception is a defect, not a refusal (C-7). The base finding is S4b2's F4; `GreenRunner` now writes the JUnit report and the collection artefact and answers the tree query (S4b2's F1). C-1 is re-anchored on S4b2's repaired docstring. The bisect's new blocks use `~~~` fences: the oracle's block format cannot carry a bare three-backtick line in a REPLACE. Tests 10/16 to 14/21; rows M13 to M20 new; the campaign of record is redone in full.

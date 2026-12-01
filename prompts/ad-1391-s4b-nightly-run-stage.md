@@ -11,8 +11,8 @@
 - `scripts/run_test_gate.py` `1ae178ec6544102b99670746d0023fbdbb394648` (read and loaded by path, not edited here)
 - `PROGRESS.md`, `DECISIONS.md`: after S3a2 (P-4, P-5).
 
-**Estimated tests:** one new file, `tests/test_ad1391_nightly_gate.py`: 32 functions, **48 collected**. No existing test changes.
-**Size:** `scripts/nightly_gate.py` about 560 lines and its tests about 640, both given verbatim (P-1, P-2), as S4a was.
+**Estimated tests:** one new file, `tests/test_ad1391_nightly_gate.py`: 39 functions, **59 collected** (round 1 repair). No existing test changes.
+**Size:** `scripts/nightly_gate.py` about 590 lines and its tests about 780, both given verbatim (P-1, P-2), as S4a was.
 **Line endings:** the tracker working copies are CRLF; blocks are LF. Create the two new files with LF. ASCII only.
 
 ---
@@ -49,8 +49,8 @@ S4b2 alone is above the 600-line guide; it stays one milestone because both file
 1. **Start.** `run_id` is the local start time (`YYYYMMDD-HHMMSS`). `previous` is `read_status(status.json)`, read before the night's own write; both night counts come from it through `next_consecutive_skipped` and `next_consecutive_error` (S4 prompt, *Time and lock rules*).
 2. **The commit.** `git rev-parse HEAD` in the worktree. Not an object id: an error night.
 3. **Re-vouch.** `revouch_source(rows, commit)` walks the ledger newest first: the newest green or red row decides. A green row on this commit is the source; a red row (on any commit) or a green on another commit means the gate runs. The source's archived receipt must exist under the state root with its recorded sha256, or the gate runs. A re-vouch records `green`, `gate_ran = false`, `vouched_from` = the run that ran the gate (the source's own `vouched_from` when the source is itself a re-vouch), and the source's `tree`, `receipt`, `receipt_sha256` and `manifest`, with `failed_nodeids = []`, and calls `hook.revouch`.
-4. **The gate.** The deadline is `deadline_for(start, --deadline)` (section 2, deviation 3). The gate lock is `<git common dir>/probos-test-gate.lock` (`gate_lock_path`). Loop: at the deadline, a skipped night; when `gate_lock_free`, spawn `wrapper_command(...)` with `run_wrapper`, find the one new manifest named for the label (`manifest_pattern`), classify it; busy polls again after 60 s; anything else is the night. A probe that finds the lock held sleeps 60 s.
-5. **The night's record.** The wrapper's exit code must equal the manifest's, or the night is error. A green manifest must show the serial pass was requested (`serial_pass_problem`: no block, or `reason == "not requested"`, is error). The manifest, JUnit report and collection artefact are copied to `<state root>/<YYYY-MM-DD>/`; on green the receipt too, with its sha256. A failed archive turns green into error and leaves red and error as they are. On green, `hook.capture` runs; a hook that raises or returns no valid `MapOutcome` records `map.status = error` and never changes the verdict.
+4. **The gate.** The deadline is `deadline_for(start, --deadline)` (section 2, deviation 3). The gate lock is `<git common dir>/probos-test-gate.lock` (`gate_lock_path`). Loop: at the deadline, a skipped night; when `gate_lock_free`, spawn `wrapper_command(...)` with `run_wrapper`, find the one new manifest named for the label (`manifest_pattern`), classify it; busy polls again after 60 s, when the wrapper's exit code agrees with its manifest (otherwise the run is the night, an error); anything else is the night. A probe that finds the lock held sleeps 60 s.
+5. **The night's record.** The wrapper's exit code must equal the manifest's, or the night is error. A green or red manifest must have tested the commit's own tree (`tested_tree` equal to `git rev-parse --verify <commit>^{tree}`, read before the wait), or the night is error. A green manifest must show the serial pass was requested (`serial_pass_problem`: no block, or `reason == "not requested"`, is error). The manifest, JUnit report and collection artefact are copied to `<state root>/<YYYY-MM-DD>/`; on green the receipt too, with its sha256. A failed archive, a green manifest whose JUnit report or collection artefact is missing included, turns green into error and leaves red and error as they are. On green, `hook.capture` runs; a hook that raises or returns no valid `MapOutcome` records `map.status = error` and never changes the verdict.
 6. **Write.** Under `nightly.lock`: `append_ledger`, then `write_status` (Q4's order). A fault while building the night becomes an error night; a fault while writing it exits 6 with nothing more recorded.
 
 Exit codes of `nightly_gate.py`: **0** a night was recorded (any verdict); **2** no state root (`LOCALAPPDATA` unset and no `--state-root`) or an argument error; **4** another nightly holds `nightly.lock`; **6** the record could not be written. The verdict is read with `nightly_status.py`, never from the exit code.
@@ -59,7 +59,7 @@ Exit codes of `nightly_gate.py`: **0** a night was recorded (any verdict); **2**
 
 1. **A red night is never re-vouched away.** The S4 text re-vouched any night whose commit equals the last green's, and reran only a `--now` after red. A scheduled night after a red on the same commit would then record green from the older receipt and lift the merge block with no new evidence. Now any night (scheduled or `--now`) whose newest green-or-red row is red runs the gate. This strengthens the control; it weakens none.
 2. **Two locks, not one (S4c).** The S4 text has the launcher hold `nightly.lock` while its re-run child runs. A child is a separate process and cannot hold a lock its parent holds (`GateLock` is one non-blocking OS lock per open handle, `run_test_gate.py:246-257`). So the run stage holds `nightly.lock` for the whole night (here), and S4c's launcher holds a second lock, `launch.lock`, across its fetch, checkout and the child's run. A second launcher is refused by `launch.lock`; a second run stage by `nightly.lock`.
-3. **A late start waits at most 4 hours.** The S4 text made `--deadline 05:00` the next 05:00 after the start. With the task's `StartWhenAvailable` (S4c), a machine that slept through 01:00 starts the task on waking, at 08:00 say, and would then wait for the lock until 05:00 the next day, past the task's time limit. `deadline_for` takes the next `HH:MM`, but never later than start + 4 h (`MAX_WAIT`, the same 4 h `--now` waits).
+3. **A late start waits at most 4 hours.** The S4 text made `--deadline 05:00` the next 05:00 after the start. With the task's `StartWhenAvailable` (S4c), a machine that slept through 01:00 starts the task on waking, at 08:00 say, and would then wait for the lock until 05:00 the next day, past the task's time limit. `deadline_for` takes the next `HH:MM`, but never later than start + 4 h (`MAX_WAIT`, the same 4 h `--now` waits). The arithmetic is in UTC, so the cap is 4 h of real time whatever the clock's zone; the clock time is read at the start's UTC offset (`SystemRunner.now()` has a fixed offset), so on the night the clocks go forward a `05:00` deadline falls at 06:00 by the new clock, still within the cap.
 
 ### What S4b and S3a2 must not contradict, and what this slice does not change (decision 5)
 
@@ -72,7 +72,7 @@ Exit codes of `nightly_gate.py`: **0** a night was recorded (any verdict); **2**
 
 - **No console.** Under `pythonw.exe` `sys.stdout` and `sys.stderr` are None. The script never calls `print` (a test parses it); `main()` attaches a `logging.FileHandler` on `<state root>/nightly-gate.log` to the logger `probos.nightly_gate` and removes it on exit. The wrapper writes its console (`run_test_gate.py:985-989`), so the nightly spawns the sibling `python.exe` (`default_python`) with stdout and stderr appended to the night's `<label>.wrapper.log`, and `CREATE_NO_WINDOW` so no console window opens.
 - **Exceptions, by tier.** Log-and-degrade: a fault in the night becomes an error night (`run_night`); a hook fault becomes `map.status = error`; an archive failure turns green into error. Propagate, at the top: a record that cannot be written is logged with its traceback and exits 6 (`_record_under_lock`). Swallow: none.
-- **Injection.** Every side effect is a `NightlyRunner` method; the hook is a `MapHook`; both are parameters of `main` and `run_night`. No `_private` name of another module is used: `nightly_status` and `run_test_gate.GateLock` are loaded by path and used through their public names.
+- **Injection.** The processes a night spawns (git, the wrapper), its gate-lock probe, its clock and its sleep are `NightlyRunner` methods; the archive, the record, the nightly's lock files and the log are file operations under the state root, which every test points at `tmp_path`; the hook is a `MapHook`; runner and hook are parameters of `main` and `run_night`. No `_private` name of another module is used: `nightly_status` and `run_test_gate.GateLock` are loaded by path and used through their public names.
 - **Async:** none. **Network and GitHub:** none; `SystemRunner.git` refuses `push`, `remote`, `credential` and `config` before spawning.
 
 **Heavier designs rejected:**
@@ -128,9 +128,11 @@ night through ``scripts/nightly_status.py``:
 * The record is appended to the ledger, then written to ``status.json``, while ``nightly.lock`` is
   held, so two nightlies never write the record at once.
 
-Every side effect goes through ``NightlyRunner``; ``SystemRunner`` is the only implementation that
-spawns anything. Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``,
-which has no console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
+The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
+``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
+archive, the record, the nightly's lock files and the log are file operations under the state root.
+Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which has no
+console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
 """
 
 from __future__ import annotations
@@ -149,7 +151,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
@@ -209,7 +211,10 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 class NightlyRunner(Protocol):
-    """Every side effect of a night. ``SystemRunner`` is the only implementation that spawns."""
+    """The processes a night spawns, its gate-lock probe and its clock.
+
+    ``SystemRunner`` is the only implementation that spawns.
+    """
 
     def git(self, cwd: Path, args: Sequence[str]) -> str:
         """``git`` in ``cwd``: its standard output; ``RuntimeError`` on a nonzero exit."""
@@ -293,7 +298,8 @@ class SystemRunner:
         try:
             with _gate_module().GateLock(lock_path):
                 return True
-        except RuntimeError:
+        except RuntimeError as exc:
+            LOG.info("the gate lock is held: %s", exc)
             return False
 
     def run_wrapper(self, argv: Sequence[str], cwd: Path, log: Path) -> int:
@@ -367,19 +373,23 @@ def parse_clock(text: str) -> tuple[int, int]:
 
 
 def deadline_for(start: datetime, clock: str | None) -> datetime:
-    """When the night stops waiting for the gate lock.
+    """When the night stops waiting for the gate lock, in UTC.
 
     The next ``clock`` after ``start``, but never later than ``start + MAX_WAIT``; ``clock`` None
-    (``--now``) is ``start + MAX_WAIT``.
+    (``--now``) is ``start + MAX_WAIT``. The arithmetic is in UTC, so the cap is 4 h of real time
+    whatever ``start``'s zone. ``clock`` is read in ``start``'s zone: ``SystemRunner.now()`` has a
+    fixed UTC offset, so on the night the clocks go forward ``05:00`` falls at 06:00 by the new
+    clock, still within the cap.
     """
-    latest = start + MAX_WAIT
+    begun = start.astimezone(timezone.utc)
+    latest = begun + MAX_WAIT
     if clock is None:
         return latest
     hour, minute = parse_clock(clock)
     candidate = start.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= start:
+    if candidate.astimezone(timezone.utc) <= begun:
         candidate += timedelta(days=1)
-    return min(candidate, latest)
+    return min(candidate.astimezone(timezone.utc), latest)
 
 
 def gate_lock_path(runner: NightlyRunner, worktree: Path) -> Path:
@@ -443,7 +453,9 @@ class _Night:
 
 
 def _seconds(start: datetime, end: datetime) -> float:
-    return round(max((end - start).total_seconds(), 0.0), 3)
+    """Elapsed real time: both ends in UTC, so a clock change between them does not count."""
+    elapsed = end.astimezone(timezone.utc) - start.astimezone(timezone.utc)
+    return round(max(elapsed.total_seconds(), 0.0), 3)
 
 
 def _is_seconds(value: object) -> bool:
@@ -656,6 +668,10 @@ def _run_gate(night: _Night, hook: MapHook, commit: str) -> ns.NightlyStatus:
     options, runner = night.options, night.runner
     deadline = deadline_for(night.started, options.deadline)
     lock_path = gate_lock_path(runner, options.worktree)
+    # The commit's tree never changes, so it is read once, before the wait: the evidence must be it.
+    commit_tree = runner.git(
+        options.worktree, ["rev-parse", "--verify", f"{commit}^{{tree}}"]
+    ).strip()
     argv = wrapper_command(options.python, options.worktree, night.run_id, options.workers)
     label = f"nightly-{night.run_id}"
     gates_dir = options.worktree / "logs" / "gates"
@@ -671,7 +687,10 @@ def _run_gate(night: _Night, hook: MapHook, commit: str) -> ns.NightlyStatus:
                 "skipped",
                 commit=commit,
                 lock_wait_seconds=_seconds(night.started, now),
-                error=f"no admitted gate run before {deadline.isoformat()} ({busy})",
+                error=(
+                    f"no admitted gate run before "
+                    f"{deadline.astimezone(night.started.tzinfo).isoformat()} ({busy})"
+                ),
             )
         if runner.gate_lock_free(lock_path):
             common = {
@@ -694,13 +713,15 @@ def _run_gate(night: _Night, hook: MapHook, commit: str) -> ns.NightlyStatus:
             manifest_path = gates_dir / found[0]
             manifest = _read_manifest(manifest_path)
             result = ns.classify_manifest(manifest, receipt_written=receipt.is_file())
-            if result.verdict == "busy":
+            # A busy manifest whose exit code disagrees is not retried: _finish records the error.
+            if result.verdict == "busy" and manifest.get("wrapper_exit_code") == exit_code:
                 busy = result.reason
                 LOG.info("the gate was busy (%s); polling again", busy)
                 runner.sleep(POLL_SECONDS)
                 continue
             return _finish(
-                night, hook, manifest, manifest_path, receipt, exit_code, result, common
+                night, hook, manifest, manifest_path, receipt, exit_code, result, common,
+                commit_tree,
             )
         runner.sleep(POLL_SECONDS)
 
@@ -714,6 +735,7 @@ def _finish(
     exit_code: int,
     result: Any,
     common: Mapping[str, Any],
+    commit_tree: str,
 ) -> ns.NightlyStatus:
     """Record an admitted run: archive its files, call the hook on green, keep the manifest's fields."""
     options = night.options
@@ -727,6 +749,12 @@ def _finish(
             f"the wrapper exited {exit_code} but its manifest records "
             f"{manifest.get('wrapper_exit_code')!r}"
         )
+    elif verdict in ("green", "red") and manifest.get("tested_tree") != commit_tree:
+        verdict = "error"
+        error = (
+            f"the gate tested tree {manifest.get('tested_tree')}, not commit "
+            f"{common['commit']}'s tree {commit_tree}"
+        )
     elif verdict == "green":
         problem = serial_pass_problem(manifest.get("serial_pass"))
         if problem is not None:
@@ -734,13 +762,19 @@ def _finish(
     fields: dict[str, Any] = {**common, **_from_manifest(manifest), "gate_ran": True}
     try:
         fields["manifest"] = _archive(manifest_path, archive_dir, root)
-        for source in (
+        inputs = [
             _gate_file(options.worktree, manifest.get("junit_path")),
             _gate_file(options.worktree, manifest.get("collection_path")),
-        ):
+        ]
+        for source in inputs:
             if source is not None:
                 _archive(source, archive_dir, root)
         if verdict == "green":
+            if None in inputs:
+                raise FileNotFoundError(
+                    "the manifest's JUnit report or collection artefact is not a file under "
+                    "logs/gates"
+                )
             fields["receipt"] = _archive(receipt, archive_dir, root)
             fields["receipt_sha256"] = _sha256_file(root / fields["receipt"])
     except OSError as exc:
@@ -813,17 +847,28 @@ def _workers_argument(text: str) -> int:
     return count
 
 
+def _path_argument(text: str) -> Path:
+    """A path option, made absolute where the parser reads it.
+
+    The wrapper and the launcher's re-run start in the worktree, so a relative path would name
+    another place there. ``abspath`` keeps symbolic links (a venv's ``python`` may be one).
+    """
+    return Path(os.path.abspath(text))
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AD-1391: the nightly full gate")
     parser.add_argument(
         "--stage", choices=("run",), default="run", help="run: one night in this worktree"
     )
     parser.add_argument(
-        "--state-root", type=Path, help="default: %%LOCALAPPDATA%%/ProbOS-gate/nightly"
+        "--state-root", type=_path_argument, help="default: %%LOCALAPPDATA%%/ProbOS-gate/nightly"
     )
-    parser.add_argument("--worktree", type=Path, default=DEFAULT_WORKTREE)
+    parser.add_argument("--worktree", type=_path_argument, default=DEFAULT_WORKTREE)
     parser.add_argument(
-        "--python", type=Path, help="the wrapper's interpreter (default: python.exe beside this one)"
+        "--python",
+        type=_path_argument,
+        help="the wrapper's interpreter (default: python.exe beside this one)",
     )
     parser.add_argument(
         "--workers",
@@ -927,9 +972,10 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import logging
 import sys
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterator
@@ -956,6 +1002,7 @@ ns = ng.ns
 COMMIT = "a" * 40
 OTHER = "d" * 40
 TREE = "b" * 40
+OTHER_TREE = "c" * 40
 NODE = "tests/test_a.py::test_one"
 START = datetime(2026, 12, 1, 1, 0, tzinfo=timezone(timedelta(hours=1)))
 RUN_ID = "20261201-010000"
@@ -983,7 +1030,39 @@ OUTCOMES: dict[str, dict[str, Any]] = {
     },
     "not-requested": {"serial_pass": {**SERIAL, "ran": False, "reason": "not requested"}},
     "no-serial-block": {"serial_pass": None},
+    "other-tree": {"tested_tree": OTHER_TREE},
+    "red-other-tree": {
+        "wrapper_exit_code": 1, "pytest_exit_code": 1, "failed_nodeids": [NODE], "flake_listed": [NODE],
+        "tested_tree": OTHER_TREE,
+    },
+    "no-junit": {"junit_path": "logs/gates/missing.xml"},
+    "no-collection": {"collection_path": "logs/gates/missing.collection.json"},
 }
+
+
+class _Mountain(tzinfo):
+    """A zone with clock changes, as zoneinfo's are, without tzdata on Windows: America/Denver's
+    rules for the nights the tests use, by the wall clock: -06:00 from 2026-03-08 03:00 to
+    2026-11-01 02:00 and from 2027-03-14 03:00, -07:00 otherwise."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        if dt is None:
+            return timedelta(hours=-7)
+        wall = dt.replace(tzinfo=None)
+        summer = (
+            datetime(2026, 3, 8, 3) <= wall < datetime(2026, 11, 1, 2)
+            or wall >= datetime(2027, 3, 14, 3)
+        )
+        return timedelta(hours=-6 if summer else -7)
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return self.utcoffset(dt) - timedelta(hours=-7)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "MDT" if self.dst(dt) else "MST"
+
+
+MOUNTAIN = _Mountain()
 
 
 @pytest.fixture(scope="module")
@@ -1029,6 +1108,8 @@ class FakeRunner:
             return f"{self.commit}\n"
         if list(args) == ["rev-parse", "--git-common-dir"]:
             return f"{self.root / 'common'}\n"
+        if list(args) == ["rev-parse", "--verify", f"{self.commit}^{{tree}}"]:
+            return f"{TREE}\n"
         raise AssertionError(f"unexpected git {list(args)}")
 
     def gate_lock_free(self, lock_path: Path) -> bool:
@@ -1053,16 +1134,12 @@ class FakeRunner:
         values = {
             "wrapper_exit_code": 0, "pytest_exit_code": 0, "interrupted": False, "tree_changed": False,
             "error": "", "elapsed_seconds": 1800.0, "tested_tree": TREE, "failed_nodeids": [],
-            "flake_listed": [], "serial_pass": SERIAL, **OUTCOMES[kind],
+            "flake_listed": [], "serial_pass": SERIAL, "log_path": f"logs/gates/{stem}.log",
+            "junit_path": f"logs/gates/{stem}.xml",
+            "collection_path": f"logs/gates/{stem}.collection.json", **OUTCOMES[kind],
         }
         manifest = dict.fromkeys(self.fields)
-        manifest.update(
-            values,
-            label=label,
-            log_path=f"logs/gates/{stem}.log",
-            junit_path=f"logs/gates/{stem}.xml",
-            collection_path=f"logs/gates/{stem}.collection.json",
-        )
+        manifest.update(values, label=label)
         assert set(manifest) == set(self.fields), "the fake writes only GateResult's fields"
         (gates / f"{stem}.json").write_text(json.dumps(manifest), encoding="utf-8")
         if values["wrapper_exit_code"] == 0:
@@ -1253,6 +1330,7 @@ def test_a_green_night_is_archived_and_recorded(gate: ModuleType, tmp_path: Path
     assert runner.calls == [
         ("git", "rev-parse", "HEAD"),
         ("git", "rev-parse", "--git-common-dir"),
+        ("git", "rev-parse", "--verify", f"{COMMIT}^{{tree}}"),
         ("probe",),
         ("wrapper", *ng.wrapper_command(options.python, options.worktree, RUN_ID)),
     ]
@@ -1426,6 +1504,42 @@ def test_a_wrapper_exit_that_disagrees_with_its_manifest_is_an_error(gate: Modul
     assert (status.verdict, status.error) == ("error", "the wrapper exited 1 but its manifest records 0")
 
 
+@pytest.mark.parametrize("kind", ["other-tree", "red-other-tree"])
+def test_a_run_of_another_tree_is_an_error(gate: ModuleType, tmp_path: Path, kind: str) -> None:
+    hook = RecordingHook()
+
+    status = ng.run_night(_options(tmp_path), FakeRunner(gate, tmp_path, outcomes=[kind]), hook)
+
+    assert (status.verdict, status.commit, status.receipt) == ("error", COMMIT, None)
+    assert status.error == f"the gate tested tree {OTHER_TREE}, not commit {COMMIT}'s tree {TREE}"
+    assert hook.calls == []
+
+
+@pytest.mark.parametrize("kind", ["no-junit", "no-collection"])
+def test_a_green_run_missing_an_archive_input_is_an_error(
+    gate: ModuleType, tmp_path: Path, kind: str
+) -> None:
+    hook = RecordingHook()
+
+    status = ng.run_night(_options(tmp_path), FakeRunner(gate, tmp_path, outcomes=[kind]), hook)
+
+    assert (status.verdict, status.receipt, status.receipt_sha256) == ("error", None, None)
+    assert status.error == (
+        "the green run could not be archived: "
+        "the manifest's JUnit report or collection artefact is not a file under logs/gates"
+    )
+    assert hook.calls == []
+
+
+def test_a_busy_manifest_whose_exit_disagrees_is_an_error(gate: ModuleType, tmp_path: Path) -> None:
+    runner = FakeRunner(gate, tmp_path, outcomes=["lock-held", "green"], wrapper_exit=0)
+
+    status = ng.run_night(_options(tmp_path), runner, RecordingHook())
+
+    assert (status.verdict, status.error) == ("error", "the wrapper exited 0 but its manifest records 4")
+    assert [call[0] for call in runner.calls].count("wrapper") == 1
+
+
 @pytest.mark.parametrize("fault", ["not-a-commit", "git-fails"])
 def test_a_fault_in_the_night_is_an_error_night(
     gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -1475,6 +1589,30 @@ def test_the_deadline_is_the_next_clock_time_within_four_hours(
     assert ng.deadline_for(start, clock) == deadline
 
 
+@pytest.mark.parametrize(
+    ("start", "deadline"),
+    [
+        (datetime(2027, 3, 14, 0, 30, tzinfo=MOUNTAIN), datetime(2027, 3, 14, 11, 0, tzinfo=timezone.utc)),
+        (datetime(2026, 11, 1, 1, 0, tzinfo=MOUNTAIN), datetime(2026, 11, 1, 11, 0, tzinfo=timezone.utc)),
+        (
+            datetime(2027, 3, 14, 1, 0, tzinfo=timezone(timedelta(hours=-7))),
+            datetime(2027, 3, 14, 12, 0, tzinfo=timezone.utc),
+        ),
+    ],
+    ids=["spring-zone", "fall-zone", "spring-fixed-offset"],
+)
+def test_the_four_hour_cap_is_real_time_across_a_clock_change(start: datetime, deadline: datetime) -> None:
+    """spring-zone: 05:00 by the new clock, 3.5 h; fall-zone: the cap, 04:00 by the new clock;
+    spring-fixed-offset (SystemRunner's clock): 06:00 by the new clock, the documented case."""
+    found = ng.deadline_for(start, "05:00")
+    assert found == deadline and found - start <= ng.MAX_WAIT
+
+
+def test_elapsed_time_is_real_time_across_a_clock_change() -> None:
+    start = datetime(2026, 11, 1, 1, 0, tzinfo=MOUNTAIN)
+    assert ng._seconds(start, datetime(2026, 11, 1, 5, 0, tzinfo=MOUNTAIN)) == 18000.0
+
+
 def test_a_bad_clock_is_refused_before_anything_runs(gate: ModuleType, tmp_path: Path) -> None:
     runner = FakeRunner(gate, tmp_path)
     with pytest.raises(SystemExit) as refused:
@@ -1491,6 +1629,24 @@ def test_a_bad_worker_count_is_refused_before_anything_runs(
         ng.main(_main_args(tmp_path, "--workers", count), runner=runner, environ={})
     assert refused.value.code == 2 and runner.calls == []
     assert not (tmp_path / "state").exists(), "refused before the state root is made"
+
+
+def test_relative_paths_are_resolved_where_the_parser_reads_them(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    runner = FakeRunner(gate, tmp_path, outcomes=["green"])
+    arguments = ["--stage", "run", "--state-root", "state", "--worktree", "worktree", "--python", "python.exe"]
+
+    code = ng.main(arguments, runner=runner, hook=RecordingHook(), environ={})
+
+    spawned = [call for call in runner.calls if call[0] == "wrapper"]
+    assert code == ng.EXIT_RECORDED and len(spawned) == 1
+    assert spawned[0][1:3] == (
+        str(tmp_path / "python.exe"),
+        str(tmp_path / "worktree" / "scripts" / "run_test_gate.py"),
+    )
+    assert (tmp_path / "state" / ns.STATUS_NAME).is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -1552,6 +1708,20 @@ def test_the_system_runner_refuses_unsafe_git_before_spawning(
     with pytest.raises(ValueError, match=word):
         ng.SystemRunner().git(tmp_path, [word, "origin"])
     assert ng.FORBIDDEN_GIT_WORDS == {"push", "remote", "credential", "config"}
+
+
+def test_a_held_gate_lock_is_logged_and_reads_as_not_free(
+    gate: ModuleType, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=ng.LOG.name)
+    lock = tmp_path / ng.GATE_LOCK_NAME
+
+    with gate.GateLock(lock):
+        held = ng.SystemRunner().gate_lock_free(lock)
+
+    messages = [record.getMessage() for record in caplog.records if record.name == ng.LOG.name]
+    assert held is False and len(messages) == 1 and messages[0].startswith("the gate lock is held: ")
+    assert ng.SystemRunner().gate_lock_free(lock) is True
 
 
 def test_the_wrapper_runs_under_the_console_interpreter(tmp_path: Path) -> None:
@@ -1644,14 +1814,21 @@ def test_the_nightly_imports_no_network_module_and_never_prints() -> None:
 | `test_the_wrapper_runs_under_the_console_interpreter` | `python.exe` beside `pythonw.exe` | M18 |
 | `test_the_nightly_reads_only_pinned_manifest_fields` | every `manifest.get("...")` is in `MANIFEST_FIELDS` | M20 |
 | `test_the_nightly_imports_no_network_module_and_never_prints` | imports allow-list; no `print` | (review focus) |
+| `test_a_run_of_another_tree_is_an_error` (2) | round 1, F1: a green or red run whose `tested_tree` is not the commit's tree is an error night; no receipt, no capture | M33, M34 |
+| `test_a_green_run_missing_an_archive_input_is_an_error` (2) | F4: no JUnit report or no collection artefact turns green into the archive error | M31 |
+| `test_a_busy_manifest_whose_exit_disagrees_is_an_error` | F5: busy is retried only when the exit codes agree | M32 |
+| `test_the_four_hour_cap_is_real_time_across_a_clock_change` (3) | F3: UTC arithmetic; a zone-aware clock gets 05:00 and an exact cap on both clock-change nights; the fixed-offset case pins the documented 06:00 | M29 |
+| `test_elapsed_time_is_real_time_across_a_clock_change` | F3: `_seconds` in UTC | M30 |
+| `test_relative_paths_are_resolved_where_the_parser_reads_them` | F2: relative `--worktree` and `--python` reach the wrapper absolute | M35, M36 |
+| `test_a_held_gate_lock_is_logged_and_reads_as_not_free` | F7: a contended probe logs one line and returns False, a free lock True (a scratch `GateLock` under `tmp_path`) | M37 |
 
-Counts: 32 functions; 1+1+1+1+1+1+1+1+1+2+2+1+1+1+2+3+2+2+1+2+1+4+1+3+1+1+1+1+4+1+1+1 = **48 collected**.
+Counts: 39 functions; 1+1+1+1+1+1+1+1+1+2+2+1+1+1+2+3+2+2+1+2+1+4+1+3+1+1+1+1+4+1+1+1+2+2+1+3+1+1+1 = **59 collected**.
 
 **Focused command:**
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_status.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly
 ```
-Expected: all pass; 48 and 101 collected in the first two files. No test sleeps; every path is under `tmp_path`.
+Expected: all pass; 59 and 101 collected in the first two files. No test sleeps; every path is under `tmp_path`.
 
 ## 7. Mutation rows
 
@@ -1661,7 +1838,7 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 |---|---|---|
 | S4b2-M0 | none | all pass |
 | S4b2-M1 | delete `"--serial-process-timing",` in `wrapper_command` | the command and wrapper-parse tests (not the green night: its expected call is `wrapper_command`'s own output) |
-| S4b2-M2 | `return min(candidate, latest)` becomes `return candidate` | deadline `missed-start` |
+| S4b2-M2 | `return min(candidate.astimezone(timezone.utc), latest)` becomes `return candidate.astimezone(timezone.utc)` | deadline `missed-start` |
 | S4b2-M3 | `candidate += timedelta(days=1)` becomes `pass` | deadline `missed-start` |
 | S4b2-M4 | in `revouch_source`, `if verdict == "red":` becomes `if False:` | `red-after-green`, `now-after-red` |
 | S4b2-M5 | `return row if row.get("commit") == commit else None` becomes `return row` | `moved` |
@@ -1669,7 +1846,7 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | S4b2-M7 | `vouched_from = source.get("vouched_from") or source["run_id"]` becomes `vouched_from = source["run_id"]` | the chained re-vouch |
 | S4b2-M8 | `if now >= deadline:` becomes `if now > deadline:` | both skipped cases (241 probes) |
 | S4b2-M9 | delete the `runner.sleep(POLL_SECONDS)` before `continue` | both busy cases (lock wait 1.0) |
-| S4b2-M10 | `if result.verdict == "busy":` becomes `if False:` | both busy cases |
+| S4b2-M10 | `if result.verdict == "busy" and manifest.get("wrapper_exit_code") == exit_code:` becomes `if False:` | both busy cases |
 | S4b2-M11 | `if manifest.get("wrapper_exit_code") != exit_code:` becomes `if False:` | the exit-mismatch test |
 | S4b2-M12 | `if block.get("reason") == SERIAL_NOT_REQUESTED:` becomes `if False:` | `not-requested` |
 | S4b2-M13 | in `_map_outcome`, `except Exception as exc:` becomes `except ValueError as exc:` | hook `raises` (the night turns error) |
@@ -1688,6 +1865,17 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | S4b2-M26 | in `_run_gate`, `wrapper_command(options.python, options.worktree, night.run_id, options.workers)` becomes `wrapper_command(options.python, options.worktree, night.run_id)` | the worker-count test (through `main`) |
 | S4b2-M27 | in `main`, `workers=args.workers,` becomes `workers=None,` | the worker-count test (through `main`) |
 | S4b2-M28 | in `_workers_argument`, `if count < 1:` becomes `if False:` | bad worker count `0`, `-1` |
+| S4b2-M29 | in `deadline_for`, `latest = begun + MAX_WAIT` becomes `latest = start + MAX_WAIT` | cap `spring-zone`, `fall-zone` |
+| S4b2-M30 | in `_seconds`, `elapsed = end.astimezone(timezone.utc) - start.astimezone(timezone.utc)` becomes `elapsed = end - start` | the elapsed-time test |
+| S4b2-M31 | in `_finish`, `if None in inputs:` becomes `if False:` | `no-junit`, `no-collection` |
+| S4b2-M32 | in `_run_gate`, delete ` and manifest.get("wrapper_exit_code") == exit_code` | the busy-mismatch test |
+| S4b2-M33 | `elif verdict in ("green", "red") and manifest.get("tested_tree") != commit_tree:` becomes `elif False:` | `other-tree`, `red-other-tree` |
+| S4b2-M34 | `elif verdict in ("green", "red") and` becomes `elif verdict in ("green",) and` | `red-other-tree` |
+| S4b2-M35 | `parser.add_argument("--worktree", type=_path_argument, default=DEFAULT_WORKTREE)`: `type=_path_argument` becomes `type=Path` | the relative-paths test |
+| S4b2-M36 | in `--python`, `type=_path_argument,` becomes `type=Path,` | the relative-paths test |
+| S4b2-M37 | in `SystemRunner.gate_lock_free`, delete `LOG.info("the gate lock is held: %s", exc)` | the held-lock test |
+
+**Round 1 repair:** the campaign of record is redone in full, M0 to M37, on the repaired blobs: `FakeRunner`, which every run-night test uses, changed, so no earlier result carries over.
 
 Not rows: `_inside`'s and `_gate_file`'s containment (no planted manifest names a path outside the worktree; a reviewer property instead); the `len(found) != 1` versus `not found` difference (no test plants two manifests for one label, which the wrapper's unique stem prevents).
 
@@ -1697,7 +1885,7 @@ Not rows: `_inside`'s and `_gate_file`'s containment (no planted manifest names 
 
 1. **The batch gate is one live run of the run stage** (decision 1), on the frozen head. It spawns the batch worktree's own canonical wrapper, `scripts/run_test_gate.py --serial-process-timing --label nightly-<run_id> --receipt logs/gates/nightly-<run_id>.receipt.json` with the worker count chosen below (P-1's `wrapper_command` passes `--workers N` on, and nothing when none is given, so the wrapper's default 12 applies), under the wrapper's normal admission and preflight. Every collected node runs exactly once: the parallel run leaves out exactly the marked nodes and the wrapper refuses a worker whose collection or marked set differs (`run_test_gate.py:1498-1520`); the marked nodes run serially, the mode AD-1391 adopted for them. B2b changes no file under `src/probos`. It is also the only check of `SystemRunner`, the real wrapper's names and exit codes, and the archive before the Captain registers a task that runs unattended. It holds the gate lock for a full flagged gate (B1's demo gate at 8 workers: 2,017 s parallel and 501 s serial, about 42 minutes; fewer at 12), records into a scratch state root under the worktree's ignored `logs/`, and never touches the real record. From the batch worktree's root:
    `d:/ProbOS/.venv/Scripts/python.exe scripts/nightly_gate.py --stage run --now --worktree <absolute path of the batch worktree> --state-root <absolute path of the batch worktree>\logs\nightly-acceptance [--workers <count>]`
-   **The worker count (the Gate workers standing order).** Read the host's commit charge (committed bytes over the commit limit, as the B1 memory logs sample it) just before the run. At or below 51%: pass no `--workers` (the wrapper's 12). Above 51% and at or below 60%: `--workers 8`. Above 60%: `--workers 3` (about 1 h 40 min, estimated from the 8-worker run, not measured). A count other than 12 needs its measured reason in the gate report and on #1968: the reading, and B1's two 8-worker gates on this host (58.0% before, 86.3% peak; 64.7% before, 99.0% peak, that one including a 16.5 GB rise outside Python at 06:16:05Z).
+   **The worker count (the Gate workers standing order: 12 by default, a lower count only with a measured, recorded reason; the thresholds below are the Architect's ruling on #1968).** Read the host's commit charge (committed bytes over the commit limit, as the B1 memory logs sample it) just before the run. At or below 51%: pass no `--workers` (the wrapper's 12). Above 51% and at or below 60%: `--workers 8`. Above 60%: `--workers 3` (about 1 h 40 min, estimated from the 8-worker run, not measured). A count other than 12 needs its measured reason in the gate report and on #1968: the reading, and B1's two 8-worker gates on this host (58.0% before, 86.3% peak; 64.7% before, 99.0% peak, that one including a 16.5 GB rise outside Python at 06:16:05Z).
    **Accept only if all hold:**
    - `nightly_gate.py` exits 0, and `d:/ProbOS/.venv/Scripts/python.exe scripts/nightly_status.py --state-root <same>` prints `nightly: green ... trigger=now ... map=not-built`; the ledger holds one row; the archive directory holds the receipt, the manifest, the JUnit report, the collection artefact and the wrapper log.
    - The wrapper's receipt is validated where the wrapper wrote it, `logs/gates/nightly-<run_id>.receipt.json` in the batch worktree (not the archived copy), as any gate receipt is; it is the batch's gate receipt and the gate report names the label `nightly-<run_id>` and that path.
@@ -1721,7 +1909,7 @@ SEARCH:
 ```
 REPLACE:
 ```
-- **S4b2, the nightly run stage.** `scripts/nightly_gate.py --stage run` runs one night in the nightly worktree under `nightly.lock`: it re-vouches the newest green receipt when main has not moved and no red night came after it; otherwise it polls the gate lock every 60 s, at most 4 h, spawns the canonical wrapper full with `--serial-process-timing`, and `--workers N` when given one (the sibling `python.exe`, output to a log), and records green, red, error or skipped through `nightly_status.py`, ledger first. A green night archives its receipt, manifest, JUnit report and collection artefact under the state root and calls the map hook (`not-built` until S2). It never prints, pushes or writes to GitHub; it logs to `nightly-gate.log`. Exit 0 means a night was recorded, 4 another nightly is running, 6 the record could not be written. S4c adds the launcher stage and the Captain's steps. Contract `prompts/ad-1391-s4b-nightly-run-stage.md`.
+- **S4b2, the nightly run stage.** `scripts/nightly_gate.py --stage run` runs one night in the nightly worktree under `nightly.lock`: it re-vouches the newest green receipt when main has not moved and no red night came after it; otherwise it polls the gate lock every 60 s, at most 4 h, spawns the canonical wrapper full with `--serial-process-timing`, and `--workers N` when given one (the sibling `python.exe`, output to a log), and records green, red, error or skipped through `nightly_status.py`, ledger first. A green or red run counts only when it tested the commit's own tree. A green night archives its receipt, manifest, JUnit report and collection artefact under the state root (one of them missing makes it an error night) and calls the map hook (`not-built` until S2). It never prints, pushes or writes to GitHub; it logs to `nightly-gate.log`. Exit 0 means a night was recorded, 4 another nightly is running, 6 the record could not be written. S4c adds the launcher stage and the Captain's steps. Contract `prompts/ad-1391-s4b-nightly-run-stage.md`.
 
 **#1905 F5 (2026-11-30), BF-1008 residual findings -- the two episodic recall tests no longer depend on the temp path's shape.**
 ```
@@ -1734,9 +1922,10 @@ SEARCH:
 ```
 REPLACE:
 ```
-- *S4b2: a red night is never re-vouched away.* The newest green-or-red row decides a re-vouch: a red night on any commit means the next night, scheduled or `--now`, runs the gate, so only new evidence lifts a merge block. A re-vouch names the run that ran the gate, and needs that run's archived receipt with its recorded sha256.
-- *S4b2: a night waits at most 4 hours for the gate lock.* `--deadline 05:00` means the next 05:00, but never later than 4 h after the start, so a task started late (the machine slept through 01:00) does not wait into the next day.
-- *S4b2: the nightly passes a worker count on; it never chooses one.* `nightly_gate.py --workers N` reaches the wrapper as `--workers N`; without it the wrapper's default applies. The script does not read the host's memory: the count is the operator's, under the Gate workers standing order. The Captain's task (S4c) passes `--workers 8`, because this host's resident load keeps the commit charge above 51% and B1's 8-worker gates peaked at 86.3% and 99.0%.
+- *S4b2: a red night is never re-vouched away.* The newest green-or-red row decides a re-vouch: a red night on any commit means the next night, scheduled or `--now`, runs the gate, so an older green receipt never vouches for a night after a red one. The merge block itself is S4a's: `--check-merge` blocks only while the last record is red, so any later record, green, skipped or error, ends it. A re-vouch names the run that ran the gate, and needs that run's archived receipt with its recorded sha256.
+- *S4b2: a night's evidence is its commit's.* A green or red run counts only when its manifest's `tested_tree` is the tree of the commit the night records (`git rev-parse --verify <commit>^{tree}`, read before the wait); otherwise the night is an error, so a checkout during the wait cannot attach one commit's evidence to another.
+- *S4b2: a night waits at most 4 hours for the gate lock.* `--deadline 05:00` means the next 05:00, but never later than 4 h after the start, so a task started late (the machine slept through 01:00) does not wait into the next day. The cap is real time (UTC arithmetic); the clock time is read at the start's UTC offset, so on the night the clocks go forward a 05:00 deadline falls at 06:00 by the new clock.
+- *S4b2: the nightly passes a worker count on; it never chooses one.* `nightly_gate.py --workers N` reaches the wrapper as `--workers N`; without it the wrapper's default applies. The script does not read the host's memory: the count is the operator's, under the Gate workers standing order (12 by default; a lower count needs a measured, recorded reason) and the Architect's thresholds on #1968 (commit charge before the gate at or below 51%: 12; above 51%: 8; above 60%: 3). The Captain's task (S4c) passes `--workers 8`: B1's two 8-worker gates on this host started at 58.0% and 64.7% of the commit limit and peaked at 86.3% and 99.0%.
 - *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
 ```
 
@@ -1745,10 +1934,10 @@ Then regenerate the AD ledger pair as S4b1's section 9 says.
 ## 10. Diff Reviewer: properties to verify
 
 - **(a) No push, network or console.** `SystemRunner` is the only spawner; `git` refuses the four words before spawning; no `print`; imports within the test's allow-list; logging only through `probos.nightly_gate`, whose handler `main` removes.
-- **(b) The spawned command** is `wrapper_command`'s list exactly (flag on; no `--workers` unless the nightly was given `--workers N`, then `--workers N` last; a count below 1 or not a whole number is refused by the nightly's parser, exit 2, before anything runs), run with the console interpreter and `CREATE_NO_WINDOW`, output appended to the night's wrapper log.
-- **(c) The verdict comes from `classify_manifest`**, then only three things turn it into error: a wrapper exit that disagrees with the manifest, a green manifest without the requested serial pass, a failed archive of a green run. Busy is never recorded. A hook never changes a verdict.
+- **(b) The spawned command** is `wrapper_command`'s list exactly (flag on; no `--workers` unless the nightly was given `--workers N`, then `--workers N` last; a count below 1 or not a whole number is refused by the nightly's parser, exit 2, before anything runs), run with the console interpreter and `CREATE_NO_WINDOW`, output appended to the night's wrapper log; every path in it is absolute (the parser makes `--state-root`, `--worktree` and `--python` absolute).
+- **(c) The verdict comes from `classify_manifest`**, then only these turn it into error: a wrapper exit that disagrees with the manifest (a busy manifest included, which is then not retried), a green or red manifest whose `tested_tree` is not the commit's tree, a green manifest without the requested serial pass, a failed archive of a green run (a missing JUnit report or collection artefact included). Busy is never recorded. A hook never changes a verdict.
 - **(d) Re-vouch** follows section 2, item 3 and deviation 1; the receipt is checked inside the state root by sha256.
-- **(e) Locks and time.** `nightly.lock` is held across the whole night and the write; the gate lock is only probed (acquired and released) and never held across the spawn; every wait is `runner.sleep(60)`; the deadline is `deadline_for`.
+- **(e) Locks and time.** `nightly.lock` is held across the whole night and the write; the gate lock is only probed (acquired and released) and never held across the spawn; every wait is `runner.sleep(60)`; the deadline is `deadline_for`, in UTC (the cap is real time; the clock time follows the start's offset); `SystemRunner.gate_lock_free` logs each contended probe.
 - **(f) The record.** Every record goes through `NightlyStatus` and S4b1's `validate_status`; both counts come from the record read before the night's own write; the ledger is written before the status.
 - **(g) Hermetic tests.** Every path is under `tmp_path` (the fake asserts it); no real sleep, git, lock on the common directory, `LOCALAPPDATA` or network; the wrapper module is loaded under a private name and removed.
 - **(h) Scope.** Two new files, P-3's one line, the trackers and the ledger pair.
@@ -1762,8 +1951,8 @@ The wrapper and its receipt, manifest, lock and exit codes; the record's schema 
 ## 12. Acceptance criteria
 
 1. P-1 and P-2 create the two files; P-3 to P-5 match once; the ledger regenerates with `--check` exit 0.
-2. The focused command passes; the new file collects 48.
-3. S4b2-M1 to M28 are killed as section 7 says.
+2. The focused command passes; the new file collects 59.
+3. S4b2-M1 to M37 are killed as section 7 says.
 4. Section 8's steps 1 to 3 pass, run by the orchestrator, for batch B2b.
 5. Section 10's properties hold.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1784,6 +1973,7 @@ The wrapper and its receipt, manifest, lock and exit codes; the record's schema 
 | busy refusals and exit codes | read `run_test_gate.py:2446-2471`, `:2673-2684` | exit 4 with the lock text; exit 2 with "Another pytest process is already running" |
 | the receipt is written only at exit 0 | read `run_test_gate.py:2776-2801` | `if receipt_path is not None and wrapper_exit_code == 0:`; on failure exit 5 and the manifest rewritten |
 | the console | read `run_test_gate.py:985-989` | `sys.stdout.write` |
+| `tested_tree` (2026-12-01, round 1) | read `run_test_gate.py:1799-1809`, `:2482` | `git write-tree` of the materialized root, set before preflight; "A full gate refuses an index that differs from HEAD, so there it is ``HEAD^{tree}``"; None when git cannot write it |
 | the venv | glob `D:/ProbOS/.venv/Scripts/pythonw.exe`; read `D:/ProbOS/.venv/pyvenv.cfg:4` | the file exists; `version_info = 3.12.13` |
 | `/logs/*` and `__pycache__/` are ignored | grep `.gitignore` | `:121` `/logs/*`; `:8` `__pycache__/` |
 | new `scripts/*.py` is full already | read `select_tests.py:1387-1400`, `:304` | `unknown-module`; `SELECTOR_SELF_PATTERNS` |
@@ -1814,9 +2004,11 @@ Date used: 2026-12-01. `docs/research/reference-projects.md` has no CI, gate or 
 5. **Busy attempts leave manifests** in the nightly worktree's `logs/gates` (each refused run writes a `.log` and a `.json`): up to 240 small files on a night the lock is never free. They are ignored by git; S4c's document says where they are.
 6. **A crash between the ledger and the status** leaves the ledger one night ahead of `status.json`; the merge check then reads the previous night. The next night corrects it.
 7. **The archive grows** by one gate's artefacts a night (the JUnit report is the largest part); no rotation in part 1.
+8. **Clock changes** (round 1). The cap is real time (UTC). The deadline's clock time follows the start's offset, so on the spring-forward night `05:00` falls at 06:00 by the new clock (documented, within the cap); S4c's trigger starts at 01:00 local all year.
 
 ## 16. Review history (append-only)
 
 - **Draft (2026-12-01).** Drafted by `claude-architect` (headless) at `526fbb3d`, with the batch's slicing (four slices) and acceptance. Deviations from the S4 design, each recorded in section 2: a red night is never re-vouched away; two locks (`nightly.lock` for the run stage, `launch.lock` for S4c); a 4-hour cap on every wait. The five "is to pass it" texts move from S4b to S5. Not run: pytest, the mutation rows, any script.
 - **Revision (2026-12-01, about 06:15Z): the B2 batching decision (read-only consult b2plan; recorded on #1968, comment `7302476812`).** Decided: four slices exceed the three-item WIP limit, so B2 becomes B2a (S4b1, S3a2; unflagged gate `ad-1391-b2a`) and B2b (S4b2, S4c), with B3 (S2a, S1c1) after B2b. Dispositions: section 2's slicing table and order rewritten (A1); section 8 rewritten for B2b (A2): the unflagged `ad-1391-b2` gate is deleted, the live `--stage run --now` is the batch gate with a six-part manifest acceptance and its receipt validated in `logs/gates/`, a skipped record is a rerun and not a hard stop, the S3a2 live-artefact check is a condition whose failure is a hard stop on merged code, and the old closing line ("the gate of step 1 stands") is replaced by a tree-unchanged rule after the live run; acceptance criterion 4 follows the renumbering. The header now names B2b and a base of `main` after B2a's merge. Kept: the three deviations, the two locks, the red-night rule, the 4 h cap (the designed answer to a contended host: a skipped night counted in `consecutive_skipped`), the five texts in S5. The test fixture's `"nodes": 41` is an arbitrary literal and stays; no prose quotes a live marked-node count. P-1 to P-5 are unchanged (no SEARCH text was edited).
 - **Amendment (2026-12-01, about 12:25Z): S4b2-M1's kill claim (read-only consult; prose only).** The campaign of record (oracle blobs `scripts/nightly_gate.py` `1732ebcd`, `tests/test_ad1391_nightly_gate.py` `d2cf13c6`, `scripts/nightly_status.py` `be7f8613`) killed M1 with the command and wrapper-parse tests only; `test_a_green_night_is_archived_and_recorded` passed, because its expected wrapper call is `ng.wrapper_command(...)`, the mutated function. Decided: the assertion stays a seam check (the literal command is pinned once, by `test_the_nightly_spawns_the_full_gate_with_the_serial_pass`, and a literal copy would kill no further row); the same holds for the worker-count test's spawn comparison. Section 6's green-night row drops M1 and both rows name the seam check; section 7's M1 cell names only its killers. Rows killed by more tests than named (M22 +3, M23 +2) are within "at least" and unchanged. No code, test or blob changes; P-1 to P-5 and the campaign of record stand.
+- **Round 1 repair (2026-12-01, about 13:00Z): eight Diff Reviewer findings on the staged candidate (tree `a3720227`), read-only consult.** Design holds. All eight are repaired in the slice (new code; the S3a2 round-1 precedent). F1: a green or red run must have tested the commit's own tree (`rev-parse --verify <commit>^{tree}`, read before the wait); a different `tested_tree` is an error night. F2: the parser makes `--state-root`, `--worktree` and `--python` absolute (`_path_argument`, `os.path.abspath`, which keeps a venv's `python` link). F3: `deadline_for` and `_seconds` work in UTC, so the 4 h cap is real time for any zone; the clock time follows the start's offset, so with `SystemRunner` the deadline is 06:00 by the new clock on the spring-forward night. That is documented (docstring, deviation 3, P-5, S4c's document) and pinned by a test; a runner-side local-time method was rejected, as a Protocol change for one hour once a year. F4: a green whose JUnit report or collection artefact is missing becomes the archive error. F5: busy is retried only when the wrapper's exit code agrees with its manifest. F6: P-5's merge-block sentence now states the true guarantee. F7: each contended probe is logged (`LOG.info`, at most 240 lines a night, each naming the holder). F8: the module, Protocol and section 2 texts name what `NightlyRunner` injects. Also corrected: P-5's and section 8's worker-count attribution (the thresholds are the Architect's ruling on #1968; the charge figures are B1's measurements). Tests 32/48 to 39/59; rows M29 to M37 new, M2 and M10 reworded; the campaign of record is redone in full. S4c's C-1, C-5 to C-9 follow (S4c's section 16).
