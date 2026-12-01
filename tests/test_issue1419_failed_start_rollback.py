@@ -86,7 +86,7 @@ from probos.agent_onboarding import AgentOnboardingService
 from probos.cognitive import standing_orders
 from probos.cognitive.cognitive_agent import CognitiveAgent
 from probos.cognitive.yeoman import YeomanAgent
-from probos.config import MemoryConfig, SystemConfig
+from probos.config import KnowledgeConfig, MemoryConfig, SystemConfig
 from probos.execution.long_runs import LongRunService
 from probos.mesh.intent import IntentBus
 from probos.mesh.signal import SignalManager
@@ -544,6 +544,7 @@ async def _runtime_with_every_session_write(tmp_path: Path) -> BareRuntime:
         store_routing_weights=_async_recording(calls, "knowledge_store.store_routing_weights"),
         store_workflows=_async_recording(calls, "knowledge_store.store_workflows"),
         flush=_async_recording(calls, "knowledge_store.flush"),
+        cancel_pending_commit=_async_recording(calls, "knowledge_store.cancel_pending_commit"),  # bf-985 F3
     )
     runtime._build_manifest = lambda: {}
     runtime.trust_network.raw_scores = lambda: {}
@@ -597,6 +598,7 @@ async def test_a_clean_stop_makes_every_session_write_and_the_spies_see_them(tmp
 
     assert _SESSION_WRITES <= set(runtime.calls), _SESSION_WRITES - set(runtime.calls)
     assert _RELEASES <= set(runtime.calls), _RELEASES - set(runtime.calls)
+    assert "knowledge_store.cancel_pending_commit" not in runtime.calls  # bf-985 F3: a clean stop flushes
 
 
 async def test_a_rollback_makes_no_session_write_and_still_makes_every_release(
@@ -611,6 +613,44 @@ async def test_a_rollback_makes_no_session_write_and_still_makes_every_release(
     assert _RELEASES <= set(runtime.calls), _RELEASES - set(runtime.calls)
     assert integrity.calls == []
     assert not (runtime._data_dir / "shutdown_status.json").exists()
+    assert runtime.calls.count("knowledge_store.cancel_pending_commit") == 1  # bf-985 F3
+
+
+async def test_a_rollback_waits_at_most_30_s_for_the_knowledge_stores_commit_in_flight(tmp_path: Path) -> None:
+    """bf-985 F3: the bound the rollback hands the store, pinned as a literal (``_KNOWLEDGE_COMMIT_WAIT_SECONDS``)."""
+    runtime = await _runtime_with_every_session_write(tmp_path)
+    seen: list[dict[str, Any]] = []
+
+    async def cancel_pending_commit(**kwargs: Any) -> bool:
+        seen.append(kwargs)
+        return True
+
+    runtime._knowledge_store.cancel_pending_commit = cancel_pending_commit
+    await shutdown_module.shutdown(runtime, reason="startup_failed", rollback=True)  # type: ignore[arg-type]
+
+    assert seen == [{"timeout_seconds": 30.0}]
+
+
+async def test_a_knowledge_store_whose_commit_cancel_raises_is_logged_and_the_rollback_goes_on(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """bf-985 F3: the call is a guarded rollback step. One that raises is logged once by name, with its
+    traceback, and every release after it is still made."""
+    runtime = await _runtime_with_every_session_write(tmp_path)
+    boom = RuntimeError("INJECTED knowledge store commit cancel failure")
+
+    async def cancel_pending_commit(**kwargs: Any) -> bool:
+        runtime.calls.append("knowledge_store.cancel_pending_commit")
+        raise boom
+
+    runtime._knowledge_store.cancel_pending_commit = cancel_pending_commit
+    with caplog.at_level(logging.WARNING, logger=_SHUTDOWN_LOGGER):
+        await shutdown_module.shutdown(runtime, reason="startup_failed", rollback=True)  # type: ignore[arg-type]
+
+    named = _named_step_warnings(caplog, "knowledge store commit cancel")
+    assert len(named) == 1 and named[0].exc_info is not None and named[0].exc_info[1] is boom
+    assert _RELEASES <= set(runtime.calls), _RELEASES - set(runtime.calls)
+    assert runtime._started is False
 
 
 _DEGRADED_STOPS = (
@@ -2598,6 +2638,44 @@ async def test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis
         await second.stop()
 
     assert await baseline.leftovers() == NOTHING_LEFT
+
+
+@pytest.mark.process_timing(reason="the real boot, with the store's git --version, init and two config, must park inside the 60 s readiness wait")
+async def test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_none_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: SqliteTracker,
+) -> None:
+    """bf-985 F3 (#1820, #1967): a write in a failed boot arms the knowledge store's debounce timer.
+
+    Before F3 the rollback skipped the store entirely, so the timer stayed armed and its commit fired
+    into whatever ran next in the process (the three-boot test above met that commit still running).
+    ``leftovers()`` lists tasks, not timers, so this looks at the timer itself. The 600 s debounce keeps
+    it from firing during the test: the timer the write armed is the one the rollback must cancel. The
+    start is parked at the ``started`` row and cancelled, which takes the same rollback as a start that
+    raises (``rollback_on_failed_start`` catches both)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path)
+    baseline = LifecycleBaseline.capture(tracker)
+    config = lifecycle_config(tmp_path, zero_grace=True).model_copy(
+        update={"knowledge": KnowledgeConfig(commit_debounce_seconds=600.0)},
+    )
+    runtime = make_runtime(tmp_path, config=config)
+    failure = inject_start_failure(monkeypatch, runtime, "finalize_started_event", block=True)
+    start_task = asyncio.create_task(runtime.start(), name="blocked-start")
+    await asyncio.wait_for(failure.reached.wait(), timeout=60)
+    _assert_the_injection_reached_its_phase("finalize_started_event", failure.facts, baseline)
+    store = runtime._knowledge_store
+    assert store is not None, "premise: the boot built its knowledge store"
+    await store.store_trust_snapshot({"agent-f3": {"alpha": 2.0, "beta": 1.0, "observations": 1}})
+    armed = store._commit_timer
+    assert armed is not None and not armed.cancelled(), "premise: the write armed the debounce timer"
+
+    start_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start_task
+
+    assert armed.cancelled(), "the rollback left the knowledge store's debounce timer armed"
+    assert store._commit_timer is None and store._commit_tasks == set()
+    await _assert_fully_rolled_back(runtime, baseline)
 
 
 # ---------------------------------------------------------------------------

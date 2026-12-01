@@ -22,6 +22,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *D17, she is told the state.* Each run the offered definition carries a service-written sentence saying whether hearing is on or muted (AD-1163's mechanism); every result carries `hearing` and `input_read`; a muted refusal is its own status, never `nothing_heard`.
 - *Reversal.* Hearing is off by default (`hearing.enabled`), so reverting the merge changes nothing for a vessel that never enabled it. The one change to existing behaviour, `ProfileStore._persist`'s rollback, is a bug fix that reverts alone.
 
+### #1967 reopen repair -- a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for a commit already running (2026-12-01, item bf-985 F3 of #1820)
+
+- *Scope.* `src/probos/knowledge/store.py` (`cancel_pending_commit`), `src/probos/startup/shutdown.py` (`_KNOWLEDGE_COMMIT_WAIT_SECONDS`, `_cancel_knowledge_store_commit`, one rollback-only call after the knowledge-store block), and tests in `tests/test_bf960_knowledge_flush_race.py` and `tests/test_issue1419_failed_start_rollback.py`. Contract `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`.
+- *What a rollback owes the store.* A rollback tears down a boot that never completed and persists nothing a completed session would, so it does not flush. It must still release what the boot left running. The armed debounce timer is cancelled, so its commit cannot fire into the next boot on the same repository. A commit the timer already started is waited for up to the bound and never cancelled, because cancelling it cannot stop its git child and could leave `index.lock` behind. The failed boot's writes stay on disk, uncommitted, and the next commit stages them.
+- *Limits.* The call does not stop a commit past the bound, which ends by itself after `start()` re-raises. It does not stop a later write either: a task the runtime does not own (a designed agent's QA run) or stops after the call (the task scheduler) can still write and arm a new timer, as after a normal stop's `flush()`. Owning and ordering those writers is an item on #1820.
+- *The bound.* 30 s, owned by the rollback. It is above a healthy add and commit and above two slow process ends measured on the gate host, and it equals one hung git command's own timeout. Past it the rollback warns and goes on, and the commit finishes by itself.
+- *Rejected.*
+  - Calling `flush()` in the rollback: it commits the failed boot's writes, which the rollback rule forbids, and two tests pin that rule.
+  - Cancelling the running commit: a stale `index.lock`.
+  - A longer leftovers settle in the tests: it hides the leak.
+  - Clearing the pending messages: no effect, because the store is never used again.
+  - A stopped flag that refuses later timers: the late writers are tasks the runtime does not own or stops too late, in both stop paths; their repair is ownership and order, and a flag would add a state to every write.
+- *Reversal.* Revert the commit.
+
 ### BF-1035 -- the music host client waits for a killed worker to end before it removes the worker's directory (2026-12-01, #2006)
 
 - *Scope.* `src/probos/audio/expressive/host_client.py` (`_END_WAIT_S`, `_REMOVE_TRIES` from 10 to 100, `_Worker.release`, the docstrings of `_remove_directory` and `close`) and `tests/test_ad1378_s0_host_client.py`. Contract `prompts/bf-1035-host-client-removal-wait.md`.

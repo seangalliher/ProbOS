@@ -527,3 +527,93 @@ async def test_a_writer_that_never_stops_cannot_hold_flush_past_the_drain_bound(
     assert [w for w in _store_warnings(caplog) if "still landing" in w] != []
     assert store._flushing is False
     assert seen == [True, True, True], "premise: a write landed in each of the three commits"
+
+
+# ---------------------------------------------------------------- the startup rollback's call (bf-985 F3)
+
+
+@pytest.mark.parametrize("git", ["absent", pytest.param("present", marks=_GIT)])
+async def test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing(
+    tmp_path: Path, git: str,
+) -> None:
+    """F3-1: the rollback's call on a store whose write armed the timer. The timer is cancelled, no commit
+    starts and none is made, and the write stays on disk for the next commit to stage."""
+    store = _store(tmp_path, 3600.0)
+    await store.initialize()
+    if git == "absent":
+        store._git_available = False  # a host without git: the timer is armed all the same
+    await store.store_trust_snapshot(_snapshot(2.0))
+    armed = store._commit_timer
+    assert armed is not None and not armed.cancelled(), "premise: the write armed the timer"
+    assert await store.cancel_pending_commit(timeout_seconds=_TIMEOUT) is True
+    assert armed.cancelled() and store._commit_timer is None
+    assert _live_commits() == [] and store._commit_tasks == set()
+    assert (store.repo_path / "trust" / "snapshot.json").is_file()
+    if git == "present":
+        count = await store._git_run("rev-list", "--all", "--count")
+        assert count.stdout.strip() == "0"  # no commit at all, not even an empty one
+
+
+@_GIT
+@pytest.mark.process_timing(reason="the timer's real git add and commit must end inside the 60 s _TIMEOUT")
+async def test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_never_cancels_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """F3-2: the timer has fired and its task's add holds index.lock when the call starts. The call returns
+    only once that commit has ended, never cancels it, and makes no commit of its own."""
+    store = _store(tmp_path, 0.05)
+    await store.initialize()
+    git = _Git(store)
+    git.hold_next_add = True
+    try:
+        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+            await store.store_trust_snapshot(_snapshot(2.0))
+            await git.wait_until_held()
+            (task,) = _live_commits()
+            asyncio.get_running_loop().call_later(_RELEASE_AFTER, git.release.set)
+            assert await asyncio.wait_for(store.cancel_pending_commit(timeout_seconds=_TIMEOUT), _TIMEOUT) is True
+            assert task.done() and not task.cancelled()
+            assert _live_commits() == [] and store._commit_tasks == set()
+            assert await git.subjects() == ["Store trust snapshot"]  # the timer's commit, none of the call's
+        assert _store_warnings(caplog) == []
+    finally:
+        git.release.set()
+        await _settle()
+
+
+@_GIT
+@pytest.mark.process_timing(reason="after the release the real git add and commit must end inside _settle's 60 s _TIMEOUT")
+async def test_cancel_pending_commit_stops_waiting_at_its_bound_warns_and_leaves_the_commit_running(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """F3-3: a commit that outlasts the bound is left running, not cancelled; the call returns False and
+    says so once, naming the repository."""
+    store = _store(tmp_path, 0.05)
+    await store.initialize()
+    git = _Git(store)
+    git.hold_next_add = True
+    try:
+        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+            await store.store_trust_snapshot(_snapshot(2.0))
+            await git.wait_until_held()
+            (task,) = _live_commits()
+            assert await asyncio.wait_for(store.cancel_pending_commit(timeout_seconds=0.2), 10.0) is False
+            assert not task.done()  # still on the held add: waited for, not cancelled
+        warnings = _store_warnings(caplog)
+        assert len(warnings) == 1, warnings
+        assert "1 debounced commit(s) still running after 0.2 s" in warnings[0]
+        assert str(store.repo_path) in warnings[0]
+    finally:
+        git.release.set()
+        await _settle()
+    assert task.done() and not task.cancelled()
+    assert await git.subjects() == ["Store trust snapshot"]
+
+
+async def test_cancel_pending_commit_on_an_idle_store_returns_true_at_once(tmp_path: Path) -> None:
+    """F3-4: nothing armed and nothing running. It returns True without suspending and leaves the store
+    as it was."""
+    store = _store(tmp_path, 3600.0)
+    await store.initialize()
+    assert await asyncio.wait_for(store.cancel_pending_commit(timeout_seconds=_TIMEOUT), 1.0) is True
+    assert store._commit_timer is None and store._commit_tasks == set() and store._pending_messages == []

@@ -1337,6 +1337,41 @@ class KnowledgeStore:
         finally:
             self._flushing = False
 
+    async def cancel_pending_commit(self, *, timeout_seconds: float) -> bool:
+        """Cancel the armed debounce timer without committing; wait for a commit already started.
+
+        bf-985 F3 (#1820, #1967): for a startup rollback (``startup/shutdown.py``), which
+        persists nothing (BF-882) and so does not call ``flush()``. Like ``flush()`` it cancels
+        the armed timer and waits for the debounce tasks already started; unlike it, it commits
+        nothing. The writes whose timer it cancels stay on disk, uncommitted, and the next commit
+        in this repository stages them (``git add -A``). A task already started is waited for, at
+        most ``timeout_seconds``, and never cancelled, for ``flush()``'s reason: its git child
+        runs in an executor thread that cancelling cannot stop, and a cancelled task could leave
+        git holding ``index.lock``. If this call is itself cancelled, the tasks run on.
+
+        Returns True when no debounce task is still running; False after the bound, with a
+        warning, while the tasks left finish by themselves (each git command is bounded by
+        ``_git_run``'s 30 s timeout). A write after this call arms a new timer, as a write after
+        ``flush()`` returns does.
+        """
+        timer, self._commit_timer = self._commit_timer, None
+        if timer is not None:
+            timer.cancel()  # bf-985 F3: the armed commit never fires, and nothing commits instead
+        started = {task for task in self._commit_tasks if not task.done()}
+        if not started:
+            return True  # bf-985 F3: no commit was started, so none is left running
+        _, still_running = await asyncio.wait(started, timeout=timeout_seconds)  # wait, never cancel
+        if not still_running:
+            return True  # bf-985 F3: every commit the timer started has ended
+        log.warning(
+            "Knowledge store at %s: %d debounced commit(s) still running after %g s; "
+            "they are not cancelled and finish by themselves",
+            self._repo_path,
+            len(still_running),
+            timeout_seconds,
+        )
+        return False  # bf-985 F3: past the bound the commits run on
+
     async def _git_run(self, *args: str) -> subprocess.CompletedProcess:
         """Run a git command in a thread executor (AD-166)."""
         loop = asyncio.get_running_loop()

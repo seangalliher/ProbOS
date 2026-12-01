@@ -48,6 +48,15 @@ SHUTDOWN_DISPATCH_GRACE_S: float = 2.0  # BF-296 Phase A: after the bus closes
 # awaited (``_RollbackSteps._bounded``).
 _LAST_RESORT_SECONDS: float = 5.0
 
+# bf-985 F3 (#1820): how long a startup rollback waits for a knowledge-store commit that the
+# store's debounce timer had already started (``KnowledgeStore.cancel_pending_commit``). The
+# commit is never cancelled and each of its git commands is bounded by the store's own 30 s
+# timeout, so this only decides how long the start() error waits for it. A healthy add and
+# commit take well under a second; 30 s is one hung git command's bound, and above two git
+# processes at the slowest process end measured on the gate host (about 9.6 s, BF-1035). A
+# shorter wait would let a slow but healthy commit run on into the next boot. Not a tuning knob.
+_KNOWLEDGE_COMMIT_WAIT_SECONDS: float = 30.0
+
 # BF-882: the last-resort closes the rollback abandoned. The event loop holds a task only
 # weakly, and an abandoned aiosqlite close still has a ``finally`` to run (it stops the worker
 # thread once the statement it was queued behind has finished), so each is held here until it
@@ -860,6 +869,27 @@ async def _quiesce_surviving_agents(runtime: Any, steps: _RollbackSteps) -> None
             agent,
         ):
             await agent.stop()
+
+
+async def _cancel_knowledge_store_commit(runtime: Any, steps: _RollbackSteps) -> None:
+    """bf-985 F3 (#1820, #1967): cancel the store's armed commit timer; wait, bounded. Rollback only.
+
+    A normal stop's ``flush()`` cancels the knowledge store's debounce timer and waits for the
+    commit the timer started before it commits the session. A rollback persists nothing (BF-882),
+    so it skips ``flush()``, and before F3 it left the timer armed: a write in the failed boot then
+    fired its commit up to ``commit_debounce_seconds`` later, into whatever ran next in the process,
+    on the repository the next boot uses. This cancels the timer without committing and waits, at
+    most ``_KNOWLEDGE_COMMIT_WAIT_SECONDS``, for a commit already started. It never cancels that
+    commit: past the bound it warns and the commit runs on after ``start()`` re-raises. A write
+    after this call, from a task the runtime does not own or stops later (a designed agent's QA
+    run, the task scheduler), arms a new timer, as after ``flush()`` (#1820). It is a function of
+    its own, as ``_quiesce_surviving_agents`` is, because only a rollback runs it.
+    """
+    store = runtime._knowledge_store
+    if not store:
+        return
+    with steps("knowledge store commit cancel", store):
+        await store.cancel_pending_commit(timeout_seconds=_KNOWLEDGE_COMMIT_WAIT_SECONDS)
 
 
 async def _stop_pools_and_drain_intent_bus(
@@ -2135,6 +2165,10 @@ async def shutdown(
             await runtime._knowledge_store.flush()
         except Exception as e:
             logger.warning("Knowledge store shutdown persistence failed: %s", e)
+    # bf-985 F3 (#1820): a rollback commits nothing (above), but it cancels the store's armed
+    # debounce timer and waits, at most the bound and never cancelling, for a commit already started.
+    if rollback:  # bf-985 F3: only a rollback skips flush(), so only it cancels
+        await _cancel_knowledge_store_commit(runtime, steps)
 
     # Stop mesh and consensus services
     with steps("gossip protocol stop", runtime.gossip):
