@@ -1328,14 +1328,16 @@ def _count_lost_workers(path: Path, *, expected_workers: int) -> int:
     """
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
+        # AD-1391 S4b-R3 (#1968): an undecodable log (UnicodeDecodeError) is unreadable too.
         raise RuntimeError(f"pytest wrote no readable worker exit log: {path}: {exc}") from exc
     down: set[str] = set()
     lost = 0
     for number, line in enumerate(lines, start=1):
         try:
             record = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
+            # AD-1391 S4b-R3 (#1968): a line nested too deeply to parse is not JSON either.
             raise RuntimeError(f"worker exit log line {number} is not JSON: {path}") from exc
         if (
             not isinstance(record, dict)
@@ -1468,7 +1470,9 @@ def _validate_collection_manifests(
     for path in paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
+            # AD-1391 S4b-R3 (#1968): undecodable or too deeply nested evidence is refused here,
+            # as unreadable evidence is, not by the decoder's own exception.
             raise RuntimeError(
                 f"pytest collection evidence is unreadable: {path}: {exc}"
             ) from exc
@@ -1929,12 +1933,12 @@ def _merge_controller_record(primary: Path, serial: Path) -> None:
 
 
 def _discard_controller_records(collection_dir: Path) -> None:
-    """AD-1391 S3a (#1968): remove the run's controller records after a serial pass that did not complete.
+    """AD-1391 S3a (#1968): try to remove the run's controller records after a serial pass that did not complete.
 
-    The parallel run's records alone are not the run's, and a merge may have been cut short, so the run has
-    no record (property (d)). Called while an exception propagates, so an OSError here is swallowed: it must
-    not replace that exception (an interruption stays an interruption), and the gate fails with no receipt
-    either way.
+    The parallel run's records alone are not the run's, and a merge may have been cut short, so the run should
+    have no record (property (d)). The removal is best-effort (S4b-R4): it runs while an exception propagates,
+    so an OSError from an unlink is swallowed rather than replace that exception (an interruption stays an
+    interruption), and a record it could not remove stays on disk. The gate fails with no receipt either way.
     """
     for suffix in (_FAILURES_SUFFIX, _PASSED_SUFFIX):
         try:
@@ -2550,8 +2554,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 )
                                 serial_error = _stray_serial_evidence(junit_path)
                             elif pytest_exit_code == 0 and junit_path.exists():
-                                # A serial pass that raises (an interruption, a fault) leaves this block and no
-                                # controller record: the parallel run's records alone are not the run's.
+                                # A serial pass that raises (an interruption, a fault) leaves this block, and its
+                                # controller records are removed best-effort: the parallel run's alone are not the
+                                # run's.
                                 serial_pass = _serial_block(
                                     ran=False,
                                     reason=_SERIAL_INCOMPLETE,

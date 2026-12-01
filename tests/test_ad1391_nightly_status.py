@@ -152,6 +152,10 @@ CLASSIFY_CASES = [
         id="green-exit-with-failures",
     ),
     pytest.param(
+        _manifest(failed_nodeids=None), True, "error", "without its failure record",
+        id="green-exit-without-failure-record",
+    ),
+    pytest.param(
         _manifest(wrapper_exit_code=1, pytest_exit_code=1, failed_nodeids=[NODE_A]),
         False, "red", "pytest exited 1; failed nodes: 1", id="failures",
     ),
@@ -231,6 +235,32 @@ def test_classify_reads_each_manifest_outcome(
     result = ns.classify_manifest(manifest, receipt_written=receipt)
     assert result.verdict == verdict
     assert reason in result.reason
+
+
+RECORDABLE = [case for case in CLASSIFY_CASES if case.values[2] != "busy"]
+
+
+@pytest.mark.parametrize(("manifest", "receipt", "verdict", "reason"), RECORDABLE)
+def test_every_classified_manifest_can_be_recorded(
+    tmp_path: Path, manifest: dict[str, Any], receipt: bool, verdict: str, reason: str
+) -> None:
+    # AD-1391 S4b-R1 (#1968): every verdict classify_manifest gives is one the record accepts,
+    # so the nightly can always write the night it classified.
+    result = ns.classify_manifest(manifest, receipt_written=receipt)
+    failed = manifest["failed_nodeids"]
+    green = result.verdict == "green"
+    status = _status(
+        verdict=result.verdict,
+        wrapper_exit_code=manifest["wrapper_exit_code"],
+        pytest_exit_code=manifest["pytest_exit_code"],
+        failed_nodeids=failed if isinstance(failed, list) else None,
+        receipt=_status().receipt if green else None,
+        receipt_sha256=RECEIPT_SHA if green else None,
+        consecutive_error=1 if result.verdict == "error" else 0,
+        error="" if green else result.reason,
+    )
+    ns.write_status(tmp_path / ns.STATUS_NAME, status)
+    assert ns.read_status(tmp_path / ns.STATUS_NAME) == (status.payload(), [])
 
 
 def test_the_fields_the_nightly_reads_are_gate_manifest_fields(gate: ModuleType) -> None:
@@ -386,6 +416,8 @@ def test_consecutive_error_counts_only_error_nights(
     assert ns.next_consecutive_error(previous, verdict) == expected
 
 
+#: A VALIDATE_CASES value that deletes the field instead of setting it (S4b-R2).
+MISSING = object()
 FACTORIES = {"green": _status, "red": _red, "skipped": _skipped, "error": _error}
 VALIDATE_CASES = [
     pytest.param("green", "schema_version", 2, "schema_version is not 1", id="schema"),
@@ -438,6 +470,61 @@ VALIDATE_CASES = [
     pytest.param("red", "commit", None, "a red night names no commit", id="red-commit"),
     pytest.param("green", "error", None, "error is not a string", id="error-type"),
     pytest.param("green", "gate_ran", "yes", "gate_ran is not a boolean", id="gate-ran"),
+    # AD-1391 S4b-R2 (#1968): every field is present and holds its type.
+    pytest.param("green", "receipt", MISSING, "the record lacks receipt", id="missing-key"),
+    pytest.param("green", "schema_version", True, "schema_version is not 1", id="schema-bool"),
+    pytest.param(
+        "green", "started_at", "not a time", "started_at is not an ISO 8601 time with a zone",
+        id="started-at",
+    ),
+    pytest.param("green", "tree", 17, "tree is not an object id", id="tree"),
+    pytest.param(
+        "green", "duration_seconds", True, "duration_seconds is not a number of seconds",
+        id="duration-bool",
+    ),
+    pytest.param(
+        "skipped", "lock_wait_seconds", -1.0, "lock_wait_seconds is not a number of seconds",
+        id="lock-wait-negative",
+    ),
+    pytest.param(
+        "green", "gate_seconds", "1500", "gate_seconds is not a number of seconds",
+        id="gate-seconds",
+    ),
+    pytest.param(
+        "green", "wrapper_exit_code", True, "wrapper_exit_code is not an exit code",
+        id="wrapper-exit-bool",
+    ),
+    pytest.param(
+        "red", "pytest_exit_code", "1", "pytest_exit_code is not an exit code",
+        id="pytest-exit-text",
+    ),
+    pytest.param(
+        "green", "vouched_from", "yesterday", "vouched_from is not a run id", id="vouched-from"
+    ),
+    pytest.param("green", "label", 7, "label is not a string", id="label"),
+    pytest.param("green", "receipt", 7, "receipt is not a string", id="receipt"),
+    pytest.param("error", "manifest", ["m.json"], "manifest is not a string", id="manifest"),
+    pytest.param("red", "receipt_sha256", "abc", "receipt_sha256 is not a sha256", id="receipt-sha"),
+    pytest.param(
+        "green", "map", {"status": "not-built", "detail": ""},
+        "map is not an object of status, detail, path, vouched_at", id="map-keys",
+    ),
+    pytest.param(
+        "green", "map", {"status": "not-built", "detail": None, "path": None, "vouched_at": None},
+        "map detail is not a string", id="map-detail",
+    ),
+    pytest.param(
+        "green", "map", {"status": "not-built", "detail": "", "path": 7, "vouched_at": None},
+        "map path is not a string", id="map-path",
+    ),
+    pytest.param(
+        "green", "map", {"status": "not-built", "detail": "", "path": None, "vouched_at": 7},
+        "map vouched_at is not a string", id="map-vouched-at",
+    ),
+    pytest.param(
+        "skipped", "consecutive_skipped", True, "consecutive_skipped is not a count",
+        id="streak-bool",
+    ),
 ]
 
 
@@ -447,7 +534,10 @@ def test_validate_status_refuses_one_rule_at_a_time(
 ) -> None:
     payload = FACTORIES[base]().payload()
     assert ns.validate_status(payload) == []
-    payload[field] = value
+    if value is MISSING:
+        del payload[field]
+    else:
+        payload[field] = value
     problems = ns.validate_status(payload)
     assert len(problems) == 1 and fragment in problems[0], problems
 
@@ -569,3 +659,23 @@ def test_the_record_imports_only_the_standard_library_it_needs() -> None:
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
     assert imported <= ALLOWED_IMPORTS, sorted(imported - ALLOWED_IMPORTS)
+
+
+def test_a_ledger_row_missing_a_field_is_not_read(tmp_path: Path) -> None:
+    # AD-1391 S4b-R2 (#1968): a row without its receipt used to validate, and a caller that
+    # indexed its receipt raised KeyError. It is a bad line now, and last_green skips it.
+    path = tmp_path / ns.LEDGER_NAME
+    ns.append_ledger(path, _status(run_id="20261130-010000"))
+    broken = _status(run_id="20261201-010000").payload()
+    del broken["receipt"]
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(broken) + "\n")
+    rows, bad = ns.read_ledger(path)
+    assert bad == 1 and [row["run_id"] for row in rows] == ["20261130-010000"]
+    assert ns.last_green(rows)["receipt"] == _status().receipt
+
+
+def test_the_record_has_the_schemas_25_fields() -> None:
+    names = tuple(field.name for field in dataclasses.fields(ns.NightlyStatus))
+    assert ns.RECORD_FIELDS == names and len(names) == 25
+    assert ns.MAP_FIELDS == ("status", "detail", "path", "vouched_at")
