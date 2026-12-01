@@ -12,7 +12,7 @@
 - `scripts/_gate_timing.py` and `scripts/run_test_gate.py`: read, not edited.
 - `PROGRESS.md`, `DECISIONS.md`: after S4b1 (P-11, P-12).
 
-**Estimated tests:** one new file, `tests/test_ad1391_gate_balance_serial.py`: 5 functions, **7 collected**. One existing assertion changes (P-9).
+**Estimated tests:** one new file, `tests/test_ad1391_gate_balance_serial.py`: 5 functions, **9 collected**. One existing assertion changes (P-9).
 **Line endings:** `scripts/select_tests.py` and `tests/test_ad1270f_impact_selector.py` are `i/lf w/crlf`; the blocks are LF, so match after normalising. Create the new test file with LF. ASCII only.
 
 ---
@@ -25,7 +25,7 @@ A gate run with `--serial-process-timing` counts its serial pass's one worker in
 
 When the artefact counts `serial:gw0`, `--gate-balance` reads `<stem>-serial.collection-workers/gw0.json`, gives that worker the key `serial:gw0`, and checks it with the parallel workers through the same `evidence_problems`, so the run is one whole gate again. The busy time, the critical path and the worker spread are drawn from the parallel workers only (the serial pass ran after them, on an otherwise idle host). A new report key, `serial_pass`, names the serial worker, its node count and its JUnit seconds; the CLI prints one more line when it is set. An unflagged run (no `serial:gw0` count) reads exactly as before, even if a stray `-serial` directory sits beside it; its report has `serial_pass: None`.
 
-A counted serial worker without a readable file is an **error** (the artefact claims it), not the warning a gate that predates per-worker evidence gets.
+A counted serial worker without a readable file is an **error** (the artefact claims it), not the warning a gate that predates per-worker evidence gets. So is any worker file in the serial directory other than `gw0.json`, refused with the wrapper's own text (`run_test_gate.py:1386-1392`). The counted serial worker is checked even when the parallel evidence is missing: the wrapper that counts it always writes that evidence, so its absence is a damaged artefact, which the check reports as missing parallel workers.
 
 **Its own prompt, not a section of S4b's.** It edits a different file (the selector) with a different consumer (a CLI diagnostic and its tests), and S1c and S3b edit `select_tests.py` later (B3, B4): a separate commit keeps a conflict or a revert local. It is small enough that a separate review round costs little.
 
@@ -246,12 +246,15 @@ def _attach_busy(
     collection artifact is an error and leaves ``busy`` empty: a critical path
     drawn from some of the workers would name the wrong one. AD-1391 S3a2: when the
     artifact counts ``GATE_SERIAL_WORKER_KEY``, that worker's file joins the check,
-    and ``busy`` is still drawn from the parallel workers only.
+    and ``busy`` is still drawn from the parallel workers only. A counted serial
+    worker is checked even without parallel evidence: only a wrapper that also writes
+    that evidence counts it, so its absence is a damaged artifact, and the check then
+    reports the missing parallel workers as an error.
     """
     load = _gate_timing.load_worker_evidence(workers_path)
     report["warnings"].extend(load.warnings)
     report["errors"].extend(load.errors)
-    if load.errors or not load.workers:
+    if load.errors or not (load.workers or GATE_SERIAL_WORKER_KEY in counts):
         return
     workers = list(load.workers)
     serial: _gate_timing.WorkerEvidence | None = None
@@ -282,13 +285,21 @@ def _serial_worker(
     """AD-1391 S3a2 (#1968): the serial pass's worker under its count key; None after an error.
 
     The artifact counts this worker, so a missing directory is an error here, not the
-    warning a gate that predates per-worker evidence gets.
+    warning a gate that predates per-worker evidence gets. Any worker file other than
+    ``gw0.json`` is an error too, refused as the wrapper's own proof refuses it
+    (``run_test_gate._validate_serial_pass``).
     """
     if not serial_dir.is_dir():
         report["errors"].append(
             f"the collection artifact counts {GATE_SERIAL_WORKER_KEY} but there is no "
             f"serial pass evidence at {serial_dir.as_posix()}"
         )
+        return None
+    others = sorted(
+        path.name for path in serial_dir.glob("gw*.json") if path.name != "gw0.json"
+    )
+    if others:
+        report["errors"].append(f"serial pass evidence has unexpected workers: {others}")
         return None
     load = _gate_timing.load_worker_evidence(serial_dir, ["gw0"])
     report["warnings"].extend(f"serial pass: {warning}" for warning in load.warnings)
@@ -483,7 +494,9 @@ def test_a_run_without_the_flag_reads_as_before(selector: ModuleType, tmp_path: 
 
 SERIAL_FAULTS = {
     "missing-directory": "there is no serial pass evidence at",
+    "no-evidence-at-all": "there is no serial pass evidence at",
     "unreadable-file": "serial pass: unreadable worker evidence gw0.json",
+    "unexpected-worker": "serial pass evidence has unexpected workers: ['gw1.json']",
     "other-nodes": "executed by more than one worker",
 }
 
@@ -496,8 +509,16 @@ def test_a_counted_serial_worker_needs_its_evidence(
     serial_dir = tmp_path / f"{STEM}-serial.collection-workers"
     if case == "missing-directory":
         shutil.rmtree(serial_dir)
+    elif case == "no-evidence-at-all":
+        # A damaged artifact: without parallel evidence the parallel side is only the
+        # warning an older gate gets, but the counted serial worker is still checked.
+        shutil.rmtree(serial_dir)
+        shutil.rmtree(tmp_path / f"{STEM}.collection-workers")
     elif case == "unreadable-file":
         (serial_dir / "gw0.json").write_bytes(b"\xff\xfe")
+    elif case == "unexpected-worker":
+        # Beside the real gw0.json; the wrapper's proof refuses this directory.
+        _worker(serial_dir, "gw1", [])
     else:
         _worker(serial_dir, "gw0", ["tests/test_a.py::test_0"])
 
@@ -543,23 +564,23 @@ def test_the_cli_prints_the_serial_pass_after_the_critical_path(
 
 | Test | Property | Kills |
 |---|---|---|
-| `test_a_flagged_run_reads_as_one_gate` | the serial worker joins the check, not the busy analysis or the spread; `serial_pass` reported | M1 to M3, M5, M6, M8 |
+| `test_a_flagged_run_reads_as_one_gate` | the serial worker joins the check, not the busy analysis or the spread; `serial_pass` reported | M1 to M3, M5, M6, M8, M13 |
 | `test_a_run_without_the_flag_reads_as_before` | no `serial:gw0` count: today's report, a stray directory unread, `serial_pass` None | M9 |
-| `test_a_counted_serial_worker_needs_its_evidence` (3 cases) | a counted worker without a directory, with an unreadable file, or with the wrong nodes is an error; busy stays empty | M1, M4 |
+| `test_a_counted_serial_worker_needs_its_evidence` (5 cases) | a counted worker without a directory (also with no parallel evidence at all), with an unreadable file, with another worker file beside `gw0.json`, or with the wrong nodes is an error; busy stays empty | M1, M4, M10, M11 |
 | `test_the_serial_key_and_directory_are_the_wrappers` | the key and the directory name follow `run_test_gate.py` (`:124`, `:2031`, `:2400`) | M6 |
 | `test_the_cli_prints_the_serial_pass_after_the_critical_path` | the third CLI line, and the spread from the parallel workers | M3, M7 |
 
-Counts: 5 functions, 1 + 1 + 3 + 1 + 1 = **7 collected**.
+Counts: 5 functions, 1 + 1 + 5 + 1 + 1 = **9 collected**. M12 is killed by the existing `test_gate_balance_without_per_worker_files_reports_no_busy_time_and_warns` (`tests/test_ad1270f_impact_selector.py:2063-2081`), which pins today's warning-only result for an unflagged run without per-worker files.
 
 **Focused command:**
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_gate_balance_serial.py tests/test_ad1270f_impact_selector.py tests/test_gate_timing.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly
 ```
-Expected: all pass; the new file collects 7. `tests/test_ad1270f_impact_selector.py` holds the selector's other tests and P-9; `test_gate_balance_against_the_live_shipped_gate` reads this checkout's `logs/gates` and skips when it is empty. `tests/test_gate_timing.py` covers the unchanged helper.
+Expected: all pass; the new file collects 9. `tests/test_ad1270f_impact_selector.py` holds the selector's other tests and P-9; `test_gate_balance_against_the_live_shipped_gate` reads this checkout's `logs/gates` and skips when it is empty. `tests/test_gate_timing.py` covers the unchanged helper.
 
 ## 7. Mutation rows
 
-Not run by the Architect. Mutate `scripts/select_tests.py` in place (keep a `.mutbak`), run the new test file plus `tests/test_ad1270f_impact_selector.py -k gate_balance`, restore. Killed by at least the named tests. Record the sha256 of `scripts/select_tests.py` and the new test file first (one campaign of record).
+Not run by the Architect. Mutate `scripts/select_tests.py` in place (keep a `.mutbak`), run the new test file plus `tests/test_ad1270f_impact_selector.py -k gate_balance`, restore. Killed by at least the named tests. Record the sha256 of `scripts/select_tests.py` and the new test file first (one campaign of record). After the round-1 repair (section 16) the campaign is rerun whole, M0 to M13, on the repaired files; a result recorded before the repair is not evidence.
 
 | Row | Mutant | Killed by (at least) |
 |---|---|---|
@@ -573,6 +594,10 @@ Not run by the Architect. Mutate `scripts/select_tests.py` in place (keep a `.mu
 | S3a2-M7 | in the CLI, `if serial is not None:` becomes `if False:` | the CLI test |
 | S3a2-M8 | delete the `report["serial_pass"] = {...}` statement | the flagged run, the CLI test |
 | S3a2-M9 | delete `"serial_pass": None,` from the initial report | the unflagged run (`KeyError`), `test_gate_balance_keeps_every_existing_key_and_value` |
+| S3a2-M10 | in `_serial_worker`, `if others:` becomes `if False:` | `unexpected-worker` |
+| S3a2-M11 | `if load.errors or not (load.workers or GATE_SERIAL_WORKER_KEY in counts):` becomes `if load.errors or not load.workers:` | `no-evidence-at-all` |
+| S3a2-M12 | in that guard, `or GATE_SERIAL_WORKER_KEY in counts)` becomes `or True)` | `test_gate_balance_without_per_worker_files_reports_no_busy_time_and_warns` (an unflagged run without per-worker files gets errors) |
+| S3a2-M13 | `if path.name != "gw0.json"` becomes `if True` | the flagged run (`gw0.json` itself refused) |
 
 ## 8. Gate and completion
 
@@ -620,8 +645,8 @@ Then regenerate the AD ledger pair (`scripts/gen_ad_ledger.py`, `--check`, `test
 
 ## 10. Diff Reviewer: properties to verify
 
-- **(a) Unflagged runs unchanged.** For an artefact without `serial:gw0`, every pre-existing report value is unchanged and `serial_pass` is None; no `-serial` directory is read.
-- **(b) The serial worker is proven, not trusted.** It joins `evidence_problems` under its count key; a missing directory, an unreadable file or other nodes are errors and leave `busy` empty.
+- **(a) Unflagged runs unchanged.** For an artefact without `serial:gw0`, every pre-existing report value is unchanged and `serial_pass` is None; no `-serial` directory is read; the early return on missing or empty parallel evidence is exactly today's.
+- **(b) The serial worker is proven, not trusted.** It joins `evidence_problems` under its count key; a missing directory, an unreadable file, any worker file other than `gw0.json` (the wrapper's refusal and text, `run_test_gate.py:1386-1392`) or other nodes are errors and leave `busy` empty, whether or not the parallel evidence is present.
 - **(c) Busy and spread** are drawn from the parallel workers; `worker_total` still counts every worker.
 - **(d) Names** follow the wrapper (`GATE_SERIAL_WORKER_KEY`, `-serial.collection-workers` from the stem); the pins load `run_test_gate.py` under a private name and remove it.
 - **(e) Scope.** No change to `_gate_timing.py` or the wrapper; P-9 is the only existing test change, and its reason is inline.
@@ -634,8 +659,8 @@ Consumers that must accept it: the CLI's readers (the orchestrator's balance mea
 ## 12. Acceptance criteria
 
 1. P-1 to P-12 each match once on S4b1's commit; the ledger regenerates with `--check` exit 0.
-2. The focused command passes; the new file collects 7.
-3. S3a2-M1 to M9 are killed as section 7 says.
+2. The focused command passes; the new file collects 9.
+3. S3a2-M1 to M13 are killed as section 7 says, in one campaign on the repaired files.
 4. On B1's flagged demo gate, kept at `D:\ProbOS-worktrees\.gate-evidence\ad-1391-s3a-serial-demo\logs\gates\` (section 8), `--gate-balance` exits 0 and prints the `serial pass:` line, run by the orchestrator after B2a's gate. If those artefacts are absent, this item is not run and is reported as such, and the live run of B2b (S4b2's section 8, step 3) covers the same proof.
 5. B2a's gate (S4b1's section 8) passes, run by the orchestrator.
 6. Section 10's properties hold.
@@ -655,6 +680,10 @@ Consumers that must accept it: the CLI's readers (the orchestrator's balance mea
 | the key pin | grep `set(report) - PRE_P05_REPORT_KEYS` in `tests/` | `tests/test_ad1270f_impact_selector.py:1998` only |
 | the planted balance runs | read `tests/test_ad1270f_impact_selector.py:1826-1930`, `:2243-2259` | counts `gw0`, `gw1` only; CLI expects two lines |
 | the live test | read `tests/test_ad1270f_impact_selector.py:1772-1790` | newest `*.collection.json` under `logs/gates`; asserts `errors == []`; skips when none |
+| the wrapper's serial refusal (round 1) | read `run_test_gate.py:1386-1392` | `glob("gw*.json")` minus `gw0.json`; `serial pass evidence has unexpected workers: {others}` |
+| the id-list load skips the set (round 1) | read `_gate_timing.py:336-351` | missing dir is a warning; with `worker_ids` only `<id>.json` is read |
+| busy without workers (round 1) | read `_gate_timing.py:616-619` | `compute_busy` returns `None` without workers |
+| the legacy warning pin (round 1) | read `tests/test_ad1270f_impact_selector.py:2063-2081` | no per-worker files: `busy is None and errors == []`, one warning |
 
 **Each SEARCH occurs exactly once at the base** (grep in `scripts/select_tests.py`): P-1 `junit_node_id = _gate_timing.junit_node_id` (`:2125`); P-2 `is an error and also leaves ``busy`` empty.` (`:2148`); P-3 `"busy": None,` (`:2162`); P-4 `if isinstance(worker_counts, dict)` (`:2181`); P-5 `"worker_count": len(counts),` (`:2218`); P-6 `_attach_busy(report, counts, collected_strings, junit, workers_path)` (`:2243`); P-7 `def _attach_busy(` (`:2247`); P-8 `print(_critical_path_line(report["busy"]))` (`:2409`). P-9 as in the table. P-11 and P-12: S4b1's section 13 (after S4b1, each still occurs once, because S4b1's hunks insert before the anchors).
 
@@ -673,8 +702,10 @@ ProbOS-specific plumbing with no outside analogue; no search spent. Blind spots:
 1. **A gate from before S3a** has no `serial:gw0` and reads as before.
 2. **A serial pass whose JUnit report lacks a node** leaves that node's seconds out of `junit_seconds` (`node_seconds.get(node, 0.0)`); the union check (`junit_unresolved_testcases`, `only_in_collection`) still reports the gap.
 3. **An explicit `workers_dir`** moves only the parallel directory; the serial directory is always found from the artefact's stem, where the wrapper writes it.
+4. **A damaged flagged artefact** (round 1): an extra worker file in the serial directory, or a missing parallel directory beside a counted serial worker, is an error, never a silently narrower check.
 
 ## 16. Review history (append-only)
 
 - **Draft (2026-12-01).** Drafted by `claude-architect` (headless) at `526fbb3d`, the second slice of batch B2. Not run: pytest, the mutation rows, any script.
 - **Revision (2026-12-01, about 06:15Z): the B2 batching decision (read-only consult b2plan; recorded on #1968, comment `7302476812`).** Decided: S3a2 joins S4b1 in batch B2a (unflagged gate `ad-1391-b2a`), and its real-artefact proof moves from B2b's live run to B1's flagged demo gate, whose gitignored artefacts the orchestrator keeps at `D:\ProbOS-worktrees\.gate-evidence\ad-1391-s3a-serial-demo\logs\gates\`. Dispositions: the header and section 3's step 5 name B2a; section 8 now holds the demo-artefact check, its accept rule and what happens when the folder is absent (not run, reported; B2b's live run covers the same proof), in place of the pointer to S4b2's section 8 (old line 578); acceptance item 4 (old line 628) runs on the demo folder and a new item 5 names B2a's gate. No prose quotes a live marked-node count; the accept rule reads it from the demo manifest. No SEARCH, REPLACE, test, mutation row or tracker hunk changed; P-1 to P-12 are as drafted.
+- **Round 1 repair (2026-12-01, about 07:45Z; read-only consult; Diff Reviewer gpt-6.1-sol BLOCKED, two P2 injected-only findings).** (1) The serial directory was loaded by the explicit id `gw0`, so any other worker file there was never read and the selector accepted a directory the wrapper's proof refuses: a regression against HEAD's verdict. Fixed: `_serial_worker` refuses any `gw*.json` other than `gw0.json` with the wrapper's text (`run_test_gate.py:1386-1392`); new case `unexpected-worker`; rows M10, M13. Discovery mode (`load_worker_evidence(dir)` plus a set check) was rejected: its empty-directory warning and its parse-before-refuse would differ from the wrapper. (2) `_attach_busy` returned on missing or empty parallel evidence before the serial check, so section 2's and property (b)'s error held only when parallel evidence existed. Not a regression; reach: a damaged artefact. Fixed in this slice, not carried: the candidate contradicted its own contract, the repair is one guard in the function (1) reopens, and the carry target (S4b2) does not edit this file. The guard is today's when no serial worker is counted (row M12). New case `no-evidence-at-all`; row M11. Changed: P-7 REPLACE, P-10, header, sections 2, 6, 7, 10, 12, 13, 15. Unchanged: P-1 to P-6, P-8, P-9, P-11, P-12 (the ledger pair stands), the report's keys, the CLI. Now 9 collected and M0 to M13, with the campaign rerun whole. Round 2 reviews the delta plus property (a) on the guard. Not run: pytest, the mutation rows.
