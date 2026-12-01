@@ -36,6 +36,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *The hearing listener is not changed.* `listener.py` retries the same way after a 2 x 2.0 s reap, about 4.5 s, also under the 9.6 s measured. Its `_release` is also called on the event loop (`listener.py:263`), so a longer wait there needs that call moved off the loop first. That is a change to the AD-1378 lane's module, which its open branch is editing, and no gate has failed on it. It is offered to that lane on #2006 and #1935.
 - *Reversal.* Revert the commit.
 
+### #1905 C1 -- BF-1008 residual findings F4, F7 and F11: Pillow's pixel reader, the M365 verification URI and the Discord install hint (2026-12-01, #1905)
+
+- *Scope.* `perception/supervisor.py` (`_ahash_jpeg_bytes`), `routers/auth_m365.py` (`authorize_m365_personal`), `channels/discord_adapter.py` (the import-failure hint) and their tests. Contract `prompts/bf-1008-c1-pillow-m365-discord-hint.md`.
+- *F4, the warning check is scoped to the call.* `get_flattened_data()` replaces `getdata()` (deprecated in Pillow 12.1, removed in 14) and returns the same pixels in the same order, so the hash is unchanged. The core floor `pillow>=13.0.0` already has it, so there is no fallback. The test turns `DeprecationWarning` into an error inside the one call: a suite-wide filter would redden gates for third-party deprecations the change did not cause.
+- *F7, the documented key first; none is the upstream's fault.* The route reads `verification_uri` (Microsoft's v2 device-code response), then `verification_url`, and answers 502 when neither is present, before storing the flow, as the MCP device-code route refuses a response without `verification_uri` with 502. The log names the response's keys, never its values (`device_code` is the poll secret). An `except HTTPException: raise` lets the 502 through; it also lets the existing 500 for a response without `user_code` reach the caller with its own detail, which the blanket `except Exception` had replaced. No live call to Microsoft: the fallback is right whichever key arrives.
+- *F11.* The hint names `uv sync --extra discord`, as the CLI's does, so it installs the extra's floors (`discord.py>=2.7.1`, `aiohttp>=3.14.4`). Left as is: an exact `uv sync` removes extras the operator did not name; the CLI's hint shares this, noted on #1905.
+- *Reversal.* Revert the commit; no persisted format, config or route field changes.
+
 ### BF-1008 batch H -- desktop/: Node 22.12 or newer, electron-builder removed, then get-windows 10.0.0 and electron 45.5.0, one major version per slice, and vite 6.4.6 (2026-11-29, #1881)
 
 - *Scope.* `desktop/package.json` (an `engines` field, one removal, two ranges), `desktop/package-lock.json` in five slices, three Node lines in `docs/`, one run step in `docs/getting-started/desktop.md` and one comment in `.github/workflows/ci.yml`. Contract `prompts/bf-1008-batch-h-desktop.md`.
