@@ -1,7 +1,7 @@
-"""AD-1378 S2 (#1935), L4b1 and L4b2a: who may remove a recording, and what the floor, the recording store, the lesson service and
-the lesson port may import (contract D9, A38, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included:
-the scan reads the syntax tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test first
-shows its scan finding the forms it must catch in a sample, and the real file it is about.
+"""AD-1378 S2 (#1935), L4b1, L4b2a and L4b2b1: who may remove a recording, and what the floor, the recording store, the lesson
+service and the lesson port may import (contract D9, A38, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones
+included: the scan reads the syntax tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test
+first shows its scan finding the forms it must catch in a sample, and the real file it is about.
 """
 
 from __future__ import annotations
@@ -111,7 +111,8 @@ def test_skill_lesson_imports_no_router() -> None:
 
 def test_lesson_port_imports_no_skill() -> None:
     """The hearing and synth tools may not import ``probos.skills.violin`` (S1's boundary), so the types they share with the
-    lesson service live in a module that imports no skill, no router and nothing outside the standard library (A38)."""
+    lesson service live in a module that imports no skill, no router and nothing outside the standard library but the recording
+    store, which itself imports only the standard library (A38, A77)."""
     stdlib = set(sys.stdlib_module_names)
     sample = _imported("import numpy\nfrom dataclasses import dataclass\nfrom probos.skills.violin import lesson\n")
     assert {name.split(".")[0] for name in sample} - stdlib == {"numpy", "probos"}  # premise: the scan finds what is not the stdlib's
@@ -122,7 +123,21 @@ def test_lesson_port_imports_no_skill() -> None:
     imported = _imported(path.read_text(encoding="utf-8"))
     assert "dataclasses.dataclass" in imported  # premise: it is the right file, and the scan reads it
     assert _under(imported, NO_SKILL_OR_ROUTER) == []
-    assert {name.split(".")[0] for name in imported} <= stdlib  # nothing from probos at all, and nothing that is not the stdlib's
+    # AD-1378 S2 A38 (revision 2j, A77): the one module of this repository the port may import is the recording store's, for the
+    # ``Reservation`` a beat ticket holds; nothing else of probos, and nothing that is not the standard library's.
+    def not_allowed(names: set[str]) -> set[str]:
+        return {
+            name for name in names if name.split(".")[0] not in stdlib and not (name + ".").startswith("probos.audio.recordings.")
+        }
+
+    assert not_allowed(_imported("from probos.audio.recordings import Reservation\nimport probos.audio.floor\nimport numpy\n")) == {
+        "probos.audio.floor", "numpy",
+    }  # premise: the rule lets the store through and catches the rest
+    assert "probos.audio.recordings" in imported  # premise: the allowance is the one the port uses
+    assert not_allowed(imported) == set()
+    store = _imported((SRC / "audio" / "recordings.py").read_text(encoding="utf-8"))
+    assert "asyncio" in store  # premise: it is the right file, and the scan reads it
+    assert {name.split(".")[0] for name in store} <= stdlib  # so the port still reaches no skill, no router and no tool
 
 
 def test_a_lesson_refusal_is_frozen_and_carries_a_code_and_a_message() -> None:
@@ -135,3 +150,28 @@ def test_a_lesson_refusal_is_frozen_and_carries_a_code_and_a_message() -> None:
     assert refusal == LessonRefusal("hearing_muted", "Hearing is muted for Ezri.") and refusal != LessonRefusal("lesson_not_found", refusal.message)
     with pytest.raises(dataclasses.FrozenInstanceError):
         refusal.code = "lesson_not_found"  # type: ignore[misc]
+
+
+def test_a_beat_ticket_the_feedback_block_and_the_take_fields_are_frozen_and_carry_their_fields() -> None:
+    from probos.audio.recordings import Reservation
+    from probos.tools.lesson_port import LESSON_OPEN_NOTE, BeatTicket, LessonFeedback, TakeLessonFields
+
+    lesson_id = "lesson-20261201T030000Z-bbbbbbbb"
+    reservation = Reservation("rec-20261201T030000Z-aaaaaaaa", lesson_id, "captain_instrument", Path("rec.wav"))
+    ticket = BeatTicket(lesson_id, 1, "phrase", "listen", reservation)
+    feedback = LessonFeedback("Listen first.", recorded=False)
+    fields = TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "attempt"}, lesson_id, None, {"recording_id": "rec"})
+
+    assert [field.name for field in dataclasses.fields(ticket)] == ["lesson_id", "round", "beat", "kind", "reservation"]
+    assert (ticket.lesson_id, ticket.round, ticket.beat, ticket.kind, ticket.reservation) == (lesson_id, 1, "phrase", "listen", reservation)
+    assert [field.name for field in dataclasses.fields(feedback)] == ["next_sentence", "recorded"]
+    assert [field.name for field in dataclasses.fields(fields)] == ["round", "session", "measured", "recording"]
+    assert (fields.round["beat"], fields.session, fields.measured, fields.recording) == ("attempt", lesson_id, None, {"recording_id": "rec"})
+    for value, name, other in ((ticket, "beat", "retry"), (feedback, "recorded", True), (fields, "session", "other"), (reservation, "kind", "agent_synth")):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(value, name, other)
+
+    # The ``lesson`` block of D12 and D22-2: exactly these four fields, and ``recorded`` is this call's, in this block only (A86).
+    assert feedback.as_result() == {"next": "Listen first.", "records_audio": True, "recorded": False, "recording_note": LESSON_OPEN_NOTE}
+    assert LessonFeedback("Now play.", recorded=True).as_result()["recorded"] is True
+    assert feedback.as_result() is not feedback.as_result()  # a fresh block for each result: one tool's change cannot reach another's

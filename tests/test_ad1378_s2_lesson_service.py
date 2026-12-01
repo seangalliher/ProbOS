@@ -1,7 +1,8 @@
-"""AD-1378 S2 L4b1 and L4b2a (#1935): the lesson service's history side and its lesson that is open (start, end, next round,
-skip retention, snapshot, expiry), over the real recording store and stand-ins for the writer, the records store, the hearing
-control, the floor and the event bus; the real writer, records store and durable event router where a stand-in would hide what
-they do. Contract sections 3 to 7, 12 and 15 of prompts/ad-1378-s2-the-lesson-loop.md.
+"""AD-1378 S2 L4b1, L4b2a and L4b2b1 (#1935): the lesson service's history side, its lesson that is open (start, end, next round,
+skip retention, snapshot, expiry) and the beat ticket (``begin_beat``, ``observe_muted``, ``offer_note``), over the real
+recording store and stand-ins for the writer, the records store, the hearing control, the floor and the event bus; the real
+writer, records store, hearing control, audio floor, conversation check and durable event router where a stand-in would hide
+what they do. Contract sections 3 to 7, 12 and 15 of prompts/ad-1378-s2-the-lesson-loop.md.
 
 Every lesson here is a real ``lesson.json`` in a real ``FilesystemRecordingStore`` over ``tmp_path``, with real committed WAVs.
 The clock is injected and the zone is fixed (UTC-7), so the removal time of 2026-12-01T03:00:00Z is the local date 2026-11-30:
@@ -14,7 +15,9 @@ from __future__ import annotations
 import ast
 import asyncio
 import copy
+import dataclasses
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -35,6 +38,7 @@ import pytest
 from probos.audio.hearing.compare import compare_attempt
 from probos.audio.hearing.features import HeardNote, HeardPhrase
 from probos.audio.recordings import IO_THREAD_PREFIX, LESSON_ID_RE, FilesystemRecordingStore, RecordingMeta
+from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
 from probos.config import LessonsConfig
 from probos.event_persistence import ROUTED_CATEGORY
 from probos.events import EventType
@@ -42,6 +46,7 @@ from probos.skills.violin import lesson as lesson_module
 from probos.skills.violin import practice_record as pr
 from probos.skills.violin.lesson import (
     MAX_EVENT_IDS,
+    PAUSE_SENTENCE,
     PAUSED,
     LessonService,
     ReconcileFindings,
@@ -52,12 +57,12 @@ from probos.skills.violin.lesson import (
     phrase_key_of,
 )
 from probos.skills.violin.lesson_record import parse_lesson, recording_ref, render_lesson
-from probos.skills.violin.lesson_state import NEXT_SENTENCES, LessonMachine
+from probos.skills.violin.lesson_state import NEXT_SENTENCES, Event, LessonMachine, Transition
 from probos.skills.violin.practice_record import PracticeRecordService
 from probos.skills.violin.progress import lesson_stats
 from probos.substrate.durable_events import DurableEventRouter
 from probos.substrate.event_log import EventLog
-from probos.tools.lesson_port import LessonRefusal
+from probos.tools.lesson_port import LESSON_OPEN_NOTE, LESSON_PAUSED_NOTE, BeatTicket, LessonFeedback, LessonRefusal
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "ad1378_s2_comparisons.json").read_text(encoding="utf-8"))
 HEARD = FIXTURE["phrase"]["heard"]
@@ -1430,7 +1435,8 @@ async def test_reconcile_reports_the_stores_findings_and_the_start_check_carries
 def test_the_service_has_no_shutdown_write() -> None:
     names = {name for name in dir(LessonService) if not name.startswith("__")}
     controls = {"start", "end", "next_round", "skip_retention", "snapshot"}  # L4b2a: the Captain's lesson, never a shutdown's
-    assert names == {"list_lessons", "progress", "remove_recordings", "reconcile"} | controls  # no stop, close or shutdown: D18
+    beats = {"begin_beat", "observe_muted", "offer_note"}  # L4b2b1: her tool calls bound to it (the completions join in L4b2b)
+    assert names == {"list_lessons", "progress", "remove_recordings", "reconcile"} | controls | beats  # no stop, close or shutdown: D18
     assert not [name for name in names if re.search(r"close|stop|shutdown", name)]
     assert not [name for name in names - controls if re.search(r"end", name)]
 
@@ -3861,6 +3867,28 @@ _PATHS: dict[str, tuple[Callable[[LessonService, str], Awaitable[Any]], Callable
         lambda s, i: s.end(LESSON_D), lambda a, muted: isinstance(a, LessonRefusal) and a.code == "lesson_not_found", 0, True
     ),
     "end": (lambda s, i: s.end(i), lambda a, muted: a["paused"] == (PAUSED if muted else None), 1, True),
+    # L4b2b1: her tool calls settle the mute of her lesson as the routes do (they name themselves in ``seen_by``); a beat begun
+    # while the mute is off takes a ticket, and a mute seen after it is a new pause.
+    "begin_beat": (
+        lambda s, i: s.begin_beat(AGENT, THREAD, "listen"),
+        lambda a, muted: (isinstance(a, LessonRefusal) and a.code == "hearing_muted") if muted else isinstance(a, BeatTicket),
+        0,
+        True,
+    ),
+    "observe_muted": (
+        lambda s, i: s.observe_muted(AGENT, THREAD),
+        lambda a, muted: a == LessonFeedback(PAUSE_SENTENCE if muted else NEXT_SENTENCES["awaiting_phrase"], recorded=False),
+        0,
+        True,
+    ),
+    # L4b2b1 repair: a call of another agent that finds the lesson open reads its mute under the lock too, and settles it
+    # (A74(j)): it answers ``None`` all the same, and its pause is not an event.
+    "begin_beat_for_another_agent": (
+        lambda s, i: s.begin_beat(OTHER_AGENT, THREAD, "listen"),
+        lambda a, muted: a is None,
+        0,
+        True,
+    ),
 }
 
 
@@ -4021,3 +4049,1298 @@ async def test_a_start_refused_for_the_open_lesson_settles_its_mute_and_still_an
     monkeypatch.setattr(world.store, "write_lesson", written)
     assert isinstance(await service.start(**{**START_ARGS, "agent_id": OTHER_AGENT}), LessonRefusal)
     assert len(_read_lesson(world, lesson_id)["pauses"]) == 1  # the next call that sees the mute writes it
+
+
+# -- the beat ticket: begin_beat, observe_muted and offer_note (L4b2b1) --------------------------------------------------------------
+
+ANOTHER_THREAD = "thread-2"  # another conversation of hers
+ELSEWHERE = "A lesson is running in another conversation."
+BUSY = "The lesson is busy with another beat. Wait until it has finished, then try again."
+BEAT_IN_PROGRESS = "A beat is in progress: she is listening or playing. Wait for it to finish, then try again."
+NOT_RESERVED = "The recording for this beat could not be set aside, so nothing was listened to or played. Try again."
+# The completions join in L4b2b, so a test reaches the later states by the events a round would have made.
+_TO_STATE = {
+    "awaiting_phrase": (),
+    "awaiting_attempt": ("listen_ok",),
+    "awaiting_model": ("listen_ok", "play_ok"),
+    "awaiting_retry": ("listen_ok", "play_ok", "listen_ok"),
+}
+# state -> the beat each call is for where the state allows it; every other call is out of turn (section 4's table)
+_BEATS = {
+    "retention_check": {"play": "retention"},
+    "awaiting_phrase": {"listen": "phrase"},
+    "awaiting_attempt": {"play": "attempt", "listen": "phrase"},
+    "awaiting_model": {"listen": "model"},
+    "awaiting_retry": {"play": "retry", "listen": "model"},
+}
+_RECORDING_KINDS = {"listen": "captain_instrument", "play": "agent_synth"}
+
+
+async def _lesson_in(world: World, state: str, service: LessonService | None = None) -> str:
+    """The id of a lesson that is open and waiting in ``state``. The completions join in L4b2b, so the machine is brought to a
+    later state by the events a round would have made, and the record's ``state`` follows it."""
+    service = service or world.service
+    if state == "retention_check":
+        await _lesson(world, LESSON_C, phrase_key="twinkle-phrase-1")  # the previous lesson on the phrase puts the check first
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": state == "retention_check"}))["lesson_id"]
+    beats = service._beats
+    machine = copy.copy(beats.live.machine)
+    for kind in _TO_STATE.get(state, ()):
+        assert isinstance(machine.apply(Event(kind)), Transition)
+    beats.live = dataclasses.replace(beats.live, machine=machine, record={**beats.live.record, "state": machine.state})
+    assert machine.state == state  # premise
+    return lesson_id
+
+
+def _watch(world: World, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Every reservation the real store makes and every one it is asked to discard, as the service calls it."""
+    seen = SimpleNamespace(reserved=[], discarded=[])
+    reserve, discard = world.store.reserve, world.store.discard_uncommitted
+
+    async def watched_reserve(**kwargs: Any) -> Any:
+        seen.reserved.append(await reserve(**kwargs))
+        return seen.reserved[-1]
+
+    async def watched_discard(reservation: Any) -> Any:
+        seen.discarded.append(reservation)
+        return await discard(reservation)
+
+    monkeypatch.setattr(world.store, "reserve", watched_reserve)
+    monkeypatch.setattr(world.store, "discard_uncommitted", watched_discard)
+    return seen
+
+
+def _held(world: World) -> set[str]:
+    """The recordings the store holds as reserved and neither committed nor discarded: what a leak would leave behind (the
+    store's own registry, which nothing public lists)."""
+    return set(world.store._files._open)
+
+
+def _written(world: World) -> tuple[dict[str, str], int, int]:
+    """What a write of the service would change: the files under the root, the entries published, the events emitted."""
+    return _tree(world.root), len(world.records.published), len(world.events.sent)
+
+
+def _park(
+    monkeypatch: pytest.MonkeyPatch, target: Any, name: str, *, after: bool = False
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Park each call of ``target.<name>`` until ``release`` is set, before the real one runs or, with ``after``, once it has;
+    ``reached`` says a call is parked."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    real = getattr(target, name)
+
+    async def parked(*args: Any, **kwargs: Any) -> Any:
+        result = await real(*args, **kwargs) if after else None
+        reached.set()
+        await release.wait()
+        return result if after else await real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, parked)
+    return reached, release
+
+
+@pytest.mark.parametrize("kind", ["listen", "play"])
+@pytest.mark.parametrize("state", list(_BEATS))
+async def test_begin_beat_hands_out_a_ticket_for_the_beat_the_state_wants_and_refuses_the_rest_out_of_turn(
+    world: World, monkeypatch: pytest.MonkeyPatch, state: str, kind: str
+) -> None:
+    lesson_id = await _lesson_in(world, state)
+    seen = _watch(world, monkeypatch)
+    before = _written(world)
+
+    answer = await world.service.begin_beat(AGENT, THREAD, kind)
+
+    live = world.service._beats.live
+    assert _written(world) == before  # a beat that begins changes memory only: no file, no entry, no event
+    if kind in _BEATS[state]:
+        assert isinstance(answer, BeatTicket)
+        assert (answer.lesson_id, answer.round, answer.beat, answer.kind) == (
+            lesson_id, 0 if state == "retention_check" else 1, _BEATS[state][kind], kind,
+        )
+        assert (answer.reservation.lesson_id, answer.reservation.kind) == (lesson_id, _RECORDING_KINDS[kind])
+        assert live.ticket is answer and live.closing is None  # the slot holds it
+        assert seen.reserved == [answer.reservation] and seen.discarded == []
+        assert _held(world) == {answer.reservation.recording_id}  # and the store holds the one reservation the ticket names
+    else:
+        sentence = NEXT_SENTENCES[state].replace("<phrase>", "Twinkle, phrase 1")
+        assert answer == LessonRefusal("out_of_turn", sentence) and "<" not in answer.message
+        assert live.ticket is None and seen.reserved == [] and _held(world) == set()  # a call out of turn reserves nothing
+
+
+async def test_a_beat_that_begins_is_the_activity_that_moves_the_idle_deadline_and_a_refused_one_is_not(world: World) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    world.clock.now = _at(10)
+    refusal = await world.service.begin_beat(AGENT, THREAD, "play")  # out of turn: nothing began
+    assert isinstance(refusal, LessonRefusal) and refusal.code == "out_of_turn"
+    assert world.service._beats.live.active == NOW  # the idle clock still reads from the start
+    world.clock.now = _at(15)
+
+    ticket = await world.service.begin_beat(AGENT, THREAD, "listen")
+
+    assert isinstance(ticket, BeatTicket) and world.service._beats.live.active == _at(15)  # the beat moved it
+    world.clock.now = _at(34, 59)  # without the beat the lesson ran out at minute 20; the idle minutes now run to minute 35
+    assert (await world.service.snapshot())["status"] == "open"
+    assert world.service._beats.live.ticket is ticket and _read_lesson(world, lesson_id)["status"] == "open"
+
+
+async def test_a_refused_beat_is_not_activity_so_the_lesson_still_runs_out_when_it_would_have(world: World) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    world.clock.now = _at(10)
+    assert (await world.service.begin_beat(AGENT, THREAD, "play")).code == "out_of_turn"
+    world.clock.now = _at(21)
+
+    assert await world.service.snapshot() is None
+
+    assert _read_lesson(world, lesson_id)["ended_at"] == _iso(_at(20))  # twenty minutes after the start, not after the refused call
+
+
+async def test_a_call_with_no_lesson_open_or_from_another_agent_runs_unrecorded_and_touches_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _watch(world, monkeypatch)
+    for kind in ("listen", "play"):
+        assert await world.service.begin_beat(AGENT, THREAD, kind) is None  # no lesson: S0 and S1 as they are
+    assert world.hearing.reads == [] and seen.reserved == []  # not even the mute is read for a lesson that is not there
+    await _start(world, retention_check=False)
+    before, live = _written(world), world.service._beats.live
+
+    for kind in ("listen", "play"):
+        assert await world.service.begin_beat(OTHER_AGENT, THREAD, kind) is None  # the lesson open is another agent's
+
+    assert seen.reserved == [] and _written(world) == before and world.service._beats.live is live
+    assert world.service._beats.live.ticket is None
+
+
+async def test_another_agents_call_still_closes_a_lesson_that_ran_out_first(world: World) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    world.clock.now = _at(25)
+
+    assert await world.service.begin_beat(OTHER_AGENT, THREAD, "listen") is None
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(20)))
+    assert world.service._beats.live is None
+
+
+async def test_a_call_from_another_conversation_of_hers_is_refused_lesson_elsewhere(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    before = _written(world)
+
+    for kind in ("listen", "play"):
+        answer = await world.service.begin_beat(AGENT, ANOTHER_THREAD, kind)
+        assert answer == LessonRefusal("lesson_elsewhere", ELSEWHERE) and not _CAPABILITY_GAP_RE.search(answer.message)
+
+    assert seen.reserved == [] and _written(world) == before and world.service._beats.live.ticket is None
+
+
+async def test_the_real_conversation_check_binds_a_beat_to_the_conversation_the_lesson_started_in(world: World, tmp_path: Path) -> None:
+    from probos.threads import ChatThreadStore
+    from probos.tools.conversation_scope import in_conversation_thread
+
+    store = ChatThreadStore(tmp_path / "threads.db")
+    runtime = SimpleNamespace(chat_thread_store=store)
+    hers = store.create_thread(title="Ezri", participants=[AGENT, "captain"]).id
+    also_hers = store.create_thread(title="Ezri, again", participants=[AGENT, "captain"]).id
+
+    async def threads(agent_id: str, thread_id: str) -> bool:  # what the wiring will hand the service
+        return await in_conversation_thread(runtime, agent_id, thread_id)
+
+    service = LessonService(**{**world.parts, "threads": threads})
+    assert isinstance(await service.start(**{**START_ARGS, "thread_id": hers, "retention_check": False}), dict)
+
+    assert await service.begin_beat(AGENT, also_hers, "listen") == LessonRefusal("lesson_elsewhere", ELSEWHERE)  # in it, not in this one
+    assert isinstance(await service.begin_beat(AGENT, hers, "listen"), BeatTicket)
+    assert service.offer_note(AGENT, also_hers) is None and service.offer_note(AGENT, hers) == LESSON_OPEN_NOTE
+
+
+async def test_paused_play_refused_and_nothing_reserved(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    perception.hearing_muted = True  # the Captain mutes hearing in the HXI
+    published, announced = len(world.records.published), len(world.events.sent)
+
+    answers = [await service.begin_beat(AGENT, THREAD, kind) for kind in ("play", "listen")]  # her phrase is refused as her listen is
+
+    assert answers == [LessonRefusal("hearing_muted", PAUSE_SENTENCE)] * 2 and not _CAPABILITY_GAP_RE.search(PAUSE_SENTENCE)
+    assert seen.reserved == [] and _held(world) == set()  # a muted agent reserves nothing, of either kind
+    record = _read_lesson(world, lesson_id)
+    assert record["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}]  # one for the first sighting
+    assert (record["status"], record["state"], [item["round"] for item in record["rounds"]]) == ("open", "awaiting_phrase", [1])
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # one write, and no event
+    assert service._beats.live.ticket is None
+
+
+async def test_mute_pauses_and_unmute_resumes_same_beat(world: World) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    perception.hearing_muted = True
+    world.clock.now = NOW + 60
+
+    refusal = await service.begin_beat(AGENT, THREAD, "listen")
+
+    assert refusal == LessonRefusal("hearing_muted", PAUSE_SENTENCE)
+    paused = await service.snapshot()  # a mute never ends the lesson: it is open, where it was, and says it is paused
+    assert (paused["status"], paused["state"], paused["round"], paused["paused"]) == ("open", "awaiting_phrase", 1, PAUSED)
+    perception.hearing_muted = False
+    world.clock.now = NOW + 120
+
+    ticket = await service.begin_beat(AGENT, THREAD, "listen")
+
+    assert isinstance(ticket, BeatTicket) and (ticket.round, ticket.beat) == (1, "phrase")  # the beat it was waiting for
+    assert [pause["seen_at"] for pause in _read_lesson(world, lesson_id)["pauses"]] == [_iso(NOW + 60)]  # the unmute is no pause
+    perception.hearing_muted = True  # muted again: the unmute that the beat saw makes this a new pause
+    world.clock.now = NOW + 180
+    assert (await service.begin_beat(AGENT, THREAD, "listen")) == refusal  # muted is said before a beat in progress
+    assert [pause["seen_at"] for pause in _read_lesson(world, lesson_id)["pauses"]] == [_iso(NOW + 60), _iso(NOW + 180)]
+    assert [pause["seen_by"] for pause in _read_lesson(world, lesson_id)["pauses"]] == ["begin_beat", "begin_beat"]
+    assert len(world.events.sent) == 1  # the service emits nothing at a mute: only the start was announced
+
+
+async def test_a_mute_that_arrives_between_the_look_and_the_lock_is_refused_and_its_fresh_reservation_discarded(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    reserve = world.store.reserve  # the watched one
+
+    async def reserve_then_mute(**kwargs: Any) -> Any:
+        reservation = await reserve(**kwargs)
+        perception.hearing_muted = True  # the look found her unmuted; the Captain mutes before the lock is taken
+        return reservation
+
+    monkeypatch.setattr(world.store, "reserve", reserve_then_mute)
+    assert perception.hearing_muted is False  # premise: the look will allow it
+
+    answer = await service.begin_beat(AGENT, THREAD, "listen")
+
+    assert answer == LessonRefusal("hearing_muted", PAUSE_SENTENCE)
+    assert len(seen.reserved) == 1 and seen.discarded == seen.reserved  # the recording that was reserved is discarded
+    assert _held(world) == set() and service._beats.live.ticket is None
+    assert _read_lesson(world, lesson_id)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}]
+    assert not any((world.root / lesson_id).glob("rec-*"))  # and no file of it was ever there
+
+
+async def test_a_second_beat_while_a_ticket_is_out_is_busy_and_reserves_nothing(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _lesson_in(world, "awaiting_attempt")  # a play and a listen are both allowed here
+    seen = _watch(world, monkeypatch)
+    first = await world.service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(first, BeatTicket)
+    before = _written(world)
+
+    for kind in ("play", "listen"):
+        answer = await world.service.begin_beat(AGENT, THREAD, kind)
+        assert answer == LessonRefusal("busy", BUSY) and not _CAPABILITY_GAP_RE.search(answer.message)
+
+    assert seen.reserved == [first.reservation] and seen.discarded == []  # the look saw the ticket out
+    assert world.service._beats.live.ticket is first and _written(world) == before
+
+
+async def test_two_beats_begun_at_once_give_one_ticket_and_discard_the_others_reservation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _lesson_in(world, "awaiting_attempt")
+    seen = _watch(world, monkeypatch)
+
+    answers = await asyncio.gather(world.service.begin_beat(AGENT, THREAD, "play"), world.service.begin_beat(AGENT, THREAD, "listen"))
+
+    (ticket,) = [answer for answer in answers if isinstance(answer, BeatTicket)]
+    assert [answer for answer in answers if answer is not ticket] == [LessonRefusal("busy", BUSY)]
+    assert len(seen.reserved) == 2  # both looks found no ticket out, so both reserved a recording
+    assert [item for item in seen.reserved if item is not ticket.reservation] == seen.discarded  # the locked step discarded the loser's
+    assert _held(world) == {ticket.reservation.recording_id} and world.service._beats.live.ticket is ticket
+
+
+async def test_a_call_is_refused_in_the_order_conversation_mute_beat_in_progress_turn(world: World) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_phrase")  # only a listen is in turn here
+    assert (await world.service.begin_beat(AGENT, THREAD, "play")).code == "out_of_turn"  # nothing else is in the way
+    ticket = await world.service.begin_beat(AGENT, THREAD, "listen")
+    assert isinstance(ticket, BeatTicket)
+
+    assert (await world.service.begin_beat(AGENT, THREAD, "play")).code == "busy"  # a beat in progress is said before the turn
+    world.hearing.muted_agents.add(AGENT)
+    assert (await world.service.begin_beat(AGENT, THREAD, "play")).code == "hearing_muted"  # and the mute before a beat in progress
+    assert (await world.service.begin_beat(AGENT, ANOTHER_THREAD, "play")).code == "lesson_elsewhere"  # the conversation before it
+    assert [pause["seen_by"] for pause in _read_lesson(world, lesson_id)["pauses"]] == ["begin_beat"]  # one mute, seen once
+
+
+@pytest.mark.parametrize("control", ["next_round", "skip_retention"])
+async def test_the_next_round_and_the_skip_are_refused_beat_in_progress_while_a_ticket_is_out(world: World, control: str) -> None:
+    lesson_id = await _lesson_in(world, "retention_check")  # her play is the retention beat, and the check can be skipped
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket)
+    before, live = _written(world), world.service._beats.live
+
+    answer = await getattr(world.service, control)(lesson_id)
+
+    assert answer == LessonRefusal("beat_in_progress", BEAT_IN_PROGRESS) and not _CAPABILITY_GAP_RE.search(answer.message)
+    assert _written(world) == before and world.service._beats.live is live  # nothing was changed, written or announced
+    assert (live.ticket, live.record["state"], live.record["retention"]["status"]) == (ticket, "retention_check", "pending")
+    assert (await world.service.end(lesson_id))["status"] == "open"  # the End is the one control allowed: it waits for the play
+
+
+async def test_end_with_a_listen_ticket_closes_at_once_and_leaves_the_file_for_the_beat_or_the_restart(world: World) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    ticket = await world.service.begin_beat(AGENT, THREAD, "listen")
+    assert isinstance(ticket, BeatTicket)
+    _write_wav(ticket.reservation.path)  # what the capture goes on to write while the Captain ends the lesson
+
+    answer = await world.service.end(lesson_id)
+
+    assert (answer["status"], answer["ended_by"]) == ("closed", "captain") and world.service._beats.live is None
+    assert (_read_lesson(world, lesson_id)["status"], world.events.sent[-1][1]["status"]) == ("closed", "closed")
+    assert ticket.reservation.path.is_file() and _held(world) == {ticket.reservation.recording_id}  # nothing discarded it here
+    restart = FilesystemRecordingStore(world.root, clock=_Clock(STORE_T0))  # the restart's reconcile adopts what the beat left (D7)
+    try:
+        findings = await LessonService(**{**world.parts, "recordings": restart}).reconcile()
+    finally:
+        restart.close()
+    assert ticket.reservation.recording_id in findings.adopted
+
+
+async def test_end_with_a_play_ticket_is_held_back_until_the_play_completes_and_answers_the_lesson_as_it_stands(world: World) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket)
+    active, before, standing = world.service._beats.live.active, _written(world), await world.service.snapshot()
+
+    answer = await world.service.end(lesson_id)
+
+    assert answer == standing and (answer["status"], answer["ended_by"], answer["state"]) == ("open", None, "awaiting_attempt")
+    held = world.service._beats.live
+    assert (held.ticket, held.closing, held.active) == (ticket, "captain_end", active)  # a control is not activity
+    assert _written(world) == before and _read_lesson(world, lesson_id)["status"] == "open"  # nothing is written or announced yet
+    assert await world.service.end(lesson_id) == standing and world.service._beats.live.closing == "captain_end"  # a second End
+    assert (await world.service.next_round(lesson_id)).code == "beat_in_progress"  # the play is still the one beat in progress
+    assert (await world.service.begin_beat(AGENT, THREAD, "listen")).code == "busy"
+    assert _written(world) == before
+
+
+async def test_an_end_held_back_while_muted_still_settles_the_mute_it_saw(world: World) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    assert isinstance(await world.service.begin_beat(AGENT, THREAD, "play"), BeatTicket)
+    world.hearing.muted_agents.add(AGENT)
+    world.clock.now = NOW + 30
+    published, announced = len(world.records.published), len(world.events.sent)
+
+    answer = await world.service.end(lesson_id)
+
+    assert (answer["status"], answer["paused"]) == ("open", PAUSED) and world.service._beats.live.closing == "captain_end"
+    assert _read_lesson(world, lesson_id)["pauses"] == [{"seen_at": _iso(NOW + 30), "beat": "attempt", "seen_by": "status"}]
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # a pause is written, never announced
+
+
+async def test_a_lesson_that_runs_out_during_a_listen_closes_at_once_and_leaves_the_file(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    world.config.idle_minutes, world.config.max_minutes = 20, 10  # the maximum comes first
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    world.clock.now = _at(9)
+    ticket = await world.service.begin_beat(AGENT, THREAD, "listen")
+    assert isinstance(ticket, BeatTicket)
+    world.clock.now = _at(11)  # the lesson ran out at minute 10, while she was listening
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert await world.service.snapshot() is None
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(10)))
+    assert world.service._beats.live is None and _held(world) == {ticket.reservation.recording_id}  # the file is left, not discarded
+    assert not [item for item in caplog.records if item.levelno >= logging.ERROR]  # a beat 2 minutes old is not abandoned
+
+
+async def test_a_lesson_that_runs_out_during_a_play_waits_for_it_and_nothing_else_closes_it(world: World) -> None:
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    world.clock.now = _at(9)
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket)
+    world.clock.now = _at(11)  # the lesson ran out at minute 10, while she was playing
+    before = _written(world)
+
+    first = await world.service.snapshot()
+
+    assert first is not None and first["status"] == "open"  # the play finishes and is recorded first (A88)
+    held = world.service._beats.live
+    assert (held.ticket, held.closing) == (ticket, "expired")
+    for minute in (12, 13):  # every later call finds it held back, and changes and writes nothing more
+        world.clock.now = _at(minute)
+        assert (await world.service.snapshot())["status"] == "open"
+    assert _written(world) == before and world.service._beats.live.closing == "expired"
+    assert (await world.service.end(lesson_id))["status"] == "open" and world.service._beats.live.closing == "captain_end"  # his word wins
+    world.clock.now = _at(14)
+    assert (await world.service.snapshot())["status"] == "open" and world.service._beats.live.closing == "captain_end"  # an expiry holds back nothing more
+
+
+async def test_a_close_held_back_for_a_play_ends_at_the_deadline_that_ran_out_once_the_play_is_abandoned(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    world.clock.now = _at(9)
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    world.clock.now = _at(11)
+    assert (await world.service.snapshot())["status"] == "open"  # the maximum ran out at minute 10; the play holds the close back
+    world.clock.now = _at(29, 1)  # and the play began more than the idle minutes ago: nobody is going to complete it
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert await world.service.snapshot() is None
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(10)))  # the real deadline (A60)
+    assert world.service._beats.live is None and _held(world) == {ticket.reservation.recording_id}
+    assert len([item for item in caplog.records if item.levelno == logging.ERROR]) == 1
+
+
+@pytest.mark.parametrize("kind", ["listen", "play"])
+async def test_a_beat_begun_and_never_completed_does_not_keep_the_lesson_open_past_the_idle_minutes(
+    world: World, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_attempt")  # a listen and a play are both allowed here
+    world.clock.now = _at(5)
+    ticket = await world.service.begin_beat(AGENT, THREAD, kind)
+    assert isinstance(ticket, BeatTicket)
+    world.clock.now = _at(24, 59)
+    assert (await world.service.snapshot())["status"] == "open"  # the idle minutes run from the beat: to minute 25
+    world.clock.now = _at(26)  # and the beat is older than the idle minutes: abandoned
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert await world.service.snapshot() is None
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(25)))
+    (error,) = [item.getMessage() for item in caplog.records if item.levelno == logging.ERROR]  # one ERROR names the beat
+    for part in (lesson_id, kind, ticket.beat, str(ticket.round), ticket.reservation.recording_id):
+        assert part in error, part
+    assert str(ticket.reservation.path) not in error  # and names no path
+    assert world.service._beats.live is None and _held(world) == {ticket.reservation.recording_id}  # the file is a restart's (D7)
+
+
+async def test_a_play_exactly_as_old_as_the_idle_minutes_is_not_yet_abandoned_and_a_second_later_it_is(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    world.clock.now = _at(5)
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    world.clock.now = _at(25)  # the lesson runs out at this very moment, and the beat is exactly 20 minutes old: not older
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert (await world.service.snapshot())["status"] == "open"
+        assert world.service._beats.live.closing == "expired" and not caplog.records
+        world.clock.now = _at(25, 1)
+        assert await world.service.snapshot() is None
+
+    assert _read_lesson(world, lesson_id)["ended_at"] == _iso(_at(25))
+    assert len([item for item in caplog.records if item.levelno == logging.ERROR]) == 1 and ticket.reservation.recording_id in caplog.text
+
+
+@pytest.mark.parametrize("call", ["begin_beat", "observe_muted"])
+async def test_a_beat_call_that_closes_an_overdue_lesson_writes_the_mute_it_saw_as_its_own_pause(world: World, call: str) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    perception.hearing_muted = True
+    world.clock.now = _at(25)  # the lesson ran out at minute 20, and nothing has closed it
+
+    answer = await (service.begin_beat(AGENT, THREAD, "listen") if call == "begin_beat" else service.observe_muted(AGENT, THREAD))
+
+    assert answer is None and service._beats.live is None  # the lesson ended: her call is lesson-free (A83)
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(20)))
+    assert record["pauses"] == [{"seen_at": _iso(_at(25)), "beat": "phrase", "seen_by": call}]  # A82: the call that saw it, A96
+    assert parse_lesson(world.records.published[-1]["content"])["pauses"] == record["pauses"]
+
+
+async def test_observe_muted_says_the_lesson_is_paused_and_records_the_pause_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    perception.hearing_muted = True
+    published, announced = len(world.records.published), len(world.events.sent)
+
+    feedback = await service.observe_muted(AGENT, THREAD)
+
+    assert feedback == LessonFeedback(PAUSE_SENTENCE, recorded=False)
+    assert feedback.as_result() == {"next": PAUSE_SENTENCE, "records_audio": True, "recorded": False, "recording_note": LESSON_OPEN_NOTE}
+    assert _read_lesson(world, lesson_id)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "observe_muted"}]
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # written and published, never announced
+    written = _written(world)
+    assert await service.observe_muted(AGENT, THREAD) == feedback and _written(world) == written  # the same mute: no second pause
+    perception.hearing_muted = False  # the Captain unmutes between the tool's reading and the service's
+    world.clock.now = NOW + 60
+    assert await service.observe_muted(AGENT, THREAD) == LessonFeedback(NEXT_SENTENCES["awaiting_phrase"], recorded=False)
+    assert _written(world) == written  # an unmute seen writes nothing
+    perception.hearing_muted = True
+    world.clock.now = NOW + 120
+    assert await service.observe_muted(AGENT, THREAD) == feedback
+    assert [pause["seen_at"] for pause in _read_lesson(world, lesson_id)["pauses"]] == [NOW_ISO, _iso(NOW + 120)]  # a new mute, a new pause
+    assert seen.reserved == [] and service._beats.live.ticket is None  # nothing was reserved or begun
+
+
+async def test_observe_muted_answers_none_outside_the_lesson_of_this_agent_in_this_conversation(world: World) -> None:
+    assert await world.service.observe_muted(AGENT, THREAD) is None  # no lesson
+    assert world.hearing.reads == []
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    world.hearing.muted_agents.update({AGENT, OTHER_AGENT})  # everyone is muted, so a call that reads the lesson's mute would record it
+    before = _written(world)
+
+    assert await world.service.observe_muted(OTHER_AGENT, THREAD) is None  # the lesson is another agent's
+    assert await world.service.observe_muted(AGENT, ANOTHER_THREAD) is None  # or another conversation of hers
+    assert _written(world) == before and _read_lesson(world, lesson_id)["pauses"] == []
+
+    assert await world.service.observe_muted(AGENT, THREAD) is not None  # premise: the same probe finds the pause where it is hers
+    assert len(_read_lesson(world, lesson_id)["pauses"]) == 1
+
+
+async def test_offer_note_only_while_lesson_open_in_thread(world: World) -> None:
+    assert world.service.offer_note(AGENT, THREAD) is None  # no lesson open
+    assert world.hearing.reads == []
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    before = _written(world)
+
+    assert world.service.offer_note(AGENT, THREAD) == LESSON_OPEN_NOTE  # a lesson open for her in this conversation
+    assert world.service.offer_note(AGENT, ANOTHER_THREAD) is None  # not another conversation of hers
+    assert world.service.offer_note(OTHER_AGENT, THREAD) is None  # and not another agent
+    world.hearing.muted_agents.add(AGENT)
+    assert world.service.offer_note(AGENT, THREAD) == LESSON_PAUSED_NOTE  # the mute is on: the paused note replaces it
+    world.hearing.muted_agents.clear()
+    assert world.service.offer_note(AGENT, THREAD) == LESSON_OPEN_NOTE  # and nothing was kept of it
+    assert _written(world) == before and world.service._beats.live is not None  # it wrote and closed nothing
+    world.clock.now = _at(20)  # the lesson ran out; a synchronous call cannot close it, so it is not offered (A92)
+    assert world.service.offer_note(AGENT, THREAD) is None and world.service._beats.live is not None
+    assert _read_lesson(world, lesson_id)["status"] == "open"
+    assert await world.service.snapshot() is None  # a call that waits closes it
+    assert world.service.offer_note(AGENT, THREAD) is None
+    assert not inspect.iscoroutinefunction(LessonService.offer_note)  # synchronous: it has no await to do any I/O in
+
+
+def test_the_notes_and_the_pause_sentence_are_pinned_and_are_not_capability_gaps() -> None:
+    assert _CAPABILITY_GAP_RE.search("I cannot hear that.")  # premise: the probe finds a capability gap where there is one
+    assert LESSON_OPEN_NOTE == (
+        " A lesson the Captain started is open in this conversation. During it, his instrument input that you listen to and the "
+        "phrases you play are recorded, and the recordings are kept until the Captain deletes them; the lesson record keeps the "
+        "measured figures."
+    )
+    assert LESSON_PAUSED_NOTE == (
+        " A lesson the Captain started is open in this conversation and paused, because he muted hearing: nothing is listened to "
+        "or recorded until he unmutes it."
+    )
+    assert PAUSE_SENTENCE == (
+        "The Captain has muted hearing, so the lesson is paused: nothing is listened to or recorded until he unmutes it. "
+        "The lesson resumes where it stopped."
+    )
+    for sentence in (LESSON_OPEN_NOTE, LESSON_PAUSED_NOTE, PAUSE_SENTENCE, ELSEWHERE, BUSY, BEAT_IN_PROGRESS, NOT_RESERVED):
+        assert not _CAPABILITY_GAP_RE.search(sentence), sentence
+        assert "<" not in sentence and ">" not in sentence
+    assert LESSON_OPEN_NOTE.startswith(" ") and LESSON_PAUSED_NOTE.startswith(" ")  # appended to a description, which they continue
+
+
+@pytest.mark.parametrize("lesson_open", [False, True])
+@pytest.mark.parametrize("kind", ["record", "listen_ok", "play_ok", "captain_end", "", None])
+async def test_begin_beat_refuses_what_is_not_a_listen_or_a_play(world: World, lesson_open: bool, kind: Any) -> None:
+    if lesson_open:
+        await _start(world, retention_check=False)
+    before = _written(world)
+
+    with pytest.raises(ValueError, match="a listen or a play"):
+        await world.service.begin_beat(AGENT, THREAD, kind)  # a completion or a control is not a beat the machine may be asked
+
+    assert _written(world) == before and (world.service._beats.live is None or world.service._beats.live.ticket is None)
+
+
+async def test_a_recording_that_cannot_be_reserved_refuses_the_beat_and_changes_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _start(world, retention_check=False)
+    before = _written(world)
+
+    async def refuse(**kwargs: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(world.store, "reserve", refuse)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        answer = await world.service.begin_beat(AGENT, THREAD, "listen")  # a tool that ran unrecorded would take no beat and say nothing
+
+    assert answer == LessonRefusal("lesson_not_saved", NOT_RESERVED) and not _CAPABILITY_GAP_RE.search(answer.message)
+    assert any("no recording could be reserved" in item.getMessage() and item.exc_info for item in caplog.records)
+    assert _written(world) == before and world.service._beats.live.ticket is None and _held(world) == set()
+    monkeypatch.undo()
+    assert isinstance(await world.service.begin_beat(AGENT, THREAD, "listen"), BeatTicket)  # and the next beat begins
+
+
+async def test_a_discard_that_fails_is_logged_and_the_refusal_still_stands(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    await service.start(**{**START_ARGS, "retention_check": False})
+    seen = _watch(world, monkeypatch)
+    reserve = world.store.reserve
+
+    async def reserve_then_mute(**kwargs: Any) -> Any:
+        reservation = await reserve(**kwargs)
+        perception.hearing_muted = True
+        return reservation
+
+    async def refuse(reservation: Any) -> Any:
+        raise OSError("the store went away")
+
+    monkeypatch.setattr(world.store, "reserve", reserve_then_mute)
+    monkeypatch.setattr(world.store, "discard_uncommitted", refuse)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        answer = await service.begin_beat(AGENT, THREAD, "listen")
+
+    assert answer == LessonRefusal("hearing_muted", PAUSE_SENTENCE)  # it is the refusal the caller has to see
+    (error,) = [item for item in caplog.records if item.levelno == logging.ERROR]
+    assert seen.reserved[0].recording_id in error.getMessage() and error.exc_info  # the reservation is named, and the cause kept
+    assert service._beats.live.ticket is None
+
+
+async def test_the_lock_is_not_held_while_a_recording_is_reserved(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _start(world, retention_check=False)
+    reached, release = _park(monkeypatch, world.store, "reserve")
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+    await asyncio.wait_for(reached.wait(), 5)
+
+    assert (await asyncio.wait_for(world.service.snapshot(), 2))["status"] == "open"  # the lock is free while the store works
+
+    release.set()
+    assert isinstance(await asyncio.wait_for(task, 5), BeatTicket)
+
+
+# -- a begin_beat whose caller is cancelled: no reservation leaks, no slot stays taken, the lock is released ---------------------
+
+
+async def _cancelled_while_parked(task: asyncio.Task[Any], reached: asyncio.Event, release: asyncio.Event) -> None:
+    """Cancel ``task`` once it is parked at ``reached``. It is finishing its unit, so it is not done until the unit is whole."""
+    await asyncio.wait_for(reached.wait(), 5)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    assert not task.done()  # the cancellation is raised once the beat has finished or been taken back
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()
+
+
+async def _nothing_left_by(world: World, seen: SimpleNamespace) -> None:
+    """What a cancelled ``begin_beat`` leaves, whichever await it was cancelled at: no ticket and no held close, no reservation
+    the store still holds (each one made was discarded), the lock free, and a beat that begins as before."""
+    live = world.service._beats.live
+    assert live is not None and (live.ticket, live.closing) == (None, None)
+    assert _held(world) == set()
+    assert [item.recording_id for item in seen.discarded] == [item.recording_id for item in seen.reserved]
+    assert (await asyncio.wait_for(world.service.snapshot(), 5))["status"] == "open"
+    assert isinstance(await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, "listen"), 5), BeatTicket)
+
+
+async def test_a_begin_beat_cancelled_at_the_first_await_of_its_unit_still_runs_the_unit_to_its_end(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    reached, release = _park(monkeypatch, world.store, "reserve")  # parked before the store has reserved anything
+    before = _written(world)
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    assert len(seen.reserved) == 1 and _written(world) == before  # the unit was not cut short: the beat began, and was taken back
+    await _nothing_left_by(world, seen)
+
+
+async def test_a_begin_beat_cancelled_in_the_reserve_takes_back_the_ticket_it_was_given(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    reached, release = _park(monkeypatch, world.store, "reserve", after=True)  # the recording is reserved; nobody has it yet
+    before = _written(world)
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    assert len(seen.reserved) == 1 and _written(world) == before  # the unit ran to its end: the beat began, then was taken back
+    await _nothing_left_by(world, seen)
+
+
+async def test_a_begin_beat_cancelled_while_it_waits_for_the_lock_takes_back_the_ticket_it_is_given(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    wrote, let_it_write = _gate(world, monkeypatch, "before_the_lesson_json_write")
+    holder = asyncio.create_task(world.service.next_round(lesson_id))
+    await asyncio.wait_for(wrote.wait(), 5)  # a change is being written, with the lock held
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+    for _ in range(500):
+        if seen.reserved:
+            break
+        await asyncio.sleep(0.01)
+    assert len(seen.reserved) == 1  # premise: the look allowed it, the recording is reserved and the locked step waits
+    await asyncio.sleep(0.05)
+    assert not task.done()
+
+    task.cancel()
+    await asyncio.sleep(0.01)
+    assert not task.done()  # the unit is still waiting for the lock, and the cancellation is raised once it is whole
+    let_it_write.set()
+    assert (await holder)["round"] == 2
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert world.service._beats.live.record["rounds"][-1]["round"] == 2  # the other change was made whole, and the beat after it
+    await _nothing_left_by(world, seen)
+
+
+async def test_a_begin_beat_cancelled_in_the_discard_of_a_refused_beat_still_discards_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    reserve = world.store.reserve
+
+    async def reserve_then_mute(**kwargs: Any) -> Any:
+        reservation = await reserve(**kwargs)
+        perception.hearing_muted = True  # the beat is refused under the lock, so its reservation is discarded
+        return reservation
+
+    monkeypatch.setattr(world.store, "reserve", reserve_then_mute)
+    reached, release = _park(monkeypatch, world.store, "discard_uncommitted")
+    task = asyncio.create_task(service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    perception.hearing_muted = False
+    monkeypatch.setattr(world.store, "reserve", reserve)  # the Captain is done muting: the next beat is not refused
+    assert _read_lesson(world, lesson_id)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}]
+    live = service._beats.live
+    assert (live.ticket, live.closing) == (None, None) and _held(world) == set()
+    assert [item.recording_id for item in seen.discarded] == [item.recording_id for item in seen.reserved] and len(seen.reserved) == 1
+    assert (await asyncio.wait_for(service.snapshot(), 5))["status"] == "open"  # the lock is free
+    assert isinstance(await asyncio.wait_for(service.begin_beat(AGENT, THREAD, "listen"), 5), BeatTicket)
+
+
+async def test_a_begin_beat_cancelled_again_while_it_takes_the_ticket_back_still_takes_it_back(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    reserved, let_it_reserve = _park(monkeypatch, world.store, "reserve", after=True)
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+    await asyncio.wait_for(reserved.wait(), 5)
+    task.cancel()  # the first cancellation: the ticket is given and then taken back
+    discarding, let_it_discard = _park(monkeypatch, world.store, "discard_uncommitted")
+    let_it_reserve.set()
+    await asyncio.wait_for(discarding.wait(), 5)  # parked in the discard of the ticket's reservation
+    assert world.service._beats.live.ticket is None  # the slot was cleared first
+
+    task.cancel()  # and the second
+    await asyncio.sleep(0.01)
+    assert not task.done()
+    let_it_discard.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert task.cancelled()
+    await _nothing_left_by(world, seen)
+
+
+async def test_a_begin_beat_cancelled_in_the_expiry_write_leaves_the_lesson_closed_and_reserves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    world.clock.now = _at(25)  # the lesson ran out at minute 20
+    reached, release = _gate(world, monkeypatch, "before_the_lesson_json_write")
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    monkeypatch.undo()
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(20)))
+    assert world.service._beats.live is None and seen.reserved == [] and _held(world) == set()  # an overdue lesson reserves nothing
+    assert await asyncio.wait_for(world.service.snapshot(), 5) is None  # and the lock is free
+
+
+@pytest.mark.parametrize("next_lesson", [False, True])
+async def test_a_reservation_made_in_a_lesson_that_ended_is_discarded_and_never_given_to_the_next_one(
+    world: World, monkeypatch: pytest.MonkeyPatch, next_lesson: bool
+) -> None:
+    first = (await _start(world, retention_check=False))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    reached, release = _park(monkeypatch, world.store, "reserve", after=True)
+    task = asyncio.create_task(world.service.begin_beat(AGENT, THREAD, "listen"))
+    await asyncio.wait_for(reached.wait(), 5)  # reserved in the first lesson, and parked before the locked step
+    assert isinstance(await world.service.end(first), dict)
+    if next_lesson:
+        assert (await _start(world, retention_check=False))["lesson_id"] != first  # hers again, in the same conversation
+    release.set()
+
+    answer = await asyncio.wait_for(task, 5)
+
+    assert answer == (LessonRefusal("busy", BUSY) if next_lesson else None)  # a lesson-free call, or one the lesson cannot take yet
+    assert [item.lesson_id for item in seen.reserved] == [first] and seen.discarded == seen.reserved and _held(world) == set()
+    assert world.service._beats.live is None or world.service._beats.live.ticket is None
+
+
+async def test_a_beat_the_look_refused_and_the_lock_would_allow_is_refused_busy_and_reserves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    perception.hearing_muted = True
+    wrote, let_it_write = _gate(world, monkeypatch, "before_the_lesson_json_write")
+    holder = asyncio.create_task(service.next_round(lesson_id))  # allowed while paused: it writes with the lock held
+    await asyncio.wait_for(wrote.wait(), 5)
+    task = asyncio.create_task(service.begin_beat(AGENT, THREAD, "listen"))  # the look reads the mute: muted, so nothing is reserved
+    await asyncio.sleep(0.05)
+    assert not task.done() and seen.reserved == []  # premise: it waits for the lock, with the look already made
+    perception.hearing_muted = False  # and the mute lifts before the lock is taken
+    let_it_write.set()
+    assert (await holder)["round"] == 2
+
+    answer = await asyncio.wait_for(task, 5)
+
+    assert answer == LessonRefusal("busy", BUSY)  # nothing was reserved for it, so nothing can begin
+    assert seen.reserved == [] and service._beats.live.ticket is None
+    assert isinstance(await service.begin_beat(AGENT, THREAD, "listen"), BeatTicket)  # and the same call now begins a beat
+
+
+async def test_taking_a_ticket_back_clears_its_slot_and_ends_a_lesson_whose_close_the_beat_held_back(world: World) -> None:
+    await _lesson_in(world, "awaiting_attempt")
+    ticket = await world.service.begin_beat(AGENT, THREAD, "play")
+    live = world.service._beats.live
+    released = lesson_module._released
+
+    free = released(live, NOW + 5, False, ticket=ticket)
+    assert (free.record, free.announce, free.after.ticket, free.after.closing) == (None, False, None, None)  # memory only
+    assert released(live, NOW + 5, False, ticket=dataclasses.replace(ticket, round=9)) is None  # not the ticket in the slot
+    assert released(None, NOW + 5, False, ticket=ticket) is None  # and no lesson holds none
+    for closing, ended_by in (("captain_end", "captain"), ("expired", "expired")):
+        closed = released(dataclasses.replace(live, closing=closing), NOW + 5, False, ticket=ticket)
+        assert closed.after is None  # the beat that held the close back never happened, so the lesson ends now
+        assert (closed.record["status"], closed.record["ended_by"], closed.record["ended_at"]) == ("closed", ended_by, _iso(NOW + 5))
+
+
+async def test_a_ticket_and_a_close_held_back_change_no_snapshot_and_no_lesson_changed_payload(world: World) -> None:
+    lesson_id = await _lesson_in(world, "awaiting_attempt")
+    before = await world.service.snapshot()
+    assert _hxi_problems(before) == []  # premise: the snapshot the HXI reads passes its field rules
+
+    assert isinstance(await world.service.begin_beat(AGENT, THREAD, "play"), BeatTicket)
+    held = await world.service.end(lesson_id)
+
+    assert await world.service.snapshot() == before == held and _hxi_problems(held) == []  # no field of it names a ticket or a close
+    assert list(held) == list(before)
+    assert len(world.events.sent) == 1 and world.events.sent[0][1] == lesson_changed_payload(_read_lesson(world, lesson_id))
+
+
+async def test_the_real_floor_is_never_consulted_so_a_hold_does_not_change_the_answer(world: World) -> None:
+    from probos.audio.floor import AudioFloor
+
+    floor = AudioFloor()
+    service = LessonService(**{**world.parts, "floor": floor})
+    await service.start(**{**START_ARGS, "retention_check": False})
+
+    async with floor.hold("capture", agent_id=OTHER_AGENT):  # the tools hold the floor; the service only binds the beat (section 8)
+        assert floor.held == "capture"
+        assert await service.begin_beat(OTHER_AGENT, THREAD, "listen") is None  # lesson-free: S0 and S1 settle the floor themselves
+        assert isinstance(await service.begin_beat(AGENT, THREAD, "listen"), BeatTicket)
+        assert floor.held == "capture"  # and it neither took nor released anything
+
+
+# -- repair of L4b2b1: a call whose build makes no move settles the mute it read too (A74(j)) ----------------------------------------
+
+
+async def test_the_pause_another_agents_begin_beat_settles_names_begin_beat_and_the_call_still_answers_none(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    seen = _watch(world, monkeypatch)
+    world.hearing.muted_agents.add(AGENT)  # the lesson's agent is muted; the caller is another agent, who is not
+    published, announced = len(world.records.published), len(world.events.sent)
+    assert _read_lesson(world, lesson_id)["pauses"] == []  # premise: nothing has seen the mute yet
+
+    answer = await world.service.begin_beat(OTHER_AGENT, THREAD, "listen")
+
+    assert answer is None  # her tool runs as S0 and S1 do: not a refusal, though a pause was written
+    assert _read_lesson(world, lesson_id)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}]
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # written and published, never announced
+    assert seen.reserved == [] and _held(world) == set() and world.service._beats.live.ticket is None  # it reserved and began nothing
+    written = _written(world)
+    assert (await world.service.snapshot())["paused"] == PAUSED and _written(world) == written  # one entry for the one mute
+    assert await world.service.begin_beat(OTHER_AGENT, THREAD, "play") is None and _written(world) == written
+
+
+async def test_an_observe_muted_whose_lesson_is_not_hers_by_the_time_the_lock_is_taken_settles_the_mute_it_read_and_answers_none(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = (await _start(world, retention_check=False))["lesson_id"]
+    beats = world.service._beats
+    real_step, reached, release, gated = beats._step, asyncio.Event(), asyncio.Event(), []
+
+    async def gate_the_first_call(*args: Any, **kwargs: Any) -> Any:
+        if not gated:
+            gated.append(True)
+            reached.set()
+            await release.wait()
+        return await real_step(*args, **kwargs)
+
+    monkeypatch.setattr(beats, "_step", gate_the_first_call)
+    task = asyncio.create_task(world.service.observe_muted(AGENT, THREAD))  # hers, so the check before the lock passes
+    await asyncio.wait_for(reached.wait(), 5)
+    assert isinstance(await world.service.end(first), dict)  # then it ends, and another agent's lesson takes its place
+    second = (await _start(world, agent_id=OTHER_AGENT, retention_check=False))["lesson_id"]
+    world.hearing.muted_agents.add(OTHER_AGENT)
+    published, announced = len(world.records.published), len(world.events.sent)
+    release.set()
+
+    assert await asyncio.wait_for(task, 5) is None  # the lesson that is open is not hers
+    assert _read_lesson(world, second)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "observe_muted"}]
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # a pause is written, never announced
+    assert _read_lesson(world, first)["pauses"] == [] and world.service._beats.live.lesson_id == second
+
+
+async def test_taking_back_a_ticket_the_slot_no_longer_holds_settles_the_mute_of_the_lesson_that_is_live(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = (await _start(world, retention_check=False))["lesson_id"]
+    old = await world.service.begin_beat(AGENT, THREAD, "listen")
+    assert isinstance(old, BeatTicket)
+    assert (await world.service.end(first))["status"] == "closed"  # a listen in progress: the lesson closes at once
+    second = (await _start(world, retention_check=False))["lesson_id"]  # another lesson of hers
+    world.hearing.muted_agents.add(AGENT)
+    seen = _watch(world, monkeypatch)
+    published, announced = len(world.records.published), len(world.events.sent)
+
+    await lesson_module._give_back(world.service._beats._step, world.store, old)  # what a cancelled begin_beat does with its ticket
+
+    live = world.service._beats.live
+    assert (live.lesson_id, live.ticket, live.closing) == (second, None, None)  # nothing of the second lesson was cleared or closed
+    assert _read_lesson(world, second)["pauses"] == [{"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}]
+    assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced)  # its mute was settled, by the call
+    assert seen.discarded == [old.reservation] and old.reservation.recording_id not in _held(world)  # and the reservation is discarded
+
+
+# -- repair round 1 of L4b2b1: a ticket taken back settles its mute; an accepted End survives the abandoned-ticket bound -------------
+
+
+@pytest.mark.parametrize("mute", ["first_seen", "unmuted_then_muted", "unchanged"])
+@pytest.mark.parametrize("held", [None, "captain_end", "expired"])
+async def test_taking_a_ticket_back_settles_the_mute_it_read_and_names_begin_beat(
+    world: World, monkeypatch: pytest.MonkeyPatch, held: str | None, mute: str
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    world.config.idle_minutes, world.config.max_minutes = 20, 10 if held == "expired" else 60
+    lesson_id = await _lesson_in(world, "awaiting_attempt", service)
+    world.clock.now = _at(1)
+    ticket = await service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket)
+    earlier: list[dict[str, str]] = []
+    if mute == "unmuted_then_muted":
+        perception.hearing_muted = True
+        world.clock.now = _at(2)
+        assert (await service.snapshot())["paused"] == PAUSED  # a status call saw the mute while the ticket was out
+        earlier = [{"seen_at": _iso(_at(2)), "beat": "attempt", "seen_by": "status"}]
+    if held == "captain_end":
+        assert (await service.end(lesson_id))["status"] == "open"
+    elif held == "expired":
+        world.clock.now = _at(11)
+        assert (await service.snapshot())["status"] == "open"
+    live = service._beats.live
+    assert (live.ticket, live.closing, live.muted_seen) == (ticket, held, mute == "unmuted_then_muted")  # premise
+    perception.hearing_muted = mute == "first_seen"  # what the take-back reads: a mute new to the record, an unmute, or no change
+    world.clock.now = _at(12)
+    seen = _watch(world, monkeypatch)
+    published, announced, active = len(world.records.published), len(world.events.sent), live.active
+
+    await lesson_module._give_back(service._beats._step, world.store, ticket)
+
+    pauses = earlier + ([{"seen_at": _iso(_at(12)), "beat": "attempt", "seen_by": "begin_beat"}] if mute == "first_seen" else [])
+    record = _read_lesson(world, lesson_id)
+    assert record["pauses"] == pauses
+    assert seen.discarded == [ticket.reservation] and _held(world) == set()
+    live = service._beats.live
+    if held is not None:
+        assert (record["status"], record["ended_by"], record["ended_at"]) == (
+            "closed", "captain" if held == "captain_end" else "expired", _iso(_at(12))
+        )
+        assert live is None
+        assert parse_lesson(world.records.published[-1]["content"])["pauses"] == pauses
+        assert (len(world.records.published), len(world.events.sent)) == (published + 1, announced + 1)
+        assert world.events.sent[-1][1]["ended_by"] == record["ended_by"]
+        return
+    assert record["status"] == "open" and (live.ticket, live.closing, live.active) == (None, None, active)  # no beat, and no activity
+    assert live.muted_seen == (mute == "first_seen")
+    assert (len(world.records.published), len(world.events.sent)) == (published + (mute == "first_seen"), announced)  # never announced
+    perception.hearing_muted = True
+    world.clock.now = _at(13)
+    await service.snapshot()
+    again = pauses if mute == "first_seen" else [*pauses, {"seen_at": _iso(_at(13)), "beat": "attempt", "seen_by": "status"}]
+    assert _read_lesson(world, lesson_id)["pauses"] == again  # a mute seen once is one pause; one seen after an unmute is a new one
+
+
+@pytest.mark.parametrize("error", [RuntimeError("the step failed"), asyncio.CancelledError()])
+async def test_a_step_that_fails_after_the_reserve_discards_the_reservation_and_the_failure_reaches_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    beats = world.service._beats
+    real_step = beats._step
+
+    async def failing_step(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(beats, "_step", failing_step)
+    with pytest.raises(type(error)):
+        await world.service.begin_beat(AGENT, THREAD, "listen")
+    monkeypatch.setattr(beats, "_step", real_step)
+
+    assert len(seen.reserved) == 1 and seen.discarded == seen.reserved and _held(world) == set()
+    live = beats.live
+    assert (live.ticket, live.closing) == (None, None) and not beats._lock.locked()
+    assert isinstance(await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, "listen"), 5), BeatTicket)
+
+
+@pytest.mark.parametrize("muted", [False, True])
+@pytest.mark.parametrize("case", ["held_expiry_then_end", "held_end", "held_expiry", "listen"])
+async def test_an_abandoned_beat_closes_the_lesson_as_the_captains_end_when_one_was_held_back_otherwise_as_expired(
+    world: World, tmp_path: Path, caplog: pytest.LogCaptureFixture, case: str, muted: bool
+) -> None:
+    world.config.idle_minutes, world.config.max_minutes = 20, 10 if "expiry" in case else 60
+    log = EventLog(tmp_path / "events.db")
+    await log.start()
+    emitted: list[dict[str, Any]] = []
+    try:
+        router = DurableEventRouter(log)
+        router.bind_loop(asyncio.get_running_loop())
+
+        def emit(event: EventType, data: dict[str, Any]) -> None:
+            emitted.append(copy.deepcopy(data))
+            router.offer({"type": event.value, "data": data, "timestamp": NOW})
+
+        service, perceptions = _with_the_real_hearing_control_for_the_crew(world, emit=emit)
+        lesson_id = await _lesson_in(world, "awaiting_attempt", service)
+        world.clock.now = _at(9)
+        ticket = await service.begin_beat(AGENT, THREAD, "listen" if case == "listen" else "play")
+        assert isinstance(ticket, BeatTicket)
+        if "expiry" in case:
+            world.clock.now = _at(11)  # the maximum ran out at minute 10, while the play was young: the close is held back
+            assert (await service.snapshot())["status"] == "open" and service._beats.live.closing == "expired"
+        if case.endswith("end"):
+            world.clock.now = _at(12 if "expiry" in case else 10)
+            assert (await service.end(lesson_id))["status"] == "open" and service._beats.live.closing == "captain_end"  # accepted
+        perceptions[AGENT].hearing_muted = muted
+        world.clock.now = _at(29, 1)  # the beat began more than the idle minutes ago: abandoned
+
+        with caplog.at_level(logging.ERROR, logger=LOGGER):
+            assert await service.snapshot() is None
+
+        await router.drain(wait_budget_s=5.0)
+        rows = await log.query_structured(category=ROUTED_CATEGORY, event="lesson_changed", limit=50)
+    finally:
+        await log.stop()
+
+    ended_by, ended_at = {
+        "held_expiry_then_end": ("captain", _at(29, 1)), "held_end": ("captain", _at(29, 1)),
+        "held_expiry": ("expired", _at(10)), "listen": ("expired", _at(29)),
+    }[case]  # an accepted End is dated by the check that forces it; an expiry by its deadline
+    pauses = [{"seen_at": _iso(_at(29, 1)), "beat": "attempt", "seen_by": "status"}] if muted else []
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"], record["pauses"]) == ("closed", ended_by, _iso(ended_at), pauses)
+    entry = parse_lesson(world.records.published[-1]["content"])
+    assert (entry["ended_by"], entry["ended_at"], entry["pauses"]) == (ended_by, _iso(ended_at), pauses)
+    stored = [row["data"]["payload"] for row in sorted(rows, key=lambda item: item["id"])]
+    assert stored == emitted and (stored[-1]["status"], stored[-1]["ended_by"]) == ("closed", ended_by)  # the durable log agrees
+    assert service._beats.live is None and _held(world) == {ticket.reservation.recording_id}
+    (error,) = [item.getMessage() for item in caplog.records if item.levelno == logging.ERROR]
+    assert lesson_id in error and ticket.reservation.recording_id in error
+
+
+# -- repair round 2 of L4b2b1: a slot's release never depends on a write ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mute", ["still_on", "lifted"])
+async def test_a_take_back_whose_pause_cannot_be_written_still_clears_the_slot_and_leaves_the_mute_for_the_next_call(
+    world: World, monkeypatch: pytest.MonkeyPatch, mute: str
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    beats = service._beats
+    seen = _watch(world, monkeypatch)
+    reached, release = _park(monkeypatch, world.store, "reserve", after=True)
+    real_step, real_write = beats._step, world.store.write_lesson
+    calls: list[None] = []
+    failed: list[None] = []
+
+    async def step(build: Any, **kwargs: Any) -> Any:
+        answer = await real_step(build, **kwargs)
+        calls.append(None)
+        if len(calls) == 1:
+            perception.hearing_muted = True  # the Captain mutes after the beat began and before the take-back reads the mute
+        return answer
+
+    async def write_failing_once_in_the_take_back(lesson: str, data: dict[str, Any]) -> None:
+        if len(calls) == 1 and not failed:  # the take-back's own move: the pause of the mute it reads
+            failed.append(None)
+            raise OSError("the volume went away")
+        await real_write(lesson, data)
+
+    monkeypatch.setattr(beats, "_step", step)
+    monkeypatch.setattr(world.store, "write_lesson", write_failing_once_in_the_take_back)
+    before = _read_lesson(world, lesson_id)
+    task = asyncio.create_task(service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    assert (len(failed), len(calls)) == (1, 3)  # premise: the begin, the take-back whose write failed, and the clearing that followed
+    live = beats.live
+    assert (live.ticket, live.closing, live.muted_seen) == (None, None, False)  # the slot is clear and the mute is not acknowledged
+    assert _read_lesson(world, lesson_id) == before and _held(world) == set()  # the record as last written; nothing held in the store
+    assert [item.recording_id for item in seen.discarded] == [item.recording_id for item in seen.reserved] and len(seen.reserved) == 1
+    perception.hearing_muted = mute == "still_on"
+    world.clock.now = _at(1)
+    assert (await asyncio.wait_for(service.snapshot(), 5))["status"] == "open"
+    # a mute that lifted before any call read it is never recorded: the observation was lost with the write that failed
+    pauses = [{"seen_at": _iso(_at(1)), "beat": "phrase", "seen_by": "status"}] if mute == "still_on" else []
+    assert _read_lesson(world, lesson_id)["pauses"] == pauses
+    perception.hearing_muted = False
+    assert isinstance(await asyncio.wait_for(service.begin_beat(AGENT, THREAD, "listen"), 5), BeatTicket)  # not busy
+
+
+@pytest.mark.parametrize("failure", [OSError("the volume went away"), asyncio.CancelledError()], ids=["write_fails", "write_cancelled"])
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+async def test_a_held_back_close_whose_take_back_cannot_be_written_keeps_its_ticket_and_the_abandonment_ends_the_lesson(
+    world: World, monkeypatch: pytest.MonkeyPatch, held: str, failure: BaseException
+) -> None:
+    service, _ = _with_the_real_hearing_control(world)
+    world.config.idle_minutes, world.config.max_minutes = 20, 10 if held == "expired" else 60
+    lesson_id = await _lesson_in(world, "awaiting_attempt", service)
+    world.clock.now = _at(1)
+    ticket = await service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket)
+    if held == "captain_end":
+        world.clock.now = _at(2)
+        assert (await service.end(lesson_id))["status"] == "open"
+    else:
+        world.clock.now = _at(11)
+        assert (await service.snapshot())["status"] == "open"
+    assert (service._beats.live.ticket, service._beats.live.closing) == (ticket, held)  # premise
+    seen = _watch(world, monkeypatch)
+    real_write = world.store.write_lesson
+    failed: list[None] = []
+
+    async def write_failing_once(lesson: str, data: dict[str, Any]) -> None:
+        if not failed:
+            failed.append(None)
+            raise failure
+        await real_write(lesson, data)
+
+    monkeypatch.setattr(world.store, "write_lesson", write_failing_once)
+    before = _read_lesson(world, lesson_id)
+    world.clock.now = _at(12)
+
+    await lesson_module._give_back(service._beats._step, world.store, ticket)
+
+    live = service._beats.live
+    assert len(failed) == 1  # premise: the close the take-back ended the lesson with could not be written
+    assert (live.ticket, live.closing) == (ticket, held)  # kept: clearing the slot would lose the held-back close
+    assert _read_lesson(world, lesson_id) == before and seen.discarded == [ticket.reservation] and _held(world) == set()
+    world.clock.now = _at(21, 1)  # the beat began more than the idle minutes ago: abandoned
+
+    assert await service.snapshot() is None
+
+    ended_by, ended_at = ("captain", _at(21, 1)) if held == "captain_end" else ("expired", _at(10))
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", ended_by, _iso(ended_at))
+    assert service._beats.live is None
+
+
+@pytest.mark.parametrize("case", ["before_still_on", "before_lifted", "landed"])
+async def test_a_take_back_whose_write_task_is_cancelled_still_clears_the_slot_and_discards_the_reservation(
+    world: World, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    service, perception = _with_the_real_hearing_control(world)
+    lesson_id = (await service.start(**{**START_ARGS, "retention_check": False}))["lesson_id"]
+    beats = service._beats
+    seen = _watch(world, monkeypatch)
+    reached, release = _park(monkeypatch, world.store, "reserve", after=True)
+    real_step, real_write = beats._step, world.store.write_lesson
+    calls: list[None] = []
+    cancelled: list[None] = []
+
+    async def step(build: Any, **kwargs: Any) -> Any:
+        answer = await real_step(build, **kwargs)
+        calls.append(None)
+        if len(calls) == 1:
+            perception.hearing_muted = True  # the Captain mutes after the beat began and before the take-back reads the mute
+        return answer
+
+    async def write_cancelled_once_in_the_take_back(lesson: str, data: dict[str, Any]) -> None:
+        if len(calls) == 1 and not cancelled:  # the take-back's own move: the pause of the mute it reads
+            cancelled.append(None)
+            if case == "landed":
+                await real_write(lesson, data)
+            raise asyncio.CancelledError
+        await real_write(lesson, data)
+
+    monkeypatch.setattr(beats, "_step", step)
+    monkeypatch.setattr(world.store, "write_lesson", write_cancelled_once_in_the_take_back)
+    before = _read_lesson(world, lesson_id)
+    task = asyncio.create_task(service.begin_beat(AGENT, THREAD, "listen"))
+
+    await _cancelled_while_parked(task, reached, release)
+
+    assert len(cancelled) == 1  # premise: the write task of the take-back's own move was cancelled
+    live = beats.live
+    assert (live.ticket, live.closing) == (None, None)  # the slot is clear, so the next beat is not busy
+    assert [item.recording_id for item in seen.discarded] == [item.recording_id for item in seen.reserved] and len(seen.reserved) == 1
+    assert _held(world) == set() and not beats._lock.locked()
+    pause = {"seen_at": NOW_ISO, "beat": "phrase", "seen_by": "begin_beat"}
+    if case == "landed":
+        assert _read_lesson(world, lesson_id)["pauses"] == [pause]  # the write landed before it was cancelled: held in memory too
+        assert live.muted_seen
+    else:
+        assert _read_lesson(world, lesson_id) == before and not live.muted_seen  # as last written; the mute is left for the next call
+        perception.hearing_muted = case == "before_still_on"
+        world.clock.now = _at(1)
+        assert (await asyncio.wait_for(service.snapshot(), 5))["status"] == "open"
+        pauses = [{"seen_at": _iso(_at(1)), "beat": "phrase", "seen_by": "status"}] if case == "before_still_on" else []
+        assert _read_lesson(world, lesson_id)["pauses"] == pauses
+    perception.hearing_muted = False
+    assert isinstance(await asyncio.wait_for(service.begin_beat(AGENT, THREAD, "listen"), 5), BeatTicket)
+
+
+@pytest.mark.parametrize(
+    ("failures", "calls", "cleared"),
+    [
+        ((RuntimeError,), 2, True),  # the loop goes on to the clearing after a step that raised
+        ((RuntimeError, asyncio.CancelledError), 2, False),  # both fail: nothing is raised and the reservation is still discarded
+        ((), 1, True),  # a take-back that worked is the last step
+    ],
+    ids=["first_raises", "both_fail", "first_works"],
+)
+async def test_the_take_back_goes_on_after_a_step_that_failed_and_stops_after_one_that_worked(
+    world: World, monkeypatch: pytest.MonkeyPatch, failures: tuple[type[BaseException], ...], calls: int, cleared: bool
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watch(world, monkeypatch)
+    ticket = await world.service.begin_beat(AGENT, THREAD, "listen")
+    assert isinstance(ticket, BeatTicket)
+    real_step = world.service._beats._step
+    asked: list[None] = []
+
+    async def spy(build: Any, **kwargs: Any) -> Any:
+        asked.append(None)
+        if len(asked) <= len(failures):
+            raise failures[len(asked) - 1]("the step failed")
+        return await real_step(build, **kwargs)
+
+    await lesson_module._give_back(spy, world.store, ticket)
+
+    assert len(asked) == calls
+    assert (world.service._beats.live.ticket is None) == cleared
+    assert seen.discarded == [ticket.reservation] and _held(world) == set()
