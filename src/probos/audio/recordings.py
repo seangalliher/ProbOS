@@ -231,6 +231,8 @@ class RecordingStore(Protocol):
 
     async def audio_path(self, recording_id: str) -> Path: ...
 
+    async def audio_size(self, recording_id: str) -> int: ...
+
     async def remove_by_captain(self, recording_id: str, *, at: float | datetime) -> RemoveOutcome: ...
 
     async def reconcile(self) -> ReconcileReport: ...
@@ -401,6 +403,10 @@ class FilesystemRecordingStore:
     async def audio_path(self, recording_id: str) -> Path:
         """The WAV's path, or ``RecordingRemoved`` / ``RecordingNotFound``."""
         return await self._run(self._files.audio_path, recording_id)
+
+    async def audio_size(self, recording_id: str) -> int:
+        """The WAV's size in bytes, with the errors of ``audio_path``."""
+        return await self._run(self._files.audio_size, recording_id)
 
     async def remove_by_captain(self, recording_id: str, *, at: float | datetime) -> RemoveOutcome:
         """Tombstone the sidecar, then unlink the WAV. Only the Captain's route calls this.
@@ -754,6 +760,13 @@ class _RecordingFiles:
         if not os.path.isfile(wav):
             raise RecordingNotFound(f"{recording_id}: its audio file is missing")
         return Path(wav)
+
+    def audio_size(self, recording_id: str) -> int:
+        path = self.audio_path(recording_id)
+        try:
+            return os.path.getsize(path)
+        except OSError as exc:
+            raise RecordingNotFound(f"{recording_id}: its audio file cannot be read ({exc})") from exc
 
     def remove(self, recording_id: str, at: float | datetime) -> RemoveOutcome:
         removed_at = _iso_utc(at)

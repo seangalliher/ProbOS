@@ -8,7 +8,9 @@ no call takes verdict text, so nothing else can reach it. The pending takes live
 
 A take starts when it is requested: the tool opens it right before it plays. The record keeps the note events as sent, the intent
 with its defaults filled, the performer's rules and curve hashes, and the host's setup. It keeps no audio, no audio path, no curve
-point and no plug-in state, and its ``recording`` stays null until S2 decides what a recording is.
+point and no plug-in state, and its ``recording`` stays null until S2 decides what a recording is. When the Captain removes a recording
+(AD-1378 S2), the lesson service has the take's ``recording`` marked removed through ``mark_recording_removed``: the one other
+write to a take's record, which keeps its figures and its verdict.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from probos.audio.expressive.phrase import Phrase
 from probos.skills.violin.intent import Interpretation
@@ -56,6 +58,8 @@ _UNTITLED = "untitled phrase"
 _PAGE = 200  # the thread store's own page size
 _ERROR_LOG_CHARS = 300
 _BLANKS = re.compile(r"\s+")
+_TAKE_PATH = re.compile(r"creative/(?P<callsign>[^/\\]+)/(?P<slug>music-take-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8})\.md")
+_JSON_BLOCK = re.compile(r"^```json\r?\n(.*?)\r?\n```[ \t]*\r?$", re.MULTILINE | re.DOTALL)
 
 
 class ThreadMessage(Protocol):
@@ -88,7 +92,23 @@ class ThreadReader(Protocol):
 class RecordWriter(Protocol):
     """``CreativeOutputWriter.publish``: writes ``creative/{author_callsign}/{topic_slug}.md`` and returns that path."""
 
-    async def publish(self, author_callsign: str, topic_slug: str, content: str, *, medium: str, skill_id: str) -> str: ...
+    async def publish(
+        self,
+        author_callsign: str,
+        topic_slug: str,
+        content: str,
+        *,
+        medium: str,
+        skill_id: str,
+        department: str = "",
+        classification: str | None = None,
+    ) -> str: ...
+
+
+class RecordReader(Protocol):
+    """``RecordsStore.read_entry``: the entry at ``path`` as ``{"frontmatter", "content", "path"}``, or ``None``."""
+
+    async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> dict[str, Any] | None: ...
 
 
 class CallsignSource(Protocol):
@@ -268,6 +288,38 @@ def _render(record: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _standing_of(entry: Mapping[str, Any]) -> dict[str, str] | None:
+    """The classification and department an entry already has, as the keywords ``publish`` takes to keep them, or ``None``.
+
+    ``None`` when the standing cannot be read safely, so a mark would have to guess it: frontmatter that is not a mapping or
+    is empty (the store reads an entry whose frontmatter does not parse as ``{}``, which is private), no ``classification``, or a
+    ``department`` classification without a text department. A classification that is present but empty or not text reads as
+    ``private`` (BF-966), so it is kept as ``private`` rather than let ``publish`` fall back to its default."""
+    frontmatter = entry.get("frontmatter")
+    if not isinstance(frontmatter, Mapping) or "classification" not in frontmatter:
+        return None
+    value = frontmatter["classification"]
+    standing = {"classification": value if isinstance(value, str) and value else "private"}
+    department = frontmatter.get("department")
+    if isinstance(department, str) and department:
+        standing["department"] = department
+    elif standing["classification"] == "department":
+        return None
+    return standing
+
+
+def _take_of(text: str) -> dict[str, Any] | None:
+    """The take record in an entry's Markdown (the one fenced ``json`` block ``_render`` writes), or ``None``."""
+    blocks = _JSON_BLOCK.findall(text)
+    if len(blocks) != 1:
+        return None
+    try:
+        record = json.loads(blocks[0])
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) and record.get("format") == _FORMAT and record.get("v") == _VERSION else None
+
+
 def _is_captain_words(message: ThreadMessage) -> bool:
     """A ``role == "captain"`` row whose ``metadata`` is a mapping with no ``source`` or one of ``CAPTAIN_SOURCES``."""
     if message.role != CAPTAIN_ROLE:
@@ -320,6 +372,10 @@ class PracticeRecordService:
     thread after the take ended (a request counts whether or not it later sounds), each cut to 2,000 characters. It is bound
     when the next take is requested in that thread: a take with no such request stays pending. A verdict window that cannot
     be read to its start leaves the record pending. Callsigns are not validated here: the records store bounds the path.
+
+    ``records`` (``runtime.records_store``) is read by ``mark_recording_removed`` and ``verdict_status`` only, which AD-1378 S2's
+    lesson service calls when the Captain removes a recording and when a restart closes a lesson; a service built without it
+    cannot mark a take record, and ``verdict_status`` answers ``None``.
     """
 
     def __init__(
@@ -329,13 +385,16 @@ class PracticeRecordService:
         callsigns: CallsignSource,
         *,
         clock: Callable[[], float] = time.time,
+        records: RecordReader | None = None,
     ) -> None:
         self._writer = writer
         self._threads = threads
         self._callsigns = callsigns
         self._clock = clock
+        self._records = records
         self._pending: dict[str, list[_Written]] = {}
         self._publishing: dict[str, list[Take]] = {}  # closed takes whose write has not ended: not yet in ``_pending``
+        self._removals: dict[str, dict[str, dict[str, str]]] = {}  # record path -> recording id -> the removal's fields
 
     async def open_take(
         self,
@@ -418,8 +477,80 @@ class PracticeRecordService:
         """Drop a take that never sounded (busy, no host, no instrument): nothing is written, now or later."""
         take.settled = True
 
-    async def _write(self, callsign: str, slug: str, record: dict[str, Any]) -> str:
-        return await self._writer.publish(callsign, slug, _render(record), medium=MEDIUM, skill_id=SKILL_ID)
+    async def mark_recording_removed(self, record_path: str, recording_id: str, *, at: str, note: str) -> bool:
+        """Mark the recording of the take record at ``record_path`` as removed by the Captain, and change nothing else.
+
+        The take's ``recording`` keeps its figures and gains ``status: "removed"``, ``removed_by_captain_at`` (``at``, the time
+        the recording's sidecar holds) and ``removed_note`` (``note``); the verdict, the measured figures and every other field
+        stay as they were, and so do the entry's classification and department (it is republished with its own, not the writer's
+        defaults). ``True`` when the record was rewritten, ``False`` when there was nothing to rewrite: no such entry,
+        not a take record, no recording or another one, or already marked. A later write of the same record (the binding of its
+        verdict, or a restore) carries the mark too, so a pending take never brings the recording back. ``ValueError`` for a path
+        that is not a take record's, ``RuntimeError`` for a service built without a records reader; a failed read or write
+        propagates.
+        """
+        found = _TAKE_PATH.fullmatch(record_path) if isinstance(record_path, str) else None
+        if found is None:
+            raise ValueError(f"not a take record path: {record_path!r}")
+        if self._records is None:
+            raise RuntimeError("the practice record service has no records reader, so it cannot mark a take record")
+        removal = {"status": "removed", "removed_by_captain_at": at, "removed_note": note}
+        self._removals.setdefault(record_path, {})[recording_id] = removal
+        entry = await self._records.read_entry(record_path, CAPTAIN_ROLE)
+        record = None if entry is None else _take_of(entry["content"])
+        if record is None:
+            logger.warning(
+                "AD-1378: the take record at %s is missing or is not a take record, so its recording is not marked as removed",
+                record_path,
+            )
+            return False
+        ref = record.get("recording")
+        if not isinstance(ref, dict) or ref.get("recording_id") != recording_id:
+            return False
+        if all(ref.get(key) == value for key, value in removal.items()):
+            return False
+        standing = _standing_of(entry)
+        if standing is None:
+            logger.warning(
+                "AD-1378: the take record at %s has a classification that cannot be read safely, so it is not rewritten and "
+                "still shows the recording as kept",
+                record_path,
+            )
+            return False
+        await self._write(found["callsign"], found["slug"], {**record, "recording": {**ref, **removal}}, standing=standing)
+        return True
+
+    async def verdict_status(self, record_path: str) -> Literal["pending", "bound", "none"] | None:
+        """The verdict status the take record at ``record_path`` shows now, read from its Ship's Records entry.
+
+        Read-only and never raises: ``None`` when this service has no records reader, there is no such entry, it is not a take
+        record, its status is not ``pending``, ``bound`` or ``none``, or the read failed (a WARNING).
+        """
+        if self._records is None:
+            return None
+        try:
+            entry = await self._records.read_entry(record_path, CAPTAIN_ROLE)
+            record = None if entry is None else _take_of(entry["content"])
+        except Exception:
+            logger.warning("AD-1378: the take record at %s could not be read for its verdict status", record_path, exc_info=True)
+            return None
+        verdict = None if record is None else record.get("verdict")
+        status = verdict.get("status") if isinstance(verdict, dict) else None
+        return status if status in ("pending", "bound", "none") else None
+
+    async def _write(
+        self, callsign: str, slug: str, record: dict[str, Any], *, standing: Mapping[str, str] | None = None
+    ) -> str:
+        record = self._with_removal(f"creative/{callsign}/{slug}.md", record)
+        return await self._writer.publish(
+            callsign, slug, _render(record), medium=MEDIUM, skill_id=SKILL_ID, **(standing or {})
+        )
+
+    def _with_removal(self, path: str, record: dict[str, Any]) -> dict[str, Any]:
+        ref = record.get("recording")
+        recording_id = ref.get("recording_id") if isinstance(ref, dict) else None
+        removal = self._removals.get(path, {}).get(recording_id) if isinstance(recording_id, str) else None
+        return record if removal is None else {**record, "recording": {**ref, **removal}}
 
     def _hold(self, thread_id: str, takes: Iterable[_Written]) -> None:
         # Oldest request first, whatever order the writes ended in, so the cap drops the oldest take.

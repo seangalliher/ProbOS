@@ -1050,6 +1050,33 @@ async def test_removed_recording_audio_path_refused(store, root, monkeypatch):
         await store.audio_path(lost.recording_id)
 
 
+async def test_audio_size_is_the_size_of_the_committed_file(store, root, monkeypatch):
+    meta = await _record(store)
+    size = await store.audio_size(meta.recording_id)
+    assert size == _wav_of(root, meta).stat().st_size == meta.bytes and size > 0
+    for unknown in ("rec-20261129T180000Z-ffffffff", "../x", "", None):
+        with pytest.raises(RecordingNotFound):
+            await store.audio_size(unknown)  # type: ignore[arg-type]
+    gone = await _record(store, beat="model")
+    _wav_of(root, gone).unlink()
+    with pytest.raises(RecordingNotFound):  # the same refusal as audio_path: no file, no tombstone
+        await store.audio_size(gone.recording_id)
+    real_getsize = recordings_module.os.path.getsize
+
+    def refuse(path):
+        if str(path).endswith(f"{meta.recording_id}.wav"):
+            raise OSError("cannot stat")
+        return real_getsize(path)
+
+    monkeypatch.setattr(recordings_module.os.path, "getsize", refuse)
+    with pytest.raises(RecordingNotFound):  # a file that goes between the check and the stat
+        await store.audio_size(meta.recording_id)
+    monkeypatch.undo()
+    assert await store.remove_by_captain(meta.recording_id, at=T0) == "removed"
+    with pytest.raises(RecordingRemoved):
+        await store.audio_size(meta.recording_id)
+
+
 async def test_remove_outcomes_and_the_time_it_records(store, root):
     meta = await _record(store)
     with pytest.raises(TypeError):

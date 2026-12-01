@@ -1,0 +1,105 @@
+"""AD-1378 S2 (#1935), L4b1: who may remove a recording, and what the floor, the recording store and the lesson service may
+import (contract D9, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax
+tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test first shows its scan finding
+the forms it must catch in a sample, and the real file it is about.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src" / "probos"
+LESSON = "skills/violin/lesson.py"
+ROUTE = "routers/lessons.py"
+NO_SKILL_OR_ROUTER = ("probos.skills", "probos.routers")
+
+
+def _imported(source: str) -> set[str]:
+    """Every module a source text imports; ``from a import b`` names ``a`` and ``a.b`` (b may be a submodule)."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative imports are not used here"
+            module = node.module or ""
+            names |= {module, *(f"{module}.{alias.name}" for alias in node.names)}
+    return names
+
+
+def _under(names: set[str], prefixes: tuple[str, ...]) -> list[str]:
+    return sorted(name for name in names if any(name == prefix or name.startswith(prefix + ".") for prefix in prefixes))
+
+
+def _uses(tree: ast.AST, name: str) -> list[ast.AST]:
+    """Each use of ``name``: a call, a callable handed on (``run_in_executor(None, store.remove_by_captain)``), a bare name
+    or a ``getattr`` string. A ``def`` of it is not a use."""
+    return [
+        node
+        for node in ast.walk(tree)
+        if (isinstance(node, ast.Attribute) and node.attr == name)
+        or (isinstance(node, ast.Name) and node.id == name)
+        or (isinstance(node, ast.Constant) and node.value == name)
+    ]
+
+
+def _functions_holding(tree: ast.AST, nodes: list[ast.AST]) -> set[str]:
+    """The names of the functions that contain any of ``nodes``."""
+    return {
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(node in nodes for node in ast.walk(fn))
+    }
+
+
+def _trees() -> dict[str, ast.AST]:
+    files = sorted(SRC.rglob("*.py"))
+    assert len(files) > 500  # premise: the scan reads the real tree
+    return {path.relative_to(SRC).as_posix(): ast.parse(path.read_text(encoding="utf-8")) for path in files}
+
+
+def test_only_the_route_removes_recordings() -> None:
+    sample = ast.parse(
+        "store.remove_by_captain(x)\n"
+        "async def f(self):\n    await self._store.remove_by_captain(x)\n"
+        "loop.run_in_executor(None, store.remove_by_captain, x)\n"
+        "getattr(store, 'remove_by_captain')\n"
+        "def remove_by_captain(self): ...\n"
+    )
+    assert len(_uses(sample, "remove_by_captain")) == 4  # premise: every form of a call or a handed-on callable, and not a def
+
+    trees = _trees()
+    removers = {rel: _uses(tree, "remove_by_captain") for rel, tree in trees.items()}
+    removers = {rel: uses for rel, uses in removers.items() if uses}
+    assert set(removers) == {LESSON}  # the store defines it; only the lesson service calls it
+    assert len(removers[LESSON]) == 1
+    assert _functions_holding(trees[LESSON], removers[LESSON]) == {"remove_recordings"}  # not an expiry, not a reconcile, not a tool
+
+    callers = {rel: _uses(tree, "remove_recordings") for rel, tree in trees.items()}
+    callers = {rel: uses for rel, uses in callers.items() if uses}
+    assert set(callers) <= {LESSON, ROUTE}  # the Captain's route (L5) is the one caller outside the service's own delegation
+    assert _functions_holding(trees[LESSON], callers[LESSON]) == {"remove_recordings"}  # the facade handing it to its history
+
+
+def test_floor_and_recordings_import_no_skill_or_router() -> None:
+    assert _under(_imported("from probos.skills.violin import lesson\nimport probos.routers.lessons\n"), NO_SKILL_OR_ROUTER) == [
+        "probos.routers.lessons", "probos.skills.violin", "probos.skills.violin.lesson",
+    ]  # premise: the scan sees both forms of import
+    assert _under(_imported("def f():\n    from probos.skills import violin\n"), NO_SKILL_OR_ROUTER) == [
+        "probos.skills", "probos.skills.violin",
+    ]  # and one inside a function
+    for name in ("floor.py", "recordings.py"):
+        path = SRC / "audio" / name
+        assert path.is_file(), name
+        assert _under(_imported(path.read_text(encoding="utf-8")), NO_SKILL_OR_ROUTER) == [], name
+
+
+def test_skill_lesson_imports_no_router() -> None:
+    assert _under(_imported("if TYPE_CHECKING:\n    from probos.routers import lessons\n"), ("probos.routers",)) == [
+        "probos.routers", "probos.routers.lessons",
+    ]  # premise: a type-only import counts too
+    imported = _imported((SRC / LESSON).read_text(encoding="utf-8"))
+    assert "probos.audio.recordings" in imported  # premise: it is the right file, and it reaches the store through its module
+    assert _under(imported, ("probos.routers",)) == []

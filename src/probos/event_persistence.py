@@ -83,6 +83,9 @@ DECLARATIONS: Mapping[str, Persistence] = MappingProxyType({
     # AD-1378 S1: when the Captain muted hearing, and each time his instrument input was opened
     "HEARING_MUTE_CHANGED": _DURABLE,
     "HEARING_LISTENING_CHANGED": _DURABLE,
+    # AD-1378 S2: when a lesson the Captain started was open, and each recording he removed
+    "LESSON_CHANGED": _DURABLE,
+    "LESSON_RECORDINGS_REMOVED": _DURABLE,
     # Written by an owner, so the router skips them (OWNER_RECORDS).
     "CONSENSUS": _DURABLE,
     "AGENT_WIRED": _DURABLE,

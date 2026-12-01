@@ -489,6 +489,10 @@ class EventType(str, Enum):
     HEARING_MUTE_CHANGED = "hearing_mute_changed"  # AD-1378 S1
     HEARING_LISTENING_CHANGED = "hearing_listening_changed"  # AD-1378 S1
 
+    # ── Lessons (AD-1378 S2) ───────────────────────────────────────
+    LESSON_CHANGED = "lesson_changed"  # AD-1378 S2
+    LESSON_RECORDINGS_REMOVED = "lesson_recordings_removed"  # AD-1378 S2
+
     # ── Crew Development (AD-507) ──────────────────────────────────
     CURRICULUM_MODULE_QUERIED = "curriculum_module_queried"  # AD-507
 
