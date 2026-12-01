@@ -4,12 +4,14 @@ The hearing and synth tools may not import ``probos.skills.violin`` (S1's bounda
 that cross between them and the lesson service live here. This module imports nothing from the skill, the routers or any
 package of this repository but ``probos.audio.recordings``, which imports only the standard library: the beat ticket holds the
 store's ``Reservation`` (contract A38, A77, D-L4-1). L4b2a holds the one type the service's controls answer with; L4b2b1 adds
-the beat ticket, the feedback block, the take fields and the sentences her tools are offered with, and the ``LessonPort``
-protocol joins them with L4b2b3, once the completions it names exist.
+the beat ticket, the feedback block, the take fields and the sentences her tools are offered with, L4b2b3a lets the feedback
+carry the measured block of the call that measures (A110), and the ``LessonPort`` protocol joins them with L4b2b3b, once the
+completions it names exist.
 """
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -61,20 +63,26 @@ class BeatTicket:
 @dataclass(frozen=True)
 class LessonFeedback:
     """What the service says to a tool about its call, for the ``lesson`` block of the tool's result (D12, D22-2): the plain
-    sentence about what comes next, and whether this call's audio was recorded."""
+    sentence about what comes next, whether this call's audio was recorded and, for the one call that measures something her
+    tool reports (the listen of the model beat, which compares her attempt with the model), the measured block (section 5, A110)."""
 
     next_sentence: str
     recorded: bool
+    measured: Mapping[str, Any] | None = None
 
     def as_result(self) -> dict[str, Any]:
         """The ``lesson`` block: ``next``, ``records_audio`` (always true inside a lesson), ``recorded`` (this call, and a field
-        of this block only, A86) and the pinned ``recording_note``."""
-        return {
+        of this block only, A86) and the pinned ``recording_note``; then ``measured`` (a deep copy of the whole measured block,
+        its ``note`` included), only when there is one, so every other block is the same as it was without the field (A110)."""
+        block: dict[str, Any] = {
             "next": self.next_sentence,
             "records_audio": True,
             "recorded": self.recorded,
             "recording_note": LESSON_OPEN_NOTE,
         }
+        if self.measured is not None:
+            block["measured"] = copy.deepcopy(dict(self.measured))
+        return block
 
 
 @dataclass(frozen=True)

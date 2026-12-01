@@ -1,10 +1,12 @@
-"""AD-1378 S2 L4b2b2 (#1935): what a finished listen is to the lesson record, the pure functions of ``lesson_beats`` (contract
-section 5, A90, A93, A100 to A102).
+"""AD-1378 S2 L4b2b2 and L4b2b3a (#1935): what a finished beat is to the lesson record, the pure functions of ``lesson_beats`` (contract
+section 5, A90, A93, A100 to A102, A116, A122, A128).
 
 The heard material is S1's own: ``HeardPhrase`` built by ``segment`` from the fixture tracks of ``ad1378_hearing_tracks.json``
 (its ``two_phrases`` track gives ``extra_phrases``), the ``ListenReply`` and ``ListenOutcome`` of the real modules, and the tool's
 result as the real ``_Call.settle`` builds it, so a change of S1's shape fails here. Every transition is the real
-``LessonMachine``'s. The helpers at the top are shared with the service's tests.
+``LessonMachine``'s. What a beat measures is S1's own ``compare_attempt`` and S2's ``lesson_stats`` over those phrases; the notes she
+played are S0's ``Note`` objects or the ``PlayedNote`` objects rebuilt from the record. The helpers at the top are shared with the
+service's tests.
 """
 
 from __future__ import annotations
@@ -19,22 +21,32 @@ from typing import Any
 
 import pytest
 
+from probos.audio.expressive.phrase import Note
 from probos.audio.floor import FloorGrant
+from probos.audio.hearing.compare import NoteRef, compare_attempt
 from probos.audio.hearing.features import FrameTrack, HeardNote, HeardPhrase, segment
 from probos.audio.hearing.listener import ListenOutcome
 from probos.audio.hearing.protocol import ListenReply, RecordingFailed, RecordingWritten, ReplyAnalysis, ReplyWindow
 from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
 from probos.skills.violin.lesson_beats import (
     EARLIER_CREW_SENTENCE,
+    MEASURED_NOTE,
+    METHOD,
+    PlayedNote,
     first_beat_stored,
+    heard_phrase,
+    last_measured,
     lesson_next,
     listen_block,
     listen_event,
+    measure,
+    played_notes,
     with_failure,
     with_listen,
 )
 from probos.skills.violin.lesson_record import recording_ref
 from probos.skills.violin.lesson_state import NEXT_SENTENCES, Event, LessonMachine, Transition
+from probos.skills.violin.progress import lesson_stats
 from probos.tools import hearing_tool
 
 TRACKS = json.loads((Path(__file__).parent / "fixtures" / "ad1378_hearing_tracks.json").read_text(encoding="utf-8"))
@@ -485,6 +497,217 @@ def test_the_earlier_crew_sentence_template_claims_no_capability_and_has_no_unfi
     assert not _CAPABILITY_GAP_RE.search(EARLIER_CREW_SENTENCE.format(who="An earlier crew", count=2, plural="s", label=LABEL, date="2026-11-28"))
 
 
+# -- what a beat measures (A90, A116, A122, A128) ----------------------------------------------------------------------------------
+
+
+def a_stored_attempt(*notes: tuple[int, float, float]) -> dict[str, Any]:
+    """An attempt block as ``complete_play`` will store it: only the notes of it matter here (``{"pitch", "start_s", "dur_s"}``)."""
+    return {"take_id": "take-a", "notes": [{"pitch": pitch, "start_s": start, "dur_s": dur} for pitch, start, dur in notes]}
+
+
+# The two-note phrase S1 hears in the ``slurred`` track (A4 then B4), and what she plays of it: right, one note wrong, one missed,
+# one extra, and a different tempo.
+MODEL = heard_by("slurred")[0]
+RIGHT = ((69, 0.0, 0.5), (71, 0.5, 0.5))
+WRONG_PITCH = ((69, 0.0, 0.5), (72, 0.5, 0.5))
+MISSED = ((69, 0.0, 0.5),)
+EXTRA = ((69, 0.0, 0.5), (71, 0.5, 0.5), (74, 1.0, 0.5))
+SLOW = ((69, 0.0, 0.5), (71, 0.62, 0.5))
+AGAINST = {"lesson_id": LESSON, "round": 1, "beat": "model", "listen_id": "listen-2"}
+
+
+def as_s0_notes(played: tuple[tuple[int, float, float], ...]) -> list[Note]:
+    """The notes S0's own ``Note`` holds for a phrase she plays: what ``complete_play`` will measure before they are stored."""
+    return [Note(pitch, index, 1.0, 80, start, dur) for index, (pitch, start, dur) in enumerate(played)]
+
+
+def test_a_stored_attempt_is_rebuilt_as_note_refs_and_what_is_missing_is_no_notes() -> None:
+    rebuilt = played_notes(a_stored_attempt(*WRONG_PITCH))
+
+    assert rebuilt == (PlayedNote(69, 0.0, 0.5), PlayedNote(72, 0.5, 0.5))
+    assert all(isinstance(note, NoteRef) for note in rebuilt)  # S1's protocol: stored dicts would not satisfy it
+    assert (rebuilt[1].pitch, rebuilt[1].start_s, rebuilt[1].dur_s) == (72, 0.5, 0.5)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        rebuilt[0].pitch = 70  # type: ignore[misc]
+    assert played_notes({"notes": []}) == played_notes({}) == played_notes({"notes": None}) == played_notes(None) == ()  # nothing to measure
+    assert played_notes("not a block") == ()  # type: ignore[arg-type]
+    with pytest.raises(KeyError):  # a note that lacks a figure is the caller's to guard against, never a guess
+        played_notes({"notes": [{"pitch": 69, "start_s": 0.0}]})
+    record = a_record(a_round(1, attempt=a_stored_attempt(*RIGHT)))
+    assert played_notes(record["rounds"][0]["attempt"]) == (PlayedNote(69, 0.0, 0.5), PlayedNote(71, 0.5, 0.5))  # as the record holds it
+
+
+@pytest.mark.parametrize(
+    ("track", "which"), [("open_a", 0), ("rebowed", 0), ("slurred", 0), ("blip", 0), ("two_phrases", 0), ("two_phrases", 1)]
+)
+def test_a_stored_heard_list_rebuilds_the_phrase_s1_segmented_exactly(track: str, which: int) -> None:
+    phrase = heard_by(track)[which]
+    stored = json.loads(json.dumps([dataclasses.asdict(note) for note in phrase.notes]))  # as lesson.json holds it: through JSON
+
+    rebuilt = heard_phrase(stored)
+
+    assert rebuilt == phrase  # every note, and ``start_s`` and ``end_s`` as ``segment`` derives them (A90, A101)
+    assert (rebuilt.start_s, rebuilt.end_s) == (phrase.notes[0].start_s, phrase.notes[-1].start_s + phrase.notes[-1].dur_s)
+    assert all(isinstance(note, HeardNote) for note in rebuilt.notes) and rebuilt.notes == phrase.notes
+
+
+def test_a_list_that_is_not_a_heard_phrase_is_refused_and_the_rounded_fixture_notes_are_not_one() -> None:
+    with pytest.raises(ValueError):
+        heard_phrase([])  # a phrase holds at least one note
+    note = dataclasses.asdict(MODEL.notes[0])
+    with pytest.raises(TypeError):
+        heard_phrase([{**note, "extra": 1}])  # a field S1's note does not have
+    with pytest.raises(TypeError):
+        heard_phrase([{key: value for key, value in note.items() if key != "timed_by"}])  # one it lacks
+    # ``ad1378_s2_comparisons.json`` predates the two fields (A116): its heard notes are not ones ``HeardNote(**d)`` can rebuild.
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "ad1378_s2_comparisons.json").read_text(encoding="utf-8"))
+    assert {"pitch_spread_cents", "timed_by"}.isdisjoint(fixture["phrase"]["heard"][0])  # premise
+    with pytest.raises(TypeError):
+        heard_phrase(fixture["phrase"]["heard"])
+
+
+def test_a_measured_block_is_section_5s_and_the_same_for_s0_notes_and_for_notes_rebuilt_from_the_record() -> None:
+    for played in (RIGHT, WRONG_PITCH, MISSED, EXTRA, SLOW):
+        from_s0 = measure(MODEL, as_s0_notes(played), AGAINST)  # before the take is closed: S0's own objects
+        from_record = measure(MODEL, played_notes(a_stored_attempt(*played)), AGAINST)  # later: rebuilt from what the record stored
+
+        assert from_s0 == from_record
+        assert list(from_s0) == ["against", "method", "comparison", "stats", "note"]  # section 5's keys, in its order
+        comparison = compare_attempt(MODEL, as_s0_notes(played))  # S1's own answer, asked directly
+        assert from_s0["comparison"] == comparison.as_record()  # unchanged: ``Comparison.as_record()``
+        assert from_s0["stats"] == lesson_stats(MODEL.notes, as_s0_notes(played), comparison.as_record())
+        assert list(from_s0["stats"]) == [
+            "n_model", "wrong_notes", "missed", "extra", "note_errors", "note_accuracy", "median_abs_onset_ms", "max_abs_onset_ms",
+            "tempo_ratio", "median_abs_ioi_error_pct", "median_abs_cents_incl_captain_intonation",
+        ]
+        assert json.loads(json.dumps(from_s0)) == from_s0  # plain JSON types only: it goes into lesson.json and a take record whole
+    assert measure(MODEL, as_s0_notes(RIGHT), AGAINST)["against"] == AGAINST and measure(MODEL, as_s0_notes(RIGHT), AGAINST)["against"] is not AGAINST
+
+
+def test_the_method_and_the_note_are_section_5s_words() -> None:
+    block = measure(MODEL, as_s0_notes(RIGHT), AGAINST)
+
+    assert block["method"] == METHOD == "probos.audio.hearing.compare v1"
+    assert block["note"] == MEASURED_NOTE == "Her notes are exact pitches. A cents figure on a right note is the Captain's intonation, not her error."
+
+
+def test_a_measured_block_counts_the_wrong_the_missed_and_the_extra_note_and_the_tempo() -> None:
+    def stats(played: tuple[tuple[int, float, float], ...]) -> dict[str, Any]:
+        return measure(MODEL, as_s0_notes(played), AGAINST)["stats"]
+
+    right, wrong, missed, extra, slow = stats(RIGHT), stats(WRONG_PITCH), stats(MISSED), stats(EXTRA), stats(SLOW)
+    assert (right["n_model"], right["wrong_notes"], right["missed"], right["extra"], right["note_errors"], right["note_accuracy"]) == (2, 0, 0, 0, 0, 1.0)
+    assert (wrong["wrong_notes"], wrong["missed"], wrong["extra"], wrong["note_errors"], wrong["note_accuracy"]) == (1, 0, 0, 1, 0.5)
+    assert (missed["wrong_notes"], missed["missed"], missed["extra"], missed["note_errors"]) == (0, 1, 0, 1)
+    assert (extra["wrong_notes"], extra["missed"], extra["extra"], extra["note_errors"]) == (0, 0, 1, 1)
+    assert right["median_abs_onset_ms"] == pytest.approx(0.0, abs=1e-6) and slow["median_abs_onset_ms"] == pytest.approx(60.0, abs=1e-6)
+    assert slow["note_errors"] == 0 and slow["tempo_ratio"] == pytest.approx(0.62 / 0.5)  # a slower line is no wrong note, only late ones
+
+
+def test_measuring_changes_no_argument_and_the_block_shares_no_part_of_one() -> None:
+    played, against = as_s0_notes(WRONG_PITCH), copy.deepcopy(AGAINST)
+    before = (copy.deepcopy(MODEL), copy.deepcopy(played), copy.deepcopy(against))
+
+    block = measure(MODEL, played, against)
+
+    assert (MODEL, played, against) == before
+    block["against"]["round"] = 99
+    block["comparison"]["matched"].clear()
+    assert against == AGAINST and measure(MODEL, played, against) == measure(MODEL, as_s0_notes(WRONG_PITCH), AGAINST)  # nor does a call keep any
+
+
+def test_a_model_block_always_carries_attempt_vs_model_and_a_phrase_block_never_does() -> None:
+    item = listened("slurred")
+    figures = measure(item.phrases[0], as_s0_notes(WRONG_PITCH), AGAINST)
+
+    phrase = listen_block(item.result, item.phrases, None, REF)
+    model = listen_block(item.result, item.phrases, None, REF, beat="model", attempt_vs_model=figures)
+    unmeasured = listen_block(item.result, item.phrases, None, REF, beat="model")
+
+    assert "attempt_vs_model" not in phrase and list(phrase) == list(listen_block(item.result, item.phrases, None, REF, beat="phrase"))
+    assert list(model) == [*phrase, "attempt_vs_model"]  # the last key of the block, after the repeat bookkeeping
+    assert model["attempt_vs_model"] == figures and model["attempt_vs_model"] is not figures  # a copy: the block shares nothing with its input
+    assert "attempt_vs_model" in unmeasured and unmeasured["attempt_vs_model"] is None  # A128: always there, None when there was nothing to measure
+    assert {key: value for key, value in model.items() if key != "attempt_vs_model"} == phrase  # and every other field is the same
+    machine = machine_at("listen_ok", "play_ok")
+    stored = with_listen(a_record(a_round(1)), machine.apply(Event("listen_ok", at=AT)), model)
+    assert stored["rounds"][0]["model"]["attempt_vs_model"] == figures
+
+
+def stats_of(errors: Any, onset: Any, **more: Any) -> dict[str, Any]:
+    return {"measured": {"stats": {"note_errors": errors, "median_abs_onset_ms": onset, **more}}}
+
+
+def test_last_measured_is_the_newest_rounds_figures_and_within_a_round_the_retry_over_the_model_over_the_attempt() -> None:
+    attempt, model, retry = stats_of(3, 40.0), {"attempt_vs_model": stats_of(2, 30.0)["measured"]}, stats_of(0, 10.0)
+    assert last_measured(a_record(a_round(1))) is None and last_measured(a_record()) is None  # nothing measured yet
+
+    only_attempt = last_measured(a_record(a_round(1, attempt=attempt)))
+    assert only_attempt == {"round": 1, "beat": "attempt", "stats": attempt["measured"]["stats"]}
+    with_model = last_measured(a_record(a_round(1, attempt=attempt, model=model)))
+    assert (with_model["round"], with_model["beat"], with_model["stats"]["note_errors"]) == (1, "model", 2)
+    with_retry = last_measured(a_record(a_round(1, attempt=attempt, model=model, retry=retry)))
+    assert (with_retry["round"], with_retry["beat"], with_retry["stats"]["note_errors"]) == (1, "retry", 0)
+    assert list(with_retry) == ["round", "beat", "stats"]
+    assert last_measured(a_record(a_round(1, attempt=attempt, retry=retry))) == {"round": 1, "beat": "retry", "stats": retry["measured"]["stats"]}
+    # A model block that measured nothing (``None``: no attempt notes) and an attempt or retry with no figures are passed over.
+    assert last_measured(a_record(a_round(1, attempt=attempt, model={"attempt_vs_model": None}, retry={"measured": None}))) == only_attempt
+    assert last_measured(a_record(a_round(1, attempt={"measured": None}, model={"attempt_vs_model": None}))) is None
+    assert last_measured(a_record(a_round(1, attempt={"measured": {"stats": None}}))) is None
+
+
+def test_last_measured_is_of_the_newest_round_that_holds_a_measurement_whatever_the_rounds_before_hold() -> None:
+    first = a_round(1, attempt=stats_of(3, 40.0), retry=stats_of(1, 20.0), closed_by="retry", completed=True)
+    second = a_round(2, attempt=stats_of(2, 35.0))
+    third = a_round(3)  # the round that has just opened holds no figure yet
+
+    figures = last_measured(a_record(first, second, third))
+
+    assert (figures["round"], figures["beat"], figures["stats"]["note_errors"]) == (2, "attempt", 2)  # round 2's attempt beats round 1's retry
+    assert last_measured(a_record(first, third))["round"] == 1 and last_measured(a_record(first, third))["beat"] == "retry"
+
+
+def test_last_measured_hands_out_a_copy_and_reads_only_the_record() -> None:
+    record = a_record(a_round(1, attempt=stats_of(3, 40.0, tempo_ratio=1.1)))
+    before = copy.deepcopy(record)
+
+    figures = last_measured(record)
+    figures["stats"]["note_errors"] = 99
+
+    assert record == before  # nothing was changed in the record, and no state is kept elsewhere: the same call answers the same
+    assert last_measured(record)["stats"]["note_errors"] == 3 and last_measured(record) == last_measured(copy.deepcopy(record))
+
+
+def hxi_measured_problem(item: Any) -> bool:
+    """``isMeasured`` of ``lessonsApi.ts`` as the service tests port it: ``round`` a number, ``beat`` a string, ``stats`` an object whose
+    ``note_errors`` and ``median_abs_onset_ms`` are each a number or null (or absent)."""
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) != float("inf")
+
+    stats = item.get("stats") if isinstance(item, dict) else None
+    return not (
+        isinstance(item, dict) and number(item.get("round")) and isinstance(item.get("beat"), str) and isinstance(stats, dict)
+        and all(key not in stats or stats[key] is None or number(stats[key]) for key in ("note_errors", "median_abs_onset_ms"))
+    )
+
+
+def test_what_a_real_measurement_gives_the_snapshot_passes_the_hxis_field_rules_whether_a_figure_is_null_or_not() -> None:
+    assert hxi_measured_problem({"round": 1, "beat": "attempt", "stats": {"note_errors": "3"}})  # premise: the port refuses what it should
+    assert hxi_measured_problem({"round": "1", "beat": "attempt", "stats": {}}) and hxi_measured_problem({"round": 1, "beat": 2, "stats": {}})
+    for played in (RIGHT, WRONG_PITCH, MISSED, EXTRA, SLOW):
+        measured = measure(MODEL, as_s0_notes(played), AGAINST)
+        for beat, key in (("attempt", "measured"), ("model", "attempt_vs_model"), ("retry", "measured")):
+            figures = last_measured(a_record(a_round(1, **{beat: {key: measured}})))
+            assert figures is not None and figures["beat"] == beat and not hxi_measured_problem(figures)
+    one_matched = measure(MODEL, as_s0_notes(MISSED), AGAINST)  # one matched note: the figures that need two are null
+    assert one_matched["stats"]["median_abs_ioi_error_pct"] is None and one_matched["stats"]["tempo_ratio"] is None
+    nothing_matched = measure(MODEL, [], AGAINST)  # nothing played at all: no onset to take a median of
+    assert nothing_matched["stats"]["median_abs_onset_ms"] is None and nothing_matched["stats"]["note_errors"] == 2
+    for measured in (one_matched, nothing_matched):
+        figures = last_measured(a_record(a_round(1, attempt={"measured": measured})))
+        assert figures is not None and not hxi_measured_problem(figures)
+
+
 # -- the module's own contract (A94) -------------------------------------------------------------------------------------------
 
 
@@ -509,8 +732,10 @@ def test_the_module_reads_no_clock_mute_file_or_task_and_has_no_class_but_a_froz
     source = (SRC / "skills" / "violin" / "lesson_beats.py").read_text(encoding="utf-8")
     assert _impurities(source) == {"imports": [], "async": [], "classes": []}
     tree = ast.parse(source)
+    # L4b2b3a (A94, A116, A122): the four functions that rebuild what the record holds and measure it join the listen beat's.
     assert [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")] == [
         "listen_event", "listen_block", "with_listen", "with_failure", "first_beat_stored", "lesson_next",
+        "played_notes", "heard_phrase", "measure", "last_measured",
     ]
 
 

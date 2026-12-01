@@ -1,5 +1,5 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1 and L4b2b2: who may remove a recording, and what the floor, the recording store, the lesson
-service, the lesson port and the listen beat's pure module may import (contract D9, A38, A94, sections 8 and 15). Every use counts,
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2 and L4b2b3a: who may remove a recording, and what the floor, the recording store, the lesson
+service, the lesson port and the beats' pure module may import (contract D9, A38, A94, A111, sections 8 and 15). Every use counts,
 nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a run happens to load. A scan that finds
 nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and the real file it is about.
 """
@@ -141,9 +141,10 @@ def test_lesson_port_imports_no_skill() -> None:
 
 
 def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_and_s1s_types() -> None:
-    """The pure module of the listen beat (A94) holds what a finished listen means for the record. It imports the machine and S1's
-    types for typing, never the service that uses it and never a router, so the service can be tested without it and it without
-    the service."""
+    """The pure module of the listen beat (A94) holds what a finished beat means for the record. It imports the machine, S1's types
+    for typing and the three standard-library-only modules that measure (A111: ``probos.audio.hearing.compare`` and ``.features``,
+    and ``probos.skills.violin.progress``) at runtime, never the service that uses it and never a router, so the service can be
+    tested without it and it without the service."""
     service_or_router = ("probos.skills.violin.lesson", "probos.routers")
     sample = _imported("from probos.skills.violin.lesson import _LessonBeats\nimport probos.routers.lessons\n")
     assert _under(sample, service_or_router) == [
@@ -157,31 +158,38 @@ def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_a
     imported = _imported(source)
     assert "probos.skills.violin.lesson_state.Event" in imported  # premise: it is the right file, and the scan reads it
     assert _under(imported, service_or_router) == []
+    # A111 (L4b2b3a): the measuring needs ``compare_attempt``, ``HeardNote``, ``HeardPhrase`` and ``lesson_stats``, so the allowed set
+    # gains the two audio modules that hold them and ``progress``; ``listener`` and ``floor`` stay typing-only (below).
     allowed = (
-        "probos.skills.violin.lesson_state", "probos.audio.hearing.features", "probos.audio.hearing.listener", "probos.audio.floor",
+        "probos.skills.violin.lesson_state", "probos.skills.violin.progress", "probos.audio.hearing.features",
+        "probos.audio.hearing.compare", "probos.audio.hearing.listener", "probos.audio.floor",
     )
     stdlib = set(sys.stdlib_module_names)
     others = {name for name in imported if name.split(".")[0] not in stdlib and not _under({name}, allowed)}
-    assert others == set()  # nothing but the standard library, the machine and S1's types (and FloorGrant)
+    assert others == set()  # nothing but the standard library, the machine, S1's types and the modules that measure
     assert {name for name in _imported("import numpy\nfrom probos.tools import hearing_tool\n") if name.split(".")[0] not in stdlib and not _under({name}, allowed)} == {
         "numpy", "probos.tools", "probos.tools.hearing_tool",
     }  # premise: the rule lets S1's types through and catches the rest
 
-    def runtime_audio_imports(tree: ast.Module) -> set[str]:
-        """The ``probos.audio`` modules a module imports outside an ``if TYPE_CHECKING:`` block."""
+    def runtime_imports(tree: ast.Module, prefix: str) -> set[str]:
+        """The modules under ``prefix`` that a module imports outside an ``if TYPE_CHECKING:`` block."""
         nested = {id(node) for block in ast.walk(tree) if isinstance(block, ast.If) and ast.unparse(block.test) == "TYPE_CHECKING" for node in ast.walk(block)}
         return {
             module
             for node in ast.walk(tree)
             if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in nested
             for module in ([alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""])
-            if module.startswith("probos.audio")
+            if module.startswith(prefix)
         }
 
-    assert runtime_audio_imports(ast.parse("from probos.audio.floor import FloorGrant\nif TYPE_CHECKING:\n    from probos.audio.hearing.listener import X\n")) == {
+    assert runtime_imports(ast.parse("from probos.audio.floor import FloorGrant\nif TYPE_CHECKING:\n    from probos.audio.hearing.listener import X\n"), "probos.audio") == {
         "probos.audio.floor",
     }  # premise: the scan tells a runtime import from a typing one
-    assert runtime_audio_imports(ast.parse(source)) == set()  # S1's types and FloorGrant are imported for typing only
+    # The exact runtime set (A111): the comparison and S1's heard types, and nothing else of the audio package. The listener and the
+    # floor grant are named in annotations only, so the module reads no clock, mute or file through them.
+    assert runtime_imports(ast.parse(source), "probos.audio") == {"probos.audio.hearing.compare", "probos.audio.hearing.features"}
+    assert runtime_imports(ast.parse(source), "probos.skills") == {"probos.skills.violin.lesson_state", "probos.skills.violin.progress"}
+    assert runtime_imports(ast.parse(source), "probos.tools") == set()  # and not the lesson port or a tool
 
 
 def test_a_lesson_refusal_is_frozen_and_carries_a_code_and_a_message() -> None:
@@ -208,14 +216,25 @@ def test_a_beat_ticket_the_feedback_block_and_the_take_fields_are_frozen_and_car
 
     assert [field.name for field in dataclasses.fields(ticket)] == ["lesson_id", "round", "beat", "kind", "reservation"]
     assert (ticket.lesson_id, ticket.round, ticket.beat, ticket.kind, ticket.reservation) == (lesson_id, 1, "phrase", "listen", reservation)
-    assert [field.name for field in dataclasses.fields(feedback)] == ["next_sentence", "recorded"]
+    assert [field.name for field in dataclasses.fields(feedback)] == ["next_sentence", "recorded", "measured"]  # A110: the third field
+    assert feedback.measured is None  # and it defaults to none, so every call that measures nothing builds its feedback as before
     assert [field.name for field in dataclasses.fields(fields)] == ["round", "session", "measured", "recording"]
     assert (fields.round["beat"], fields.session, fields.measured, fields.recording) == ("attempt", lesson_id, None, {"recording_id": "rec"})
     for value, name, other in ((ticket, "beat", "retry"), (feedback, "recorded", True), (fields, "session", "other"), (reservation, "kind", "agent_synth")):
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(value, name, other)
 
-    # The ``lesson`` block of D12 and D22-2: exactly these four fields, and ``recorded`` is this call's, in this block only (A86).
+    # The ``lesson`` block of D12 and D22-2: exactly these four fields, and ``recorded`` is this call's, in this block only (A86). A
+    # feedback with no measured block is the same four fields as before the third field existed (A110).
     assert feedback.as_result() == {"next": "Listen first.", "records_audio": True, "recorded": False, "recording_note": LESSON_OPEN_NOTE}
+    assert list(feedback.as_result()) == ["next", "records_audio", "recorded", "recording_note"]
     assert LessonFeedback("Now play.", recorded=True).as_result()["recorded"] is True
     assert feedback.as_result() is not feedback.as_result()  # a fresh block for each result: one tool's change cannot reach another's
+    # With a measured block the result gains ``measured``, last, as a deep copy of the whole block (its ``note`` included).
+    figures = {"against": {"round": 1}, "method": "probos.audio.hearing.compare v1", "stats": {"note_errors": 0}, "note": "Her notes are exact pitches."}
+    measuring = LessonFeedback("Now play.", recorded=True, measured=figures)
+    assert list(measuring.as_result()) == ["next", "records_audio", "recorded", "recording_note", "measured"]
+    assert measuring.as_result()["measured"] == figures and measuring.as_result()["measured"] is not figures
+    measuring.as_result()["measured"]["stats"]["note_errors"] = 9
+    assert figures["stats"]["note_errors"] == 0 and measuring.measured == figures  # a result changed by its reader changes nothing held
+    assert LessonFeedback("Now play.", recorded=True, measured=None).as_result() == LessonFeedback("Now play.", recorded=True).as_result()

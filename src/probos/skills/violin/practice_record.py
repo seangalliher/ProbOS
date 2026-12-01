@@ -8,14 +8,18 @@ no call takes verdict text, so nothing else can reach it. The pending takes live
 
 A take starts when it is requested: the tool opens it right before it plays. The record keeps the note events as sent, the intent
 with its defaults filled, the performer's rules and curve hashes, and the host's setup. It keeps no audio, no audio path, no curve
-point and no plug-in state, and its ``recording`` stays null until S2 decides what a recording is. When the Captain removes a recording
-(AD-1378 S2), the lesson service has the take's ``recording`` marked removed through ``mark_recording_removed``: the one other
-write to a take's record, which keeps its figures and its verdict.
+point and no plug-in state, and its ``recording`` stays null outside a lesson. Inside one (AD-1378 S2), ``close_take(lesson=...)``
+fills the four fields the lesson gives it: ``round``, ``session``, ``measured`` and ``recording`` (a reference by id, never a
+path); ``audio_kept`` stays false. The lesson service also asks where a take's record will be (``record_path``, before the take is
+closed) and what its verdict shows (``verdict_status``). When the Captain removes a recording, the lesson service has the take's
+``recording`` marked removed through ``mark_recording_removed``: the one other write to a take's record, which keeps its figures
+and its verdict.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import math
@@ -34,6 +38,9 @@ from probos.skills.violin.performer import Performance, summarise
 if TYPE_CHECKING:
     # Annotation only: the host client's module loads its whole dependency tree.
     from probos.audio.expressive.host_client import HostDescription
+
+    # Annotation only (AD-1378 S2, A78): the lesson port holds the fields a lesson gives ``close_take``.
+    from probos.tools.lesson_port import TakeLessonFields
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +176,18 @@ def _stamp(seconds: float) -> str:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _callsign_of(callsigns: CallsignSource, take: Take) -> str:
+    return callsigns.get_callsign(take.agent_type) or take.agent_type
+
+
+def _slug_of(take: Take) -> str:
+    return f"music-take-{_stamp(take.requested_at)}-{take.take_id[:8]}"
+
+
+def _path_of(callsign: str, slug: str) -> str:
+    return f"creative/{callsign}/{slug}.md"
+
+
 def _finite(value: float | None) -> float | None:
     return None if value is None or not math.isfinite(value) else float(value)
 
@@ -252,6 +271,19 @@ def _take_record(take: Take, callsign: str, ending: _Ending) -> dict[str, Any]:
         "round": None,
         "session": None,
         "practice": None,
+    }
+
+
+def _in_lesson(record: dict[str, Any], lesson: TakeLessonFields) -> dict[str, Any]:
+    """``record`` with the four fields of the lesson it was played in (section 5, A78, A126), each a deep copy so that the
+    lesson's own state is never shared with the record. ``audio_kept`` and ``practice`` are not touched, and the fields keep their
+    place in the record."""
+    return {
+        **record,
+        "round": copy.deepcopy(dict(lesson.round)),
+        "session": lesson.session,
+        "measured": None if lesson.measured is None else copy.deepcopy(dict(lesson.measured)),
+        "recording": None if lesson.recording is None else copy.deepcopy(dict(lesson.recording)),
     }
 
 
@@ -374,8 +406,10 @@ class PracticeRecordService:
     be read to its start leaves the record pending. Callsigns are not validated here: the records store bounds the path.
 
     ``records`` (``runtime.records_store``) is read by ``mark_recording_removed`` and ``verdict_status`` only, which AD-1378 S2's
-    lesson service calls when the Captain removes a recording and when a restart closes a lesson; a service built without it
-    cannot mark a take record, and ``verdict_status`` answers ``None``.
+    lesson service calls when the Captain removes a recording and when it refreshes or closes a lesson record; a service built
+    without it cannot mark a take record, and ``verdict_status`` answers ``None``. ``record_path`` says where a take's record
+    will be written, before ``close_take`` writes it, so that a lesson can name it; ``close_take(lesson=...)`` writes the
+    lesson's four fields into the record.
     """
 
     def __init__(
@@ -424,11 +458,15 @@ class PracticeRecordService:
         peak_scaled: bool = False,
         control_events: int = 0,
         error: str | None = None,
+        lesson: TakeLessonFields | None = None,
     ) -> str | None:
         """Write the take's record, its verdict pending, and return its path; ``None`` after a logged write failure.
 
         ``outcome`` is one of ``RECORDED_OUTCOMES`` (anything else is a ``ValueError``). ``error`` is logged and never written:
-        a host's sentence can name a file. A take settles once, so a second call writes nothing and returns the first path.
+        a host's sentence can name a file. ``lesson`` is what the lesson the take was played in says of it (AD-1378 S2, A78,
+        A126): the record's ``round``, ``session``, ``measured`` and ``recording`` are deep copies of its fields, ``audio_kept``
+        stays false and ``practice`` stays null; outside a lesson all four stay null. A take settles once, so a second call writes
+        nothing and returns the first path.
         """
         if outcome not in RECORDED_OUTCOMES:
             raise ValueError(f"a take is recorded as one of {', '.join(RECORDED_OUTCOMES)}, not {outcome!r}")
@@ -439,12 +477,14 @@ class PracticeRecordService:
         if error:
             logger.info("AD-1378: take %s ended as %s: %s", take.take_id[:8], outcome, error[:_ERROR_LOG_CHARS])
         try:
-            callsign = self._callsigns.get_callsign(take.agent_type) or take.agent_type
+            callsign = _callsign_of(self._callsigns, take)
             ending = _Ending(
                 outcome, self._clock(), _finite(played_s), _finite(peak_dbfs), bool(peak_scaled), int(control_events)
             )
             record = _take_record(take, callsign, ending)
-            slug = f"music-take-{_stamp(take.requested_at)}-{take.take_id[:8]}"
+            if lesson is not None:
+                record = _in_lesson(record, lesson)
+            slug = _slug_of(take)
             # Registered before the first await: a request made while the write runs still closes this take's window.
             publishing = self._publishing.setdefault(take.thread_id, [])
             publishing.append(take)
@@ -476,6 +516,14 @@ class PracticeRecordService:
     def discard_take(self, take: Take) -> None:
         """Drop a take that never sounded (busy, no host, no instrument): nothing is written, now or later."""
         take.settled = True
+
+    def record_path(self, take: Take) -> str:
+        """Where ``close_take`` will write ``take``'s record, known before the take is closed (AD-1378 S2, A63), so that the lesson
+        record can name it: ``creative/<callsign>/music-take-<UTC stamp>-<first 8 of the take id>.md``. It is the path ``close_take``
+        returns, by the same callsign, slug and path rules (``close_take`` and ``_write`` use them too); if ``close_take`` then
+        fails, the lesson names a path with no entry, and ``verdict_status`` answers ``None`` for it. Synchronous, and nothing is
+        read or written; a callsign registry that raises raises here."""
+        return _path_of(_callsign_of(self._callsigns, take), _slug_of(take))
 
     async def mark_recording_removed(self, record_path: str, recording_id: str, *, at: str, note: str) -> bool:
         """Mark the recording of the take record at ``record_path`` as removed by the Captain, and change nothing else.
@@ -541,7 +589,7 @@ class PracticeRecordService:
     async def _write(
         self, callsign: str, slug: str, record: dict[str, Any], *, standing: Mapping[str, str] | None = None
     ) -> str:
-        record = self._with_removal(f"creative/{callsign}/{slug}.md", record)
+        record = self._with_removal(_path_of(callsign, slug), record)
         return await self._writer.publish(
             callsign, slug, _render(record), medium=MEDIUM, skill_id=SKILL_ID, **(standing or {})
         )

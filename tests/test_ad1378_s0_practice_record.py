@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import dataclasses
 import hashlib
 import inspect
@@ -37,6 +38,7 @@ from probos.skills.violin.intent import read_take_request
 from probos.skills.violin.performer import CONTROL_NAMES, canonical_json, perform, summarise
 from probos.skills.violin.practice_record import RECORDED_OUTCOMES, PracticeRecordService
 from probos.threads import ChatThreadStore
+from probos.tools.lesson_port import TakeLessonFields
 
 EPOCH = 1_000_000_000.0  # 2001-09-09T01:46:40Z
 SERVICE_LOGGER = "probos.skills.violin.practice_record"
@@ -1386,6 +1388,7 @@ def test_module_imports_only_what_it_needs():
         "__future__",
         "asyncio",
         "collections",
+        "copy",  # AD-1378 S2 L4b2b3a (A126): the take's lesson fields are deep copies of what the lesson gave it
         "dataclasses",
         "datetime",
         "json",
@@ -1406,7 +1409,184 @@ def test_module_imports_only_what_it_needs():
             modules.add(node.module)
     assert modules
     for module in modules:
-        assert module.split(".")[0] in allowed or module.startswith(("probos.audio.expressive.", "probos.skills.violin.")), module
+        # ``probos.tools.lesson_port`` is S2's (A78): the ``TakeLessonFields`` annotation of ``close_take``; asserted type-only below.
+        assert (
+            module.split(".")[0] in allowed
+            or module.startswith(("probos.audio.expressive.", "probos.skills.violin."))
+            or module == "probos.tools.lesson_port"
+        ), module
     assert "probos.audio.expressive.host_client" not in {
         node.module for node in tree.body if isinstance(node, ast.ImportFrom)
     }
+    assert "probos.tools.lesson_port" not in {node.module for node in tree.body if isinstance(node, ast.ImportFrom)}  # annotation only
+    assert any(  # premise: the import is there, inside ``if TYPE_CHECKING:``
+        isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING"
+        and any(isinstance(item, ast.ImportFrom) and item.module == "probos.tools.lesson_port" for item in node.body)
+        for node in tree.body
+    )
+
+
+# -- AD-1378 S2 L4b2b3a: the record's path before the take is closed (A63, A127) and the lesson's four fields (A78, A126) --------------
+
+LESSON_ID = "lesson-20010909T014000Z-aaaaaaaa"
+LESSON_REF = {
+    "recording_id": "rec-20010909T014640Z-aaaaaaaa", "kind": "agent_synth", "seconds": 12.4, "sha256": "ab" * 32, "status": "kept",
+    "reason": None, "removed_by_captain_at": None, "removed_note": None,
+}
+
+
+def _in_a_lesson(*, measured: Any = "figures", recording: Any = "ref", beat: str = "attempt") -> TakeLessonFields:
+    """What the lesson service hands ``close_take`` for a take played in its round 1: the measured block and the recording ref."""
+    figures = {
+        "against": {"lesson_id": LESSON_ID, "round": 1, "beat": "phrase", "listen_id": "listen-1"},
+        "method": "probos.audio.hearing.compare v1",
+        "comparison": {"offset_s": 0.1, "matched": [{"model_index": 0, "attempt_index": 0, "cents_error": 0.0}], "missed": [], "extra": []},
+        "stats": {"n_model": 1, "wrong_notes": 0, "note_errors": 0, "median_abs_onset_ms": 12.5},
+        "note": "Her notes are exact pitches. A cents figure on a right note is the Captain's intonation, not her error.",
+    }
+    return TakeLessonFields(
+        {"lesson_id": LESSON_ID, "round": 1, "beat": beat},
+        LESSON_ID,
+        figures if measured == "figures" else measured,
+        dict(LESSON_REF) if recording == "ref" else recording,
+    )
+
+
+def _with_a_reader(rig: Rig) -> PracticeRecordService:
+    """A service over the rig's real store that can read its records back (``mark_recording_removed`` and ``verdict_status``)."""
+    writer = CreativeOutputWriter(None, SimpleNamespace(default_classification="ship"), records_store=rig.records.store)
+    return PracticeRecordService(writer, rig.reader, rig.callsigns, clock=rig.clock, records=rig.records.store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("real", [False, True], ids=["double_store", "real_store"])
+async def test_record_path_is_the_path_close_take_returns_and_is_known_before_the_take_is_closed(tmp_path, real):
+    rig = Rig(tmp_path, real=real)
+    take = await rig.open(EPOCH + 0.5)
+
+    expected = rig.service.record_path(take)
+
+    assert expected == f"creative/Ezri/music-take-20010909T014640Z-{take.take_id[:8]}.md"
+    assert not inspect.iscoroutinefunction(PracticeRecordService.record_path)  # synchronous: the lesson names it before the take closes
+    assert pr._TAKE_PATH.fullmatch(expected)  # the shape ``mark_recording_removed`` accepts
+    if not real:
+        assert rig.records.attempts == []  # nothing was read or written to know it
+    path = await rig.close(take, EPOCH + 13.0, "played", **PLAYED)
+    assert path == expected  # the one the real writer returned
+    assert rig.service.record_path(take) == expected  # and it does not move once the take is closed
+
+
+@pytest.mark.asyncio
+async def test_record_path_uses_the_callsign_close_take_does_and_raises_when_the_registry_does(tmp_path):
+    rig = Rig(tmp_path, names={})  # no callsign for the agent type: the type stands in
+    take = await rig.open(EPOCH + 1)
+    expected = rig.service.record_path(take)
+    assert expected.startswith("creative/counselor/music-take-")
+    assert await rig.close(take, EPOCH + 2, "played", **PLAYED) == expected
+
+    class _Raises:
+        def get_callsign(self, agent_type: str) -> str:
+            raise RuntimeError("the registry is down")
+
+    writer = CreativeOutputWriter(None, SimpleNamespace(default_classification="ship"), records_store=rig.records)
+    service = PracticeRecordService(writer, rig.reader, _Raises(), clock=rig.clock)
+    with pytest.raises(RuntimeError, match="the registry is down"):  # not swallowed: whoever names the path decides what that means
+        service.record_path(take)
+
+
+def test_the_slug_and_the_path_are_each_built_in_one_place_and_the_marking_regex_reads_what_they_build():
+    tree = ast.parse(Path(pr.__file__).read_text(encoding="utf-8"))
+    holders: dict[str, set[str]] = {"music-take-": set(), "creative/": set()}
+    for function in ast.walk(tree):
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for node in ast.walk(function):
+                if isinstance(node, ast.JoinedStr):
+                    text = "".join(part.value for part in node.values if isinstance(part, ast.Constant))
+                    for prefix in holders:
+                        if text.startswith(prefix):
+                            holders[prefix].add(function.name)
+    # A127: the slug rule and the path rule are each one module function, used by ``record_path``, ``close_take`` and ``_write``.
+    assert holders == {"music-take-": {"_slug_of"}, "creative/": {"_path_of"}}
+    users = {name: set() for name in ("_callsign_of", "_slug_of", "_path_of")}
+    for function in ast.walk(tree):
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for node in ast.walk(function):
+                if isinstance(node, ast.Name) and node.id in users:
+                    users[node.id].add(function.name)
+    assert users == {
+        "_callsign_of": {"close_take", "record_path"}, "_slug_of": {"close_take", "record_path"}, "_path_of": {"record_path", "_write"},
+    }
+    take = SimpleNamespace(agent_type="counselor", requested_at=EPOCH + 0.5, take_id="0123456789abcdef0123456789abcdef")
+    path = pr._path_of(pr._callsign_of(_Callsigns({"counselor": "Ezri"}), take), pr._slug_of(take))
+    found = pr._TAKE_PATH.fullmatch(path)
+    assert found is not None and (found["callsign"], found["slug"]) == ("Ezri", pr._slug_of(take))  # what ``mark_recording_removed`` passes on
+
+
+@pytest.mark.asyncio
+async def test_a_take_closed_in_a_lesson_records_the_lessons_four_fields_and_nothing_else_changes(tmp_path):
+    rig = Rig(tmp_path)
+    plain = await rig.open(EPOCH + 1)
+    await rig.close(plain, EPOCH + 3, "played", **PLAYED)
+    taken = await rig.open(EPOCH + 1)  # the same instant, so the two records differ in nothing but the take
+    lesson = _in_a_lesson()
+
+    path = await rig.close(taken, EPOCH + 3, "played", lesson=lesson, **PLAYED)
+
+    with_lesson, without = rig.record(-1), rig.record(0)
+    assert path == rig.service.record_path(taken)
+    assert (with_lesson["round"], with_lesson["session"]) == ({"lesson_id": LESSON_ID, "round": 1, "beat": "attempt"}, LESSON_ID)
+    assert with_lesson["measured"] == lesson.measured and with_lesson["recording"] == LESSON_REF
+    assert with_lesson["audio_kept"] is False and with_lesson["practice"] is None  # a reference to a recording, and no audio in the record
+    assert without["round"] is without["session"] is without["measured"] is without["recording"] is None  # outside a lesson: S0's own
+    assert list(with_lesson) == list(without)  # the four fields keep their place in the record
+    blank = {"round": None, "session": None, "measured": None, "recording": None}
+    assert {**with_lesson, **blank, "take_id": "x"} == {**without, "take_id": "x"}  # and nothing else of the record is different
+    assert all(isinstance(text, str) and "\\" not in text and ".wav" not in text for text in _walk(with_lesson["recording"]) if isinstance(text, str))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("measured", [None, "figures"], ids=["not_measured", "measured"])
+@pytest.mark.parametrize("recording", [None, "ref"], ids=["no_recording", "recording"])
+async def test_a_lesson_take_with_no_figures_or_no_recording_records_null_for_what_it_has_not(tmp_path, measured, recording):
+    rig = Rig(tmp_path)
+    take = await rig.open(EPOCH + 1)
+
+    await rig.close(take, EPOCH + 3, "played", lesson=_in_a_lesson(measured=measured, recording=recording, beat="retry"), **PLAYED)
+
+    record = rig.record(-1)
+    assert record["round"] == {"lesson_id": LESSON_ID, "round": 1, "beat": "retry"} and record["session"] == LESSON_ID
+    assert (record["measured"] is None) == (measured is None) and (record["recording"] is None) == (recording is None)
+
+
+@pytest.mark.asyncio
+async def test_the_lesson_fields_are_copies_and_survive_the_binding_of_the_verdict_and_the_mark_of_a_removed_recording(tmp_path):
+    rig = Rig(tmp_path, real=True)
+    rig.service = _with_a_reader(rig)
+    take = await rig.open(EPOCH + 1)
+    lesson = _in_a_lesson()
+    held = copy.deepcopy((lesson.round, lesson.measured, lesson.recording))
+    path = await rig.close(take, EPOCH + 3, "played", lesson=lesson, **PLAYED)
+    assert (lesson.round, lesson.measured, lesson.recording) == held  # close_take changed nothing it was given
+    lesson.measured["stats"]["note_errors"] = 99  # and nothing it holds is the lesson's own: a later change of the lesson is not the take's
+    lesson.round["round"], lesson.recording["status"] = 9, "removed"
+    assert (await rig.persisted(path))["measured"]["stats"]["note_errors"] == 0
+
+    rig.say("captain", "Lovely.", EPOCH + 5)
+    await rig.open(EPOCH + 10)  # the next request binds the Captain's words to the take
+
+    bound = await rig.persisted(path)
+    assert bound["verdict"]["status"] == "bound" and bound["verdict"]["messages"][0]["text"] == "Lovely."
+    assert (bound["round"], bound["session"], bound["measured"], bound["recording"]) == (held[0], LESSON_ID, held[1], held[2])  # kept by the rewrite
+    assert bound["audio_kept"] is False and bound["practice"] is None
+
+    assert await rig.service.mark_recording_removed(path, LESSON_REF["recording_id"], at="2001-09-09T02:00:00Z", note="removed by the Captain")
+    marked = await rig.persisted(path)
+    assert marked["recording"] == {**held[2], "status": "removed", "removed_by_captain_at": "2001-09-09T02:00:00Z", "removed_note": "removed by the Captain"}
+    assert (marked["round"], marked["session"], marked["measured"], marked["verdict"]) == (held[0], LESSON_ID, held[1], bound["verdict"])  # and the mark
+    assert await rig.service.verdict_status(path) == "bound"  # the lesson reads the verdict back from the same record
+
+
+def test_close_take_takes_the_lesson_as_a_keyword_that_defaults_to_none():
+    parameter = inspect.signature(PracticeRecordService.close_take).parameters["lesson"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY and parameter.default is None
+    assert not inspect.signature(PracticeRecordService.record_path).parameters.keys() - {"self", "take"}
