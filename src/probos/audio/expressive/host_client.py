@@ -56,7 +56,14 @@ PLAY_STATUSES = ("played", "busy", "cancelled", "host_failed", "host_unavailable
 REFUSAL_CODES = ("host_unavailable", "no_instrument", "busy", "host_failed", "timeout", "unsupported")
 
 _REAP_S = 2.0
-_REMOVE_TRIES = 10
+# BF-1035 (#2006): how long ``_Worker.release`` waits for a killed worker to end before it removes the worker's directory.
+# Windows holds the worker's stderr file until the process has finished ending, and under many concurrent process starts
+# and ends that took up to about 9.6 s from the kill (a 2.0 s wait, then 7.6 s of removal retries; churn.py, 2026-12-01).
+_END_WAIT_S = 15.0
+# BF-1035: the removal retries, at least 100 x 0.05 s = 5 s. A real worker's stderr file can stay held after
+# ``Popen.wait`` has returned: up to about 1.8 s under 8 concurrent spawners (2 s of retries failed 2 of 30 runs,
+# 5 s passed 30 of 30; 2026-12-01).
+_REMOVE_TRIES = 100
 _REMOVE_PAUSE_S = 0.05
 _REPR_LIMIT = 80
 _FIRST_LINE_BYTES = 200
@@ -255,7 +262,13 @@ class _Worker:
         self.release()
 
     def release(self) -> None:
-        """Kill the process if it runs, close its input and stderr file, remove its directory. Idempotent."""
+        """Kill the process if it runs, close its input and stderr file, remove its directory. Idempotent.
+
+        BF-1035: the directory is removed once the process has ended, waited for up to ``_END_WAIT_S`` (``Popen.wait``
+        returns the moment it ends), then retried for at least 5 s (``_REMOVE_TRIES``), because Windows can hold the
+        stderr file for a while after the end. Past the bound a warning names the process, the retries still run, and
+        the directory may be left; the retries' warning then names it.
+        """
         with self._lock:
             if self._released:
                 return
@@ -266,9 +279,12 @@ class _Worker:
             except OSError:
                 pass
         try:
-            self.proc.wait(timeout=_REAP_S)
+            self.proc.wait(timeout=_END_WAIT_S)
         except subprocess.TimeoutExpired:
-            pass
+            logger.warning(
+                "AD-1378: the music host (pid %d) did not end within %g s of its kill; its directory may be left",
+                self.proc.pid, _END_WAIT_S,
+            )
         for stream in (self._stdin, self.stderr):
             try:
                 stream.close()
@@ -277,7 +293,7 @@ class _Worker:
         self._remove_directory()
 
     def _remove_directory(self) -> None:
-        """Remove the private directory; Windows can hold a killed process's stderr file for a moment, so retry briefly."""
+        """Remove the private directory; retry for at least 5 s, as Windows can hold an ended process's files."""
         for _ in range(_REMOVE_TRIES):
             shutil.rmtree(self.directory, ignore_errors=True)
             if not self.directory.exists():
@@ -542,7 +558,10 @@ class MusicHostClient:
         """Stop the worker and release everything: ``shutdown``, up to ``SHUTDOWN_WAIT_S`` for the exit, then a kill, the
         pipes, the stderr file, the temporary directory and the threads. A play in flight answers ``cancelled``.
 
-        Synchronous (it blocks for about that long), idempotent, and never raises.
+        Synchronous (it blocks for about that long; a killed worker that is slow to end adds up to ``_REAP_S * 3``
+        for its reader, ``_END_WAIT_S`` for its end and at least 5 s of removal retries: BF-1035), idempotent, and
+        never raises. Its last step joins the reader thread, which leaves only once the worker's output pipe has
+        closed; if the pipe stays open, that join has no bound, as before BF-1035.
         """
         with self._state:
             if self._closed:

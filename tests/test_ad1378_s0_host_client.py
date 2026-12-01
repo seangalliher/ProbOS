@@ -15,9 +15,11 @@ import asyncio
 import concurrent.futures
 import dataclasses
 import importlib.util
+import io
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,7 +27,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1315,3 +1317,125 @@ async def test_close_while_the_reader_is_still_queued_leaves_nothing_running(hos
         assert host.temp_dirs() == [] and _music_threads() == []
     finally:
         await _wind_down(task, closer, gate)
+
+
+# --------------------------------------------------------------------------- #
+# BF-1035 (#2006): a killed worker that is slow to end
+# --------------------------------------------------------------------------- #
+class _SlowToEnd:
+    """A ``Popen`` stand-in whose process ends ``end_after_s`` seconds of waiting after it is killed.
+
+    The time is modelled, so no test sleeps: ``wait`` returns at once, ending the process when its timeout reaches the
+    end and raising ``TimeoutExpired`` when it does not. ``timeouts`` records every wait's timeout.
+    """
+
+    pid = 4242
+
+    def __init__(self, end_after_s: float) -> None:
+        self.stdin = io.BytesIO()
+        self.stdout = io.BytesIO()
+        self.end_after_s = end_after_s
+        self.waited_s = 0.0
+        self.timeouts: list[float | None] = []
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def kill(self) -> None:
+        pass  # the end is modelled by ``wait``
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.timeouts.append(timeout)
+        if self.returncode is None:
+            remaining = self.end_after_s - self.waited_s
+            if timeout is not None and timeout < remaining:
+                self.waited_s += timeout
+                raise subprocess.TimeoutExpired("slow-to-end", timeout)
+            self.waited_s = self.end_after_s
+            self.returncode = 1  # what Popen.kill() leaves on Windows
+        return self.returncode
+
+
+class _HeldDirectory:
+    """``hc.shutil`` and ``hc.time`` for one worker's directory, held the way Windows holds it.
+
+    The directory cannot be removed while ``proc`` has not ended (its stderr file is held), nor by the first
+    ``held_after_end`` removals after the end. Pauses are recorded, not slept. Any other path or thread gets the real
+    functions.
+    """
+
+    def __init__(self, proc: _SlowToEnd, directory: Path, held_after_end: int) -> None:
+        self.proc = proc
+        self.directory = directory
+        self.held_after_end = held_after_end
+        self.thread = threading.current_thread()
+        self.before_end = 0  # removals tried while the process had not ended
+        self.after_end = 0
+        self.pauses: list[float] = []
+
+    def rmtree(self, path: Path, ignore_errors: bool = False) -> None:
+        if Path(path) != self.directory or threading.current_thread() is not self.thread:
+            shutil.rmtree(path, ignore_errors=ignore_errors)
+            return
+        if self.proc.returncode is None:
+            self.before_end += 1
+            return
+        self.after_end += 1
+        if self.after_end > self.held_after_end:
+            shutil.rmtree(path)
+
+    def sleep(self, seconds: float) -> None:
+        if threading.current_thread() is self.thread:
+            self.pauses.append(seconds)
+        else:
+            time.sleep(seconds)
+
+
+def _slow_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end_after_s: float, held_after_end: int = 0,
+) -> tuple[Any, _SlowToEnd, _HeldDirectory]:
+    """A real ``_Worker`` over a ``_SlowToEnd`` process, with a real directory and an open stderr file inside it."""
+    directory = tmp_path / "probos-musichost-slow"
+    directory.mkdir()
+    stderr = (directory / "stderr.log").open("wb")
+    proc = _SlowToEnd(end_after_s)
+    held = _HeldDirectory(proc, directory, held_after_end)
+    monkeypatch.setattr(hc, "shutil", SimpleNamespace(rmtree=held.rmtree))
+    monkeypatch.setattr(hc, "time", SimpleNamespace(sleep=held.sleep))
+    return hc._Worker(proc, directory, stderr), proc, held  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("end_after_s", [3.0, 9.6])
+def test_a_killed_worker_slow_to_end_leaves_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, end_after_s: float,
+) -> None:
+    """``discard``, which both stop paths of #2006 reach, waits for the end and only then removes the directory.
+
+    3.0 s is #2006's double; 9.6 s is the worst end measured from the kill (a 2.0 s wait, then 7.6 s of removal
+    retries; churn.py, 2026-12-01). After the end the directory stays held for 37 removals (1.85 s of pauses), just
+    over the longest hold measured with the real worker (about 1.8 s, 2026-12-01), so the retries must outlast it.
+    """
+    caplog.set_level(logging.WARNING, logger=hc.logger.name)
+    worker, proc, held = _slow_worker(tmp_path, monkeypatch, end_after_s, held_after_end=37)
+    worker.discard()
+    assert proc.returncode == 1 and held.before_end == 0, "a removal was tried before the process had ended"
+    assert held.after_end == 38 and held.pauses == [0.05] * 37
+    assert not worker.directory.exists()
+    assert _warnings(caplog) == []
+
+
+def test_a_killed_worker_that_does_not_end_within_the_bound_is_left_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Past the 15 s bound the client stops waiting: the 100 retries run, the directory stays, two warnings say why."""
+    caplog.set_level(logging.WARNING, logger=hc.logger.name)
+    worker, proc, held = _slow_worker(tmp_path, monkeypatch, 60.0)
+    worker.discard()
+    assert proc.timeouts == [15.0]  # one bounded wait: not the 2 s reap, not an unbounded wait
+    assert proc.returncode is None and worker.directory.exists()
+    assert held.before_end == 100 and held.pauses == [0.05] * 100
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2, warnings
+    assert "(pid 4242) did not end within 15 s" in warnings[0]
+    assert "could not be removed" in warnings[1] and str(worker.directory) in warnings[1]
