@@ -251,12 +251,14 @@
     },
     {
       "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_reader_is_still_queued_leaves_nothing_running",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "6aeb454a"
+      ],
       "issue": 2006,
-      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1315; the log shows 'the music host did not exit when asked (TimeoutError)' and then 'could not be removed'). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006; the repair direction is to wait for the process to end, up to a bound above the 7.6 s worst case measured, before the removal retries.",
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1315; the log shows 'the music host did not exit when asked (TimeoutError)' and then 'could not be removed'). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006. 6aeb454a (BF-1035) waits up to 15 s for the killed worker to end, then retries the removal for at least 5 s (the real worker's stderr file stayed held up to about 1.8 s after it had ended); the two tests then passed 30 runs in a row beside 8 concurrent process spawners.",
       "evidence": [
         {
           "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
@@ -280,12 +282,14 @@
     },
     {
       "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_worker_is_being_spawned_leaves_nothing_running",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "6aeb454a"
+      ],
       "issue": 2006,
-      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1286: the worker had ended, poll() was 1, and its directory was still there). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006; the repair direction is to wait for the process to end, up to a bound above the 7.6 s worst case measured, before the removal retries.",
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1286: the worker had ended, poll() was 1, and its directory was still there). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006. 6aeb454a (BF-1035) waits up to 15 s for the killed worker to end, then retries the removal for at least 5 s (the real worker's stderr file stayed held up to about 1.8 s after it had ended); the two tests then passed 30 runs in a row beside 8 concurrent process spawners.",
       "evidence": [
         {
           "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
