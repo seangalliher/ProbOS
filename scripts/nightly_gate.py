@@ -16,6 +16,13 @@ night through ``scripts/nightly_status.py``:
 * The record is appended to the ledger, then written to ``status.json``, while ``nightly.lock`` is
   held, so two nightlies never write the record at once.
 
+AD-1391 S4c: the default stage, ``launch``, comes first. Holding ``launch.lock``, it fetches
+``origin main`` in the main repository, checks that commit out detached in the nightly worktree
+(creating the worktree when it is missing, refusing the main checkout itself and one that has
+changes or is not the repository's), and re-runs this script from the worktree with
+``--stage run``, so every night runs main's own copy of the nightly. A refusal is recorded as an
+error night.
+
 The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
 ``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
 archive, the record, the nightly's lock files and the log are file operations under the state root.
@@ -83,6 +90,11 @@ DEFAULT_DEADLINE = "05:00"
 DEFAULT_WORKTREE = Path(r"D:\ProbOS-worktrees\nightly")
 NIGHTLY_LOCK_NAME = "nightly.lock"
 LOG_NAME = "nightly-gate.log"
+#: AD-1391 S4c: the launcher's own lock (the run stage it starts takes ``nightly.lock``), and the
+#: file that takes the run stage's console, where a crash's traceback lands.
+LAUNCH_LOCK_NAME = "launch.lock"
+LAUNCH_LOG_NAME = "nightly-launch.log"
+DEFAULT_REPO = Path(r"D:\ProbOS")
 #: The wrapper's gate lock, in the git common directory every worktree of the repository shares.
 GATE_LOCK_NAME = "probos-test-gate.lock"
 #: ``serial_pass.reason`` when the wrapper ran without ``--serial-process-timing``.
@@ -114,6 +126,10 @@ class NightlyRunner(Protocol):
 
     def run_wrapper(self, argv: Sequence[str], cwd: Path, log: Path) -> int:
         """Run the wrapper's ``argv`` in ``cwd``, its output appended to ``log``: its exit code."""
+        ...
+
+    def reexec(self, script: Path, args: Sequence[str], log: Path) -> int:
+        """Run ``script`` with this interpreter and ``args``, output appended to ``log``; wait."""
         ...
 
     def now(self) -> datetime:
@@ -196,6 +212,20 @@ class SystemRunner:
             completed = subprocess.run(
                 list(argv),
                 cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                check=False,
+                creationflags=_NO_WINDOW,
+            )
+        return completed.returncode
+
+    def reexec(self, script: Path, args: Sequence[str], log: Path) -> int:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("ab") as handle:
+            completed = subprocess.run(
+                [sys.executable, str(script), *args],
+                cwd=script.parent.parent,
                 stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.STDOUT,
@@ -713,6 +743,101 @@ def _run_stage(options: NightOptions, runner: NightlyRunner, hook: MapHook) -> i
     return _record_under_lock(options.state_root, lambda: run_night(options, runner, hook))
 
 
+class LaunchRefused(RuntimeError):
+    """Why the launcher will not run the night; it is recorded as an error night."""
+
+
+def _registered(porcelain: str, worktree: Path) -> bool:
+    """Whether ``git worktree list --porcelain`` names ``worktree``."""
+    target = os.path.normcase(str(worktree.resolve()))
+    return any(
+        line.startswith("worktree ")
+        and os.path.normcase(str(Path(line[len("worktree "):]).resolve())) == target
+        for line in porcelain.splitlines()
+    )
+
+
+def prepare_worktree(runner: NightlyRunner, repo: Path, worktree: Path) -> str:
+    """Fetch main and check it out detached in the nightly worktree: the commit. Never pushes.
+
+    A missing worktree is created from ``repo``. The main checkout itself, a directory that is not
+    one of ``repo``'s worktrees, one whose git common directory is not ``repo``'s (a separate clone
+    at a registered path), or a worktree with changes, is refused with ``LaunchRefused``.
+    """
+    if os.path.normcase(str(worktree.resolve())) == os.path.normcase(str(repo.resolve())):
+        raise LaunchRefused(f"the nightly worktree is the main checkout: {worktree}")
+    runner.git(repo, ["fetch", "--quiet", "origin", "main"])
+    commit = runner.git(
+        repo, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"]
+    ).strip()
+    if not _OBJECT_ID.fullmatch(commit):
+        raise LaunchRefused(f"origin/main is not a commit: {commit[:80]!r}")
+    if not worktree.exists():
+        runner.git(repo, ["worktree", "add", "--detach", str(worktree), commit])
+        return commit
+    if not _registered(runner.git(repo, ["worktree", "list", "--porcelain"]), worktree):
+        raise LaunchRefused(f"{worktree} exists but is not a worktree of {repo}")
+    if os.path.normcase(str(gate_lock_path(runner, worktree))) != os.path.normcase(
+        str(gate_lock_path(runner, repo))
+    ):
+        raise LaunchRefused(
+            f"{worktree} is a checkout of another repository: its git common directory is not "
+            f"{repo}'s"
+        )
+    changes = runner.git(worktree, ["status", "--porcelain", "--untracked-files=all"]).strip()
+    if changes:
+        raise LaunchRefused(f"the nightly worktree has changes: {changes.splitlines()[0][:200]}")
+    runner.git(worktree, ["checkout", "--quiet", "--detach", commit])
+    return commit
+
+
+def child_arguments(options: NightOptions) -> list[str]:
+    """The run stage's arguments: the launcher's own night, passed on whole."""
+    arguments = [
+        "--stage",
+        "run",
+        "--state-root",
+        str(options.state_root),
+        "--worktree",
+        str(options.worktree),
+        "--python",
+        str(options.python),
+    ]
+    if options.workers is not None:
+        arguments += ["--workers", str(options.workers)]
+    if options.trigger == "now":
+        return [*arguments, "--now"]
+    return [*arguments, "--deadline", str(options.deadline)]
+
+
+def error_night(options: NightOptions, runner: NightlyRunner, error: str) -> ns.NightlyStatus:
+    """An error night that ran nothing, when the launcher refused; both counts from the last record."""
+    return _record(_begin(options, runner), "error", error=error)
+
+
+def _launch_stage(options: NightOptions, repo: Path, runner: NightlyRunner) -> int:
+    """The launcher: under ``launch.lock``, update the worktree, then run its copy of the run stage."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(_gate_module().GateLock(options.state_root / LAUNCH_LOCK_NAME))
+        except RuntimeError as exc:
+            LOG.warning("another launcher holds %s: %s", LAUNCH_LOCK_NAME, exc)
+            return EXIT_ALREADY_RUNNING
+        try:
+            commit = prepare_worktree(runner, repo, options.worktree)
+        except (RuntimeError, OSError) as exc:  # log-and-degrade: recorded as an error night
+            LOG.error("the launcher refused the night: %s", exc)
+            return _record_under_lock(
+                options.state_root, lambda: error_night(options, runner, f"launch: {exc}")
+            )
+        LOG.info("launching the run stage on %s", commit)
+        return runner.reexec(
+            options.worktree / "scripts" / "nightly_gate.py",
+            child_arguments(options),
+            options.state_root / LAUNCH_LOG_NAME,
+        )
+
+
 def _clock_argument(text: str) -> str:
     try:
         parse_clock(text)
@@ -747,7 +872,16 @@ def _path_argument(text: str) -> Path:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AD-1391: the nightly full gate")
     parser.add_argument(
-        "--stage", choices=("run",), default="run", help="run: one night in this worktree"
+        "--stage",
+        choices=("launch", "run"),
+        default="launch",
+        help="launch: update the nightly worktree, then run its copy; run: one night in this worktree",
+    )
+    parser.add_argument(
+        "--repo",
+        type=_path_argument,
+        default=DEFAULT_REPO,
+        help="the main repository the launcher fetches in",
     )
     parser.add_argument(
         "--state-root", type=_path_argument, help="default: %%LOCALAPPDATA%%/ProbOS-gate/nightly"
@@ -809,7 +943,13 @@ def main(
             deadline=None if args.now else args.deadline,
             workers=args.workers,
         )
-        return _run_stage(options, runner or SystemRunner(), hook or default_map_hook())
+        active = runner or SystemRunner()
+        if args.stage == "run":
+            return _run_stage(options, active, hook or default_map_hook())
+        return _launch_stage(options, args.repo, active)
+    except Exception:  # propagate, logged: under pythonw.exe nothing else keeps the traceback
+        LOG.exception("the %s stage failed unexpectedly", args.stage)
+        raise
     finally:
         LOG.removeHandler(handler)
         handler.close()
