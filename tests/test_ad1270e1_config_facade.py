@@ -1532,10 +1532,12 @@ def test_committed_baseline_records_the_measured_surface(
     # own_models 229 -> 230, and the check prints names=312.
     # AD-1378 S1 (#1935) adds the owned model HearingConfig: public_names 312 -> 313, owned 299 -> 300,
     # own_models 230 -> 231, and the check prints names=313.
-    assert counts["public_names"] == 313  # AD-1378 S1 (#1935): HearingConfig (312 -> 313)
-    assert counts["owned"] == 300  # AD-1378 S1 (#1935): HearingConfig is owned (299 -> 300)
+    # AD-1378 S2 L4a (#1935) adds the owned model LessonsConfig: public_names 313 -> 314, owned 300 -> 301,
+    # own_models 231 -> 232, and the check prints names=314.
+    assert counts["public_names"] == 314  # AD-1378 S2 L4a (#1935): LessonsConfig (313 -> 314)
+    assert counts["owned"] == 301  # AD-1378 S2 L4a (#1935): LessonsConfig is owned (300 -> 301)
     assert counts["incidental"] == 13
-    assert counts["own_models"] == 231  # AD-1378 S1 (#1935): HearingConfig (230 -> 231)
+    assert counts["own_models"] == 232  # AD-1378 S2 L4a (#1935): LessonsConfig (231 -> 232)
     # AD-1152 adds only the default-False event_correlation_enabled leaf.
     # AD-1190 adds the four default-None delegation_tree_max_* ceilings (1787 -> 1791).
     # AD-1189 adds the default-0 deferred_tool_schema_threshold_bytes (1791 -> 1792).
@@ -1587,14 +1589,15 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-738g S2 (#1662) adds KokoroTTSConfig.prewarm (1887 -> 1888).
     # AD-1378 S0 (#1935) adds MusicConfig's five fields and SystemConfig.music (1888 -> 1894).
     # AD-1378 S1 (#1935) adds HearingConfig's five fields and SystemConfig.hearing (1894 -> 1900).
-    assert counts["field_definitions"] == 1900  # AD-1206 intentionally adds github_repository.
+    # AD-1378 S2 L4a (#1935) adds LessonsConfig's six fields and SystemConfig.lessons (1900 -> 1907).
+    assert counts["field_definitions"] == 1907  # AD-1378 S2 L4a (#1935): 1900 -> 1907; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).
     # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig (310 -> 309).
     # AD-738g S1 (#1662) adds KokoroTTSConfig (310 -> 311, 229 -> 230).
-    assert len(baseline["names"]) == 313  # AD-1378 S1 (#1935): HearingConfig (312 -> 313)
-    assert len(baseline["models"]) == 232  # AD-1378 S1 (#1935): HearingConfig (231 -> 232)
+    assert len(baseline["names"]) == 314  # AD-1378 S2 L4a (#1935): LessonsConfig (313 -> 314)
+    assert len(baseline["models"]) == 233  # AD-1378 S2 L4a (#1935): LessonsConfig (232 -> 233)
 
 
 def test_committed_baseline_records_the_awkward_models(
@@ -1834,7 +1837,8 @@ def test_check_is_green_on_the_committed_baseline() -> None:
     # AD-1355 S1 (#1700) removes HolodeckBirthChamberConfig (names=310 -> names=309).
     # AD-738g S1 (#1662) adds KokoroTTSConfig (names=310 -> names=311).
     # AD-1378 S0 (#1935) adds MusicConfig (names=311 -> names=312).
-    assert "names=313" in proc.stdout  # AD-1378 S1 (#1935): HearingConfig (names=312 -> names=313)
+    # AD-1378 S1 (#1935) adds HearingConfig (names=312 -> names=313).
+    assert "names=314" in proc.stdout  # AD-1378 S2 L4a (#1935): LessonsConfig (names=313 -> names=314)
 
 
 def test_config_facade_runs_between_the_other_two_config_phases() -> None:

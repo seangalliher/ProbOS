@@ -2103,6 +2103,19 @@ AD-1378 (#1935) S1 -- the hearing faculty's worker and the listen_to_sound tool,
 | `profile_path` | `str` | `'tools/hearing/hearing.json'` | — |  |
 | `max_listen_seconds` | `float` | `30.0` | ≥ 1.0, ≤ 60.0 |  |
 
+## `lessons`
+
+AD-1378 (#1935) S2 -- Captain-started lessons over play_synth_phrase and listen_to_sound, with recordings kept under the data directory; off by default.
+
+| Field | Type | Default | Bounds | Description |
+|---|---|---|---|---|
+| `enabled` | `bool` | `False` | — |  |
+| `crew_allowlist` | `list[str]` | `[]` | — |  |
+| `recordings_dir` | `str` | `'lesson-recordings'` | — |  |
+| `idle_minutes` | `int` | `20` | ≥ 5, ≤ 120 |  |
+| `max_minutes` | `int` | `90` | ≥ 10, ≤ 240 |  |
+| `tts_wait_seconds` | `float` | `20.0` | ≥ 0.0, ≤ 60.0 |  |
+
 ## `spatial_explorer`
 
 AD-520: Spatial Knowledge Explorer (Phase 1 Knowledge Graph View + Phase 2 Spatial Ship Layout).
