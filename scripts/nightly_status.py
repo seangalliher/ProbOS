@@ -82,6 +82,7 @@ MANIFEST_FIELDS: frozenset[str] = frozenset(
         "junit_path",
         "collection_path",
         "worker_exit_log_path",
+        "serial_pass",
     }
 )
 _RUN_ID = re.compile(r"\d{8}-\d{6}")
