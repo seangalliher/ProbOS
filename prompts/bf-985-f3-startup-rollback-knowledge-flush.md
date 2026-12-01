@@ -1,7 +1,7 @@
 # #1967 reopen repair (item bf-985 F3 of #1820): a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for a commit already running
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01 (round-1 review findings; section 17)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01 (review findings of rounds 1 and 2; section 17)
 
 **Files in the repository:** `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`. It is one slice, the repair of #1967's reopen, and comes after C1 and before B3's build (Architect ruling 2026-12-01 20:15Z, `logs/architect/inputs/ruling-c1red.md`, #1968 comment 7324419982).
 **Status:** held until all three preconditions hold:
@@ -525,6 +525,7 @@ REPLACE:
     assert await baseline.leftovers() == NOTHING_LEFT
 
 
+@pytest.mark.process_timing(reason="the real boot, with the store's git --version, init and two config, must park inside the 60 s readiness wait")
 async def test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_none_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: SqliteTracker,
 ) -> None:
@@ -653,13 +654,33 @@ Expected: all pass. The files are:
 
 After P-11 and P-12, also run `tests/test_ad1184_ad_ledger.py`. The rollback file runs real boots and takes minutes serially. That is expected.
 
-**Timing marks (round 1).** F3-2 and F3-3 carry `@pytest.mark.process_timing(reason=...)` (Testing Standards, `docs/development/engineering-principles.md:53`): each verdict needs the real `git add` and `git commit` to end inside the file's 60 s `_TIMEOUT` (F3-2 through `wait_for`, F3-3 through `_settle` before `task.done()` and the subject). No other new test waits for a real git process to end inside a bound: F3-1[present] runs one `rev-list` and F3-4 none beyond `initialize()`, each under `_git_run`'s own 30 s timeout like every existing test in the file (none marked), and none of the rollback file's new tests runs git with a bound on it (the seam test's 600 s debounce starts no commit). Nothing that counts moves:
-- collected cases stay 8 (the mark changes selection only with `-m`; the focused command and section 7's selection pass none);
-- `tests/test_bf1030_process_timing_marker.py` checks every mark's literal reason and `len(files) >= len(PLACED)` (`:100-112`), so a new marked file moves no pin;
-- `tests/test_ad1391_serial_pass.py` uses its own planted files (`MARKED_FILES`, `:111`), not the repository's census;
-- with `--serial-process-timing` the gate runs the two nodes in its serial pass (`scripts/run_test_gate.py:2520-2524`); this slice's gate runs without that flag (section 9), so they run in its parallel run.
+**Timing marks (corrected in round 2).** A test carries `@pytest.mark.process_timing(reason=...)` (Testing Standards, `docs/development/engineering-principles.md:53`) when its verdict waits for a real git process to end inside a bound the test sets: a `wait_for`, a readiness wait, or `_settle`. The census below covers every test this change adds or edits, and follows each one's path to git by reading the code. Round 1 reasoned from the seam test's debounce alone; that debounce stops a commit, but not the git init that the boot itself runs.
 
-Check: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py -m process_timing --collect-only -q -n 0 -p no:randomly` lists exactly two node ids, `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_never_cancels_it` and `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_stops_waiting_at_its_bound_warns_and_leaves_the_commit_running`, and `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_process_timing_marker.py -q -n 0 -p no:randomly` passes.
+| Test | Real runtime or real git (the path) | Inside a bound the test sets | Marked |
+|---|---|---|---|
+| F3-1[absent] | real store, no git: `_git_available = False` before the write, so `_ensure_repo` writes `meta.json` and returns (`store.py:1053-1055`) | no process to wait for | no |
+| F3-1[present] | real git: the write's `_schedule_commit` (`store.py:1088`) runs `_ensure_repo`'s `--version`, `init` and two `config` (`:1060-1068`), and the test runs `rev-list` | no. The call returns at once (no task was started), and no test wait covers a git process. Each process runs only under `_git_run`'s own per-command `timeout=30` (`:1351`), the product's hang bound. Every git-writing test runs under that bound, and neither the BF-960 file's existing tests nor `tests/test_knowledge_store.py` is marked (section 15). | no |
+| F3-2 | real git: `_ensure_repo` as above, then the timer's `add` (held by `_Git`) and `commit` | yes: `wait_for(cancel_pending_commit(...), _TIMEOUT)` (60 s) returns only after that add and commit end | **yes** |
+| F3-3 | the same | yes: `_settle` (`asyncio.wait(..., timeout=_TIMEOUT)`, 60 s) must end before `task.done()` and the subject check | **yes** |
+| F3-4 | real store, no git: `initialize()` only makes directories (`store.py:132-141`, "Git init on first write, not here"), and nothing writes | its 1.0 s `wait_for` covers no process | no |
+| the seam test (P-10) | a real runtime. `make_runtime` with `lifecycle_config`, which leaves `knowledge` at its defaults (`runtime_lifecycle.py:74-99`); P-10 replaces it with a `KnowledgeConfig` that changes only the debounce, so `enabled=True` and `auto_commit=True` (`config_models/knowledge.py:283-286`). The boot builds the store (`cognitive_services.py:576-586`), and its structural phase persists the manifest: `structural_services.py:74` (`persist_manifest_fn`, wired at `runtime.py:3336`) -> `runtime._persist_manifest` (`:6772-6776`) -> `store_manifest` (`store.py:994-998`) -> `_schedule_commit` -> `_ensure_repo`, which runs `--version`, `init` and two `config` | yes: the 60 s readiness wait (`wait_for(failure.reached.wait(), timeout=60)`) covers the whole boot, including those four git processes; the round-2 reviewer's instrumented run saw all four inside it. After that wait the test's own write runs no git (`_ensure_repo` returns at `:1037-1038`), and the 600 s debounce starts no commit | **yes** |
+| `test_a_clean_stop_makes_every_session_write_and_the_spies_see_them` (P-8's assertion) | none: a `BareRuntime` with the `SimpleNamespace` store double (`test_issue1419:540-547`); every other service reads `None` (`runtime_lifecycle.py:528-532`) | no wait | no |
+| `test_a_rollback_makes_no_session_write_and_still_makes_every_release` (P-9's assertion) | none: the same double | no wait | no |
+| `test_a_rollback_waits_at_most_30_s_for_the_knowledge_stores_commit_in_flight` | none: the same double, with `cancel_pending_commit` replaced by a recording coroutine | no wait | no |
+| `test_a_knowledge_store_whose_commit_cancel_raises_is_logged_and_the_rollback_goes_on` | none: the same double; the replacement raises | no wait | no |
+
+Three tests are marked: F3-2, F3-3 and the seam test. The rollback file's existing real-boot tests are unmarked at the base: the rollback file has no `process_timing` mark (section 15). Those that boot through the structural phase run the same first write. This slice edits none of them (section 4), so marking them is not part of it.
+
+Nothing that counts moves:
+- Collected cases stay 8. A mark changes selection only under `-m`, and neither the focused command nor section 7's selection passes `-m`.
+- `tests/test_bf1030_process_timing_marker.py` checks every mark's literal reason and `len(files) >= len(PLACED)` (`:100-112`), so adding the rollback file to the marked files moves no pin.
+- `tests/test_ad1391_serial_pass.py` uses its own planted files (`MARKED_FILES`, `:111`), not the repository's census.
+- With `--serial-process-timing`, the gate runs the three nodes in its serial pass (`scripts/run_test_gate.py:2520-2524`). This slice's gate runs without that flag (section 9), so they run in its parallel run.
+
+**Checks.** Each collect command must list exactly the ids given and no other:
+- `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py -m process_timing --collect-only -q -n 0 -p no:randomly` lists two ids: `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_never_cancels_it` and `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_stops_waiting_at_its_bound_warns_and_leaves_the_commit_running`.
+- `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_issue1419_failed_start_rollback.py -m process_timing --collect-only -q -n 0 -p no:randomly` lists one id: `tests/test_issue1419_failed_start_rollback.py::test_a_rollback_cancels_the_knowledge_stores_armed_commit_and_leaves_none_running`.
+- `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_process_timing_marker.py -q -n 0 -p no:randomly` passes. It requires every mark to take only `reason=`, with one non-empty literal string (`:38-48`), and the marks BF-1030 placed to stay placed (`PLACED`, `:109-112`).
 
 ## 7. Mutation rows (the campaign of record; the Builder runs it)
 
@@ -683,6 +704,17 @@ It selects the eleven nodes of section 6's table (five in the store file, six in
 - `shutdown.py` (P-3 docstring, P-4 comment): docstrings and comments only. Prove it by comparing the AST with docstrings removed between the round-1 candidate's blob and the repaired one; equal means no R row reruns. Every row's anchor is unchanged and still occurs once (none sits in the reworded text).
 - `tests/test_bf960_knowledge_flush_race.py` (P-5): two decorators added, so the rows whose killing test is in that file rerun: **S-M1 to S-M10**, with the selection narrowed to that file, `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py -k cancel_pending_commit -q -n 0 -p no:randomly` (5 nodes at S-M0). Each row must be killed by the store-file tests its row names.
 - **R-M1 to R-M5 and C-1: no rerun.** Their killing tests are in the rollback file, which is unchanged, and `shutdown.py` is AST-equal.
+
+**Round-2 repair: what reruns.**
+- Only `tests/test_issue1419_failed_start_rollback.py` changes, by P-10's decorator. `store.py`, `shutdown.py` and the store test file keep the round-2 candidate's blobs.
+- Under the rule, every row whose killing test is in that file reruns, with the selection narrowed to the file. The rows are S-M1 and S-M2 (each names the seam test) and R-M1 to R-M5. Run S-M0 first, then each row, with:
+  ```
+  d:/ProbOS/.venv/Scripts/pytest.exe tests/test_issue1419_failed_start_rollback.py -k "cancel_pending_commit or knowledge_store or session_write or persists_nothing" -q -n 0 -p no:randomly
+  ```
+- At S-M0 this command selects the rollback file's six nodes from section 6's table, and all of them pass. Each row must fail at least the rollback-file tests its row names; for S-M1 and S-M2 that is the seam test.
+- C-1 reruns as its row says (S-M1, then the two record nodes by its `-k`) and is expected to survive. It runs nodes of the changed file.
+- **S-M3 to S-M10: no rerun.** None of them names a rollback-file test. The store test file has not changed since round 2's store-row rerun (f3-campaign-2) killed S-M1 to S-M10 on it.
+- Every row's anchor is in `store.py` or `shutdown.py`, which do not change, so each still occurs once.
 
 | Row | Mutant (single-line anchor -> replacement) | Killed by (at least) |
 |---|---|---|
@@ -895,10 +927,10 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 - **(b) Wait, never cancel.** A started debounce task is waited for with `asyncio.wait(..., timeout=timeout_seconds)` and is never cancelled. Past the bound there is one warning and a return of False, and the tasks stay referenced in `_commit_tasks` (done callback `store.py:1122-1124`).
 - **(c) Rollback only.** The call runs under `if rollback:`. The normal-stop branch of the knowledge-store block is byte-identical. The helper is outside `shutdown()`, so the step census (`test_issue1419:1373-1399`) and the parametrized step tests (`:1459-1503`) are unchanged. The guard passes the store as its component.
 - **(d) Position.** The call comes after the knowledge-store block and before the mesh stops (`shutdown.py:2139`), the same point as `flush()` in a normal stop. The writers that can still run after it (two unowned QA tasks and the task scheduler) are enumerated in section 16, blind spot 1, and recorded on #1820; none is new.
-- **(e) The tests.** Each new test fails on the base (section 5). The seam test uses a 600 s debounce, so no timing reaches its assertions. Nothing sleeps except the existing `_RELEASE_AFTER` `call_later` pattern. The BF-960 file's hermetic-git fixture covers the new store tests.
+- **(e) The tests.** Each new test fails on the base (section 5). The seam test uses a 600 s debounce, so no commit starts and no timing reaches its assertions after the rollback. Its readiness wait does cover real git, so it is marked (h). Nothing sleeps except the existing `_RELEASE_AFTER` `call_later` pattern. The BF-960 file's hermetic-git fixture covers the new store tests.
 - **(f) The record (commit 2).** The record loads as JSON and is in the writer's format. Only P-13 to P-17 and the one pair change it. The pin is 32.
 - **(g) What the text promises.** The docstrings, comments, `PROGRESS.md` and `DECISIONS.md` say the timer is cancelled and a started commit is waited for, at most 30 s and never cancelled, and they name the later writers; none promises that no commit runs after the call.
-- **(h) Timing marks.** F3-2 and F3-3 carry `process_timing` with a literal reason (section 6).
+- **(h) Timing marks.** F3-2, F3-3 and the seam test carry `process_timing` with a literal reason. Section 6's census gives every added or edited test's path to git, and the reason each of the others is unmarked.
 
 **Consumers that must accept it:**
 - `rollback_failed_start` (`rollback.py:97-100`);
@@ -922,8 +954,8 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 ## 13. Acceptance criteria and ticks
 
 1. P-1 to P-12 each match once at the base. The ledger regenerates, `--check` exits 0, and `tests/test_ad1184_ad_ledger.py` passes.
-2. The focused command passes (section 6).
-3. Section 7's campaign: S-M1 to S-M10 and R-M1 to R-M5 are killed in one run, and C-1 survives. After the round-1 repair, the rerun section 7 names (S-M1 to S-M10 on the store file) kills every row, and the `shutdown.py` AST comparison is equal.
+2. The focused command passes, and section 6's three timing-mark checks print what it states (section 6).
+3. Section 7's campaign: S-M1 to S-M10 and R-M1 to R-M5 are killed in one run, and C-1 survives. After the round-1 repair, the rerun section 7 names (S-M1 to S-M10 on the store file) kills every row, and the `shutdown.py` AST comparison is equal. After the round-2 repair, the rerun section 7 names (S-M1, S-M2 and R-M1 to R-M5 on the rollback file) kills every row, and C-1 survives.
 4. Commit 2 is applied: the `--write` output is as in section 10, `--check` prints `0 new pair(s)` and exits 0, and `tests/test_bf1030_flake_record.py` passes.
 5. The record's state, checked with this command:
    ```
@@ -986,6 +1018,10 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 | round 1: owned writers stop before the call | read `shutdown.py:1101-1110`, `:1406-1427`, `:1522-1526`, `:1647`, `:1803` | periodic flush task cancelled and awaited; `_background_tasks` swept; workflow cron, proactive loop, persistent task store stopped |
 | round 1: front ends start after a completed boot | read `__main__.py:873-933` | boot `:873`, `create_app` `:879`, channel adapters `:893-926` |
 | round 1: the timing marker and its consumers | read `engineering-principles.md:53`; `tests/test_bf1030_process_timing_marker.py:88-112`; grep `MARKED_FILES` in `tests/test_ad1391_serial_pass.py` | literal reason required; `>=` count and `PLACED` subset; planted `:111` |
+| round 2: the boot's path to git | read `structural_services.py:73-74`, `runtime.py:3336`, `:6772-6776`, `store.py:994-998`, `:1031-1070`, `:1086-1088`, `:1340-1353`; `config_models/knowledge.py:283-286` | `await persist_manifest_fn()` `:74`; `persist_manifest_fn=self._persist_manifest` `:3336`; `store_manifest` -> `_schedule_commit` `:998`; `_ensure_repo` runs `--version`, `init`, two `config` `:1060-1068`; early return when initialised `:1037-1038`; `timeout=30` `:1351`; `enabled`, `auto_commit` default True |
+| round 2: the store tests' git use | read `store.py:132-141`, `:1053-1055`; `test_bf960_knowledge_flush_race.py:30-36`, `:43-67`, `:90-94` | `initialize()` makes directories only; no git when `_git_available` is False; `_TIMEOUT = 60.0`; `_store` sets `auto_commit=True`; `_settle` waits with `timeout=_TIMEOUT` |
+| round 2: the rollback doubles | read `test_issue1419:511-613`; `runtime_lifecycle.py:525-564` | `BareRuntime` with the `SimpleNamespace` store; unknown names read `None` |
+| round 2: the marker guard | read `tests/test_bf1030_process_timing_marker.py:38-48`, `:100-112` | only `reason=`, one non-empty literal; `PLACED <= found` |
 
 **Each SEARCH occurs exactly once at `6df942d8`:**
 - P-1: `self._flushing = False` occurs only at `store.py:1338`, followed by `_git_run`'s def.
@@ -1019,9 +1055,11 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 | round 1: the store's direct writers in `src/` | grep `_knowledge_store\.(store_\|remove_\|quarantine\|clear_)`, `\.store_(episode\|agent\|trust_snapshot\|routing_weights)\(`, `\.(remove_skill\|quarantine_skill\|clear_skill_quarantine\|store_qa_report\|store_workflows\|store_manifest\|store_skill)\(` | `dream_adapter.py:327`, `:334`; `proactive.py:1030`; `runtime.py:6051`, `:6225`, `:6776`, `:6962`, `:7008`; `routers/chat.py:1603`; `self_mod_manager.py:135`; `warm_boot.py:397`, `:416`, `:466`, `:535`; `shutdown.py:1643`, `:2119-2131` (`image_gen_dispatch.py:99` is episodic memory) | yes: section 16, blind spot 1 places each |
 | round 1: the tasks that reach them | grep `create_task\|ensure_future` in `runtime.py`, `routers/chat.py`, `proactive.py`; grep `process_natural_language` callers and injections in `src/` | discarded: `proactive.py:1030`, `runtime.py:6045`, `routers/chat.py:1718`; owned: `dreaming.py:328`/`finalize.py:6391`, `workflow_cron.py:108`, `task_scheduler.py:113`, `persistent_task_store` (`communication.py:356-363`), `track_task` (`routers/chat.py:1448`, `api.py:218-226`) | yes |
 | round 1: no committed test pins the marked-node count or the marked files | grep `process_timing` in `tests/` (12 files) and `test_bf960_knowledge_flush_race` in `*.py`, `*.json`, `*.toml` | the marker test's `>=` and `PLACED` subset; the serial-pass test's planted files; no file names the BF-960 test file | yes |
+| round 2: neither test file nor `tests/test_knowledge_store.py` carries a `process_timing` mark at the base | grep `process_timing` in `tests/` (files) | 12 files: `test_gate_timing`, `test_bf893_process_tree`, `test_bf874_dm_callsign_and_fail_closed`, `test_bf1030_process_timing_marker`, `test_ad822b_hnsw_validation`, `test_ad1391_serial_pass`, `test_ad1391_nightly_gate`, `test_ad1378_s1_hearing_tool`, `test_ad1378_s1_listener`, `test_ad1378_s1_e2e`, `test_ad1246_long_run_promotion`, `test_ad1198_cluster_gate` | yes |
 
 **Not verified:**
 - that the tests pass, that the rows die and that C-1 survives (no pytest in a drafting call);
+- round 2: the three timing-mark checks' output (no pytest in a drafting call). The seam test's git inside its readiness wait rests on the reading above and the round-2 reviewer's instrumented run, not on a run of mine;
 - C1's merged blobs (the header's diff check stops on a difference);
 - the rerun's outcome and its manifest name;
 - `git rev-list --all --count` printing `0` on a repository with no commit (F3-1's `[present]` case; the Builder sees it at S-M0);
@@ -1067,3 +1105,6 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
   1. **P2, injected-only, pre-existing, not a regression.** An unowned QA task (`runtime.py:6045`, `routers/chat.py:1718`) writes after the rollback's call and arms a new timer (probe `f3-rv-late-qa`). *Disposition:* recorded, not repaired here: item bf-985 F5 on #1820 (section 16, blind spot 1, which also adds the task scheduler's late stop found by the re-run enumeration). Design re-decided: holds; the stopped-flag option stays rejected on the true premise (section 2).
   2. **P3, ordinary documentation, a regression.** The text promised no armed timer and no commit running; the code cancels the timer and waits at most 30 s without cancelling (probe `f3-rv-bound-30`: 30.015 s, one warning, the commit still running). The draft's cooldown sentence was also wrong: `store_cooldowns` arms no timer. *Disposition:* repaired in the contract title, section 2, P-3, P-4, P-11, P-12, sections 11 and 12, and blind spots 1 and 6; P-1, P-2, P-13, P-14 and P-16 already said what the code does and are unchanged.
   3. **P3, ordinary, a regression.** F3-2 lacked `process_timing`. *Disposition:* repaired in P-5 for F3-2 and F3-3 (the other new test whose verdict waits for a real git add and commit); no count moves (section 6). Reruns: S-M1 to S-M10 on the store file; no R row and no C-1 (section 7).
+- **Round 2 (2026-12-01, Diff Reviewer `gpt-6.1-sol`, delta round, staged tree `43372165` on C0b `9c6d5367`): BLOCKED, one finding.** Build: P-1 to P-12 applied from the oracle's emission; consolidated focused check 684 passed, 1 skipped; store-row rerun f3-campaign-2: S-M1 to S-M10 killed.
+  1. **P3, ordinary, a regression of this change (a candidate-introduced test, present since round 1).** The seam test was unmarked, but its 60 s readiness wait covers the boot's real git (`--version`, `init`, two `config`, through `structural_services.py:74` -> `_persist_manifest` -> `_schedule_commit` -> `_ensure_repo`; verified by the reviewer's instrumented run). Section 6's round-1 claim that no rollback-file test runs git inside a bound was false. *Disposition:* repaired in P-10 (the mark, naming the readiness wait). Section 6's census now covers every added or edited test by its path to git, with three checks; sections 11 (e) and (h) and 13 (items 2 and 3) are corrected; section 7 names the reruns (S-M1, S-M2 and R-M1 to R-M5 on the rollback file, then C-1). No other pair changes, and the collected count stays 8.
+  - Round 1's finding 1 stays recorded for #1820, as item bf-985 F5 (section 16, blind spot 1). The reviewer retained it as a scheduled finding.
