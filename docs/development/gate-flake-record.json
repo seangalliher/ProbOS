@@ -11,9 +11,9 @@
   ],
   "watch": {
     "issue": 1967,
-    "after_commit": "53fb5cfd68514e87c90a8b603abb086890e17078",
+    "after_commit": null,
     "required_consecutive_runs": 20,
-    "rule": "Count the 20 consecutive canonical full-suite wrapper runs after after_commit (the BF-1030 merge commit): any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails and then passes on one tested_tree inside that window reopens #1967; it gets no new BF."
+    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746)."
   },
   "entries": [
     {
@@ -563,13 +563,46 @@
       ]
     },
     {
-      "nodeid": "tests/test_experience_nl_memory.py::TestEpisodicMemoryIntegration::test_second_request_can_recall_first",
-      "status": "open",
-      "class": "R",
+      "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "BF-1030 S3"
+      ],
+      "issue": 1967,
+      "mechanism": "The nested pytest ended 0xC0000005 after \"1 passed\" with empty stderr (bf-1008-b 2026-11-29; ad-1378-s0 2026-11-30, on BF-1030 S1's shape). Reproduced in amplification, not in this test (CPython 3.12.13 (main, Mar 3 2026, 15:01:35) [MSC v.1944 64 bit (AMD64)], 2026-11-30): a 1 ms repeating faulthandler dump against a thread that re-reads a file through pathlib crashed 6 of 6 runs with an access violation in a non-Python thread, the same dump against a thread that calls only C functions crashed 0 of 30, and this test's own nested command crashed 0 of 600. Faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, and on CPython 3.12 a thread's _PyCFrame lives on its C stack, so a 1 s dump that met a thread running Python (S1's polling thread; before S1, the thread's exit and finalization) could follow a stale pointer. BF-1030 S3 holds the process open with a thread blocked in one lock wait and ends it once a dump shows threading._shutdown: once that thread is in its lock wait and the main thread in threading._shutdown, no thread runs Python during a dump, and the process never finalizes with the timer armed. Before that, the main thread runs milliseconds of pytest shutdown under the armed 1 s timer; a dump meets it only if it runs more than 1 s past the plugin's last arm.",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T130036.393239Z-ad-1378-s0-baecff47341c-p64080-dea2608c.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:00:36.525260+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: .                                                                        [100%]\n  1 passed in 0.01s\n  \nassert 3221225477 == 0\n +  where 3221225477 = CompletedProcess(args=['D:\\\\ProbOS\\\\.venv\\\\Scripts\\\\python.exe', '-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:r...dout='.                                                                        [100%]\\n1 passed in 0.01s\\n', stderr='').returncode"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_experience_nl_memory.py::TestEpisodicMemoryIntegration::test_second_request_can_recall_first",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "#1905 F5"
+      ],
       "issue": 1905,
-      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29).",
+      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29) and in ad-1391-s1 r1 (2026-11-30), where a probe on the TEMP name alone failed and passed on one tree. #1905 F5 recalls with the full text the test stored, which scores 1.0 on any path; test_full_text_recall_survives_a_dashed_path holds that on a directory of twelve dash-separated parts.",
       "evidence": [
         {
           "tree": "7556424eeeccc1a34c752186da89b8c9cf9222a1",
@@ -588,17 +621,37 @@
             "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
             "workers": 3
           }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "assert 0 >= 1\n +  where 0 = len([])"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
+          }
         }
       ]
     },
     {
       "nodeid": "tests/test_experience_nl_memory.py::TestShellEpisodicCommands::test_recall_shows_results",
-      "status": "open",
-      "class": "R",
+      "status": "fixed",
+      "class": "A",
       "marked": false,
-      "repaired_by": [],
+      "repaired_by": [
+        "#1905 F5"
+      ],
       "issue": 1905,
-      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29).",
+      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29) and in ad-1391-s1 r1 (2026-11-30), where a probe on the TEMP name alone failed and passed on one tree. #1905 F5 runs /recall with the full text the test stored, which scores 1.0 on any path; test_full_text_recall_survives_a_dashed_path holds that on a directory of twelve dash-separated parts.",
       "evidence": [
         {
           "tree": "7556424eeeccc1a34c752186da89b8c9cf9222a1",
@@ -616,6 +669,24 @@
             "started_at": "2026-11-13T08:44:40.886668+00:00",
             "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
             "workers": 3
+          }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "AssertionError: assert 'read the file' in '\\x1b[2mNo similar episodes found.\\x1b[0m\\n'"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
           }
         }
       ]
@@ -645,6 +716,35 @@
             "started_at": "2026-11-23T22:05:21.772678+00:00",
             "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_issue1419_failed_start_rollback.py::test_a_real_boot_is_rolled_back_when_every_component_that_can_stop_raises[after]",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1820,
+      "mechanism": "A leftover KnowledgeStore._flush_pending task at the rollback's leftovers check (tasks: ['Task-17105 <KnowledgeStore._flush_pending>'], 12 workers, ad-1378-s0 run 2, 2026-11-30): the mechanism of the [finalize_started_event] entry. A startup rollback skips the knowledge store's flush, so a debounce timer armed in the failed boot can still be running when the leftovers check looks. Item bf-985 F3 of #1820 owns it; this recurrence is recorded on #1820 (comment 7283119698).",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T134808.230530Z-ad-1378-s0-baecff47341c-p27068-fbe18c03.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:48:08.260586+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: assert {'connections...'threads': []} == {'connections...'threads': []}\n  \n  Omitting 2 identical items, use -vv to show\n  Differing items:\n  \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: [\u001b[33m'\u001b[39;49;00m\u001b[33mTask-17105 <KnowledgeStore._flush_pending>\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m]}\u001b[90m\u001b[39;49;00m != \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: []}\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
           }
         }
       ]
