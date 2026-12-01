@@ -1,15 +1,18 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a and L4b2b3b1: who may remove a recording, and what the floor, the recording store, the lesson
-service, the lesson port and the beats' pure module may import (contract D9, A38, A94, A111, sections 8 and 15). Every use counts,
-nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a run happens to load. A scan that finds
-nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and the real file it is about.
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a, L4b2b3b1 and L4b2b3b2: who may remove a recording, what the floor, the recording store,
+the lesson service, the lesson port and the beats' pure module may import, and that the lesson port is the service's own signature (contract D9,
+A38, A94, A111, A129, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a
+run happens to load. A scan that finds nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and
+the real file it is about.
 """
 
 from __future__ import annotations
 
 import ast
 import dataclasses
+import inspect
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -250,3 +253,76 @@ def test_a_beat_ticket_the_feedback_block_and_the_take_fields_are_frozen_and_car
     measuring.as_result()["measured"]["stats"]["note_errors"] = 9
     assert figures["stats"]["note_errors"] == 0 and measuring.measured == figures  # a result changed by its reader changes nothing held
     assert LessonFeedback("Now play.", recorded=True, measured=None).as_result() == LessonFeedback("Now play.", recorded=True).as_result()
+
+
+def _call_shape(function: Any) -> tuple[bool, list[tuple[str, str, Any]]]:
+    """What a caller of a method depends on: whether it is a coroutine function and, for each parameter after ``self``, its name,
+    its kind (positional, keyword-only, ...) and its default. Annotations are left out: the port types what it may not import ``Any``."""
+    parameters = list(inspect.signature(function).parameters.values())
+    assert parameters[0].name == "self"
+    return inspect.iscoroutinefunction(function), [(item.name, item.kind.name, item.default) for item in parameters[1:]]
+
+
+def test_the_lesson_port_names_the_calls_the_service_implements_with_the_parameters_the_service_takes() -> None:
+    """A tool is written against ``LessonPort`` and run against ``LessonService`` (contract section 9, A77, A129): a tool that hands a
+    completion its outcome by keyword must find the service taking it by keyword, and the call the port says is synchronous
+    (``offer_note``) must not need an ``await``."""
+    from probos.skills.violin.lesson import LessonService
+    from probos.tools.lesson_port import LessonPort
+
+    class Reference:
+        async def complete(self, ticket: Any, *, outcome: Any, floor: Any = None) -> Any: ...
+
+    class Same:
+        async def complete(self, ticket: Any, *, outcome: Any, floor: Any = None) -> Any: ...
+
+    class Positional:  # a keyword-only parameter that became positional-or-keyword
+        async def complete(self, ticket: Any, outcome: Any, floor: Any = None) -> Any: ...
+
+    class Renamed:
+        async def complete(self, ticket: Any, *, result: Any, floor: Any = None) -> Any: ...
+
+    class Defaulted:
+        async def complete(self, ticket: Any, *, outcome: Any, floor: Any = 1) -> Any: ...
+
+    class Short:  # a parameter fewer
+        async def complete(self, ticket: Any, *, outcome: Any) -> Any: ...
+
+    class Blocking:  # no longer a coroutine function
+        def complete(self, ticket: Any, *, outcome: Any, floor: Any = None) -> Any: ...
+
+    reference = _call_shape(Reference.complete)
+    assert _call_shape(Same.complete) == reference  # premise: the comparison holds for what is the same, and
+    assert [_call_shape(drifted.complete) == reference for drifted in (Positional, Renamed, Defaulted, Short, Blocking)] == [False] * 5
+
+    calls = ("begin_beat", "observe_muted", "offer_note", "complete_listen", "complete_play")
+    named = sorted(name for name, member in vars(LessonPort).items() if not name.startswith("_") and inspect.isfunction(member))
+    assert named == sorted(calls)  # the port names these five calls and no other
+    for name in calls:
+        assert _call_shape(getattr(LessonService, name)) == _call_shape(getattr(LessonPort, name)), name
+
+    # premise: the real classes hold what the comparison tells apart, so the loop above can fail: one call is not a coroutine, the
+    # completions take everything but their ticket by keyword and the listen's floor has a default.
+    assert [name for name in calls if not inspect.iscoroutinefunction(LessonPort.__dict__[name])] == ["offer_note"]
+    kinds = {name: [kind for _, kind, _ in _call_shape(LessonPort.__dict__[name])[1]] for name in ("complete_listen", "complete_play")}
+    assert kinds == {
+        "complete_listen": ["POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "KEYWORD_ONLY", "KEYWORD_ONLY", "KEYWORD_ONLY"],
+        "complete_play": ["POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "KEYWORD_ONLY", "KEYWORD_ONLY"],
+    }
+    assert [item[0] for item in _call_shape(LessonPort.__dict__["complete_play"])[1]] == ["ticket", "take", "phrase", "outcome"]
+    assert _call_shape(LessonPort.__dict__["complete_listen"])[1][-1] == ("floor", "KEYWORD_ONLY", None)
+
+
+def test_the_take_record_markers_record_path_is_synchronous_and_takes_the_take_as_s0s_service_does() -> None:
+    """The lesson names the path of a take's record before the take is closed (A63, A76), so the marker's ``record_path`` is a plain
+    call: a coroutine would hand the lesson something it has to await."""
+    from probos.skills.violin.lesson import TakeRecordMarker
+    from probos.skills.violin.practice_record import PracticeRecordService
+
+    class Awaited:  # premise: a call that has to be awaited is not the same shape
+        async def record_path(self, take: Any) -> str: ...
+
+    shape = _call_shape(PracticeRecordService.record_path)
+    assert shape == (False, [("take", "POSITIONAL_OR_KEYWORD", inspect.Parameter.empty)])
+    assert _call_shape(TakeRecordMarker.record_path) == shape
+    assert _call_shape(Awaited.record_path) != shape

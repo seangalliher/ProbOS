@@ -1,6 +1,7 @@
-"""AD-1378 S2 L4b1, L4b2a, L4b2b1 and L4b2b2 (#1935): the lesson service's history side, its lesson that is open (start, end, next
-round, skip retention, snapshot, expiry), the beat ticket (``begin_beat``, ``observe_muted``, ``offer_note``) and the listen beat
-(``complete_listen``), over the real recording store and stand-ins for the writer, the records store, the hearing control, the
+"""AD-1378 S2 L4b1 to L4b2b3b2 (#1935): the lesson service's history side, its lesson that is open (start, end, next
+round, skip retention, snapshot, expiry), the beat ticket (``begin_beat``, ``observe_muted``, ``offer_note``), the listen beat
+(``complete_listen``) and the play beat (``complete_play``), over the real recording store and stand-ins for the writer, the
+records store, the hearing control, the
 floor and the event bus; the real writer, records store, hearing control, audio floor, conversation check and durable event
 router where a stand-in would hide what they do. Contract sections 3 to 7, 12 and 15 of prompts/ad-1378-s2-the-lesson-loop.md.
 
@@ -35,6 +36,8 @@ from typing import Any
 
 import pytest
 
+from probos.audio.expressive.host_client import PLAY_STATUSES, PlayOutcome, RecordingInfo
+from probos.audio.expressive.protocol import SILENT_DBFS
 from probos.audio.floor import AudioFloor, FloorGrant
 from probos.audio.hearing.compare import compare_attempt
 from probos.audio.hearing.features import HeardNote, HeardPhrase
@@ -59,14 +62,15 @@ from probos.skills.violin.lesson import (
     normalise_timeline,
     phrase_key_of,
 )
-from probos.skills.violin.lesson_record import parse_lesson, recording_ref, render_lesson
+from probos.skills.violin.lesson_record import agent_label, parse_lesson, recording_ref, render_lesson
 from probos.skills.violin.lesson_state import NEXT_SENTENCES, Event, LessonMachine, Transition
 from probos.skills.violin.practice_record import PracticeRecordService
 from probos.skills.violin.progress import lesson_stats
 from probos.substrate.durable_events import DurableEventRouter
 from probos.substrate.event_log import EventLog
-from probos.tools.lesson_port import LESSON_OPEN_NOTE, LESSON_PAUSED_NOTE, BeatTicket, LessonFeedback, LessonRefusal
-from tests.test_ad1378_s2_lesson_beats import FAILURES, RIGHT, WRONG_PITCH, as_s0_notes, listened
+from probos.tools.lesson_port import LESSON_OPEN_NOTE, LESSON_PAUSED_NOTE, BeatTicket, LessonFeedback, LessonRefusal, TakeLessonFields
+from tests.test_ad1378_s0_practice_record import HOST, REQUEST as S0_REQUEST, _StubThreads, _performed, _row
+from tests.test_ad1378_s2_lesson_beats import FAILURES, MODEL, RIGHT, WRONG_PITCH, as_s0_notes, listened
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "ad1378_s2_comparisons.json").read_text(encoding="utf-8"))
 HEARD = FIXTURE["phrase"]["heard"]
@@ -1484,7 +1488,7 @@ async def test_reconcile_reports_the_stores_findings_and_the_start_check_carries
 def test_the_service_has_no_shutdown_write() -> None:
     names = {name for name in dir(LessonService) if not name.startswith("__")}
     controls = {"start", "end", "next_round", "skip_retention", "snapshot"}  # L4b2a: the Captain's lesson, never a shutdown's
-    beats = {"begin_beat", "observe_muted", "offer_note", "complete_listen"}  # L4b2b1, L4b2b2: her tool calls bound to it (complete_play joins in L4b2b3)
+    beats = {"begin_beat", "observe_muted", "offer_note", "complete_listen", "complete_play"}  # L4b2b1 to L4b2b3b2: her tool calls bound to it, and the completion of each of her beats
     assert names == {"list_lessons", "progress", "remove_recordings", "reconcile"} | controls | beats  # no stop, close or shutdown: D18
     assert not [name for name in names if re.search(r"close|stop|shutdown", name)]
     assert not [name for name in names - controls if re.search(r"end", name)]
@@ -6082,7 +6086,9 @@ async def test_a_give_back_and_a_completion_that_could_not_be_written_release_th
             for node in ast.walk(function):
                 if isinstance(node, ast.Name) and node.id in holders:
                     holders[node.id].add(function.name)
-    assert holders == {"_released": {"_release"}, "_cleared": {"_release"}}  # the two steps are written once: no second copy to drift
+    # A124 (L4b2b3b2): the retention interim's move is ``_released`` itself, built by ``_played`` (a release with no event, not a second
+    # copy of the two steps); the sequence of the two steps, and ``_cleared``, are still written once, in ``_release``.
+    assert holders == {"_released": {"_release", "_played"}, "_cleared": {"_release"}}
 
     real_release, calls = lesson_module._release, []
 
@@ -7603,11 +7609,14 @@ def test_a_completion_is_cleaned_up_by_one_skeleton_that_takes_a_plan_and_a_list
     assert holders("_unstored", sample) == {"f"} and holders("cancelling", sample) == {"f"}  # premise: the scan finds a use of each form
     assert holders("_unstored", tree) == {"_settle_beat"}  # the clean-up of a completion is written once
     assert holders("cancelling", tree) == {"_settle_beat"}  # and so is the count that tells the caller's cancellation from the task's
-    assert holders("_settle_beat", tree) == {"complete_listen"} and holders("_listen_plan", tree) == {"complete_listen"}  # L4b2b3b2 adds complete_play
+    # L4b2b3b2: ``complete_play`` is the second completion through the one skeleton, with a plan of its own.
+    assert holders("_settle_beat", tree) == {"complete_listen", "complete_play"}
+    assert holders("_listen_plan", tree) == {"complete_listen"} and holders("_play_plan", tree) == {"complete_play"}
     beats = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "_LessonBeats")
-    listen = next(node for node in beats.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "complete_listen")
-    assert not any(isinstance(node, ast.Try) for node in ast.walk(listen))  # moved, not copied: no try of its own
-    assert any(isinstance(node, ast.FunctionDef) and node.name == "_listen_plan" for node in tree.body)  # a module function, as _begin_unit is
+    for name in ("complete_listen", "complete_play"):
+        completion = next(node for node in beats.body if isinstance(node, ast.AsyncFunctionDef) and node.name == name)
+        assert not any(isinstance(node, ast.Try) for node in ast.walk(completion)), name  # moved, not copied: no try of its own
+    assert {"_listen_plan", "_play_plan"} <= {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}  # module functions, as _begin_unit is
     signature = inspect.signature(lesson_module._LessonBeats._settle_beat)
     assert list(signature.parameters) == ["self", "ticket", "plan", "settled", "seen_by"] and inspect.iscoroutinefunction(lesson_module._LessonBeats._settle_beat)
     assert not any(parameter.kind is inspect.Parameter.KEYWORD_ONLY for parameter in signature.parameters.values())  # called as A113 writes it
@@ -7777,3 +7786,1179 @@ async def test_a_round_stored_with_the_play_beats_pieces_is_read_by_the_measure_
         removed = dataclasses.replace(meta, removed_by_captain_at=NOW_ISO, pending_unlink=True)
         marks = apply_removals(copy.deepcopy(record), {meta.recording_id: removed}, tz=UTC_MINUS_7)
         assert [(take.record_path, take.recording_id) for take in marks.takes] == [(record["rounds"][0][beat]["record"], meta.recording_id)]
+
+
+# -- L4b2b3b2: the play beat, complete_play (A77, A80, A88, A110, A114 to A118, A120, A123 to A125, A127, A129) ------------------------------
+
+
+def _request_of(*pitches: str) -> dict[str, Any]:
+    """S0's own request with one note of one beat for each pitch, at 120 bpm: note ``n`` starts at ``n`` half seconds and lasts half a
+    second, so its notes are the ``(pitch, start_s, dur_s)`` that ``RIGHT`` and ``WRONG_PITCH`` list."""
+    return {**S0_REQUEST, "tempo_bpm": 120, "notes": [{"pitch": pitch, "beat": place, "beats": 1} for place, pitch in enumerate(pitches)]}
+
+
+async def _a_take(world: World, *pitches: str, takes: PracticeRecordService | None = None) -> SimpleNamespace:
+    """What S0's tool holds once a phrase is played: a real ``Take`` that S0's service opened (the world's own, unless ``takes`` is
+    given) and the phrase it was opened for (S0's default phrase without ``pitches``)."""
+    phrase, interpretation, performance = _performed(_request_of(*pitches) if pitches else None)
+    take = await (takes or world.parts["practice_records"]).open_take(AGENT, "counselor", THREAD, phrase, interpretation, performance, HOST)
+    return SimpleNamespace(take=take, phrase=phrase)
+
+
+def _hosted(ticket: BeatTicket, *, status: str = "played", peak_dbfs: float | None = -14.2, recording: Any = "written") -> PlayOutcome:
+    """What S0's client answers the tool for a play: by default a played phrase whose host wrote the WAV at the reserved path and
+    reported it (``recording="written"``); ``None`` reports none and any other value is reported as it is. Its ``detail`` names a
+    file, as a host's sentence can: the lesson never writes it."""
+    if recording == "written":
+        _write_wav(ticket.reservation.path)
+        recording = RecordingInfo(
+            path=str(ticket.reservation.path), frames=480, sample_rate=48_000, channels=1, bytes=ticket.reservation.path.stat().st_size
+        )
+    played = status == "played"
+    return PlayOutcome(status, played_s=2.0 if played else 0.0, peak_dbfs=peak_dbfs, detail=f"the host says {STRAY_PATH}", recording=recording)
+
+
+async def _finish(service: LessonService, ticket: BeatTicket, made: SimpleNamespace, outcome: Any, **over: Any) -> tuple[Any, LessonFeedback]:
+    """What the tool does once its play is over: ``complete_play`` with the take, the phrase and the host's outcome."""
+    return await service.complete_play(ticket, **{"take": made.take, "phrase": made.phrase, "outcome": outcome, **over})
+
+
+async def _play_ticket(service: LessonService) -> BeatTicket:
+    ticket = await service.begin_beat(AGENT, THREAD, "play")
+    assert isinstance(ticket, BeatTicket), ticket  # premise: a play beat that begins
+    return ticket
+
+
+async def _in_attempt(world: World) -> str:
+    """A lesson started with no retention check whose first beat is stored by the real listen (S1 hears the two notes of ``slurred``,
+    A4 then B4): it waits for her attempt."""
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    ticket = await _ticket(world.service)
+    await _completed(world.service, ticket, _heard(ticket, "slurred"))
+    return lesson_id
+
+
+async def _in_retry(world: World) -> str:
+    """The same lesson one beat of each kind on: her attempt (its second note wrong) is stored by the real play and the model by the
+    real listen, so it waits for her retry."""
+    lesson_id = await _in_attempt(world)
+    ticket = await _play_ticket(world.service)
+    await _finish(world.service, ticket, await _a_take(world, "A4", "C5"), _hosted(ticket))
+    model = await _ticket(world.service)
+    await _completed(world.service, model, _heard(model, "slurred"))
+    return lesson_id
+
+
+def _expected_play_figures(lesson_id: str, played: tuple[tuple[int, float, float], ...], *, beat: str, listen_id: str = "listen-1") -> dict[str, Any]:
+    """The measured block of what she played against the ``slurred`` phrase, asked of S1's comparison and ``progress.lesson_stats``
+    directly (``_expected_figures``): the attempt is measured against the Captain's ``phrase`` and the retry against his ``model``."""
+    figures = _expected_figures(lesson_id, MODEL, played, listen_id=listen_id)
+    figures["against"]["beat"] = beat
+    return figures
+
+
+def _stored_notes(played: tuple[tuple[int, float, float], ...]) -> list[dict[str, Any]]:
+    return [{"pitch": pitch, "start_s": start, "dur_s": dur} for pitch, start, dur in played]
+
+
+async def test_a_played_attempt_is_the_second_beat_stored_measured_against_the_phrase_with_its_recording_kept_and_the_state_moved(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lesson_id = await _in_attempt(world)
+    seen = _watched(world, monkeypatch)
+    world.clock.now = _at(2)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)
+    world.clock.now = _at(5)
+    announced = len(world.events.sent)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    (meta,) = [item for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"]
+    expected = _expected_play_figures(lesson_id, ATTEMPT_WRONG, beat="phrase")
+    assert expected["stats"]["note_errors"] == 1  # premise: her second note is a semitone high
+    ref = recording_ref(meta)
+    record = _read_lesson(world, lesson_id)
+    assert record["state"] == "awaiting_model" and record["rounds"][0]["events"] == [] and record["pauses"] == []
+    path = world.parts["practice_records"].record_path(made.take)
+    assert record["rounds"][0]["attempt"] == {
+        "take_id": made.take.take_id, "record": path, "notes": _stored_notes(ATTEMPT_WRONG), "measured": expected, "recording": ref,
+        "remarks_take_id": made.take.take_id,
+    }
+    assert feedback == LessonFeedback(NEXT_SENTENCES["awaiting_model"], recorded=True, measured=expected)
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "attempt"}, lesson_id, expected, ref)
+    assert (seen.committed, seen.discarded, _held(world)) == ([ticket.reservation], [], set())
+    assert [data for _, data in world.events.sent[announced:]] == [lesson_changed_payload(record)]
+    live = world.service._beats.live
+    assert live.record == record and (live.ticket, live.closing) == (None, None) and live.active == _at(5)
+
+
+def _row_play_kept(ticket: BeatTicket) -> PlayOutcome:
+    return _hosted(ticket)
+
+
+def _row_play_no_peak_measured(ticket: BeatTicket) -> PlayOutcome:
+    return _hosted(ticket, peak_dbfs=None)  # a peak the host did not measure is a played phrase (S0's own settlement)
+
+
+def _row_play_at_the_silence_level(ticket: BeatTicket) -> PlayOutcome:
+    return _hosted(ticket, peak_dbfs=SILENT_DBFS)  # not below it, so not silent
+
+
+def _row_play_host_could_not_write(ticket: BeatTicket) -> PlayOutcome:
+    return _hosted(ticket, recording=RecordingInfo(error="write_failed", detail=f"no space left on {STRAY_PATH}"))
+
+
+def _row_play_no_recording_reported(ticket: BeatTicket) -> PlayOutcome:
+    _stray(ticket)
+    return _hosted(ticket, recording=None)
+
+
+def _row_play_recording_at_another_path(ticket: BeatTicket) -> PlayOutcome:
+    _stray(ticket)
+    return _hosted(ticket, recording=RecordingInfo(path=STRAY_PATH, frames=480, sample_rate=48_000, channels=1, bytes=1_500))
+
+
+def _row_play_commit_fails(ticket: BeatTicket) -> PlayOutcome:
+    path = str(ticket.reservation.path)
+    return _hosted(ticket, recording=RecordingInfo(path=path, frames=480, sample_rate=48_000, channels=1, bytes=1_500))  # not there
+
+
+def _row_play_silent(ticket: BeatTicket) -> PlayOutcome:
+    _stray(ticket)
+    return _hosted(ticket, peak_dbfs=SILENT_DBFS - 10.0, recording=RecordingInfo(path=str(ticket.reservation.path), frames=480, sample_rate=48_000, channels=1, bytes=1_500))
+
+
+def _row_play_status(status: str) -> Callable[[BeatTicket], PlayOutcome | None]:
+    def make(ticket: BeatTicket) -> PlayOutcome:
+        _stray(ticket)
+        return _hosted(ticket, status=status, peak_dbfs=None, recording=None)
+
+    return make
+
+
+def _row_play_no_outcome(ticket: BeatTicket) -> None:
+    _stray(ticket)  # a cancelled call, or S0 refusing before it played
+
+
+# row -> (make, the beat is taken, the file is kept, the event of a beat not taken or the reason of a ref not kept)
+D7_PLAY_ROWS: dict[str, tuple[Callable[[BeatTicket], PlayOutcome | None], bool, bool, str | None]] = {
+    "played_with_a_file_at_the_reserved_path": (_row_play_kept, True, True, None),
+    "played_with_no_peak_measured": (_row_play_no_peak_measured, True, True, None),
+    "played_at_the_silence_level_itself": (_row_play_at_the_silence_level, True, True, None),
+    "played_with_a_host_write_error": (_row_play_host_could_not_write, True, False, "write_failed: no space left on <path>"),
+    "played_with_no_recording": (_row_play_no_recording_reported, True, False, "no recording reported"),
+    "played_with_a_file_at_another_path": (_row_play_recording_at_another_path, True, False, "recording at another path"),
+    "played_whose_commit_fails": (_row_play_commit_fails, True, False, "no file at the reserved path"),
+    "silent": (_row_play_silent, False, False, "silent"),
+    **{f"status_{status}": (_row_play_status(status), False, False, status) for status in PLAY_STATUSES if status != "played"},
+    "no_outcome": (_row_play_no_outcome, False, False, "failed"),
+}
+
+
+def _the_take_path(take: Any) -> str:
+    """Where the record of ``take`` is written: ``creative/<callsign>/music-take-<UTC stamp of its request>-<first 8 of its id>.md``."""
+    return f"creative/Ezri/music-take-{datetime.fromtimestamp(take.requested_at, timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{take.take_id[:8]}.md"
+
+
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+@pytest.mark.parametrize("row", list(D7_PLAY_ROWS))
+async def test_the_d7_play_matrix_a_beat_is_taken_on_a_played_phrase_that_is_not_silent_and_a_file_is_kept_only_when_reported_at_the_reserved_path(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, row: str, beat: str
+) -> None:
+    make, taken, kept, why = D7_PLAY_ROWS[row]
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    before = _read_lesson(world, lesson_id)
+    kept_before = len(await _recordings_of(world, lesson_id))
+    seen = _watched(world, monkeypatch)
+    ticket = await _play_ticket(world.service)
+    assert ticket.beat == beat  # premise
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = make(ticket)
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    world.clock.now = _at(1)
+    announced, reads = len(world.events.sent), len(world.hearing.reads)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    record = _read_lesson(world, lesson_id)
+    item = record["rounds"][0]
+    state = "awaiting_model" if beat == "attempt" else "awaiting_phrase"
+    stays = "awaiting_attempt" if beat == "attempt" else "awaiting_retry"
+    assert len(world.hearing.reads) - reads == 1  # one reading of the mute for the whole call
+    assert len(await _recordings_of(world, lesson_id)) - kept_before == (1 if kept else 0)  # a file is kept only on the rows that say so
+    assert ticket.reservation.path.exists() is kept and _held(world) == set()  # every other file is gone, kept or discarded: none leaks
+    assert feedback.recorded is kept and len(seen.committed) == (1 if kept or row == "played_whose_commit_fails" else 0)
+    assert seen.discarded == ([] if kept else [ticket.reservation])  # exactly one commit or one discard for the reservation
+    live = world.service._beats.live
+    assert (live.ticket, live.closing, live.active, live.record) == (None, None, _at(1), record)  # the slot is clear, the clock moved
+    assert STRAY_PATH not in json.dumps(record) and not re.search(r"[A-Za-z]:\\|lesson-recordings|\.wav", json.dumps(record))  # a host's sentence is never written
+    if taken:
+        assert (record["state"], item["events"]) == (state, before["rounds"][0]["events"])  # a beat stands whether or not its file is kept
+        block = item[beat]
+        assert (block["take_id"], block["record"], block["measured"]) == (made.take.take_id, _the_take_path(made.take), expected)
+        assert block["notes"] == _stored_notes(played) and (block.get("remarks_take_id") == made.take.take_id) is (beat == "attempt")
+        ref = block["recording"]
+        assert ref["status"] == ("kept" if kept else "not_kept") and (ref["recording_id"] is not None) is kept
+        if not kept:
+            assert why in ref["reason"] and (ref["kind"], ref["sha256"], ref["seconds"]) == (None, None, None)
+        assert feedback.measured == expected and "measured" in feedback.as_result()  # the answer carries the figure
+        assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, expected, ref)  # the same ones the block holds
+        assert len(world.events.sent) == announced + 1 and world.events.sent[-1][1]["state"] == state
+        if beat == "retry":
+            assert (item["completed"], item["closed_by"], item["verdict"]) == (True, "retry", {"take_id": made.take.take_id, "status": "pending"})
+    else:
+        assert (record["state"], beat in item) == (stays, beat in before["rounds"][0])  # no beat, and the state did not move
+        assert item["events"] == [*before["rounds"][0]["events"], _failure(why, at=_at(1), beat=beat)]  # one entry, and a failure is never a ref
+        assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, None, None)  # no figures, no recording
+        assert feedback.measured is None and "measured" not in feedback.as_result()
+        assert len(world.events.sent) == announced  # nothing is announced for a beat that was not taken
+    assert feedback.next_sentence == NEXT_SENTENCES[state if taken else stays]
+    if kept:
+        (meta,) = [item for item in await _recordings_of(world, lesson_id) if item.recording_id == ticket.reservation.recording_id]
+        sidecar = _sidecar_of(world, meta)
+        assert (sidecar["kind"], sidecar["beat"], sidecar["round"], sidecar["agent_id"], sidecar["callsign"]) == ("agent_synth", beat, 1, AGENT, "Ezri")
+        assert (sidecar["label"], sidecar["timeline_id"], sidecar["lesson_id"]) == (agent_label("Ezri"), TIMELINE, lesson_id)
+        assert sidecar["source"] == {"instrument": HOST.instrument, "state_sha256": HOST.state_sha256, "take_id": made.take.take_id}
+
+
+async def test_the_hosts_report_is_read_as_a_file_to_keep_only_when_it_is_at_the_reserved_path_and_everything_else_has_a_reason() -> None:
+    path = str(Path("rec") / "rec-20261201T030000Z-aaaaaaaa.wav")
+    written = RecordingInfo(path=path, frames=480, sample_rate=48_000, channels=1, bytes=1_500)
+    reason = lesson_module._unkept_play
+
+    assert reason(written, path) is None
+    assert reason(RecordingInfo(error="write_failed", detail="no space left"), path) == {"error": "write_failed", "detail": "no space left"}
+    assert reason(dataclasses.replace(written, error="write_failed", detail="no space left"), path) == {"error": "write_failed", "detail": "no space left"}
+    assert reason(RecordingInfo(error="device_lost", detail="no such device"), path) == {"error": "device_lost", "detail": "no such device"}  # defensive: the protocol admits only write_failed today; this pins that the host's own text is passed through, not a constant
+    assert reason(None, path) == "no recording reported"  # a play that was not given a file to write, or whose host did not answer for it
+    assert reason(dataclasses.replace(written, path=path + ".other"), path) == "recording at another path"
+    assert reason(RecordingInfo(), path) == "recording at another path"  # a report with neither a path nor an error
+    assert reason(written, path + " ") == "recording at another path"  # compared as text with the reserved path, not as a path
+    assert reason(SimpleNamespace(path=path, error=None), path) is None  # read by attributes: a stand-in is read as a report
+
+
+async def test_a_mute_read_when_the_play_completes_discards_the_file_stores_no_beat_and_is_the_one_pause(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lesson_id = await _in_attempt(world)
+    seen = _watched(world, monkeypatch)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)  # the host played, wrote its file and reported it at the reserved path
+    assert outcome.status == "played" and ticket.reservation.path.is_file()  # premise: without the mute this is a beat that is kept
+    world.hearing.muted_agents.add(AGENT)  # the Captain mutes hearing after the host's last look and before the lesson takes its lock
+    world.clock.now = _at(1)
+    announced, reads = len(world.events.sent), len(world.hearing.reads)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    record = _read_lesson(world, lesson_id)
+    assert len(world.hearing.reads) - reads == 1
+    assert [recording for recording in await _recordings_of(world, lesson_id) if recording.kind == "agent_synth"] == []  # nothing of hers is kept
+    assert not ticket.reservation.path.exists() and (seen.committed, seen.discarded, _held(world)) == ([], [ticket.reservation], set())
+    assert "attempt" not in record["rounds"][0] and record["state"] == "awaiting_attempt"  # no beat, and the state did not move
+    assert record["rounds"][0]["events"] == [_failure("muted", at=_at(1), beat="attempt")]
+    assert record["pauses"] == [{"seen_at": _iso(_at(1)), "beat": "attempt", "seen_by": "complete_play"}]  # one pause, by this call
+    assert feedback == LessonFeedback(PAUSE_SENTENCE, recorded=False)
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "attempt"}, lesson_id, None, None)
+    live = world.service._beats.live
+    assert live.record == record and live.ticket is None and live.muted_seen and live.active == _at(1)
+    assert world.events.sent[announced:] == []  # a pause is no event, and no beat was taken
+    world.hearing.muted_agents.clear()
+    again = await _play_ticket(world.service)  # on unmute the same beat is played again
+    assert (again.beat, again.round) == ("attempt", 1)
+    await _finish(world.service, again, await _a_take(world, "A4", "C5"), _hosted(again))
+    final = _read_lesson(world, lesson_id)
+    assert final["state"] == "awaiting_model" and len(final["rounds"][0]["events"]) == 1 and final["pauses"] == record["pauses"]
+
+
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+@pytest.mark.parametrize("row", ["played_not_kept", "silent", "muted_at_the_reading", "no_outcome"])
+async def test_a_discard_that_raises_is_one_events_entry_the_play_is_not_taken_and_its_fields_hold_no_figures_nor_recording(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, row: str, beat: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = {
+        "played_not_kept": _row_play_no_recording_reported,  # a beat that stands, whose file cannot be kept: its ref is made before the discard fails
+        "silent": _row_play_silent,
+        "muted_at_the_reading": _row_play_kept,
+        "no_outcome": _row_play_no_outcome,
+    }[row](ticket)
+    if row == "muted_at_the_reading":
+        world.hearing.muted_agents.add(AGENT)
+    attempts: list[Reservation] = []
+    settlements: list[Any] = []
+    real_keep = lesson_module._keep_or_discard
+
+    async def watched_keep(*args: Any, **kwargs: Any) -> Any:
+        settlements.append(await real_keep(*args, **kwargs))
+        return settlements[-1]
+
+    async def discard_fails(reservation: Reservation) -> Any:
+        attempts.append(reservation)
+        raise OSError(f"[WinError 32] The process cannot access the file because it is being used: '{reservation.path}'")
+
+    monkeypatch.setattr(lesson_module, "_keep_or_discard", watched_keep)
+    monkeypatch.setattr(world.store, "discard_uncommitted", discard_fails)
+    kept_before = await _recordings_of(world, lesson_id)
+    before = _read_lesson(world, lesson_id)["rounds"][0]
+    world.clock.now = _at(1)
+    announced = len(world.events.sent)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    record = _read_lesson(world, lesson_id)
+    stays = "awaiting_attempt" if beat == "attempt" else "awaiting_retry"
+    (entry,) = record["rounds"][0]["events"][len(before["events"]) :]  # one entry, replacing the outcome's own
+    assert attempts == [ticket.reservation]  # asked once
+    assert (entry["status"], entry["beat"], entry["recording"], entry["at"]) == ("discard_failed", beat, None, _iso(_at(1)))
+    assert entry["reason"].startswith("OSError: [WinError 32]") and "<path>" in entry["reason"] and str(ticket.reservation.path) not in entry["reason"]
+    assert (record["state"], beat in record["rounds"][0]) == (stays, False)  # the beat is not taken
+    assert settlements[0].discard_failed == entry["reason"] and (settlements[0].ref is not None) is (row == "played_not_kept")  # premise: the ref was made
+    assert feedback == LessonFeedback(PAUSE_SENTENCE if row == "muted_at_the_reading" else NEXT_SENTENCES[stays], recorded=False)  # and no figure is answered
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, None, None)  # none of the ref's, none of the figures'
+    assert any(
+        entry.levelno == logging.ERROR and ticket.reservation.recording_id in entry.getMessage() and "could not be discarded" in entry.getMessage()
+        for entry in caplog.records
+    )  # D7's double fault is logged at ERROR
+    live = world.service._beats.live
+    assert live.ticket is None and live.record == record and live.active == _at(1) and world.events.sent[announced:] == []
+    assert await _recordings_of(world, lesson_id) == kept_before  # nothing was committed
+    monkeypatch.undo()
+    world.hearing.muted_agents.clear()
+    assert isinstance(await world.service.begin_beat(AGENT, THREAD, "play"), BeatTicket)  # the lesson goes on
+
+
+@pytest.mark.parametrize("how", ["completed_twice", "slot_given_back", "abandoned_and_closed", "abandoned_and_another_began"])
+async def test_a_stale_play_ticket_discards_its_reservation_answers_the_lesson_ended_with_no_fields_and_touches_no_other_lesson(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
+) -> None:
+    lesson_id = await _in_attempt(world)
+    world.clock.now = _at(5)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)
+    other_id = lesson_id  # the lesson whose record a stale completion must not touch
+    if how == "completed_twice":
+        await _finish(world.service, ticket, made, outcome)  # the first completion is the live one's: a beat, kept
+    elif how == "slot_given_back":
+        await lesson_module._give_back(world.service._beats._step, world.store, ticket)  # nobody will complete it, and the hook did not know
+        outcome = _hosted(ticket)  # the host wrote its file again
+    else:
+        world.clock.now = _at(26)  # begun more than the idle minutes ago: abandoned, and the bound closes the lesson without it
+        with caplog.at_level(logging.ERROR, logger=LOGGER):
+            assert await world.service.snapshot() is None
+        assert _read_lesson(world, lesson_id)["status"] == "closed" and ticket.reservation.path.is_file()  # premise: the file is still there
+        if how == "abandoned_and_another_began":
+            world.clock.now = _at(27)
+            other_id = (await _start(world, retention_check=False))["lesson_id"]
+    live = world.service._beats.live
+    kept = [item.recording_id for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"]
+    before = (_read_lesson(world, other_id), None if live is None else live.active, len(world.events.sent), len(world.records.published))
+    world.clock.now = _at({"completed_twice": 6, "slot_given_back": 6, "abandoned_and_closed": 30, "abandoned_and_another_began": 28}[how])
+    seen = _watched(world, monkeypatch)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    assert feedback == LessonFeedback(CLOSED_SENTENCE, recorded=False) and fields is None  # the lesson ended: nothing recorded, no fields
+    assert seen.committed == [] and seen.discarded == [ticket.reservation] and _held(world) == set()
+    after_live = world.service._beats.live
+    assert (_read_lesson(world, other_id), None if after_live is None else after_live.active, len(world.events.sent), len(world.records.published)) == before
+    assert [item.recording_id for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"] == kept  # only the first completion's
+    assert ticket.reservation.path.exists() is (how == "completed_twice")  # the one kept file stays; every other is gone
+    if how == "abandoned_and_another_began":
+        assert after_live.lesson_id == other_id and after_live.ticket is None  # nothing of the new lesson was taken or closed
+
+
+async def test_the_abandoned_play_is_closed_by_the_bound_and_its_late_completion_changes_nothing_in_the_closed_record(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    lesson_id = await _in_attempt(world)
+    world.clock.now = _at(5)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)  # the host played and wrote its file; its tool then did not complete the ticket for a long time
+    world.clock.now = _at(26)
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        assert await world.service.snapshot() is None  # the bound ends the lesson: nobody completed the play in the idle minutes
+    closed = _read_lesson(world, lesson_id)
+    assert (closed["status"], closed["ended_by"], closed["ended_at"]) == ("closed", "expired", _iso(_at(25)))
+    assert "attempt" not in closed["rounds"][0] and ticket.reservation.recording_id in caplog.text  # the beat was never stored, and an ERROR names it
+    seen = _watched(world, monkeypatch)
+    published, announced = len(world.records.published), len(world.events.sent)
+    world.clock.now = _at(27)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    assert feedback == LessonFeedback(CLOSED_SENTENCE, recorded=False) and fields is None
+    assert _read_lesson(world, lesson_id) == closed and (len(world.records.published), len(world.events.sent)) == (published, announced)
+    assert (seen.committed, seen.discarded) == ([], [ticket.reservation]) and not ticket.reservation.path.exists() and _held(world) == set()
+
+
+def _counting_writes(world: World, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The lesson id of every ``lesson.json`` the real store is asked to write."""
+    calls: list[str] = []
+    real = world.store.write_lesson
+
+    async def counting(lesson_id: str, data: dict[str, Any]) -> None:
+        calls.append(lesson_id)
+        await real(lesson_id, data)
+
+    monkeypatch.setattr(world.store, "write_lesson", counting)
+    return calls
+
+
+async def _hold_close(world: World, lesson_id: str, held: str) -> None:
+    """Hold a close back while a play is in progress (A88): the Captain's End at minute 10, or the maximum minutes (10) running out
+    at minute 11. The beat began at minute 9 and the lesson's idle minutes are 20."""
+    assert world.service._beats.live.ticket is not None and world.service._beats.live.ticket.kind == "play"  # premise: a play is out
+    if held == "captain_end":
+        world.clock.now = _at(10)
+        assert (await world.service.end(lesson_id))["status"] == "open"  # the lesson as it stands
+    else:
+        world.clock.now = _at(11)
+        assert (await world.service.snapshot())["status"] == "open"
+    assert world.service._beats.live.closing == held
+
+
+async def _a_play_with_a_close_held_back(world: World, held: str, beat: str) -> SimpleNamespace:
+    """A play out in ``beat`` with the close ``held`` held back, the host's report of it and the take: what ``complete_play`` meets."""
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    world.clock.now = _at(9)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = _hosted(ticket)
+    await _hold_close(world, lesson_id, held)
+    return SimpleNamespace(lesson_id=lesson_id, ticket=ticket, made=made, outcome=outcome)
+
+
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_close_held_back_during_her_play_is_applied_by_the_completions_own_write_at_the_completion_time(
+    world: World, monkeypatch: pytest.MonkeyPatch, held: str, beat: str
+) -> None:
+    play = await _a_play_with_a_close_held_back(world, held, beat)
+    lesson_id, ticket, made = play.lesson_id, play.ticket, play.made
+    seen = _watched(world, monkeypatch)
+    writes = _counting_writes(world, monkeypatch)
+    live = world.service._beats.live
+    assert (live.ticket, live.closing, live.active) == (ticket, held, _at(9))  # a control is not activity: the idle clock is where the beat put it
+    before = _read_lesson(world, lesson_id)
+    assert (before["status"], before["ended_at"]) == ("open", None)  # premise: nothing was written for the End
+    published, announced = len(world.records.published), len(world.events.sent)
+    world.clock.now = _at(12)
+
+    fields, feedback = await _finish(world.service, ticket, made, play.outcome)
+
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    record = _read_lesson(world, lesson_id)
+    ended_by = "captain" if held == "captain_end" else "expired"
+    assert (record["status"], record["state"], record["ended_by"], record["ended_at"]) == ("closed", "closed", ended_by, _iso(_at(12)))  # when the play completed
+    assert record["rounds"][0][beat]["measured"] == expected and record["rounds"][0][beat]["recording"]["status"] == "kept"  # the beat is stored first
+    if beat == "attempt":
+        assert [(item["round"], item["closed_by"], item["completed"], item["ended_at"]) for item in record["rounds"]] == [(1, "lesson_end", False, _iso(_at(12)))]
+    else:  # the retry completed round 1 and opened round 2, and the close ends the round it opened, as an End after a retry does
+        assert [(item["round"], item["closed_by"], item["completed"], item["ended_at"]) for item in record["rounds"]] == [
+            (1, "retry", True, _iso(_at(12))), (2, "lesson_end", False, _iso(_at(12))),
+        ]
+        assert record["summary"]["rounds_completed"] == 1
+    assert writes == [lesson_id] and len(world.records.published) == published + 1  # one record, written once
+    assert [data for _, data in world.events.sent[announced:]] == [lesson_changed_payload(record)]  # exactly one lesson_changed, for the close
+    assert record["pauses"] == [] and world.service._beats.live is None
+    assert feedback == LessonFeedback(CLOSED_SENTENCE, recorded=True, measured=expected)  # the lesson ended, and her file was kept
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, expected, record["rounds"][0][beat]["recording"])
+    assert (seen.committed, seen.discarded, _held(world)) == ([ticket.reservation], [], set())
+    assert parse_lesson(world.records.published[-1]["content"]) == record  # the entry is the closed record
+
+
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+async def test_a_close_held_back_is_applied_by_a_completion_that_stores_no_beat_and_a_mute_it_reads_is_one_pause_then_closed(
+    world: World, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    play = await _a_play_with_a_close_held_back(world, held, "attempt")
+    lesson_id, ticket = play.lesson_id, play.ticket
+    seen = _watched(world, monkeypatch)
+    writes = _counting_writes(world, monkeypatch)
+    world.hearing.muted_agents.add(AGENT)  # the Captain mutes hearing before the play completes
+    announced, published = len(world.events.sent), len(world.records.published)
+    world.clock.now = _at(12)
+
+    fields, feedback = await _finish(world.service, ticket, play.made, play.outcome)
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "captain" if held == "captain_end" else "expired", _iso(_at(12)))
+    assert record["pauses"] == [{"seen_at": _iso(_at(12)), "beat": "attempt", "seen_by": "complete_play"}]  # one pause, and not a second for the close
+    assert "attempt" not in record["rounds"][0] and record["rounds"][0]["events"] == [_failure("muted", at=_at(12), beat="attempt")]
+    assert [(item["closed_by"], item["completed"]) for item in record["rounds"]] == [("lesson_end", False)]
+    assert writes == [lesson_id] and len(world.records.published) == published + 1  # one write
+    assert world.events.sent[announced:] == [(EventType.LESSON_CHANGED, lesson_changed_payload(record, paused=PAUSED))]  # and one event, that says paused
+    assert feedback == LessonFeedback(CLOSED_SENTENCE, recorded=False) and fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "attempt"}, lesson_id, None, None)
+    assert (seen.committed, seen.discarded, _held(world)) == ([], [ticket.reservation], set())  # discarded, once, and nothing of hers is kept
+    assert [item for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"] == []
+
+
+@pytest.mark.parametrize("failure", [OSError, asyncio.CancelledError], ids=["write_fails", "write_cancelled"])
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_held_close_whose_combined_write_and_release_write_both_fail_keeps_its_ticket_and_the_bound_ends_the_lesson(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, beat: str, held: str, failure: type[BaseException]
+) -> None:
+    play = await _a_play_with_a_close_held_back(world, held, beat)
+    lesson_id, ticket, made = play.lesson_id, play.ticket, play.made
+    seen = _watched(world, monkeypatch)
+    flaky = _Flaky(world, monkeypatch)
+    flaky.failing, flaky.error = True, failure
+    before = _read_lesson(world, lesson_id)
+    world.clock.now = _at(12)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, play.outcome)
+
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    (meta,) = [item for item in await _recordings_of(world, lesson_id) if item.recording_id == ticket.reservation.recording_id]  # the commit kept the file
+    live = world.service._beats.live
+    assert flaky.failures >= 2 and (live.ticket, live.closing) == (ticket, held)  # the combined write and the release's: kept, or the End is lost
+    assert _read_lesson(world, lesson_id) == before and live.record == before  # nothing was written
+    assert feedback == LessonFeedback(f"{LISTEN_NOT_STORED} {CLOSED_SENTENCE}", recorded=True, measured=expected)  # not "play again": begin_beat is busy
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, expected, recording_ref(meta))  # the take record is S0's own
+    assert (seen.committed, seen.discarded, _held(world)) == ([ticket.reservation], [], set()) and _wav_of(world, meta).is_file()
+    assert any(item.levelno == logging.ERROR and meta.recording_id in item.getMessage() and "not stored" in item.getMessage() for item in caplog.records)
+    assert (await world.service.begin_beat(AGENT, THREAD, "listen")).code == "busy"  # the answer said so
+    flaky.failing = False
+    world.clock.now = _at(29, 1)  # the beat began more than the idle minutes ago: abandoned
+
+    assert await world.service.snapshot() is None
+
+    ended_by, ended_at = ("captain", _at(29, 1)) if held == "captain_end" else ("expired", _at(10))
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", ended_by, _iso(ended_at))
+    assert "retry" not in record["rounds"][0] if beat == "retry" else "attempt" not in record["rounds"][0]  # the beat was never stored in it
+
+
+@pytest.mark.parametrize("mute", ["off", "on_at_the_release"])
+@pytest.mark.parametrize("recovery", ["first_write_only", "until_recovered"])
+@pytest.mark.parametrize("failure", ["write_fails", "write_cancelled_before_it_landed", "write_cancelled_after_it_landed"])
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_failed_record_write_after_the_commit_releases_the_slot_keeps_the_file_and_the_fields_and_says_the_beat_was_not_stored(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, beat: str, failure: str, recovery: str, mute: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    seen = _watched(world, monkeypatch)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = _hosted(ticket)
+    before = _read_lesson(world, lesson_id)
+    flaky = _Flaky(world, monkeypatch)
+    flaky.error = OSError if failure == "write_fails" else asyncio.CancelledError
+    flaky.lands = failure == "write_cancelled_after_it_landed"
+
+    def on_fail() -> None:
+        if recovery == "first_write_only":
+            flaky.failing = False
+        if mute == "on_at_the_release":
+            world.hearing.muted_agents.add(AGENT)  # the Captain mutes while the write fails: the release reads the mute
+
+    flaky.on_fail, flaky.failing = on_fail, True
+    world.clock.now = _at(1)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, outcome)  # the write TASK was cancelled, not the caller: it is not raised
+
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    live = world.service._beats.live
+    (meta,) = [item for item in await _recordings_of(world, lesson_id) if item.recording_id == ticket.reservation.recording_id]
+    assert _wav_of(world, meta).is_file() and (seen.committed, seen.discarded, _held(world)) == ([ticket.reservation], [], set())  # one commit, no discard
+    assert (live.ticket, live.closing) == (None, None) and not world.service._beats._lock.locked()  # the slot is released, the lock is free
+    assert feedback.recorded is True and feedback.measured == expected
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, expected, recording_ref(meta))  # the take record is S0's authority
+    stays = "awaiting_attempt" if beat == "attempt" else "awaiting_retry"
+    if failure == "write_cancelled_after_it_landed":  # memory follows what lesson.json holds: the beat is stored
+        landed = _read_lesson(world, lesson_id)
+        assert beat in landed["rounds"][0] and live.record == landed
+        assert feedback.next_sentence == NEXT_SENTENCES["awaiting_model" if beat == "attempt" else "awaiting_phrase"]
+        assert landed["pauses"] == [] and not live.muted_seen  # nothing took the slot back, so nothing read the mute
+    else:
+        assert feedback.next_sentence == f"{LISTEN_NOT_STORED} {NEXT_SENTENCES[stays]}"
+        assert live.record["state"] == stays and beat not in live.record["rounds"][0]  # the state is unchanged
+        assert any(
+            item.levelno == logging.ERROR and meta.recording_id in item.getMessage() and "not stored" in item.getMessage() for item in caplog.records
+        )  # an ERROR names the recording id
+        pause = [{"seen_at": _iso(_at(1)), "beat": beat, "seen_by": "complete_play"}]  # the completion's own name (A119), not begin_beat's
+        if mute == "on_at_the_release" and recovery == "first_write_only":  # the take-back's pause could be written
+            assert _read_lesson(world, lesson_id)["pauses"] == pause and live.muted_seen
+        else:  # nothing was written (or the pause could not be): the record is as last written and the mute is not acknowledged
+            assert _read_lesson(world, lesson_id) == before == live.record and not live.muted_seen
+    flaky.failing = False
+    world.hearing.muted_agents.clear()
+    next_beat = "listen" if failure == "write_cancelled_after_it_landed" else "play"  # the beat that landed moved the state on; the one that did not is played again
+    assert isinstance(await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, next_beat), 5), BeatTicket)  # not busy
+
+
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_play_with_no_take_stores_its_beat_with_no_take_id_record_or_verdict_gives_no_fields_and_keeps_its_file_all_the_same(
+    world: World, monkeypatch: pytest.MonkeyPatch, beat: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    takes = world.parts["practice_records"]
+
+    def record_path(take: Any) -> str:
+        raise AssertionError("the path of a record was asked for a play that has no take")
+
+    monkeypatch.setattr(takes, "record_path", record_path)
+    seen = _watched(world, monkeypatch)
+    ticket = await _play_ticket(world.service)
+    phrase = _performed(_request_of("A4", "C5" if beat == "attempt" else "B4"))[0]
+    outcome = _hosted(ticket)
+
+    fields, feedback = await world.service.complete_play(ticket, take=None, phrase=phrase, outcome=outcome)
+
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    record = _read_lesson(world, lesson_id)
+    block = record["rounds"][0][beat]
+    assert fields is None  # the take record is S0's, and there is none
+    assert (block["take_id"], block["record"], block["measured"], block["notes"]) == (None, None, expected, _stored_notes(played))  # the figures are hers all the same
+    assert block.get("remarks_take_id", "absent") == (None if beat == "attempt" else "absent")  # the attempt names no take whose messages are remarks
+    if beat == "retry":
+        assert record["rounds"][0]["verdict"] is None  # nothing to bind a verdict to, so none is followed
+    (meta,) = [item for item in await _recordings_of(world, lesson_id) if item.recording_id == ticket.reservation.recording_id]
+    assert _sidecar_of(world, meta)["source"] == {"instrument": None, "state_sha256": None, "take_id": None}  # the commit is not skipped
+    assert (seen.committed, seen.discarded, _held(world)) == ([ticket.reservation], [], set()) and block["recording"]["status"] == "kept"
+    assert feedback == LessonFeedback(NEXT_SENTENCES["awaiting_model" if beat == "attempt" else "awaiting_phrase"], recorded=True, measured=expected)
+
+
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_record_path_that_cannot_be_made_is_a_warning_and_the_beat_stands_without_it_and_without_a_verdict_to_follow(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, beat: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    takes = world.parts["practice_records"]
+
+    def record_path(take: Any) -> str:
+        raise RuntimeError("the callsign registry is down")
+
+    asked = _asking(world, monkeypatch)
+    monkeypatch.setattr(takes, "record_path", record_path)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = _hosted(ticket)
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    played, against = (ATTEMPT_WRONG, "phrase") if beat == "attempt" else (RIGHT, "model")
+    expected = _expected_play_figures(lesson_id, played, beat=against)
+    record = _read_lesson(world, lesson_id)
+    block = record["rounds"][0][beat]
+    assert (block["take_id"], block["record"], block["measured"]) == (made.take.take_id, None, expected)  # the take is named, the path is not
+    assert record["state"] == ("awaiting_model" if beat == "attempt" else "awaiting_phrase") and block["recording"]["status"] == "kept"  # and the beat stands
+    if beat == "retry":
+        assert record["rounds"][0]["verdict"] is None  # a pending verdict with no path to read would show pending for ever
+    assert asked == []  # so nothing is asked of a take record that has no path
+    warned = [item.getMessage() for item in caplog.records if item.levelno == logging.WARNING and made.take.take_id in item.getMessage()]
+    assert len(warned) == 1 and f"round 1 of lesson {lesson_id}" in warned[0] and beat in warned[0]  # a WARNING names the take and the round
+    assert not [item for item in caplog.records if item.levelno >= logging.ERROR]
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": beat}, lesson_id, expected, block["recording"])
+    assert feedback.recorded is True and feedback.measured == expected
+
+
+@pytest.mark.parametrize("state", ["awaiting_attempt", "awaiting_retry"])
+async def test_a_play_in_a_lesson_whose_round_holds_no_block_to_measure_against_stores_no_figure_and_logs_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    lesson_id = await _lesson_in(world, state)  # a state built by hand: no phrase block, and no model block
+    measured = _spy_on_measure(monkeypatch)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    beat = ticket.beat
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, _hosted(ticket))
+
+    block = _read_lesson(world, lesson_id)["rounds"][0][beat]
+    assert measured == [] and block["measured"] is None and block["recording"]["status"] == "kept"  # nothing to measure against: not even asked
+    assert feedback.measured is None and "measured" not in feedback.as_result() and fields.measured is None and fields.recording == block["recording"]
+    assert [item for item in caplog.records if item.levelno >= logging.WARNING] == []  # no log at all: that is no measurement, not a failure
+
+
+@pytest.mark.parametrize("held", [None, {"listen_id": "listen-1"}, {"listen_id": "listen-1", "heard": []}], ids=["no_block", "block_without_heard", "empty_heard"])
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_block_that_holds_no_heard_phrase_is_no_measurement_and_no_log(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, beat: str, held: dict[str, Any] | None
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    _place(world, **{"phrase" if beat == "attempt" else "model": held})
+    measured = _spy_on_measure(monkeypatch)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, _hosted(ticket))
+
+    assert measured == [] and _read_lesson(world, lesson_id)["rounds"][0][beat]["measured"] is None and feedback.measured is None and fields.measured is None
+    assert [item for item in caplog.records if item.levelno >= logging.WARNING] == []
+
+
+@pytest.mark.parametrize("heard", [[{"note": "A4"}], ["not a note"], "text", 7], ids=["note_without_fields", "item_not_a_note", "text", "number"])
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_stored_phrase_that_is_no_heard_phrase_is_an_error_and_the_beat_stands_without_its_figures(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, beat: str, heard: Any
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    _place(world, **{"phrase" if beat == "attempt" else "model": {"listen_id": "listen-1", "heard": heard}})
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        fields, feedback = await _finish(world.service, ticket, made, _hosted(ticket))
+
+    record = _read_lesson(world, lesson_id)
+    block = record["rounds"][0][beat]
+    assert block["measured"] is None and block["recording"]["status"] == "kept" and block["take_id"] == made.take.take_id  # the beat stands
+    assert record["state"] == ("awaiting_model" if beat == "attempt" else "awaiting_phrase")
+    assert feedback.recorded is True and feedback.measured is None and fields.measured is None and fields.recording == block["recording"]
+    errors = [item.getMessage() for item in caplog.records if item.levelno == logging.ERROR]
+    assert len(errors) == 1 and "could not be measured" in errors[0] and lesson_id in errors[0] and beat in errors[0]  # and an ERROR says what was not
+
+
+def test_a_live_lesson_that_still_holds_a_close_answers_the_closed_sentence_with_the_not_stored_prefix_when_applicable() -> None:
+    reservation = Reservation("rec-20261201T030000Z-aaaaaaaa", LESSON_D, "agent_synth", Path("rec-a.wav"))
+    ticket = BeatTicket(LESSON_D, 1, "attempt", "play", reservation)
+    lesson = lesson_module._Open(LESSON_D, LessonMachine(LESSON_D, retention=False), {"lesson_id": LESSON_D}, started=0.0, active=0.0, ticket=ticket)
+    figures = {"stats": {"note_errors": 1}}
+    settled = lesson_module._Settled(committed=True, measured=figures)
+    feedback = lesson_module._feedback_of
+
+    assert feedback(settled, lesson, ticket, stored=True) == LessonFeedback(NEXT_SENTENCES["awaiting_phrase"], recorded=True, measured=figures)  # control: no close held
+    for closing in ("captain_end", "expired"):
+        held = dataclasses.replace(lesson, closing=closing)
+        assert feedback(settled, held, ticket, stored=True) == LessonFeedback(CLOSED_SENTENCE, recorded=True, measured=figures)  # begin_beat is busy: no beat comes next
+        assert feedback(settled, held, ticket, stored=False) == LessonFeedback(f"{LISTEN_NOT_STORED} {CLOSED_SENTENCE}", recorded=True, measured=figures)
+    assert feedback(lesson_module._Settled(stale=True), dataclasses.replace(lesson, closing="expired"), ticket, stored=True) == LessonFeedback(CLOSED_SENTENCE, recorded=False)
+
+
+@pytest.mark.parametrize("mute", ["unmuted", "muted"])
+async def test_the_retention_play_is_released_with_its_file_discarded_and_nothing_stored_until_l4b2b4_replaces_this_test(
+    world: World, monkeypatch: pytest.MonkeyPatch, mute: str
+) -> None:
+    lesson_id = await _lesson_in(world, "retention_check")
+    before = _read_lesson(world, lesson_id)
+    assert (before["state"], before["rounds"], before["retention"]["status"]) == ("retention_check", [], "pending")  # premise: no round 0 exists
+    seen = _watched(world, monkeypatch)
+    world.clock.now = _at(1)
+    ticket = await _play_ticket(world.service)
+    assert (ticket.beat, ticket.round) == ("retention", 0)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)  # the host played it and wrote its file: a play that would be a beat anywhere else
+    if mute == "muted":
+        world.hearing.muted_agents.add(AGENT)
+    world.clock.now = _at(5)
+    published, announced = len(world.records.published), len(world.events.sent)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    record = _read_lesson(world, lesson_id)
+    live = world.service._beats.live
+    sentence = NEXT_SENTENCES["retention_check"].replace("<phrase>", "Twinkle, phrase 1")
+    assert fields is None and feedback == LessonFeedback(PAUSE_SENTENCE if mute == "muted" else sentence, recorded=False)
+    assert (live.ticket, live.closing, live.active) == (None, None, _at(5))  # the slot is released and the completion moved the idle clock
+    assert (record["state"], record["rounds"], record["retention"]) == (before["state"], [], before["retention"])  # no beat, no event and no round 0
+    assert live.machine.state == "retention_check" and live.record == record
+    assert (seen.committed, seen.discarded, _held(world)) == ([], [ticket.reservation], set()) and not ticket.reservation.path.exists()
+    assert [item for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"] == []  # the file is discarded, never kept
+    assert len(world.events.sent) == announced  # a pause is no event, and nothing was announced
+    if mute == "muted":  # a first-seen mute is one pause, by this call, against the beat the lesson waits for
+        assert record["pauses"] == [{"seen_at": _iso(_at(5)), "beat": "retention", "seen_by": "complete_play"}]
+        assert {key: value for key, value in record.items() if key != "pauses"} == {key: value for key, value in before.items() if key != "pauses"}
+        assert len(world.records.published) == published + 1
+    else:
+        assert record == before and len(world.records.published) == published  # memory only: nothing was written
+        world.clock.now = _at(24, 59)  # without the completion the lesson ran out at minute 21; the idle minutes now run to minute 25
+        assert (await world.service.snapshot())["status"] == "open"
+        world.clock.now = _at(25, 1)
+        assert await world.service.snapshot() is None and _read_lesson(world, lesson_id)["ended_at"] == _iso(_at(25))
+
+
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+async def test_a_close_held_back_during_the_retention_play_is_applied_when_the_ticket_is_released_until_l4b2b4_replaces_this_test(
+    world: World, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await _lesson_in(world, "retention_check")
+    world.clock.now = _at(9)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    outcome = _hosted(ticket)
+    await _hold_close(world, lesson_id, held)
+    before = _read_lesson(world, lesson_id)
+    seen = _watched(world, monkeypatch)
+    writes = _counting_writes(world, monkeypatch)
+    announced = len(world.events.sent)
+    world.clock.now = _at(12)
+
+    fields, feedback = await _finish(world.service, ticket, made, outcome)
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["state"], record["ended_by"], record["ended_at"]) == ("closed", "closed", "captain" if held == "captain_end" else "expired", _iso(_at(12)))
+    assert (record["rounds"], record["retention"]) == ([], before["retention"])  # a lesson that ends in its retention check keeps it pending and has no round to close
+    assert writes == [lesson_id] and [data for _, data in world.events.sent[announced:]] == [lesson_changed_payload(record)]  # one write and one lesson_changed
+    assert feedback == LessonFeedback(CLOSED_SENTENCE, recorded=False) and fields is None and world.service._beats.live is None
+    assert (seen.committed, seen.discarded, _held(world)) == ([], [ticket.reservation], set())
+
+
+async def test_complete_play_takes_the_ticket_of_a_play_and_nothing_else_and_leaves_what_it_was_given_untouched(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _start(world, retention_check=False)
+    seen = _watched(world, monkeypatch)
+    listen = await _ticket(world.service)
+    phrase = _performed(_request_of("A4", "C5"))[0]
+
+    for ticket in (listen, None, "a ticket", object()):
+        for completing in (world.service, world.service._beats):
+            with pytest.raises(ValueError, match="takes the ticket of a play"):
+                await completing.complete_play(ticket, take=None, phrase=phrase, outcome=None)
+
+    assert world.service._beats.live.ticket is listen and seen.discarded == [] and _held(world) == {listen.reservation.recording_id}  # the listen's ticket is as it was
+    assert (await _completed(world.service, listen, _heard(listen))).recorded is True  # and still completes as a listen
+
+
+@pytest.mark.parametrize("ticket_is", ["live", "stale"])
+@pytest.mark.parametrize("derivation", ["the_predicate", "the_unkept_reason", "a_phrase_with_no_notes", "a_take_with_no_host"])
+async def test_a_derivation_of_the_play_plan_that_raises_is_covered_by_the_clean_up_and_then_reaches_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, derivation: str, ticket_is: str
+) -> None:
+    lesson_id = await _in_attempt(world)
+    seen = _watched(world, monkeypatch)
+    world.clock.now = _at(5)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    if ticket_is == "stale":
+        world.clock.now = _at(26)
+        assert await world.service.snapshot() is None  # begun more than the idle minutes ago: the bound closes the lesson, and the slot no longer holds it
+        caplog.clear()  # its ERROR names the recording too: what the completion logs is what is asked below
+    before = (_read_lesson(world, lesson_id), _written(world))  # taken before the host writes its file: that file is what a discard removes
+    outcome = _hosted(ticket)
+    assert _held(world) == {ticket.reservation.recording_id} and ticket.reservation.path.is_file()  # premise: what a leak would leave behind
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug in what the plan derives")
+
+    raised, over = RuntimeError, {}
+    if derivation == "the_predicate":
+        monkeypatch.setattr(lesson_module.lesson_beats, "play_event", broken)  # ``taken``, read at ``muted=False`` before the step
+    elif derivation == "the_unkept_reason":
+        monkeypatch.setattr(lesson_module, "_unkept_play", broken)
+    elif derivation == "a_phrase_with_no_notes":
+        raised, over = AttributeError, {"phrase": None}  # the notes she played are read inside the clean-up too
+    else:
+        raised, over = AttributeError, {"take": SimpleNamespace(take_id=made.take.take_id)}  # a take with no host to say what instrument sounded
+    world.clock.now = _at(6 if ticket_is == "live" else 27)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        with pytest.raises(raised):
+            await _finish(world.service, ticket, made, outcome, **over)
+
+    beats = world.service._beats
+    assert not beats._lock.locked() and (beats.live is None or (beats.live.ticket, beats.live.closing) == (None, None))  # the lock and the slot are free
+    assert (seen.committed, seen.discarded, _held(world)) == ([], [ticket.reservation], set())  # discarded once, and never committed
+    assert not ticket.reservation.path.exists() and [item for item in await _recordings_of(world, lesson_id) if item.kind == "agent_synth"] == []
+    assert (_read_lesson(world, lesson_id), _written(world)) == before  # nothing was written, published or announced
+    errors = [entry for entry in caplog.records if entry.levelno == logging.ERROR and ticket.reservation.recording_id in entry.getMessage()]
+    assert bool(errors) is (ticket_is == "live")  # a ticket still in the slot is released, and an ERROR names the recording it did not store
+    monkeypatch.undo()
+    if ticket_is == "live":
+        again = await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, "play"), 5)
+        assert isinstance(again, BeatTicket)  # the next beat is not busy
+        await _finish(world.service, again, await _a_take(world, "A4", "C5"), _hosted(again))
+        assert _read_lesson(world, lesson_id)["state"] == "awaiting_model"  # and the lesson goes on from where it was
+
+
+@pytest.mark.parametrize("row", ["taken", "silent"])
+async def test_a_completion_of_the_live_play_ticket_resets_the_idle_clock_taken_or_not_and_a_refusal_or_a_read_does_not(world: World, row: str) -> None:
+    lesson_id = await _in_attempt(world)
+    world.clock.now = _at(1)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5")
+    assert world.service._beats.live.active == _at(1)  # premise: the beat began at minute 1
+    world.clock.now = _at(3)
+    assert (await world.service.begin_beat(AGENT, THREAD, "play")).code == "busy"  # a refusal is not activity
+    assert (await world.service.snapshot())["status"] == "open" and world.service._beats.live.active == _at(1)  # nor is a read
+    world.clock.now = _at(15)
+
+    await _finish(world.service, ticket, made, _hosted(ticket) if row == "taken" else _row_play_silent(ticket))
+
+    assert world.service._beats.live.active == _at(15)  # the completion moved it, not the beat's start
+    world.clock.now = _at(34, 59)  # without the completion the lesson ran out at minute 21; the idle minutes now run to minute 35
+    assert (await world.service.snapshot())["status"] == "open"
+    world.clock.now = _at(35, 1)
+    assert await world.service.snapshot() is None
+    assert _read_lesson(world, lesson_id)["ended_at"] == _iso(_at(35))
+
+
+def _with_takes(world: World, rows: list[Any]) -> PracticeRecordService:
+    """The world's lesson service rebuilt over a real take-record service that reads ``rows`` as the Captain's thread (it binds a verdict
+    from them) at the lesson's clock; ``world.service`` and ``world.parts`` are the rebuilt ones."""
+    takes = PracticeRecordService(world.records, _StubThreads(rows), _Callsigns(), clock=world.clock, records=world.records)
+    world.parts = {**world.parts, "practice_records": takes}
+    world.service = LessonService(**world.parts)
+    return takes
+
+
+def _expected_play_figures_in(lesson_id: str, round_: int, played: tuple[tuple[int, float, float], ...], *, beat: str, listen_id: str) -> dict[str, Any]:
+    figures = _expected_play_figures(lesson_id, played, beat=beat, listen_id=listen_id)
+    figures["against"]["round"] = round_
+    return figures
+
+
+async def test_a_whole_round_is_stored_measured_and_named_to_the_take_records_and_the_next_write_shows_the_verdict_s0_bound(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    rows: list[Any] = []
+    takes = _with_takes(world, rows)
+    asked = _asking(world, monkeypatch)
+    sources: list[dict[str, Any]] = []
+    real_payload = lesson_module.lesson_changed_payload
+
+    def payload(record: Any, **kwargs: Any) -> Any:
+        sources.append(copy.deepcopy(record))
+        return real_payload(record, **kwargs)
+
+    monkeypatch.setattr(lesson_module, "lesson_changed_payload", payload)
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    service = world.service
+
+    # Beat 1: the Captain plays the phrase and she listens (S1 hears A4, then B4).
+    world.clock.now = _at(1)
+    ticket = await _ticket(service)
+    item = _heard(ticket, "slurred")
+    item.result["listen_id"] = "listen-phrase"
+    await _completed(service, ticket, item)
+
+    # Beat 2: her attempt, whose second note is wrong. S0 opens the take, the host plays, the lesson names its record and figures, S0 closes it.
+    world.clock.now = _at(2)
+    ticket = await _play_ticket(service)
+    attempt = await _a_take(world, "A4", "C5", takes=takes)
+    outcome = _hosted(ticket)
+    world.clock.now = _at(2, 30)
+    asked.clear()
+    fields, feedback = await _finish(service, ticket, attempt, outcome)
+
+    figures = _expected_play_figures(lesson_id, ATTEMPT_WRONG, beat="phrase", listen_id="listen-phrase")
+    record = _read_lesson(world, lesson_id)
+    block = record["rounds"][0]["attempt"]
+    assert block["measured"] == figures and figures["against"] == {"lesson_id": lesson_id, "round": 1, "beat": "phrase", "listen_id": "listen-phrase"}
+    assert block["record"] == _the_take_path(attempt.take) and block["recording"]["status"] == "kept" and asked == []  # no verdict is pending yet to read
+    assert feedback == LessonFeedback(NEXT_SENTENCES["awaiting_model"], recorded=True, measured=figures)
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "attempt"}, lesson_id, figures, block["recording"])
+    attempt_path = await takes.close_take(attempt.take, "played", played_s=outcome.played_s, peak_dbfs=outcome.peak_dbfs, lesson=fields)
+    take_record = pr._take_of(world.records.entries[attempt_path])
+    assert attempt_path == block["record"]  # the path the lesson named before the take wrote its record is the path it wrote it at
+    assert (take_record["measured"], take_record["recording"]) == (block["measured"], block["recording"])  # one set of figures, one ref, in both records
+    assert (take_record["round"], take_record["session"], take_record["audio_kept"], take_record["practice"]) == (fields.round, lesson_id, False, None)
+    assert [data for _, data in world.events.sent][-1] == lesson_changed_payload(record) and (await service.snapshot())["last_measured"] == {
+        "round": 1, "beat": "attempt", "stats": figures["stats"],
+    }
+
+    # Beat 3: the Captain plays the correction and she listens: her attempt is measured against it (the listen of S1's own tool answers it).
+    world.clock.now = _at(3)
+    ticket = await _ticket(service)
+    item = _heard(ticket, "slurred")
+    item.result["listen_id"] = "listen-model"
+    feedback = await _completed(service, ticket, item)
+    against_model = _expected_figures(lesson_id, MODEL, ATTEMPT_WRONG, listen_id="listen-model")
+    record = _read_lesson(world, lesson_id)
+    assert feedback.measured == against_model == record["rounds"][0]["model"]["attempt_vs_model"]
+    assert (await service.snapshot())["last_measured"] == {"round": 1, "beat": "model", "stats": against_model["stats"]}
+
+    # Beat 4: her retry, played right. The take record does not exist yet, so the verdict is pending, and read once, for this very path.
+    world.clock.now = _at(4)
+    ticket = await _play_ticket(service)
+    retry = await _a_take(world, "A4", "B4", takes=takes)
+    outcome = _hosted(ticket)
+    world.clock.now = _at(4, 30)
+    asked.clear()
+    announced = len(world.events.sent)
+    fields, feedback = await _finish(service, ticket, retry, outcome)
+
+    retry_path = _the_take_path(retry.take)
+    retry_figures = _expected_play_figures(lesson_id, RIGHT, beat="model", listen_id="listen-model")
+    record = _read_lesson(world, lesson_id)
+    first, second = record["rounds"]
+    assert first["retry"]["measured"] == retry_figures and first["retry"]["record"] == retry_path and first["retry"]["take_id"] == retry.take.take_id
+    assert first["verdict"] == {"take_id": retry.take.take_id, "status": "pending"}  # stored pending, read in this very write: the take has no record yet, so it stays
+    assert asked == [retry_path]
+    assert (first["completed"], first["closed_by"], first["ended_at"]) == (True, "retry", _iso(_at(4, 30)))  # the retry completes its round
+    assert (second["round"], second["started_at"], second["closed_by"]) == (2, _iso(_at(4, 30)), None) and record["state"] == "awaiting_phrase"  # and opens the next
+    assert record["summary"] == {"rounds_completed": 1, "first_attempt": figures["stats"], "best_retry": retry_figures["stats"]}
+    assert (figures["stats"]["note_errors"], retry_figures["stats"]["note_errors"]) == (1, 0)  # premise: the two differ
+    assert feedback == LessonFeedback(NEXT_SENTENCES["awaiting_phrase"], recorded=True, measured=retry_figures)
+    assert fields == TakeLessonFields({"lesson_id": lesson_id, "round": 1, "beat": "retry"}, lesson_id, retry_figures, first["retry"]["recording"])
+    assert [data for _, data in world.events.sent[announced:]] == [lesson_changed_payload(record)] and sources[-1] == record
+    snapshot = await service.snapshot()
+    assert snapshot["last_measured"] == {"round": 1, "beat": "retry", "stats": retry_figures["stats"]} and _hxi_problems(snapshot) == []
+    assert snapshot["round"] == 2 and _hxi_problems(world.events.sent[-1][1], snapshot=False) == []
+    content = world.records.published[-1]["content"]
+    assert parse_lesson(content) == record  # the entry is rendered from the record, and reads back to it
+    (row,) = [line for line in content.splitlines() if line.startswith("| 1 |")]
+    cells = [cell.strip() for cell in row.strip("|").split("|")]
+    assert cells[:3] == ["1", "1", "0"] and cells[-1] == "pending"  # the round, the note errors of the attempt and of the retry, the verdict
+    assert str(world.root) not in json.dumps(record) and ".wav" not in json.dumps(record) and ".wav" not in content  # a recording is its ref, never a path
+    assert await takes.close_take(retry.take, "played", played_s=outcome.played_s, peak_dbfs=outcome.peak_dbfs, lesson=fields) == retry_path
+
+    # The Captain answers the retry in the thread; a lesson write before the next take only finds the take record still pending.
+    rows.append(_row("m1", _at(4, 45), metadata={}))
+    world.clock.now = _at(5)
+    ticket = await _ticket(service)
+    asked.clear()
+    item = _heard(ticket, "slurred")
+    item.result["listen_id"] = "listen-phrase-2"
+    await _completed(service, ticket, item)
+    assert asked == [retry_path] and _read_lesson(world, lesson_id)["rounds"][0]["verdict"]["status"] == "pending"
+
+    # Her next attempt: its take's request binds the retry take's verdict in S0, and the lesson write that follows shows it bound.
+    world.clock.now = _at(6)
+    ticket = await _play_ticket(service)
+    following = await _a_take(world, "A4", "B4", takes=takes)  # S0 binds the Captain's words to the retry take as it opens this one
+    assert pr._take_of(world.records.entries[retry_path])["verdict"]["status"] == "bound"  # premise: S0's own binding, not the lesson's
+    world.clock.now = _at(6, 30)
+    asked.clear()
+    announced = len(world.events.sent)
+    await _finish(service, ticket, following, _hosted(ticket))
+
+    record = _read_lesson(world, lesson_id)
+    assert record["rounds"][0]["verdict"] == {"take_id": retry.take.take_id, "status": "bound"} and asked == [retry_path]
+    assert service._beats.live.record == record  # memory
+    assert sources[-1] == record and [data for _, data in world.events.sent[announced:]] == [lesson_changed_payload(record)]  # the record lesson_changed is made from
+    assert parse_lesson(world.records.published[-1]["content"]) == record  # and the entry
+    assert record["rounds"][1]["attempt"]["measured"] == _expected_play_figures_in(lesson_id, 2, RIGHT, beat="phrase", listen_id="listen-phrase-2")  # round 2's own phrase
+    (row,) = [line for line in world.records.published[-1]["content"].splitlines() if line.startswith("| 1 |")]
+    assert [cell.strip() for cell in row.strip("|").split("|")][-1] == "bound"
+    for kind, data in world.events.sent:
+        assert kind is not EventType.LESSON_CHANGED or _hxi_problems(data, snapshot=False) == []  # every lesson_changed is what the HXI reads
+    assert not [item for item in caplog.records if item.levelno >= logging.ERROR]
+
+
+_CANCEL_POINTS = (
+    "the_lock_wait", "the_commit", "the_discard", "the_removal_listing", "the_verdict_read", "before_the_write", "a_failing_write",
+    "after_the_write_landed", "the_publication",
+)
+
+
+@pytest.mark.parametrize(
+    ("where", "beat"),
+    [(where, beat) for where in _CANCEL_POINTS for beat in ("attempt", "retry") if (where, beat) != ("the_verdict_read", "attempt")],
+)  # an attempt's write has no pending verdict to read: the retry's own is the one
+async def test_a_complete_play_cancelled_at_each_await_of_its_unit_still_runs_the_unit_whole_and_leaks_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, where: str, beat: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    seen = _watched(world, monkeypatch)
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    taken = where != "the_discard"  # the discard is parked on a play that was silent
+    outcome = _hosted(ticket) if taken else _row_play_silent(ticket)
+    lock, announced = world.service._lock, len(world.events.sent)
+    before = _read_lesson(world, lesson_id)
+    kept_before = len(await _recordings_of(world, lesson_id))
+    if where == "the_lock_wait":
+        await lock.acquire()  # another change holds the lock
+        reached, release = asyncio.Event(), asyncio.Event()
+        release.set()
+    elif where in ("the_commit", "the_discard"):
+        reached, release = _park(monkeypatch, world.store, "commit" if where == "the_commit" else "discard_uncommitted")
+    elif where == "the_removal_listing":
+        reached, release = _park(monkeypatch, world.store, "list_recordings")
+    elif where == "the_verdict_read":
+        reached, release = _park(monkeypatch, world.parts["practice_records"], "verdict_status")
+    else:
+        reached, release = _gate(
+            world,
+            monkeypatch,
+            {"before_the_write": "before_the_lesson_json_write", "a_failing_write": "failing_lesson_json_write",
+             "after_the_write_landed": "after_the_lesson_json_landed", "the_publication": "in_the_publication"}[where],
+        )
+    task = asyncio.create_task(_finish(world.service, ticket, made, outcome))
+    if where == "the_lock_wait":
+        await asyncio.sleep(0.05)  # the unit waits for the lock
+        assert not task.done() and lock.locked()
+        task.cancel()
+        await asyncio.sleep(0.01)
+        assert not task.done()  # the cancellation is raised once the unit is whole
+        lock.release()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+    else:
+        await _cancelled_while_parked(task, reached, release)
+
+    landed = where != "a_failing_write"
+    stored = landed and taken
+    record = _read_lesson(world, lesson_id)
+    live = world.service._beats.live
+    done, stays = ("awaiting_model" if beat == "attempt" else "awaiting_phrase"), ("awaiting_attempt" if beat == "attempt" else "awaiting_retry")
+    assert live.record == record  # memory is disk, whichever await it was cancelled at
+    assert (live.ticket, live.closing) == (None, None) and _held(world) == set()  # the slot is clean and no reservation leaks
+    assert (beat in record["rounds"][0]) is stored and record["state"] == (done if stored else stays)
+    assert len(record["rounds"][0]["events"]) == len(before["rounds"][0]["events"]) + (1 if landed and not taken else 0)  # the silent play's failure, when it landed
+    assert not lock.locked()
+    assert (await asyncio.wait_for(world.service.snapshot(), 5))["status"] == "open"  # the lock is free
+    recordings = len(await _recordings_of(world, lesson_id)) - kept_before
+    if taken:  # the file is kept: its commit ran once, and nothing was discarded
+        assert (seen.committed, seen.discarded, recordings) == ([ticket.reservation], [], 1)
+    else:
+        assert (seen.committed, seen.discarded, recordings) == ([], [ticket.reservation], 0)
+    assert len(world.events.sent[announced:]) == (1 if stored else 0)  # lesson_changed for a beat that was written, and for nothing else
+    assert isinstance(await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, "listen" if stored else "play"), 5), BeatTicket)  # and the slot is free
+
+
+@pytest.mark.parametrize("beat", ["attempt", "retry"])
+async def test_a_complete_play_cancelled_while_it_releases_the_slot_still_releases_it_and_then_raises(
+    world: World, monkeypatch: pytest.MonkeyPatch, beat: str
+) -> None:
+    lesson_id = await (_in_attempt(world) if beat == "attempt" else _in_retry(world))
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", "C5" if beat == "attempt" else "B4")
+    outcome = _hosted(ticket)
+    flaky = _Flaky(world, monkeypatch)
+    flaky.failing = True
+    flaky.on_fail = lambda: world.hearing.muted_agents.add(AGENT)  # the release will read a mute and try to write its pause
+    real_list, listed = world.store.list_recordings, []
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def list_recordings(**kwargs: Any) -> Any:
+        listed.append(None)
+        if len(listed) == 2:  # the first is the completion's own write; the second is the release's pause being written
+            reached.set()
+            await release.wait()
+        return await real_list(**kwargs)
+
+    monkeypatch.setattr(world.store, "list_recordings", list_recordings)
+    task = asyncio.create_task(_finish(world.service, ticket, made, outcome))
+    await asyncio.wait_for(reached.wait(), 5)  # the completion's write has failed, and the release is under way
+    assert flaky.failures == 1 and world.service._beats.live.ticket is ticket  # premise
+    task.cancel()  # the caller is cancelled while it releases the slot
+    await asyncio.sleep(0.01)
+    assert not task.done()  # the release is finished first
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    flaky.failing = False
+    live = world.service._beats.live
+    assert (live.ticket, live.closing) == (None, None) and _held(world) == set() and not world.service._beats._lock.locked()
+    assert ticket.reservation.recording_id in [item.recording_id for item in await _recordings_of(world, lesson_id)]  # the committed file stays
+    world.hearing.muted_agents.clear()
+    assert isinstance(await asyncio.wait_for(world.service.begin_beat(AGENT, THREAD, "play"), 5), BeatTicket)

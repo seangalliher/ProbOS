@@ -5,8 +5,8 @@ that cross between them and the lesson service live here. This module imports no
 package of this repository but ``probos.audio.recordings``, which imports only the standard library: the beat ticket holds the
 store's ``Reservation`` (contract A38, A77, D-L4-1). L4b2a holds the one type the service's controls answer with; L4b2b1 adds
 the beat ticket, the feedback block, the take fields and the sentences her tools are offered with, L4b2b3a lets the feedback
-carry the measured block of the call that measures (A110), and the ``LessonPort`` protocol joins them with L4b2b3b, once the
-completions it names exist.
+carry the measured block of the call that measures (A110) and L4b2b3b2 adds the ``LessonPort`` protocol, which names the five
+calls the tools make of the service, now that both completions exist (A77, A129).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from probos.audio.recordings import Reservation
 
@@ -63,8 +63,9 @@ class BeatTicket:
 @dataclass(frozen=True)
 class LessonFeedback:
     """What the service says to a tool about its call, for the ``lesson`` block of the tool's result (D12, D22-2): the plain
-    sentence about what comes next, whether this call's audio was recorded and, for the one call that measures something her
-    tool reports (the listen of the model beat, which compares her attempt with the model), the measured block (section 5, A110)."""
+    sentence about what comes next, whether this call's audio was recorded and, for the calls that measure something her tool
+    reports, the measured block (section 5, A110): the listen of the model beat (her attempt against the model), the play of the
+    attempt (against the phrase she heard) and the play of the retry (against the model). Every other call carries none."""
 
     next_sentence: str
     recorded: bool
@@ -95,3 +96,40 @@ class TakeLessonFields:
     session: str
     measured: Mapping[str, Any] | None
     recording: Mapping[str, Any] | None
+
+
+class LessonPort(Protocol):
+    """The lesson service as her tools see it (contract section 9, A77, A129): the five calls the hearing and synth tools make
+    of it, which ``LessonService`` implements. A tool may not import the skill, and S0's and S1's own types are not this module's
+    to import, so what the calls take of them is typed ``Any`` and named here. ``outcome`` is S1's ``ListenOutcome``
+    (``complete_listen``) or S0's ``PlayOutcome`` (``complete_play``), and ``None`` for a call that was cancelled or refused
+    before it ran; ``phrases`` is the tuple of S1's ``HeardPhrase`` the listen reports; ``result`` is the listen tool's output
+    mapping (or ``None``); ``floor`` is the tool's ``FloorGrant`` (or ``None``: no grant is recorded); ``take`` is S0's ``Take``
+    (``None`` when ``open_take`` failed) and ``phrase`` is S0's ``Phrase`` she played.
+
+    A tool completes the ticket it was handed exactly once, on every exit, and adds what it is answered to its result (the
+    ``lesson`` block, ``LessonFeedback.as_result``). Without a lesson open for her in the conversation, ``begin_beat`` and
+    ``observe_muted`` answer ``None`` and the tool runs as it did before lessons."""
+
+    async def begin_beat(self, agent_id: str, thread_id: str, kind: BeatKind) -> BeatTicket | LessonRefusal | None:
+        """Bind a tool call to a beat of the lesson open for ``agent_id`` in the conversation ``thread_id``: ``None`` when there
+        is none, a ``LessonRefusal`` or the ``BeatTicket`` whose reservation the tool writes its recording to."""
+
+    async def observe_muted(self, agent_id: str, thread_id: str) -> LessonFeedback | None:
+        """The ``lesson`` block of a muted call (the lesson is paused), or ``None`` outside the lesson open for her here."""
+
+    def offer_note(self, agent_id: str, thread_id: str) -> str | None:
+        """The sentence her lesson tools are offered with while a lesson is open for her here (synchronous, no I/O), or
+        ``None``."""
+
+    async def complete_listen(
+        self, ticket: BeatTicket, *, outcome: Any, phrases: Any, result: Any, floor: Any = None
+    ) -> LessonFeedback:
+        """Complete the listen ``ticket`` was handed out for, whatever became of it: the ``lesson`` block for the result."""
+
+    async def complete_play(
+        self, ticket: BeatTicket, *, take: Any, phrase: Any, outcome: Any
+    ) -> tuple[TakeLessonFields | None, LessonFeedback]:
+        """Complete the play ``ticket`` was handed out for, whatever became of it: the fields of the lesson for
+        ``close_take(lesson=)`` (``None`` with no take, for a stale ticket and for the retention beat) and the ``lesson``
+        block."""
