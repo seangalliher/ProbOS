@@ -478,6 +478,11 @@ class MusicHostClient:
     def closed(self) -> bool:
         return self._closed
 
+    @property
+    def playing(self) -> bool:
+        """True while a play or probe holds the host; never blocks, never spawns."""
+        return self._job_lock.locked()
+
     async def describe(self) -> HostDescription | HostRefusal:
         """The worker's hello, cached for the worker's life; starts the worker on first use. Never raises."""
         ready = await self._ready()

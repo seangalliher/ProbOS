@@ -885,6 +885,66 @@ class MusicConfig(BaseModel):
         return value
 
 
+class HearingConfig(BaseModel):
+    """AD-1378 (#1935) S1 -- the hearing faculty's worker and the listen_to_sound tool, off by default. The Captain's mute is runtime state in the crew profile, not config.
+
+    The operator installs the worker with ``scripts/hearing-fetch.ps1`` (``tools/hearing/``,
+    gitignored) and keeps the input device, channel, pitch range and gate in that directory's
+    ``hearing.json``, which only the worker reads, so none of them is a field here. Relative paths
+    anchor to the ProbOS install root, never the process CWD (AD-1025), as ``music``'s do. Once
+    enabled, hearing is on for an allowlisted crew member until the Captain mutes it.
+    The tool also needs ``dm_agentic.enabled``.
+    """
+
+    enabled: bool = False
+    """The master switch. ``false`` offers the hearing tool to no agent."""
+
+    crew_allowlist: list[str] = Field(default_factory=list)
+    """The crew roles (an ``agent_type``, for example ``counselor``) that are offered
+    ``listen_to_sound`` when ``enabled`` is true. Empty by default, so enabling hearing names no
+    one. A misspelt role matches no crew member and offers the tool to no one."""
+
+    python_path: str = "tools/hearing/venv/Scripts/python"
+    """The interpreter of the operator's hearing venv, which cannot import ``probos``."""
+
+    profile_path: str = "tools/hearing/hearing.json"
+    """The operator's input profile: capture device and channel (or a clip), label, pitch range
+    and gate."""
+
+    max_listen_seconds: float = Field(default=30.0, ge=1.0, le=60.0, allow_inf_nan=False)
+    """The longest listen, in seconds, that the tool lets an agent ask for. At most 60: the
+    worker's capture buffer and the listener's deadline are sized for that ceiling."""
+
+    @field_validator("python_path", "profile_path")
+    @classmethod
+    def _paths_can_name_a_file(cls, value: str) -> str:
+        """A path is non-blank and holds no NUL character, which no file system accepts."""
+        if not value.strip() or "\x00" in value:
+            raise ValueError("hearing: a path must be non-blank and must not contain a NUL character")
+        return value
+
+    @field_validator("crew_allowlist")
+    @classmethod
+    def _entries_are_role_names(cls, value: list[str]) -> list[str]:
+        """An entry is an ``agent_type``: lowercase letters, digits and ``_``, at most 64
+        characters, not a name AD-741 treats as a secret field, and listed once."""
+        seen: set[str] = set()
+        for role in value:
+            if not _ROLE_NAME.fullmatch(role):
+                raise ValueError(f"hearing.crew_allowlist: {role!r} is not a role name (an agent_type)")
+            if is_secret_field_id(role):
+                # The config API reads a list as one leaf and would not hide an entry; the rule keeps
+                # one role name valid here and in tts.kokoro.agent_voices, which it does hide.
+                raise ValueError(
+                    f"hearing.crew_allowlist: {role!r} contains secret, token, password, api_key or "
+                    "private_key, which tts.kokoro.agent_voices refuses for a role name too (AD-741)"
+                )
+            if role in seen:
+                raise ValueError(f"hearing.crew_allowlist: {role!r} is listed more than once")
+            seen.add(role)
+        return value
+
+
 class TTSConfig(BaseModel):
     """AD-738 — Server-side TTS backend selection.
 

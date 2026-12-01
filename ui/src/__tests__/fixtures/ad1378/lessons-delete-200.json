@@ -1,0 +1,8 @@
+{
+  "results": {
+    "rec-0003-a": "removed",
+    "rec-0003-b": "already_removed",
+    "rec-0003-c": "pending_unlink",
+    "rec-0003-d": "not_found"
+  }
+}

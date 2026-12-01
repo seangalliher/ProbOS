@@ -43,6 +43,8 @@ import type {
   CapabilityApprovalView, CapabilityDecisionIntent, CapabilityDecisionFeedback,
 } from './types';
 import { useSettingsStore } from './useSettingsStore';
+import { applyHearingEvent } from './useHearingStore';
+import { applyLessonEvent } from './useLessonsStore';
 
 // AD-562: Knowledge Browser types
 import type {
@@ -4199,6 +4201,20 @@ export const useStore = create<HXIState>((set, get) => ({
       case 'bill_cancelled':
       case 'bill_role_assigned': {
         get().fetchBillInstances();
+        break;
+      }
+
+      // AD-1378 S1-H (#1935): hearing state lives in its own store.
+      case 'hearing_mute_changed':
+      case 'hearing_listening_changed': {
+        applyHearingEvent(type, data);
+        break;
+      }
+
+      // AD-1378 S2-H (#1935): lesson state lives in its own store.
+      case 'lesson_changed':
+      case 'lesson_recordings_removed': {
+        applyLessonEvent(type, data);
         break;
       }
 

@@ -56,11 +56,12 @@ deliverable.
 
 ## Run from source
 
-Prerequisites: Node.js 20+, npm.
+Prerequisites: Node.js 22.12 or newer (the `engines` field in `desktop/package.json`), npm.
 
 ```pwsh
 cd desktop
 npm install
+npx electron --version  # Electron 42 and newer fetch their binary on first run, not during npm install
 npm run dev
 ```
 

@@ -154,9 +154,9 @@ _GATED_TOOL_IDS = frozenset(
         "discover_work_items", "claim_work_item",
     }
 )
-# AD-1378 S0: tools offered only by their own block; a persisted grant never adds one. The id is
-# synth_phrase_tool.SYNTH_TOOL_ID, pinned equal by test_ad1378_s0_synth_tool.
-_BLOCK_ONLY_TOOL_IDS = frozenset({"play_synth_phrase"})
+# AD-1378 S0 and S1: tools offered only by their own block; a persisted grant never adds one. The ids are
+# synth_phrase_tool.SYNTH_TOOL_ID and hearing_tool.HEARING_TOOL_ID, each pinned equal by its tool's tests.
+_BLOCK_ONLY_TOOL_IDS = frozenset({"play_synth_phrase", "listen_to_sound"})
 
 # AD-1153 / DD-1: the ONLY browser actions the agentic loop may invoke.
 #
@@ -782,6 +782,28 @@ def _shared_session_note(row: dict[str, Any]) -> str:
     )
 
 
+def _append_offer_note(
+    definition: dict[str, Any], note: str, *, warning: str
+) -> dict[str, Any]:
+    """AD-1163, AD-1378 S1: append a service-written sentence to an offered definition.
+
+    Returns a NEW definition. ``warning`` is the log line, with one ``%s`` for the
+    shape found, for a definition that has no function block to annotate.
+    """
+    fn = definition.get("function")
+    if not isinstance(fn, dict):
+        logger.warning(warning, type(fn).__name__)
+        return definition
+    description = fn.get("description")
+    if not isinstance(description, str):
+        description = ""
+    annotated_fn = dict(fn)
+    annotated_fn["description"] = description + note
+    annotated = dict(definition)
+    annotated["function"] = annotated_fn
+    return annotated
+
+
 def _announce_shared_session(
     definition: dict[str, Any], row: dict[str, Any]
 ) -> dict[str, Any]:
@@ -790,23 +812,15 @@ def _announce_shared_session(
     Returns a NEW definition. Composes with :func:`_narrow_browser_offer` in
     either order, since both only rewrite ``function.description``.
     """
-    fn = definition.get("function")
-    if not isinstance(fn, dict):
-        logger.warning(
+    return _append_offer_note(
+        definition,
+        _shared_session_note(row),
+        warning=(
             "AD-1163: browser offer has no function block to annotate (shape %s); "
             "the agent will not be told the Captain's session exists and may "
-            "decline browser work it is able to perform.",
-            type(fn).__name__,
-        )
-        return definition
-    description = fn.get("description")
-    if not isinstance(description, str):
-        description = ""
-    annotated_fn = dict(fn)
-    annotated_fn["description"] = description + _shared_session_note(row)
-    annotated = dict(definition)
-    annotated["function"] = annotated_fn
-    return annotated
+            "decline browser work it is able to perform."
+        ),
+    )
 
 
 class _DispatchGuardMixin:
@@ -3368,6 +3382,68 @@ class WorkItemAgenticExecutor:
                 )
                 synth_ids = []
 
+        # AD-1378 S1 (#1935): the hearing tool listen_to_sound, offered under S0's gate: the same outer conditions (enabled,
+        # no plan mode, no confinement, startup has wired both halves), the Captain-conversation provenance, the
+        # allowlist and the thread, and block-only so a grant never adds it. A muted agent is still offered it and is
+        # told so by the note (D17), which is computed once per run. The id is the tool module's constant.
+        hearing_ids: list[str] = []
+        hearing_note: str | None = None
+        if (
+            getattr(getattr(getattr(runtime, "config", None), "hearing", None), "enabled", False) is True
+            and plan_mode_tool_ids is None
+            and confinement is None
+            and registry is not None
+            and getattr(runtime, "hearing_control", None) is not None
+            and getattr(runtime, "hearing_listener", None) is not None
+        ):
+            try:
+                from probos.execution.command_escalation import DISPATCHED_WORK_ITEM_RUN
+                from probos.execution.turn_provenance import CAPTAIN_CONVERSATION_AGENT
+                from probos.tools.conversation_scope import in_conversation_thread
+                from probos.tools.hearing_tool import (
+                    HEARING_TOOL_ID,
+                    HEARING_WITHHELD_CONTEXT_KEYS,
+                    ListenToSoundTool,
+                    _allowlisted,
+                    hearing_state_note,
+                )
+
+                if (
+                    not HEARING_WITHHELD_CONTEXT_KEYS.intersection(_context)
+                    and DISPATCHED_WORK_ITEM_RUN.get() is not True
+                    and isinstance(agent_id, str)
+                    and agent_id != ""
+                    and CAPTAIN_CONVERSATION_AGENT.get() == agent_id
+                    and _allowlisted(runtime, agent_id)
+                    and await in_conversation_thread(runtime, agent_id, thread_id)
+                ):
+                    if registry.get(HEARING_TOOL_ID) is None:
+                        registry.register(
+                            ListenToSoundTool(runtime=runtime),
+                            provider="AD-1378",
+                            tags=[HEARING_TOOL_ID, "hearing"],
+                        )
+                    hearing_ids = [HEARING_TOOL_ID]
+                    # The registry refuses a restricted agent at invoke; the offer follows the same decision.
+                    if not registry.check_permission(
+                        agent_id,
+                        HEARING_TOOL_ID,
+                        ToolPermission.READ,
+                        agent_department=department,
+                        agent_rank=rank,
+                    ):
+                        hearing_ids = []
+                    else:
+                        hearing_note = hearing_state_note(runtime.hearing_control.muted(agent_id))
+            except Exception:
+                logger.warning(
+                    "AD-1378: failed to register/offer the listen_to_sound tool "
+                    "for agent %s; continuing without it",
+                    agent_id, exc_info=True,
+                )
+                hearing_ids = []
+                hearing_note = None
+
         owned_steps_ids: list[str] = []
         if (
             owned_steps_turn_id is not None
@@ -3701,6 +3777,7 @@ class WorkItemAgenticExecutor:
                 *publish_ids, *work_pull_ids, *browser_ids, *self_query_ids,
                 *receipt_ids,
                 *synth_ids,
+                *hearing_ids,
             ])
         )
         if getattr(runtime, "effect_broker", None) is not None:
@@ -3835,6 +3912,15 @@ class WorkItemAgenticExecutor:
                 if tid == "browser" and _captain_row is not None:
                     definition = _announce_shared_session(definition, _captain_row)
                     logger.info("AD-1163: reserved shared browser offered to agent %s", agent_id)
+                if hearing_note is not None and tid in hearing_ids:
+                    definition = _append_offer_note(
+                        definition,
+                        hearing_note,
+                        warning=(
+                            "AD-1378: the listen_to_sound offer has no function block to annotate (shape %s); "
+                            "the agent will not be told whether hearing is on or muted."
+                        ),
+                    )
                 built.append(definition)
                 if tid.startswith("mcp:"):
                     mcp_definition_ids[id(definition)] = tid
@@ -3842,6 +3928,7 @@ class WorkItemAgenticExecutor:
                     _is_mcp_id(tid)
                     or not manifest_offer.may_defer(tid)
                     or (tid == "browser" and _captain_row is not None)
+                    or (hearing_note is not None and tid in hearing_ids)
                     or (tid == "read_file" and _recovery_reader_full)
                 ):
                     keep_full.add((definition.get("function") or {}).get("name") or "")
