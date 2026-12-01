@@ -1,22 +1,26 @@
-"""AD-1378 S2 -- the lesson service: its history side (L4b1; contract sections 3 to 7, 12 and 15).
+"""AD-1378 S2 -- the lesson service (L4b1, L4b2a; contract sections 3 to 7, 12 and 15).
 
 ``LessonService`` is the one object the routes, the tools and the wiring talk to. Behind it, ``_LessonHistory`` works on
 lessons that are already written: it lists them, computes progress, removes recordings at the Captain's word, settles the
 lessons a restart left open, and reads the history a lesson's start-of-session check needs. That check repairs, adopts,
 rewrites and removes nothing of its own; it reads the store's listing, which finishes what the Captain already decided (a
-pending unlink, a declined capture). The beats side, which drives a
-lesson that is open, joins the facade in L4b2.
+pending unlink, a declined capture). ``_LessonBeats`` drives the one lesson that is open: it starts it, ends it, moves it to
+its next round, skips its retention check, lets it run out (idle or maximum minutes, checked when it is next touched) and
+answers its snapshot. The beats themselves (``begin_beat``, ``complete_listen``, ``complete_play``) join it in L4b2b.
 
 ``<root>/<lesson_id>/lesson.json`` is the authority for every one of those, and it is read through the recording store; the
 Ship's Records entry is rendered from the same state and published after it, never before (D21). This module writes no
 file and removes none: a removal is the store's (``remove_by_captain``, called from ``_LessonHistory.remove_recordings`` and
-nowhere else, D9) and the entry is the records writer's. History is culture (D21): a lesson of another crew, or of none, is an
-earlier crew's, and no figure here ever mixes two timelines.
+nowhere else, D9) and the entry is the records writer's. Both sides write a lesson record through the one ``_persist_lesson``.
+History is culture (D21): a lesson of another crew, or of none, is an earlier crew's, and no figure here ever mixes two
+timelines.
 
 This service is the only emitter of ``lesson_changed`` and ``lesson_recordings_removed``, through the ``emit`` it is given,
-always from the event loop; the routes emit nothing, and an event is announced after the state it reports is written.
-Reconcile (D18) is the boot-time pass and must run before the first lesson starts. Nothing closes a lesson at shutdown, so
-there is no stop here.
+always from the event loop; the routes emit nothing, and an event is announced after the state it reports is written. A
+change of the open lesson is made whole or not at all: its ``lesson.json`` is written, the lesson is held in memory and the
+event follows as one unit that a cancelled caller cannot split. The mute is the Captain's: the service reads it through
+``HearingControl.muted`` and never changes it (D2, D20). Reconcile (D18) is the boot-time pass and must run before the first
+lesson starts. Nothing closes a lesson at shutdown, so there is no stop here.
 """
 
 from __future__ import annotations
@@ -26,11 +30,16 @@ import copy
 import dataclasses
 import json
 import logging
+import math
+import re
+import secrets
 import time
-from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+import unicodedata
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 
 from probos.audio.recordings import (
     LESSON_ID_RE,
@@ -42,11 +51,24 @@ from probos.audio.recordings import (
     RemoveOutcome,
 )
 from probos.events import EventType
-from probos.skills.violin.lesson_record import SKILL, RecordProblem, parse_lesson, recording_ref, render_lesson
+from probos.skills.violin.lesson_record import (
+    FORMAT,
+    LABEL,
+    SKILL,
+    VERSION,
+    RecordProblem,
+    agent_label,
+    parse_lesson,
+    recording_ref,
+    render_lesson,
+)
+from probos.skills.violin.lesson_state import Event, LessonMachine, Refusal, Transition
 from probos.skills.violin.progress import progress as progress_series
+from probos.tools.lesson_port import LessonRefusal
 
 if TYPE_CHECKING:
-    from probos.skills.violin.practice_record import RecordWriter
+    from probos.config import LessonsConfig
+    from probos.skills.violin.practice_record import CallsignSource, RecordWriter
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +76,26 @@ MEDIUM = "music"
 MAX_LIST = 100  # the most lessons one list answers
 MAX_REMOVE = 50  # the most recordings one removal names (the route's own cap, kept here too)
 MAX_EVENT_IDS = 25  # the most recording ids one removal event carries: the durable projection keeps 31 items of a list
+MAX_LABEL = 60  # the most characters a phrase label holds once trimmed (the route's own cap, kept here too)
+# The most characters a normalised phrase key holds. NFKD can expand one label character into many (U+FDFA gives 18), and the
+# key rides in every lesson_changed payload, which the durable log cuts at 512 characters a string and 4,096 bytes a row
+# (substrate/event_log.py): a key is refused, never cut, and this keeps the longest of the worst characters whole.
+MAX_KEY = 256
 UNKNOWN_TIMELINE = "unknown"
 TIMELINES = ("current", "all")
 _IDS_NAMED = 5  # recording ids a finding names before it says "and N more"
+PAUSED = "hearing_muted"  # `paused` in a snapshot and in lesson_changed while the Captain has muted hearing (D20)
+_SEEN_BY = "status"  # every pause L4b2a sees is seen by a route call; L4b2b's beats add begin_beat and complete_listen
+# The beat a lesson waits for in each of its open states: what a pause seen then is recorded against.
+_AWAITED_BEAT = {
+    "retention_check": "retention",
+    "awaiting_phrase": "phrase",
+    "awaiting_attempt": "attempt",
+    "awaiting_model": "model",
+    "awaiting_retry": "retry",
+}
 
+_T = TypeVar("_T")
 Timeline = Literal["current", "all"]
 Crew = Literal["current", "earlier", "not_attributed"]
 
@@ -70,6 +108,20 @@ class TakeRecordMarker(Protocol):
     async def mark_recording_removed(self, record_path: str, recording_id: str, *, at: str, note: str) -> bool: ...
 
     async def verdict_status(self, record_path: str) -> Literal["pending", "bound", "none"] | None: ...
+
+
+class MuteReader(Protocol):
+    """``HearingControl.muted``: the one call the lesson service makes of the hearing control (D20). The mute is the Captain's:
+    the service reads it, every time it needs it, and never changes it."""
+
+    def muted(self, agent_id: str) -> bool: ...
+
+
+class SpeechSignal(Protocol):
+    """``AudioFloor.signal_seen``: whether the HXI has ever posted a speech start, which a lesson record says as ``tts_signal``."""
+
+    @property
+    def signal_seen(self) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -161,6 +213,39 @@ class _Unreadable:
 class _Loaded:
     records: tuple[dict[str, Any], ...]
     unreadable: tuple[_Unreadable, ...]
+
+
+@dataclass(frozen=True)
+class _Open:
+    """The open lesson as the service holds it: its machine and its record exactly as last written, when it started and when its
+    last beat came (the start counts as the first; epoch seconds of the injected clock), and ``muted_seen``, which only says
+    whether the mute now in force has been written into the record's ``pauses`` (a mute is read afresh whenever it is needed,
+    D20). Never changed in place: a change builds the next ``_Open``, so what a write is serialising is never altered under it."""
+
+    lesson_id: str
+    machine: LessonMachine
+    record: dict[str, Any]
+    started: float
+    active: float
+    muted_seen: bool = False
+
+
+@dataclass(frozen=True)
+class _Move:
+    """One change to the open lesson, built and not yet written: ``after`` is the lesson to hold once ``record`` is written
+    (``None`` when the lesson ended), ``record`` what to write (``None`` for a change of memory only), ``paused`` the mute as it
+    was read for the move and ``announce`` whether ``lesson_changed`` follows the write."""
+
+    after: _Open | None
+    record: dict[str, Any] | None
+    paused: str | None
+    announce: bool = True
+
+
+# Builds the move one call makes of the open lesson (``None``) at ``now`` (epoch seconds) with the mute as read; a refusal, no
+# move at all (``None``) or a move.
+_Build = Callable[[_Open | None, float, bool], _Move | LessonRefusal | None]
+_NOT_SAVED = LessonRefusal("lesson_not_saved", "The lesson record could not be written, so nothing was changed. Try again.")
 
 
 def normalise_timeline(raw: object) -> str | None:
@@ -372,13 +457,11 @@ def _newly_removed(
     ]
 
 
-async def _finish_despite_cancel(work: Coroutine[Any, Any, None]) -> bool:
-    """Run ``work`` to its end whatever else cancels the caller meanwhile; a failure is logged and never raised, so the caller
-    can re-raise the cancellation it is handling. ``True`` when the caller was cancelled meanwhile (and it was absorbed) or
-    the work itself was cancelled before it finished (logged). ``asyncio.wait`` neither cancels the task nor raises its
-    outcome, so a ``CancelledError`` out of it means only that the caller was cancelled. One consequence: if only the work's
-    task is cancelled, the caller raises ``CancelledError`` although nobody called ``cancel()`` on it; since Python 3.11 that
-    still ends the caller's task as cancelled, and a ``TaskGroup`` treats a cancelled child as non-fatal."""
+async def _run_to_the_end(work: Coroutine[Any, Any, _T]) -> tuple[asyncio.Task[_T], bool]:
+    """Run ``work`` in a task of its own to its end whatever cancels the caller meanwhile: the finished task, and whether the
+    caller was cancelled meanwhile (A73). ``asyncio.wait`` neither cancels the task nor raises its outcome, so a
+    ``CancelledError`` out of it means only that the caller was cancelled (``asyncio.shield`` cannot say which of the two it
+    was); it is held back, and the caller decides what to do with it."""
     task = asyncio.create_task(work)
     cancelled = False
     while not task.done():
@@ -386,6 +469,16 @@ async def _finish_despite_cancel(work: Coroutine[Any, Any, None]) -> bool:
             await asyncio.wait({task})
         except asyncio.CancelledError:
             cancelled = True
+    return task, cancelled
+
+
+async def _finish_despite_cancel(work: Coroutine[Any, Any, None]) -> bool:
+    """Run ``work`` to its end whatever else cancels the caller meanwhile; a failure is logged and never raised, so the caller
+    can re-raise the cancellation it is handling. ``True`` when the caller was cancelled meanwhile (and it was absorbed) or
+    the work itself was cancelled before it finished (logged). One consequence: if only the work's task is cancelled, the
+    caller raises ``CancelledError`` although nobody called ``cancel()`` on it; since Python 3.11 that still ends the
+    caller's task as cancelled, and a ``TaskGroup`` treats a cancelled child as non-fatal."""
+    task, cancelled = await _run_to_the_end(work)
     if task.cancelled():
         logger.error(
             "AD-1378 S2: settling a removal request was cancelled before it finished; a repeat of the request marks what is missing"
@@ -497,14 +590,313 @@ def _guarded(emit: Callable[[EventType, dict[str, Any]], None]) -> Callable[[Eve
     return send
 
 
+def phrase_key_of(label: str) -> str:
+    """The key a phrase label stands for (A72): NFKD, every mark (Unicode category ``M``) dropped, casefolded, each run of
+    non-alphanumerics one ``-``, none at either end. ``""`` for a label with no letter or digit in it."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", label) if not unicodedata.category(char).startswith("M"))
+    return "-".join(re.findall(r"[^\W_]+", plain.casefold()))
+
+
+def _label_of(raw: object) -> str | None:
+    """The phrase label a start accepts, trimmed: 1 to ``MAX_LABEL`` characters that stand for a key of 1 to ``MAX_KEY``
+    characters; else ``None``."""
+    label = raw.strip() if isinstance(raw, str) else ""
+    return label if 0 < len(label) <= MAX_LABEL and 0 < len(phrase_key_of(label)) <= MAX_KEY else None
+
+
+def _new_lesson_id(now: float) -> str:
+    """``lesson-<UTC stamp of now>-<8 hex>``, which ``LESSON_ID_RE`` matches."""
+    return f"lesson-{datetime.fromtimestamp(now, timezone.utc):%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
+
+
+def _stasis_before(stasis_s: float, previous: Mapping[str, Any] | None, built_at: float) -> bool:
+    """Section 12, item 4: this boot followed a stasis, and the previous lesson on the phrase started before the service did.
+    ``lesson.json`` keeps whole seconds, so the two are compared at that resolution."""
+    return stasis_s > 0 and previous is not None and _when(previous["started_at"]).timestamp() < math.floor(built_at)
+
+
+def _retention_of(check: HistoryCheck, *, wanted: bool) -> dict[str, Any] | None:
+    """The record's retention block at the start (D3, D15, D21-5), measuring nothing: ``None`` when the Captain turned the check
+    off; ``pending`` when this crew has a previous lesson on the phrase with a model or phrase to measure against; else
+    ``not_applicable`` with the reason."""
+    if not wanted:
+        return None
+    previous = check.previous
+    if check.retention_unavailable is not None:
+        reason = check.retention_unavailable
+    elif previous is None:
+        reason = "first lesson of this crew"
+    elif previous["retention_against"] is None:
+        reason = "the previous lesson has no phrase or model she heard to check against"
+    else:
+        return {
+            "status": "pending",
+            "previous_lesson_id": previous["lesson_id"],
+            "against": dict(previous["retention_against"]),
+            "given": "phrase label only",
+        }
+    return {"status": "not_applicable", "reason": reason}
+
+
+def _round_opened(number: int, at: str) -> dict[str, Any]:
+    return {"round": number, "started_at": at, "ended_at": None, "completed": None, "closed_by": None, "events": []}
+
+
+def _new_record(
+    *,
+    lesson_id: str,
+    now: float,
+    agent_id: str,
+    agent_type: str,
+    callsign: str,
+    thread_id: str,
+    label: str,
+    timeline_id: str | None,
+    tts_signal: str,
+    start_check: dict[str, Any],
+    retention: dict[str, Any] | None,
+    machine: LessonMachine,
+) -> dict[str, Any]:
+    """A lesson record at its start (section 5): open, with its first round open unless the retention check comes first. It
+    carries the header ``render_lesson`` puts in the entry (``format`` and the rest), so that ``lesson.json``, the same JSON
+    block, is a record ``parse_lesson`` reads: a list, a progress figure and a restart close all read it back."""
+    started_at = _iso_z(now)
+    return {
+        "format": FORMAT,
+        "v": VERSION,
+        "label": LABEL,
+        "skill": SKILL,
+        "framing": agent_label(callsign),
+        "lesson_id": lesson_id,
+        "agent_id": agent_id,
+        "agent_type": agent_type,
+        "callsign": callsign,
+        "thread_id": thread_id,
+        "phrase_key": phrase_key_of(label),
+        "phrase_label": label,
+        "started_at": started_at,
+        "ended_at": None,
+        "status": "open",
+        "ended_by": None,
+        "state": machine.state,
+        "timeline_id": timeline_id,
+        "pauses": [],
+        "tts_signal": tts_signal,
+        "start_check": start_check,
+        "retention": retention,
+        "rounds": [_round_opened(machine.round, started_at)] if machine.round > 0 else [],
+        "summary": {"rounds_completed": 0, "first_attempt": None, "best_retry": None},
+    }
+
+
+def _pause_entry(current: _Open, at: str) -> dict[str, str]:
+    """A pause seen for the first time, against the beat the lesson is waiting for (D20)."""
+    return {"seen_at": at, "beat": _AWAITED_BEAT[current.machine.state], "seen_by": _SEEN_BY}
+
+
+def _after(current: _Open, transition: Transition, at: str, *, muted: bool, seen_at: str) -> dict[str, Any]:
+    """The record once the machine's ``transition`` (a control or an expiry) has been applied at ``at``; ``current`` is unchanged.
+
+    A mute the call read and the record has not seen is one entry in ``pauses``, against the beat the lesson was waiting for
+    before the transition; ``seen_at`` is when the call read it, which may follow ``at`` (an expiry ends at its deadline). The
+    open round (the one with no ``closed_by``) is closed as the transition says, a skipped retention check is marked, the next
+    round is opened and, when the lesson ends, ``status``, ``ended_by`` and ``ended_at`` say so.
+    """
+    after = copy.deepcopy(dict(current.record))
+    rounds = after["rounds"]
+    if muted and not current.muted_seen:
+        after["pauses"].append(_pause_entry(current, seen_at))
+    if transition.round_closed is not None:
+        for item in rounds:
+            if item.get("closed_by") is None:
+                item.update(ended_at=at, closed_by=transition.round_closed, completed=item.get("completed") is True)
+    if transition.retention == "skipped":
+        after["retention"] = {**after["retention"], "status": "skipped"}
+    after["state"] = transition.state
+    if transition.state == "closed":
+        after.update(status="closed", ended_by=transition.ended_by, ended_at=at)
+    elif not any(item["round"] == transition.round for item in rounds):
+        rounds.append(_round_opened(transition.round, at))
+    after["summary"] = {**after["summary"], "rounds_completed": _rounds_completed(after)}
+    return after
+
+
+def _snapshot_of(record: Mapping[str, Any], paused: str | None) -> dict[str, Any]:
+    """The snapshot (section 10): the ``lesson_changed`` payload plus the label, the start and the last measurement."""
+    return {
+        **lesson_changed_payload(record, paused=paused),
+        "phrase_label": record["phrase_label"],
+        "started_at": record["started_at"],
+        "last_measured": None,  # the last figure a beat measured: L4b2b's beats store them
+    }
+
+
+def _paused_of(muted: bool) -> str | None:
+    return PAUSED if muted else None
+
+
+def _in_progress(current: _Open) -> LessonRefusal:
+    record = current.record
+    return LessonRefusal(
+        "lesson_in_progress",
+        f"A lesson is already in progress ({record['callsign']}, '{record['phrase_label']}'). "
+        "Only one lesson runs at a time; end it before starting another.",
+    )
+
+
+async def _in_thread(threads: Callable[[str, str], Awaitable[bool]], agent_id: str, thread_id: str) -> bool:
+    """Whether the conversation is one the agent is in; a check that cannot be made counts as no (it fails closed)."""
+    try:
+        return bool(await threads(agent_id, thread_id))
+    except Exception:  # tier 2: no lesson starts in a conversation that cannot be confirmed
+        logger.warning(
+            "AD-1378 S2: whether thread %s includes %s could not be checked, so no lesson starts there",
+            thread_id,
+            agent_id,
+            exc_info=True,
+        )
+        return False
+
+
+def _expired(current: _Open | None, now: float, muted: bool, *, idle_s: float, max_s: float) -> _Move | None:
+    """The move that ends a lesson which has run out (D2, A60): ``idle_s`` after its last activity or ``max_s`` after its start,
+    whichever came first. It ends at that real moment, not at the time of this check; a mute this call read and the record has
+    not seen is one entry in the closing record's ``pauses``, seen at the time of this check."""
+    if current is None:
+        return None
+    due = min(current.active + idle_s, current.started + max_s)
+    if now < due:
+        return None
+    at = _iso_z(due)
+    outcome = copy.copy(current.machine).apply(Event("expired", at=at))
+    assert isinstance(outcome, Transition)  # an open lesson always accepts it
+    return _Move(None, _after(current, outcome, at, muted=muted, seen_at=_iso_z(now)), _paused_of(muted))
+
+
+def _control(current: _Open | None, now: float, muted: bool, *, lesson_id: str, event: str) -> _Move | LessonRefusal:
+    """The move one of the Captain's controls makes, or why it is refused. All three are allowed while paused (D20); a mute that
+    this call sees for the first time is written into the record with the change itself. A control is not activity: the idle
+    minutes run from the lesson's last beat, and its start counts as the first (A60)."""
+    if current is None or current.lesson_id != lesson_id:
+        return LessonRefusal("lesson_not_found", "No open lesson has that id.")
+    at = _iso_z(now)
+    machine = copy.copy(current.machine)
+    outcome = machine.apply(Event(event, at=at))
+    if isinstance(outcome, Refusal):
+        return LessonRefusal("not_allowed_now", outcome.sentence)
+    record = _after(current, outcome, at, muted=muted, seen_at=at)
+    after = None
+    if outcome.state != "closed":
+        after = dataclasses.replace(current, machine=machine, record=record, muted_seen=muted)
+    return _Move(after, record, _paused_of(muted))
+
+
+def _observed(current: _Open | None, now: float, muted: bool) -> _Move | None:
+    """What a status read does with the mute (D20): a mute seen for the first time is one entry in ``pauses``, and an unmute
+    seen makes the next mute a new one (a change of memory only). Nothing else changes while the mute is as it was last seen;
+    the move says in ``paused`` how the mute read, so the answer comes from the same reading as the record."""
+    if current is None:
+        return None
+    if muted == current.muted_seen:
+        return _Move(current, None, _paused_of(muted))
+    if not muted:
+        return _Move(dataclasses.replace(current, muted_seen=False), None, None)
+    record = copy.deepcopy(current.record)
+    record["pauses"].append(_pause_entry(current, _iso_z(now)))
+    return _Move(dataclasses.replace(current, record=record, muted_seen=True), record, PAUSED, announce=False)
+
+
+def _refuse_when_open(current: _Open | None, now: float, muted: bool) -> LessonRefusal | None:
+    """A start's first move: it changes nothing, and refuses when a lesson is open once the lazy expiry has run."""
+    return _in_progress(current) if current is not None else None
+
+
+def _opening(current: _Open | None, now: float, muted: bool, *, lesson: _Open) -> _Move | LessonRefusal:
+    """The move that opens ``lesson``, refused if another lesson is open by the time the lock is taken (one lesson ship-wide).
+    The mute of the agent it opens for was read under the same lock, immediately before this ran (``_step``'s ``unless_muted``)."""
+    return _in_progress(current) if current is not None else _Move(lesson, lesson.record, None)
+
+
+def _answered(outcome: _Move | LessonRefusal | None, **extra: Any) -> dict[str, Any] | LessonRefusal:
+    """What a call answers: its refusal, or the snapshot of the lesson as the call wrote it, with the ``extra`` fields."""
+    if isinstance(outcome, LessonRefusal):
+        return outcome
+    assert outcome is not None and outcome.record is not None  # a call that answers a snapshot always writes a move
+    return {**_snapshot_of(outcome.record, outcome.paused), **extra}
+
+
+async def _complete_despite_cancel(work: Coroutine[Any, Any, _T]) -> _T:
+    """Run ``work`` to its end in a task of its own whatever cancels the caller meanwhile, and answer what it answered.
+
+    A cancellation of the caller is held back until the task is done and then raised, so it falls between two states and never
+    inside one. A task that was itself cancelled is a cancellation too; its caller raises it although nobody cancelled the
+    caller, which still ends it as cancelled. The cancellation takes precedence over a failure of the work, which is logged here.
+    """
+    task, cancelled = await _run_to_the_end(work)
+    if task.cancelled():
+        logger.error(
+            "AD-1378 S2: writing a lesson change was cancelled before it finished; memory follows what lesson.json holds, and "
+            "the Ship's Records entry or the event may be missing"
+        )
+        raise asyncio.CancelledError
+    if cancelled:
+        if task.exception() is not None:
+            logger.error("AD-1378 S2: writing a lesson change failed after its caller was cancelled", exc_info=task.exception())
+        raise asyncio.CancelledError
+    return task.result()
+
+
+async def _is_written(recordings: RecordingStore, record: Mapping[str, Any]) -> bool:
+    """Whether ``lesson.json`` now holds ``record``: asked after a cancellation, because the store finishes the write it was in
+    before it raises, and so cannot say whether the write landed."""
+    try:
+        found = await recordings.read_lessons()
+    except Exception:  # tier 2: with no answer, the change is taken as not written
+        logger.error("AD-1378 S2: lesson.json of %s could not be read back after a cancellation", record["lesson_id"], exc_info=True)
+        return False
+    return any(isinstance(item, dict) and item == dict(record) for item in found)
+
+
+async def _persist_lesson(
+    recordings: RecordingStore, writer: RecordWriter, record: Mapping[str, Any], *, tz: tzinfo | None
+) -> bool:
+    """The one write path of a lesson record, for both sides: ``lesson.json`` first (the authority), then its Ship's Records
+    entry (the readable publication); the caller announces after. ``False`` when ``lesson.json`` could not be written, in
+    which case nothing was; a failed publication is logged and is not one."""
+    lesson_id = record["lesson_id"]
+    try:
+        await recordings.write_lesson(lesson_id, dict(record))
+    except Exception:
+        logger.error(
+            "AD-1378 S2: lesson.json of %s could not be written; it and its Ship's Records entry are unchanged",
+            lesson_id,
+            exc_info=True,
+        )
+        return False
+    try:
+        await writer.publish(
+            record["callsign"], lesson_slug(lesson_id), render_lesson(record, tz=tz), medium=MEDIUM, skill_id=SKILL
+        )
+    except Exception:
+        logger.warning(
+            "AD-1378 S2: the Ship's Records entry of lesson %s could not be published; lesson.json is written and is the "
+            "authority, and the entry stays as it was",
+            lesson_id,
+            exc_info=True,
+        )
+    return True
+
+
 class _LessonHistory:
     """The lessons that are written: list, progress, removal, reconcile and the start check's read half.
 
-    ``lock`` is the shared lock (the beats side shares it in L4b2): every read-modify-write of a ``lesson.json`` takes it, and
-    it is held for nothing else. Those are the marking of removed recordings and the restart close; reconcile, the boot pass,
-    reads the lessons without it and takes it again, and re-reads, for each lesson it closes. A removal request has its own
-    lock, ``_removal``, held from its listing of the store through its announcement and then through its marking (which takes
-    the shared lock inside it, never the other way round): two overlapping requests cannot both announce one removal.
+    ``lock`` is the shared lock (the beats side holds it for every change of the open lesson): every read-modify-write of a
+    ``lesson.json`` takes it, and it is held for nothing else. Those are the marking of removed recordings and the restart
+    close; reconcile, the boot pass, reads the lessons without it and takes it again, and re-reads, for each lesson it closes,
+    and asks ``live_lesson_id`` (the beats side's open lesson, if any) under it: a lesson the beats side holds open is never
+    closed as a restart. A removal request has its own lock, ``_removal``, held from its listing of the store through its
+    announcement and then through its marking (which takes the shared lock inside it, never the other way round): two
+    overlapping requests cannot both announce one removal.
     """
 
     def __init__(
@@ -518,6 +910,7 @@ class _LessonHistory:
         clock: Callable[[], float],
         tz: tzinfo | None,
         lock: asyncio.Lock,
+        live_lesson_id: Callable[[], str | None],
     ) -> None:
         self._recordings = recordings
         self._practice_records = practice_records
@@ -527,6 +920,7 @@ class _LessonHistory:
         self._clock = clock
         self._tz = tz
         self._lock = lock
+        self._live_lesson_id = live_lesson_id
         self._removal = asyncio.Lock()
         self._since_boot = ReconcileFindings()
 
@@ -784,35 +1178,17 @@ class _LessonHistory:
                         )
 
     async def _write_lesson(self, record: Mapping[str, Any]) -> bool:
-        """``lesson.json`` first (the authority), then its Ship's Records entry (the readable publication). ``False`` when
-        ``lesson.json`` could not be written, in which case nothing was; a failed publication is logged and is not one."""
-        lesson_id = record["lesson_id"]
-        try:
-            await self._recordings.write_lesson(lesson_id, dict(record))
-        except Exception:
-            logger.error(
-                "AD-1378 S2: lesson.json of %s could not be written; it and its Ship's Records entry are unchanged",
-                lesson_id,
-                exc_info=True,
-            )
-            return False
-        try:
-            await self._writer.publish(
-                record["callsign"], lesson_slug(lesson_id), render_lesson(record, tz=self._tz), medium=MEDIUM, skill_id=SKILL
-            )
-        except Exception:
-            logger.warning(
-                "AD-1378 S2: the Ship's Records entry of lesson %s could not be published; lesson.json is written and is the "
-                "authority, and the entry stays as it was",
-                lesson_id,
-                exc_info=True,
-            )
-        return True
+        """The history side's use of the one write path: ``lesson.json`` first, then the entry; ``False`` when ``lesson.json``
+        could not be written."""
+        return await _persist_lesson(self._recordings, self._writer, record, tz=self._tz)
 
     async def _close_as_restart(self, lesson_id: str) -> Literal["closed", "skipped", "failed"]:
         """Close an open lesson as ``restart``, from a fresh read taken under the lock so a mark written since reconcile's own
-        load is kept. ``skipped``: it is gone or no longer open. ``failed``: it can no longer be read or written."""
+        load is kept. ``skipped``: it is gone, no longer open or the live lesson, which the beats side holds open (asked under
+        the lock, so a lesson it opens meanwhile is seen). ``failed``: it can no longer be read or written."""
         async with self._lock:
+            if self._live_lesson_id() == lesson_id:
+                return "skipped"
             loaded = await self._load()
             record = next((item for item in loaded.records if item["lesson_id"] == lesson_id), None)
             if record is None:
@@ -840,13 +1216,256 @@ class _LessonHistory:
         return "closed"
 
 
+class _LessonBeats:
+    """The one open lesson (contract D1, D2, D20; L4b2a): it starts it, ends it, moves it to its next round, skips its
+    retention check, lets it run out and answers its snapshot. L4b2b adds the beats.
+
+    ``live`` is the open lesson in memory (``None`` when none is open): the other classes read it, and only this one sets it.
+    Every change goes through ``_step``, which holds the shared ``lock`` for the write and for nothing else: what it decides is
+    decided on the lesson as it is when the lock is taken, and the write, the memory and the event are one unit that runs to its
+    end whatever cancels the caller (``_complete_despite_cancel``), so disk and memory never part company. Nothing here is
+    kept from the mute: it is read when it is needed (D20), and ``_Open.muted_seen`` only decides what the record's ``pauses``
+    still lack. The lock is never held while the history is read or the thread is checked.
+    """
+
+    def __init__(
+        self,
+        *,
+        history: _LessonHistory,
+        recordings: RecordingStore,
+        writer: RecordWriter,
+        floor: SpeechSignal,
+        hearing: MuteReader,
+        threads: Callable[[str, str], Awaitable[bool]],
+        callsigns: CallsignSource,
+        emit: Callable[[EventType, dict[str, Any]], None],
+        config: LessonsConfig,
+        stasis_s_at_boot: float,
+        clock: Callable[[], float],
+        tz: tzinfo | None,
+        lock: asyncio.Lock,
+    ) -> None:
+        self._history = history
+        self._recordings = recordings
+        self._writer = writer
+        self._floor = floor
+        self._hearing = hearing
+        self._threads = threads
+        self._callsigns = callsigns
+        self._emit = _guarded(emit)
+        self._config = config
+        self._stasis_s = float(stasis_s_at_boot)
+        self._clock = clock
+        self._built_at = clock()
+        self._tz = tz
+        self._lock = lock
+        self.live: _Open | None = None
+
+    async def start(
+        self, *, agent_id: str, agent_type: str, thread_id: str, phrase_label: str, retention_check: bool = True
+    ) -> dict[str, Any] | LessonRefusal:
+        """Start the Captain's lesson (D2): its snapshot plus ``start_check``, or why not. Nothing is written for the new lesson
+        until its record is. In this order: the mute (a muted agent gets ``hearing_muted``; nothing is written, emitted or read
+        besides it, not even the expiry of a lesson that ran out, A64 rule 1); a lesson that ran out, closed; a lesson already
+        open (``lesson_in_progress``), the label (``bad_label``), the conversation (``thread_not_with_agent``), and the
+        start-of-session check, the stasis and the retention decision; then ``lesson.json``, the entry and ``lesson_changed``.
+        The mute is read again under the lock that admits the lesson, so a mute that came meanwhile still refuses."""
+        if not (isinstance(agent_id, str) and agent_id and isinstance(agent_type, str) and agent_type):
+            raise ValueError("agent_id and agent_type are non-empty strings")
+        callsign = self._callsigns.get_callsign(agent_type) or agent_type
+        muted = (
+            agent_id,
+            LessonRefusal(
+                "hearing_muted",
+                f"Hearing is muted for {callsign}. Unmute it in the HXI to start a lesson; the lesson service never unmutes it.",
+            ),
+        )
+        # The lesson in progress is refused inside the step, so that the refusal settles that lesson's mute like any other call.
+        # The refusals below are for a call that found no lesson open (this step answered None), so there is no mute of an open
+        # lesson for them to settle. A muted start is the one refusal that settles nothing: it is made before anything is read
+        # or written (A64 rule 1).
+        if isinstance(expiry := await self._step(_refuse_when_open, unless_muted=muted), LessonRefusal):
+            return expiry
+        label = _label_of(phrase_label)
+        if label is None:
+            return LessonRefusal(
+                "bad_label",
+                f"A phrase label is 1 to {MAX_LABEL} characters, holds at least one letter or digit, and is not too long once "
+                "it is normalised.",
+            )
+        if not await _in_thread(self._threads, agent_id, thread_id):
+            return LessonRefusal(
+                "thread_not_with_agent", f"That conversation does not include {callsign}, so a lesson cannot start in it."
+            )
+        check = await self._history.check(agent_id=agent_id, phrase_key=phrase_key_of(label))
+        now = self._clock()
+        lesson_id = _new_lesson_id(now)
+        timeline_id = self._history.current_timeline()
+        if timeline_id is None:
+            logger.warning(
+                "AD-1378 S2: lesson %s starts with no vessel instance id, so it is attributed to no crew (crew not attributed)",
+                lesson_id,
+            )
+        retention = _retention_of(check, wanted=retention_check)
+        machine = LessonMachine(
+            lesson_id, retention=retention is not None and retention["status"] == "pending", phrase_label=label
+        )
+        start_check = {**check.as_dict(), "stasis_before": _stasis_before(self._stasis_s, check.previous, self._built_at)}
+        record = _new_record(
+            lesson_id=lesson_id,
+            now=now,
+            agent_id=agent_id,
+            agent_type=agent_type,
+            callsign=callsign,
+            thread_id=thread_id,
+            label=label,
+            timeline_id=timeline_id,
+            tts_signal="seen" if self._floor.signal_seen else "none_seen",
+            start_check=start_check,
+            retention=retention,
+            machine=machine,
+        )
+        opened = _Open(lesson_id, machine, record, started=now, active=now)
+        answer = _answered(
+            await self._step(partial(_opening, lesson=opened), unless_muted=muted), start_check=copy.deepcopy(start_check)
+        )
+        if isinstance(answer, LessonRefusal):
+            return answer
+        if check.ok:
+            logger.info("AD-1378 S2: lesson %s started for %s on %r; the start check found nothing", lesson_id, agent_id, label)
+        else:
+            logger.warning(
+                "AD-1378 S2: lesson %s started for %s on %r; the start check found %d thing(s): %s",
+                lesson_id,
+                agent_id,
+                label,
+                len(check.findings),
+                " | ".join(check.findings),
+            )
+        return answer
+
+    async def end(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """End the open lesson at the Captain's word (``captain_end``): its open round closed ``lesson_end``, ``ended_by``
+        ``captain`` and ``ended_at`` now, and the lesson cleared. Allowed while paused (D20)."""
+        return _answered(await self._step(partial(_control, lesson_id=lesson_id, event="captain_end")))
+
+    async def next_round(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """Close the open round early (``captain_next_round``: ``completed`` false, ``closed_by`` ``captain``) and open the
+        next. During the retention check it moves on without the check. Allowed while paused (D20)."""
+        return _answered(await self._step(partial(_control, lesson_id=lesson_id, event="captain_next_round")))
+
+    async def skip_retention(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """Skip the retention check (``captain_skip_retention``): the retention block is ``skipped`` and the lesson waits for
+        its phrase. Allowed while paused (D20); refused with ``not_allowed_now`` when there is no check to skip."""
+        return _answered(await self._step(partial(_control, lesson_id=lesson_id, event="captain_skip_retention")))
+
+    async def expire(self) -> None:
+        """Close the open lesson if it ran out: the common first step of every public call (the same one a control and a status
+        read take), which also settles the mute it reads, as a status read does. Nothing is raised for a closing that could not
+        be written; the lesson then stays open and the next call tries again."""
+        if self.live is not None:
+            await self._step(_observed)
+
+    async def snapshot(self) -> dict[str, Any] | None:
+        """The open lesson as a snapshot (section 10), or ``None``. A lesson that ran out is closed first. ``paused`` comes from
+        the one reading of the hearing control that this call's ``_step`` made, the reading a mute first seen here is written
+        into the record's ``pauses`` from (an unmute seen makes the next mute a new entry); no event is emitted for it (D20)."""
+        if self.live is None:
+            return None
+        outcome = await self._step(_observed)
+        live = self.live
+        if live is None:
+            return None
+        if isinstance(outcome, _Move) and outcome.after is not None and outcome.after.lesson_id == live.lesson_id:
+            return _snapshot_of(live.record, outcome.paused)
+        # The move could not be written (nothing changed) or another lesson has opened since: this is a reading of its own.
+        return _snapshot_of(live.record, _paused_of(self._hearing.muted(live.record["agent_id"])))
+
+    async def _step(
+        self, build: _Build, *, unless_muted: tuple[str, LessonRefusal] | None = None
+    ) -> _Move | LessonRefusal | None:
+        """One call's change to the open lesson, whole: under the lock, the lazy expiry (every call starts with it) and then
+        ``build``'s move, each written and announced by ``_commit`` as one unit that the caller's cancellation cannot split.
+        Answers the last move, the refusal that ended the call, or ``None`` when nothing changed. A move that cannot be
+        written leaves the lesson as it was and answers ``lesson_not_saved``.
+
+        Every mute is read here, under the lock, once for each agent: the open lesson's, which both builders are handed (the
+        ``paused`` a call answers, ``muted_seen`` and the ``pauses`` written all follow it), and ``unless_muted``'s agent, whose
+        refusal ends the call before anything is expired, written or emitted. That agent's mute is read once more, fresh,
+        immediately before ``build`` runs (the expiry before it awaits, and a mute can come meanwhile), and refuses the same
+        way. A refusal ``build`` makes first settles the mute this call saw (a pause in the record, no event, not a beat; an
+        unmute seen makes the next mute a new pause) and is then answered."""
+        async with self._lock:
+            now = self._clock()
+            readings: dict[str, bool] = {}
+
+            def heard(agent_id: str) -> bool:
+                if agent_id not in readings:
+                    readings[agent_id] = self._hearing.muted(agent_id)
+                return readings[agent_id]
+
+            if unless_muted is not None and heard(unless_muted[0]):
+                return unless_muted[1]
+            lesson = self.live
+            muted = lesson is not None and heard(lesson.record["agent_id"])
+            expiry = partial(_expired, idle_s=self._config.idle_minutes * 60, max_s=self._config.max_minutes * 60)
+            outcome: _Move | LessonRefusal | None = None
+            for builder in (expiry, build):
+                live = self.live
+                if builder is build and unless_muted is not None and self._hearing.muted(unless_muted[0]):
+                    move = unless_muted[1]  # a mute that came while the expiry was written: read again, not the memoised reading
+                else:
+                    move = builder(live, now, muted)
+                refusal = move if isinstance(move, LessonRefusal) else None
+                if refusal is not None:
+                    move = _observed(live, now, muted) if builder is build else None
+                if isinstance(move, _Move):
+                    if move.record is None:
+                        self.live = move.after
+                    elif not await _complete_despite_cancel(self._commit(move)):
+                        return refusal or _NOT_SAVED
+                    outcome = move
+                if refusal is not None:
+                    return refusal
+            return outcome
+
+    async def _commit(self, move: _Move) -> bool:
+        """Write the move, hold it in memory and announce it (D1, D21): ``lesson.json`` first, the entry next, then the memory
+        and ``lesson_changed``. ``False`` when ``lesson.json`` could not be written: nothing else happened. ``_step`` runs this
+        to its end whatever cancels the caller. If this task itself is cancelled, the store finishes the write it was in before
+        it raises, so ``lesson.json`` is read back and memory follows what it holds; the entry and the event may then be
+        missing."""
+        record = move.record
+        assert record is not None  # a change of memory only is not written
+        # Seam for L4b2b2 (A64 rule 3, A62, A75): the removal refresh and the verdict refresh of the record happen here, and the refreshed record is both written and held.
+        try:
+            written = await _persist_lesson(self._recordings, self._writer, record, tz=self._tz)
+        except asyncio.CancelledError:
+            if await _is_written(self._recordings, record):
+                self.live = move.after
+            raise
+        if not written:
+            return False
+        self.live = move.after
+        if record["status"] == "closed":
+            logger.info("AD-1378 S2: lesson %s ended (%s)", record["lesson_id"], record["ended_by"])
+        if move.announce:
+            self._emit(EventType.LESSON_CHANGED, lesson_changed_payload(record, paused=move.paused))
+        return True
+
+
 class LessonService:
-    """The lesson service's facade (contract D1). L4b1 builds its history side; the beats side joins it in L4b2.
+    """The lesson service's facade (contract D1): the history side (``_LessonHistory``, L4b1) and the lesson that is open
+    (``_LessonBeats``, L4b2a).
 
     ``recordings`` is the recording store, ``practice_records`` marks a take's recording removed, ``writer`` publishes the
     Ship's Records entries, ``timeline`` returns the vessel's instance id (``"unknown"`` and empty read as ``None``: crew not
-    attributed), ``emit`` is ``runtime.emit_event``, ``clock`` gives epoch seconds and ``tz`` is the zone dates are local to
-    (the machine's own when ``None``).
+    attributed), ``emit`` is ``runtime.emit_event``, ``floor`` says whether the HXI has ever signalled speech, ``hearing`` is
+    read for the mute and for nothing else (D2, D20), ``threads`` says whether an agent is in a conversation, ``callsigns`` names
+    an agent type, ``config`` is ``LessonsConfig`` (``idle_minutes`` and ``max_minutes`` are read when a lesson is touched),
+    ``stasis_s_at_boot`` is the stasis the vessel woke from (seconds), ``clock`` gives epoch seconds and ``tz`` is the zone
+    dates are local to (the machine's own when ``None``). One lock guards every change of the open lesson. Every public call
+    but ``reconcile`` (the boot pass) first closes a lesson that ran out.
     """
 
     def __init__(
@@ -857,6 +1476,12 @@ class LessonService:
         writer: RecordWriter,
         timeline: Callable[[], str | None],
         emit: Callable[[EventType, dict[str, Any]], None],
+        floor: SpeechSignal,
+        hearing: MuteReader,
+        threads: Callable[[str, str], Awaitable[bool]],
+        callsigns: CallsignSource,
+        config: LessonsConfig,
+        stasis_s_at_boot: float,
         clock: Callable[[], float] = time.time,
         tz: tzinfo | None = None,
     ) -> None:
@@ -870,7 +1495,57 @@ class LessonService:
             clock=clock,
             tz=tz,
             lock=self._lock,
+            live_lesson_id=lambda: None if self._beats.live is None else self._beats.live.lesson_id,
         )
+        self._beats = _LessonBeats(
+            history=self._history,
+            recordings=recordings,
+            writer=writer,
+            floor=floor,
+            hearing=hearing,
+            threads=threads,
+            callsigns=callsigns,
+            emit=emit,
+            config=config,
+            stasis_s_at_boot=stasis_s_at_boot,
+            clock=clock,
+            tz=tz,
+            lock=self._lock,
+        )
+
+    async def start(
+        self, *, agent_id: str, agent_type: str, thread_id: str, phrase_label: str, retention_check: bool = True
+    ) -> dict[str, Any] | LessonRefusal:
+        """Start the Captain's lesson (D2): its snapshot plus ``start_check``, or a ``LessonRefusal`` (``hearing_muted``,
+        ``lesson_in_progress``, ``bad_label``, ``thread_not_with_agent``, or ``lesson_not_saved`` when its record could not be
+        written). Starting opens nothing and records nothing: the lesson is the record, and the mute is never changed."""
+        return await self._beats.start(
+            agent_id=agent_id,
+            agent_type=agent_type,
+            thread_id=thread_id,
+            phrase_label=phrase_label,
+            retention_check=retention_check,
+        )
+
+    async def end(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """End the open lesson: the snapshot of the closed lesson, or ``lesson_not_found`` (it is not the open lesson's id),
+        ``not_allowed_now`` or ``lesson_not_saved``. Allowed while paused."""
+        return await self._beats.end(lesson_id)
+
+    async def next_round(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """Close the open round early and open the next: the snapshot, or the refusals of ``end``. Allowed while paused."""
+        return await self._beats.next_round(lesson_id)
+
+    async def skip_retention(self, lesson_id: str) -> dict[str, Any] | LessonRefusal:
+        """Skip the retention check: the snapshot, or the refusals of ``end`` (``not_allowed_now`` when there is no check to
+        skip). Allowed while paused."""
+        return await self._beats.skip_retention(lesson_id)
+
+    async def snapshot(self) -> dict[str, Any] | None:
+        """The open lesson's snapshot (the ``lesson_changed`` payload plus ``phrase_label``, ``started_at`` and
+        ``last_measured``, which is ``None`` until the beats measure), or ``None``. A lesson that ran out is closed first;
+        ``paused`` is ``"hearing_muted"`` while the Captain has muted hearing."""
+        return await self._beats.snapshot()
 
     async def list_lessons(self, *, agent_id: str | None = None, limit: int = MAX_LIST) -> dict[str, Any]:
         """``{"lessons": [...], "unreadable": [...]}``. ``lessons`` are the readable ``lesson.json`` files, newest first (at
@@ -878,6 +1553,7 @@ class LessonService:
         ``unreadable`` reports each file that cannot be read, beside the list and never as a row of it, as ``{"lesson_id"
         (``None`` when it names none), "problem"}``: newest first, at most ``MAX_LIST``, and for an agent filter it also holds
         the files that name no agent."""
+        await self._beats.expire()
         return await self._history.list_lessons(agent_id=agent_id, limit=limit)
 
     async def progress(self, *, agent_id: str, phrase_key: str, timeline: Timeline = "current") -> dict[str, Any]:
@@ -886,6 +1562,7 @@ class LessonService:
         ``current`` answers this crew's series as ``{"timeline_id", "crew", "phrase_key", "rows", "direction", "caveat"}``;
         ``all`` answers ``{"phrase_key", "series": [...]}``: one such series per timeline, oldest first, never joined.
         """
+        await self._beats.expire()
         return await self._history.progress(agent_id=agent_id, phrase_key=phrase_key, timeline=timeline)
 
     async def remove_recordings(self, recording_ids: Sequence[str]) -> dict[str, RemoveOutcome]:
@@ -897,6 +1574,7 @@ class LessonService:
         A request cancelled after the store removed something still announces and marks it, then re-raises the cancellation.
         Answers each id's outcome. At most ``MAX_REMOVE`` ids; ``ValueError`` otherwise.
         """
+        await self._beats.expire()
         return await self._history.remove_recordings(recording_ids)
 
     async def reconcile(self) -> ReconcileFindings:

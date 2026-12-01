@@ -1,13 +1,17 @@
-"""AD-1378 S2 (#1935), L4b1: who may remove a recording, and what the floor, the recording store and the lesson service may
-import (contract D9, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax
-tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test first shows its scan finding
-the forms it must catch in a sample, and the real file it is about.
+"""AD-1378 S2 (#1935), L4b1 and L4b2a: who may remove a recording, and what the floor, the recording store, the lesson service and
+the lesson port may import (contract D9, A38, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included:
+the scan reads the syntax tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test first
+shows its scan finding the forms it must catch in a sample, and the real file it is about.
 """
 
 from __future__ import annotations
 
 import ast
+import dataclasses
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "probos"
@@ -103,3 +107,31 @@ def test_skill_lesson_imports_no_router() -> None:
     imported = _imported((SRC / LESSON).read_text(encoding="utf-8"))
     assert "probos.audio.recordings" in imported  # premise: it is the right file, and it reaches the store through its module
     assert _under(imported, ("probos.routers",)) == []
+
+
+def test_lesson_port_imports_no_skill() -> None:
+    """The hearing and synth tools may not import ``probos.skills.violin`` (S1's boundary), so the types they share with the
+    lesson service live in a module that imports no skill, no router and nothing outside the standard library (A38)."""
+    stdlib = set(sys.stdlib_module_names)
+    sample = _imported("import numpy\nfrom dataclasses import dataclass\nfrom probos.skills.violin import lesson\n")
+    assert {name.split(".")[0] for name in sample} - stdlib == {"numpy", "probos"}  # premise: the scan finds what is not the stdlib's
+    assert _under(sample, NO_SKILL_OR_ROUTER) == ["probos.skills.violin", "probos.skills.violin.lesson"]
+
+    path = SRC / "tools" / "lesson_port.py"
+    assert path.is_file()
+    imported = _imported(path.read_text(encoding="utf-8"))
+    assert "dataclasses.dataclass" in imported  # premise: it is the right file, and the scan reads it
+    assert _under(imported, NO_SKILL_OR_ROUTER) == []
+    assert {name.split(".")[0] for name in imported} <= stdlib  # nothing from probos at all, and nothing that is not the stdlib's
+
+
+def test_a_lesson_refusal_is_frozen_and_carries_a_code_and_a_message() -> None:
+    from probos.tools.lesson_port import LessonRefusal
+
+    refusal = LessonRefusal("hearing_muted", "Hearing is muted for Ezri.")
+
+    assert [field.name for field in dataclasses.fields(refusal)] == ["code", "message"]
+    assert (refusal.code, refusal.message) == ("hearing_muted", "Hearing is muted for Ezri.")
+    assert refusal == LessonRefusal("hearing_muted", "Hearing is muted for Ezri.") and refusal != LessonRefusal("lesson_not_found", refusal.message)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        refusal.code = "lesson_not_found"  # type: ignore[misc]
