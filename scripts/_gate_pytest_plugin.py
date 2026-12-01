@@ -17,6 +17,12 @@ _COLLECTION_NODES: tuple[str, ...] = ()
 _COLLECTION_FILES: tuple[str, ...] = ()
 _FINAL_NODES: tuple[str, ...] = ()
 _EXECUTED_NODES: set[str] = set()
+# AD-1391 S3a (#1968): the nodes that carry this marker, read from the items' own marks before any hook changes the
+# items. Every worker file names them as ``marked_nodeids``. With --serial-process-timing the full gate deselects
+# exactly these from its parallel run and runs them in its serial pass; without it (the default) they run in the
+# parallel run and are only recorded. scripts/run_test_gate.py names the same marker.
+_SERIAL_MARKER = "process_timing"
+_MARKED_NODES: tuple[str, ...] = ()
 
 
 def _stamp() -> dict[str, float]:
@@ -147,8 +153,11 @@ def pytest_collection_modifyitems(
     config: pytest.Config,
     items: list[pytest.Item],
 ) -> Any:
-    global _COLLECTION_FILES, _COLLECTION_NODES, _FINAL_NODES
+    global _COLLECTION_FILES, _COLLECTION_NODES, _FINAL_NODES, _MARKED_NODES
     before = tuple(item.nodeid for item in items)
+    marked = tuple(
+        sorted(item.nodeid for item in items if item.get_closest_marker(_SERIAL_MARKER) is not None)
+    )
     before_files = tuple(
         sorted({item.location[0].replace("\\", "/") for item in items})
     )
@@ -159,6 +168,7 @@ def pytest_collection_modifyitems(
     _COLLECTION_NODES = tuple(sorted(before))
     _COLLECTION_FILES = before_files
     _FINAL_NODES = tuple(sorted(after))
+    _MARKED_NODES = marked
 
 
 def pytest_sessionstart() -> None:
@@ -323,6 +333,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         "removed_nodeids": sorted(set(_COLLECTION_NODES) - set(_FINAL_NODES)),
         "added_nodeids": sorted(set(_FINAL_NODES) - set(_COLLECTION_NODES)),
         "executed_nodeids": sorted(_EXECUTED_NODES),
+        "marked_nodeids": list(_MARKED_NODES),
     }
     if worker_id == "gw0":
         payload["collected_nodeids"] = list(_COLLECTION_NODES)

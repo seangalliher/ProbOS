@@ -112,6 +112,23 @@ _DURATION_BUDGET_ERROR_LIMIT = 500
 # of the limit against 93.6-95.6% observed at 16. The Gate workers standing order in
 # .github/agents/orchestrator.agent.md governs any other count.
 DEFAULT_WORKERS = 12
+# AD-1391 S3a (#1968): a test marked process_timing (BF-1030) has a verdict the host's scheduler decides. Called
+# with --serial-process-timing (off by default; the AD-1391 nightly is to pass it), the full gate deselects those
+# tests from its parallel run and runs them afterwards on one worker, with the host otherwise idle. Without the flag
+# they run in the parallel run, as before. scripts/_gate_pytest_plugin.py names the same marker, and pyproject.toml
+# registers it.
+_SERIAL_MARKER = "process_timing"
+_SERIAL_PHASE = "pytest-serial"
+_PYTEST_PHASES = ("pytest-full", _SERIAL_PHASE)
+# The collection artefact's count key for the serial pass's one worker, beside the parallel run's gw0..gwN-1.
+_SERIAL_WORKER_KEY = "serial:gw0"
+# Written to the gate log between the two runs, so the summary names each run's own pytest summary line.
+_SERIAL_LOG_MARKER = "\n=== AD-1391 serial process_timing pass ===\n"
+_SERIAL_NOT_REQUESTED = "not requested"
+_SERIAL_NOTHING_MARKED = "no process_timing node was collected"
+_SERIAL_PARALLEL_FAILED = "the parallel run did not pass"
+# Set by main before the serial pass runs; kept in the manifest when the pass raises (an interruption or a fault).
+_SERIAL_INCOMPLETE = "the serial pass did not complete"
 
 
 @dataclass(frozen=True)
@@ -165,6 +182,15 @@ class CollectionTotals:
 
 
 @dataclass(frozen=True)
+class SerialEvidence:
+    """AD-1391 S3a (#1968): what the serial process_timing pass left for the partition proof."""
+
+    collection_dir: Path
+    worker_exit_log: Path
+    junit_totals: JUnitTotals
+
+
+@dataclass(frozen=True)
 class GateResult:
     """Machine-readable record for one preflight or full gate attempt."""
 
@@ -205,6 +231,9 @@ class GateResult:
     tested_tree: str | None = None
     failed_nodeids: list[str] | None = None
     flake_listed: list[str] | None = None
+    # AD-1391 S3a (#1968): the serial process_timing pass (_serial_block): whether it ran and why not, its nodes,
+    # files, seconds, exit code, JUnit report and failed node ids. None when pytest never ran.
+    serial_pass: dict[str, object] | None = None
 
 
 class GateLock:
@@ -1181,7 +1210,16 @@ def _build_full_command(
     junit_path: Path,
     workers: int,
     distribution: str,
+    marker_expression: str | None = None,
+    targets: Sequence[str] = ("tests/",),
 ) -> list[str]:
+    """The pytest command of one gate run.
+
+    AD-1391 S3a (#1968): ``marker_expression`` becomes pytest's ``-m`` (none by default) and ``targets`` the
+    paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
+    ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
+    for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
+    """
     gate_root = json.dumps(str(repo_root.resolve()))
     source_root = json.dumps(str((repo_root / "src").resolve()))
     bootstrap = (
@@ -1206,7 +1244,7 @@ def _build_full_command(
         "-I",
         "-c",
         bootstrap,
-        "tests/",
+        *targets,
         "-q",
         "-p",
         "scripts._gate_pytest_plugin",
@@ -1216,6 +1254,8 @@ def _build_full_command(
         "--durations=50",
         f"--junitxml={junit_path}",
     ]
+    if marker_expression is not None:
+        command.extend(("-m", marker_expression))
     for override in _PYTEST_CONFIG_OVERRIDES:
         command.extend(("-o", override))
     return command
@@ -1317,6 +1357,86 @@ def _count_lost_workers(path: Path, *, expected_workers: int) -> int:
     return lost
 
 
+def _marked_nodeids(payload: object) -> list[str]:
+    """AD-1391 S3a (#1968): the process_timing node ids a worker file names, sorted and unique.
+
+    A worker file written before S3a names none, which is the empty list: the validation then refuses any
+    removal, as it did before. A value that is not a sorted list of unique strings is refused.
+    """
+    marked = payload.get("marked_nodeids", []) if isinstance(payload, dict) else None
+    if (
+        not isinstance(marked, list)
+        or not all(isinstance(node, str) for node in marked)
+        or marked != sorted(set(marked))
+    ):
+        raise RuntimeError("pytest process_timing evidence is invalid")
+    return marked
+
+
+def _validate_serial_pass(
+    serial: SerialEvidence, *, collected: list[str], marked: list[str]
+) -> list[str]:
+    """AD-1391 S3a (#1968): prove the serial pass ran exactly the marked nodes, once each, on one worker.
+
+    Its one worker must have collected exactly the nodes the parallel run collected from the files that hold
+    a marked node, named the same marked set, deselected every other node, added none and executed each
+    marked node; its JUnit report must count them, and its worker must have gone down cleanly. Returns the
+    node ids it executed.
+    """
+    others = sorted(
+        path.name
+        for path in serial.collection_dir.glob("gw*.json")
+        if path.name != "gw0.json"
+    )
+    if others:
+        raise RuntimeError(f"serial pass evidence has unexpected workers: {others}")
+    path = serial.collection_dir / "gw0.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise RuntimeError(
+            f"serial pass collection evidence is unreadable: {path}: {exc}"
+        ) from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != 1
+        or payload.get("worker_id") != "gw0"
+    ):
+        raise RuntimeError(f"serial pass collection evidence has invalid schema: {path}")
+    if payload.get("exitstatus") != 0:
+        raise RuntimeError("serial pass worker gw0 exited nonzero")
+    files = {node.split("::", 1)[0] for node in marked}
+    expected = [node for node in collected if node.split("::", 1)[0] in files]
+    if (
+        payload.get("collected_nodeids") != expected
+        or payload.get("collection_count") != len(expected)
+        or payload.get("collection_sha256") != _node_digest(expected)
+    ):
+        raise RuntimeError("serial pass collected a different node set from the marked files")
+    if _marked_nodeids(payload) != marked:
+        raise RuntimeError("serial pass marked a different process_timing set")
+    removed = payload.get("removed_nodeids") or []
+    if (
+        removed != sorted(set(expected) - set(marked))
+        or payload.get("added_nodeids")
+        or payload.get("final_count") != len(marked)
+        or payload.get("final_sha256") != _node_digest(marked)
+    ):
+        raise RuntimeError("serial pass selected nodes other than the process_timing nodes")
+    if payload.get("executed_nodeids") != marked:
+        raise RuntimeError("serial pass execution does not match the process_timing nodes")
+    if serial.junit_totals.tests != len(marked):
+        raise RuntimeError(
+            "serial pass JUnit total does not match the process_timing nodes: "
+            f"junit={serial.junit_totals.tests} marked={len(marked)}"
+        )
+    if _count_lost_workers(serial.worker_exit_log, expected_workers=1):
+        raise RuntimeError(
+            f"serial pass lost its worker: see {serial.worker_exit_log.name}"
+        )
+    return list(marked)
+
+
 def _validate_collection_manifests(
     collection_dir: Path,
     artifact_path: Path,
@@ -1325,7 +1445,17 @@ def _validate_collection_manifests(
     required_test_files: set[str],
     junit_totals: JUnitTotals,
     worker_exit_log: Path,
+    serial: SerialEvidence | None = None,
+    serial_process_timing: bool = False,
 ) -> CollectionTotals:
+    """Prove that every collected node ran exactly once, then write the collection artefact.
+
+    AD-1391 S3a (#1968): without ``serial_process_timing`` (the wrapper's flag, off by default) the rule is
+    the one before S3a: no worker removed or added an item, the workers' ``marked_nodeids`` are not read, and
+    any ``serial`` evidence is refused. With it, the parallel run may deselect exactly the process_timing
+    nodes its workers name; ``serial`` is then the evidence of the pass that ran them, and ``junit_totals``
+    counts the whole run (the merged report). Any other removal or addition is refused, as before.
+    """
     paths = sorted(collection_dir.glob("gw*.json"))
     expected_ids = {f"gw{index}" for index in range(expected_workers)}
     actual_ids = {path.stem for path in paths}
@@ -1365,6 +1495,17 @@ def _validate_collection_manifests(
     if collected != sorted(collected) or len(collected) != len(set(collected)):
         raise RuntimeError("pytest primary collection node IDs are not canonical")
     collection_sha256 = _node_digest(collected)
+    # AD-1391 S3a (#1968): with the serial pass requested, the parallel run deselects exactly the process_timing
+    # nodes its workers name. Without it nothing is deselected: the rule before S3a.
+    marked = _marked_nodeids(primary) if serial_process_timing else []
+    marked_set = set(marked)
+    if not marked_set <= set(collected):
+        raise RuntimeError(
+            "pytest marked process_timing nodes outside its collection: "
+            + ", ".join(sorted(marked_set - set(collected))[:8])
+        )
+    parallel_final = sorted(set(collected) - marked_set)
+    parallel_sha256 = _node_digest(parallel_final)
     for worker_id, payload in manifests.items():
         if (
             payload.get("collection_count") != len(collected)
@@ -1373,17 +1514,41 @@ def _validate_collection_manifests(
             raise RuntimeError(
                 f"pytest worker {worker_id} collected a different node set"
             )
+        if serial_process_timing and _marked_nodeids(payload) != marked:
+            raise RuntimeError(
+                f"pytest worker {worker_id} marked a different process_timing set"
+            )
         removed = payload.get("removed_nodeids")
         added = payload.get("added_nodeids")
+        if not serial_process_timing:
+            # The rule before S3a, with its refusal text byte for byte (property (0)): no worker removed or added
+            # an item, and the removal is named as the worker wrote it.
+            if (
+                payload.get("final_count") != len(collected)
+                or payload.get("final_sha256") != collection_sha256
+                or removed
+                or added
+            ):
+                raise RuntimeError(
+                    "canonical gate forbids collection item changes: "
+                    f"worker={worker_id} removed={removed} added={added}"
+                )
+            continue
+        removed = removed or []
+        if not isinstance(removed, list) or not all(
+            isinstance(node, str) for node in removed
+        ):
+            raise RuntimeError(f"pytest worker {worker_id} removal evidence is invalid")
         if (
-            payload.get("final_count") != len(collected)
-            or payload.get("final_sha256") != collection_sha256
-            or removed
+            payload.get("final_count") != len(parallel_final)
+            or payload.get("final_sha256") != parallel_sha256
+            or sorted(removed) != marked
             or added
         ):
             raise RuntimeError(
                 "canonical gate forbids collection item changes: "
-                f"worker={worker_id} removed={removed} added={added}"
+                f"worker={worker_id} removed={sorted(set(removed) - marked_set)} "
+                f"kept_marked={sorted(marked_set - set(removed))} added={added}"
             )
 
     missing_files = sorted(
@@ -1416,13 +1581,39 @@ def _validate_collection_manifests(
             )
         executed.update(worker_nodes)
         worker_counts[worker_id] = len(worker_nodes)
-    collected_set = set(collected)
-    if executed != collected_set:
-        missing = sorted(collected_set - executed)
-        unexpected = sorted(executed - collected_set)
+    expected_parallel = set(parallel_final)
+    if executed != expected_parallel:
+        missing = sorted(expected_parallel - executed)
+        unexpected = sorted(executed - expected_parallel)
         raise RuntimeError(
             "pytest execution does not match protected collection: "
             f"missing={missing[:8]} unexpected={unexpected[:8]}"
+        )
+    serial_executed: list[str] = []
+    if serial is not None and not serial_process_timing:
+        raise RuntimeError(
+            "serial pass evidence was given but the serial pass was not requested"
+        )
+    if serial is None and marked:
+        raise RuntimeError(
+            f"pytest deselected {len(marked)} process_timing node(s) "
+            "but no serial pass evidence was given"
+        )
+    if serial is not None:
+        if not marked:
+            raise RuntimeError(
+                "serial pass evidence was given but no node is marked process_timing"
+            )
+        serial_executed = _validate_serial_pass(
+            serial, collected=collected, marked=marked
+        )
+        worker_counts[_SERIAL_WORKER_KEY] = len(serial_executed)
+    # The partition: each collected node ran in exactly one of the two runs.
+    if executed.intersection(serial_executed) or executed.union(serial_executed) != set(
+        collected
+    ):
+        raise RuntimeError(
+            "pytest execution across the parallel run and the serial pass is not exactly once"
         )
     if junit_totals.tests != len(collected):
         raise RuntimeError(
@@ -1443,7 +1634,7 @@ def _validate_collection_manifests(
         "collection_sha256": collection_sha256,
         "collected_nodeids": collected,
         "collected_files": collected_files,
-        "executed_nodeids": sorted(executed),
+        "executed_nodeids": sorted(executed.union(serial_executed)),
         "worker_execution_counts": worker_counts,
     }
     temporary = artifact_path.with_name(
@@ -1595,6 +1786,9 @@ def _write_manifest(path: Path, result: GateResult) -> None:
 # BF-1030 (#1967): scripts/_gate_pytest_plugin.py writes the controller's failures to
 # ``<collection directory>.failures.jsonl``, which is ``<stem>.failures.jsonl`` beside the manifest.
 _FAILURES_SUFFIX = ".failures.jsonl"
+# BF-1030 (#1967), S2b: and the nodes it saw pass to ``<stem>.passed.jsonl``. AD-1391 S3a merges the serial pass's
+# two files into these (_merge_controller_record).
+_PASSED_SUFFIX = ".passed.jsonl"
 _FLAKE_RECORD = Path("docs") / "development" / "gate-flake-record.json"
 
 
@@ -1661,6 +1855,254 @@ def _flake_line(
     count = "an unknown number (the record is unreadable)" if flake_listed is None else str(len(flake_listed))
     names = ", ".join(flake_listed or []) or "none"
     return f"Flake record: {len(failed_nodeids)} failed, {count} listed in {_FLAKE_RECORD.as_posix()}: {names}\n"
+
+
+def _merge_junit(primary: Path, serial: Path) -> None:
+    """AD-1391 S3a (#1968): append the serial pass's test suites to the parallel run's report, atomically.
+
+    The receipt's ``junit`` block then names one report of the whole run, as before; the serial report stays
+    beside it as raw evidence. Raises RuntimeError when either report is unreadable.
+    """
+    suites: list[ET.Element] = []
+    for path in (primary, serial):
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.ParseError, OSError) as exc:
+            raise RuntimeError(f"pytest JUnit report is unreadable: {path}: {exc}") from exc
+        if _xml_tag(root) == "testsuite":
+            suites.append(root)
+        elif _xml_tag(root) == "testsuites":
+            suites.extend(child for child in root if _xml_tag(child) == "testsuite")
+        else:
+            raise RuntimeError(f"pytest JUnit report has unexpected root: {root.tag}")
+    merged = ET.Element("testsuites")
+    merged.extend(suites)
+    temporary = primary.with_name(f".{primary.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        ET.ElementTree(merged).write(temporary, encoding="utf-8", xml_declaration=True)
+        os.replace(temporary, primary)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _merge_controller_record(primary: Path, serial: Path) -> None:
+    """AD-1391 S3a (#1968): make ``primary`` the controller record of the whole run, or remove it.
+
+    The plugin writes one failures file and one passed file per pytest run, or none after a fault, which
+    means "no record", never "nothing" (``_read_failed_nodeids``; ``gate_flake_record.read_passed``). With a
+    serial pass the run's record is the union of both runs' lines, one per node id, sorted by node id and
+    kept as the plugin rendered them. When either file is missing or holds a line the plugin does not write
+    for its kind, the run has no record and ``primary`` is removed: a passed file (``primary`` ends in
+    ``.passed.jsonl``) holds node-id strings, a failures file objects with exactly ``nodeid``, ``when`` and
+    ``message``, all strings. Raises OSError only when it cannot write or remove ``primary``.
+    """
+    passed = primary.name.endswith(_PASSED_SUFFIX)
+    lines: dict[str, str] = {}
+    try:
+        for path in (primary, serial):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                value = json.loads(line)
+                if passed:
+                    nodeid = value if isinstance(value, str) else None
+                elif (
+                    isinstance(value, dict)
+                    and set(value) == {"message", "nodeid", "when"}
+                    and all(isinstance(field, str) for field in value.values())
+                ):
+                    nodeid = value["nodeid"]
+                else:
+                    nodeid = None
+                if nodeid is None:
+                    raise ValueError(f"not a controller record line: {path.name}")
+                lines.setdefault(nodeid, line)
+    except (OSError, ValueError, RecursionError):
+        primary.unlink(missing_ok=True)
+        return
+    temporary = primary.with_name(f".{primary.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(
+            "".join(lines[nodeid] + "\n" for nodeid in sorted(lines)), encoding="utf-8"
+        )
+        os.replace(temporary, primary)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _discard_controller_records(collection_dir: Path) -> None:
+    """AD-1391 S3a (#1968): remove the run's controller records after a serial pass that did not complete.
+
+    The parallel run's records alone are not the run's, and a merge may have been cut short, so the run has
+    no record (property (d)). Called while an exception propagates, so an OSError here is swallowed: it must
+    not replace that exception (an interruption stays an interruption), and the gate fails with no receipt
+    either way.
+    """
+    for suffix in (_FAILURES_SUFFIX, _PASSED_SUFFIX):
+        try:
+            collection_dir.with_suffix(suffix).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _serial_block(
+    *,
+    ran: bool,
+    reason: str | None,
+    nodes: int | None = None,
+    files: list[str] | None = None,
+    seconds: float | None = None,
+    exit_code: int | None = None,
+    junit_path: str | None = None,
+    failed_nodeids: list[str] | None = None,
+) -> dict[str, object]:
+    """AD-1391 S3a (#1968): the manifest's ``serial_pass`` block, with the same keys whether or not it ran."""
+    return {
+        "version": 1,
+        "marker": _SERIAL_MARKER,
+        "ran": ran,
+        "reason": reason,
+        "nodes": nodes,
+        "files": files,
+        "seconds": seconds,
+        "exit_code": exit_code,
+        "junit_path": junit_path,
+        "failed_nodeids": failed_nodeids,
+    }
+
+
+def _stray_serial_evidence(junit_path: Path) -> str:
+    """AD-1391 S3a (#1968): an error naming this run's ``<stem>-serial*`` paths; "" when there are none.
+
+    Without --serial-process-timing no serial pass runs, so such a path beside the run's report was not made
+    by this wrapper; the run refuses it rather than leave evidence a reader could take for a serial pass.
+    The names are matched by prefix, not by glob, because a stem may hold glob characters. Raises OSError
+    when the directory cannot be listed (the wrapper then fails closed, exit 5).
+    """
+    prefix = f"{junit_path.stem}-serial"
+    stray = sorted(path.name for path in junit_path.parent.iterdir() if path.name.startswith(prefix))
+    if not stray:
+        return ""
+    return (
+        "serial pass evidence exists but the serial pass was not requested: "
+        + ", ".join(stray[:8])
+    )
+
+
+def _routing_marked_nodeids(collection_dir: Path) -> list[str]:
+    """AD-1391 S3a (#1968): the process_timing nodes the parallel run's gw0 names; [] when it names none.
+
+    Routing only. ``_validate_collection_manifests`` refuses a run whose workers removed any node this list
+    does not account for, so an unreadable file here can only skip a serial pass that the validation then
+    refuses, never pass a run.
+    """
+    try:
+        payload = json.loads((collection_dir / "gw0.json").read_text(encoding="utf-8"))
+        return _marked_nodeids(payload)
+    except (OSError, ValueError, RecursionError, RuntimeError):
+        return []
+
+
+def _run_serial_pass(
+    *,
+    marked: list[str],
+    repo_root: Path,
+    gate_root: Path,
+    log: TextIO,
+    junit_path: Path,
+    collection_dir: Path,
+    distribution: str,
+    phases: list[PhaseResult],
+) -> tuple[dict[str, object], SerialEvidence | None, int | None, str]:
+    """AD-1391 S3a (#1968): run the marked nodes the parallel run deselected, on one worker, after it.
+
+    Called once the parallel run exited 0 and left its JUnit report. ``marked`` only routes the run;
+    ``_validate_collection_manifests`` proves the partition and refuses whatever the routing missed. The pass
+    writes its artefacts beside the parallel run's under ``<stem>-serial``. Its JUnit report is appended to
+    ``<stem>.xml`` and its controller records are merged into the parallel run's, so every reader of the
+    parallel run's paths sees the whole run. Returns the manifest's ``serial_pass`` block, the evidence for
+    the partition proof (None when the pass left no valid JUnit report), the pass's pytest exit code (None
+    when nothing is marked) and an error text ("" when there is none).
+    """
+    if not marked:
+        block = _serial_block(ran=False, reason=_SERIAL_NOTHING_MARKED, nodes=0, files=[])
+        return block, None, None, ""
+    files = sorted({node.split("::", 1)[0] for node in marked})
+    # Names are built from the stem, never with with_suffix: the stem's timestamp holds a dot.
+    serial_junit = junit_path.with_name(f"{junit_path.stem}-serial.xml")
+    serial_dir = junit_path.with_name(f"{junit_path.stem}-serial.collection-workers")
+    serial_log = junit_path.with_name(f"{junit_path.stem}-serial.workers.jsonl")
+    serial_dir.mkdir(parents=True, exist_ok=False)
+    env = _pytest_subprocess_env(gate_root, serial_dir, worker_exit_log=serial_log)
+    # The parallel run compiled this tree with this interpreter: its bytecode cache serves the pass too.
+    env["PYTHONPYCACHEPREFIX"] = str((collection_dir / "pycache").resolve())
+    command = _build_full_command(
+        repo_root=gate_root,
+        junit_path=serial_junit,
+        workers=1,
+        distribution=distribution,
+        marker_expression=_SERIAL_MARKER,
+        targets=files,
+    )
+    log.write(_SERIAL_LOG_MARKER)
+    log.flush()
+    exit_code = _execute_phase(
+        PhaseSpec(_SERIAL_PHASE, command),
+        cwd=gate_root,
+        log=log,
+        env=env,
+        results=phases,
+    )
+    evidence: SerialEvidence | None = None
+    error = ""
+    if serial_junit.exists():
+        try:
+            totals = _parse_junit(serial_junit)
+            _merge_junit(junit_path, serial_junit)
+        except RuntimeError as exc:
+            error = f"serial process_timing pass: {exc}"
+        else:
+            evidence = SerialEvidence(
+                collection_dir=serial_dir, worker_exit_log=serial_log, junit_totals=totals
+            )
+    elif exit_code == 0:
+        error = "serial process_timing pass exited 0 without creating its JUnit report"
+    _merge_controller_record(
+        collection_dir.with_suffix(_FAILURES_SUFFIX), serial_dir.with_suffix(_FAILURES_SUFFIX)
+    )
+    _merge_controller_record(
+        collection_dir.with_suffix(_PASSED_SUFFIX), serial_dir.with_suffix(_PASSED_SUFFIX)
+    )
+    block = _serial_block(
+        ran=True,
+        reason=None,
+        nodes=len(marked),
+        files=files,
+        seconds=phases[-1].elapsed_seconds,
+        exit_code=exit_code,
+        junit_path=str(serial_junit.relative_to(repo_root)),
+        failed_nodeids=_read_failed_nodeids(serial_dir.with_suffix(_FAILURES_SUFFIX)),
+    )
+    return block, evidence, exit_code, error
+
+
+def _gate_summary(log_text: str) -> str:
+    """The parallel run's pytest summary, then `` | serial pass: `` and the serial pass's when one ran."""
+    parallel, marker, serial = log_text.partition(_SERIAL_LOG_MARKER)
+    summary = _extract_summary(parallel)
+    if marker:
+        summary = f"{summary} | serial pass: {_extract_summary(serial)}"
+    return summary
+
+
+def _serial_pass_line(block: dict[str, object]) -> str:
+    """The one console line for a serial pass that ran."""
+    files = block.get("files")
+    seconds = block.get("seconds")
+    spent = f"{seconds:.1f}s" if isinstance(seconds, (int, float)) else "unknown time"
+    return (
+        f"SERIAL PASS: {block.get('nodes')} process_timing node(s) in "
+        f"{len(files) if isinstance(files, list) else 0} file(s), "
+        f"exit {block.get('exit_code')}, {spent}\n"
+    )
 
 
 def _load_gate_timing() -> ModuleType:
@@ -1928,6 +2370,14 @@ def _parse_args(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--dist", choices=("loadfile", "loadscope", "worksteal"), default="loadfile"
     )
+    parser.add_argument(
+        "--serial-process-timing",
+        action="store_true",
+        help=(
+            "AD-1391 S3a: deselect the process_timing tests from the parallel run and run them "
+            "afterwards on one worker (off by default; the AD-1391 nightly is to pass it)"
+        ),
+    )
     return parser.parse_args(arguments)
 
 
@@ -1988,6 +2438,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     collection_totals: CollectionTotals | None = None
     tested_tree: str | None = None
     failed_nodeids: list[str] | None = None
+    serial_pass: dict[str, object] | None = None
+    serial_evidence: SerialEvidence | None = None
+    serial_error = ""
 
     try:
         with log_path.open("x", encoding="utf-8") as log, GateLock(lock_path):
@@ -2060,6 +2513,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 junit_path=junit_path,
                                 workers=args.workers,
                                 distribution=args.dist,
+                                marker_expression=(
+                                    f"not {_SERIAL_MARKER}"
+                                    if args.serial_process_timing
+                                    else None
+                                ),
                             )
                             pytest_exit_code = _execute_phase(
                                 PhaseSpec("pytest-full", full_command),
@@ -2073,6 +2531,63 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 results=phases,
                             )
                             wrapper_exit_code = pytest_exit_code
+                            # AD-1391 S3a (#1968): without --serial-process-timing the marked nodes ran in
+                            # the parallel run, as before, and are only recorded. With it they run on one
+                            # worker once the parallel run has passed; a red parallel run leaves them unrun,
+                            # so the JUnit census of that (already red) run does not require their files.
+                            serial_marked = _routing_marked_nodeids(collection_dir)
+                            serial_files = sorted(
+                                {node.split("::", 1)[0] for node in serial_marked}
+                            )
+                            unrun_marked_files: set[str] = set()
+                            if not args.serial_process_timing:
+                                serial_pass = _serial_block(
+                                    ran=False,
+                                    reason=_SERIAL_NOT_REQUESTED,
+                                    nodes=len(serial_marked),
+                                    files=serial_files,
+                                    failed_nodeids=[],
+                                )
+                                serial_error = _stray_serial_evidence(junit_path)
+                            elif pytest_exit_code == 0 and junit_path.exists():
+                                # A serial pass that raises (an interruption, a fault) leaves this block and no
+                                # controller record: the parallel run's records alone are not the run's.
+                                serial_pass = _serial_block(
+                                    ran=False,
+                                    reason=_SERIAL_INCOMPLETE,
+                                    nodes=len(serial_marked),
+                                    files=serial_files,
+                                )
+                                try:
+                                    (
+                                        serial_pass,
+                                        serial_evidence,
+                                        serial_exit_code,
+                                        serial_error,
+                                    ) = _run_serial_pass(
+                                        marked=serial_marked,
+                                        repo_root=repo_root,
+                                        gate_root=gate_root,
+                                        log=log,
+                                        junit_path=junit_path,
+                                        collection_dir=collection_dir,
+                                        distribution=args.dist,
+                                        phases=phases,
+                                    )
+                                except BaseException:
+                                    _discard_controller_records(collection_dir)
+                                    raise
+                                if serial_exit_code is not None:
+                                    pytest_exit_code = serial_exit_code
+                                    wrapper_exit_code = serial_exit_code
+                            else:
+                                unrun_marked_files = set(serial_files)
+                                serial_pass = _serial_block(
+                                    ran=False,
+                                    reason=_SERIAL_PARALLEL_FAILED,
+                                    nodes=len(serial_marked),
+                                    files=serial_files,
+                                )
                             failed_nodeids = _read_failed_nodeids(failures_path)
                             if junit_path.exists():
                                 try:
@@ -2080,7 +2595,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                         junit_path,
                                         required_test_files=_tracked_test_census(
                                             gate_root
-                                        ),
+                                        )
+                                        - unrun_marked_files,
                                     )
                                 except RuntimeError as exc:
                                     error = str(exc)
@@ -2117,10 +2633,16 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                             ),
                                             junit_totals=junit_totals,
                                             worker_exit_log=worker_exit_log_path,
+                                            serial=serial_evidence,
+                                            serial_process_timing=args.serial_process_timing,
                                         )
                                     )
                                 except RuntimeError as exc:
                                     error = str(exc)
+                                    wrapper_exit_code = 5
+                            if serial_error:
+                                error = f"{error} | {serial_error}" if error else serial_error
+                                if wrapper_exit_code == 0:
                                     wrapper_exit_code = 5
                     finally:
                         snapshot_after = _snapshot_tree(gate_root)
@@ -2150,7 +2672,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     )
     except RuntimeError as exc:
         if snapshot_before is not None:
-            if phases and phases[-1].name == "pytest-full":
+            if phases and phases[-1].name in _PYTEST_PHASES:
                 pytest_exit_code = phases[-1].exit_code
             elif preflight_exit_code is None:
                 preflight_exit_code = phases[-1].exit_code if phases else 5
@@ -2162,7 +2684,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         error = _exception_text(exc)
     except KeyboardInterrupt:
         if phases:
-            if phases[-1].name == "pytest-full":
+            if phases[-1].name in _PYTEST_PHASES:
                 pytest_exit_code = phases[-1].exit_code
             elif preflight_exit_code is None:
                 preflight_exit_code = phases[-1].exit_code
@@ -2172,7 +2694,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         _write_console("GATE INTERRUPTED: validation did not complete.\n")
     except Exception as exc:
         if phases:
-            if phases[-1].name == "pytest-full":
+            if phases[-1].name in _PYTEST_PHASES:
                 pytest_exit_code = phases[-1].exit_code
             elif preflight_exit_code is None:
                 preflight_exit_code = phases[-1].exit_code
@@ -2226,7 +2748,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             command=full_command,
             phases=phases,
             sanitized_pytest_environment=sanitized_pytest_environment,
-            summary=_extract_summary(log_text),
+            summary=_gate_summary(log_text),
             log_path=str(log_path.relative_to(repo_root)),
             junit_path=(
                 str(junit_path.relative_to(repo_root)) if junit_path.exists() else None
@@ -2249,6 +2771,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             tested_tree=tested_tree,
             failed_nodeids=failed_nodeids,
             flake_listed=flake_listed,
+            serial_pass=serial_pass,
         )
         _write_manifest(manifest_path, result)
         if receipt_path is not None and wrapper_exit_code == 0:
@@ -2285,6 +2808,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             _write_console(flake_line)
         if duration_budget is not None:
             _write_console(_duration_budget_line(duration_budget))
+        if serial_pass is not None and serial_pass.get("ran"):
+            _write_console(_serial_pass_line(serial_pass))
         _write_console(
             f"Gate exit={wrapper_exit_code} preflight={preflight_exit_code} "
             f"pytest={pytest_exit_code} elapsed={elapsed_seconds:.1f}s "
