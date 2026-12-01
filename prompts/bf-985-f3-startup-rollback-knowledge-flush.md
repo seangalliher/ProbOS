@@ -1,6 +1,7 @@
-# #1967 reopen repair (item bf-985 F3 of #1820): a startup rollback leaves the knowledge store no armed commit timer and no commit running
+# #1967 reopen repair (item bf-985 F3 of #1820): a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for a commit already running
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01 (round-1 review findings; section 17)
 
 **Files in the repository:** `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`. It is one slice, the repair of #1967's reopen, and comes after C1 and before B3's build (Architect ruling 2026-12-01 20:15Z, `logs/architect/inputs/ruling-c1red.md`, #1968 comment 7324419982).
 **Status:** held until all three preconditions hold:
@@ -99,13 +100,15 @@ It must **stop the armed timer**, so that no commit fires into the next boot. It
   - **Why 30 s:** it equals one hung git command's own bound (`_git_run`, `timeout=30`). It is above a healthy add and commit, and above two git processes at the slowest process end measured on this host (about 9.6 s under 64 spawners, BF-1035).
   - **Why not 5 s:** a slow but healthy commit under gate load would then outlive the wait and run into the next boot, which is the defect itself.
 - **Smallest-design check.** Heavier designs rejected:
-  - *A "stopped" flag that makes `_schedule_commit` refuse a timer after the call.* No writer runs after the call in the rollback order (section 16, blind spot 1, enumerated). A normal stop's `flush()` has the same exposure. It would add a state to every write.
+  - *A "stopped" flag that makes `_schedule_commit` refuse a timer after the call.* Writers can run after the call (section 16, blind spot 1, enumerated): two tasks nothing owns (a designed agent's QA run, `runtime.py:6045`, `routers/chat.py:1718`) and the task scheduler, which stops later (`shutdown.py:2263-2266`). Each reaches the store only on an injected path in a failed start, and each reaches a normal stop's `flush()` the same way. The defect is that the runtime does not own or stop those writers before the store's block; a flag in the store would refuse their timer in one stop path and leave the tasks running and writing files. Their repair is ownership and order, recorded on #1820 (section 16). It would also add a state to every write.
   - *Extending `leftovers()` to list timers.* That needs the loop's private `_scheduled` heap. The new test looks at the store's timer instead.
   - *Clearing `_pending_messages`.* No effect: a rolled-back runtime cannot start again (`rollback.py:52-53`), so the store is never used again.
 
 **What changes in production.** Only a failed or cancelled `start()` reaches the new code (`if rollback:`). A normal boot and stop are unchanged: the `flush()` path is not edited. In a failed start whose store has written:
 - **Armed timer only (the usual case).** The timer is cancelled before `start()` re-raises, where before `asyncio.run` dropped it at loop close. On disk the end state is the same: the files are written and uncommitted, and the next session's first commit stages them under its own message.
-- **Commit already running.** It now ends as a whole before the rollback goes on, which adds at most 30 s to the failed start's exit. Before, `asyncio.run` cancelled its task at loop close, which could stop the sequence between `add` and `commit`.
+- **Commit already running.** It is now waited for, at most 30 s and never cancelled, which adds at most 30 s to the failed start's exit. A healthy commit ends as a whole before the rollback goes on. One that outlasts the bound gets one warning and is left running; it finishes by itself after `start()` re-raises. Before, `asyncio.run` cancelled its task at loop close, which could stop the sequence between `add` and `commit`.
+
+**What the call does not guarantee.** It cancels the timer armed when it runs and waits a bounded time for the commits already started. It does not stop a commit past the bound, and it does not stop a write that comes after it: such a write arms a new timer, as a write after a normal stop's `flush()` does (section 16, blind spot 1).
 
 `src/` has no in-process restart: `ProbOSRuntime(` only at `__main__.py:695` and `runtime.start()` only at `:712`, neither in a loop (section 15). So the reach outside tests stays injected-only, as the item says.
 
@@ -117,7 +120,7 @@ It must **stop the armed timer**, so that no commit fires into the next boot. It
 - no OSS/commercial boundary;
 - no unresolved Critical or High risk.
 
-**A live vessel run adds nothing.** The code runs only in a failed start. Inducing one on the live vessel would be an operation against a live system, for a measurement the deterministic seam test already makes exactly: the armed timer cancelled, no commit running.
+**A live vessel run adds nothing.** The code runs only in a failed start. Inducing one on the live vessel would be an operation against a live system, for a measurement the deterministic seam test already makes exactly: the armed timer cancelled, and (with a 600 s debounce) no commit started.
 
 ## 3. Operation order and commits
 
@@ -127,7 +130,7 @@ It must **stop the armed timer**, so that no commit fires into the next boot. It
 | 1 | Builder | Check the base (header). Apply P-1 to P-10. Each SEARCH occurs once (section 14). |
 | 2 | Builder | Focused command (section 6). |
 | 3 | Builder | Mutation campaign (section 7), the campaign of record. |
-| 4 | Builder | Apply P-11 and P-12, regenerate the ledger pair (section 5, Section 6 end), `git diff --cached --stat`, commit with explicit paths (the eight paths of P-1 to P-12, the ledger pair and this contract). Subject `a startup rollback cancels the knowledge store's armed commit timer and waits for its commit in flight (Refs #1967)`; the body's first line: `Item bf-985 F3 of #1820 (Refs #1820).` Capture the id at once: `git rev-parse --short=8 HEAD` is `<R8>`. |
+| 4 | Builder | Apply P-11 and P-12, regenerate the ledger pair (section 5, Section 6 end), `git diff --cached --stat`, commit with explicit paths (the eight paths of P-1 to P-12, the ledger pair and this contract). Subject `a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for its commit in flight (Refs #1967)`; the body's first line: `Item bf-985 F3 of #1820 (Refs #1820).` Capture the id at once: `git rev-parse --short=8 HEAD` is `<R8>`. |
 | 5 | Orchestrator | Consolidated focused check on the frozen candidate; Diff Reviewer (section 11). |
 | 6 | Orchestrator | Section 10 (the record) as commit 2, its delta reviewed. |
 | 7 | Orchestrator | Merge `main` if it moved, `--preflight-only`, then the broad gate (section 9). Push one PR. |
@@ -242,15 +245,18 @@ REPLACE:
 
 
 async def _cancel_knowledge_store_commit(runtime: Any, steps: _RollbackSteps) -> None:
-    """bf-985 F3 (#1820, #1967): no armed commit timer and no commit left running. Rollback only.
+    """bf-985 F3 (#1820, #1967): cancel the store's armed commit timer; wait, bounded. Rollback only.
 
     A normal stop's ``flush()`` cancels the knowledge store's debounce timer and waits for the
     commit the timer started before it commits the session. A rollback persists nothing (BF-882),
     so it skips ``flush()``, and before F3 it left the timer armed: a write in the failed boot then
     fired its commit up to ``commit_debounce_seconds`` later, into whatever ran next in the process,
     on the repository the next boot uses. This cancels the timer without committing and waits, at
-    most ``_KNOWLEDGE_COMMIT_WAIT_SECONDS``, for a commit already started. It is a function of its
-    own, as ``_quiesce_surviving_agents`` is, because only a rollback runs it.
+    most ``_KNOWLEDGE_COMMIT_WAIT_SECONDS``, for a commit already started. It never cancels that
+    commit: past the bound it warns and the commit runs on after ``start()`` re-raises. A write
+    after this call, from a task the runtime does not own or stops later (a designed agent's QA
+    run, the task scheduler), arms a new timer, as after ``flush()`` (#1820). It is a function of
+    its own, as ``_quiesce_surviving_agents`` is, because only a rollback runs it.
     """
     store = runtime._knowledge_store
     if not store:
@@ -279,8 +285,8 @@ REPLACE:
             await runtime._knowledge_store.flush()
         except Exception as e:
             logger.warning("Knowledge store shutdown persistence failed: %s", e)
-    # bf-985 F3 (#1820): a rollback commits nothing (above), but it must not leave the store's
-    # debounce timer armed, or a commit that timer started still running, when start() re-raises.
+    # bf-985 F3 (#1820): a rollback commits nothing (above), but it cancels the store's armed
+    # debounce timer and waits, at most the bound and never cancelling, for a commit already started.
     if rollback:  # bf-985 F3: only a rollback skips flush(), so only it cancels
         await _cancel_knowledge_store_commit(runtime, steps)
 
@@ -332,6 +338,7 @@ async def test_cancel_pending_commit_cancels_the_armed_timer_and_commits_nothing
 
 
 @_GIT
+@pytest.mark.process_timing(reason="the timer's real git add and commit must end inside the 60 s _TIMEOUT")
 async def test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_never_cancels_it(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -358,6 +365,7 @@ async def test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_
 
 
 @_GIT
+@pytest.mark.process_timing(reason="after the release the real git add and commit must end inside _settle's 60 s _TIMEOUT")
 async def test_cancel_pending_commit_stops_waiting_at_its_bound_warns_and_leaves_the_commit_running(
     tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -574,8 +582,8 @@ SEARCH:
 ```
 REPLACE:
 ```
-**#1967 reopen repair (2026-12-01), item bf-985 F3 of #1820 -- a startup rollback leaves the knowledge store no armed commit timer and no commit running.**
-- **Change.** A startup rollback (`startup/shutdown.py`, `rollback=True`) still commits nothing to the knowledge store, but after the store's skipped persistence block it now calls `KnowledgeStore.cancel_pending_commit` (`src/probos/knowledge/store.py`): the armed debounce timer is cancelled without a commit, and a commit the timer already started is waited for, at most 30 s and never cancelled, with a warning past the bound. Before, the rollback skipped the store entirely, so a write in the failed boot left a 5 s timer armed whose commit ran into whatever ran next in the process. Two rollback tests met that commit still running at their leftovers check (the three-boot test's `[finalize_started_event]` case and the every-stop-raises test's `[after]` case); the first failed again on an unchanged tree on 2026-12-01 and reopened #1967. New tests arm the timer in a real failed boot and require the rollback to cancel it, and pin the store call's no-commit, wait and bound behaviour. The failed boot's writes stay on disk uncommitted, and the next commit in that repository stages them. Contract `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`.
+**#1967 reopen repair (2026-12-01), item bf-985 F3 of #1820 -- a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for a commit already running.**
+- **Change.** A startup rollback (`startup/shutdown.py`, `rollback=True`) still commits nothing to the knowledge store, but after the store's skipped persistence block it now calls `KnowledgeStore.cancel_pending_commit` (`src/probos/knowledge/store.py`): the armed debounce timer is cancelled without a commit, and a commit the timer already started is waited for, at most 30 s and never cancelled; past the bound the rollback warns once and that commit runs on to its end. A write after the call, from a task the runtime does not own or stops later (a designed agent's QA run, the task scheduler), can still arm a new timer, as after a normal stop's flush; that is an item on #1820. Before, the rollback skipped the store entirely, so a write in the failed boot left a 5 s timer armed whose commit ran into whatever ran next in the process. Two rollback tests met that commit still running at their leftovers check (the three-boot test's `[finalize_started_event]` case and the every-stop-raises test's `[after]` case); the first failed again on an unchanged tree on 2026-12-01 and reopened #1967. New tests arm the timer in a real failed boot and require the rollback to cancel it, and pin the store call's no-commit, wait and bound behaviour. The failed boot's writes stay on disk uncommitted, and the next commit in that repository stages them. Contract `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`.
 
 **BF-1035 (2026-12-01), #2006 -- the music host client waits for a killed worker to end before it removes the worker's directory.**
 ```
@@ -590,17 +598,18 @@ SEARCH:
 ```
 REPLACE:
 ```
-### #1967 reopen repair -- a startup rollback leaves the knowledge store no armed commit timer and no commit running (2026-12-01, item bf-985 F3 of #1820)
+### #1967 reopen repair -- a startup rollback cancels the knowledge store's armed commit timer and waits a bounded time for a commit already running (2026-12-01, item bf-985 F3 of #1820)
 
 - *Scope.* `src/probos/knowledge/store.py` (`cancel_pending_commit`), `src/probos/startup/shutdown.py` (`_KNOWLEDGE_COMMIT_WAIT_SECONDS`, `_cancel_knowledge_store_commit`, one rollback-only call after the knowledge-store block), and tests in `tests/test_bf960_knowledge_flush_race.py` and `tests/test_issue1419_failed_start_rollback.py`. Contract `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`.
-- *What a rollback owes the store.* A rollback tears down a boot that never completed and persists nothing a completed session would, so it does not flush. It must still release what the boot left running. The armed debounce timer is cancelled, so its commit cannot fire into the next boot on the same repository. A commit the timer already started is waited for, because cancelling it cannot stop its git child and could leave `index.lock` behind. The failed boot's writes stay on disk, uncommitted, and the next commit stages them.
+- *What a rollback owes the store.* A rollback tears down a boot that never completed and persists nothing a completed session would, so it does not flush. It must still release what the boot left running. The armed debounce timer is cancelled, so its commit cannot fire into the next boot on the same repository. A commit the timer already started is waited for up to the bound and never cancelled, because cancelling it cannot stop its git child and could leave `index.lock` behind. The failed boot's writes stay on disk, uncommitted, and the next commit stages them.
+- *Limits.* The call does not stop a commit past the bound, which ends by itself after `start()` re-raises. It does not stop a later write either: a task the runtime does not own (a designed agent's QA run) or stops after the call (the task scheduler) can still write and arm a new timer, as after a normal stop's `flush()`. Owning and ordering those writers is an item on #1820.
 - *The bound.* 30 s, owned by the rollback. It is above a healthy add and commit and above two slow process ends measured on the gate host, and it equals one hung git command's own timeout. Past it the rollback warns and goes on, and the commit finishes by itself.
 - *Rejected.*
   - Calling `flush()` in the rollback: it commits the failed boot's writes, which the rollback rule forbids, and two tests pin that rule.
   - Cancelling the running commit: a stale `index.lock`.
   - A longer leftovers settle in the tests: it hides the leak.
   - Clearing the pending messages: no effect, because the store is never used again.
-  - A stopped flag that refuses later timers: no writer runs after the call in the rollback order.
+  - A stopped flag that refuses later timers: the late writers are tasks the runtime does not own or stops too late, in both stop paths; their repair is ownership and order, and a flag would add a state to every write.
 - *Reversal.* Revert the commit.
 
 ### BF-1035 -- the music host client waits for a killed worker to end before it removes the worker's directory (2026-12-01, #2006)
@@ -644,6 +653,14 @@ Expected: all pass. The files are:
 
 After P-11 and P-12, also run `tests/test_ad1184_ad_ledger.py`. The rollback file runs real boots and takes minutes serially. That is expected.
 
+**Timing marks (round 1).** F3-2 and F3-3 carry `@pytest.mark.process_timing(reason=...)` (Testing Standards, `docs/development/engineering-principles.md:53`): each verdict needs the real `git add` and `git commit` to end inside the file's 60 s `_TIMEOUT` (F3-2 through `wait_for`, F3-3 through `_settle` before `task.done()` and the subject). No other new test waits for a real git process to end inside a bound: F3-1[present] runs one `rev-list` and F3-4 none beyond `initialize()`, each under `_git_run`'s own 30 s timeout like every existing test in the file (none marked), and none of the rollback file's new tests runs git with a bound on it (the seam test's 600 s debounce starts no commit). Nothing that counts moves:
+- collected cases stay 8 (the mark changes selection only with `-m`; the focused command and section 7's selection pass none);
+- `tests/test_bf1030_process_timing_marker.py` checks every mark's literal reason and `len(files) >= len(PLACED)` (`:100-112`), so a new marked file moves no pin;
+- `tests/test_ad1391_serial_pass.py` uses its own planted files (`MARKED_FILES`, `:111`), not the repository's census;
+- with `--serial-process-timing` the gate runs the two nodes in its serial pass (`scripts/run_test_gate.py:2520-2524`); this slice's gate runs without that flag (section 9), so they run in its parallel run.
+
+Check: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py -m process_timing --collect-only -q -n 0 -p no:randomly` lists exactly two node ids, `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_waits_for_the_commit_the_timer_started_and_never_cancels_it` and `tests/test_bf960_knowledge_flush_race.py::test_cancel_pending_commit_stops_waiting_at_its_bound_warns_and_leaves_the_commit_running`, and `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1030_process_timing_marker.py -q -n 0 -p no:randomly` passes.
+
 ## 7. Mutation rows (the campaign of record; the Builder runs it)
 
 **How to run it:**
@@ -660,6 +677,12 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py test
 It selects the eleven nodes of section 6's table (five in the store file, six in the rollback file). Check the summary's count against that list once at S-M0.
 
 **Reruns.** A repair round that changes a file reruns the rows that touch it. A change confined to docstrings and comments, proven by comparing each file's AST with docstrings removed, reruns none.
+
+**Round-1 repair: what reruns.**
+- `store.py` (P-1): unchanged, same blob as the round-1 candidate.
+- `shutdown.py` (P-3 docstring, P-4 comment): docstrings and comments only. Prove it by comparing the AST with docstrings removed between the round-1 candidate's blob and the repaired one; equal means no R row reruns. Every row's anchor is unchanged and still occurs once (none sits in the reworded text).
+- `tests/test_bf960_knowledge_flush_race.py` (P-5): two decorators added, so the rows whose killing test is in that file rerun: **S-M1 to S-M10**, with the selection narrowed to that file, `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf960_knowledge_flush_race.py -k cancel_pending_commit -q -n 0 -p no:randomly` (5 nodes at S-M0). Each row must be killed by the store-file tests its row names.
+- **R-M1 to R-M5 and C-1: no rerun.** Their killing tests are in the rollback file, which is unchanged, and `shutdown.py` is AST-equal.
 
 | Row | Mutant (single-line anchor -> replacement) | Killed by (at least) |
 |---|---|---|
@@ -871,9 +894,11 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 - **(a) No commit in a rollback.** `cancel_pending_commit` calls none of `_git_commit`, `_take_pending`, `flush` or `_flush_pending`, and does not touch `_pending_messages`. The rollback path calls nothing else on the store.
 - **(b) Wait, never cancel.** A started debounce task is waited for with `asyncio.wait(..., timeout=timeout_seconds)` and is never cancelled. Past the bound there is one warning and a return of False, and the tasks stay referenced in `_commit_tasks` (done callback `store.py:1122-1124`).
 - **(c) Rollback only.** The call runs under `if rollback:`. The normal-stop branch of the knowledge-store block is byte-identical. The helper is outside `shutdown()`, so the step census (`test_issue1419:1373-1399`) and the parametrized step tests (`:1459-1503`) are unchanged. The guard passes the store as its component.
-- **(d) Position.** The call comes after the knowledge-store block and before the mesh stops (`shutdown.py:2139`), the same point as `flush()` in a normal stop. No writer of the store runs after it in the rollback (section 16, blind spot 1).
+- **(d) Position.** The call comes after the knowledge-store block and before the mesh stops (`shutdown.py:2139`), the same point as `flush()` in a normal stop. The writers that can still run after it (two unowned QA tasks and the task scheduler) are enumerated in section 16, blind spot 1, and recorded on #1820; none is new.
 - **(e) The tests.** Each new test fails on the base (section 5). The seam test uses a 600 s debounce, so no timing reaches its assertions. Nothing sleeps except the existing `_RELEASE_AFTER` `call_later` pattern. The BF-960 file's hermetic-git fixture covers the new store tests.
 - **(f) The record (commit 2).** The record loads as JSON and is in the writer's format. Only P-13 to P-17 and the one pair change it. The pin is 32.
+- **(g) What the text promises.** The docstrings, comments, `PROGRESS.md` and `DECISIONS.md` say the timer is cancelled and a started commit is waited for, at most 30 s and never cancelled, and they name the later writers; none promises that no commit runs after the call.
+- **(h) Timing marks.** F3-2 and F3-3 carry `process_timing` with a literal reason (section 6).
 
 **Consumers that must accept it:**
 - `rollback_failed_start` (`rollback.py:97-100`);
@@ -891,14 +916,14 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 - `rollback.py`, `tests/fixtures/runtime_lifecycle.py` and `leftovers()`, which is not taught to see timers.
 - The other `not rollback` guards. The finding is in section 15, recorded and not acted on here.
 - `RecordsStore`: its `commit_debounce_seconds` is not read by any timer (section 15).
-- `proactive.py:1030`'s untracked `create_task` (section 16, blind spot 1).
+- The writers that can reach the store after the call: the untracked `create_task`s at `proactive.py:1030`, `runtime.py:6045` and `routers/chat.py:1718`, and the task scheduler's late stop (`shutdown.py:2263-2266`) (section 16, blind spot 1).
 - Configuration and standing orders.
 
 ## 13. Acceptance criteria and ticks
 
 1. P-1 to P-12 each match once at the base. The ledger regenerates, `--check` exits 0, and `tests/test_ad1184_ad_ledger.py` passes.
 2. The focused command passes (section 6).
-3. Section 7's campaign: S-M1 to S-M10 and R-M1 to R-M5 are killed in one run, and C-1 survives.
+3. Section 7's campaign: S-M1 to S-M10 and R-M1 to R-M5 are killed in one run, and C-1 survives. After the round-1 repair, the rerun section 7 names (S-M1 to S-M10 on the store file) kills every row, and the `shutdown.py` AST comparison is equal.
 4. Commit 2 is applied: the `--write` output is as in section 10, `--check` prints `0 new pair(s)` and exits 0, and `tests/test_bf1030_flake_record.py` passes.
 5. The record's state, checked with this command:
    ```
@@ -954,6 +979,13 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 | gate workers | read `.github/agents/orchestrator.agent.md:162` | default 12, no `--workers` |
 | Captain conditions | read `.github/agents/orchestrator.agent.md:144-151` | none applies (section 2) |
 | #1820, #1967 | `gh issue view 1820`, `gh issue view 1967` | both `OPEN`; #1820's body contains `- [ ] **bf-985 F3 ` |
+| round 1: `store_cooldowns` arms no timer | read `store.py:918-923`, `:1590-1599` | `_write_json` only, no `_schedule_commit`; `_write_json` writes in an executor and schedules nothing |
+| round 1: the QA run's write arms a timer | read `store.py:969-973`; `runtime.py:6977`, `:7008` | `store_qa_report` calls `_schedule_commit` `:973`; `_run_qa_for_designed_agent` calls it |
+| round 1: the QA tasks are discarded | read `runtime.py:6043-6047`, `routers/chat.py:1716-1718` | `asyncio.create_task(...)` with the result unused, in both |
+| round 1: the task scheduler runs NL and stops after the call | grep `task_scheduler` in `shutdown.py`; read `cognitive/task_scheduler.py:108-147`, `startup/dreaming.py:312-325` | stop `:2263-2266`; loop task `:113` awaits `process_fn` `:147`; the boot schedules only the scout scan, 60 s delay, when a scout channel is set |
+| round 1: owned writers stop before the call | read `shutdown.py:1101-1110`, `:1406-1427`, `:1522-1526`, `:1647`, `:1803` | periodic flush task cancelled and awaited; `_background_tasks` swept; workflow cron, proactive loop, persistent task store stopped |
+| round 1: front ends start after a completed boot | read `__main__.py:873-933` | boot `:873`, `create_app` `:879`, channel adapters `:893-926` |
+| round 1: the timing marker and its consumers | read `engineering-principles.md:53`; `tests/test_bf1030_process_timing_marker.py:88-112`; grep `MARKED_FILES` in `tests/test_ad1391_serial_pass.py` | literal reason required; `>=` count and `PLACED` subset; planted `:111` |
 
 **Each SEARCH occurs exactly once at `6df942d8`:**
 - P-1: `self._flushing = False` occurs only at `store.py:1338`, followed by `_git_run`'s def.
@@ -984,6 +1016,9 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 | no other rollback test sets a knowledge store | grep `rollback=True\|_knowledge_store` in `rollback_child.py`, `test_ad1240_*`, `test_ad1326_*` | `rollback=True` only; `BareRuntime` reads unknown names as None (`runtime_lifecycle.py:525-535`), so the helper returns | yes |
 | the rollback test file has no `KnowledgeConfig` or timer use yet | grep `KnowledgeConfig\|_commit_timer\|_commit_tasks` there | none | yes |
 | no architecture doc states the rollback's store behaviour | grep `rollback.{0,80}knowledge` in `docs/` | `getting-started/shell.md:68` (`/rollback` of an artifact, unrelated) and the record | yes |
+| round 1: the store's direct writers in `src/` | grep `_knowledge_store\.(store_\|remove_\|quarantine\|clear_)`, `\.store_(episode\|agent\|trust_snapshot\|routing_weights)\(`, `\.(remove_skill\|quarantine_skill\|clear_skill_quarantine\|store_qa_report\|store_workflows\|store_manifest\|store_skill)\(` | `dream_adapter.py:327`, `:334`; `proactive.py:1030`; `runtime.py:6051`, `:6225`, `:6776`, `:6962`, `:7008`; `routers/chat.py:1603`; `self_mod_manager.py:135`; `warm_boot.py:397`, `:416`, `:466`, `:535`; `shutdown.py:1643`, `:2119-2131` (`image_gen_dispatch.py:99` is episodic memory) | yes: section 16, blind spot 1 places each |
+| round 1: the tasks that reach them | grep `create_task\|ensure_future` in `runtime.py`, `routers/chat.py`, `proactive.py`; grep `process_natural_language` callers and injections in `src/` | discarded: `proactive.py:1030`, `runtime.py:6045`, `routers/chat.py:1718`; owned: `dreaming.py:328`/`finalize.py:6391`, `workflow_cron.py:108`, `task_scheduler.py:113`, `persistent_task_store` (`communication.py:356-363`), `track_task` (`routers/chat.py:1448`, `api.py:218-226`) | yes |
+| round 1: no committed test pins the marked-node count or the marked files | grep `process_timing` in `tests/` (12 files) and `test_bf960_knowledge_flush_race` in `*.py`, `*.json`, `*.toml` | the marker test's `>=` and `PLACED` subset; the serial-pass test's planted files; no file names the BF-960 test file | yes |
 
 **Not verified:**
 - that the tests pass, that the rows die and that C-1 survives (no pytest in a drafting call);
@@ -1001,13 +1036,34 @@ The orchestrator records the next PR's duty as an unticked item in #1968's statu
 - `docs/research/reference-projects.md`: not examined. This is ProbOS-specific teardown plumbing, and no row's overdue status was checked.
 
 **Blind spots:**
-1. **A write already in flight when the call runs.** The proactive loop's `_persist_cooldowns` starts `store_cooldowns` with an untracked `loop.create_task` (`proactive.py:1024-1032`). If such a task is still writing when the rollback reaches the call, it re-arms a timer afterwards. No other writer runs after the call: the store's writers are enumerated by grep (`dream_adapter.py:327`, `:334`, a 60 s loop cancelled at `shutdown.py:1101-1110`; `warm_boot.py:535`, boot only; `self_mod_manager.py:135`, `routers/chat.py:1603` and `runtime.py:6051`, `:6225`, `:6776`, `:6962`, `:7008`, on intent and self-mod paths that stop with the pools and the bus before `:2092`). *Recorded as a finding:* the orchestrator adds it to #1820 as a P3 item (an untracked fire-and-forget task, injected-only reach). It is not this slice's scope.
+1. **Writers after the call** (corrected in round 1; the draft said none runs, and its cooldown sentence was wrong). Enumerated by grep (section 15): every task that can reach a store write, and whether the runtime owns it at a rollback.
+
+   | Task (created at) | Reaches | Owned at a rollback | After the call |
+   |---|---|---|---|
+   | `_run_qa_for_designed_agent`, `asyncio.create_task` discarded (`runtime.py:6045`, `routers/chat.py:1718`) | `store_qa_report` (`runtime.py:7008`), which arms a timer (`store.py:969-973`) | **no** | **can write and arm a new timer** (the reviewer's probe `f3-rv-late-qa`: `new_timer_armed_after_shutdown: true`) |
+   | `_persist_cooldowns`, `loop.create_task` discarded (`proactive.py:1030`) | `store_cooldowns` | **no** | can write `cooldowns.json`, but **arms no timer**: `store_cooldowns` only calls `_write_json` (`store.py:918-923`, `:1590-1599`) |
+   | `TaskScheduler._tick_loop` (`task_scheduler.py:113`) | `process_natural_language` (`:147`), so `store_episode`, `store_agent` and the QA task above | yes, stopped at `shutdown.py:2263-2266`, **after** the call | can write and arm a timer if an entry is due; at boot the only entry is the scout scan, 60 s after boot and only with a scout channel (`dreaming.py:318-325`) |
+   | periodic flush loop (`dreaming.py:328`, `finalize.py:6391`) | `dream_adapter.py:327`, `:334` | yes, cancelled and awaited (`shutdown.py:1101-1110`) | no |
+   | workflow cron (`workflow_cron.py:108`), persistent task store (`communication.py:356-363`) | `process_natural_language` | yes, stopped at `shutdown.py:1522-1526`, `:1803` | no (a QA task they started is the first row) |
+   | `_spawn_background` tasks (`runtime.py:4059-4114`) | any | yes, swept at `shutdown.py:1406-1427` | no |
+   | `_run_selfmod` (`routers/chat.py:1448`, `track_task`, `api.py:218-226`) | `store_agent` (`routers/chat.py:1603`) | by the API app (`api.py:139-147`) | no: the API, the shell and the channel adapters start only after a completed boot (`__main__.py:873-933`) |
+   | boot-time and shutdown-time calls (`warm_boot.py:397-535`, `shutdown.py:1643`, `:2119-2131`) | awaited in `start()` / the normal stop | n/a | no (`not rollback`) |
+
+   No supported actor reaches the first or third row in a failed start: the QA task needs a natural-language turn with self-modification during the boot, and the scheduler needs a due entry. Each reaches a normal stop's `flush()` the same way, and none is a regression of this slice (before F3 the rollback cancelled nothing). *Recorded, not repaired here.* The orchestrator adds this item to #1820 (the text below), and it replaces the P3 cooldown item the draft asked for:
+
+   > - [ ] **bf-985 F5 (P2 as the reviewer classed it; reach: injected-only; pre-existing, not a regression; found by round 1 of the review of the F3 repair, 2026-12-01, contract `prompts/bf-985-f3-startup-rollback-knowledge-flush.md`): writers the runtime does not own, or stops too late, reach the knowledge store after a stop has cancelled its commit timer, so a new timer can be armed after a startup rollback's `cancel_pending_commit` or a normal stop's `flush()`.**
+   >   - **Evidence:** `_run_qa_for_designed_agent` is started with a discarded `asyncio.create_task` at `runtime.py:6045` and `routers/chat.py:1718`; its `store_qa_report` (`runtime.py:7008`) calls `_schedule_commit` (`knowledge/store.py:969-973`). The reviewer's probe `f3-rv-late-qa` (real QA path, real store, real rollback): `old_timer_cancelled: true`, `new_timer_armed_after_shutdown: true`, `runtime_started: false`. The task scheduler, whose loop runs `process_natural_language` (`cognitive/task_scheduler.py:113`, `:147`), stops at `startup/shutdown.py:2263-2266`, after the knowledge-store block (`:2116-2137`). The cooldown task (`proactive.py:1030`, also discarded) writes `cooldowns.json` late but arms no timer (`store.py:918-923`).
+   >   - **Smallest repair:** start the QA run through `runtime._spawn_background` (`runtime.py:4059`), whose tasks the stop's sweep cancels before the knowledge-store block (`shutdown.py:1406-1427`), or drain it there; stop the task scheduler before that block in both stop paths; keep the cooldown task's reference the same way. Test: a QA task held inside `store_qa_report` across a rollback leaves `store._commit_timer` `None` at the end.
 2. **A failed start waits up to 30 s** when a commit is running and slow. That is bounded, and it happens only on a path that is already failing.
 3. **History attribution.** The failed boot's writes are committed later, under the next session's commit message, as they are today.
 4. **The next boot's own store.** A write after its `flush()` still arms a timer, which is BF-960's accepted exposure and unchanged here. The item rated it the less likely owner.
 5. **The rollback cancelled while it waits.** The commit runs on (`asyncio.wait`), and `asyncio.run` then treats it as before.
-6. **Two stores on one repository in one process.** There is no lock across stores. After F3, the failed store's commit has ended, within the bound, before the next boot can start.
+6. **Two stores on one repository in one process.** There is no lock across stores. After F3, a healthy commit of the failed store has ended before `start()` re-raises; one that outlasts the 30 s bound can still overlap the next boot, as any started commit could before F3.
 
 ## 17. Review history (append-only)
 
 - **Draft (2026-12-01).** Drafted by `claude-architect` (headless) at `6df942d8`, while C1's rerun was running. Not run: pytest, the mutation rows, any script that writes.
+- **Round 1 (2026-12-01, Diff Reviewer `gpt-6.1-sol`, staged tree `1dbbbd19` on C0 `d2122612`): BLOCKED, three findings.** Build: P-1 to P-10 applied; campaign: S-M1 to S-M10 and R-M1 to R-M5 killed, C-1 survived; consolidated focused check 673 passed, 1 skipped.
+  1. **P2, injected-only, pre-existing, not a regression.** An unowned QA task (`runtime.py:6045`, `routers/chat.py:1718`) writes after the rollback's call and arms a new timer (probe `f3-rv-late-qa`). *Disposition:* recorded, not repaired here: item bf-985 F5 on #1820 (section 16, blind spot 1, which also adds the task scheduler's late stop found by the re-run enumeration). Design re-decided: holds; the stopped-flag option stays rejected on the true premise (section 2).
+  2. **P3, ordinary documentation, a regression.** The text promised no armed timer and no commit running; the code cancels the timer and waits at most 30 s without cancelling (probe `f3-rv-bound-30`: 30.015 s, one warning, the commit still running). The draft's cooldown sentence was also wrong: `store_cooldowns` arms no timer. *Disposition:* repaired in the contract title, section 2, P-3, P-4, P-11, P-12, sections 11 and 12, and blind spots 1 and 6; P-1, P-2, P-13, P-14 and P-16 already said what the code does and are unchanged.
+  3. **P3, ordinary, a regression.** F3-2 lacked `process_timing`. *Disposition:* repaired in P-5 for F3-2 and F3-3 (the other new test whose verdict waits for a real git add and commit); no count moves (section 6). Reruns: S-M1 to S-M10 on the store file; no R row and no C-1 (section 7).
