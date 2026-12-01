@@ -1,12 +1,13 @@
-"""AD-1378 S2 L4b2b2 and L4b2b3a (#1935): what a finished beat is to the lesson record, the pure functions of ``lesson_beats`` (contract
-section 5, A90, A93, A100 to A102, A116, A122, A128).
+"""AD-1378 S2 L4b2b2, L4b2b3a and L4b2b3b1 (#1935): what a finished beat is to the lesson record, the pure functions of ``lesson_beats``
+(contract section 5, A90, A93, A100 to A102, A115, A116, A122, A123, A128).
 
 The heard material is S1's own: ``HeardPhrase`` built by ``segment`` from the fixture tracks of ``ad1378_hearing_tracks.json``
 (its ``two_phrases`` track gives ``extra_phrases``), the ``ListenReply`` and ``ListenOutcome`` of the real modules, and the tool's
-result as the real ``_Call.settle`` builds it, so a change of S1's shape fails here. Every transition is the real
-``LessonMachine``'s. What a beat measures is S1's own ``compare_attempt`` and S2's ``lesson_stats`` over those phrases; the notes she
-played are S0's ``Note`` objects or the ``PlayedNote`` objects rebuilt from the record. The helpers at the top are shared with the
-service's tests.
+result as the real ``_Call.settle`` builds it, so a change of S1's shape fails here. The played material is S0's own: the
+``PlayOutcome`` of the host client, the ``Note`` objects of a performed phrase (``_performed`` of S0's tests) and S0's own settlement
+of a play for its take record. Every transition is the real ``LessonMachine``'s. What a beat measures is S1's own ``compare_attempt``
+and S2's ``lesson_stats`` over those phrases; the notes she played are S0's ``Note`` objects or the ``PlayedNote`` objects rebuilt
+from the record. The helpers at the top are shared with the service's tests.
 """
 
 from __future__ import annotations
@@ -15,13 +16,16 @@ import ast
 import copy
 import dataclasses
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from probos.audio.expressive.host_client import PLAY_STATUSES, PlayOutcome, RecordingInfo
 from probos.audio.expressive.phrase import Note
+from probos.audio.expressive.protocol import SILENT_DBFS
 from probos.audio.floor import FloorGrant
 from probos.audio.hearing.compare import NoteRef, compare_attempt
 from probos.audio.hearing.features import FrameTrack, HeardNote, HeardPhrase, segment
@@ -40,9 +44,12 @@ from probos.skills.violin.lesson_beats import (
     listen_block,
     listen_event,
     measure,
+    play_block,
+    play_event,
     played_notes,
     with_failure,
     with_listen,
+    with_play,
 )
 from probos.skills.violin.lesson_record import recording_ref
 from probos.skills.violin.lesson_state import NEXT_SENTENCES, Event, LessonMachine, Transition
@@ -656,6 +663,24 @@ def test_last_measured_is_the_newest_rounds_figures_and_within_a_round_the_retry
     assert last_measured(a_record(a_round(1, attempt={"measured": {"stats": None}}))) is None
 
 
+@pytest.mark.parametrize("bad", [[1, 2], "figures", 7, True], ids=["list", "string", "number", "boolean"])
+def test_a_figures_block_that_is_no_mapping_is_no_figure_for_the_last_measured_figure_or_the_summary(bad: Any) -> None:
+    attempt = stats_of(2, 30.0)
+    bad_retry, bad_model = {"measured": {"stats": bad}}, {"attempt_vs_model": {"stats": bad}}
+
+    skipped = last_measured(a_record(a_round(1, attempt=attempt, retry=bad_retry)))
+    assert skipped == {"round": 1, "beat": "attempt", "stats": attempt["measured"]["stats"]}  # skipped, neither returned nor raised on
+    assert last_measured(a_record(a_round(1, retry=bad_retry))) is None
+    assert last_measured(a_record(a_round(1, attempt=attempt, model=bad_model))) == skipped
+    assert last_measured(a_record(a_round(1, model=bad_model))) is None
+
+    bad_rounds = (a_round(1, attempt={"measured": {"stats": bad}}), a_round(2, retry=bad_retry))
+    summary = summary_after(*bad_rounds)
+    assert (summary["first_attempt"], summary["best_retry"]) == (None, None)
+    valid = summary_after(*bad_rounds, a_round(3, attempt=stats_of(1, 5.0, mark=3), retry=stats_of(0, 4.0, mark=3)))
+    assert (valid["first_attempt"]["mark"], valid["best_retry"]["mark"]) == (3, 3)  # a bad block is no candidate
+
+
 def test_last_measured_is_of_the_newest_round_that_holds_a_measurement_whatever_the_rounds_before_hold() -> None:
     first = a_round(1, attempt=stats_of(3, 40.0), retry=stats_of(1, 20.0), closed_by="retry", completed=True)
     second = a_round(2, attempt=stats_of(2, 35.0))
@@ -708,6 +733,396 @@ def test_what_a_real_measurement_gives_the_snapshot_passes_the_hxis_field_rules_
         assert figures is not None and not hxi_measured_problem(figures)
 
 
+# -- the play beat: its event, its block and where it is stored (A115, A116, A123) ---------------------------------------------------
+
+DETAIL = "no space left on C:\\Users\\Captain\\lesson-recordings\\rec.wav"  # a host's sentence can name a file: the lesson never writes it
+PLAY_BEATS = {"retention_check": "retention", "awaiting_attempt": "attempt", "awaiting_retry": "retry"}  # state -> the beat a play is for
+
+
+def a_play(status: str = "played", peak_dbfs: float | None = -14.2, **more: Any) -> PlayOutcome:
+    """The ``PlayOutcome`` S0's client answers: a played phrase with a peak unless said otherwise, and a detail that names a file."""
+    return PlayOutcome(status, played_s=4.25, peak_dbfs=peak_dbfs, detail=DETAIL, **more)
+
+
+def a_machine_asked_to_play(state: str) -> LessonMachine:
+    events = {"retention_check": (), "awaiting_attempt": ("listen_ok",), "awaiting_retry": ("listen_ok", "play_ok", "listen_ok")}[state]
+    machine = machine_at(*events, retention=state == "retention_check")
+    assert machine.state == state  # premise
+    return machine
+
+
+@pytest.mark.parametrize(
+    ("outcome", "muted", "kind", "status"),
+    [
+        pytest.param(a_play(), False, "play_ok", None, id="played"),
+        pytest.param(a_play(peak_dbfs=None), False, "play_ok", None, id="played_with_no_peak_measured"),
+        pytest.param(a_play(peak_dbfs=0.0), False, "play_ok", None, id="played_at_full_scale"),
+        pytest.param(a_play(peak_dbfs=-70.0), False, "play_ok", None, id="played_at_the_silence_level_itself"),
+        pytest.param(a_play(peak_dbfs=-70.0001), False, "play_failed", "silent", id="played_just_under_the_silence_level"),
+        pytest.param(a_play(peak_dbfs=float("-inf")), False, "play_failed", "silent", id="played_with_no_signal_at_all"),
+        pytest.param(a_play(peak_dbfs=float("nan")), False, "play_ok", None, id="played_with_a_peak_that_is_not_a_number"),
+        pytest.param(a_play(peak_dbfs=-80), False, "play_failed", "silent", id="played_with_an_integer_peak_under_the_silence_level"),
+        pytest.param(a_play(peak_dbfs=-70), False, "play_ok", None, id="played_with_an_integer_peak_at_the_silence_level"),
+        pytest.param(a_play(peak_dbfs=0), False, "play_ok", None, id="played_with_an_integer_peak_at_full_scale"),
+        pytest.param(a_play("busy", None), False, "play_failed", "busy", id="busy"),
+        pytest.param(None, False, "play_failed", "failed", id="no_outcome"),
+        pytest.param(a_play(), True, "play_failed", "muted", id="muted_after_a_played_phrase"),
+        pytest.param(a_play(peak_dbfs=-90.0), True, "play_failed", "muted", id="muted_after_a_silent_one"),
+        pytest.param(a_play("timeout", None), True, "play_failed", "muted", id="muted_after_a_timeout"),
+        pytest.param(None, True, "play_failed", "muted", id="muted_with_no_outcome"),
+    ],
+)
+def test_a_play_is_a_beat_only_when_it_was_played_not_silent_and_not_muted(
+    outcome: PlayOutcome | None, muted: bool, kind: str, status: str | None
+) -> None:
+    event = play_event(outcome, muted=muted, at=AT)
+
+    assert (event.kind, event.status, event.at) == (kind, status, AT)
+    assert event.reason is None and event.recording is None  # PlayOutcome.detail is never written, and no ref rides an event
+
+
+@pytest.mark.parametrize("state", list(PLAY_BEATS))
+@pytest.mark.parametrize("status", PLAY_STATUSES)
+def test_every_status_s0_reports_is_an_event_the_machine_accepts_wherever_a_play_is_asked_for(status: str, state: str) -> None:
+    outcome = a_play(status, peak_dbfs=-14.2 if status == "played" else None, recording=RecordingInfo(error="write_failed", detail=DETAIL))
+    assert "no space left" in repr(outcome)  # premise: the outcome holds the host's sentence, so its absence below means something
+    event = play_event(outcome, muted=False, at=AT)
+    machine = a_machine_asked_to_play(state)
+
+    transition = machine.apply(event)
+
+    assert isinstance(transition, Transition)  # the machine takes it: a refusal would be a play the lesson could not record
+    assert (event.kind, event.status) == (("play_ok", None) if status == "played" else ("play_failed", status))
+    assert (event.reason, event.recording) == (None, None) and "no space left" not in repr(event)  # a host's sentence can name a file
+    assert transition.beat == PLAY_BEATS[state]
+    if status == "played":
+        assert transition.failure is None and machine.state != state
+    else:  # a failure changes no state: it is one entry in the round's events, with S0's own status and no reason
+        assert machine.state == state
+        assert transition.failure == {"at": AT, "beat": PLAY_BEATS[state], "status": status, "reason": None, "recording": None}
+
+
+async def test_a_play_is_silent_exactly_where_s0s_own_settlement_says_so_so_the_lesson_and_the_take_record_agree() -> None:
+    from probos.tools.synth_phrase_tool import _settle
+    from tests.test_ad1378_s0_practice_record import HOST, _performed
+
+    assert SILENT_DBFS == -70.0  # premise: the boundary of the cases above is S0's
+    phrase, _, performance = _performed()
+    peaks = [
+        None, 0.0, -14.2, -69.9999, math.nextafter(SILENT_DBFS, math.inf), SILENT_DBFS, math.nextafter(SILENT_DBFS, -math.inf), -70.0001, -120.0,
+        float("-inf"), -80, -70, -60, 0,
+    ]
+    seen = set()
+    for status in PLAY_STATUSES:
+        for peak in peaks:
+            outcome = a_play(status, peak_dbfs=peak)
+            answer, _ = await _settle(None, None, phrase, performance, HOST, outcome)  # with no take: nothing is written, the answer is made
+            event = play_event(outcome, muted=False, at=AT)
+            assert (event.kind == "play_ok") == (answer["status"] == "played"), (status, peak)
+            if event.kind == "play_failed":
+                assert answer["status"] == "not_played" and event.status == answer["reason"], (status, peak)
+            seen.add((event.kind, event.status))
+    assert seen == {("play_ok", None), ("play_failed", "silent"), *(("play_failed", status) for status in PLAY_STATUSES if status != "played")}
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        None, SimpleNamespace(), SimpleNamespace(status=None), SimpleNamespace(status=""), SimpleNamespace(status=5),
+        SimpleNamespace(status=["played"]), object(),
+    ],
+    ids=["none", "no_status", "status_none", "status_empty", "status_number", "status_list", "not_an_outcome"],
+)
+def test_no_outcome_or_a_status_that_is_not_text_is_a_failed_play_and_the_mute_still_wins(outcome: Any) -> None:
+    event = play_event(outcome, muted=False, at=AT)
+
+    assert (event.kind, event.status, event.reason) == ("play_failed", "failed", None)
+    assert play_event(outcome, muted=True, at=None) == Event("play_failed", status="muted")
+
+
+def test_a_played_phrase_whose_peak_is_missing_or_no_number_is_never_a_reason_to_raise() -> None:
+    for peak in ("loud", [1.0], object()):  # S0's decode never lets these through: the event is still total
+        assert play_event(SimpleNamespace(status="played", peak_dbfs=peak), muted=False, at=AT).kind in ("play_ok", "play_failed")
+    assert play_event(SimpleNamespace(status="played"), muted=False, at=AT).kind == "play_ok"  # an outcome with no peak at all
+
+
+def a_played(beat: str, stats: dict[str, Any] | None = None, **over: Any) -> dict[str, Any]:
+    """The block of a played ``beat`` as ``complete_play`` will store it, with ``stats`` as the figures it measured."""
+    measured = None if stats is None else {"stats": stats}
+    fields = {"take_id": f"take-{beat}", "record": f"creative/Ezri/music-take-{beat}.md", "notes": as_s0_notes(RIGHT), "measured": measured, "recording": REF}
+    return play_block(beat=beat, **{**fields, **over})
+
+
+def test_a_played_blocks_keys_are_section_5s_for_each_beat_and_the_attempt_alone_holds_remarks_take_id() -> None:
+    measured = measure(MODEL, as_s0_notes(WRONG_PITCH), AGAINST)
+    made = {
+        "take_id": "take-a", "record": "creative/Ezri/music-take-20261201T030000Z-aaaaaaaa.md", "notes": as_s0_notes(WRONG_PITCH),
+        "measured": measured, "recording": REF,
+    }
+
+    attempt, retry = play_block(beat="attempt", **made), play_block(beat="retry", **made)
+
+    assert list(attempt) == ["take_id", "record", "notes", "measured", "recording", "remarks_take_id"]
+    assert list(retry) == ["take_id", "record", "notes", "measured", "recording"]  # the retry's verdict is the round's, not the block's
+    assert attempt["remarks_take_id"] == attempt["take_id"] == "take-a"  # the take whose bound messages are his remarks on it: its own
+    assert {key: value for key, value in attempt.items() if key != "remarks_take_id"} == retry
+    assert attempt["notes"] == [{"pitch": 69, "start_s": 0.0, "dur_s": 0.5}, {"pitch": 72, "start_s": 0.5, "dur_s": 0.5}]
+    assert (attempt["measured"], attempt["recording"], attempt["record"]) == (measured, REF, made["record"])
+    assert json.loads(json.dumps(attempt)) == attempt  # plain JSON types only: it goes into lesson.json whole
+
+
+def test_a_play_that_had_no_take_no_figures_or_no_recording_stores_none_for_each() -> None:
+    nothing = {"take_id": None, "record": None, "notes": (), "measured": None, "recording": None}
+
+    assert play_block(beat="retry", **nothing) == {"take_id": None, "record": None, "notes": [], "measured": None, "recording": None}
+    attempt = play_block(beat="attempt", **nothing)
+    assert attempt["remarks_take_id"] is None and list(attempt)[-1] == "remarks_take_id"
+
+
+@pytest.mark.parametrize("beat", ["retention", "phrase", "model", "", "Attempt"])
+def test_only_the_attempt_and_the_retry_have_a_played_block(beat: str) -> None:
+    with pytest.raises(ValueError):
+        play_block(beat=beat, take_id="take-a", record=None, notes=(), measured=None, recording=None)
+
+
+def test_a_played_block_shares_nothing_with_what_it_was_made_from_and_changes_none_of_it() -> None:
+    measured, recording, notes = measure(MODEL, as_s0_notes(WRONG_PITCH), AGAINST), copy.deepcopy(REF), as_s0_notes(WRONG_PITCH)
+    before = (copy.deepcopy(measured), copy.deepcopy(recording), copy.deepcopy(notes))
+
+    block = play_block(beat="retry", take_id="take-b", record="creative/x.md", notes=notes, measured=measured, recording=recording)
+
+    assert (measured, recording, notes) == before
+    measured["stats"]["note_errors"], recording["status"] = 99, "removed"  # a change made afterwards to what it was made from
+    assert block["measured"]["stats"]["note_errors"] == before[0]["stats"]["note_errors"] and block["recording"] == before[1]
+    block["measured"]["comparison"]["matched"].clear()  # and a change made to the block
+    block["recording"]["status"] = "pending_unlink"
+    block["notes"].clear()
+    assert (measured["comparison"], notes) == (before[0]["comparison"], before[2])
+
+
+@pytest.mark.parametrize(
+    "kind", ["s0_note", "played_note", "any_object_with_the_three_fields"]
+)
+def test_the_notes_of_a_block_are_the_same_whatever_note_ref_they_were_made_from(kind: str) -> None:
+    s0 = as_s0_notes(WRONG_PITCH)
+    made = {
+        "s0_note": s0,
+        "played_note": [PlayedNote(note.pitch, note.start_s, note.dur_s) for note in s0],
+        "any_object_with_the_three_fields": [SimpleNamespace(pitch=note.pitch, start_s=note.start_s, dur_s=note.dur_s, more=1) for note in s0],
+    }[kind]
+
+    block = play_block(beat="attempt", take_id="take-a", record=None, notes=made, measured=None, recording=None)
+
+    assert block["notes"] == [{"pitch": 69, "start_s": 0.0, "dur_s": 0.5}, {"pitch": 72, "start_s": 0.5, "dur_s": 0.5}]  # three fields, no more
+    assert played_notes(block) == (PlayedNote(69, 0.0, 0.5), PlayedNote(72, 0.5, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("track", "which"), [("open_a", 0), ("rebowed", 0), ("slurred", 0), ("blip", 0), ("two_phrases", 0), ("two_phrases", 1)]
+)
+def test_notes_stored_in_a_played_block_read_back_and_measure_as_s0s_own_notes_do(track: str, which: int) -> None:
+    from tests.test_ad1378_s0_practice_record import _performed
+
+    phrase, _, _ = _performed()
+    s0_notes = phrase.notes  # what S0's take measured: the ``Note`` objects of the phrase it performed
+    model = heard_by(track)[which]
+    assert isinstance(s0_notes[0], Note) and len(s0_notes) == 5  # premise
+    direct = measure(model, s0_notes, AGAINST)
+    assert direct["stats"]["n_model"] == len(model.notes) and direct["stats"]["note_errors"] > 0  # premise: a measurement with something in it
+
+    block = play_block(beat="attempt", take_id="take-a", record=None, notes=s0_notes, measured=direct, recording=None)
+    stored = json.loads(json.dumps(block))  # as lesson.json holds it, and as a later completion reads it
+    rebuilt = played_notes(stored)
+
+    assert [(note.pitch, note.start_s, note.dur_s) for note in rebuilt] == [(note.pitch, note.start_s, note.dur_s) for note in s0_notes]
+    assert measure(model, rebuilt, AGAINST) == direct == stored["measured"]  # the same block, from the notes the record holds
+
+
+def a_play_ok(beat: str, round_: int) -> Transition:
+    """The machine's ``play_ok`` for ``beat`` of ``round_``: the retry closes its round and opens the next."""
+    if beat == "attempt":
+        return Transition("play_ok", "awaiting_attempt", "awaiting_model", round_, beat="attempt", beat_round=round_)
+    return Transition("play_ok", "awaiting_retry", "awaiting_phrase", round_ + 1, beat="retry", beat_round=round_, round_closed="retry")
+
+
+def test_a_played_attempt_is_stored_under_attempt_in_the_round_of_its_transition_and_leaves_the_verdict_alone() -> None:
+    assert a_play_ok("attempt", 1) == transition_of("listen_ok", then="play_ok")  # premise: the machine's own transition
+    transition = transition_of("listen_ok", then="play_ok")
+    record = {**a_record(a_round(1, phrase={"listen_id": "listen-1"}), a_round(2)), "summary": {"rounds_completed": 0}}
+    figures = measure(MODEL, as_s0_notes(WRONG_PITCH), AGAINST)
+    block = play_block(beat="attempt", take_id="take-a", record="creative/x.md", notes=as_s0_notes(WRONG_PITCH), measured=figures, recording=REF)
+
+    stored = with_play(record, transition, block, verdict={"take_id": "take-a", "status": "pending"})
+
+    assert stored["rounds"][0]["attempt"] == block and stored["rounds"][0]["attempt"] is not block
+    assert stored["rounds"][0]["phrase"] == {"listen_id": "listen-1"} and stored["rounds"][1] == record["rounds"][1]  # nothing else moved
+    assert "verdict" not in stored["rounds"][0]  # only a retry has a verdict: the attempt's take is the remarks', not the round's
+    assert stored["summary"] == {"rounds_completed": 0, "first_attempt": block["measured"]["stats"], "best_retry": None}
+
+
+def test_a_played_retry_is_stored_in_the_round_it_closed_with_the_verdict_it_is_given_as_a_copy() -> None:
+    assert a_play_ok("retry", 1) == transition_of("listen_ok", "play_ok", "listen_ok", then="play_ok")  # premise: the machine's own
+    transition = transition_of("listen_ok", "play_ok", "listen_ok", then="play_ok")
+    assert (transition.beat, transition.beat_round, transition.round) == ("retry", 1, 2)  # premise: it belongs to round 1, and round 2 opens
+    closed = a_round(1, attempt=stats_of(1, 20.0), ended_at=AT, completed=True, closed_by="retry")
+    record = a_record(closed, a_round(2))
+    block = a_played("retry", {"note_errors": 0, "median_abs_onset_ms": 5.0})
+    verdict = {"take_id": "take-retry", "status": "pending"}
+
+    stored = with_play(record, transition, block, verdict=verdict)
+
+    first, second = stored["rounds"]
+    assert first["retry"] == block and first["verdict"] == verdict and first["verdict"] is not verdict
+    assert (first["closed_by"], first["completed"]) == ("retry", True)  # the round the retry closed is the one it goes into
+    assert "retry" not in second and "verdict" not in second  # and not the round it opened
+    verdict["status"] = "bound"
+    assert first["verdict"]["status"] == "pending"  # a copy: the caller's later change does not reach the record
+    assert stored["summary"]["best_retry"] == {"note_errors": 0, "median_abs_onset_ms": 5.0}
+
+
+def test_a_retry_whose_take_has_no_record_stores_a_verdict_of_none_and_not_none_of_the_keys() -> None:
+    stored = with_play(a_record(a_round(1), a_round(2)), a_play_ok("retry", 1), a_played("retry", record=None), verdict=None)
+
+    assert "verdict" in stored["rounds"][0] and stored["rounds"][0]["verdict"] is None  # the key is there: a verdict without a path is not pending
+    assert stored["rounds"][0]["retry"]["record"] is None
+
+
+@pytest.mark.parametrize(
+    "transition",
+    [
+        pytest.param(transition_of(then="listen_ok"), id="a_listen"),
+        pytest.param(transition_of("listen_ok", then="play_failed", status="busy"), id="a_failed_play"),
+        pytest.param(transition_of("listen_ok", then="captain_next_round"), id="a_control"),
+        pytest.param(Transition("play_ok", "awaiting_attempt", "awaiting_model", 1, beat="attempt", beat_round=None), id="no_round"),
+        pytest.param(Transition("play_ok", "awaiting_attempt", "awaiting_model", 1, beat=None, beat_round=1), id="no_beat"),
+        pytest.param(Transition("play_ok", "awaiting_phrase", "awaiting_attempt", 1, beat="phrase", beat_round=1), id="the_phrase_beat"),
+    ],
+)
+def test_only_the_play_ok_of_the_attempt_or_the_retry_is_stored_as_a_played_beat(transition: Transition) -> None:
+    record = a_record(a_round(1), a_round(2))
+    before = copy.deepcopy(record)
+
+    with pytest.raises(ValueError):
+        with_play(record, transition, a_played("attempt"), verdict=None)
+
+    assert record == before
+
+
+def test_a_play_of_the_retention_check_is_no_rounds_beat_and_is_refused() -> None:
+    machine = machine_at(retention=True)
+    transition = machine.apply(Event("play_ok", at=AT))
+    assert isinstance(transition, Transition) and (transition.beat, transition.beat_round) == ("retention", 0)  # premise
+
+    with pytest.raises(ValueError):
+        with_play(a_record(), transition, a_played("attempt"), verdict=None)
+
+
+def test_storing_a_played_beat_changes_no_argument_and_shares_no_part_of_the_record_with_the_result() -> None:
+    record = {**a_record(a_round(1, attempt=stats_of(2, 30.0)), a_round(2)), "summary": {"rounds_completed": 1, "first_attempt": None, "best_retry": None}}
+    block, verdict = a_played("retry", {"note_errors": 0, "median_abs_onset_ms": 5.0}), {"take_id": "take-retry", "status": "pending"}
+    before = (copy.deepcopy(record), copy.deepcopy(block), copy.deepcopy(verdict))
+
+    stored = with_play(record, a_play_ok("retry", 1), block, verdict=verdict)
+
+    assert (record, block, verdict) == before
+    stored["rounds"][0]["attempt"]["measured"]["stats"]["note_errors"] = 99  # a change of the result reaches nothing it was made from
+    stored["rounds"][0]["retry"]["notes"].clear()
+    stored["rounds"][0]["verdict"]["status"] = "none"
+    stored["summary"]["first_attempt"]["note_errors"] = 98
+    assert (record, block, verdict) == before
+    assert with_play(record, a_play_ok("retry", 1), block, verdict=verdict)["rounds"][0]["attempt"]["measured"]["stats"]["note_errors"] == 2
+
+
+def summary_after(*rounds: dict[str, Any]) -> dict[str, Any]:
+    """The ``summary`` of ``rounds`` once one more play is stored: an unmeasured attempt, in a round of its own that holds nothing."""
+    record = {**a_record(*rounds, a_round(99)), "summary": {"rounds_completed": 0}}
+    return with_play(record, a_play_ok("attempt", 99), a_played("attempt"), verdict=None)["summary"]
+
+
+def test_the_summary_first_attempt_is_the_figures_of_the_lowest_round_whose_attempt_was_measured_whatever_the_order_of_the_rounds() -> None:
+    rounds = [
+        a_round(3, attempt=stats_of(0, 5.0, mark=3)), a_round(2, attempt=stats_of(2, 35.0, mark=2)), a_round(1, attempt={"measured": None}),
+        a_round(4, retry=stats_of(0, 1.0)),
+    ]  # out of order on purpose: round 1's attempt has no figures, so round 2's are the first there are
+
+    assert summary_after(*rounds)["first_attempt"] == {"note_errors": 2, "median_abs_onset_ms": 35.0, "mark": 2}
+    assert summary_after(*rounds, a_round(0, attempt=stats_of(9, 90.0, mark=0)))["first_attempt"]["mark"] == 0  # the lowest number, not the first listed
+    assert summary_after(a_round(1), a_round(2, retry=stats_of(1, 1.0)))["first_attempt"] is None  # no attempt measured, no first attempt
+
+
+# round -> (note_errors, median_abs_onset_ms) of its retry; the round whose figures are the best; why
+BEST_RETRY = [
+    pytest.param({1: (3, 40.0), 2: (1, 90.0), 3: (2, 5.0)}, 2, id="the_fewest_note_errors_whatever_the_onset"),
+    pytest.param({1: (1, 40.0), 2: (1, 30.0), 3: (1, 50.0)}, 2, id="the_same_errors_then_the_smallest_onset_error"),
+    pytest.param({1: (1, 40.0), 2: (1, 40.0)}, 1, id="a_full_tie_goes_to_the_lowest_round"),
+    pytest.param({3: (2, 20.0), 1: (2, 20.0), 2: (2, 20.0)}, 1, id="a_full_tie_goes_to_the_lowest_round_wherever_it_is_listed"),
+    pytest.param({1: (None, 10.0), 2: (3, 90.0)}, 2, id="a_missing_error_count_sorts_last"),
+    pytest.param({1: (1, None), 2: (1, 90.0)}, 2, id="a_missing_onset_error_sorts_last_among_the_same_errors"),
+    pytest.param({1: (None, None), 2: (None, None)}, 1, id="nothing_to_order_by_goes_to_the_lowest_round"),
+    pytest.param({1: (2, None), 2: (None, 1.0)}, 1, id="a_count_beats_an_onset_error"),
+    pytest.param({1: ("many", 5.0), 2: (True, 1.0), 3: (4, 9.0), 4: (float("nan"), 0.0)}, 3, id="a_figure_that_is_no_number_sorts_last_and_raises_nothing"),
+    pytest.param({1: (10**400, 5.0), 2: (3, 9.0), 3: (float("inf"), 0.0)}, 2, id="a_number_too_big_for_a_float_is_still_ordered"),
+    pytest.param({1: (float("nan"), 0.0), 2: (3, 9.0)}, 2, id="a_nan_error_count_listed_first_sorts_last"),
+    pytest.param({1: (1, float("nan")), 2: (1, 90.0)}, 2, id="a_nan_onset_error_listed_first_sorts_last_among_the_same_errors"),
+    pytest.param({1: (0, 20.0)}, 1, id="the_only_retry"),
+]
+
+
+@pytest.mark.parametrize(("retries", "best"), BEST_RETRY)
+def test_the_summary_best_retry_is_the_fewest_note_errors_then_the_smallest_onset_error_then_the_lowest_round(
+    retries: dict[int, tuple[Any, Any]], best: int
+) -> None:
+    rounds = [a_round(number, retry=stats_of(errors, onset, mark=number)) for number, (errors, onset) in retries.items()]
+
+    chosen = summary_after(*rounds)["best_retry"]
+
+    assert chosen is not None and chosen["mark"] == best
+    assert summary_after(a_round(1, attempt=stats_of(0, 1.0)))["best_retry"] is None  # no retry measured, no best retry
+    assert summary_after(a_round(1, retry={"measured": None}), a_round(2, retry={"measured": {"stats": None}}))["best_retry"] is None
+
+
+def test_a_round_with_no_usable_number_is_not_a_candidate_and_raises_nothing() -> None:
+    def candidate(number: Any, errors: int, onset: float) -> dict[str, Any]:
+        return a_round(number, attempt=stats_of(errors, onset, mark=number), retry=stats_of(errors, onset, mark=number))
+
+    odd = [candidate("1", 0, 1.0), candidate(None, 0, 1.0), candidate(True, 0, 1.0), candidate(5, 3, 3.0)]
+    record = {**a_record(*odd, a_round(99), "not a round", None), "summary": {}}  # the garbage follows the round the play is stored in
+
+    summary = with_play(record, a_play_ok("attempt", 99), a_played("attempt"), verdict=None)["summary"]
+
+    assert (summary["first_attempt"]["mark"], summary["best_retry"]["mark"]) == (5, 5)  # the one round that has a number
+
+
+def test_the_summary_keeps_every_other_key_and_recomputes_the_two_it_holds_a_stale_figure_of() -> None:
+    summary = {"rounds_completed": 3, "first_attempt": {"stale": True}, "best_retry": {"stale": True}, "another": "kept"}
+    record = {**a_record(a_round(1)), "summary": summary}
+    block = a_played("attempt", {"note_errors": 1, "median_abs_onset_ms": 9.0})
+
+    stored = with_play(record, a_play_ok("attempt", 1), block, verdict=None)["summary"]
+
+    assert stored == {"rounds_completed": 3, "first_attempt": {"note_errors": 1, "median_abs_onset_ms": 9.0}, "best_retry": None, "another": "kept"}
+    assert list(stored) == ["rounds_completed", "first_attempt", "best_retry", "another"]  # where each key was
+    without = with_play(a_record(a_round(1)), a_play_ok("attempt", 1), block, verdict=None)["summary"]
+    assert without == {"first_attempt": {"note_errors": 1, "median_abs_onset_ms": 9.0}, "best_retry": None}  # a record with none gets the two
+    assert with_play({**a_record(a_round(1)), "summary": None}, a_play_ok("attempt", 1), block, verdict=None)["summary"] == without
+    assert summary == {"rounds_completed": 3, "first_attempt": {"stale": True}, "best_retry": {"stale": True}, "another": "kept"}  # not changed in place
+
+
+def test_the_summary_hands_out_copies_of_the_figures_and_the_figures_of_the_new_beat_count() -> None:
+    record = a_record(a_round(1, attempt=stats_of(3, 40.0)), a_round(2))
+    block = a_played("attempt", {"note_errors": 1, "median_abs_onset_ms": 9.0})
+
+    stored = with_play(record, a_play_ok("attempt", 2), block, verdict=None)
+
+    assert stored["summary"]["first_attempt"] == {"note_errors": 3, "median_abs_onset_ms": 40.0}  # round 1 is first; round 2's figures are not
+    stored["summary"]["first_attempt"]["note_errors"] = 99
+    assert stored["rounds"][0]["attempt"]["measured"]["stats"]["note_errors"] == 3  # the summary's figures are a copy of the round's own
+    retried = with_play(stored, a_play_ok("retry", 2), a_played("retry", {"note_errors": 0, "median_abs_onset_ms": 1.0}), verdict=None)
+    assert retried["summary"]["best_retry"] == {"note_errors": 0, "median_abs_onset_ms": 1.0}  # the beat just stored is among the rounds read
+    retried["summary"]["best_retry"]["note_errors"] = 98
+    assert retried["rounds"][1]["retry"]["measured"]["stats"]["note_errors"] == 0
+
+
 # -- the module's own contract (A94) -------------------------------------------------------------------------------------------
 
 
@@ -733,9 +1148,10 @@ def test_the_module_reads_no_clock_mute_file_or_task_and_has_no_class_but_a_froz
     assert _impurities(source) == {"imports": [], "async": [], "classes": []}
     tree = ast.parse(source)
     # L4b2b3a (A94, A116, A122): the four functions that rebuild what the record holds and measure it join the listen beat's.
+    # L4b2b3b1 (A115, A123): the three of the play beat (its event, its block and where it is stored) follow the listen beat's three.
     assert [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")] == [
-        "listen_event", "listen_block", "with_listen", "with_failure", "first_beat_stored", "lesson_next",
-        "played_notes", "heard_phrase", "measure", "last_measured",
+        "listen_event", "listen_block", "with_listen", "play_event", "play_block", "with_play", "with_failure", "first_beat_stored",
+        "lesson_next", "played_notes", "heard_phrase", "measure", "last_measured",
     ]
 
 

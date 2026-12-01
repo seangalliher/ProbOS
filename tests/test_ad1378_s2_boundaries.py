@@ -1,4 +1,4 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2 and L4b2b3a: who may remove a recording, and what the floor, the recording store, the lesson
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a and L4b2b3b1: who may remove a recording, and what the floor, the recording store, the lesson
 service, the lesson port and the beats' pure module may import (contract D9, A38, A94, A111, sections 8 and 15). Every use counts,
 nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a run happens to load. A scan that finds
 nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and the real file it is about.
@@ -142,9 +142,10 @@ def test_lesson_port_imports_no_skill() -> None:
 
 def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_and_s1s_types() -> None:
     """The pure module of the listen beat (A94) holds what a finished beat means for the record. It imports the machine, S1's types
-    for typing and the three standard-library-only modules that measure (A111: ``probos.audio.hearing.compare`` and ``.features``,
-    and ``probos.skills.violin.progress``) at runtime, never the service that uses it and never a router, so the service can be
-    tested without it and it without the service."""
+    for typing and the standard-library-only modules that measure and judge at runtime (A111: ``probos.audio.hearing.compare`` and
+    ``.features``, ``probos.skills.violin.progress`` and, for the level under which a play is silent, S0's
+    ``probos.audio.expressive.protocol``), never the service that uses it and never a router, so the service can be tested without
+    it and it without the service."""
     service_or_router = ("probos.skills.violin.lesson", "probos.routers")
     sample = _imported("from probos.skills.violin.lesson import _LessonBeats\nimport probos.routers.lessons\n")
     assert _under(sample, service_or_router) == [
@@ -160,9 +161,13 @@ def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_a
     assert _under(imported, service_or_router) == []
     # A111 (L4b2b3a): the measuring needs ``compare_attempt``, ``HeardNote``, ``HeardPhrase`` and ``lesson_stats``, so the allowed set
     # gains the two audio modules that hold them and ``progress``; ``listener`` and ``floor`` stay typing-only (below).
+    # A111 (L4b2b3b1): ``play_event`` takes S0's own silence level, ``SILENT_DBFS``, from ``probos.audio.expressive.protocol`` (standard
+    # library only, and it imports only ``expressive.phrase``) at runtime, and names ``PlayOutcome`` (``expressive.host_client``) in
+    # annotations only; so the allowed set gains both modules, and the exact runtime set below gains the protocol module alone.
     allowed = (
         "probos.skills.violin.lesson_state", "probos.skills.violin.progress", "probos.audio.hearing.features",
         "probos.audio.hearing.compare", "probos.audio.hearing.listener", "probos.audio.floor",
+        "probos.audio.expressive.protocol", "probos.audio.expressive.host_client",
     )
     stdlib = set(sys.stdlib_module_names)
     others = {name for name in imported if name.split(".")[0] not in stdlib and not _under({name}, allowed)}
@@ -170,6 +175,10 @@ def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_a
     assert {name for name in _imported("import numpy\nfrom probos.tools import hearing_tool\n") if name.split(".")[0] not in stdlib and not _under({name}, allowed)} == {
         "numpy", "probos.tools", "probos.tools.hearing_tool",
     }  # premise: the rule lets S1's types through and catches the rest
+    sample = "from probos.audio.expressive.protocol import SILENT_DBFS\nfrom probos.audio.expressive import phrase\n"
+    assert {name for name in _imported(sample) if name.split(".")[0] not in stdlib and not _under({name}, allowed)} == {
+        "probos.audio.expressive", "probos.audio.expressive.phrase",
+    }  # premise: S0's protocol module is let through, and the rest of its package is not
 
     def runtime_imports(tree: ast.Module, prefix: str) -> set[str]:
         """The modules under ``prefix`` that a module imports outside an ``if TYPE_CHECKING:`` block."""
@@ -185,9 +194,12 @@ def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_a
     assert runtime_imports(ast.parse("from probos.audio.floor import FloorGrant\nif TYPE_CHECKING:\n    from probos.audio.hearing.listener import X\n"), "probos.audio") == {
         "probos.audio.floor",
     }  # premise: the scan tells a runtime import from a typing one
-    # The exact runtime set (A111): the comparison and S1's heard types, and nothing else of the audio package. The listener and the
-    # floor grant are named in annotations only, so the module reads no clock, mute or file through them.
-    assert runtime_imports(ast.parse(source), "probos.audio") == {"probos.audio.hearing.compare", "probos.audio.hearing.features"}
+    # The exact runtime set (A111): the comparison, S1's heard types and S0's protocol module (``SILENT_DBFS``, L4b2b3b1), and nothing
+    # else of the audio package. The listener, the floor grant and S0's ``PlayOutcome`` are named in annotations only, so the module
+    # reads no clock, mute or file through them.
+    assert runtime_imports(ast.parse(source), "probos.audio") == {
+        "probos.audio.hearing.compare", "probos.audio.hearing.features", "probos.audio.expressive.protocol",
+    }
     assert runtime_imports(ast.parse(source), "probos.skills") == {"probos.skills.violin.lesson_state", "probos.skills.violin.progress"}
     assert runtime_imports(ast.parse(source), "probos.tools") == set()  # and not the lesson port or a tool
 
