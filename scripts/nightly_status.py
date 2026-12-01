@@ -1,0 +1,488 @@
+"""AD-1391 S4a (#1968): the nightly full gate's record, and the merge check that reads it.
+
+The nightly (``scripts/nightly_gate.py``, AD-1391 S4b) runs the canonical gate on main once a
+night. This module owns what it records, and nothing else:
+
+* ``classify_manifest`` reads a ``run_test_gate.py`` manifest as ``green``, ``red`` or
+  ``error``, or as ``busy`` when the wrapper refused admission because the gate lock was held
+  or another pytest process was running. Busy is not a verdict: the nightly waits and tries
+  again, and a night that never gets in is recorded as ``skipped``.
+* ``write_status`` replaces ``status.json`` whole (a temporary file in the same directory,
+  fsync, then ``os.replace``), so a reader sees the old record or the new one, never a part.
+  ``append_ledger`` appends the same record as one line of ``nightly-ledger.jsonl``.
+* ``read_status``, ``read_ledger``, ``last_green`` and ``validate_status`` read them back.
+* The command line prints the latest record. With ``--check-merge`` it exits 3 when the last
+  night is red. Green, skipped, error and a missing record do not block (exit 0); a record
+  that cannot be read or is invalid exits 2.
+
+The record lives on the host, outside every repository and outside the vessel's data: by
+default ``%LOCALAPPDATA%/ProbOS-gate/nightly``, and ``--state-root`` overrides it. Standard
+library only. No network, no subprocess, no GitHub.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 1
+VERDICTS: tuple[str, ...] = ("green", "red", "skipped", "error")
+TRIGGERS: tuple[str, ...] = ("scheduled", "now")
+#: What the nightly did with the test map. S4 always records ``not-built``; AD-1391 S2's
+#: capture supplies the others through the hook ``nightly_gate.py`` calls, with no schema change.
+MAP_STATUSES: tuple[str, ...] = ("not-built", "captured", "revouched", "refused", "error")
+VOUCHED_MAP_STATUSES: frozenset[str] = frozenset({"captured", "revouched"})
+STATUS_NAME = "status.json"
+LEDGER_NAME = "nightly-ledger.jsonl"
+EXIT_OK = 0
+EXIT_UNREADABLE = 2
+EXIT_RED = 3
+#: A record older than this means the scheduled task did not run (24 h, the 4 h lock window
+#: and a margin). Reported, not blocking.
+STALE_AFTER = timedelta(hours=30)
+#: This many skipped nights in a row are reported to the Captain. Not blocking.
+REPORT_SKIPPED_NIGHTS = 2
+#: This many error nights in a row are reported to the Captain. Not blocking: an error has no
+#: culprit to revert. When the nightly runs S3a1's serial pass, a broken proof exits 5 nightly.
+REPORT_ERROR_NIGHTS = 2
+#: Each count of nights in a row, and the verdict it counts. Any other verdict resets it to 0.
+_STREAKS: tuple[tuple[str, str], ...] = (
+    ("consecutive_skipped", "skipped"),
+    ("consecutive_error", "error"),
+)
+#: The two refusals of ``run_test_gate.py`` that mean "busy", not a failed night: the gate
+#: lock (``GateLock.__enter__``, wrapper exit 4) and another pytest process (admission, exit 2).
+LOCK_HELD_PREFIX = "Another run_test_gate.py invocation owns "
+PYTEST_RUNNING_PREFIX = "Another pytest process is already running; wait for it to finish"
+#: Every manifest field the nightly reads (this module and ``nightly_gate.py``). Each is a
+#: ``run_test_gate.GateResult`` field; a test pins that.
+MANIFEST_FIELDS: frozenset[str] = frozenset(
+    {
+        "wrapper_exit_code",
+        "pytest_exit_code",
+        "interrupted",
+        "tree_changed",
+        "error",
+        "failed_nodeids",
+        "flake_listed",
+        "tested_tree",
+        "label",
+        "elapsed_seconds",
+        "log_path",
+        "junit_path",
+        "collection_path",
+        "worker_exit_log_path",
+    }
+)
+_RUN_ID = re.compile(r"\d{8}-\d{6}")
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_REPLACE_ATTEMPTS = 5
+_REPLACE_PAUSE_SECONDS = 0.1
+_LISTED_NODES = 20
+
+
+@dataclass(frozen=True)
+class MapOutcome:
+    """What the nightly did with the test map on one night."""
+
+    status: str
+    detail: str
+    path: str | None = None
+    vouched_at: str | None = None
+
+
+NOT_BUILT = MapOutcome(status="not-built", detail="AD-1391 S2 has not built the map capture")
+
+
+@dataclass(frozen=True)
+class NightlyStatus:
+    """One night's record: ``status.json`` holds the latest, the ledger every one.
+
+    ``gate_ran`` is False for a skipped night and for a re-vouch (main had not moved since the
+    last green night, so that night's receipt still stands and ``vouched_from`` names it).
+    Times are ISO 8601 with a zone and durations are seconds. Paths are where the nightly
+    archived the run's files, outside the repository.
+    """
+
+    run_id: str
+    trigger: str
+    verdict: str
+    started_at: str
+    finished_at: str
+    duration_seconds: float
+    lock_wait_seconds: float
+    commit: str | None
+    tree: str | None
+    gate_ran: bool
+    vouched_from: str | None
+    label: str | None
+    wrapper_exit_code: int | None
+    pytest_exit_code: int | None
+    gate_seconds: float | None
+    failed_nodeids: list[str] | None
+    flake_listed: list[str] | None
+    receipt: str | None
+    receipt_sha256: str | None
+    manifest: str | None
+    map: MapOutcome
+    consecutive_skipped: int
+    consecutive_error: int
+    error: str
+    schema_version: int = SCHEMA_VERSION
+
+    def payload(self) -> dict[str, Any]:
+        """The record as JSON-ready data."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Classification:
+    """A gate manifest read as ``green``, ``red``, ``error`` or ``busy``, with why."""
+
+    verdict: str
+    reason: str
+
+
+def classify_manifest(manifest: Mapping[str, Any], *, receipt_written: bool) -> Classification:
+    """Read one ``run_test_gate.py`` manifest.
+
+    Busy (retry, never recorded): the wrapper refused admission because the gate lock was held
+    (exit 4) or another pytest process was running (exit 2, when that is its first error).
+    Error: an interrupted run, a changed tree, or a green exit that records failed nodes or
+    wrote no receipt. Red: pytest exited 1 (failures) or 2 (a collection error), or the
+    controller recorded failed nodes. Anything else that is not green is error.
+    """
+    wrapper = manifest.get("wrapper_exit_code")
+    pytest_code = manifest.get("pytest_exit_code")
+    text = manifest.get("error")
+    error = text if isinstance(text, str) else ""
+    failed = manifest.get("failed_nodeids")
+    if wrapper == 4 and error.startswith(LOCK_HELD_PREFIX):
+        return Classification("busy", "the gate lock is held")
+    if wrapper == 2 and error.startswith(PYTEST_RUNNING_PREFIX):
+        return Classification("busy", "another pytest process is running")
+    if manifest.get("interrupted") is True:
+        return Classification("error", "the gate was interrupted")
+    if manifest.get("tree_changed") is True:
+        return Classification("error", "the tree changed while the gate ran")
+    if wrapper == 0:
+        if failed:
+            return Classification("error", "a green gate records failed nodes")
+        if not receipt_written:
+            return Classification("error", "the gate exited 0 without its receipt")
+        return Classification("green", "")
+    if pytest_code in (1, 2) or (isinstance(failed, list) and failed):
+        count = len(failed) if isinstance(failed, list) else "unknown"
+        return Classification("red", f"pytest exited {pytest_code}; failed nodes: {count}")
+    return Classification("error", f"the gate exited {wrapper}: {error or 'no error text'}")
+
+
+def _next_streak(
+    previous: Mapping[str, Any] | None, verdict: str, *, field: str, counted: str
+) -> int:
+    """``field``'s count after a night of ``verdict``: 0 unless the verdict is ``counted``."""
+    if verdict != counted:
+        return 0
+    count = previous.get(field) if previous is not None else 0
+    if type(count) is not int or count < 0:
+        count = 0
+    return count + 1
+
+
+def next_consecutive_skipped(previous: Mapping[str, Any] | None, verdict: str) -> int:
+    """The skipped-night count after a night of ``verdict``; ``previous`` is the last record."""
+    return _next_streak(previous, verdict, field="consecutive_skipped", counted="skipped")
+
+
+def next_consecutive_error(previous: Mapping[str, Any] | None, verdict: str) -> int:
+    """The error-night count after a night of ``verdict``; ``previous`` is the last record."""
+    return _next_streak(previous, verdict, field="consecutive_error", counted="error")
+
+
+def _is_object_id(value: object) -> bool:
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
+
+
+def _parse_time(value: object) -> datetime | None:
+    """An ISO 8601 time that carries a zone, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def validate_status(payload: object) -> list[str]:
+    """Every rule the record breaks, one line each; [] when it is valid."""
+    if not isinstance(payload, dict):
+        return ["the record is not a JSON object"]
+    problems: list[str] = []
+    if payload.get("schema_version") != SCHEMA_VERSION:
+        problems.append(f"schema_version is not {SCHEMA_VERSION}")
+    verdict = payload.get("verdict")
+    if verdict not in VERDICTS:
+        problems.append(f"verdict {verdict!r} is not one of {', '.join(VERDICTS)}")
+    trigger = payload.get("trigger")
+    if trigger not in TRIGGERS:
+        problems.append(f"trigger {trigger!r} is not one of {', '.join(TRIGGERS)}")
+    run_id = payload.get("run_id")
+    if not (isinstance(run_id, str) and _RUN_ID.fullmatch(run_id)):
+        problems.append("run_id is not YYYYMMDD-HHMMSS")
+    commit = payload.get("commit")
+    if commit is not None and not _is_object_id(commit):
+        problems.append("commit is not an object id")
+    for name in ("failed_nodeids", "flake_listed"):
+        value = payload.get(name)
+        if value is not None and not (
+            isinstance(value, list) and all(isinstance(node, str) for node in value)
+        ):
+            problems.append(f"{name} is not a list of node ids")
+    if _parse_time(payload.get("finished_at")) is None:
+        problems.append("finished_at is not an ISO 8601 time with a zone")
+    if not isinstance(payload.get("gate_ran"), bool):
+        problems.append("gate_ran is not a boolean")
+    if not isinstance(payload.get("error"), str):
+        problems.append("error is not a string")
+    for field, counted in _STREAKS:
+        count = payload.get(field)
+        if type(count) is not int or count < 0:
+            problems.append(f"{field} is not a count")
+        elif (verdict == counted) != (count > 0):
+            problems.append(f"{field} does not match the verdict")
+    block = payload.get("map")
+    map_status = block.get("status") if isinstance(block, dict) else None
+    if map_status not in MAP_STATUSES:
+        problems.append(f"map status {map_status!r} is not one of {', '.join(MAP_STATUSES)}")
+    elif map_status in VOUCHED_MAP_STATUSES and verdict != "green":
+        problems.append("a map is vouched on a night that is not green")
+    if verdict == "green":
+        if not _is_object_id(commit):
+            problems.append("a green night names no commit")
+        if payload.get("failed_nodeids") != []:
+            problems.append("a green night records failed nodes")
+        sha = payload.get("receipt_sha256")
+        if not (isinstance(sha, str) and _SHA256.fullmatch(sha)):
+            problems.append("a green night has no receipt sha256")
+    elif verdict == "red" and not _is_object_id(commit):
+        problems.append("a red night names no commit")
+    return problems
+
+
+def _checked_payload(status: NightlyStatus) -> dict[str, Any]:
+    payload = status.payload()
+    problems = validate_status(payload)
+    if problems:
+        raise ValueError("refusing an invalid nightly status: " + "; ".join(problems))
+    return payload
+
+
+def write_status(
+    path: Path,
+    status: NightlyStatus,
+    *,
+    replace: Callable[[Path, Path], None] = os.replace,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Replace ``path`` with ``status`` whole: a reader sees the old record or the new one.
+
+    The temporary file is written in the same directory and fsynced before the replace, and is
+    removed on every path. Windows refuses to replace a file another process holds open (a
+    reader, for milliseconds), so a ``PermissionError`` is retried; any other error propagates.
+    """
+    payload = _checked_payload(status)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8", newline="\n") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(1, _REPLACE_ATTEMPTS + 1):
+            try:
+                replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == _REPLACE_ATTEMPTS:
+                    raise
+                sleep(_REPLACE_PAUSE_SECONDS)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def append_ledger(path: Path, status: NightlyStatus) -> None:
+    """Append ``status`` as one line of the ledger, fsynced. Lines are never rewritten."""
+    payload = _checked_payload(status)
+    line = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() > 0:
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                # A crash mid-append left a torn last line: close it, so it stays one bad
+                # line and this row stays readable.
+                line = "\n" + line
+        handle.write(line.encode("ascii"))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_status(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(record, [])``; ``(None, [])`` when there is no record yet; ``(None, problems)``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, []
+    except (OSError, ValueError) as exc:
+        return None, [f"unreadable: {exc}"]
+    try:
+        payload = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        return None, [f"not JSON: {exc}"]
+    problems = validate_status(payload)
+    if problems:
+        return None, problems
+    return payload, []
+
+
+def read_ledger(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """The valid rows in file order, and how many non-blank lines are not valid rows."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return [], 0
+    rows: list[dict[str, Any]] = []
+    bad = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            bad += 1
+            continue
+        if validate_status(row):
+            bad += 1
+            continue
+        rows.append(row)
+    return rows, bad
+
+
+def last_green(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The newest green row, or None."""
+    for row in reversed(rows):
+        if row.get("verdict") == "green":
+            return row
+    return None
+
+
+def default_state_root(environ: Mapping[str, str]) -> Path | None:
+    """``%LOCALAPPDATA%/ProbOS-gate/nightly``; None when ``LOCALAPPDATA`` is unset."""
+    local = environ.get("LOCALAPPDATA")
+    return Path(local) / "ProbOS-gate" / "nightly" if local else None
+
+
+def describe(payload: Mapping[str, Any], *, now: datetime) -> list[str]:
+    """The lines the command prints for a valid record."""
+    lines = [
+        f"nightly: {payload['verdict']} run={payload['run_id']} trigger={payload['trigger']} "
+        f"commit={payload.get('commit') or 'unknown'} finished={payload['finished_at']} "
+        f"map={payload['map']['status']}"
+    ]
+    if payload["verdict"] == "green" and payload["gate_ran"] is False:
+        lines.append(
+            f"  re-vouched from run {payload.get('vouched_from')}: "
+            "main has not moved since that green night"
+        )
+    if payload["verdict"] == "red":
+        failed = payload.get("failed_nodeids")
+        listed = set(payload.get("flake_listed") or [])
+        if failed is None:
+            lines.append("  failed: unknown (the gate left no failure record)")
+        else:
+            lines.append(f"  failed: {len(failed)}, flake-listed: {len(listed)}")
+            for nodeid in failed[:_LISTED_NODES]:
+                suffix = " (flake-listed)" if nodeid in listed else ""
+                lines.append(f"  FAILED {nodeid}{suffix}")
+            if len(failed) > _LISTED_NODES:
+                lines.append(f"  ... and {len(failed) - _LISTED_NODES} more")
+        lines.append("  a red night: only a revert of the culprit, or a fix gated full, may merge")
+    if payload["verdict"] == "error":
+        lines.append(f"  error: {payload['error']}")
+    skipped = payload["consecutive_skipped"]
+    if skipped >= REPORT_SKIPPED_NIGHTS:
+        lines.append(f"REPORT: {skipped} skipped nights in a row; tell the Captain (not blocking)")
+    errors = payload["consecutive_error"]
+    if errors >= REPORT_ERROR_NIGHTS:
+        lines.append(f"REPORT: {errors} error nights in a row; tell the Captain (not blocking)")
+    finished = _parse_time(payload["finished_at"])
+    if finished is not None and now - finished > STALE_AFTER:
+        hours = int((now - finished).total_seconds() // 3600)
+        lines.append(
+            f"STALE: the last nightly run finished {hours} h ago; "
+            "the task may not be running (not blocking)"
+        )
+    return lines
+
+
+def _say(line: str) -> None:
+    """Print ``line``, writing a character the console's encoding lacks as an escape."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(line.encode(encoding, "backslashreplace").decode(encoding))
+
+
+def main(
+    arguments: Sequence[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    now: datetime | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(
+        description="AD-1391: the nightly full gate's record (--check-merge exits 3 on red)"
+    )
+    parser.add_argument(
+        "--check-merge", action="store_true", help="exit 3 when the last night is red"
+    )
+    parser.add_argument(
+        "--state-root", type=Path, help="default: %%LOCALAPPDATA%%/ProbOS-gate/nightly"
+    )
+    args = parser.parse_args(arguments)
+    root = args.state_root or default_state_root(os.environ if environ is None else environ)
+    if root is None:
+        _say("NIGHTLY STATUS UNREADABLE: LOCALAPPDATA is not set; pass --state-root")
+        return EXIT_UNREADABLE
+    path = root / STATUS_NAME
+    payload, problems = read_status(path)
+    if problems:
+        for problem in problems:
+            _say(f"NIGHTLY STATUS UNREADABLE: {path}: {problem}")
+        return EXIT_UNREADABLE
+    if payload is None:
+        _say(f"nightly: no status at {path} (the nightly has not run); not blocking")
+        return EXIT_OK
+    for line in describe(payload, now=now or datetime.now(timezone.utc)):
+        _say(line)
+    if args.check_merge and payload["verdict"] == "red":
+        _say("check-merge: BLOCKED (the last nightly is red)")
+        return EXIT_RED
+    if args.check_merge:
+        _say("check-merge: not blocked")
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
