@@ -15,12 +15,12 @@
 - `docs/development/engineering-principles.md` `83aaf2954e79777b76c49b6c551f1530b1bd2244` (C-3)
 - `PROGRESS.md` `010daff1ba0cc4988491efa7c2086b03f2e5cddf` (T-1)
 - `DECISIONS.md` `42e37378200af647a62396ad8f75aace8c3e6aa1` (T-2)
-- `tests/test_run_test_gate.py` `2c255183d9ffdb7437bfc8bf6bd4e3a127eb1221` (read, not edited)
+- `tests/test_run_test_gate.py` `2c255183d9ffdb7437bfc8bf6bd4e3a127eb1221` (K-2)
 
 **Number:** AD-1391 is #1968's own number. Nothing new is allocated.
 **Dependencies:** none in code. BF-1030 (#1967, merged as #1983 and #1986) placed the marks and the guard.
 **Slicing:** S3a is split. **S3a1 is this prompt** (the wrapper, its flag, the plugin, the proof, the tests). **S3a2** (`scripts/select_tests.py --gate-balance` reads the serial pass's evidence, section 2, *Readers*) is **not in this batch**: it joins S4b's batch, the first slice that produces serial evidence on a schedule. Until then only a gate run with the flag (the demo gate of section 8) leaves evidence `--gate-balance` misreads. **Batch:** S3a1 shares the batch `ad-1391-s3a-s4a` and its one broad gate with S4a (`prompts/ad-1391-s4-nightly-gate.md`; both are slices of AD-1391); S4a is built first, then S3a1 (section 3). The acceptance measurements (section 8) and any follow-up they trigger are not slices of S3a.
-**Estimated tests:** one new file, `tests/test_ad1391_serial_pass.py`: 15 test functions, **34 collected cases**. One existing test changes one line (K-1, `tests/test_gate_timing.py:362`).
+**Estimated tests:** one new file, `tests/test_ad1391_serial_pass.py`: 15 test functions, **34 collected cases**. Two existing tests change: K-1 (one line, `tests/test_gate_timing.py:362`) and K-2 (`tests/test_run_test_gate.py:3636-3654`, renamed `test_gate_result_ends_with_eight_trailing_optional_fields`: `GateResult` now ends with eight optional fields, the last `serial_pass`).
 **Scope:** the canonical gate wrapper and its pytest plugin, the new test file, one pinned key set, the marker's description in three texts, one bullet in `PROGRESS.md`, three in `DECISIONS.md`, and the regenerated AD ledger pair. Nothing under `src/probos` changes, so the vessel needs no restart. CI (`.github/workflows/ci.yml`) does not change.
 **Line endings:** the working copies of every edited file are CRLF (`git ls-files --eol`: `i/lf w/crlf`); the blocks below are LF, so match after normalising. Create the new test file with LF. All text is ASCII.
 
@@ -109,6 +109,7 @@ A conftest hook that removes an unmarked node is refused exactly as today, with 
 | `scripts/select_tests.py:2128-2270` (`--gate-balance`, CLI only, `:2394`) | the artefact's counts and the parallel gw files, through `_gate_timing.evidence_problems` (`_gate_timing.py:395-445`) | **reports an evidence error for a gate run with the flag** (`serial:gw0` has no file in the parallel directory, and the serial nodes are executed by no parallel worker); a gate without the flag reads as today. A manual diagnostic with no automated consumer; **S3a2**, in S4b's batch (the first slice that runs the flag on a schedule), teaches it the serial directory. |
 | `scripts/select_tests.py:12`, `scripts/_gate_timing.py:4`, `scripts/ci_shards.py:5` | text only | unchanged |
 | `tests/test_run_test_gate.py:3104-3130` | the receipt and artefact key pins | unchanged and asserted again by the new real-run test |
+| `tests/test_run_test_gate.py:3636-3654` | `GateResult`'s field order: the last seven fields optional, every earlier one required | K-2 renames it to eight and adds `serial_pass` (default `None`) |
 | `tests/test_gate_timing.py:352-365` | the worker file key set | K-1 adds `marked_nodeids` |
 | out-of-repository `validate_gate_receipt.py`, `check_bf1006_receipt.py` (named by the design) | the receipt | not read (outside this repository); the receipt they read keeps its keys and meanings, including `junit.totals.tests == collection.totals.nodes` |
 
@@ -149,13 +150,13 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 ## 3. Operation order and commit
 
 0. **Batch order.** S4a is built, reviewed and committed first; S3a1 is built on top of it. The two touch no common file except the trackers (`PROGRESS.md`, `DECISIONS.md`, the ledger pair), whose pairs anchor on S1b2's own lines, so each SEARCH still occurs once; if one does not, it is hard stop 1.
-1. Apply section 5's pairs in order: G-1 to G-4, W-1 to W-22, then section 6's file, K-1, C-1 to C-3. Each SEARCH occurs exactly once at the base (section 13).
+1. Apply section 5's pairs in order: G-1 to G-4, W-1 to W-22, then section 6's file, K-1, K-2, C-1 to C-3. Each SEARCH occurs exactly once at the base (section 13).
 2. Run the focused command (section 6). All pass; `tests/test_ad1391_serial_pass.py` collects 34.
 3. Run `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py -q -n 0 -p no:randomly` once more on its own if step 2 ran them inside a larger command and one failed, to separate a real failure from contention (hard-stop rule 2).
 4. Count the marked nodes: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf893_process_tree.py tests/test_ad1198_cluster_gate.py tests/test_ad1246_long_run_promotion.py tests/test_ad822b_hnsw_validation.py tests/test_bf874_dm_callsign_and_fail_closed.py --collect-only -q -m process_timing -n 0 -p no:randomly`. Record the count for section 8's checks. Expected **41** (6 + 27 + 1 + 1 + 6: the orchestrator's JUnit census of the latest full gate counts 6 nodes in `test_bf874_dm_callsign_and_fail_closed.py`); a different count is reported, not a stop.
 5. Run section 7's mutation campaign.
 6. Apply T-1 and T-2, then regenerate the ledger pair (section 9).
-7. Commit with explicit paths only (never `git add -A`): the two scripts, the new test file, `tests/test_gate_timing.py`, `pyproject.toml`, `tests/test_bf1030_process_timing_marker.py`, `docs/development/engineering-principles.md`, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json`. Run `git diff --cached --stat` first; stop on any unexpected file or one with more than 200 deletions. Message head: `AD-1391 S3a1: serial process_timing pass behind --serial-process-timing (Refs #1968)`.
+7. Commit with explicit paths only (never `git add -A`): the two scripts, the new test file, `tests/test_gate_timing.py`, `tests/test_run_test_gate.py`, `pyproject.toml`, `tests/test_bf1030_process_timing_marker.py`, `docs/development/engineering-principles.md`, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json`. Run `git diff --cached --stat` first; stop on any unexpected file or one with more than 200 deletions. Message head: `AD-1391 S3a1: serial process_timing pass behind --serial-process-timing (Refs #1968)`.
 8. **Orchestrator, not the Builder: the cross-slice check with S4a** (S4a's section 3, step 5, made concrete). Before the batch freezes, the orchestrator confirms, against S4a's `classify_manifest` and this prompt's W-14 and W-15, and records in the batch report:
    - a marked node failing in the serial pass leaves `pytest_exit_code` 1 and lists the node in `failed_nodeids` (the serial-red real-run test asserts both), so S4a reads that night as **red**;
    - a serial pass that pytest ends with exit 2 leaves `pytest_exit_code` 2, so S4a reads it as **red**; a wrapper interrupted during the serial pass records `interrupted: true` and exit 130, which S4a reads as **error**, as it does for the parallel run;
@@ -165,7 +166,7 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 
 **Hard stops** (report to the Architect, do not improvise):
 - a SEARCH that does not occur exactly once;
-- an existing test outside K-1 that fails because of the change (the only intended existing-test change is K-1);
+- an existing test outside K-1 and K-2 that fails because of the change (the only intended existing-test changes are K-1 and K-2);
 - a planted refusal case whose message comes from a rule other than the one its row names (section 6): the fixture breaks two premises, and the Architect fixes the fixture, not the validator;
 - a real-run test with the flag in which the marked nodes ran in the parallel run, or the real-run test without it in which they did not (their `PYTEST_XDIST_WORKER_COUNT` assertion fails).
 
@@ -180,6 +181,7 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 - change the receipt's keys or `_write_success_receipt`, the collection artefact's keys, `GateLock`, admission, preflight, the materialized tree, `_parse_junit`'s rules, or `DEFAULT_WORKERS`;
 - edit `scripts/gate_flake_record.py`, `scripts/_gate_timing.py`, `scripts/select_tests.py` (S3a2), `scripts/gen_file_durations.py`, `scripts/wave-orchestrator.ps1`, `scripts/_ci_shard_pytest_plugin.py`, `scripts/ci_shards.py` or `.github/workflows/ci.yml`;
 - add, remove or narrow any `process_timing` mark, or touch the guard's `PLACED` (section 8 owns the `test_ad1198` question);
+- edit any existing test beyond K-1, K-2 and C-2 (a docstring);
 - change `pyproject.toml` beyond the marker's description (the guard pins `addopts`, `test_bf1030_process_timing_marker.py:118`);
 - rename `--serial-process-timing`, change its default (off), or add any other flag;
 - run the batch's broad gate or the demo gate of section 8 (the orchestrator runs both).
@@ -1346,6 +1348,13 @@ def _lines(path: Path) -> list[Any]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def _serial_paths(manifest_path: Path) -> list[str]:
+    """The run's own ``<stem>-serial*`` names, matched by prefix on the run's stem as the wrapper matches them
+    (``_stray_serial_evidence``). A label may itself hold ``-serial``, so a glob would match the run's every file."""
+    stem = manifest_path.name[: -len(".json")]
+    return sorted(path.name for path in manifest_path.parent.iterdir() if path.name.startswith(f"{stem}-serial"))
+
+
 def _not_run(reason: str, nodes: int, files: list[str]) -> dict[str, Any]:
     return {
         "version": 1,
@@ -1401,6 +1410,7 @@ def test_the_serial_pass_runs_the_marked_nodes_once_on_one_worker_after_the_para
     assert _flag(serial_command, "-m") == "process_timing" and _flag(serial_command, "-n") == "1"
 
     stem = manifest_path.name[: -len(".json")]
+    assert f"{stem}-serial.xml" in _serial_paths(manifest_path), "the prefix match sees the serial pass's own files"
     assert _lines(manifest_path.with_name(f"{stem}.passed.jsonl")) == ALL_NODES, "the record covers both runs"
     assert manifest_path.with_name(f"{stem}.failures.jsonl").read_text(encoding="utf-8") == ""
     assert manifest["failed_nodeids"] == []
@@ -1431,7 +1441,7 @@ def test_a_red_parallel_run_skips_the_serial_pass_and_names_what_it_did_not_run(
 ) -> None:
     repo = _planted_repo(tmp_path, PLAIN_RED, TIMED, WHOLE)
 
-    exit_code, receipt_path, _manifest_path, manifest = _run_gate(gate, repo, monkeypatch, "parallel-red", serial=True)
+    exit_code, receipt_path, manifest_path, manifest = _run_gate(gate, repo, monkeypatch, "parallel-red", serial=True)
 
     assert exit_code == 1 and not receipt_path.exists()
     assert [phase["name"] for phase in manifest["phases"]] == ["preflight", "pytest-full"]
@@ -1439,7 +1449,7 @@ def test_a_red_parallel_run_skips_the_serial_pass_and_names_what_it_did_not_run(
     assert manifest["failed_nodeids"] == ["tests/test_plain.py::test_plain_two"]
     assert manifest["junit_totals"]["tests"] == 3, "the red run keeps its JUnit totals"
     assert "omitted" not in manifest["error"]
-    assert not list((repo / "logs" / "gates").glob("*-serial*"))
+    assert _serial_paths(manifest_path) == []
 
 
 def test_a_run_with_no_marked_node_has_no_serial_pass(
@@ -1483,7 +1493,7 @@ def test_without_the_flag_the_gate_runs_todays_command_and_no_serial_pass(
     assert gw0["marked_nodeids"] == ["tests/test_timed.py::test_timed_marked"] and gw0["removed_nodeids"] == []
     collection = json.loads((repo / receipt["collection"]["path"]).read_text(encoding="utf-8"))
     assert set(collection["worker_execution_counts"]) == {"gw0", "gw1"}
-    assert not list((repo / "logs" / "gates").glob("*-serial*")), "no serial artefact without the flag"
+    assert _serial_paths(manifest_path) == [], "no serial artefact without the flag"
     assert "serial pass" not in manifest["summary"] and "SERIAL PASS" not in console
 
 
@@ -1889,6 +1899,57 @@ REPLACE:
         expected = PRE_EXISTING_KEYS | {"timing", "marked_nodeids"}
 ```
 
+### Section 8b: the `GateResult` field-order pin (`tests/test_run_test_gate.py`)
+
+**K-2** (`tests/test_run_test_gate.py:3636-3654`). W-3 appends an eighth defaulted field, `serial_pass`. The pin is renamed and updated in place, with its history in the docstring (BF-1030 S2b's precedent, `prompts/bf-1030-flaky-tests-and-flake-record.md:2995`). No file reads this node id (section 14).
+
+SEARCH:
+```
+def test_gate_result_ends_with_seven_trailing_optional_fields(gate: ModuleType) -> None:
+    """Formerly ``test_gate_result_ends_with_four_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume``
+    and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967) adds the flake record's three
+    inputs after them. Every earlier field stays required, so no existing constructor changes."""
+    import dataclasses
+
+    fields = dataclasses.fields(gate.GateResult)
+
+    assert all(field.default is dataclasses.MISSING for field in fields[:-7])
+    assert [field.name for field in fields[-7:]] == [
+        "duration_budget",
+        "duration_budget_skipped",
+        "temp_volume",
+        "worker_exit_log_path",
+        "tested_tree",
+        "failed_nodeids",
+        "flake_listed",
+    ]
+    assert [field.default for field in fields[-7:]] == [None] * 7
+```
+REPLACE:
+```
+def test_gate_result_ends_with_eight_trailing_optional_fields(gate: ModuleType) -> None:
+    """Formerly ``test_gate_result_ends_with_seven_trailing_optional_fields`` (before that ``..._four_...``). BF-1006
+    (#1870) added ``temp_volume`` and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967)
+    adds the flake record's three inputs after them; AD-1391 S3a1 (#1968) adds ``serial_pass``, the serial pass's
+    record, last. Every earlier field stays required, so no existing constructor changes."""
+    import dataclasses
+
+    fields = dataclasses.fields(gate.GateResult)
+
+    assert all(field.default is dataclasses.MISSING for field in fields[:-8])
+    assert [field.name for field in fields[-8:]] == [
+        "duration_budget",
+        "duration_budget_skipped",
+        "temp_volume",
+        "worker_exit_log_path",
+        "tested_tree",
+        "failed_nodeids",
+        "flake_listed",
+        "serial_pass",
+    ]
+    assert [field.default for field in fields[-8:]] == [None] * 8
+```
+
 ### Section 9: the marker's description (three texts)
 
 **C-1** (`pyproject.toml`)
@@ -1931,10 +1992,12 @@ refuses a mark without a literal reason. The canonical gate wrapper, called with
 ### The focused command
 
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_serial_pass.py tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py tests/test_gate_timing.py tests/test_ci_shard_pytest_plugin.py tests/test_bf1030_process_timing_marker.py tests/test_bf1030_flake_record.py tests/test_ad1270f_duration_scheduler.py -q -n 0 -p no:randomly
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_serial_pass.py tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py tests/test_gate_timing.py tests/test_ci_shard_pytest_plugin.py tests/test_bf1030_process_timing_marker.py tests/test_bf1030_flake_record.py tests/test_ad1270f_duration_scheduler.py tests/test_standing_orders_layout.py -q -n 0 -p no:randomly
 ```
 
 `tests/test_ad1270f_duration_scheduler.py:1241-1308` hands the validator worker files without `marked_nodeids` (the back-compatible case). `tests/test_run_test_gate.py:1111-1162` is the conftest-removal refusal that must keep its message head.
+
+`tests/test_run_test_gate.py:3636` is K-2's pin. `tests/test_standing_orders_layout.py` checks `engineering-principles.md` (C-3) for section ownership and duplicated sentences.
 
 ## 7. Mutation rows
 
@@ -2041,7 +2104,7 @@ Expected to move: the `PROGRESS.md:<line>` references that T-1's added line shif
 
 ## 10. Diff Reviewer: properties to verify
 
-Scope: the two scripts, the new test file, K-1, C-1 to C-3, the tracker hunks and the ledger pair. Properties:
+Scope: the two scripts, the new test file, K-1, K-2, C-1 to C-3, the tracker hunks and the ledger pair. Properties:
 - **(0) Off by default.** Without `--serial-process-timing`, `main` builds the command the base built (the pin's literal list), passes `serial_process_timing=False` to the proof, which then applies the base's rule (any removal or addition refused; `marked_nodeids` not read), writes no `-serial` artefact, merges nothing, refuses a stray `<stem>-serial*` path with exit 5, and records `serial_pass` with `ran: false` and `reason: "not requested"`. No caller in the repository passes the flag.
 - **(a) Exactly once.** With the flag, across the parallel run and the serial pass, every node of the parallel collection is executed exactly once, and any removal other than exactly the workers' `marked_nodeids` is refused with the existing message head. With nothing marked, the rules equal today's.
 - **(b) The marked set is pytest's, read early.** The plugin reads `get_closest_marker("process_timing")` on the items before its `yield`, so a hook that adds or removes items or marks later cannot change it.
@@ -2064,12 +2127,13 @@ Consumers that must accept the change: every caller of the wrapper without the f
 - `scripts/gate_flake_record.py`, `scripts/_gate_timing.py`, `scripts/gen_file_durations.py`, `scripts/select_tests.py` (S3a2), `scripts/wave-orchestrator.ps1`.
 - What any caller passes: no script, workflow or standing order is changed to pass `--serial-process-timing`; the nightly's use is S4b's, the selected gate's S3b's.
 - S3a2 (`--gate-balance`, S4b's batch), S3b (`--select`, selected receipts, reader refusals), S4 (the nightly), S5 (standing-order text beyond the one false sentence C-3 corrects).
+- Any existing test beyond K-1 (the worker file's keys), K-2 (`GateResult`'s field order) and C-2 (a docstring).
 - Anything under `src/probos` or `config/`. No vessel restart.
 
 ## 12. Acceptance criteria
 
 1. On the base, every pair in sections 5, 8, 9 and the tracking section matches exactly once; the new file is created; the ledger regenerates with `--check` exit 0 and `tests/test_ad1184_ad_ledger.py` passes, the pair moving only as section 9 says.
-2. The focused command passes; `tests/test_ad1391_serial_pass.py` collects 34, including the base-command pin.
+2. The focused command passes; `tests/test_ad1391_serial_pass.py` collects 34, including the base-command pin; the only existing tests changed are K-1, K-2 and C-2's docstring.
 3. S3a-M1 to S3a-M32 are killed as section 7 says.
 4. The marked-node count from section 3, step 4 is recorded.
 5. The broad gate, run without the flag, passes section 8's acceptance item 1; the demo gate, run with it, passes item 2; the cross-slice check with S4a (section 3, step 8) is recorded in the batch report.
@@ -2175,6 +2239,7 @@ Grep "serial-process-timing|serial_process_timing" (repo, logs excluded)   only 
 | W-21 | `_write_console(_duration_budget_line(duration_budget))` (`:2287`) | 1 |
 | W-22 (new, decision A) | `"--dist", choices=("loadfile", "loadscope", "worksteal"), default="loadfile"` (`:1929`) followed by `return parser.parse_args(arguments)` (`:1931`) | 1 (each line occurs once in the file) |
 | K-1 | `expected = PRE_EXISTING_KEYS` (`test_gate_timing.py:362`) | 1 |
+| K-2 | `def test_gate_result_ends_with_seven_trailing_optional_fields` (`test_run_test_gate.py:3636`) | 1 |
 | C-1 | `It changes nothing in today's gates` (`pyproject.toml`) | 1 |
 | C-2 | `The marker changes nothing in` / `today's gates; AD-1391` (`test_bf1030_process_timing_marker.py:4-5`) | 1 |
 | C-3 | `The marker changes nothing in today's gates.` (`engineering-principles.md:53`) | 1 |
@@ -2187,6 +2252,8 @@ Grep "serial-process-timing|serial_process_timing" (repo, logs excluded)   only 
 |---|---|---|---|
 | No S3a name exists yet in the gate scripts | Grep `serial\|marked_nodeids\|_PASSED_SUFFIX\|_SERIAL_\|SerialEvidence\|_merge_junit\|_gate_summary` over `run_test_gate.py`, `_gate_pytest_plugin.py`, `_gate_timing.py`, `gate_flake_record.py`, `wave-orchestrator.ps1` | `wave-orchestrator.ps1:679` ("a serial rerun of a failing node is diagnostic only", unrelated and consistent); `_gate_pytest_plugin.py:202,312` (the plugin's own `_PASSED_SUFFIX`) | yes |
 | No test file named `test_ad1391_serial_pass.py` | Glob `tests/test_ad1391_*` | `tests/test_ad1391_selection_probe.py` only | yes |
+| Only one test pins `GateResult`'s field order or count (added 2026-12-01; the draft searched key-set pins only and missed it) | Grep `dataclasses.fields(gate.GateResult\|GateResult(` over `tests/` | `test_run_test_gate.py:3642` (the pin, K-2); `test_ad1299_s1a_repair_candidate.py:155` and `test_bf1006_gate_worker_exit_log.py:224` construct it by keyword | yes |
+| Nothing reads K-2's node id | Grep `test_gate_result_ends_with\|trailing_optional_fields` over the worktree; durations keyed by file (`tests/fixtures/file_durations.json:1461`); `PLACED` keyed by (file, scope) of marked tests (`test_bf1030_process_timing_marker.py:24-31`) | the test and prompt history only | yes (the Captain's host manifests were not read) |
 | Only one test pins the worker file's key set | Grep `set\(worker\)\|set\(payload\)\|set\(manifest\)` over the four gate test files | `tests/test_gate_timing.py:365` only | yes |
 | No test pins the manifest's full command or phase list in a way the serial phase breaks | Grep `\["command"\]\|\["phases"\]\|\["summary"\]` | `test_run_test_gate.py:834-835, 863, 896, 1616, 1649, 3220, 3371`: none runs a marked test, so none gets a serial phase | yes |
 | Nothing adds the marker in a hook | Grep `process_timing` over `tests/` | decorators and `pytestmark` only; `tests/conftest.py` has none | yes |
@@ -2232,3 +2299,5 @@ External:
 - S3a2 leaves this batch for S4b's; the batch is S4a then S3a1, with the cross-slice check made concrete (section 3, step 8);
 - section 8's acceptance: the path without the flag (pin, broad gate's command, a plus or minus 2-minute noise check), a demo gate with the flag (exit 5 blocks, one rerun for marked-only failures, a 900 s ceiling reported to S4b), and 14 nights after S4b. The orchestrator runs both gates; the Builder runs neither.
 - **Cross-slice findings for S4a (not edited here):** a marked node failing in the serial pass reads red, a serial pass ended by pytest with exit 2 reads red, a proof refusal reads error; `MANIFEST_FIELDS` and S4a's pinned texts are unaffected. S4a needs one amendment: its section 2, *What the nightly imports and what it spawns*, names the spawned command without `--serial-process-timing`; S4b must spawn it with the flag.
+
+**Hard stop (2026-12-01, about 01:55Z; amended by `claude-architect`, same base).** The S3a1 Builder's focused run (2 failed, 504 passed, 1 skipped) stopped at hard stop 2. (1) W-3's eighth trailing optional field broke `test_run_test_gate.py::test_gate_result_ends_with_seven_trailing_optional_fields` (`:3636`). Section 14 had searched for key-set pins but not `dataclasses.fields` pins. K-2 renames the test to `..._eight_...` (BF-1030 S2b's precedent); nothing reads its node id. (2) The without-flag real run's `glob("*-serial*")` matched the run's own files, because its label `serial-off` holds `-serial`. The new helper `_serial_paths` matches by prefix on the run's stem, as `_stray_serial_evidence` does. The parallel-red run uses it too (it held there only because of its label), and the green run asserts the helper sees `<stem>-serial.xml`. The focused command gains `tests/test_standing_orders_layout.py` (C-3's file is one it checks). No script pair, mutation row or property changes; 15 functions and 34 cases stand.
