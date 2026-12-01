@@ -1,7 +1,7 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a and L4b2b1: who may remove a recording, and what the floor, the recording store, the lesson
-service and the lesson port may import (contract D9, A38, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones
-included: the scan reads the syntax tree, not what a run happens to load. A scan that finds nothing proves nothing, so each test
-first shows its scan finding the forms it must catch in a sample, and the real file it is about.
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1 and L4b2b2: who may remove a recording, and what the floor, the recording store, the lesson
+service, the lesson port and the listen beat's pure module may import (contract D9, A38, A94, sections 8 and 15). Every use counts,
+nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a run happens to load. A scan that finds
+nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and the real file it is about.
 """
 
 from __future__ import annotations
@@ -138,6 +138,50 @@ def test_lesson_port_imports_no_skill() -> None:
     store = _imported((SRC / "audio" / "recordings.py").read_text(encoding="utf-8"))
     assert "asyncio" in store  # premise: it is the right file, and the scan reads it
     assert {name.split(".")[0] for name in store} <= stdlib  # so the port still reaches no skill, no router and no tool
+
+
+def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_and_s1s_types() -> None:
+    """The pure module of the listen beat (A94) holds what a finished listen means for the record. It imports the machine and S1's
+    types for typing, never the service that uses it and never a router, so the service can be tested without it and it without
+    the service."""
+    service_or_router = ("probos.skills.violin.lesson", "probos.routers")
+    sample = _imported("from probos.skills.violin.lesson import _LessonBeats\nimport probos.routers.lessons\n")
+    assert _under(sample, service_or_router) == [
+        "probos.routers.lessons", "probos.skills.violin.lesson", "probos.skills.violin.lesson._LessonBeats",
+    ]  # premise: the scan sees both forms of import
+    assert _under(_imported("from probos.skills.violin.lesson_state import Event\n"), service_or_router) == []  # and not its sibling modules
+
+    path = SRC / "skills" / "violin" / "lesson_beats.py"
+    assert path.is_file()
+    source = path.read_text(encoding="utf-8")
+    imported = _imported(source)
+    assert "probos.skills.violin.lesson_state.Event" in imported  # premise: it is the right file, and the scan reads it
+    assert _under(imported, service_or_router) == []
+    allowed = (
+        "probos.skills.violin.lesson_state", "probos.audio.hearing.features", "probos.audio.hearing.listener", "probos.audio.floor",
+    )
+    stdlib = set(sys.stdlib_module_names)
+    others = {name for name in imported if name.split(".")[0] not in stdlib and not _under({name}, allowed)}
+    assert others == set()  # nothing but the standard library, the machine and S1's types (and FloorGrant)
+    assert {name for name in _imported("import numpy\nfrom probos.tools import hearing_tool\n") if name.split(".")[0] not in stdlib and not _under({name}, allowed)} == {
+        "numpy", "probos.tools", "probos.tools.hearing_tool",
+    }  # premise: the rule lets S1's types through and catches the rest
+
+    def runtime_audio_imports(tree: ast.Module) -> set[str]:
+        """The ``probos.audio`` modules a module imports outside an ``if TYPE_CHECKING:`` block."""
+        nested = {id(node) for block in ast.walk(tree) if isinstance(block, ast.If) and ast.unparse(block.test) == "TYPE_CHECKING" for node in ast.walk(block)}
+        return {
+            module
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in nested
+            for module in ([alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""])
+            if module.startswith("probos.audio")
+        }
+
+    assert runtime_audio_imports(ast.parse("from probos.audio.floor import FloorGrant\nif TYPE_CHECKING:\n    from probos.audio.hearing.listener import X\n")) == {
+        "probos.audio.floor",
+    }  # premise: the scan tells a runtime import from a typing one
+    assert runtime_audio_imports(ast.parse(source)) == set()  # S1's types and FloorGrant are imported for typing only
 
 
 def test_a_lesson_refusal_is_frozen_and_carries_a_code_and_a_message() -> None:

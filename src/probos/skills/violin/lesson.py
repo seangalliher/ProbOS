@@ -1,4 +1,4 @@
-"""AD-1378 S2 -- the lesson service (L4b1, L4b2a, L4b2b1; contract sections 3 to 7, 12 and 15).
+"""AD-1378 S2 -- the lesson service (L4b1, L4b2a, L4b2b1, L4b2b2; contract sections 3 to 7, 12 and 15).
 
 ``LessonService`` is the one object the routes, the tools and the wiring talk to. Behind it, ``_LessonHistory`` works on
 lessons that are already written: it lists them, computes progress, removes recordings at the Captain's word, settles the
@@ -8,7 +8,9 @@ pending unlink, a declined capture). ``_LessonBeats`` drives the one lesson that
 its next round, skips its retention check, lets it run out (idle or maximum minutes, checked when it is next touched) and
 answers its snapshot. It also binds her tool calls to it: ``begin_beat`` hands out the ticket of one beat (the recording
 reserved for it, the idle clock reset), ``observe_muted`` says the lesson is paused, and ``offer_note`` is the sentence her tools
-are offered with. The completions of a beat (``complete_listen``, ``complete_play``) join it in L4b2b.
+are offered with. ``complete_listen`` completes a listen: under the lock it reads the mute again, keeps or discards the recording
+and stores the beat, or the failure, in the record; ``complete_play`` joins it in L4b2b3. What a finished listen means for the
+record is ``lesson_beats``'s, in pure functions.
 
 ``<root>/<lesson_id>/lesson.json`` is the authority for every one of those, and it is read through the recording store; the
 Ship's Records entry is rendered from the same state and published after it, never before (D21). This module writes no
@@ -44,6 +46,7 @@ from datetime import datetime, timezone, tzinfo
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 
+from probos.audio.hearing.protocol import RecordingFailed, RecordingWritten
 from probos.audio.recordings import (
     LESSON_ID_RE,
     LessonProblem,
@@ -55,7 +58,9 @@ from probos.audio.recordings import (
     Reservation,
 )
 from probos.events import EventType
+from probos.skills.violin import lesson_beats
 from probos.skills.violin.lesson_record import (
+    CAPTAIN_LABEL,
     FORMAT,
     LABEL,
     SKILL,
@@ -66,7 +71,7 @@ from probos.skills.violin.lesson_record import (
     recording_ref,
     render_lesson,
 )
-from probos.skills.violin.lesson_state import ATTEMPTS, Event, LessonMachine, Refusal, Transition
+from probos.skills.violin.lesson_state import ATTEMPTS, NEXT_SENTENCES, Event, LessonMachine, Refusal, Transition
 from probos.skills.violin.progress import progress as progress_series
 from probos.tools.lesson_port import (
     LESSON_OPEN_NOTE,
@@ -78,6 +83,9 @@ from probos.tools.lesson_port import (
 )
 
 if TYPE_CHECKING:
+    from probos.audio.floor import FloorGrant
+    from probos.audio.hearing.features import HeardPhrase
+    from probos.audio.hearing.listener import ListenOutcome
     from probos.config import LessonsConfig
     from probos.skills.violin.practice_record import CallsignSource, RecordWriter
 
@@ -104,6 +112,7 @@ PAUSE_SENTENCE = (
 _SEEN_BY = "status"  # who saw a pause when it is not named: a route call; the beats name themselves (A82)
 _BEGIN_BEAT = "begin_beat"
 _OBSERVE_MUTED = "observe_muted"
+_COMPLETE_LISTEN = "complete_listen"
 # The beat a lesson waits for in each of its open states: what a pause seen then is recorded against.
 _AWAITED_BEAT = {
     "retention_check": "retention",
@@ -255,6 +264,24 @@ class _Open:
     closing: str | None = None
 
 
+@dataclass
+class _Settled:
+    """What a completion's store work did with its beat's reservation (``_keep_or_discard``), held by the completion that asked for
+    it so that it can still say what happened when the step ended without a move. ``record`` is the lesson record the work found
+    (before the move), ``stale`` that the ticket was not the live slot, ``muted`` the one reading of the mute the call made,
+    ``ref`` the recording ref a taken beat stores, ``committed`` that the sidecar was written (the file is kept),
+    ``discard_failed`` the scrubbed text of a discard that raised (D7's double fault) and ``done`` that the reservation was
+    committed or its discard was asked for: the one of the two it gets."""
+
+    record: dict[str, Any] | None = None
+    stale: bool = False
+    muted: bool = False
+    ref: dict[str, Any] | None = None
+    committed: bool = False
+    discard_failed: str | None = None
+    done: bool = False
+
+
 @dataclass(frozen=True)
 class _Move:
     """One change to the open lesson, built and not yet written: ``after`` is the lesson to hold once ``record`` is written
@@ -270,8 +297,13 @@ class _Move:
 # Builds the move one call makes of the open lesson (``None``) at ``now`` (epoch seconds) with the mute as read; a refusal, no
 # move at all (``None``) or a move.
 _Build = Callable[[_Open | None, float, bool], _Move | LessonRefusal | None]
+# A completion's store work (A103): run under the lock after the expiry and before the build, with the open lesson and the mute as
+# read; what it answers is handed to the build as ``settled``.
+_Prepare = Callable[[_Open | None, bool], Awaitable[Any]]
 _Step = Callable[..., Awaitable[_Move | LessonRefusal | None]]  # ``_LessonBeats._step``, handed to the module's functions
 _NOT_SAVED = LessonRefusal("lesson_not_saved", "The lesson record could not be written, so nothing was changed. Try again.")
+# What a completion tells her when the record of her beat could not be written (A104); the sentence of what comes next follows.
+_NOT_STORED = "The lesson record could not be written, so this beat was not stored."
 # What her tools are refused with while a lesson is open (D12, section 4); a mute is refused with ``PAUSE_SENTENCE``.
 _ELSEWHERE = LessonRefusal("lesson_elsewhere", "A lesson is running in another conversation.")
 _MUTED = LessonRefusal(PAUSED, PAUSE_SENTENCE)
@@ -981,6 +1013,47 @@ def _cleared(current: _Open | None, now: float, muted: bool, *, ticket: BeatTick
     return _Move(dataclasses.replace(current, ticket=None), None, _paused_of(muted), announce=False)
 
 
+def _listened(
+    current: _Open | None,
+    now: float,
+    muted: bool,
+    *,
+    ticket: BeatTicket,
+    settled: _Settled,
+    outcome: ListenOutcome | None,
+    phrases: Sequence[HeardPhrase],
+    result: Mapping[str, Any] | None,
+    floor: FloorGrant | None,
+) -> _Move | None:
+    """The move a finished listen makes of the lesson that holds its ``ticket`` (D6, D7, D20, A88, A102, A105, A107); ``settled`` is
+    what the store work did (``_keep_or_discard``), under the same lock and the same reading of the mute. ``None`` when the ticket
+    is stale: it changes nothing, and ``_step`` settles the mute of the lesson that is live.
+
+    A beat is taken (the machine's ``listen_ok``: the block is stored, the state moves and ``lesson_changed`` follows) only when
+    ``lesson_beats.listen_event`` says so and the discard did not fail; a failure, a mute and a double fault are an entry in the
+    round's ``events`` with the state unchanged and nothing announced. Whichever it is, the slot is cleared, the idle clock reads
+    ``now`` and a mute first seen is one pause, by ``complete_listen`` (built through ``_after``, which settles it)."""
+    if settled.stale or current is None:
+        return None
+    at = _iso_z(now)
+    if settled.discard_failed is not None:
+        event = Event("listen_failed", at=at, status="discard_failed", reason=settled.discard_failed)
+    else:
+        event = lesson_beats.listen_event(outcome, result, phrases, muted=muted, at=at)
+    machine = copy.copy(current.machine)
+    transition = machine.apply(event)
+    assert isinstance(transition, Transition)  # the beat the ticket was handed out for is the one the state still awaits
+    record = _after(current, transition, at, muted=muted, seen_at=at, seen_by=_COMPLETE_LISTEN)
+    taken = event.kind == "listen_ok"
+    if taken:
+        assert result is not None and settled.ref is not None  # a beat is a heard listen, and its file was kept or refused
+        record = lesson_beats.with_listen(record, transition, lesson_beats.listen_block(result, phrases, floor, settled.ref))
+    else:
+        record = lesson_beats.with_failure(record, transition)
+    after = dataclasses.replace(current, machine=machine, record=record, ticket=None, active=now, muted_seen=muted)
+    return _Move(after, record, _paused_of(muted), announce=taken)
+
+
 def _answered(outcome: _Move | LessonRefusal | None, **extra: Any) -> dict[str, Any] | LessonRefusal:
     """What a call answers: its refusal, or the snapshot of the lesson as the call wrote it (as it stands, when the call changed
     nothing in the record, like an End held back), with the ``extra`` fields."""
@@ -1012,14 +1085,16 @@ async def _complete_despite_cancel(work: Coroutine[Any, Any, _T]) -> _T:
     return task.result()
 
 
-async def _discard(recordings: RecordingStore, reservation: Reservation | None) -> None:
+async def _discard(recordings: RecordingStore, reservation: Reservation | None) -> str | None:
     """Discard a reservation that no ticket holds (D7). What was reserved and never written leaves nothing behind; a store that
-    fails is logged and never raised, because the refusal or the cancellation that led here is what the caller has to see."""
+    fails is logged and never raised, because the refusal or the cancellation that led here is what the caller has to see. It
+    answers ``None`` when the store did what was asked, and else the failure's text with every path scrubbed (D7's double fault,
+    which a completion writes into the round's events)."""
     if reservation is None:
-        return
+        return None
     try:
         await recordings.discard_uncommitted(reservation)
-    except Exception:  # tier 2: the beat is refused or taken back whatever the store says
+    except Exception as error:  # tier 2: the beat is refused or taken back whatever the store says
         logger.error(
             "AD-1378 S2: the reservation %s of lesson %s could not be discarded; a file the worker wrote there is adopted as a "
             "kept recording at the next restart (D7)",
@@ -1027,6 +1102,8 @@ async def _discard(recordings: RecordingStore, reservation: Reservation | None) 
             reservation.lesson_id,
             exc_info=True,
         )
+        return recording_ref(None, error=f"{type(error).__name__}: {error}")["reason"]
+    return None
 
 
 async def _begin_unit(
@@ -1068,33 +1145,49 @@ async def _begin_unit(
     return outcome if isinstance(outcome, LessonRefusal) else None
 
 
-async def _give_back(step: _Step, recordings: RecordingStore, ticket: BeatTicket) -> None:
-    """Take back a ticket whose caller was cancelled before it received it, and discard its reservation: nobody will complete
-    it. A failure is logged and never raised, because the caller is re-raising its cancellation.
-
-    The slot's release never depends on a write. When the take-back (``_released``) cannot be written (its pause, or the close
-    it ends the lesson with) or fails, ``_cleared`` clears the slot in memory only: the record stays as last written and a mute
-    not yet recorded is recorded by the next call that reads it. A close the beat held back whose write failed is the exception:
-    its ticket and ``closing`` stay, so the Captain's End is not lost, and the abandoned-ticket bound ends the lesson (as his End
-    if he gave one) at its next check.
-
-    A write task that was itself cancelled makes ``step`` raise ``CancelledError`` in a caller nobody cancelled
-    (``_complete_despite_cancel``); that is a failure of the step like any other. The cleanup runs under ``_run_to_the_end`` and
-    nobody reads its result, so nothing is re-raised."""
+async def _release(step: _Step, ticket: BeatTicket) -> None:
+    """Give ``ticket``'s slot back (A108), whatever the record can be made to say: the two steps and nothing else. A slot's
+    release never depends on a write, so ``_cleared`` follows ``_released`` when that answers a refusal (its pause, or the close it
+    ends the lesson with, could not be written), raises, or has its owned write task cancelled: that cancellation is the
+    ``CancelledError`` ``_complete_despite_cancel`` raises in a caller nobody cancelled, and it is a failure of the step like any
+    other. A cancellation of the caller itself that lands in a step is absorbed the same way, so both steps still run; deciding
+    whether to raise it is the caller's. A take-back that worked is the last step. A close the beat held back whose write failed
+    is the exception: its ticket and ``closing`` stay (``_cleared`` makes no move), so the Captain's End is not lost, and the
+    abandoned-ticket bound ends the lesson at its next check (as his End if he gave one)."""
     for build in (_released, _cleared):
         try:
             outcome = await step(partial(build, ticket=ticket), seen_by=_BEGIN_BEAT)
         except (Exception, asyncio.CancelledError):  # tier 2: the abandoned-ticket bound is the backstop (A88)
             logger.error(
-                "AD-1378 S2: the ticket of lesson %s could not be taken back, or its write was cancelled, after its caller was "
-                "cancelled; the abandoned-ticket bound ends it",
+                "AD-1378 S2: the ticket of lesson %s could not be taken back, or its write was cancelled; the abandoned-ticket bound "
+                "ends it",
                 ticket.lesson_id,
                 exc_info=True,
             )
             continue
         if not isinstance(outcome, LessonRefusal):
             break
-    await _discard(recordings, ticket.reservation)
+
+
+async def _give_back(step: _Step, recordings: RecordingStore, ticket: BeatTicket) -> None:
+    """Take back a ticket whose caller was cancelled before it received it, and discard its reservation: nobody will complete
+    it. A failure is logged and never raised, because the caller is re-raising its cancellation.
+
+    It runs under ``_run_to_the_end`` and nobody reads its result, so it raises nothing, and it absorbs these cancellations:
+    that of an owned write task in a take-back step (``_release``), which makes ``step`` raise ``CancelledError`` in a task
+    nobody cancelled; a real ``cancel()`` of this task landing in a take-back step (``_release``); and a real ``cancel()`` landing
+    in the final discard, which the store finishes before it raises, so the reservation is discarded and the cancellation only
+    logged. The release itself is ``_release``'s (A108): the slot is cleared in memory when its take-back cannot be written."""
+    await _release(step, ticket)
+    try:
+        await _discard(recordings, ticket.reservation)
+    except asyncio.CancelledError:  # the store finishes the discard it was in before it raises: nothing is left of the reservation
+        logger.error(
+            "AD-1378 S2: the clean-up of lesson %s was cancelled while its reservation %s was being discarded; the store finishes "
+            "the call it was in before it raises, so the discard is taken as done",
+            ticket.lesson_id,
+            ticket.reservation.recording_id,
+        )
 
 
 async def _begin_beat(
@@ -1117,6 +1210,130 @@ async def _begin_beat(
         if issued:
             await _run_to_the_end(_give_back(step, recordings, issued[0]))
         raise
+
+
+def _unkept_reason(outcome: ListenOutcome | None, path: str) -> dict[str, str] | str | None:
+    """Why the file a listen reported is not one to keep, in the form ``recording_ref`` takes a reason, or ``None`` when ``outcome``
+    reports a file written at ``path`` (the reserved path, as text, as the worker was asked to write it): the worker's own failure
+    (``{"error", "detail"}``), no report at all, or a file at another path (D7, A102)."""
+    reported = getattr(getattr(outcome, "reply", None), "recording", None)
+    if isinstance(reported, RecordingFailed):
+        return {"error": reported.error, "detail": reported.detail}
+    if reported is None:
+        return "no recording reported"
+    if not isinstance(reported, RecordingWritten) or reported.path != path:
+        return "recording at another path"
+    return None
+
+
+async def _commit_file(
+    recordings: RecordingStore, record: Mapping[str, Any], ticket: BeatTicket, result: Mapping[str, Any] | None
+) -> RecordingMeta | str:
+    """Commit the file of a listen as the recording of its beat (D7, A98): the store's sidecar, or why it could not be written
+    (the beat then stands without its recording)."""
+    try:
+        return await recordings.commit(
+            ticket.reservation,
+            round=ticket.round,
+            beat=ticket.beat,
+            agent_id=record["agent_id"],
+            callsign=record["callsign"],
+            label=CAPTAIN_LABEL,
+            timeline_id=record["timeline_id"],
+            source={"input_label": (result or {}).get("input")},
+        )
+    except Exception as error:  # tier 2: the beat is stored without its recording, and the file is discarded
+        logger.error(
+            "AD-1378 S2: recording %s of lesson %s could not be committed, so its beat is stored without it and the file is discarded",
+            ticket.reservation.recording_id,
+            ticket.lesson_id,
+            exc_info=True,
+        )
+        return str(error) or type(error).__name__
+
+
+async def _keep_or_discard(
+    current: _Open | None,
+    muted: bool,
+    *,
+    recordings: RecordingStore,
+    ticket: BeatTicket,
+    outcome: ListenOutcome | None,
+    phrases: Sequence[HeardPhrase],
+    result: Mapping[str, Any] | None,
+    tz: tzinfo | None,
+    into: _Settled,
+) -> _Settled:
+    """The store work of a finished listen (D7, D20, A87, A102, A105): its file is committed or discarded, once, and ``into`` says
+    which. ``_step`` runs it under the lock, after the expiry and with its one reading of the mute, so a mute that landed after
+    the capture is caught before anything is kept.
+
+    The file is committed only when the listen is a beat taken (``lesson_beats.listen_event``) with no mute at the reading, the
+    worker reported a file written at the reserved path and the store's commit succeeds. Otherwise it is discarded: a beat taken
+    whose file cannot be kept stands, with a ``not_kept`` ref and the reason; a failure, a mute and a stale ticket (the lesson
+    ended, or the slot no longer holds it) keep nothing. A discard that raises (D7's double fault) is logged by ``_discard``
+    and left in ``into.discard_failed`` for the move to write. ``into.done`` is set as soon as the commit has returned or the
+    discard is asked for, so a clean-up that follows a cancellation does not ask the store twice."""
+    into.muted = muted
+    into.stale = current is None or current.ticket is not ticket
+    if current is not None and not into.stale:
+        into.record = current.record
+        if not muted and lesson_beats.listen_event(outcome, result, phrases, muted=False, at=None).kind == "listen_ok":
+            filed: RecordingMeta | Mapping[str, str] | str | None = _unkept_reason(outcome, str(ticket.reservation.path))
+            if filed is None:  # a file at the reserved path: the sidecar, or why it could not be written
+                filed = await _commit_file(recordings, current.record, ticket, result)
+            if isinstance(filed, RecordingMeta):
+                into.committed = into.done = True
+                into.ref = recording_ref(filed, tz=tz)
+                return into
+            into.ref = recording_ref(None, error=filed, tz=tz)
+            logger.warning(
+                "AD-1378 S2: the listen of round %d of lesson %s is a beat, but its recording %s is not kept (%s); the beat stands "
+                "and the file is discarded",
+                ticket.round,
+                ticket.lesson_id,
+                ticket.reservation.recording_id,
+                into.ref["reason"],
+            )
+    into.done = True
+    into.discard_failed = await _discard(recordings, ticket.reservation)
+    return into
+
+
+async def _unstored(step: _Step, recordings: RecordingStore, ticket: BeatTicket, settled: _Settled, *, holding: bool) -> None:
+    """The clean-up of a completion that did not run whole (A104, A108): when its move was not written the ticket cannot stay in
+    the slot (``holding``), so it is released through ``_release`` and an ERROR names the recording; and when the store work never
+    got to the reservation it is discarded, once. A recording that was committed stays: nothing but the Captain removes a file
+    (D7)."""
+    if holding:
+        logger.error(
+            "AD-1378 S2: the record of lesson %s could not be written after the %s of round %d, so the beat was not stored; "
+            "recording %s %s",
+            ticket.lesson_id,
+            ticket.kind,
+            ticket.round,
+            ticket.reservation.recording_id,
+            "was committed and stays; the Captain can delete it" if settled.committed else "was not kept",
+        )
+        await _release(step, ticket)
+    if not settled.done:
+        await _discard(recordings, ticket.reservation)
+
+
+def _feedback_of(settled: _Settled, live: _Open | None, *, stored: bool) -> LessonFeedback:
+    """What a finished listen tells her tool (D12, D22-2, A99, A100, A102, A104): ``recorded`` is true only when the file was
+    committed, and the sentence is the machine's for the state the lesson is in now, or the pause sentence when the mute read
+    at completion, with D21-5's sentence in front of it until the first beat is stored (decided on the record as the work found it,
+    before its own move). A ticket that was stale, or a lesson that has ended, answers the closed sentence and nothing recorded.
+    When the move was not ``stored`` the sentence says so first."""
+    if settled.stale:
+        return LessonFeedback(NEXT_SENTENCES["closed"], recorded=False)
+    if live is None:
+        return LessonFeedback(NEXT_SENTENCES["closed"], recorded=settled.committed)
+    sentence = PAUSE_SENTENCE if settled.muted else live.machine.next_sentence
+    if settled.record is not None:
+        sentence = lesson_beats.lesson_next(settled.record, sentence)
+    return LessonFeedback(sentence if stored else f"{_NOT_STORED} {sentence}", recorded=settled.committed)
 
 
 async def _is_written(recordings: RecordingStore, record: Mapping[str, Any]) -> bool:
@@ -1158,6 +1375,41 @@ async def _persist_lesson(
             exc_info=True,
         )
     return True
+
+
+async def _with_removals(
+    recordings: RecordingStore, record: dict[str, Any], *, tz: tzinfo | None
+) -> tuple[dict[str, Any], RemovalMarks]:
+    """``record`` as the next write should hold it, with the Captain's removals made since it was last written applied (A106, A64
+    rule 3): a copy, so the record a move holds is not changed, and the take records still to mark. The metas are the sidecars of
+    this lesson, by recording id. A store that cannot be listed is a WARNING and the record is written as it is: the sidecar's
+    tombstone is the authority, and the next rewrite applies it."""
+    refreshed = copy.deepcopy(record)
+    try:
+        metas = {meta.recording_id: meta for meta in await recordings.list_recordings(lesson_id=record["lesson_id"])}
+    except Exception:  # tier 2: the write goes ahead unrefreshed
+        logger.warning(
+            "AD-1378 S2: the recordings of lesson %s could not be listed, so its record is written without the removals made since "
+            "it was last written; the next write applies them",
+            record["lesson_id"],
+            exc_info=True,
+        )
+        return refreshed, RemovalMarks(False, ())
+    return refreshed, apply_removals(refreshed, metas, tz=tz)
+
+
+async def _mark_takes(practice_records: TakeRecordMarker, takes: Sequence[TakeMark]) -> None:
+    """Mark the take records of what the Captain removed, each as removed with its figures kept. A failure is logged and never
+    raised: the removal is done, and the take record still shows the recording as kept until a repeat of the request marks it."""
+    for take in takes:
+        try:
+            await practice_records.mark_recording_removed(take.record_path, take.recording_id, at=take.at, note=take.note)
+        except Exception:
+            logger.error(
+                "AD-1378 S2: the take record of recording %s could not be marked as removed; it still shows the recording as kept",
+                take.recording_id,
+                exc_info=True,
+            )
 
 
 class _LessonHistory:
@@ -1437,18 +1689,7 @@ class _LessonHistory:
                 marks = apply_removals(record, metas, tz=self._tz)
                 if marks.changed or any(settled[rid] == "already_removed" for rid in metas):
                     await self._write_lesson(record)
-                for take in marks.takes:
-                    try:
-                        await self._practice_records.mark_recording_removed(
-                            take.record_path, take.recording_id, at=take.at, note=take.note
-                        )
-                    except Exception:
-                        logger.error(
-                            "AD-1378 S2: the take record of recording %s could not be marked as removed; it still shows the "
-                            "recording as kept",
-                            take.recording_id,
-                            exc_info=True,
-                        )
+                await _mark_takes(self._practice_records, marks.takes)
 
     async def _write_lesson(self, record: Mapping[str, Any]) -> bool:
         """The history side's use of the one write path: ``lesson.json`` first, then the entry; ``False`` when ``lesson.json``
@@ -1490,16 +1731,17 @@ class _LessonHistory:
 
 
 class _LessonBeats:
-    """The one open lesson (contract D1, D2, D20; L4b2a, L4b2b1): it starts it, ends it, moves it to its next round, skips its
+    """The one open lesson (contract D1, D2, D20; L4b2a, L4b2b1, L4b2b2): it starts it, ends it, moves it to its next round, skips its
     retention check, lets it run out and answers its snapshot, and it binds her tool calls to it (``begin_beat``,
-    ``observe_muted``, ``offer_note``). L4b2b adds the completions of a beat.
+    ``observe_muted``, ``offer_note``) and completes a listen (``complete_listen``). L4b2b3 adds ``complete_play``.
 
     ``live`` is the open lesson in memory (``None`` when none is open): the other classes read it, and only this one sets it.
-    Every change goes through ``_step``, which holds the shared ``lock`` for the write and for nothing else: what it decides is
-    decided on the lesson as it is when the lock is taken, and the write, the memory and the event are one unit that runs to its
-    end whatever cancels the caller (``_complete_despite_cancel``), so disk and memory never part company. Nothing here is
-    kept from the mute: it is read when it is needed (D20), and ``_Open.muted_seen`` only decides what the record's ``pauses``
-    still lack. The lock is never held while the history is read, the thread is checked or a recording is reserved.
+    Every change goes through ``_step``, which holds the shared ``lock`` for the write (and, for a completion, for its store work
+    first: the commit or the discard of its file, the refresh reads and the take marks, A87) and for nothing else: what it
+    decides is decided on the lesson as it is when the lock is taken, and the write, the memory and the event are one unit that
+    runs to its end whatever cancels the caller (``_complete_despite_cancel``), so disk and memory never part company. Nothing
+    here is kept from the mute: it is read when it is needed (D20), and ``_Open.muted_seen`` only decides what the record's
+    ``pauses`` still lack. The lock is never held while the history is read, the thread is checked or a recording is reserved.
     """
 
     def __init__(
@@ -1507,6 +1749,7 @@ class _LessonBeats:
         *,
         history: _LessonHistory,
         recordings: RecordingStore,
+        practice_records: TakeRecordMarker,
         writer: RecordWriter,
         floor: SpeechSignal,
         hearing: MuteReader,
@@ -1521,6 +1764,7 @@ class _LessonBeats:
     ) -> None:
         self._history = history
         self._recordings = recordings
+        self._practice_records = practice_records
         self._writer = writer
         self._floor = floor
         self._hearing = hearing
@@ -1688,7 +1932,8 @@ class _LessonBeats:
         """What a muted tool call is told about the lesson (D20): ``None`` outside the lesson open for ``agent_id`` in this
         conversation. Otherwise the mute is settled like any call's (a first sighting is one pause, seen by ``observe_muted``,
         with no event and no beat) and the block says the lesson is paused; if the mute has lifted since the tool read it, the
-        block says what comes next instead. Nothing is reserved or recorded."""
+        block says what comes next instead. Either sentence carries D21-5's in front of it until the lesson's first beat is
+        stored (A100). Nothing is reserved or recorded."""
         if not _hers(self.live, agent_id, thread_id):
             return None
         outcome = await self._step(partial(_hushed, agent_id=agent_id, thread_id=thread_id), seen_by=_OBSERVE_MUTED)
@@ -1697,7 +1942,8 @@ class _LessonBeats:
             return None
         # A pause that could not be saved leaves no move to read the mute from: it is read again.
         muted = outcome.paused == PAUSED if isinstance(outcome, _Move) else self._hearing.muted(agent_id)
-        return LessonFeedback(PAUSE_SENTENCE if muted else live.machine.next_sentence, recorded=False)
+        sentence = PAUSE_SENTENCE if muted else live.machine.next_sentence
+        return LessonFeedback(lesson_beats.lesson_next(live.record, sentence), recorded=False)
 
     def offer_note(self, agent_id: str, thread_id: str) -> str | None:
         """The sentence her lesson tools are offered with on this run (D22-1), synchronous and with no I/O: ``LESSON_OPEN_NOTE``
@@ -1709,8 +1955,76 @@ class _LessonBeats:
             return None
         return LESSON_PAUSED_NOTE if self._hearing.muted(agent_id) else LESSON_OPEN_NOTE
 
+    async def complete_listen(
+        self,
+        ticket: BeatTicket,
+        *,
+        outcome: ListenOutcome | None,
+        phrases: Sequence[HeardPhrase],
+        result: Mapping[str, Any] | None,
+        floor: FloorGrant | None = None,
+    ) -> LessonFeedback:
+        """Complete the listen a ticket was handed out for, whatever became of it (D6, D7, D20, A85, A97, A102 to A108): the
+        ``lesson`` block for the tool's result, exactly once per ticket. ``outcome`` and ``result`` are the tool's and may be
+        ``None`` (a cancelled call, or S1 refusing before it listened), ``phrases`` the capped phrases it reports and ``floor``
+        its grant, read here (``None`` records no grant). ``ValueError`` for a ticket that is not a listen's.
+
+        Under the lock, after the lazy expiry and with ``_step``'s one reading of the mute (it makes no second one): a ticket the
+        slot no longer holds has its reservation discarded and is answered that the lesson ended; a mute at the reading discards
+        it, records ``muted_while_listening`` and a pause, and is answered with the pause sentence; a heard phrase with an ok
+        outcome is a beat, stored and the state moved, whether or not its recording is kept (committed only when the worker
+        reported it at the reserved path and the store takes it, else a ``not_kept`` ref with the reason and the file discarded);
+        anything else, and a discard that raises, is an entry in the round's ``events`` with the state unchanged and the file
+        discarded. Every completion of the live ticket resets the idle clock, taken or not.
+
+        The unit is whole whatever cancels the caller (``_settle_beat``). If its record could not be written the slot is released
+        through ``_release``, the state is unchanged, the answer says the beat was not stored and a committed recording stays. A
+        cancellation of the caller is raised once all of that is done; one of the owned write task is only a failed write."""
+        if not isinstance(ticket, BeatTicket) or ticket.kind != "listen":
+            raise ValueError("complete_listen takes the ticket of a listen")
+        task = asyncio.current_task()
+        assert task is not None  # a coroutine runs in a task
+        asked = task.cancelling()  # cancellations asked of the caller before this call are not this call's
+        settled = _Settled()
+        listened = partial(_listened, ticket=ticket, outcome=outcome, phrases=phrases, result=result, floor=floor)
+        keeping = partial(
+            _keep_or_discard,
+            recordings=self._recordings,
+            ticket=ticket,
+            outcome=outcome,
+            phrases=phrases,
+            result=result,
+            tz=self._tz,
+            into=settled,
+        )
+        try:
+            await self._settle_beat(listened, keeping, _COMPLETE_LISTEN)
+        except asyncio.CancelledError:  # the caller's, or the owned write task's: told apart by the count below, after the clean-up
+            pass
+        finally:
+            live = self.live
+            holding = not settled.stale and live is not None and live.ticket is ticket  # the move was not written: the slot still has it
+            if holding or not settled.done:
+                await _unstored(self._step, self._recordings, ticket, settled, holding=holding)
+        if task.cancelling() > asked:
+            raise asyncio.CancelledError
+        return _feedback_of(settled, self.live, stored=not holding)
+
+    async def _settle_beat(
+        self, build: Callable[..., _Move | None], prepare: _Prepare, seen_by: str
+    ) -> _Move | LessonRefusal | None:
+        """One completion's change of the open lesson, whole (A85, A103): its store work and its move are ``_step``'s unit, run to
+        its end in a task of its own whatever cancels the caller meanwhile, so a cancelled caller cannot split the disk from memory;
+        the cancellation is raised once the unit is done. ``seen_by`` names the completion for a pause or an expiry it writes."""
+        return await _complete_despite_cancel(self._step(build, prepare=prepare, seen_by=seen_by))
+
     async def _step(
-        self, build: _Build, *, unless_muted: tuple[str, LessonRefusal] | None = None, seen_by: str = _SEEN_BY
+        self,
+        build: _Build,
+        *,
+        unless_muted: tuple[str, LessonRefusal] | None = None,
+        seen_by: str = _SEEN_BY,
+        prepare: _Prepare | None = None,
     ) -> _Move | LessonRefusal | None:
         """One call's change to the open lesson, whole: under the lock, the lazy expiry (every call starts with it) and then
         ``build``'s move, each written and announced by ``_commit`` as one unit that the caller's cancellation cannot split.
@@ -1725,7 +2039,12 @@ class _LessonBeats:
         way. A refusal ``build`` makes first settles the mute this call saw (a pause in the record, no event, not a beat; an
         unmute seen makes the next mute a new pause) and is then answered; a call whose ``build`` makes no move while a lesson
         is live settles it too, so no builder can read the mute and drop it (A74(j)). A pause the expiry or that settling writes
-        names ``seen_by``, the call that saw it (A82)."""
+        names ``seen_by``, the call that saw it (A82).
+
+        ``prepare`` (A103) is a completion's store work: it is awaited under the lock after the expiry and before ``build``, with
+        the lesson then open and the reading of the mute already made (it adds none), and what it answers is handed to ``build``
+        as ``settled``. A store call must follow the mute reading and precede the move (D20), and the lock is not reentrant, so
+        a completion cannot make it from outside this step."""
         async with self._lock:
             now = self._clock()
             readings: dict[str, bool] = {}
@@ -1747,6 +2066,8 @@ class _LessonBeats:
                 live = self.live
                 if builder is build and unless_muted is not None and self._hearing.muted(unless_muted[0]):
                     move = unless_muted[1]  # a mute that came while the expiry was written: read again, not the memoised reading
+                elif builder is build and prepare is not None:
+                    move = build(live, now, muted, settled=await prepare(live, muted))
                 else:
                     move = builder(live, now, muted)
                 refusal = move if isinstance(move, LessonRefusal) else None
@@ -1764,33 +2085,37 @@ class _LessonBeats:
             return outcome
 
     async def _commit(self, move: _Move) -> bool:
-        """Write the move, hold it in memory and announce it (D1, D21): ``lesson.json`` first, the entry next, then the memory
-        and ``lesson_changed``. ``False`` when ``lesson.json`` could not be written: nothing else happened. ``_step`` runs this
-        to its end whatever cancels the caller. If this task itself is cancelled, the store finishes the write it was in before
-        it raises, so ``lesson.json`` is read back and memory follows what it holds; the entry and the event may then be
-        missing."""
-        record = move.record
-        assert record is not None  # a change of memory only is not written
-        # Seam for L4b2b2 (A64 rule 3, A62, A75): the removal refresh and the verdict refresh of the record happen here, and the refreshed record is both written and held.
+        """Write the move, hold it in memory and announce it (D1, D21): the removals the Captain made since the record was last
+        written applied to it (A106: ``_with_removals``; the refreshed record is what is written, held and announced), then
+        ``lesson.json``, the entry, the memory, ``lesson_changed`` and last the take records those removals name. ``False`` when
+        ``lesson.json`` could not be written: nothing else happened. ``_step`` runs this to its end whatever cancels the caller.
+        If this task itself is cancelled, the store finishes the write it was in before it raises, so ``lesson.json`` is read
+        back and memory follows what it holds; the entry and the event may then be missing."""
+        assert move.record is not None  # a change of memory only is not written
+        # The verdict refresh (A62) joins the removal refresh here in L4b2b3: its result is written and held like this one.
+        record, marks = await _with_removals(self._recordings, move.record, tz=self._tz)
+        after = None if move.after is None else dataclasses.replace(move.after, record=record)
         try:
             written = await _persist_lesson(self._recordings, self._writer, record, tz=self._tz)
         except asyncio.CancelledError:
             if await _is_written(self._recordings, record):
-                self.live = move.after
+                self.live = after
             raise
         if not written:
             return False
-        self.live = move.after
+        self.live = after
         if record["status"] == "closed":
             logger.info("AD-1378 S2: lesson %s ended (%s)", record["lesson_id"], record["ended_by"])
         if move.announce:
             self._emit(EventType.LESSON_CHANGED, lesson_changed_payload(record, paused=move.paused))
+        if marks.changed:
+            await _mark_takes(self._practice_records, marks.takes)
         return True
 
 
 class LessonService:
     """The lesson service's facade (contract D1): the history side (``_LessonHistory``, L4b1) and the lesson that is open
-    (``_LessonBeats``, L4b2a, L4b2b1).
+    (``_LessonBeats``, L4b2a, L4b2b1, L4b2b2).
 
     ``recordings`` is the recording store, ``practice_records`` marks a take's recording removed, ``writer`` publishes the
     Ship's Records entries, ``timeline`` returns the vessel's instance id (``"unknown"`` and empty read as ``None``: crew not
@@ -1834,6 +2159,7 @@ class LessonService:
         self._beats = _LessonBeats(
             history=self._history,
             recordings=recordings,
+            practice_records=practice_records,
             writer=writer,
             floor=floor,
             hearing=hearing,
@@ -1886,9 +2212,26 @@ class LessonService:
         tool runs as S0 and S1 do; another agent's call settles the mute it read of the lesson that is open and answers
         ``None`` too), a ``LessonRefusal`` (``lesson_elsewhere``, ``hearing_muted``, ``busy``, ``out_of_turn``, or
         ``lesson_not_saved`` when the recording, an expiry or a pause it settles could not be written) or a ``BeatTicket``. A
-        muted agent reserves nothing. The beat is completed by ``complete_*``, exactly once for the ticket (they join in
-        L4b2b)."""
+        muted agent reserves nothing. The beat is completed by ``complete_listen`` for a listen (``complete_play`` joins it in
+        L4b2b3), exactly once for the ticket."""
         return await self._beats.begin_beat(agent_id, thread_id, kind)
+
+    async def complete_listen(
+        self,
+        ticket: BeatTicket,
+        *,
+        outcome: ListenOutcome | None,
+        phrases: Sequence[HeardPhrase],
+        result: Mapping[str, Any] | None,
+        floor: FloorGrant | None = None,
+    ) -> LessonFeedback:
+        """Complete the listen a ticket was handed out for (D12), whatever became of it: the ``lesson`` block for the tool's result.
+        The mute is read again under the lock before anything is kept (D20); a heard phrase with an ok outcome is a beat, stored in
+        the lesson record, and its recording is kept only if the worker reported it at the reserved path and the store takes it
+        (``recorded`` says so); every other result, a mute and a ticket the lesson no longer holds discard the file and store
+        no beat. ``outcome`` and ``result`` may be ``None``. Exactly once per ticket, on every exit of the tool: it runs whole
+        whatever cancels the caller. ``ValueError`` for a ticket that is not a listen's."""
+        return await self._beats.complete_listen(ticket, outcome=outcome, phrases=phrases, result=result, floor=floor)
 
     async def observe_muted(self, agent_id: str, thread_id: str) -> LessonFeedback | None:
         """The ``lesson`` block for a muted tool call (D20): ``None`` outside the lesson open for ``agent_id`` in this
