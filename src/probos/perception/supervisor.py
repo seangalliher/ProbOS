@@ -366,7 +366,10 @@ def _ahash_jpeg_bytes(jpeg_bytes: bytes) -> int:
     from PIL import Image  # Pillow is a transitive dep via image processing
 
     img = Image.open(BytesIO(jpeg_bytes)).convert("L").resize((8, 8), Image.NEAREST)
-    pixels = list(img.getdata())
+    # #1905 C1 (F4): getdata() is deprecated since Pillow 12.1 and goes in Pillow 14.
+    # get_flattened_data() returns the same pixels in the same order (as a tuple), so
+    # the hash is unchanged; the core floor pillow>=13.0.0 has it.
+    pixels = img.get_flattened_data()
     avg = sum(pixels) / 64.0
     bits = 0
     for i, p in enumerate(pixels):

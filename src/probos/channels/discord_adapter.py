@@ -76,7 +76,7 @@ class DiscordAdapter(ChannelAdapter):
         except (ImportError, Exception) as exc:
             logger.error(
                 "discord.py failed to load: %s. Install/fix with: "
-                "uv add 'discord.py>=2.0'", exc
+                "uv sync --extra discord", exc
             )
             return
 
