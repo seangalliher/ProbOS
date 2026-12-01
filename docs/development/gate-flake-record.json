@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-11-30",
+  "last_reviewed": "2026-12-01",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -13,7 +13,7 @@
     "issue": 1967,
     "after_commit": "efc50d4b9f2763f19658115c07fcd9adf2a2bd86",
     "required_consecutive_runs": 20,
-    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746)."
+    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. The pairs an entry is first written with are its discovery, not a recurrence; only a later pair of a listed test reopens #1967. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746)."
   },
   "entries": [
     {
@@ -244,6 +244,64 @@
             "label": "ad-1337-1560",
             "started_at": "2026-11-23T22:05:21.772678+00:00",
             "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_reader_is_still_queued_leaves_nothing_running",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 2006,
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1315; the log shows 'the music host did not exit when asked (TimeoutError)' and then 'could not be removed'). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006; the repair direction is to wait for the process to end, up to a bound above the 7.6 s worst case measured, before the removal retries.",
+      "evidence": [
+        {
+          "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
+          "failed": {
+            "manifest": "20261201T090605.481166Z-ad-1391-b2a-1afd8b42a13d-p77296-a2c41fca.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T09:06:05.515398+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 8,
+            "message": "AssertionError: assert ([WindowsPath(...st-dfaq93xn')] == []\n  \n  Left contains one more item: \u001b[0mWindowsPath(\u001b[33m'\u001b[39;49;00m\u001b[33mG:/gate-tmp-ad1391b2ar21/pytest-of-seang/pytest-0/popen-gw2/test_close_while_the_reader_is0/host-tmp/probos-musichost-dfaq93xn\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m)\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff)"
+          },
+          "passed": {
+            "manifest": "20261201T102935.484517Z-ad-1391-b2a-1afd8b42a13d-p101020-3b5fd1f4.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T10:29:35.515462+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_worker_is_being_spawned_leaves_nothing_running",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 2006,
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1286: the worker had ended, poll() was 1, and its directory was still there). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006; the repair direction is to wait for the process to end, up to a bound above the 7.6 s worst case measured, before the removal retries.",
+      "evidence": [
+        {
+          "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
+          "failed": {
+            "manifest": "20261201T082446.584438Z-ad-1391-b2a-1afd8b42a13d-p73048-40303ddd.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T08:24:46.855872+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 8,
+            "message": "AssertionError: assert (1 is not None and [WindowsPath(...st-x_gkebzw')] == []\n +  where 1 = poll()\n +    where poll = <Popen: returncode: 1 args: ['D:\\\\ProbOS\\\\.venv\\\\Scripts\\\\python.exe', '-I',...>.poll\n  \n  Left contains one more item: \u001b[0mWindowsPath(\u001b[33m'\u001b[39;49;00m\u001b[33mG:/gate-tmp-ad1391b2ar11/pytest-of-seang/pytest-0/popen-gw4/test_close_while_the_worker_is0/host-tmp/probos-musichost-x_gkebzw\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m)\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff)"
+          },
+          "passed": {
+            "manifest": "20261201T102935.484517Z-ad-1391-b2a-1afd8b42a13d-p101020-3b5fd1f4.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T10:29:35.515462+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
             "workers": 3
           }
         }
