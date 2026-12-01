@@ -22,6 +22,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *D17, she is told the state.* Each run the offered definition carries a service-written sentence saying whether hearing is on or muted (AD-1163's mechanism); every result carries `hearing` and `input_read`; a muted refusal is its own status, never `nothing_heard`.
 - *Reversal.* Hearing is off by default (`hearing.enabled`), so reverting the merge changes nothing for a vessel that never enabled it. The one change to existing behaviour, `ProfileStore._persist`'s rollback, is a bug fix that reverts alone.
 
+### BF-1035 -- the music host client waits for a killed worker to end before it removes the worker's directory (2026-12-01, #2006)
+
+- *Scope.* `src/probos/audio/expressive/host_client.py` (`_END_WAIT_S`, `_REMOVE_TRIES` from 10 to 100, `_Worker.release`, the docstrings of `_remove_directory` and `close`) and `tests/test_ad1378_s0_host_client.py`. Contract `prompts/bf-1035-host-client-removal-wait.md`.
+- *Wait on the process, then on the removal.* `TerminateProcess` returns before the process has ended, and the worker's stderr file stays held until it has. `Popen.wait` waits on the process handle and returns the moment it ends. So `release` waits up to 15 s, above the worst end measured (about 9.6 s from the kill under 64 concurrent spawners, `churn.py`). Even after the end, the real worker's stderr file stayed held for up to about 1.8 s under 8 spawners, and the first candidate's 10 x 0.05 s retries failed 16 of 30 runs. So the retries run 100 x 0.05 s, at least 5 s (2 s failed 2 of 30 runs; 5 s passed 30 of 30). Rejected:
+  - `execution.isolation.remove_workdir`: a blind sleep backoff on the removal, and warnings that name the sandbox.
+  - A poll loop.
+  - Raising `_REAP_S`: it also sets the reader's reap and patience.
+  - One deadline for the wait and the retries: a slow end would spend the hold's budget.
+  - Delete sharing on the stderr file: a Windows-only path, and holders other than the worker remain.
+  - Removing the directory after `close` returns: it needs its own lifecycle.
+- *Cost.* Only when a killed worker is slow to end, or its directory stays held. When the worker's output pipe closes, `close` blocks up to about 26 s instead of 8.5 s; shutdown calls it on the event loop. If the reader was still queued, it is 22 s instead of 4.5 s. If the worker never ends, the directory may be left, and the warnings name the process and the directory. When the pipe stays open, `close` reaches its final `executor.shutdown(wait=True)` after up to about 28 s instead of 10.5 s. That join then waits for the reader with no bound, before and after this change. The join is pre-existing, not changed here, and recorded on #1968 and #2006. A directory held by something other than the worker costs about 5 s instead of 0.5 s before the warning.
+- *The hearing listener is not changed.* `listener.py` retries the same way after a 2 x 2.0 s reap, about 4.5 s, also under the 9.6 s measured. Its `_release` is also called on the event loop (`listener.py:263`), so a longer wait there needs that call moved off the loop first. That is a change to the AD-1378 lane's module, which its open branch is editing, and no gate has failed on it. It is offered to that lane on #2006 and #1935.
+- *Reversal.* Revert the commit.
+
 ### BF-1008 batch H -- desktop/: Node 22.12 or newer, electron-builder removed, then get-windows 10.0.0 and electron 45.5.0, one major version per slice, and vite 6.4.6 (2026-11-29, #1881)
 
 - *Scope.* `desktop/package.json` (an `engines` field, one removal, two ranges), `desktop/package-lock.json` in five slices, three Node lines in `docs/`, one run step in `docs/getting-started/desktop.md` and one comment in `.github/workflows/ci.yml`. Contract `prompts/bf-1008-batch-h-desktop.md`.
