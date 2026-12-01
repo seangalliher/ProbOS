@@ -1,4 +1,4 @@
-"""AD-1378 S2 -- the lesson service (L4b1 to L4b2b3b2; contract sections 3 to 7, 12 and 15).
+"""AD-1378 S2 -- the lesson service (L4b1 to L4b2b4; contract sections 3 to 7, 12 and 15).
 
 ``LessonService`` is the one object the routes, the tools and the wiring talk to. Behind it, ``_LessonHistory`` works on
 lessons that are already written: it lists them, computes progress, removes recordings at the Captain's word, settles the
@@ -10,11 +10,13 @@ answers its snapshot. It also binds her tool calls to it: ``begin_beat`` hands o
 reserved for it, the idle clock reset), ``observe_muted`` says the lesson is paused, and ``offer_note`` is the sentence her tools
 are offered with. ``complete_listen`` completes a listen: under the lock it reads the mute again, keeps or discards the recording
 and stores the beat, or the failure, in the record, and a heard model is measured against her attempt there too; ``complete_play``
-does the same for a play, measuring her attempt against the phrase she heard and her retry against the model, naming the path of
-the take's record in the beat's block and applying, in the same write, a close the Captain's End or an expiry held back while she
-played (A118). Both complete through the one skeleton ``_settle_beat``, which is handed the plan of its beat (A113). What a
-finished beat means for the record, and what a beat measures, is ``lesson_beats``'s, in pure functions. A verdict still pending
-is refreshed from its take record whenever a lesson record is rewritten (A62).
+does the same for a play, measuring her attempt against the phrase she heard, her retry against the model and the play of the
+retention check against the previous lesson's last model heard, else its last phrase, which the start carried in memory when
+the lesson carries one (A90, A124). It names the path of the take's record in the beat's block and applies, in the same write,
+a close the Captain's End or an expiry held back while she played (A118). Both complete through the one skeleton
+``_settle_beat``, which is handed the plan of its beat (A113). What a finished beat means for the record, and what a beat
+measures, is ``lesson_beats``'s, in pure functions. A verdict still pending is refreshed from its take record whenever a lesson
+record is rewritten (A62).
 
 ``<root>/<lesson_id>/lesson.json`` is the authority for every one of those, and it is read through the recording store; the
 Ship's Records entry is rendered from the same state and published after it, never before (D21). This module writes no
@@ -227,6 +229,12 @@ class HistoryCheck:
     counts this crew's lessons on it. ``earlier_crews`` is the same for the lessons of other or no timeline (``lessons``,
     ``last_at``, ``last_date``, ``callsign``). ``retention_unavailable`` is the reason when a newer record that could not be
     read means the previous lesson is not known. ``reconcile`` is what the boot-time reconcile settled since boot.
+
+    ``retention_model`` is what the retention check is measured against, kept in the open lesson's memory only (A90): the notes
+    of the block that ``previous["retention_against"]`` names, as ``{"against": {"lesson_id", "round", "beat", "listen_id"},
+    "heard": [...]}`` with ``heard`` a copy of the stored list. It is ``None`` exactly when ``previous`` is ``None`` or has
+    nothing to check against, and ``as_dict()`` leaves it out: ``start`` copies that whole into the lesson record's
+    ``start_check``, which never holds what she heard.
     """
 
     ok: bool
@@ -236,9 +244,12 @@ class HistoryCheck:
     earlier_crews: dict[str, Any]
     retention_unavailable: str | None
     reconcile: dict[str, list[str]]
+    retention_model: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {**dataclasses.asdict(self), "findings": list(self.findings)}
+        record = dataclasses.asdict(self)
+        del record["retention_model"]  # memory only: what this returns is the record's start_check, and lesson.json holds that
+        return {**record, "findings": list(self.findings)}
 
 
 @dataclass(frozen=True)
@@ -263,8 +274,11 @@ class _Open:
     whether the mute now in force has been written into the record's ``pauses`` (a mute is read afresh whenever it is needed,
     D20). ``ticket`` is the beat she has begun and not yet completed (at most one; memory only), and only a beat moves ``active``,
     so while it is out ``active`` is when it began. ``closing`` is the close a play in progress held back, the machine's event
-    (``captain_end`` or ``expired``) that completing the play applies (A88); a listen in progress holds nothing back. Never
-    changed in place: a change builds the next ``_Open``, so what a write is serialising is never altered under it."""
+    (``captain_end`` or ``expired``) that completing the play applies (A88); a listen in progress holds nothing back.
+    ``retention_model`` is what the retention check is measured against (``HistoryCheck.retention_model``): set at the start, and
+    only when the lesson begins in its retention check, then never replaced, cleared or written (A90: memory only, so it is not
+    rebuilt after a restart, which closes the lesson, A64 rule 4). Never changed in place: a change builds the next ``_Open``, so
+    what a write is serialising is never altered under it."""
 
     lesson_id: str
     machine: LessonMachine
@@ -274,6 +288,7 @@ class _Open:
     muted_seen: bool = False
     ticket: BeatTicket | None = None
     closing: str | None = None
+    retention_model: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -527,15 +542,34 @@ def _rounds_completed(record: Mapping[str, Any]) -> int:
     return sum(1 for item in record.get("rounds") or () if isinstance(item, Mapping) and item.get("completed") is True)
 
 
-def _retention_against(record: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The beat a retention check measures against: the last model she heard, else the last phrase (D3); ``None`` if none."""
+def _retention_source(record: Mapping[str, Any]) -> tuple[dict[str, Any], Mapping[str, Any]] | None:
+    """The beat a retention check measures against, and its block: the last model she heard, else the last phrase (D3); ``None``
+    if there is none. Only a block that holds notes counts. The one finder of both what the start check names
+    (``_retention_against``) and what the lesson holds in memory (``_retention_model``), so the two never disagree."""
     rounds = [item for item in record.get("rounds") or () if isinstance(item, Mapping)]
     for beat in ("model", "phrase"):
         for item in reversed(rounds):
             block = item.get(beat)
             if isinstance(block, Mapping) and block.get("heard"):
-                return {"lesson_id": record["lesson_id"], "round": item.get("round"), "beat": beat}
+                return {"lesson_id": record["lesson_id"], "round": item.get("round"), "beat": beat}, block
     return None
+
+
+def _retention_against(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The beat a retention check measures against: the last model she heard, else the last phrase (D3); ``None`` if none."""
+    found = _retention_source(record)
+    return None if found is None else found[0]
+
+
+def _retention_model(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a retention check measures against, for the lesson's memory only (A90): the block ``_retention_against`` names as
+    ``{"against": {"lesson_id", "round", "beat", "listen_id"}, "heard": [...]}``, with ``heard`` a deep copy of the stored list;
+    ``None`` when ``_retention_against`` is ``None``."""
+    found = _retention_source(record)
+    if found is None:
+        return None
+    against, block = found
+    return {"against": {**against, "listen_id": block.get("listen_id")}, "heard": copy.deepcopy(block["heard"])}
 
 
 def _text(value: object) -> str | None:
@@ -723,7 +757,8 @@ def _stasis_before(stasis_s: float, previous: Mapping[str, Any] | None, built_at
 
 def _retention_of(check: HistoryCheck, *, wanted: bool) -> dict[str, Any] | None:
     """The record's retention block at the start (D3, D15, D21-5), measuring nothing: ``None`` when the Captain turned the check
-    off; ``pending`` when this crew has a previous lesson on the phrase with a model or phrase to measure against; else
+    off; ``pending`` when this crew has a previous lesson on the phrase with a model or phrase to measure against, with the
+    ``events`` that a failed retention play is recorded in (A91: the check is no round, so no round holds them); else
     ``not_applicable`` with the reason."""
     if not wanted:
         return None
@@ -740,6 +775,7 @@ def _retention_of(check: HistoryCheck, *, wanted: bool) -> dict[str, Any] | None
             "previous_lesson_id": previous["lesson_id"],
             "against": dict(previous["retention_against"]),
             "given": "phrase label only",
+            "events": [],
         }
     return {"status": "not_applicable", "reason": reason}
 
@@ -809,7 +845,9 @@ def _after(
     before the transition and seen by ``seen_by`` (the call that read it); ``seen_at`` is when the call read it, which may follow
     ``at`` (an expiry ends at its deadline). The open round (the one with no ``closed_by``) is closed as the transition says (and is
     ``completed`` when the retry closes it, A112, or when it already was), a skipped retention check is marked, the next round is
-    opened and, when the lesson ends, ``status``, ``ended_by`` and ``ended_at`` say so.
+    opened and, when the lesson ends, ``status``, ``ended_by`` and ``ended_at`` say so. A round is opened only for a round
+    number above 0: round 0 is the retention check, no round (A124), and what a failed retention play leaves is for
+    ``lesson_beats.with_failure`` to put in the retention block's own events (A91).
     """
     after = copy.deepcopy(dict(current.record))
     rounds = after["rounds"]
@@ -825,7 +863,7 @@ def _after(
     after["state"] = transition.state
     if transition.state == "closed":
         after.update(status="closed", ended_by=transition.ended_by, ended_at=at)
-    elif not any(item["round"] == transition.round for item in rounds):
+    elif transition.round > 0 and not any(item["round"] == transition.round for item in rounds):
         rounds.append(_round_opened(transition.round, at))
     after["summary"] = {**after["summary"], "rounds_completed": _rounds_completed(after)}
     return after
@@ -833,7 +871,8 @@ def _after(
 
 def _snapshot_of(record: Mapping[str, Any], paused: str | None) -> dict[str, Any]:
     """The snapshot (section 10): the ``lesson_changed`` payload plus the label, the start and the last measurement (A122: the
-    figures of the newest round that holds some, derived from the record, ``None`` until a beat measures)."""
+    figures of the newest round that holds some, else the retention check's as round 0, derived from the record; ``None`` until a
+    beat measures)."""
     return {
         **lesson_changed_payload(record, paused=paused),
         "phrase_label": record["phrase_label"],
@@ -1120,21 +1159,18 @@ def _played(
 
     A beat is taken (the machine's ``play_ok``: the block is stored, the state moves and ``lesson_changed`` follows) only when
     ``lesson_beats.play_event`` says so and the discard did not fail; a failure, a mute and a double fault are an entry in the
-    round's ``events`` with the state unchanged and nothing announced. The block names the take (``take_id`` and the path of its
-    ``record``, ``None`` for a play with no take or whose path could not be made) and holds the figures and the recording ref
-    the store work made (``settled``). A retry also sets the verdict of the round it has just closed, pending, and only when
-    there is a path to read it from (A125). Whichever it is, the slot is cleared, the idle clock reads ``now`` and a mute first
-    seen is one pause, by ``complete_play`` (built through ``_after`` or ``_released``, which settle it).
-
-    A retention ticket is no beat of a round until L4b2b4: the file is discarded (a discard that raises leaves it for the next
-    restart) and the slot is released in memory with no event, so that no round 0 is made (A124). A close the Captain's End or
-    an expiry held back while she played is applied by this very move (A118): the beat is stored first, then one ``_control``
-    ends the lesson, so there is one record, ``ended_at`` is the completion time, ``lesson_changed`` follows once and the mute
-    is not seen twice (the beat's own move settled it)."""
+    ``events`` of the round (of the retention block, for the retention check) with the state unchanged and nothing announced. The
+    block names the take (``take_id`` and the path of its ``record``, ``None`` for a play with no take or whose path could not be
+    made) and holds the figures and the recording ref the store work made (``settled``). A retry also sets the verdict of the round
+    it has just closed, pending, and only when there is a path to read it from (A125). The retention check's play goes this way
+    too (A124): its ``play_ok`` stores the block in the retention block (``status: "measured"``) and opens round 1, and a failure
+    leaves the lesson in ``retention_check``, round 0, with no round made (``_after`` opens none for round 0). Whichever it is,
+    the slot is cleared, the idle clock reads ``now`` and a mute first seen is one pause, by ``complete_play`` (built through
+    ``_after``, which settles it). A close the Captain's End or an expiry held back while she played is applied by this very move
+    (A118): the beat is stored first, then one ``_control`` ends the lesson, so there is one record, ``ended_at`` is the completion
+    time, ``lesson_changed`` follows once and the mute is not seen twice (the beat's own move settled it)."""
     if settled.stale or current is None:
         return None
-    if ticket.beat == "retention":
-        return _released(dataclasses.replace(current, active=now), now, muted, ticket=ticket, seen_by=_COMPLETE_PLAY)
     at = _iso_z(now)
     if settled.discard_failed is not None:
         event = Event("play_failed", at=at, status="discard_failed", reason=settled.discard_failed)
@@ -1372,7 +1408,7 @@ async def _commit_file(
             timeline_id=record["timeline_id"],
             source=source,
         )
-    except Exception as error:  # tier 2: the beat is stored without its recording, and the file's discard follows (D7)
+    except Exception as error:  # tier 2: the commit failed; the file's discard is requested next (D7)
         logger.error(
             "AD-1378 S2: recording %s of lesson %s could not be committed, so its beat is stored without it and the file is discarded",
             ticket.reservation.recording_id,
@@ -1411,6 +1447,20 @@ def _play_measured(record: Mapping[str, Any], *, ticket: BeatTicket, notes: Sequ
         return None
     against = {"lesson_id": ticket.lesson_id, "round": ticket.round, "beat": beat, "listen_id": block.get("listen_id")}
     return lesson_beats.measure(lesson_beats.heard_phrase(heard), notes, against)
+
+
+def _retention_measured(
+    record: Mapping[str, Any], *, model: Mapping[str, Any] | None, notes: Sequence[Any]
+) -> dict[str, Any] | None:
+    """The measured block of the retention check's play (A90, A116): the ``notes`` she played from memory against the heard
+    phrase of ``model``, what the lesson carried from its start (``_Open.retention_model``, not the ``record`` it is handed: the
+    previous lesson's notes are not in this one), as ``lesson_beats.measure`` makes it; ``against`` is the model's own (the
+    previous lesson, its round, ``model`` or ``phrase``, and the ``listen_id`` of that block). ``None``, with no log, when there is
+    no model, which is no measurement. A ``heard`` that is not a heard phrase raises, and ``_figures`` makes that an ERROR and
+    ``None``: the beat stands with ``measured`` null (A114)."""
+    if model is None:
+        return None
+    return lesson_beats.measure(lesson_beats.heard_phrase(model["heard"]), notes, model["against"])
 
 
 def _figures(
@@ -1511,8 +1561,8 @@ def _listen_plan(
     (``_keep_or_discard``), with everything derived from the tool's report. ``taken`` is the listen's pure predicate read at
     ``muted=False``, ``unkept`` is why the file it reported is not one to keep, the sidecar's ``source`` is the input the tool read,
     and only the model beat measures (her attempt against the model she has just heard). ``_settle_beat`` calls it inside its
-    clean-up, so a derivation that raises leaves no ticket in the slot and no reservation held, the file discarded unless that
-    discard raises (D7's double fault, which leaves the file for the next restart to adopt), and is then the caller's."""
+    clean-up, so a derivation that raises releases the slot, asks the store to discard the reservation once (a discard that raises
+    is D7's double fault: the file stays for the next restart to adopt) and is then the caller's."""
     listened = partial(_listened, ticket=ticket, outcome=outcome, phrases=phrases, result=result, floor=floor)
     measuring = partial(_attempt_vs_model, ticket=ticket, phrases=phrases, result=result)
     keeping = partial(
@@ -1544,16 +1594,18 @@ def _play_plan(
 ) -> tuple[Callable[..., _Move | LessonRefusal | None], _Prepare]:
     """The plan of a finished play (A113): the move it makes of the lesson (``_played``) and its store work
     (``_keep_or_discard``), with everything derived from the tool's report. ``taken`` is the play's pure predicate read at
-    ``muted=False``, and only the attempt and the retry are beats of a round; ``unkept`` is why the file the host reported is not
-    one to keep. The sidecar names the voice (``agent_label`` of the callsign of ``live``, the lesson as it stands before the
-    step: the label only names it, and a stale ticket commits nothing) and its ``source`` is the instrument, its state and the
-    take, each ``None`` for a play with no take (A125: the commit is not skipped). The attempt is measured against the phrase
-    she heard and the retry against the model (``_play_measured``); the retention beat measures nothing. The path of the take's
-    record is made here, guarded: it is not asked for when there is no take (A80), and one that cannot be made is a WARNING and
-    ``None`` (A127): the beat stands without it. ``_settle_beat`` calls this inside its clean-up, so a derivation that raises
-    leaves no ticket in the slot and no reservation held, the file discarded unless that discard raises (D7's double fault, which
-    leaves the file for the next restart to adopt), and is then the caller's."""
-    in_round = ticket.beat in lesson_beats.PLAYED_BEATS  # the retention beat is no beat of a round until L4b2b4
+    ``muted=False``, the same for every beat she plays (the retention check's, the attempt's and the retry's); ``unkept`` is why
+    the file the host reported is not one to keep. The sidecar names the voice (``agent_label`` of the callsign of ``live``, the
+    lesson as it stands before the step: the label only names it, and a stale ticket commits nothing) and its ``source`` is the
+    instrument, its state and the take, each ``None`` for a play with no take (A125: the commit is not skipped). The attempt is
+    measured against the phrase she heard and the retry against the model (``_play_measured``), and the retention check's play
+    against the previous lesson's last model heard, else its last phrase, which the lesson carried from its start
+    (``_retention_measured``): that is read from ``live`` when it is the ticket's lesson, else there is none. A lesson never
+    changes what it carried, so this is what the step meets, and a stale ticket measures nothing. The path of the take's record
+    is made here, guarded: it is not asked for when there is no take (A80), and one that cannot be made is a WARNING and ``None``
+    (A127): the beat stands without it. ``_settle_beat`` calls this inside its clean-up, so a derivation that raises releases the
+    slot, asks the store to discard the reservation once (a discard that raises is D7's double fault: the file stays for the next
+    restart to adopt) and is then the caller's."""
     record_path = None
     if take is not None:
         try:
@@ -1579,15 +1631,20 @@ def _play_plan(
     source: dict[str, Any] = {"instrument": None, "state_sha256": None, "take_id": None}
     if take is not None:
         source = {"instrument": take.host.instrument, "state_sha256": take.host.state_sha256, "take_id": take.take_id}
+    if ticket.beat == "retention":
+        model = live.retention_model if live is not None and live.lesson_id == ticket.lesson_id else None
+        measuring = partial(_retention_measured, model=model, notes=phrase.notes)
+    else:
+        measuring = partial(_play_measured, ticket=ticket, notes=phrase.notes)
     keeping = partial(
         _keep_or_discard,
         recordings=recordings,
         ticket=ticket,
-        taken=in_round and lesson_beats.play_event(outcome, muted=False, at=None).kind == "play_ok",
+        taken=lesson_beats.play_event(outcome, muted=False, at=None).kind == "play_ok",
         unkept=_unkept_play(getattr(outcome, "recording", None), str(ticket.reservation.path)),
         label=agent_label(live.record["callsign"]) if live is not None else "",
         source=source,
-        measure=partial(_play_measured, ticket=ticket, notes=phrase.notes) if in_round else None,
+        measure=measuring,
         tz=tz,
         into=settled,
     )
@@ -1626,7 +1683,8 @@ def _feedback_of(settled: _Settled, live: _Open | None, ticket: BeatTicket, *, s
     closed sentence, and a file that was committed stays ``recorded``; so does a lesson that still holds a close (``closing``: a
     held close whose write and release both failed keeps its ticket, and ``begin_beat`` is busy until the abandoned-ticket bound
     ends it). Whenever the move was not ``stored`` the sentence says so first, whatever follows it. ``measured`` is the figure
-    the work made, if any (A110): the listen of the model and the plays of the attempt and the retry make one."""
+    the work made, if any (A110): the listen of the model and the plays of the attempt, the retry and the retention check make
+    one."""
     if settled.stale:
         return LessonFeedback(NEXT_SENTENCES["closed"], recorded=False)
     if live is None or live.lesson_id != ticket.lesson_id or live.closing is not None:
@@ -1642,12 +1700,12 @@ def _feedback_of(settled: _Settled, live: _Open | None, ticket: BeatTicket, *, s
 
 def _lesson_fields(settled: _Settled, ticket: BeatTicket, take: Take | None) -> TakeLessonFields | None:
     """What the take record keeps of the lesson its play was in (A78, A117), for ``close_take(lesson=)``: ``None`` when there is
-    no take, the ticket was stale or the beat is the retention beat, which no round holds. Otherwise the round, the session (the
-    lesson) and, only for a block that stood, the figures and the recording ref the store work made (``settled``): the double
-    fault sets the ref before its discard fails and its move is a failure, so a block that did not stand has no figures and no
-    recording, like a mute or a failure. They are the take record's whether or not the lesson's own write succeeded: the take
-    record is S0's authority and the figures are true."""
-    if take is None or settled.stale or ticket.beat not in lesson_beats.PLAYED_BEATS:
+    no take or the ticket was stale. Otherwise the round (``{"lesson_id", "round", "beat"}``: the retention check's is round 0 and
+    ``retention``), the session (the lesson) and, only for a block that stood, the figures and the recording ref the store work
+    made (``settled``): the double fault sets the ref before its discard fails and its move is a failure, so a block that did not
+    stand has no figures and no recording, like a mute or a failure. They are the take record's whether or not the lesson's own
+    write succeeded: the take record is S0's authority and the figures are true."""
+    if take is None or settled.stale:
         return None
     stood = settled.ref is not None and settled.discard_failed is None
     return TakeLessonFields(
@@ -1913,7 +1971,8 @@ class _LessonHistory:
         """The read half of the start-of-session check, which L4b2's ``start`` calls (it is not a facade method: the facade
         keeps to its 15). It repairs, adopts, rewrites and removes nothing of its own, and a finding blocks nothing. It reads
         the store's listing, and the listing finishes what the Captain already decided (a pending unlink, a declined capture):
-        that is the store's, not a finding and not a change the check chose."""
+        that is the store's, not a finding and not a change the check chose. The notes her retention check is measured against
+        come from the record of the previous lesson it has already loaded (this crew's only)."""
         loaded = await self._load()
         current = self.current_timeline()
         mine = [r for r in loaded.records if r["agent_id"] == agent_id and r["phrase_key"] == phrase_key]
@@ -1930,6 +1989,7 @@ class _LessonHistory:
             earlier_crews=_earlier_of(earlier, self._tz),
             retention_unavailable=_retention_unavailable(unclear, previous),
             reconcile=self._since_boot.as_dict(),
+            retention_model=None if previous is None else _retention_model(previous),
         )
 
     async def _load(self) -> _Loaded:
@@ -2054,7 +2114,7 @@ class _LessonHistory:
 
 
 class _LessonBeats:
-    """The one open lesson (contract D1, D2, D20; L4b2a to L4b2b3b2): it starts it, ends it, moves it to its next round, skips its
+    """The one open lesson (contract D1, D2, D20; L4b2a to L4b2b4): it starts it, ends it, moves it to its next round, skips its
     retention check, lets it run out and answers its snapshot, and it binds her tool calls to it (``begin_beat``,
     ``observe_muted``, ``offer_note``) and completes her beats (``complete_listen``, ``complete_play``).
 
@@ -2167,7 +2227,8 @@ class _LessonBeats:
             retention=retention,
             machine=machine,
         )
-        opened = _Open(lesson_id, machine, record, started=now, active=now)
+        retained = check.retention_model if machine.state == "retention_check" else None  # what only a retention check can use
+        opened = _Open(lesson_id, machine, record, started=now, active=now, retention_model=retained)
         answer = _answered(
             await self._step(partial(_opening, lesson=opened), unless_muted=muted), start_check=copy.deepcopy(start_check)
         )
@@ -2343,9 +2404,9 @@ class _LessonBeats:
         """Complete the play a ticket was handed out for, whatever became of it (D6, D7, D20, A85, A88, A115 to A118, A124, A125):
         the fields of the lesson for the take record (``close_take(lesson=)``) and the ``lesson`` block for the tool's result,
         exactly once per ticket. ``take`` is ``None`` when ``open_take`` failed, ``phrase`` is the one she played and ``outcome``
-        is the host's, or ``None`` (a cancelled call). The fields are ``None`` with no take, for a stale ticket and for the
-        retention beat; for a beat that stood they hold its figures and recording ref, and they are given whether or not the
-        lesson's own write succeeded: the take record is S0's authority. ``ValueError`` for a ticket that is not a play's.
+        is the host's, or ``None`` (a cancelled call). The fields are ``None`` with no take and for a stale ticket; for a beat that
+        stood they hold its figures and recording ref, and they are given whether or not the lesson's own write succeeded: the
+        take record is S0's authority. ``ValueError`` for a ticket that is not a play's.
 
         It completes as ``complete_listen`` does (``_settle_beat``, here through ``_play_plan``), with every discard asked of the
         store (one that raises is D7's double fault, below): a ticket the slot no longer holds has its reservation discarded and
@@ -2360,10 +2421,14 @@ class _LessonBeats:
         answered as ``measured`` (``None`` when the round holds no such block, or when the measurement raised: an ERROR, and the
         beat stands).
 
+        The play of the retention check (round 0) completes the same way (A91, A124): a beat is stored in the retention block
+        (``status: "measured"``), measured against what the start carried, the previous lesson's last model heard, else its last
+        phrase (``None`` when it carried none, or when the measurement raised), and the lesson moves to ``awaiting_phrase``,
+        round 1, which opens; anything else is an entry in the retention block's ``events``, the lesson stays in its check and no
+        round 0 is made.
+
         A close the Captain's End or an expiry held back while she played (A88) is applied by the same write: the lesson ends
-        at the completion time, ``lesson_changed`` follows once and the answer is the closed sentence (A118). A retention ticket
-        is, until L4b2b4, released with its file discarded (a discard that raises leaves it for the next restart) and nothing
-        recorded but a first-seen pause or a held close (A124).
+        at the completion time, ``lesson_changed`` follows once and the answer is the closed sentence (A118).
         The unit is whole whatever cancels the caller, and what is derived from the tool's report is derived inside its
         clean-up, as the listen's is; it raises nothing but the caller's cancellation, or such a derivation's error, once all
         of that is done."""
@@ -2513,7 +2578,7 @@ class _LessonBeats:
 
 class LessonService:
     """The lesson service's facade (contract D1): the history side (``_LessonHistory``, L4b1) and the lesson that is open
-    (``_LessonBeats``, L4b2a to L4b2b3b2).
+    (``_LessonBeats``, L4b2a to L4b2b4).
 
     ``recordings`` is the recording store, ``practice_records`` marks a take's recording removed, ``writer`` publishes the
     Ship's Records entries, ``timeline`` returns the vessel's instance id (``"unknown"`` and empty read as ``None``: crew not
@@ -2643,16 +2708,17 @@ class LessonService:
         outcome: PlayOutcome | None,
     ) -> tuple[TakeLessonFields | None, LessonFeedback]:
         """Complete the play a ticket was handed out for (D12), whatever became of it: the fields of the lesson for the take
-        record (``close_take(lesson=)``: ``None`` with no take, for a ticket the lesson no longer holds and for the retention
-        beat) and the ``lesson`` block for the tool's result. The mute is read again under the lock before anything is kept
-        (D20); a play that was played and is not silent is a beat, stored in the lesson record, and its recording is kept only
-        if the host reported it at the reserved path and the store takes it (``recorded`` says so); every other result, a mute
-        and a ticket the lesson no longer holds discard the file and store no beat, except that a discard that raises (D7's
-        double fault) leaves the file for the next restart to adopt. The attempt is measured against the phrase she heard and the
-        retry against the model: the answer carries the figure as ``measured``, and the fields and the block store it. A close
-        the Captain's End or an expiry held back while she played is applied here, and the answer says the lesson ended.
-        ``take`` may be ``None`` (``open_take`` failed), ``outcome`` may be ``None``. Exactly once per ticket, on every exit of
-        the tool: it runs whole whatever cancels the caller. ``ValueError`` for a ticket that is not a play's."""
+        record (``close_take(lesson=)``: ``None`` with no take and for a ticket the lesson no longer holds) and the ``lesson``
+        block for the tool's result. The mute is read again under the lock before anything is kept (D20); a play that was played
+        and is not silent is a beat, stored in the lesson record, and its recording is kept only if the host reported it at the
+        reserved path and the store takes it (``recorded`` says so); every other result, a mute and a ticket the lesson no longer
+        holds discard the file and store no beat, except that a discard that raises (D7's double fault) leaves the file for the
+        next restart to adopt. The attempt is measured against the phrase she heard and the retry against the model, and the play
+        of the retention check against the previous lesson's last model heard, else its last phrase, which the start carried in
+        memory (when the lesson carries one): the answer carries the figure as ``measured``, and the fields and the block store
+        it. A close the Captain's End or an expiry held back while she played is applied here, and the answer says the lesson
+        ended. ``take`` may be ``None`` (``open_take`` failed), ``outcome`` may be ``None``. Exactly once per ticket, on every
+        exit of the tool: it runs whole whatever cancels the caller. ``ValueError`` for a ticket that is not a play's."""
         return await self._beats.complete_play(ticket, take=take, phrase=phrase, outcome=outcome)
 
     async def observe_muted(self, agent_id: str, thread_id: str) -> LessonFeedback | None:

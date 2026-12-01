@@ -879,8 +879,9 @@ def test_a_play_that_had_no_take_no_figures_or_no_recording_stores_none_for_each
     assert attempt["remarks_take_id"] is None and list(attempt)[-1] == "remarks_take_id"
 
 
-@pytest.mark.parametrize("beat", ["retention", "phrase", "model", "", "Attempt"])
-def test_only_the_attempt_and_the_retry_have_a_played_block(beat: str) -> None:
+@pytest.mark.parametrize("beat", ["phrase", "model", "", "Attempt", "Retention"])
+def test_only_the_retention_the_attempt_and_the_retry_have_a_played_block(beat: str) -> None:
+    # L4b2b4 (A124): the retention check's play has a block too, so "retention" is no longer refused here (its block is pinned below).
     with pytest.raises(ValueError):
         play_block(beat=beat, take_id="take-a", record=None, notes=(), measured=None, recording=None)
 
@@ -1008,13 +1009,142 @@ def test_only_the_play_ok_of_the_attempt_or_the_retry_is_stored_as_a_played_beat
     assert record == before
 
 
-def test_a_play_of_the_retention_check_is_no_rounds_beat_and_is_refused() -> None:
-    machine = machine_at(retention=True)
-    transition = machine.apply(Event("play_ok", at=AT))
-    assert isinstance(transition, Transition) and (transition.beat, transition.beat_round) == ("retention", 0)  # premise
+PREVIOUS = "lesson-20261130T180000Z-aaaaaaaa"
+PENDING = {  # the retention block a lesson holds while its check is open (A91): the events are the check's own, no round holds them
+    "status": "pending", "previous_lesson_id": PREVIOUS, "against": {"lesson_id": PREVIOUS, "round": 1, "beat": "model"},
+    "given": "phrase label only", "events": [],
+}
+
+
+def a_check(*events: dict[str, Any], **retention: Any) -> dict[str, Any]:
+    """A record in its retention check: the pending block, holding the failures given, and no round (round 0 is no round)."""
+    return {
+        "lesson_id": LESSON, "phrase_label": LABEL, "start_check": None, "rounds": [],
+        "retention": {**PENDING, "events": list(events), **retention},
+        "summary": {"rounds_completed": 0, "first_attempt": None, "best_retry": None},
+    }
+
+
+def a_retention_play(kind: str = "play_ok", **fields: Any) -> Transition:
+    """The real machine's transition for the retention check's play: its ``play_ok`` (round 1 opens, ``retention`` is ``measured``) or a
+    failure (the check stays open, in round 0)."""
+    result = machine_at(retention=True).apply(Event(kind, at=AT, **fields))
+    assert isinstance(result, Transition) and (result.beat, result.beat_round) == ("retention", 0)  # premise
+    return result
+
+
+A_FAILURE = {"at": "earlier", "beat": "retention", "status": "busy", "reason": None, "recording": None}
+
+
+def test_a_played_retention_block_holds_a_plays_keys_and_no_remarks_take_id() -> None:
+    measured = measure(MODEL, as_s0_notes(WRONG_PITCH), AGAINST)
+    made = {
+        "take_id": "take-r", "record": "creative/Ezri/music-take-20261201T030000Z-aaaaaaaa.md", "notes": as_s0_notes(WRONG_PITCH),
+        "measured": measured, "recording": REF,
+    }
+
+    block = play_block(beat="retention", **made)
+
+    assert list(block) == ["take_id", "record", "notes", "measured", "recording"]  # a retry's keys: the attempt's remarks and a round's verdict are not the check's
+    assert block == play_block(beat="retry", **made) and "remarks_take_id" not in block
+    assert (block["measured"], block["recording"]) == (measured, REF) and block["measured"] is not measured
+    assert json.loads(json.dumps(block)) == block  # plain JSON types only: it goes into lesson.json whole
+    nothing = play_block(beat="retention", take_id=None, record=None, notes=(), measured=None, recording=None)
+    assert nothing == {"take_id": None, "record": None, "notes": [], "measured": None, "recording": None}  # a play with no take, no figure and no file
+
+
+def test_a_play_of_the_retention_check_is_merged_into_the_retention_block_and_into_no_round() -> None:
+    # L4b2b4 (A124) replaces "is no round's beat and is refused": the retention check's play_ok is stored now, in the retention block.
+    transition = a_retention_play()
+    assert (transition.state, transition.round, transition.retention) == ("awaiting_phrase", 1, "measured")  # premise
+    figures = measure(MODEL, as_s0_notes(RIGHT), AGAINST)
+    block = play_block(beat="retention", take_id="take-r", record="creative/x.md", notes=as_s0_notes(RIGHT), measured=figures, recording=REF)
+    # a round that holds a measured attempt, and a summary that does not say so yet: only the attempt's and the retry's play makes it follow
+    record = {**a_check(A_FAILURE), "rounds": [a_round(1, attempt=stats_of(2, 30.0))]}
+    before = copy.deepcopy((record, block))
+
+    stored = with_play(record, transition, block, verdict={"take_id": "take-r", "status": "pending"})
+
+    assert stored["retention"] == {**PENDING, "status": "measured", "events": [A_FAILURE], **block}  # what the block held is kept, with the beat and the transition's status
+    assert list(stored["retention"]) == [*PENDING, *block]  # the status keeps its place
+    assert (stored["rounds"], stored["summary"]) == (record["rounds"], record["summary"]) and stored["summary"]["first_attempt"] is None
+    assert "verdict" not in stored["retention"] and all("verdict" not in item for item in stored["rounds"])  # ignored, as for the attempt
+    assert {key: value for key, value in stored.items() if key != "retention"} == {key: value for key, value in record.items() if key != "retention"}
+    assert (record, block) == before  # nothing is changed in place
+    stored["retention"]["measured"]["stats"]["note_errors"] = 99
+    stored["retention"]["notes"].clear()
+    stored["retention"]["events"].append("x")
+    assert (record, block) == before  # and nothing is shared with the result
+    assert with_play(a_check(), transition, block, verdict=None)["rounds"] == []  # the beat needs no round: round 0 is none
+
+
+@pytest.mark.parametrize("retention", [None, "pending", ["pending"], 7], ids=["none", "text", "list", "number"])
+def test_a_record_with_no_retention_block_takes_neither_the_retention_play_nor_its_failure(retention: Any) -> None:
+    record = {**a_check(), "retention": retention}
+    block = play_block(beat="retention", take_id=None, record=None, notes=(), measured=None, recording=None)
+    before = copy.deepcopy(record)
 
     with pytest.raises(ValueError):
-        with_play(a_record(), transition, a_played("attempt"), verdict=None)
+        with_play(record, a_retention_play(), block, verdict=None)
+    with pytest.raises(ValueError):
+        with_failure(record, a_retention_play("play_failed", status="busy"))
+
+    assert record == before
+    without = {key: value for key, value in a_check().items() if key != "retention"}  # a record with no such key at all
+    with pytest.raises(ValueError):
+        with_play(without, a_retention_play(), block, verdict=None)
+    with pytest.raises(ValueError):
+        with_failure(without, a_retention_play("play_failed", status="busy"))
+
+
+def test_a_failure_of_the_retention_check_is_appended_to_the_retention_blocks_events_and_to_no_round() -> None:
+    record = a_check(A_FAILURE)
+    transition = a_retention_play("play_failed", status="timeout")
+    assert (transition.state, transition.round, transition.failure["status"]) == ("retention_check", 0, "timeout")  # premise: the check stays open
+    snapshot = copy.deepcopy(transition.failure)  # what the machine said, before anything is stored
+    before = copy.deepcopy(record)  # and the argument as it was: ``a_check(A_FAILURE)`` would share the entry it is compared on
+
+    stored = with_failure(record, transition)
+
+    assert stored["retention"] == {**PENDING, "events": [A_FAILURE, transition.failure]} and stored["retention"]["events"][-1] == transition.failure  # appended as it is
+    assert stored["rounds"] == [] and stored["retention"]["status"] == "pending"  # no round 0 is made, and the check is as pending as it was
+    assert record == a_check(A_FAILURE)  # the argument is not changed
+    entry = stored["retention"]["events"][-1]
+    assert entry == snapshot  # premise: the entry says what the machine said
+    entry["status"], entry["extra"] = "busy", True  # a change of the stored entry ...
+    assert (entry["status"], entry["extra"]) == ("busy", True) and transition.failure == snapshot  # ... is none of the machine's failure: the entry is a copy of it
+    stored["retention"]["events"][0]["status"] = "timeout"  # and a change of an earlier entry ...
+    assert record == before  # ... reaches nothing the argument holds
+    bare = {**record, "retention": {key: value for key, value in PENDING.items() if key != "events"}}  # a block with no list counts as an empty one
+    assert with_failure(bare, transition)["retention"]["events"] == [transition.failure]
+    stored["retention"]["events"].clear()
+    assert with_failure(record, transition)["retention"]["events"] == [A_FAILURE, transition.failure]  # nothing is shared with the result
+    # every other beat still goes to the events of its own round, and leaves the check's events alone
+    other = with_failure({**a_check(A_FAILURE), "rounds": [a_round(1)]}, transition_of(then="nothing_heard"))
+    assert [event["status"] for event in other["rounds"][0]["events"]] == ["nothing_heard"] and other["retention"]["events"] == [A_FAILURE]
+
+
+def test_last_measured_falls_back_to_the_retention_check_while_no_round_holds_a_figure_and_a_rounds_figure_always_wins() -> None:
+    retention = {"status": "measured", "measured": {"stats": {"note_errors": 4, "median_abs_onset_ms": 55.0}}}
+    checked = {**a_check(), "retention": retention}
+    expected = {"round": 0, "beat": "retention", "stats": retention["measured"]["stats"]}
+    assert last_measured(checked) == expected and list(last_measured(checked)) == ["round", "beat", "stats"]  # round 0 is the retention stage
+    assert last_measured({**checked, "rounds": [a_round(1)]}) == expected  # a round that holds no figure yet is not one
+    assert last_measured({**checked, "rounds": [a_round(1, model={"attempt_vs_model": None}, attempt={"measured": None})]}) == expected
+    assert last_measured({**checked, "rounds": [a_round(1, attempt=stats_of(3, 40.0))]}) == {"round": 1, "beat": "attempt", "stats": {"note_errors": 3, "median_abs_onset_ms": 40.0}}
+    assert last_measured({**checked, "rounds": [a_round(1, closed_by="retry", retry=stats_of(1, 9.0)), a_round(2)]})["beat"] == "retry"  # whatever an earlier round measured
+    for none in (None, "measured", {"status": "pending"}, {"status": "measured", "measured": None}, {"measured": {"stats": None}}, {"measured": {"stats": [4]}}):
+        assert last_measured({**checked, "retention": none}) is None  # no figure, or not a mapping of them: there is none to show
+    assert last_measured({key: value for key, value in checked.items() if key != "retention"}) is None  # and a record with no retention block at all
+    shown = last_measured(checked)
+    shown["stats"]["note_errors"] = 99
+    assert checked["retention"]["measured"]["stats"]["note_errors"] == 4 and last_measured(checked) == expected  # a copy, and nothing is kept
+
+
+def test_the_retention_figure_the_snapshot_shows_passes_the_hxis_field_rules_as_round_0() -> None:
+    for played in (RIGHT, WRONG_PITCH, MISSED):
+        figures = last_measured({**a_check(), "retention": {"status": "measured", "measured": measure(MODEL, as_s0_notes(played), AGAINST)}})
+        assert figures is not None and figures["round"] == 0 and not hxi_measured_problem(figures)  # isMeasured takes any number, 0 included
 
 
 def test_storing_a_played_beat_changes_no_argument_and_shares_no_part_of_the_record_with_the_result() -> None:

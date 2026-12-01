@@ -65,7 +65,9 @@ class LessonFeedback:
     """What the service says to a tool about its call, for the ``lesson`` block of the tool's result (D12, D22-2): the plain
     sentence about what comes next, whether this call's audio was recorded and, for the calls that measure something her tool
     reports, the measured block (section 5, A110): the listen of the model beat (her attempt against the model), the play of the
-    attempt (against the phrase she heard) and the play of the retry (against the model). Every other call carries none."""
+    attempt (against the phrase she heard), the play of the retry (against the model) and the play of the retention check
+    (against the previous lesson's last model heard, else its last phrase, which the start carried in memory, when the lesson
+    carries one). Every other call carries none."""
 
     next_sentence: str
     recorded: bool
@@ -131,5 +133,4 @@ class LessonPort(Protocol):
         self, ticket: BeatTicket, *, take: Any, phrase: Any, outcome: Any
     ) -> tuple[TakeLessonFields | None, LessonFeedback]:
         """Complete the play ``ticket`` was handed out for, whatever became of it: the fields of the lesson for
-        ``close_take(lesson=)`` (``None`` with no take, for a stale ticket and for the retention beat) and the ``lesson``
-        block."""
+        ``close_take(lesson=)`` (``None`` with no take and for a stale ticket) and the ``lesson`` block."""

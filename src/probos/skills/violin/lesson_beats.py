@@ -1,5 +1,5 @@
-"""AD-1378 S2 -- what a finished beat is to the lesson record, as pure functions (L4b2b2, L4b2b3a, L4b2b3b1; contract section 5,
-A94, A100 to A102, A110 to A123).
+"""AD-1378 S2 -- what a finished beat is to the lesson record, as pure functions (L4b2b2, L4b2b3a, L4b2b3b1, L4b2b4;
+contract section 5, A91, A94, A100 to A102, A110 to A124).
 
 ``lesson.py`` runs the lesson: its lock, its clock, the store and the order things happen in. This module holds what a finished
 beat *means* for the record, as functions of plain dicts, the machine's ``Event`` and ``Transition`` and S0's and S1's own types:
@@ -9,10 +9,12 @@ beat becomes and where it goes, with the verdict of a retry and the summary of t
 failure goes (``with_failure``), the sentence an earlier crew's lessons put in front of her first ``lesson.next``
 (``first_beat_stored``, ``lesson_next``) and what a beat measures: the notes the record holds rebuilt as S1's types
 (``played_notes``, ``heard_phrase``), the section 5 measured block (``measure``) and the last figure a lesson holds
-(``last_measured``). Nothing here reads a clock, a mute or a file, and no function changes an argument. It imports the machine,
-the four standard-library-only modules that measure and judge (``probos.audio.hearing.compare`` and ``.features``,
-``probos.skills.violin.progress`` and, for the level under which a play is silent, ``probos.audio.expressive.protocol``, A111),
-and S0's and S1's other types for typing only, and nothing from the lesson service or the routers.
+(``last_measured``). The retention check's play is a beat like the others, but no round holds it: its block goes into the
+record's ``retention`` block and its failures into that block's ``events`` (A91). Nothing here reads a clock, a mute or a file,
+and no function changes an argument. It imports the machine, the four standard-library-only modules that measure and judge
+(``probos.audio.hearing.compare`` and ``.features``, ``probos.skills.violin.progress`` and, for the level under which a play is
+silent, ``probos.audio.expressive.protocol``, A111), and S0's and S1's other types for typing only, and nothing from the lesson
+service or the routers.
 """
 
 from __future__ import annotations
@@ -36,8 +38,8 @@ if TYPE_CHECKING:
 
 # The keys of a round that hold a beat (section 5): a lesson that has none of them has stored nothing yet.
 BEAT_KEYS = ("phrase", "model", "attempt", "retry")
-# The beats she plays that a round holds (section 4): the retention beat belongs to the retention check, which is no round's.
-PLAYED_BEATS = ("attempt", "retry")
+# The beats she plays (section 4): the retention check's, which no round holds, and the attempt and the retry of a round.
+PLAYED_BEATS = ("retention", "attempt", "retry")
 # What a block keeps only for the capture that stands: an earlier capture is stored without them (A101).
 REPEAT_KEYS = ("earlier", "repeats", "extra_phrases")
 # D21-5 and A100: the crew's first sentence of a lesson on a phrase that only an earlier crew has had lessons on.
@@ -175,14 +177,15 @@ def play_block(
     measured: Mapping[str, Any] | None,
     recording: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """The block a played beat stores under its ``beat``, the ``attempt`` or the ``retry`` (section 5, A90, A116; ``ValueError``
-    for any other): the take's ``take_id`` and the path of its ``record`` as they are (``None`` for a play that had no take, or
-    whose record path could not be made), her ``notes`` as ``{"pitch", "start_s", "dur_s"}`` (what ``played_notes`` rebuilds,
-    whether they are S0's ``Note`` objects or the ones the record holds) and copies of the ``measured`` block and the ``recording``
-    ref (``None`` for what the beat did not make). The attempt also holds ``remarks_take_id``, the take whose bound messages are
-    the Captain's remarks on it (D13): its own. Nothing is changed in place."""
+    """The block a played beat stores under its ``beat``: the ``retention`` check's play, or the ``attempt`` or the ``retry`` of a
+    round (section 5, A90, A116; ``ValueError`` for any other): the take's ``take_id`` and the path of its ``record`` as they are
+    (``None`` for a play that had no take, or whose record path could not be made), her ``notes`` as ``{"pitch", "start_s",
+    "dur_s"}`` (what ``played_notes`` rebuilds, whether they are S0's ``Note`` objects or the ones the record holds) and copies of
+    the ``measured`` block and the ``recording`` ref (``None`` for what the beat did not make). The attempt also holds
+    ``remarks_take_id``, the take whose bound messages are the Captain's remarks on it (D13): its own. Nothing is changed in
+    place."""
     if beat not in PLAYED_BEATS:
-        raise ValueError(f"a played beat is stored as the attempt or the retry, not {beat!r}")
+        raise ValueError(f"a played beat is stored as the retention, the attempt or the retry, not {beat!r}")
     block: dict[str, Any] = {
         "take_id": take_id,
         "record": record,
@@ -198,16 +201,25 @@ def play_block(
 def with_play(
     record: Mapping[str, Any], transition: Transition, block: Mapping[str, Any], *, verdict: Mapping[str, Any] | None
 ) -> dict[str, Any]:
-    """``record`` with a played beat stored (A123): ``block`` goes under the beat the transition names (``attempt`` or ``retry``),
-    in the round that beat belongs to (for a retry, the round it has just closed). A retry also sets that round's ``verdict`` to a
-    copy of ``verdict`` (``None`` when its take has no record to bind one to); an attempt leaves the verdict alone. The ``summary``
-    then has its ``first_attempt`` (the figures of the lowest-numbered round whose attempt was measured) and its ``best_retry``
-    (the retry with the fewest ``note_errors``, then the smallest ``median_abs_onset_ms``, a figure that is missing counting
-    last, then the lowest round) recomputed from the rounds, each a copy of the figures or ``None``, and keeps every other key.
-    Nothing is changed in place; a transition that is not the ``play_ok`` of the attempt or the retry is a ``ValueError``."""
+    """``record`` with a played beat stored (A123): ``block`` goes under the beat the transition names. A round's ``attempt`` or
+    ``retry`` goes into the round that beat belongs to (for a retry, the round it has just closed); a retry also sets that round's
+    ``verdict`` to a copy of ``verdict`` (``None`` when its take has no record to bind one to) and an attempt leaves the verdict
+    alone. The ``summary`` then has its ``first_attempt`` (the figures of the lowest-numbered round whose attempt was measured) and
+    its ``best_retry`` (the retry with the fewest ``note_errors``, then the smallest ``median_abs_onset_ms``, a figure that is
+    missing counting last, then the lowest round) recomputed from the rounds, each a copy of the figures or ``None``, and keeps
+    every other key. The ``retention`` check's beat (A124) is merged into the record's ``retention`` block, which keeps what it
+    holds (``previous_lesson_id``, ``against``, ``given`` and the ``events`` of earlier failures) and takes the ``status`` the
+    transition says, ``measured``; the verdict is ignored, as for the attempt, and the rounds and the ``summary`` are left as they
+    are. Nothing is changed in place; a transition that is not the ``play_ok`` of the retention check, the attempt or the retry is
+    a ``ValueError``, and so is a record whose ``retention`` is no mapping when the beat is the retention check's."""
     if transition.event != "play_ok" or transition.beat not in PLAYED_BEATS or transition.beat_round is None:
-        raise ValueError("a played beat is stored with the transition of a play_ok for the attempt or the retry")
+        raise ValueError(
+            "a played beat is stored with the transition of a play_ok for the retention check, the attempt or the retry"
+        )
     updated = copy.deepcopy(dict(record))
+    if transition.beat == "retention":
+        updated["retention"] = {**_retention(updated), **copy.deepcopy(dict(block)), "status": transition.retention}
+        return updated
     item = _round(updated["rounds"], transition.beat_round)
     item[transition.beat] = copy.deepcopy(dict(block))
     if transition.beat == "retry":
@@ -218,12 +230,18 @@ def with_play(
 
 
 def with_failure(record: Mapping[str, Any], transition: Transition) -> dict[str, Any]:
-    """``record`` with the machine's failure entry appended, as it is, to the ``events`` of the round the beat belongs to (a
-    failure changes no state, section 4). A taken beat's ``not_kept`` recording is its ref and never an entry here. Nothing is
-    changed in place; a transition with no failure is a ``ValueError``."""
+    """``record`` with the machine's failure entry appended, as it is, to the ``events`` of the round the beat belongs to, or, for
+    the retention check's play, which no round holds, to the ``events`` of the record's ``retention`` block (a failure changes no
+    state, section 4; A91). A taken beat's ``not_kept`` recording is its ref and never an entry here. Nothing is changed in place;
+    a transition with no failure is a ``ValueError``, and so is a record that lacks the round, or for a retention failure the
+    ``retention`` mapping, the entry belongs in."""
     if transition.failure is None or transition.beat_round is None:
-        raise ValueError("a failure is stored with the transition of a failed listen")
+        raise ValueError("a failure is stored with the transition of a failed listen or play")
     updated = copy.deepcopy(dict(record))
+    if transition.beat == "retention":
+        retention = _retention(updated)
+        updated["retention"] = {**retention, "events": [*(retention.get("events") or ()), copy.deepcopy(transition.failure)]}
+        return updated
     item = _round(updated["rounds"], transition.beat_round)
     item["events"] = [*(item.get("events") or ()), copy.deepcopy(transition.failure)]
     return updated
@@ -300,18 +318,21 @@ def measure(model: HeardPhrase, played: Sequence[NoteRef], against: Mapping[str,
 def last_measured(record: Mapping[str, Any]) -> dict[str, Any] | None:
     """The last figures a lesson measured, for the snapshot (section 10, A122): ``{"round", "beat", "stats"}`` of the newest round
     that holds a measurement, which within a round is ``retry.measured``, else ``model.attempt_vs_model``, else
-    ``attempt.measured`` (``beat`` names which); ``None`` when no round holds one. Derived from ``record`` alone, so nothing is
-    kept, and the stats are a copy."""
+    ``attempt.measured`` (``beat`` names which). When no round holds one, the retention check's figure is it, as ``{"round": 0,
+    "beat": "retention", "stats"}`` (round 0 is the retention stage, and a round's figure always wins); ``None`` when there is
+    none. Derived from ``record`` alone, so nothing is kept, and the stats are a copy."""
     for item in reversed([item for item in record.get("rounds") or () if isinstance(item, Mapping)]):
         for beat, key in _MEASURED_AT:
             stats = _stats_in(item, beat, key)
             if stats is not None:
                 return {"round": item.get("round"), "beat": beat, "stats": copy.deepcopy(dict(stats))}
-    return None
+    stats = _stats_in(record, "retention", "measured")
+    return None if stats is None else {"round": 0, "beat": "retention", "stats": copy.deepcopy(dict(stats))}
 
 
 def _stats_in(item: Mapping[str, Any], beat: str, key: str) -> Mapping[str, Any] | None:
-    """The figures (``stats``) of the measured block a round's ``beat`` block keeps under ``key``, when it holds some."""
+    """The figures (``stats``) of the measured block that the ``beat`` block of a round (or, for ``retention``, of the record) keeps
+    under ``key``, when it holds some."""
     block = item.get(beat)
     measured = block.get(key) if isinstance(block, Mapping) else None
     stats = measured.get("stats") if isinstance(measured, Mapping) else None
@@ -361,3 +382,11 @@ def _round(rounds: list[dict[str, Any]], number: int) -> dict[str, Any]:
         if item.get("round") == number:
             return item
     raise ValueError(f"the record has no round {number}")
+
+
+def _retention(record: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The retention block of ``record`` (the check's own, which no round holds), which the caller has already copied."""
+    block = record.get("retention")
+    if not isinstance(block, Mapping):
+        raise ValueError("the record has no retention block")
+    return block
