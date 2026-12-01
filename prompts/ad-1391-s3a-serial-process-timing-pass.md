@@ -20,7 +20,7 @@
 **Number:** AD-1391 is #1968's own number. Nothing new is allocated.
 **Dependencies:** none in code. BF-1030 (#1967, merged as #1983 and #1986) placed the marks and the guard.
 **Slicing:** S3a is split. **S3a1 is this prompt** (the wrapper, its flag, the plugin, the proof, the tests). **S3a2** (`scripts/select_tests.py --gate-balance` reads the serial pass's evidence, section 2, *Readers*) is **not in this batch**: it joins S4b's batch, the first slice that produces serial evidence on a schedule. Until then only a gate run with the flag (the demo gate of section 8) leaves evidence `--gate-balance` misreads. **Batch:** S3a1 shares the batch `ad-1391-s3a-s4a` and its one broad gate with S4a (`prompts/ad-1391-s4-nightly-gate.md`; both are slices of AD-1391); S4a is built first, then S3a1 (section 3). The acceptance measurements (section 8) and any follow-up they trigger are not slices of S3a.
-**Estimated tests:** one new file, `tests/test_ad1391_serial_pass.py`: 15 test functions, **34 collected cases**. Two existing tests change: K-1 (one line, `tests/test_gate_timing.py:362`) and K-2 (`tests/test_run_test_gate.py:3636-3654`, renamed `test_gate_result_ends_with_eight_trailing_optional_fields`: `GateResult` now ends with eight optional fields, the last `serial_pass`).
+**Estimated tests:** one new file, `tests/test_ad1391_serial_pass.py`: 17 test functions, **42 collected cases**. Two existing tests change: K-1 (one line, `tests/test_gate_timing.py:362`) and K-2 (`tests/test_run_test_gate.py:3636-3654`, renamed `test_gate_result_ends_with_eight_trailing_optional_fields`: `GateResult` now ends with eight optional fields, the last `serial_pass`).
 **Scope:** the canonical gate wrapper and its pytest plugin, the new test file, one pinned key set, the marker's description in three texts, one bullet in `PROGRESS.md`, three in `DECISIONS.md`, and the regenerated AD ledger pair. Nothing under `src/probos` changes, so the vessel needs no restart. CI (`.github/workflows/ci.yml`) does not change.
 **Line endings:** the working copies of every edited file are CRLF (`git ls-files --eol`: `i/lf w/crlf`); the blocks below are LF, so match after normalising. Create the new test file with LF. All text is ASCII.
 
@@ -78,7 +78,7 @@ The pytest exit code the manifest and receipt record is the parallel run's when 
 The plugin adds one key to every worker file: `marked_nodeids`, the sorted ids of the items that carry the marker, read from the items' own marks **before** any hook changes them (G-2). A worker file without the key (any file written before S3a, and every hand-built fixture in the existing tests) names none.
 
 `_validate_collection_manifests` (still the only authority, still one entry point) takes a keyword `serial_process_timing` (default `False`, so every existing caller and test keeps today's rule), and `main` passes the flag.
-- **Without the flag** it proves exactly today's rule: `marked` is empty (the workers' `marked_nodeids` are not read), so any removal or addition is refused with today's message head, and serial evidence handed to it is refused (`serial pass evidence was given but the serial pass was not requested`).
+- **Without the flag** it proves exactly today's rule: `marked` is empty (the workers' `marked_nodeids` are not read), so any removal or addition is refused with today's message, byte for byte (the removal named as the worker wrote it), and serial evidence handed to it is refused (`serial pass evidence was given but the serial pass was not requested`).
 - **With the flag** it proves the following, with `marked` from gw0.
 - **Parallel run.** `marked` is a subset of the collection; every worker names the same `marked`; every worker removed **exactly** `marked` (nothing more, nothing less) and added nothing, so its final set is the collection minus `marked`; the workers' executed sets are disjoint and their union equals that final set. With nothing marked this is exactly today's rule ("no worker removed or added an item").
 - **Serial pass** (`_validate_serial_pass`). One worker file only (gw0). It collected exactly the parallel collection's nodes from the files that hold a marked node (same ids, count and digest); it names the same `marked`; it removed exactly the other nodes of those files, added nothing, and its final set and executed set both equal `marked`; its JUnit report counts `len(marked)`; its worker-exit log shows its worker going down cleanly.
@@ -93,8 +93,8 @@ A conftest hook that removes an unmarked node is refused exactly as today, with 
 **The receipt's keys, schema (1) and semantics do not change.** Without the flag every artefact is as today, except that worker files name `marked_nodeids` and the manifest carries `serial_pass` (`ran: false`). With the flag the serial pass is recorded so that every existing reader keeps reading the whole run from the paths it reads today:
 - **JUnit.** The serial pass's suites are appended to `<stem>.xml` (atomic replace; `_merge_junit`). The receipt's `junit` block names that one report of the whole run, and its totals still equal `collection.totals.nodes`. The serial report stays beside it as raw evidence.
 - **Collection artefact.** Same seven keys; `executed_nodeids` is the union of both runs; `worker_execution_counts` gains one key, `serial:gw0`, so the counts still sum to the collection. `collection.totals` is unchanged in meaning (`nodes` = the whole collection, `workers` = the parallel workers, `workers_lost` = 0).
-- **Controller records.** `<stem>.failures.jsonl` and `<stem>.passed.jsonl` become the union of both runs' files (`_merge_controller_record`). When either run left none, the run has none: the merged file is removed, never written partial.
-- **Manifest.** Gains one field, `serial_pass` (`GateResult`, defaulted, last): `{version: 1, marker, ran, reason, nodes, files, seconds, exit_code, junit_path, failed_nodeids}`, the same keys whether or not the pass ran. Its `reason` when it did not run is `not requested` (no flag), `no process_timing node was collected` or `the parallel run did not pass`. The receipt's manifest hash covers it. `summary` becomes the parallel run's summary, then ` | serial pass: ` and the serial pass's summary; the console prints `SERIAL PASS: <n> process_timing node(s) in <f> file(s), exit <e>, <s>s` before the `Gate exit=` line.
+- **Controller records.** `<stem>.failures.jsonl` and `<stem>.passed.jsonl` become the union of both runs' files (`_merge_controller_record`). When either run left none, or a line the plugin does not write for that kind, the run has none: the merged file is removed, never written partial. A serial pass that raises (an interruption or a fault) removes both (`_discard_controller_records`), and the exception propagates.
+- **Manifest.** Gains one field, `serial_pass` (`GateResult`, defaulted, last): `{version: 1, marker, ran, reason, nodes, files, seconds, exit_code, junit_path, failed_nodeids}`, the same keys whether or not the pass ran. Its `reason` when it did not run is `not requested` (no flag), `no process_timing node was collected`, `the parallel run did not pass`, or `the serial pass did not complete` (the pass raised: an interruption or a fault; `ran` is false, `nodes` and `files` name the marked nodes, and its phase in `phases` keeps its exit code and time). The receipt's manifest hash covers it. `summary` becomes the parallel run's summary, then ` | serial pass: ` and the serial pass's summary; the console prints `SERIAL PASS: <n> process_timing node(s) in <f> file(s), exit <e>, <s>s` before the `Gate exit=` line.
 - **Worker files.** Gain `marked_nodeids`; `schema_version` stays 1 (additive). The one pin of their key set (`tests/test_gate_timing.py:362`) is updated with its reason (K-1).
 
 **Readers checked** (each read at the cited lines):
@@ -151,7 +151,7 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 
 0. **Batch order.** S4a is built, reviewed and committed first; S3a1 is built on top of it. The two touch no common file except the trackers (`PROGRESS.md`, `DECISIONS.md`, the ledger pair), whose pairs anchor on S1b2's own lines, so each SEARCH still occurs once; if one does not, it is hard stop 1.
 1. Apply section 5's pairs in order: G-1 to G-4, W-1 to W-22, then section 6's file, K-1, K-2, C-1 to C-3. Each SEARCH occurs exactly once at the base (section 13).
-2. Run the focused command (section 6). All pass; `tests/test_ad1391_serial_pass.py` collects 34.
+2. Run the focused command (section 6). All pass; `tests/test_ad1391_serial_pass.py` collects 42.
 3. Run `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_run_test_gate.py tests/test_bf1006_gate_worker_exit_log.py -q -n 0 -p no:randomly` once more on its own if step 2 ran them inside a larger command and one failed, to separate a real failure from contention (hard-stop rule 2).
 4. Count the marked nodes: `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf893_process_tree.py tests/test_ad1198_cluster_gate.py tests/test_ad1246_long_run_promotion.py tests/test_ad822b_hnsw_validation.py tests/test_bf874_dm_callsign_and_fail_closed.py --collect-only -q -m process_timing -n 0 -p no:randomly`. Record the count for section 8's checks. Expected **41** (6 + 27 + 1 + 1 + 6: the orchestrator's JUnit census of the latest full gate counts 6 nodes in `test_bf874_dm_callsign_and_fail_closed.py`); a different count is reported, not a stop.
 5. Run section 7's mutation campaign.
@@ -159,7 +159,7 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 7. Commit with explicit paths only (never `git add -A`): the two scripts, the new test file, `tests/test_gate_timing.py`, `tests/test_run_test_gate.py`, `pyproject.toml`, `tests/test_bf1030_process_timing_marker.py`, `docs/development/engineering-principles.md`, `PROGRESS.md`, `DECISIONS.md`, `docs/development/open-ads-report.md`, `docs/development/ad-ledger-snapshot.json`. Run `git diff --cached --stat` first; stop on any unexpected file or one with more than 200 deletions. Message head: `AD-1391 S3a1: serial process_timing pass behind --serial-process-timing (Refs #1968)`.
 8. **Orchestrator, not the Builder: the cross-slice check with S4a** (S4a's section 3, step 5, made concrete). Before the batch freezes, the orchestrator confirms, against S4a's `classify_manifest` and this prompt's W-14 and W-15, and records in the batch report:
    - a marked node failing in the serial pass leaves `pytest_exit_code` 1 and lists the node in `failed_nodeids` (the serial-red real-run test asserts both), so S4a reads that night as **red**;
-   - a serial pass that pytest ends with exit 2 leaves `pytest_exit_code` 2, so S4a reads it as **red**; a wrapper interrupted during the serial pass records `interrupted: true` and exit 130, which S4a reads as **error**, as it does for the parallel run;
+   - a serial pass that pytest ends with exit 2 leaves `pytest_exit_code` 2, so S4a reads it as **red**; a wrapper interrupted during the serial pass records `interrupted: true` and exit 130 (with `serial_pass.reason` `the serial pass did not complete` and no controller record), which S4a reads as **error**, as it does for the parallel run;
    - a proof refusal leaves `wrapper_exit_code` 5 with `pytest_exit_code` 0 and `failed_nodeids` `[]`, so S4a reads it as **error**;
    - `MANIFEST_FIELDS` stays a subset of `GateResult`'s fields (`serial_pass` is a new defaulted field, so S4a's fields test still passes), and neither S4a's admission texts (`LOCK_HELD_PREFIX`, `PYTEST_RUNNING_PREFIX`) nor `GateLock` changes.
    Any mismatch is a hard stop for the Architect.
@@ -184,7 +184,8 @@ About 330 changed lines in the wrapper and plugin, 420 in the new test file and 
 - edit any existing test beyond K-1, K-2 and C-2 (a docstring);
 - change `pyproject.toml` beyond the marker's description (the guard pins `addopts`, `test_bf1030_process_timing_marker.py:118`);
 - rename `--serial-process-timing`, change its default (off), or add any other flag;
-- run the batch's broad gate or the demo gate of section 8 (the orchestrator runs both).
+- run the batch's broad gate or the demo gate of section 8 (the orchestrator runs both);
+- repair review round 1's findings 3 or 6 (carried as S3b-R1 and S4b-R3, section 16), or change the exception types of the shared evidence readers.
 
 ## 5. Implementation
 
@@ -202,8 +203,9 @@ REPLACE:
 _FINAL_NODES: tuple[str, ...] = ()
 _EXECUTED_NODES: set[str] = set()
 # AD-1391 S3a (#1968): the nodes that carry this marker, read from the items' own marks before any hook changes the
-# items. Every worker file names them as ``marked_nodeids``: the full gate deselects exactly these from its parallel
-# run and runs them in its serial pass. scripts/run_test_gate.py names the same marker.
+# items. Every worker file names them as ``marked_nodeids``. With --serial-process-timing the full gate deselects
+# exactly these from its parallel run and runs them in its serial pass; without it (the default) they run in the
+# parallel run and are only recorded. scripts/run_test_gate.py names the same marker.
 _SERIAL_MARKER = "process_timing"
 _MARKED_NODES: tuple[str, ...] = ()
 ```
@@ -278,6 +280,8 @@ _SERIAL_LOG_MARKER = "\n=== AD-1391 serial process_timing pass ===\n"
 _SERIAL_NOT_REQUESTED = "not requested"
 _SERIAL_NOTHING_MARKED = "no process_timing node was collected"
 _SERIAL_PARALLEL_FAILED = "the parallel run did not pass"
+# A serial pass that raised (an interruption or a fault): its phase in ``phases`` keeps its exit code and time.
+_SERIAL_INCOMPLETE = "the serial pass did not complete"
 ```
 
 **W-2**
@@ -356,8 +360,9 @@ def _build_full_command(
     """The pytest command of one gate run.
 
     AD-1391 S3a (#1968): ``marker_expression`` becomes pytest's ``-m`` (none by default) and ``targets`` the
-    paths pytest collects (``tests/`` by default). The full gate passes ``not process_timing`` for its parallel
-    run, and ``process_timing`` with the files that hold the marked nodes for its serial pass.
+    paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
+    ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
+    for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
     """
 ```
 
@@ -571,8 +576,23 @@ REPLACE:
             raise RuntimeError(
                 f"pytest worker {worker_id} marked a different process_timing set"
             )
-        removed = payload.get("removed_nodeids") or []
+        removed = payload.get("removed_nodeids")
         added = payload.get("added_nodeids")
+        if not serial_process_timing:
+            # The rule before S3a, with its refusal text byte for byte (property (0)): no worker removed or added
+            # an item, and the removal is named as the worker wrote it.
+            if (
+                payload.get("final_count") != len(collected)
+                or payload.get("final_sha256") != collection_sha256
+                or removed
+                or added
+            ):
+                raise RuntimeError(
+                    "canonical gate forbids collection item changes: "
+                    f"worker={worker_id} removed={removed} added={added}"
+                )
+            continue
+        removed = removed or []
         if not isinstance(removed, list) or not all(
             isinstance(node, str) for node in removed
         ):
@@ -720,17 +740,28 @@ def _merge_controller_record(primary: Path, serial: Path) -> None:
     The plugin writes one failures file and one passed file per pytest run, or none after a fault, which
     means "no record", never "nothing" (``_read_failed_nodeids``; ``gate_flake_record.read_passed``). With a
     serial pass the run's record is the union of both runs' lines, one per node id, sorted by node id and
-    kept as the plugin rendered them. When either file is missing or holds a line the plugin does not write,
-    the run has no record and ``primary`` is removed. Raises OSError only when it cannot write or remove
-    ``primary``.
+    kept as the plugin rendered them. When either file is missing or holds a line the plugin does not write
+    for its kind, the run has no record and ``primary`` is removed: a passed file (``primary`` ends in
+    ``.passed.jsonl``) holds node-id strings, a failures file objects with exactly ``nodeid``, ``when`` and
+    ``message``, all strings. Raises OSError only when it cannot write or remove ``primary``.
     """
+    passed = primary.name.endswith(_PASSED_SUFFIX)
     lines: dict[str, str] = {}
     try:
         for path in (primary, serial):
             for line in path.read_text(encoding="utf-8").splitlines():
                 value = json.loads(line)
-                nodeid = value.get("nodeid") if isinstance(value, dict) else value
-                if not isinstance(nodeid, str):
+                if passed:
+                    nodeid = value if isinstance(value, str) else None
+                elif (
+                    isinstance(value, dict)
+                    and set(value) == {"message", "nodeid", "when"}
+                    and all(isinstance(field, str) for field in value.values())
+                ):
+                    nodeid = value["nodeid"]
+                else:
+                    nodeid = None
+                if nodeid is None:
                     raise ValueError(f"not a controller record line: {path.name}")
                 lines.setdefault(nodeid, line)
     except (OSError, ValueError, RecursionError):
@@ -744,6 +775,21 @@ def _merge_controller_record(primary: Path, serial: Path) -> None:
         os.replace(temporary, primary)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _discard_controller_records(collection_dir: Path) -> None:
+    """AD-1391 S3a (#1968): remove the run's controller records after a serial pass that did not complete.
+
+    The parallel run's records alone are not the run's, and a merge may have been cut short, so the run has
+    no record (property (d)). Called while an exception propagates, so an OSError here is swallowed: it must
+    not replace that exception (an interruption stays an interruption), and the gate fails with no receipt
+    either way.
+    """
+    for suffix in (_FAILURES_SUFFIX, _PASSED_SUFFIX):
+        try:
+            collection_dir.with_suffix(suffix).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _serial_block(
@@ -990,21 +1036,33 @@ REPLACE:
                                 )
                                 serial_error = _stray_serial_evidence(junit_path)
                             elif pytest_exit_code == 0 and junit_path.exists():
-                                (
-                                    serial_pass,
-                                    serial_evidence,
-                                    serial_exit_code,
-                                    serial_error,
-                                ) = _run_serial_pass(
-                                    marked=serial_marked,
-                                    repo_root=repo_root,
-                                    gate_root=gate_root,
-                                    log=log,
-                                    junit_path=junit_path,
-                                    collection_dir=collection_dir,
-                                    distribution=args.dist,
-                                    phases=phases,
+                                # A serial pass that raises (an interruption, a fault) leaves this block and no
+                                # controller record: the parallel run's records alone are not the run's.
+                                serial_pass = _serial_block(
+                                    ran=False,
+                                    reason=_SERIAL_INCOMPLETE,
+                                    nodes=len(serial_marked),
+                                    files=serial_files,
                                 )
+                                try:
+                                    (
+                                        serial_pass,
+                                        serial_evidence,
+                                        serial_exit_code,
+                                        serial_error,
+                                    ) = _run_serial_pass(
+                                        marked=serial_marked,
+                                        repo_root=repo_root,
+                                        gate_root=gate_root,
+                                        log=log,
+                                        junit_path=junit_path,
+                                        collection_dir=collection_dir,
+                                        distribution=args.dist,
+                                        phases=phases,
+                                    )
+                                except BaseException:
+                                    _discard_controller_records(collection_dir)
+                                    raise
                                 if serial_exit_code is not None:
                                     pytest_exit_code = serial_exit_code
                                     wrapper_exit_code = serial_exit_code
@@ -1520,6 +1578,56 @@ def test_without_the_flag_serial_evidence_beside_the_run_is_refused(
     assert "-serial.xml" in manifest["error"]
 
 
+@pytest.mark.parametrize(
+    ("raised", "wrapper_exit", "phase_exit"),
+    [(KeyboardInterrupt, 130, 130), (OSError, 5, 5)],
+    ids=["interrupted", "faulted"],
+)
+def test_a_serial_pass_that_raises_leaves_its_block_and_no_controller_record(
+    gate: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: type[BaseException],
+    wrapper_exit: int,
+    phase_exit: int,
+) -> None:
+    # Review round 1, finding 1: the serial pass runs to its end, then the exception arrives through the real
+    # phase recorder (_execute_phase records the phase with exit 130 or 5 and re-raises).
+    repo = _planted_repo(tmp_path, PLAIN, TIMED, WHOLE)
+    real_run = gate._run_streaming_command
+
+    def run_then_raise(command: list[str], **kwargs: Any) -> int:
+        exit_code = real_run(command, **kwargs)
+        if any(part.startswith("--junitxml=") and part.endswith("-serial.xml") for part in command):
+            raise raised("planted")
+        return exit_code
+
+    monkeypatch.setattr(gate, "_run_streaming_command", run_then_raise)
+
+    exit_code, receipt_path, manifest_path, manifest = _run_gate(
+        gate, repo, monkeypatch, "serial-raised", serial=True
+    )
+
+    assert exit_code == wrapper_exit and not receipt_path.exists()
+    assert manifest["interrupted"] is (raised is KeyboardInterrupt)
+    assert manifest["pytest_exit_code"] == phase_exit
+    assert [(phase["name"], phase["exit_code"]) for phase in manifest["phases"]] == [
+        ("preflight", 0),
+        ("pytest-full", 0),
+        ("pytest-serial", phase_exit),
+    ]
+    assert manifest["serial_pass"] == _not_run("the serial pass did not complete", 3, MARKED_FILES)
+    stem = manifest_path.name[: -len(".json")]
+    for suffix in (".passed.jsonl", ".failures.jsonl"):
+        record = manifest_path.with_name(f"{stem}{suffix}")
+        assert not record.exists(), "the parallel run's record alone is not the run's"
+    assert _lines(manifest_path.with_name(f"{stem}-serial.passed.jsonl")) == [
+        "tests/test_timed.py::test_timed_marked",
+        "tests/test_whole.py::test_whole_one",
+        "tests/test_whole.py::test_whole_two",
+    ], "the serial pass ran to its end before the exception"
+
+
 # ---------------------------------------------------------------------------
 # The partition proof, on planted worker files
 # ---------------------------------------------------------------------------
@@ -1729,6 +1837,42 @@ def test_the_partition_proof_refuses_each_broken_premise(gate: ModuleType, tmp_p
     assert message in str(refused.value), str(refused.value)
 
 
+@pytest.mark.parametrize(
+    ("removed", "named"),
+    [
+        ([C4, A1], "removed=['tests/test_c.py::test_4', 'tests/test_a.py::test_1']"),
+        (C4, "removed=tests/test_c.py::test_4"),
+    ],
+    ids=["as-written", "not-a-list"],
+)
+def test_without_the_flag_a_removal_is_refused_with_the_base_text(
+    gate: ModuleType, tmp_path: Path, removed: Any, named: str
+) -> None:
+    # Review round 1, finding 4: the base's refusal (blob 062d5a55, :1384-1387) byte for byte, the removal named
+    # as the worker wrote it, unsorted or not a list (property (0)).
+    parallel = tmp_path / "run.collection-workers"
+    for worker_id in ("gw0", "gw1"):
+        _write_worker(
+            gate, parallel, worker_id, collected=COLLECTED, final=[A1, A2, B3], executed=[], marked=list(MARKED)
+        )
+        worker_file = parallel / f"{worker_id}.json"
+        payload = json.loads(worker_file.read_text(encoding="utf-8"))
+        payload["removed_nodeids"] = removed
+        worker_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RuntimeError) as refused:
+        gate._validate_collection_manifests(
+            parallel,
+            tmp_path / "run.collection.json",
+            expected_workers=2,
+            required_test_files=set(),
+            junit_totals=_totals(gate, 3),
+            worker_exit_log=_exit_log(tmp_path / "run.workers.jsonl", "gw0", "gw1"),
+        )
+
+    assert str(refused.value) == f"canonical gate forbids collection item changes: worker=gw0 {named} added=[]"
+
+
 # ---------------------------------------------------------------------------
 # The merges, the command, the marker and the summary
 # ---------------------------------------------------------------------------
@@ -1769,20 +1913,40 @@ _PASSED_B = '"tests/test_b.py::test_2"'
 _PASSED_C = '"tests/test_c.py::test_3"'
 _FAILED_A = '{"message": "boom", "nodeid": "tests/test_a.py::test_1", "when": "call"}'
 _FAILED_C = '{"message": "late", "nodeid": "tests/test_c.py::test_3", "when": "call"}'
-# (parallel file text or None, serial file text or None, merged lines or None for "no record")
-_RECORDS: dict[str, tuple[str | None, str | None, list[str] | None]] = {
-    "passed-both": (f"{_PASSED_B}\n{_PASSED_A}\n", f"{_PASSED_C}\n", [_PASSED_A, _PASSED_B, _PASSED_C]),
-    "failures-both": (f"{_FAILED_C}\n", f"{_FAILED_A}\n", [_FAILED_A, _FAILED_C]),
-    "serial-missing": (f"{_PASSED_A}\n", None, None),
-    "parallel-missing": (None, f"{_PASSED_C}\n", None),
-    "serial-malformed": (f"{_PASSED_A}\n", '{"not": "a node"}\n', None),
+# (record kind, parallel file text or None, serial file text or None, merged lines or None for "no record").
+# Each kind keeps only the lines the plugin writes for it (review round 1, finding 2).
+_RECORDS: dict[str, tuple[str, str | None, str | None, list[str] | None]] = {
+    "passed-both": (
+        "passed",
+        f"{_PASSED_B}\n{_PASSED_A}\n",
+        f"{_PASSED_C}\n",
+        [_PASSED_A, _PASSED_B, _PASSED_C],
+    ),
+    "failures-both": ("failures", f"{_FAILED_C}\n", f"{_FAILED_A}\n", [_FAILED_A, _FAILED_C]),
+    "serial-missing": ("passed", f"{_PASSED_A}\n", None, None),
+    "parallel-missing": ("passed", None, f"{_PASSED_C}\n", None),
+    "serial-malformed": ("passed", f"{_PASSED_A}\n", '{"not": "a node"}\n', None),
+    "passed-holds-a-failure": ("passed", f"{_PASSED_A}\n", f"{_FAILED_C}\n", None),
+    "failures-holds-a-pass": ("failures", f"{_FAILED_A}\n", f"{_PASSED_C}\n", None),
+    "failures-without-message": (
+        "failures",
+        f"{_FAILED_A}\n",
+        '{"nodeid": "tests/test_c.py::test_3", "when": "call"}\n',
+        None,
+    ),
+    "failures-with-a-null-message": (
+        "failures",
+        f"{_FAILED_A}\n",
+        '{"message": null, "nodeid": "tests/test_c.py::test_3", "when": "call"}\n',
+        None,
+    ),
 }
 
 
 @pytest.mark.parametrize("case", sorted(_RECORDS))
 def test_the_controller_records_merge_only_whole(gate: ModuleType, tmp_path: Path, case: str) -> None:
-    parallel_text, serial_text, merged = _RECORDS[case]
-    primary, serial = tmp_path / "run.passed.jsonl", tmp_path / "run-serial.passed.jsonl"
+    kind, parallel_text, serial_text, merged = _RECORDS[case]
+    primary, serial = tmp_path / f"run.{kind}.jsonl", tmp_path / f"run-serial.{kind}.jsonl"
     for path, text in ((primary, parallel_text), (serial, serial_text)):
         if text is not None:
             path.write_text(text, encoding="utf-8")
@@ -1883,7 +2047,7 @@ def test_the_summary_names_both_runs(gate: ModuleType) -> None:
 ```
 
 Test functions (15): 6 real runs (4 with the flag: green, serial-red, parallel-red, nothing-marked; 2 without: today's command, stray evidence), 2 accepts (with and without the flag), the refusal table, the JUnit merge, the record merges, the base-command pin, the serial command, the marker, the summary.
-Collected cases: 6 real runs, 2 accepts, 16 refusals (14 with the flag, 2 without), 1 JUnit merge, 5 record merges, 1 base-command pin, 1 serial command, 1 marker, 1 summary: **34**.
+Collected cases: 8 real runs (2 of them a serial pass that raises), 2 accepts, 16 refusals (14 with the flag, 2 without), 2 base-text refusals without the flag, 1 JUnit merge, 9 record merges, 1 base-command pin, 1 serial command, 1 marker, 1 summary: **42**.
 
 ### Section 8: the worker file key pin (`tests/test_gate_timing.py`)
 
@@ -2005,10 +2169,12 @@ The Architect did not execute these rows (drafting call, no pytest); they are th
 
 **One campaign of record.** Record the sha256 of `scripts/run_test_gate.py`, `scripts/_gate_pytest_plugin.py` and the new test file first. If the committed files match, the orchestrator does not repeat the campaign. If a script differs, rerun every row that mutates it; if only the test file differs, rerun the rows whose killing test changed.
 
+**Review round 1 repair (section 16).** Rows M0 to M32 executed on the pre-repair files stand; record those files' sha256 as the first part of the campaign of record. On the repaired files run only: M0 (42 pass), M13 (its function is rewritten), M17 (its line follows the W-14 hunk), M26, M29, M30 and M31 (their kill paths cross the rewritten W-7 branch for runs without the flag), and the new rows M33 to M43. Record the repaired files' sha256 as the second part. No full re-run. A row killed by a test other than the one the table names is a discrepancy to report, not a stop. A surviving mutant is a hard stop. After that, the general rule above applies to the repaired hashes.
+
 | Row | Mutant (in `scripts/run_test_gate.py` unless named) | Killed by |
 |---|---|---|
-| S3a-M0 | none | all 34 pass |
-| S3a-M1 | `marked = _marked_nodeids(primary) if serial_process_timing else []` becomes `marked = []` | accept test with the flag (forbids message) and the green real run |
+| S3a-M0 | none | all 42 pass |
+| S3a-M1 | `marked = _marked_nodeids(primary) if serial_process_timing else []` becomes `marked = []` | accept test with the flag (the worker-marks rule fires first: `marked a different process_timing set`), the green real run, and 13 refusal cases whose message is then another rule's (measured, round 1) |
 | S3a-M2 | `if serial_process_timing and _marked_nodeids(payload) != marked:` becomes `if False:` | `workers-disagree-on-marks` |
 | S3a-M3 | `if not marked_set <= set(collected):` becomes `if False:` | `marked-outside-collection` (the forbids rule fires instead) |
 | S3a-M4 | `if executed != expected_parallel:` becomes `if False:` | `parallel-ran-a-marked-node` (the exactly-once rule fires instead) |
@@ -2020,7 +2186,7 @@ The Architect did not execute these rows (drafting call, no pytest); they are th
 | S3a-M10 | `if payload.get("executed_nodeids") != marked:` becomes `if False:` | `serial-ran-unmarked` |
 | S3a-M11 | `if serial.junit_totals.tests != len(marked):` becomes `if False:` | `serial-junit-short` |
 | S3a-M12 | `if _count_lost_workers(serial.worker_exit_log, expected_workers=1):` becomes `if False:` | `serial-worker-lost` |
-| S3a-M13 | in `_merge_controller_record`, `primary.unlink(missing_ok=True)` becomes `pass` | `serial-missing`, `parallel-missing`, `serial-malformed` |
+| S3a-M13 | in `_merge_controller_record`, `primary.unlink(missing_ok=True)` becomes `pass` | `serial-missing`, `serial-malformed`, `passed-holds-a-failure`, `failures-holds-a-pass`, `failures-without-message`, `failures-with-a-null-message` (`parallel-missing` cannot kill it: its primary file never exists; measured, round 1) |
 | S3a-M14 | `_merge_junit(junit_path, serial_junit)` becomes `pass` | green real run (the merged count is 3, the proof refuses) |
 | S3a-M15 | `workers=1,` in `_run_serial_pass` becomes `workers=2,` | green real run (the marked tests assert one worker; the proof expects one) |
 | S3a-M16 | W-13's `marker_expression=(...)` becomes `marker_expression=None` | green real run (the marked tests fail on two workers) |
@@ -2036,12 +2202,23 @@ The Architect did not execute these rows (drafting call, no pytest); they are th
 | S3a-M26 | W-13: the conditional becomes `f"not {_SERIAL_MARKER}"` always | the real run without the flag (`-m` in the command; its marked test fails) |
 | S3a-M27 | W-14: `if not args.serial_process_timing:` becomes `if False:` | the real run without the flag (a serial pass runs; its marked test asserts two workers and fails there, exit 1) |
 | S3a-M28 | W-14: delete `serial_error = _stray_serial_evidence(junit_path)` | the stray-evidence real run (exit 0, not 5) |
-| S3a-M29 | W-7: `marked = _marked_nodeids(primary) if serial_process_timing else []` becomes `marked = _marked_nodeids(primary)` | the accept without the flag (`kept_marked` refusal) and the real run without the flag |
+| S3a-M29 | W-7: `marked = _marked_nodeids(primary) if serial_process_timing else []` becomes `marked = _marked_nodeids(primary)` | the accept without the flag (after round 1 the exactly-once rule: `execution does not match protected collection ... unexpected=[...]`) and the real run without the flag |
 | S3a-M30 | W-7: `if serial_process_timing and _marked_nodeids(payload) != marked:` becomes `if _marked_nodeids(payload) != marked:` | the accept without the flag (`marked a different process_timing set`) |
 | S3a-M31 | W-8: `if serial is not None and not serial_process_timing:` becomes `if False:` | `off-serial-evidence` (the no-marks rule fires instead) |
 | S3a-M32 | W-15: delete `serial_process_timing=args.serial_process_timing,` | green real run with the flag (the proof applies the rule without the flag and refuses the deselection, exit 5) |
+| S3a-M33 | W-14: delete the pre-assigned `serial_pass = _serial_block(ran=False, reason=_SERIAL_INCOMPLETE, ...)` | both cases of the serial pass that raises (`serial_pass` is null) |
+| S3a-M34 | W-14: under `except BaseException:`, `_discard_controller_records(collection_dir)` becomes `pass` | both cases of the serial pass that raises (`<stem>.passed.jsonl` remains) |
+| S3a-M35 | W-14: `except BaseException:` becomes `except KeyboardInterrupt:` | `faulted` |
+| S3a-M36 | W-11 `_discard_controller_records`: `(_FAILURES_SUFFIX, _PASSED_SUFFIX)` becomes `(_FAILURES_SUFFIX,)` | both cases of the serial pass that raises |
+| S3a-M37 | the same tuple becomes `(_PASSED_SUFFIX,)` | both cases of the serial pass that raises (the green parallel run's empty failures file remains) |
+| S3a-M38 | W-11 `_merge_controller_record`: `passed = primary.name.endswith(_PASSED_SUFFIX)` becomes `passed = False` | `passed-both` and the green real run |
+| S3a-M39 | `nodeid = value if isinstance(value, str) else None` becomes `nodeid = value.get("nodeid") if isinstance(value, dict) else value` | `passed-holds-a-failure` |
+| S3a-M40 | delete `and set(value) == {"message", "nodeid", "when"}` | `failures-without-message` |
+| S3a-M41 | delete `and all(isinstance(field, str) for field in value.values())` | `failures-with-a-null-message` |
+| S3a-M42 | the failures branch's `nodeid = None` becomes `nodeid = value if isinstance(value, str) else None` | `failures-holds-a-pass` |
+| S3a-M43 | W-7: `if not serial_process_timing:` (the worker loop) becomes `if False:` | both cases of `test_without_the_flag_a_removal_is_refused_with_the_base_text` |
 
-Not rows: the final exactly-once condition in W-8 (every case that reaches it is already refused by an earlier rule, so its mutant is equivalent on consistent evidence; it stays as the proof's statement); the `PYTHONPYCACHEPREFIX` reuse (speed only); `sorted(removed) != marked` in W-7 (with an honest plugin the final-count and digest checks fire first; it guards a worker file whose removed list disagrees with its own final set).
+Not rows: the final exactly-once condition in W-8 (every case that reaches it is already refused by an earlier rule, so its mutant is equivalent on consistent evidence; it stays as the proof's statement); the `PYTHONPYCACHEPREFIX` reuse (speed only); `sorted(removed) != marked` in W-7 (with an honest plugin the final-count and digest checks fire first; it guards a worker file whose removed list disagrees with its own final set). Round 1: `_discard_controller_records`' `except OSError: pass` (an unlink failure cannot be planted portably; the swallow keeps the exception that ended the pass, and the gate fails without a receipt either way).
 
 ## 8. Gate, acceptance and completion
 
@@ -2105,15 +2282,15 @@ Expected to move: the `PROGRESS.md:<line>` references that T-1's added line shif
 ## 10. Diff Reviewer: properties to verify
 
 Scope: the two scripts, the new test file, K-1, K-2, C-1 to C-3, the tracker hunks and the ledger pair. Properties:
-- **(0) Off by default.** Without `--serial-process-timing`, `main` builds the command the base built (the pin's literal list), passes `serial_process_timing=False` to the proof, which then applies the base's rule (any removal or addition refused; `marked_nodeids` not read), writes no `-serial` artefact, merges nothing, refuses a stray `<stem>-serial*` path with exit 5, and records `serial_pass` with `ran: false` and `reason: "not requested"`. No caller in the repository passes the flag.
+- **(0) Off by default.** Without `--serial-process-timing`, `main` builds the command the base built (the pin's literal list), passes `serial_process_timing=False` to the proof, which then applies the base's rule with the base's refusal text byte for byte (any removal or addition refused, the removal named as the worker wrote it; `marked_nodeids` not read), writes no `-serial` artefact, merges nothing, refuses a stray `<stem>-serial*` path with exit 5, and records `serial_pass` with `ran: false` and `reason: "not requested"`. No caller in the repository passes the flag.
 - **(a) Exactly once.** With the flag, across the parallel run and the serial pass, every node of the parallel collection is executed exactly once, and any removal other than exactly the workers' `marked_nodeids` is refused with the existing message head. With nothing marked, the rules equal today's.
 - **(b) The marked set is pytest's, read early.** The plugin reads `get_closest_marker("process_timing")` on the items before its `yield`, so a hook that adds or removes items or marks later cannot change it.
 - **(c) The receipt is unchanged.** `_write_success_receipt` is untouched; the receipt has the nine pinned keys and schema 1; `junit.totals.tests == collection.totals.nodes` still holds for a green run; the artefact has its seven keys.
-- **(d) Records are whole or absent.** `<stem>.failures.jsonl` and `<stem>.passed.jsonl` after a serial pass are the union of both runs, or absent when either half is missing or malformed; never one run's alone.
-- **(e) The serial pass reports its seconds.** `serial_pass.seconds` is the `pytest-serial` phase time, printed on the console line and kept in the manifest.
-- **(f) Failure paths.** A red parallel run skips the serial pass; an error or interruption during the serial pass sets `pytest_exit_code` from that phase; a serial pass that exits 0 without a valid JUnit report gives exit 5 and no receipt.
+- **(d) Records are whole or absent.** After a serial pass returns, `<stem>.failures.jsonl` and `<stem>.passed.jsonl` are the union of both runs, or absent when either half is missing or holds a line the plugin does not write for that kind (passed: node-id strings; failures: objects with exactly `nodeid`, `when` and `message`, all strings). When the serial pass raises, anywhere from its start to its last merge, both are removed before the exception propagates. Never one run's alone.
+- **(e) The serial pass reports its seconds.** For a pass that returned, `serial_pass.seconds` is the `pytest-serial` phase time, printed on the console line and kept in the manifest. A pass that raised records `ran: false`, `reason: "the serial pass did not complete"`, its `nodes` and `files`, and null `seconds`, `exit_code`, `junit_path` and `failed_nodeids`; its phase in `phases` keeps its exit code (130 or 5) and time, and `pytest_exit_code` is that phase's.
+- **(f) Failure paths.** A red parallel run skips the serial pass; an error or interruption during the serial pass sets `pytest_exit_code` from that phase and leaves the block and records of (d) and (e); a serial pass that exits 0 without a valid JUnit report gives exit 5 and no receipt.
 - **(g) No new manifest-looking file.** The serial artefacts end in `.xml`, `.jsonl` or a directory; `gate_flake_record.manifest_paths` (`*.json`) finds exactly one manifest per run.
-- **(h) Exceptions.** `_routing_marked_nodeids` and `_merge_controller_record` swallow only what their docstrings name, each with a stated reason and a fail-closed result; every proof failure raises `RuntimeError`.
+- **(h) Exceptions.** `_routing_marked_nodeids`, `_merge_controller_record` and `_discard_controller_records` swallow only what their docstrings name, each with a stated reason and a fail-closed result; `main` catches `BaseException` around the serial pass only to discard the records, and re-raises it. Every proof failure on readable evidence raises `RuntimeError`. An undecodable worker file or worker-exit log raises `UnicodeDecodeError` from the shared readers (`_count_lost_workers`, the worker-file read in `_validate_collection_manifests`), as at the base: pre-existing, carried to S4b as S4b-R3. The wrapper fails closed either way (exit 5, no receipt).
 - **(i) Scope.** No change to CI, the shard plugin, `gate_flake_record.py`, `_gate_timing.py`, `select_tests.py`, `gen_file_durations.py`, `wave-orchestrator.ps1`, the marks or `PLACED`; no caller is changed to pass the flag.
 - **(j) The S4a verdicts** (S4a's `classify_manifest`, built first in this batch): a marked node failing in the serial pass leaves `pytest_exit_code` 1 and the node in `failed_nodeids` (red); a serial pass pytest ends with exit 2 leaves `pytest_exit_code` 2 (red); a proof refusal leaves exit 5 with `pytest_exit_code` 0 and no failed node (error).
 
@@ -2128,18 +2305,20 @@ Consumers that must accept the change: every caller of the wrapper without the f
 - What any caller passes: no script, workflow or standing order is changed to pass `--serial-process-timing`; the nightly's use is S4b's, the selected gate's S3b's.
 - S3a2 (`--gate-balance`, S4b's batch), S3b (`--select`, selected receipts, reader refusals), S4 (the nightly), S5 (standing-order text beyond the one false sentence C-3 corrects).
 - Any existing test beyond K-1 (the worker file's keys), K-2 (`GateResult`'s field order) and C-2 (a docstring).
+- The exception type of the shared evidence readers: an undecodable file raises `UnicodeDecodeError` as at the base (review round 1, finding 6; S4b-R3).
+- The routing of a parallel run that pytest ends with exit 5 because every collected node is marked (review round 1, finding 3; S3b-R1).
 - Anything under `src/probos` or `config/`. No vessel restart.
 
 ## 12. Acceptance criteria
 
 1. On the base, every pair in sections 5, 8, 9 and the tracking section matches exactly once; the new file is created; the ledger regenerates with `--check` exit 0 and `tests/test_ad1184_ad_ledger.py` passes, the pair moving only as section 9 says.
-2. The focused command passes; `tests/test_ad1391_serial_pass.py` collects 34, including the base-command pin; the only existing tests changed are K-1, K-2 and C-2's docstring.
-3. S3a-M1 to S3a-M32 are killed as section 7 says.
+2. The focused command passes; `tests/test_ad1391_serial_pass.py` collects 42, including the base-command pin; the only existing tests changed are K-1, K-2 and C-2's docstring.
+3. S3a-M1 to S3a-M43 are killed as section 7 says (round 1's rerun rule).
 4. The marked-node count from section 3, step 4 is recorded.
 5. The broad gate, run without the flag, passes section 8's acceptance item 1; the demo gate, run with it, passes item 2; the cross-slice check with S4a (section 3, step 8) is recorded in the batch report.
 6. After S4b, 14 nights of `serial_pass.seconds` and marked-node failures are posted on #1968 (section 8, item 3; not a merge condition).
 7. No file changes outside section 3, step 7's list. No `.mutbak` is left.
-8. The Diff Reviewer's properties (a) to (i) hold.
+8. The Diff Reviewer's properties (0) and (a) to (j) hold.
 9. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 13. Verified Against Codebase (2026-11-30, at `3cd50956`)
@@ -2246,6 +2425,27 @@ Grep "serial-process-timing|serial_process_timing" (repo, logs excluded)   only 
 | T-1 | `Contract \`prompts/ad-1391-s1b2-selection-probe.md\`.` (`PROGRESS.md:6`) | 1 |
 | T-2 | `the run prints only the failed premise.` (`DECISIONS.md:31`) | 1 |
 
+**Re-verified for review round 1 (2026-12-01, candidate HEAD `818248e9`, staged tree `47789211`, Grep and Read):**
+
+```
+git show 818248e9:scripts/run_test_gate.py :1376-1387   base refusal: removed = payload.get("removed_nodeids"); "... removed={removed} added={added}"
+scripts/run_test_gate.py:127-129      _SERIAL_NOT_REQUESTED, _SERIAL_NOTHING_MARKED, _SERIAL_PARALLEL_FAILED
+scripts/run_test_gate.py:1214-1219    _build_full_command docstring states the flagged command as the gate's (finding 5)
+scripts/run_test_gate.py:1326-1329    _count_lost_workers catches OSError only (finding 6)
+scripts/run_test_gate.py:1391-1395    the serial worker-file read catches OSError, ValueError, RecursionError
+scripts/run_test_gate.py:1466-1471    the worker-file read catches OSError, JSONDecodeError only (finding 6)
+scripts/run_test_gate.py:1514-1534    marks check, then removed `or []`, malformed check, kept_marked text (finding 4)
+scripts/run_test_gate.py:1870-1899    _merge_controller_record: any str or dict-with-str-nodeid kept (finding 2)
+scripts/run_test_gate.py:2003-2040    _execute_phase, then merges and _serial_block, no exception path (finding 1)
+scripts/run_test_gate.py:2271-2316    _execute_phase records 130 (KeyboardInterrupt) or 5 (Exception), then re-raises
+scripts/run_test_gate.py:2508-2534    routing: serial pass only after pytest exit 0 and JUnit (finding 3)
+scripts/run_test_gate.py:2629-2638    KeyboardInterrupt: pytest_exit_code from phases[-1], interrupted, exit 130
+scripts/_gate_pytest_plugin.py:20-22  comment states the flagged path as the gate's (finding 5)
+scripts/_gate_pytest_plugin.py:249, :279   failure line {nodeid, when, message} (all str); passed line a JSON string
+scripts/gate_flake_record.py:242-260  read_passed: any non-str line -> None
+scripts/nightly_status.py              reads neither serial_pass nor the controller record files (S4a's verdicts unaffected)
+```
+
 ## 14. Absence Verified (2026-11-30)
 
 | Claim | Run | Found | Holds |
@@ -2261,10 +2461,13 @@ Grep "serial-process-timing|serial_process_timing" (repo, logs excluded)   only 
 | No `--serial-process-timing` flag or `serial_process_timing` name exists yet | Grep `serial-process-timing\|serial_process_timing` over the worktree, `logs/` excluded | this prompt's own filename only | yes |
 | No test pins `_build_full_command`'s full default list today | Grep `_build_full_command` over `tests/` | `test_run_test_gate.py:230` and `:262` (single elements: the junit flag, `-n`); `:881`, `:914`, `:955`, `:1250`, `:1283`, `:1608`, `:3309` replace it with functions taking `**kwargs` (so W-13's explicit `marker_expression=None` reaches them harmlessly; `:1618` asserts only that it was never called) | yes: the pin is new, and no stub breaks |
 | CI does not load the gate plugin or pass `-m` | Read `ci.yml:81-87` | `pytest tests/ -n auto --maxfail=10 -q --tb=short -p scripts._ci_shard_pytest_plugin ...` | yes |
+| Round 1: nothing outside the wrapper reads `serial_pass` | Grep `serial_pass` over `scripts/`, `tests/` | `scripts/run_test_gate.py`; `tests/test_run_test_gate.py` (K-2 pin), `tests/test_ad1391_serial_pass.py` | yes |
+| Round 1: `_merge_controller_record` has no other caller; `_discard_controller_records` and `_SERIAL_INCOMPLETE` do not exist yet | Grep over the worktree, `prompts/` excluded | `run_test_gate.py:1772` (comment), `:1870`, `:2024`, `:2027`; `tests/test_ad1391_serial_pass.py:620`; new names: none | yes |
+| Round 1: `if not serial_process_timing:` (M43's anchor) does not exist yet | Grep over `scripts/run_test_gate.py` | none | yes |
 
 **Not verified (no command was run):**
 - The number of marked nodes by pytest itself: the orchestrator's JUnit census gives 41 (6 in `test_bf874_dm_callsign_and_fail_closed.py`); section 3, step 4 counts it on the built tree.
-- Any test result: these were drafting calls, so no pytest ran; the mutation table (M1 to M32) and the 34 cases are the Builder's to confirm.
+- Any test result: these were drafting calls, so no pytest ran; the mutation table (M1 to M43) and the 42 cases are the Builder's to confirm.
 - The serial pass's real duration on an idle host: the 900 s ceiling and the demo gate measure it; the cost evidence is the marked tests' JUnit time inside loaded parallel runs.
 - The out-of-repository receipt validators named by the design; and the gate manifests on the Captain's host (the bridge denies reads outside this worktree, and this worktree's `logs/gates/` is empty), so section 8's expectation is an estimate.
 
@@ -2285,7 +2488,8 @@ External:
 4. `--gate-balance` reports an evidence error for a gate run with the flag until S3a2 lands (S4b's batch). Before then only the demo gate and any hand-run gate with the flag are affected.
 5. Off by default, a per-change gate keeps the marked tests' host-load exposure of today (5 of 183 recorded gates were decided by a marked node alone). The flake record keeps measuring it, and the nightly runs the same tests on an idle host, so a marked node that fails only under load shows as red per-change and green nightly.
 6. A caller that wants the serial pass must pass the flag; nothing refuses a nightly that forgets it. S4b's tests pin its spawned command (the S4a amendment named in section 16).
-7. A stray `<stem>-serial*` path is refused only on the path without the flag; with it, the pass creates those paths with `mkdir(exist_ok=False)` for the directory, so a planted directory fails the run closed.
+7. A stray `<stem>-serial*` path is refused only on the path without the flag; with it, the pass creates those paths with `mkdir(exist_ok=False)` for the directory, so a planted directory fails the run closed (after round 1 that fault also leaves `serial_pass` `the serial pass did not complete` and no controller record).
+8. A collection whose every node is marked (a marked-only target list) ends the parallel run with pytest exit 5, so the serial pass is skipped and the wrapper exits 5: fail-closed, never a false green. Not reachable with the full collection; carried to S3b as S3b-R1 (review round 1, finding 3).
 
 ## 16. Review history (append-only)
 
@@ -2301,3 +2505,5 @@ External:
 - **Cross-slice findings for S4a (not edited here):** a marked node failing in the serial pass reads red, a serial pass ended by pytest with exit 2 reads red, a proof refusal reads error; `MANIFEST_FIELDS` and S4a's pinned texts are unaffected. S4a needs one amendment: its section 2, *What the nightly imports and what it spawns*, names the spawned command without `--serial-process-timing`; S4b must spawn it with the flag.
 
 **Hard stop (2026-12-01, about 01:55Z; amended by `claude-architect`, same base).** The S3a1 Builder's focused run (2 failed, 504 passed, 1 skipped) stopped at hard stop 2. (1) W-3's eighth trailing optional field broke `test_run_test_gate.py::test_gate_result_ends_with_seven_trailing_optional_fields` (`:3636`). Section 14 had searched for key-set pins but not `dataclasses.fields` pins. K-2 renames the test to `..._eight_...` (BF-1030 S2b's precedent); nothing reads its node id. (2) The without-flag real run's `glob("*-serial*")` matched the run's own files, because its label `serial-off` holds `-serial`. The new helper `_serial_paths` matches by prefix on the run's stem, as `_stray_serial_evidence` does. The parallel-red run uses it too (it held there only because of its label), and the green run asserts the helper sees `<stem>-serial.xml`. The focused command gains `tests/test_standing_orders_layout.py` (C-3's file is one it checks). No script pair, mutation row or property changes; 15 functions and 34 cases stand.
+
+**Review round 1 (2026-12-01, 02:38 to 03:21Z, Diff Reviewer gpt-6.1-sol, BLOCKED on six findings; decided by `claude-architect` about 03:30Z, a read-only consult; same base).** `Design: holds`: the findings come from one exception path, one record-shape check, one text without the flag and two comments; (a) to (c), (f) to (j) and the receipt held under executed probes. Dispositions: (1) P2, ordinary reach: an exception in the serial pass skipped the merges and `serial_pass`, so the record was the parallel run's alone. **Fixed**: `main` sets a `the serial pass did not complete` block before the call, and on any `BaseException` removes both records (`_discard_controller_records`) and re-raises (W-1, W-11, W-14). (2) P2, injected-only: the merge accepted any shape of line in either kind. **Fixed** (W-11), and the merge test now uses real file names for each kind. (3) P2, injected-only: an all-marked collection ends the parallel run with exit 5 and skips the serial pass. Fails closed; **carried to S3b as S3b-R1** (a proven empty parallel partition runs the serial pass, with the full proof). (4) P3, a regression without the flag: the refusal text gained `kept_marked=[]` and a sorted `removed`. **Fixed**: the loop without the flag is the base's branch, byte for byte (W-7). (5) P3: two texts stated the flagged path as the default. **Fixed** (G-1, W-4). (6) P3, pre-existing: undecodable evidence raises `UnicodeDecodeError` from the shared readers. Fails closed; **carried to S4b as S4b-R3** (normalise to `RuntimeError` in `_count_lost_workers` and the worker-file read); property (h) reworded to say so. Tests: 15 to 17 functions, 34 to 42 cases. Rows: M1 and M13 corrected from the Builder's measurements; M29's message updated; M33 to M43 new; rerun rule in section 7. Properties (0), (d), (e), (f), (h) amended. The cross-slice check with S4a is not rerun: the repair changes only `serial_pass`'s content and the record files, and `scripts/nightly_status.py` reads neither.
