@@ -32,6 +32,14 @@ Options:
                         line. A mark that cannot be written is reported on stderr and never stops the protocol.
 ``--reply-delay S``     wait S seconds (default 0) after ``captured`` and before the reply (or the refusal); a kill during
                         the wait ends the process with no reply.
+``--write-wav``         a request that names ``record_to`` gets a short mono 24-bit WAV there (a ``.part``, then
+                        ``os.replace``, as the worker writes it), written after the wait and the refusal checks and just
+                        before the reply, so a refused, killed or hung listen keeps nothing. The reply's ``recording`` is
+                        the file's ``path``, ``frames``, ``sample_rate`` (the reply's own ``analysis.sample_rate``),
+                        ``channels`` (1) and ``bytes``. Without it a ``record_to`` is accepted and nothing is written or
+                        said, which is a reply that does not match the request.
+``--write-fail``        a request that names ``record_to`` is answered ``{"error": "write_failed", "detail": ...}`` and no
+                        file is written. It takes the place of ``--write-wav`` when both are given.
 """
 
 from __future__ import annotations
@@ -41,9 +49,11 @@ import copy
 import json
 import os
 import re
+import struct
 import sys
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -100,6 +110,8 @@ def parse_options(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("--reply-delay", type=float, default=0.0)
     parser.add_argument("--record", type=Path, default=None)
     parser.add_argument("--timeline", type=Path, default=None)
+    parser.add_argument("--write-wav", action="store_true")
+    parser.add_argument("--write-fail", action="store_true")
     return parser.parse_known_args(argv)
 
 
@@ -191,6 +203,33 @@ def stopped_window(reply: dict[str, Any], held_s: float) -> None:
         reply["onsets_s"] = [value for value in reply["onsets_s"] if type(value) in (int, float) and value <= held_s]
 
 
+def recording_for(options: argparse.Namespace, request: dict[str, Any], reply: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``recording`` a success reply carries for a request that names ``record_to``, or None when the reply says nothing of one: the
+    request names none, neither ``--write-*`` option is given, or the reply is a refusal from ``--frames``. ``--write-fail`` is the failure
+    form with no file; ``--write-wav`` is a short mono 24-bit WAV at the path (a ``.part``, then ``os.replace``) at the reply's own sample
+    rate. A path it cannot write is an error of the test, not a ``write_failed``: the double stops."""
+    path = request.get("record_to")
+    if not isinstance(path, str) or not (options.write_wav or options.write_fail) or reply.get("ok") is False:
+        return None
+    if options.write_fail:
+        return {"error": "write_failed", "detail": "fake hearing worker: the write failed"}
+    analysis = reply.get("analysis") if isinstance(reply.get("analysis"), dict) else {}
+    rate = analysis.get("sample_rate")
+    if type(rate) is not int or rate <= 0:
+        rate = DEFAULT_REPLY["analysis"]["sample_rate"]
+    frames = rate // 20
+    pcm = b"".join(struct.pack("<i", index * 997 % 4000000 - 2000000)[:3] for index in range(frames))
+    part = path + ".part"
+    with open(part, "xb") as handle:
+        with wave.open(handle, "wb") as writer:
+            writer.setnchannels(1)
+            writer.setsampwidth(3)
+            writer.setframerate(rate)
+            writer.writeframes(pcm)
+    os.replace(part, path)
+    return {"path": path, "frames": frames, "sample_rate": rate, "channels": 1, "bytes": os.path.getsize(path)}
+
+
 class Timeline:
     """The double's own clock (``time.monotonic``) at each step, appended to ``--timeline FILE`` before the line or the
     wait it marks, so a test can compare what the producer did without reading a clock of its own. One append per
@@ -272,11 +311,14 @@ def main(argv: list[str] | None = None) -> int:
         time.sleep(options.reply_delay)
     while options.hang:
         time.sleep(HANG_S)
+    recording = None if options.fail is not None else recording_for(options, request, reply)
     timeline.mark("reply_at")
     if options.fail is not None:
         send(refusal(request_id, options.fail))
         return 0
     body = {key: value for key, value in reply.items() if key not in ("v", "id")}
+    if recording is not None:
+        body["recording"] = recording
     send({"v": PROTOCOL_VERSION, "id": request_id, "ok": True, **body})
     return 0
 

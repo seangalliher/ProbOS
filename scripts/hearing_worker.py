@@ -15,6 +15,14 @@ prints one reply line: numbers measured from the sound, never samples. A request
 ``v`` other than 1 ends it (exit 4), and a profile or an import it cannot load ends it before any audio (exit 2). End of
 stdin before a request is exit 0. Logs go to stderr; library prints go there too.
 
+A ``listen`` may carry ``record_to`` (AD-1378 S2, D6), a key the request leaves out when there is none: an absolute path to a new ``.wav``
+named as a recording id (``RECORDING_NAME``), in a directory that exists. The worker refuses anything else ``bad_request``, before it opens
+the input. Once the analysis has succeeded, with the device closed, the captured channel is written there as the capture heard it (mono, at
+the capture rate, 24-bit): to ``<path>.part``, synced, then renamed, and only then is the reply printed. The reply gains ``recording``: the
+file's ``path``, ``frames``, ``sample_rate``, ``channels`` and ``bytes``, or ``{"error": "write_failed", "detail": ...}``, which never fails
+the listen. A listen that is refused or fails leaves neither the file nor a ``.part``. A kill before the write keeps nothing, and a kill during
+or after it leaves a ``.part`` or the file, which the vessel discards (S1 D10). A ``listen`` without ``record_to`` is S1's, and so is its reply.
+
 The Windows pipe rule: no thread blocks in a read of the inherited stdin pipe while anything else in the process can
 run (a blocked read stalls the next native import, numpy or librosa, for good). The request line is the only blocking
 read, on the main thread before any other thread starts; after it, ``stdin_reader`` watches the pipe by polling
@@ -29,7 +37,8 @@ the profile channel's noise floor and a suggested ``gate.sound_dbfs`` (it opens 
 
 License posture: this file imports only the standard library at module level. numpy (BSD-3-Clause), sounddevice (MIT,
 with PortAudio, MIT-style) and soundfile (BSD-3-Clause, bundling libsndfile, LGPL-2.1-or-later) are imported inside
-``load_capture``, ``load_devices``, ``write_clip`` and the numpy helpers. librosa (ISC) and what it requires (numba,
+``load_capture``, ``load_devices``, ``write_clip`` and the numpy helpers (``write_recording`` among them, which writes with the standard
+library's ``wave`` and takes no soundfile). librosa (ISC) and what it requires (numba,
 llvmlite, scipy, scikit-learn, joblib, pooch, lazy_loader, decorator, msgpack; soxr, LGPL-2.1-or-later) are imported
 inside ``load_analysis``. The operator installs them, unmodified, into ``tools/hearing/venv`` (``scripts/hearing-fetch.ps1``).
 ProbOS exchanges one request line in and numbers out with this process (THIRD_PARTY_LICENSES.md, "License policy").
@@ -51,6 +60,7 @@ import threading
 import time
 import traceback
 import uuid
+import wave
 from pathlib import Path
 from typing import IO, Any, Callable, Mapping, NamedTuple, Protocol, Sequence, cast
 
@@ -71,6 +81,7 @@ MAX_LINE_BYTES = 1 << 20
 MAX_FRAMES = 8000
 DETAIL_MAX_CHARS = 300
 MAX_S_RANGE = (1.0, 60.0)
+RECORDING_CHANNELS = 1  # a recording is the capture's one channel (AD-1378 S2, D6)
 
 # The worker's own limits.
 EXIT_CANNOT_START = 2
@@ -142,6 +153,10 @@ _CLIP_KEYS = ("clip",)
 _PITCH_KEYS = ("fmin_hz", "fmax_hz")
 _GATE_KEYS = ("sound_dbfs", "min_sound_s", "phrase_gap_s")
 _REQUEST_KEYS = ("v", "id", "op", "max_s", "until", "fmin_hz", "fmax_hz")
+_OPTIONAL_REQUEST_KEYS = ("record_to",)  # accepted and never required: a listen without a recording is S1's request exactly
+RECORDING_NAME = re.compile(r"rec-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\.wav")  # D6: a recording id's file name (the contract's \d, ASCII digits only)
+PCM24_BYTES = 3
+PCM24_FULL_SCALE = 8388607.0  # 2**23 - 1: +1.0 is the largest 24-bit sample, -1.0 its negative
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
@@ -474,14 +489,33 @@ def _request_number(value: object, request_id: str, name: str) -> float:
     return number
 
 
+def check_record_to(value: object, request_id: str) -> str:
+    """The ``record_to`` of a ``listen`` request (D6): an absolute path to a new ``.wav`` whose name is a recording id, in a directory that
+    exists, with neither the file nor its ``.part`` already there. Raises ``RequestError`` (``bad_request``); nothing is created."""
+    if type(value) is not str:
+        raise RequestError(request_id, "record_to must be text: an absolute path")
+    if not Path(value).is_absolute():
+        raise RequestError(request_id, "record_to must be an absolute path")
+    if not value.endswith(".wav"):
+        raise RequestError(request_id, "record_to must end in .wav")
+    if RECORDING_NAME.fullmatch(os.path.basename(value)) is None:
+        raise RequestError(request_id, "record_to's file name must be rec-<YYYYMMDD>T<HHMMSS>Z-<8 hex digits>.wav")
+    if not os.path.isdir(os.path.dirname(value)):
+        raise RequestError(request_id, "record_to's directory does not exist")
+    if os.path.lexists(value) or os.path.lexists(value + ".part"):
+        raise RequestError(request_id, "record_to or its .part file already exists")
+    return value
+
+
 def parse_request(raw: bytes) -> dict[str, Any]:
     """One request line as ``{"id", "max_s", "until", "fmin_hz", "fmax_hz"}``, the numbers as floats (``fmin_hz`` and
-    ``fmax_hz`` None when the request says ``null``: the profile's value).
+    ``fmax_hz`` None when the request says ``null``: the profile's value), and ``"record_to"`` only when the request has it.
 
     Raises ``UnreadableLine`` for a line the worker cannot read (not ASCII, not one JSON object, no ``v``, no 32-hex
     ``id``, longer than ``MAX_LINE_BYTES``), ``WrongVersion`` for a ``v`` that is not the number 1, and ``RequestError``
     (``bad_request``, carrying the id) for a readable line that is not exactly a ``listen``: an unknown or missing field,
-    a wrong type, ``max_s`` outside 1 to 60, an ``until`` that is not ``phrase_end`` or ``window_end``."""
+    a wrong type, ``max_s`` outside 1 to 60, an ``until`` that is not ``phrase_end`` or ``window_end``, a ``record_to``
+    that ``check_record_to`` refuses."""
     if len(raw) > MAX_LINE_BYTES:
         raise UnreadableLine(f"a request line is longer than {MAX_LINE_BYTES} bytes")
     try:
@@ -504,7 +538,7 @@ def parse_request(raw: bytes) -> dict[str, Any]:
     if type(request_id) is not str or _ID.fullmatch(request_id) is None:
         raise UnreadableLine("a request line has no 32-hex id")
     for key in loaded:
-        if key not in _REQUEST_KEYS:
+        if key not in _REQUEST_KEYS and key not in _OPTIONAL_REQUEST_KEYS:
             raise RequestError(request_id, f"unknown request field {key!r}")
     for key in _REQUEST_KEYS:
         if key not in loaded:
@@ -516,13 +550,16 @@ def parse_request(raw: bytes) -> dict[str, Any]:
         raise RequestError(request_id, f"max_s must be a number from {MAX_S_RANGE[0]:g} to {MAX_S_RANGE[1]:g}")
     if type(loaded["until"]) is not str or loaded["until"] not in UNTIL_VALUES:
         raise RequestError(request_id, f"until must be one of {', '.join(UNTIL_VALUES)}")
-    return {
+    parsed = {
         "id": request_id,
         "max_s": max_s,
         "until": loaded["until"],
         "fmin_hz": None if loaded["fmin_hz"] is None else _request_number(loaded["fmin_hz"], request_id, "fmin_hz"),
         "fmax_hz": None if loaded["fmax_hz"] is None else _request_number(loaded["fmax_hz"], request_id, "fmax_hz"),
     }
+    if "record_to" in loaded:
+        parsed["record_to"] = check_record_to(loaded["record_to"], request_id)
+    return parsed
 
 
 def resolve_pitch(request: Mapping[str, Any], profile: Mapping[str, Any]) -> tuple[float, float]:
@@ -1308,6 +1345,62 @@ def write_clip(path: Path, samples: Any, sample_rate: int, *, soundfile: Any = N
     soundfile.write(str(path), samples, sample_rate, subtype="PCM_24", format="WAV")
 
 
+def _pcm24_bytes(np: Any, samples: Any) -> bytes:
+    """``samples`` as 24-bit little-endian PCM: each value is clipped to +-1.0 (a NaN is silence), scaled by 8,388,607 and truncated toward zero.
+    The array is read in C order. ``np`` is the caller's numpy: this file imports none at module level. The music host's worker holds a copy of
+    this helper, because ``-I`` keeps a worker from importing a sibling file, and a test feeds both the same array."""
+    values = np.clip(np.nan_to_num(np.asarray(samples, dtype=np.float64).reshape(-1), nan=0.0), -1.0, 1.0)
+    return (values * PCM24_FULL_SCALE).astype("<i4").view(np.uint8).reshape(-1, 4)[:, :PCM24_BYTES].tobytes()
+
+
+def write_recording(path: str, samples: Any, sample_rate: int) -> dict[str, Any]:
+    """D6: ``samples`` (the captured channel) as a mono 24-bit WAV at ``path``, so the file named is whole or absent: written to
+    ``<path>.part``, synced, then renamed. Returns the reply's ``recording`` object, or ``{"error": "write_failed", ...}``. Never raises: a
+    failed write is reported and the ``.part`` it made is removed. It does not use ``write_clip``: it writes with the standard library's
+    ``wave`` and ``_pcm24_bytes``, so that both workers write the same bytes."""
+    part = path + ".part"
+    created = False
+    try:
+        import numpy as np
+
+        pcm = _pcm24_bytes(np, samples)
+        with open(part, "xb") as handle:  # "x": a .part that exists is never overwritten
+            created = True
+            with wave.open(handle, "wb") as writer:
+                writer.setnchannels(RECORDING_CHANNELS)
+                writer.setsampwidth(PCM24_BYTES)
+                writer.setframerate(sample_rate)
+                writer.writeframes(pcm)
+            handle.flush()
+            os.fsync(handle.fileno())
+            size = os.fstat(handle.fileno()).st_size
+        os.replace(part, path)
+    except Exception as exc:
+        if created:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        return {"error": "write_failed", "detail": f"{type(exc).__name__}: {_one_line(exc)}"[:DETAIL_MAX_CHARS]}
+    return {
+        "path": path,
+        "frames": len(pcm) // (RECORDING_CHANNELS * PCM24_BYTES),
+        "sample_rate": sample_rate,
+        "channels": RECORDING_CHANNELS,
+        "bytes": size,
+    }
+
+
+def _discard_recording(path: str | None, log: IO[str]) -> None:
+    """Removes the recording this listen wrote when its reply cannot be sent (``path`` None: none was written). Never raises."""
+    if path is None:
+        return
+    try:
+        os.remove(path)
+    except OSError as exc:
+        _log(log, f"AD-1378: could not remove the recording {path}: {type(exc).__name__}: {_one_line(exc)}")
+
+
 # ---- the protocol loop and the command line --------------------------------------------------------------------
 
 
@@ -1448,7 +1541,8 @@ def listen(
 ) -> int:
     """One listen: capture, then analysis, then the reply; returns the exit code. ``announce`` false (``--clip``) prints
     the reply alone, with no events. ``analysis_check`` names the first missing analysis package, if any; it runs
-    before the input is opened, so a missing package never costs a phrase."""
+    before the input is opened, so a missing package never costs a phrase. A request's ``record_to`` is written once the
+    analysis has succeeded and before the reply is sent: a refusal, a reply that cannot be sent or a failure keeps no file."""
     request_id = request["id"]
     try:
         fmin_hz, fmax_hz = resolve_pitch(request, profile)
@@ -1494,6 +1588,7 @@ def listen(
     except Exception as exc:  # librosa would not import
         _log(log, f"AD-1378: cannot start; librosa did not load: {type(exc).__name__}: {_one_line(exc)}")
         return EXIT_CANNOT_START
+    written: str | None = None  # the recording this listen made, until its reply has been sent
     try:
         result = analysis.analyse(recording.samples, recording.sample_rate, fmin_hz, fmax_hz)
         window = {
@@ -1504,7 +1599,7 @@ def listen(
             "gate_dbfs": profile["gate"]["sound_dbfs"],
             **result["levels"],
         }
-        line = encode_line(build_reply(
+        body = build_reply(
             request_id,
             engine_version=result["engine_version"],
             analysis=result["analysis"],
@@ -1513,15 +1608,25 @@ def listen(
             voiced_p=result["voiced_p"],
             rms_dbfs=result["rms_dbfs"],
             onsets_s=result["onsets_s"],
-        ))
+        )
+        line = encode_line(body)  # a reply the wire cannot carry is refused before any file is written
+        if "record_to" in request:  # D6: the device is closed, the analysis has succeeded, and the reply is not yet sent
+            body["recording"] = write_recording(request["record_to"], recording.samples, recording.sample_rate)
+            written = body["recording"].get("path")
+            line = encode_line(body)
     except WorkerError as exc:
         failure = (exc.code, exc.detail)
     except Exception as exc:  # a librosa error, or a number the wire cannot carry: the agent is told, the vessel runs on
         traceback.print_exc(file=log)
         failure = ("analysis_failed", f"{type(exc).__name__}: {_one_line(exc)}")
     else:
-        writer.send_line(line)
+        try:
+            writer.send_line(line)
+        except _ClientGone:  # nobody is left to be told of the file
+            _discard_recording(written, log)
+            raise
         return 0
+    _discard_recording(written, log)
     writer.send(build_refusal(request_id, *failure))
     return 0
 
@@ -1571,7 +1676,7 @@ def serve(
 
 def check_clip_destination(path: str | Path, clips_dir: Path) -> Path:
     """``path`` resolved (``..`` and links followed), if it lies under ``clips_dir`` and its directory exists. The only
-    audio file this worker can write is under ``tools/hearing/clips/``. Raises ``ValueError`` otherwise."""
+    audio file the operator's ``--capture-clip`` can write is under ``tools/hearing/clips/``. Raises ``ValueError`` otherwise."""
     destination = Path(path).resolve()
     root = Path(clips_dir).resolve()
     if destination == root or not destination.is_relative_to(root):
