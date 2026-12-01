@@ -2124,6 +2124,23 @@ def _relative_posix(path: Path, repo_root: Path) -> str:
 #: budget and this report rebuild node IDs from JUnit identically.
 junit_node_id = _gate_timing.junit_node_id
 
+#: AD-1391 S3a2 (#1968): the collection artifact's count key for the serial
+#: process_timing pass's one worker (``run_test_gate._SERIAL_WORKER_KEY``; a test
+#: pins the two together). Its worker file is the serial pass's own
+#: ``<stem>-serial.collection-workers/gw0.json``.
+GATE_SERIAL_WORKER_KEY = "serial:gw0"
+
+
+def _serial_workers_dir(collection_path: Path) -> Path:
+    """AD-1391 S3a2 (#1968): where the wrapper keeps the serial pass's worker file.
+
+    The wrapper names it from the run's stem, beside ``<stem>.collection-workers``,
+    so it is found from the collection artifact whatever ``workers_dir`` is passed.
+    """
+    parallel = _gate_timing.default_workers_dir(collection_path)
+    stem = parallel.name[: -len(".collection-workers")]
+    return parallel.with_name(f"{stem}-serial.collection-workers")
+
 
 def gate_balance(
     collection_path: Path,
@@ -2146,6 +2163,13 @@ def gate_balance(
     evidence that does not match the collection artifact (other workers, a
     non-zero exit status, a node executed twice or not at all, a different count),
     is an error and also leaves ``busy`` empty.
+
+    AD-1391 S3a2 (#1968): a gate run with ``--serial-process-timing`` counts its
+    serial pass's one worker as ``GATE_SERIAL_WORKER_KEY``. That worker's file is
+    read from ``<stem>-serial.collection-workers`` and checked with the parallel
+    workers, so the run is one whole gate; ``busy`` and the worker spread describe
+    the parallel workers, and ``serial_pass`` reports the serial one (None when the
+    artifact counts no serial worker).
     """
     workers_path = (
         workers_dir
@@ -2160,6 +2184,7 @@ def gate_balance(
         "workers_dir": workers_path.as_posix(),
         "warnings": [],
         "busy": None,
+        "serial_pass": None,
     }
     try:
         payload = json.loads(collection_path.read_text(encoding="utf-8"))
@@ -2181,6 +2206,11 @@ def gate_balance(
         if isinstance(worker_counts, dict)
         else {}
     )
+    # AD-1391 S3a2 (#1968): the balance describes the parallel workers. A serial pass's
+    # one worker ran after them, so it counts in the total but not in the spread.
+    parallel_counts = {
+        key: value for key, value in counts.items() if key != GATE_SERIAL_WORKER_KEY
+    }
 
     try:
         junit = _gate_timing.read_junit_times(junit_path)
@@ -2215,12 +2245,12 @@ def gate_balance(
             "duplicate_collected_nodes": duplicate_collected[:12],
             "duplicate_junit_nodes": duplicate_junit[:12],
             "worker_execution_counts": dict(sorted(counts.items())),
-            "worker_count": len(counts),
-            "worker_min": min(counts.values()) if counts else None,
-            "worker_max": max(counts.values()) if counts else None,
+            "worker_count": len(parallel_counts),
+            "worker_min": min(parallel_counts.values()) if parallel_counts else None,
+            "worker_max": max(parallel_counts.values()) if parallel_counts else None,
             "worker_spread_ratio": (
-                round(max(counts.values()) / min(counts.values()), 2)
-                if counts and min(counts.values()) > 0
+                round(max(parallel_counts.values()) / min(parallel_counts.values()), 2)
+                if parallel_counts and min(parallel_counts.values()) > 0
                 else None
             ),
             "worker_total": sum(counts.values()) if counts else 0,
@@ -2240,7 +2270,14 @@ def gate_balance(
             ),
         }
     )
-    _attach_busy(report, counts, collected_strings, junit, workers_path)
+    _attach_busy(
+        report,
+        counts,
+        collected_strings,
+        junit,
+        workers_path,
+        _serial_workers_dir(collection_path),
+    )
     return report
 
 
@@ -2250,24 +2287,83 @@ def _attach_busy(
     collected: list[str],
     junit: _gate_timing.JUnitTimes,
     workers_path: Path,
+    serial_dir: Path,
 ) -> None:
     """Fill ``busy`` from per-worker evidence that stands for the whole gate.
 
     No per-worker directory is a warning, because gates that predate it exist.
     Evidence that is there but unreadable, invalid, incomplete or at odds with the
     collection artifact is an error and leaves ``busy`` empty: a critical path
-    drawn from some of the workers would name the wrong one.
+    drawn from some of the workers would name the wrong one. AD-1391 S3a2: when the
+    artifact counts ``GATE_SERIAL_WORKER_KEY``, that worker's file joins the check,
+    and ``busy`` is still drawn from the parallel workers only. A counted serial
+    worker is checked even without parallel evidence: only a wrapper that also writes
+    that evidence counts it, so its absence is a damaged artifact, and the check then
+    reports the missing parallel workers as an error.
     """
     load = _gate_timing.load_worker_evidence(workers_path)
     report["warnings"].extend(load.warnings)
     report["errors"].extend(load.errors)
-    if load.errors or not load.workers:
+    if load.errors or not (load.workers or GATE_SERIAL_WORKER_KEY in counts):
         return
-    problems = _gate_timing.evidence_problems(load.workers, counts, collected)
+    workers = list(load.workers)
+    serial: _gate_timing.WorkerEvidence | None = None
+    if GATE_SERIAL_WORKER_KEY in counts:
+        serial = _serial_worker(report, serial_dir)
+        if serial is None:
+            return
+        workers.append(serial)
+    problems = _gate_timing.evidence_problems(workers, counts, collected)
     if problems:
         report["errors"].extend(problems)
         return
     report["busy"] = _gate_timing.compute_busy(load.workers, junit)
+    if serial is not None:
+        report["serial_pass"] = {
+            "worker": GATE_SERIAL_WORKER_KEY,
+            "workers_dir": serial_dir.as_posix(),
+            "executed_count": len(serial.executed_nodeids),
+            "junit_seconds": round(
+                sum(junit.node_seconds.get(node, 0.0) for node in serial.executed_nodeids), 3
+            ),
+        }
+
+
+def _serial_worker(
+    report: dict[str, Any], serial_dir: Path
+) -> _gate_timing.WorkerEvidence | None:
+    """AD-1391 S3a2 (#1968): the serial pass's worker under its count key; None after an error.
+
+    The artifact counts this worker, so a missing directory is an error here, not the
+    warning a gate that predates per-worker evidence gets. Any worker file other than
+    ``gw0.json`` is an error too, refused as the wrapper's own proof refuses it
+    (``run_test_gate._validate_serial_pass``).
+    """
+    if not serial_dir.is_dir():
+        report["errors"].append(
+            f"the collection artifact counts {GATE_SERIAL_WORKER_KEY} but there is no "
+            f"serial pass evidence at {serial_dir.as_posix()}"
+        )
+        return None
+    others = sorted(
+        path.name for path in serial_dir.glob("gw*.json") if path.name != "gw0.json"
+    )
+    if others:
+        report["errors"].append(f"serial pass evidence has unexpected workers: {others}")
+        return None
+    load = _gate_timing.load_worker_evidence(serial_dir, ["gw0"])
+    report["warnings"].extend(f"serial pass: {warning}" for warning in load.warnings)
+    report["errors"].extend(f"serial pass: {error}" for error in load.errors)
+    if load.errors:
+        return None
+    (worker,) = load.workers
+    return _gate_timing.WorkerEvidence(
+        worker=GATE_SERIAL_WORKER_KEY,
+        index=worker.index,
+        exitstatus=worker.exitstatus,
+        executed_nodeids=worker.executed_nodeids,
+        timing=worker.timing,
+    )
 
 
 def _critical_path_line(busy: dict[str, Any] | None) -> str:
@@ -2407,6 +2503,13 @@ def main(argv: list[str] | None = None) -> int:
             f"spread={report['worker_spread_ratio']}x"
         )
         print(_critical_path_line(report["busy"]))
+        serial = report["serial_pass"]
+        if serial is not None:
+            print(
+                f"serial pass: {serial['executed_count']} node(s) on {serial['worker']}, "
+                f"{serial['junit_seconds']:.1f}s JUnit time, run after the parallel workers "
+                "(not in the critical path)"
+            )
         return 0
 
     if args.check:

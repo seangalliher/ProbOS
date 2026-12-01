@@ -30,7 +30,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -159,9 +159,9 @@ def classify_manifest(manifest: Mapping[str, Any], *, receipt_written: bool) -> 
 
     Busy (retry, never recorded): the wrapper refused admission because the gate lock was held
     (exit 4) or another pytest process was running (exit 2, when that is its first error).
-    Error: an interrupted run, a changed tree, or a green exit that records failed nodes or
-    wrote no receipt. Red: pytest exited 1 (failures) or 2 (a collection error), or the
-    controller recorded failed nodes. Anything else that is not green is error.
+    Error: an interrupted run, a changed tree, or a green exit that records failed nodes, has
+    no failure record or wrote no receipt. Red: pytest exited 1 (failures) or 2 (a collection
+    error), or the controller recorded failed nodes. Anything else that is not green is error.
     """
     wrapper = manifest.get("wrapper_exit_code")
     pytest_code = manifest.get("pytest_exit_code")
@@ -179,6 +179,10 @@ def classify_manifest(manifest: Mapping[str, Any], *, receipt_written: bool) -> 
     if wrapper == 0:
         if failed:
             return Classification("error", "a green gate records failed nodes")
+        if failed != []:
+            # AD-1391 S4b-R1 (#1968): null is the wrapper's "unknown" (its failure record was
+            # missing or unreadable); only [] means that no node failed.
+            return Classification("error", "the gate exited 0 without its failure record")
         if not receipt_written:
             return Classification("error", "the gate exited 0 without its receipt")
         return Classification("green", "")
@@ -210,6 +214,21 @@ def next_consecutive_error(previous: Mapping[str, Any] | None, verdict: str) -> 
     return _next_streak(previous, verdict, field="consecutive_error", counted="error")
 
 
+#: AD-1391 S4b-R2 (#1968): the record's keys (``NightlyStatus``'s fields, in order: 25) and the
+#: ``map`` block's. ``validate_status`` refuses a record that lacks any of them.
+RECORD_FIELDS: tuple[str, ...] = tuple(field.name for field in fields(NightlyStatus))
+MAP_FIELDS: tuple[str, ...] = tuple(field.name for field in fields(MapOutcome))
+
+
+def _is_seconds(value: object) -> bool:
+    """A JSON number of seconds: no ``bool``, not negative, finite (NaN fails every comparison)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 <= value < float("inf")
+    )
+
+
 def _is_object_id(value: object) -> bool:
     return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
 
@@ -226,54 +245,91 @@ def _parse_time(value: object) -> datetime | None:
 
 
 def validate_status(payload: object) -> list[str]:
-    """Every rule the record breaks, one line each; [] when it is valid."""
+    """Every rule the record breaks, one line each; [] when it is valid.
+
+    AD-1391 S4b-R2 (#1968): a record that lacks a field is refused on that alone, so every other
+    rule reads a complete record, and every field must hold its type (no ``bool`` passes for an
+    ``int``). Keys beyond the schema's are not refused.
+    """
     if not isinstance(payload, dict):
         return ["the record is not a JSON object"]
+    missing = [name for name in RECORD_FIELDS if name not in payload]
+    if missing:
+        return [f"the record lacks {', '.join(missing)}"]
     problems: list[str] = []
-    if payload.get("schema_version") != SCHEMA_VERSION:
+    schema = payload["schema_version"]
+    if type(schema) is not int or schema != SCHEMA_VERSION:
         problems.append(f"schema_version is not {SCHEMA_VERSION}")
-    verdict = payload.get("verdict")
+    verdict = payload["verdict"]
     if verdict not in VERDICTS:
         problems.append(f"verdict {verdict!r} is not one of {', '.join(VERDICTS)}")
-    trigger = payload.get("trigger")
+    trigger = payload["trigger"]
     if trigger not in TRIGGERS:
         problems.append(f"trigger {trigger!r} is not one of {', '.join(TRIGGERS)}")
-    run_id = payload.get("run_id")
+    run_id = payload["run_id"]
     if not (isinstance(run_id, str) and _RUN_ID.fullmatch(run_id)):
         problems.append("run_id is not YYYYMMDD-HHMMSS")
-    commit = payload.get("commit")
-    if commit is not None and not _is_object_id(commit):
-        problems.append("commit is not an object id")
+    for name in ("started_at", "finished_at"):
+        if _parse_time(payload[name]) is None:
+            problems.append(f"{name} is not an ISO 8601 time with a zone")
+    for name in ("duration_seconds", "lock_wait_seconds"):
+        if not _is_seconds(payload[name]):
+            problems.append(f"{name} is not a number of seconds")
+    if payload["gate_seconds"] is not None and not _is_seconds(payload["gate_seconds"]):
+        problems.append("gate_seconds is not a number of seconds")
+    commit = payload["commit"]
+    for name in ("commit", "tree"):
+        if payload[name] is not None and not _is_object_id(payload[name]):
+            problems.append(f"{name} is not an object id")
+    if not isinstance(payload["gate_ran"], bool):
+        problems.append("gate_ran is not a boolean")
+    vouched_from = payload["vouched_from"]
+    if vouched_from is not None and not (
+        isinstance(vouched_from, str) and _RUN_ID.fullmatch(vouched_from)
+    ):
+        problems.append("vouched_from is not a run id")
+    for name in ("label", "receipt", "manifest"):
+        if payload[name] is not None and not isinstance(payload[name], str):
+            problems.append(f"{name} is not a string")
+    for name in ("wrapper_exit_code", "pytest_exit_code"):
+        if payload[name] is not None and type(payload[name]) is not int:
+            problems.append(f"{name} is not an exit code")
     for name in ("failed_nodeids", "flake_listed"):
-        value = payload.get(name)
+        value = payload[name]
         if value is not None and not (
             isinstance(value, list) and all(isinstance(node, str) for node in value)
         ):
             problems.append(f"{name} is not a list of node ids")
-    if _parse_time(payload.get("finished_at")) is None:
-        problems.append("finished_at is not an ISO 8601 time with a zone")
-    if not isinstance(payload.get("gate_ran"), bool):
-        problems.append("gate_ran is not a boolean")
-    if not isinstance(payload.get("error"), str):
+    sha = payload["receipt_sha256"]
+    if sha is not None and not (isinstance(sha, str) and _SHA256.fullmatch(sha)):
+        problems.append("receipt_sha256 is not a sha256")
+    if not isinstance(payload["error"], str):
         problems.append("error is not a string")
     for field, counted in _STREAKS:
-        count = payload.get(field)
+        count = payload[field]
         if type(count) is not int or count < 0:
             problems.append(f"{field} is not a count")
         elif (verdict == counted) != (count > 0):
             problems.append(f"{field} does not match the verdict")
-    block = payload.get("map")
-    map_status = block.get("status") if isinstance(block, dict) else None
-    if map_status not in MAP_STATUSES:
-        problems.append(f"map status {map_status!r} is not one of {', '.join(MAP_STATUSES)}")
-    elif map_status in VOUCHED_MAP_STATUSES and verdict != "green":
-        problems.append("a map is vouched on a night that is not green")
+    block = payload["map"]
+    if not (isinstance(block, dict) and set(block) == set(MAP_FIELDS)):
+        problems.append(f"map is not an object of {', '.join(MAP_FIELDS)}")
+    else:
+        map_status = block["status"]
+        if map_status not in MAP_STATUSES:
+            problems.append(f"map status {map_status!r} is not one of {', '.join(MAP_STATUSES)}")
+        elif map_status in VOUCHED_MAP_STATUSES and verdict != "green":
+            problems.append("a map is vouched on a night that is not green")
+        if not isinstance(block["detail"], str):
+            problems.append("map detail is not a string")
+        for name in ("path", "vouched_at"):
+            if block[name] is not None and not isinstance(block[name], str):
+                problems.append(f"map {name} is not a string")
     if verdict == "green":
         if not _is_object_id(commit):
             problems.append("a green night names no commit")
-        if payload.get("failed_nodeids") != []:
+        if payload["failed_nodeids"] != []:
             problems.append("a green night records failed nodes")
-        sha = payload.get("receipt_sha256")
         if not (isinstance(sha, str) and _SHA256.fullmatch(sha)):
             problems.append("a green night has no receipt sha256")
     elif verdict == "red" and not _is_object_id(commit):

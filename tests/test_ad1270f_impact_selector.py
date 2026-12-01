@@ -1995,7 +1995,8 @@ def test_gate_balance_keeps_every_existing_key_and_value(
     report = selector.gate_balance(collection, junit)
 
     assert PRE_P05_REPORT_KEYS <= set(report), "premise: no pre-P0.5 key vanished"
-    assert set(report) - PRE_P05_REPORT_KEYS == {"workers_dir", "warnings", "busy"}
+    # AD-1391 S3a2 (#1968) adds "serial_pass" (None unless the gate ran a serial pass).
+    assert set(report) - PRE_P05_REPORT_KEYS == {"workers_dir", "warnings", "busy", "serial_pass"}
     assert report["union_equal"] is True
     assert report["worker_execution_counts"] == {"gw0": 3, "gw1": 3}
     assert (report["worker_min"], report["worker_max"]) == (3, 3)

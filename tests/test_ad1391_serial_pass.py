@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -400,6 +401,54 @@ def test_a_serial_pass_that_raises_leaves_its_block_and_no_controller_record(
     ], "the serial pass ran to its end before the exception"
 
 
+@pytest.mark.parametrize(
+    ("raised", "wrapper_exit", "error"),
+    [(KeyboardInterrupt, 130, "Interrupted"), (OSError, 5, "OSError: planted")],
+    ids=["interrupted", "faulted"],
+)
+def test_a_failing_record_removal_keeps_the_serial_pass_exception(
+    gate: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: type[BaseException],
+    wrapper_exit: int,
+    error: str,
+) -> None:
+    # AD-1391 S4b-R4 (#1968): removing the controller records is best-effort. An unlink that fails while the
+    # serial pass's exception propagates must not replace that exception: the run keeps its exit code and its
+    # error, tries both records and writes no receipt.
+    repo = _planted_repo(tmp_path, PLAIN, TIMED, WHOLE)
+    real_run = gate._run_streaming_command
+    real_discard = gate._discard_controller_records
+    attempts: list[int] = []
+
+    def run_then_raise(command: list[str], **kwargs: Any) -> int:
+        exit_code = real_run(command, **kwargs)
+        if any(part.startswith("--junitxml=") and part.endswith("-serial.xml") for part in command):
+            raise raised("planted")
+        return exit_code
+
+    def discard_with_a_failing_unlink(collection_dir: Path) -> None:
+        with mock.patch.object(Path, "unlink", side_effect=OSError) as unlink:
+            real_discard(collection_dir)
+        attempts.append(unlink.call_count)
+
+    monkeypatch.setattr(gate, "_run_streaming_command", run_then_raise)
+    monkeypatch.setattr(gate, "_discard_controller_records", discard_with_a_failing_unlink)
+
+    exit_code, receipt_path, manifest_path, manifest = _run_gate(
+        gate, repo, monkeypatch, "unlink-fails", serial=True
+    )
+
+    assert attempts == [2], "both records were tried, the second after the first unlink failed"
+    assert exit_code == wrapper_exit and not receipt_path.exists()
+    assert (manifest["wrapper_exit_code"], manifest["pytest_exit_code"]) == (wrapper_exit, wrapper_exit)
+    assert manifest["interrupted"] is (raised is KeyboardInterrupt)
+    assert manifest["error"] == error
+    stem = manifest_path.name[: -len(".json")]
+    assert manifest_path.with_name(f"{stem}.passed.jsonl").exists(), "a record it could not remove stays"
+
+
 # ---------------------------------------------------------------------------
 # The partition proof, on planted worker files
 # ---------------------------------------------------------------------------
@@ -472,7 +521,13 @@ def _totals(gate: ModuleType, tests: int) -> Any:
     return gate.JUnitTotals(tests=tests, failures=0, errors=0, skipped=0, time_seconds=0.1)
 
 
-def _validate(gate: ModuleType, tmp_path: Path, spec: dict[str, Any]) -> Any:
+def _validate(
+    gate: ModuleType,
+    tmp_path: Path,
+    spec: dict[str, Any],
+    *,
+    plant: Callable[[Path], object] | None = None,
+) -> Any:
     parallel = tmp_path / "run.collection-workers"
     for worker_id, worker in spec["parallel"].items():
         _write_worker(gate, parallel, worker_id, collected=COLLECTED, **worker)
@@ -490,13 +545,16 @@ def _validate(gate: ModuleType, tmp_path: Path, spec: dict[str, Any]) -> Any:
         if spec["serial_given"]
         else None
     )
+    worker_exit_log = _exit_log(tmp_path / "run.workers.jsonl", "gw0", "gw1")
+    if plant is not None:
+        plant(tmp_path)  # AD-1391 S4b-R3: break one evidence file of an otherwise valid run
     return gate._validate_collection_manifests(
         parallel,
         tmp_path / "run.collection.json",
         expected_workers=2,
         required_test_files=set(),
         junit_totals=_totals(gate, spec["merged_junit"]),
-        worker_exit_log=_exit_log(tmp_path / "run.workers.jsonl", "gw0", "gw1"),
+        worker_exit_log=worker_exit_log,
         serial=serial,
         serial_process_timing=spec["requested"],
     )
@@ -607,6 +665,40 @@ def test_the_partition_proof_refuses_each_broken_premise(gate: ModuleType, tmp_p
         _validate(gate, tmp_path, spec)
 
     assert message in str(refused.value), str(refused.value)
+
+
+# AD-1391 S4b-R3 (#1968): worker evidence that cannot be decoded or parsed is refused as RuntimeError, never by
+# the decoder's own exception. Each case: (the planted file, its bytes, the head of the refusal).
+_TOO_DEEP = b"[" * 100_000 + b"\n"
+_UNDECODABLE_LOG = b'{"event": "down", "worker": "gw0", "error": null}\n\xff\xfe\n'
+_EVIDENCE_FAULTS: dict[str, tuple[str, bytes, str]] = {
+    "worker-file-undecodable": (
+        "run.collection-workers/gw1.json",
+        b"\xff\xfe",
+        "pytest collection evidence is unreadable",
+    ),
+    "worker-file-too-deep": ("run.collection-workers/gw1.json", _TOO_DEEP, "pytest collection evidence is unreadable"),
+    "exit-log-undecodable": ("run.workers.jsonl", _UNDECODABLE_LOG, "pytest wrote no readable worker exit log"),
+    "exit-log-too-deep": ("run.workers.jsonl", _TOO_DEEP, "worker exit log line 1 is not JSON"),
+    "serial-exit-log-undecodable": (
+        "run-serial.workers.jsonl",
+        _UNDECODABLE_LOG,
+        "pytest wrote no readable worker exit log",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_EVIDENCE_FAULTS))
+def test_undecodable_worker_evidence_is_refused_as_a_runtime_error(
+    gate: ModuleType, tmp_path: Path, case: str
+) -> None:
+    relative, content, message = _EVIDENCE_FAULTS[case]
+
+    with pytest.raises(RuntimeError) as refused:
+        _validate(gate, tmp_path, _spec(), plant=lambda root: (root / relative).write_bytes(content))
+
+    assert str(refused.value).startswith(message), str(refused.value)
+    assert Path(relative).name in str(refused.value)
 
 
 @pytest.mark.parametrize(
