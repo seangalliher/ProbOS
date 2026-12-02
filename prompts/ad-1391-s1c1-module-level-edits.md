@@ -6,12 +6,13 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (S2a's round 2: the anchor summaries name P-11's and P-12's dependence on S2a, the chain to C0c, and the scope check against the commit's own parent; section 17)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (S1c1's review round 1: F1 to F5 repaired, F6 recorded; body-only narrowing removed; the base is main after B3a; section 17)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (S1c1's review round 2: loader recognition is a closed list with a may-analysis of bindings, a wildcard is an edge to every direct submodule, `package` deleted from `dynamic_import_names`; F4 recorded for S2b; section 17)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (S1c1's review round 3 and the brake: a wildcard is doubt, a name the graph cannot place is no target, the loader-identity and edge-containment wording corrected, executed Python rows for every import-system statement, blind spots 10 to 12, item S1c1-R2; section 17)
 
 **File in the repository:** `prompts/ad-1391-s1c1-module-level-edits.md`. Batch **B3b** of AD-1391 part 1. B3 was split on 2026-12-02: B3a (the record commit R, the prompt-only C0b and C0c, and S2a's commit `74fa1b4c`) is gated and merged alone; S1c1 follows in its own batch on `main` after B3a merges, **only if S2a's S2 gate read PROCEED** (S2a, section 8). B3b's broad gate and completion are this prompt's section 9.
 **Status:** ready to build after B3a merges. **Owning issue:** #1968 (AD-1391). Commit and PR text say `Refs #1968`, and never use a release word. **Number:** none allocated.
 **What it builds:** the first half of S1c (design answer, decision 1; S1 contract `prompts/ad-1391-s1-selector-v2-rules.md:80`; the probe reading, decision 4): one hop of importers for every changed module and test-side file, `SMOKE_TEST_FILES`, and the drift set. **Body-only narrowing is not built** (removed after round 1, section 2; deferred until a capture keeps import-time lines). **S1c2** (deleting the hub patterns together with the wide-reach rule that replaces them, and the narrowed deletion and rename rules) is not built here and is not a Done-when line (the closure list, "Not Done-when lines").
 **Base:** `main` after B3a merges. That main's tree equals S2a's commit tree (`c68cfa33`), so the pairs apply to S2a's blobs: `scripts/select_tests.py` `b1f62f8028d64dcfe85c8dcc8e951d97ff49add7`, `tests/test_ad1270f_impact_selector.py` `2c8ec0c10e8484a48f6d0b3b2d757265d03aa21d`, `PROGRESS.md` `f32c2a437e196191313393630e72fe2499885964` and `DECISIONS.md` `3e0b3a185deaf195376cbac67a27b2704c3ee272`. **S1c1's commit's parent is that main**, or a prompt-only commit on it that carries this revision of the prompt (a prompt-only commit changes none of the four blobs). If any of the four blobs on that main differs from these (another merge since B3a), the oracle re-applies the pairs there before the build, and a SEARCH that does not occur once is a hard stop for the Architect. Before S2a, at R = `282d867e16dc4543a5b1141da0b1363815d62e72` and at C0c, the blobs were `scripts/select_tests.py` `4c4f6ff904ee33427941b4fa38bb249026606e38` and the test file `70734539785c8430c3cf120c0a132b069a96f446`, as at the draft's `6df942d8`, and `PROGRESS.md` `2f557e6d7409405e45429da0b3f94d22390edc01` and `DECISIONS.md` `8fd8630fe862d64f976f38fbfc7360190fbc6274`. **Each SEARCH depends on S2a in one of three ways (section 14):** P-1 to P-3 and P-5 to P-10 occur once at `6df942d8`, R and C0c and overlap no region S2a changes, so each matches once on S2a's tree too; **P-11's SEARCH is the bullet S2a's P-35 adds**, so it occurs nowhere before S2a (0 times at `6df942d8`, R and C0c) and once on S2a's tree; P-12's SEARCH, the `- *Shadow-only.*` line, is also S2a's P-36 SEARCH, and P-36 re-emits it once as its last line, so it occurs once before and after S2a. **P-4 is withdrawn** (round 1: it kept each changed file's text for the body-only check, which is removed). Apply S1c1 on S2a's tree only.
-**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 30 functions, **65 collected** (revised after round 2, from 25 and 44). No existing test changes.
+**Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 33 functions, **71 collected** (revised after round 3, from 30 and 65; after round 2, from 25 and 44). No existing test changes.
 **Line endings:** both edited code files are `i/lf w/crlf`; the blocks are LF, so match after normalising. ASCII only.
 
 ---
@@ -33,17 +34,25 @@ The issue's Tests line asks that "a change to one module selects that module's t
 **One hop of importers.** `import_graph` reads every tracked `.py` file's imports by AST:
 - `import a.b` and `from a import b`, with relative imports resolved as Python resolves them (`resolve_relative`; a level above the top-level package imports nothing);
 - loader calls whose name is a constant (`dynamic_import_names`): positional or `name=`; a relative `import_module` name with a constant `package`; `__import__` with level 0 and a constant `fromlist`, each listed name an edge to the submodule it may load;
-- a wildcard, `from a import *` or `"*"` in a constant `fromlist`: an edge to every tracked **direct** submodule of `a`. Python imports the submodules that `a.__all__` names, and only a direct submodule can be named there (`_handle_fromlist`: `from_name = f'{module.__name__}.{x}'`, section 14); a deeper one is reached through that submodule's own imports, which is a second hop (blind spot 1). This is a superset of what Python imports, never doubt (0 wildcards in the tree today).
+- a wildcard, `from a import *` (absolute or relative) or `"*"` anywhere in a constant `fromlist`, makes its file **doubt** (revised after round 3). What it loads is what `a.__all__` names at run time, which may be a deeper module (`__all__ = ["deep.leaf"]` loads `a.deep.leaf` in the same call: PY-2), or nothing beyond `a` when `a` is not a package (PY-4, PY-10). The AST cannot bound that, and round 3 disproved both bounds of round 2's edge rule (R3-F1: the target need not be a package; R3-F2: `__all__` may be dotted). The static check runs before `resolve_relative`, so a relative wildcard above the top-level package is doubt too. The tree holds 0 wildcards (section 15), so no real hop changes.
 
 **Which calls are loader calls (revised after round 2: a closed list).** The graph does not reuse the probe-facing detector's flat alias table (`import_aliases`, `canonical_callee`, `DYNAMIC_IMPORT_CALLEES`): that table keeps one target per name, the last one `ast.walk` meets in any scope, so a function-local `from math import floor as load` hides a module-level loader `load` (round 2, F3), and it knows two spellings (F2). The graph runs its own **may-analysis** (`loader_bindings`), which leaves those shared helpers and the probe untouched:
-- **Spellings** (`_GRAPH_LOADERS`): `importlib.import_module`; the builtin loader as `__import__`, `builtins.__import__` or `importlib.__import__` (the same function; `importlib/__init__.py` exports it, section 14).
-- **Binding sources**, every scope at once, a name keeping every target it may have: `import a.b` (binds `a`) and `import a.b as c`; an absolute `from m import n [as c]`; `from m import *`, which binds each loader `m` holds (`from importlib import *` binds `import_module` and `__import__`); `NAME = <dotted reference>`, `NAME: T = <dotted reference>` and `(NAME := <dotted reference>)` whose reference may be a loader or a loader's module (`importlib`, `builtins`), followed through each other to a fixpoint. A head is also always read as written, so a builtin shadowed in one scope stays the builtin elsewhere.
-- **A call is a loader call** when any spelling its head may stand for is in `_GRAPH_LOADERS`; each loader kind it may be is resolved, and any unresolvable one makes the file doubt. Over-approximation only adds edges: a non-loader called through a name that may be a loader adds an edge to a name it was given, or, with a constant name and an argument the loader does not take, doubt.
+- **Spellings** (`_GRAPH_LOADERS`): `importlib.import_module`; the builtin loader as `__import__`, `builtins.__import__` or `importlib.__import__`. `importlib.__import__` is `importlib._bootstrap.__import__`, a Python function, not the builtin object; it takes the same five parameters (`name, globals=None, locals=None, fromlist=(), level=0`), so the graph reads it with the builtin's parameter list (PY-1, PY-12; corrected after round 3, R3-F4).
+- **Binding sources**, every scope at once, a name keeping every target it may have: `import a.b` (binds `a`) and `import a.b as c`; an absolute `from m import n [as c]`; `NAME = <dotted reference>`, `NAME: T = <dotted reference>` and `(NAME := <dotted reference>)` whose reference may be a loader or a loader's module (`importlib`, `builtins`), followed through each other to a fixpoint. A head is also always read as written, so a builtin shadowed in one scope stays the builtin elsewhere. `from m import *` is no longer a binding source (revised after round 3): its file is doubt, so what it binds cannot change the graph.
+- **A call is a loader call** when any spelling its head may stand for is in `_GRAPH_LOADERS`; each loader kind it may be is resolved, and any unresolvable one makes the file doubt. **Over-approximation adds edges or makes a file doubt** (corrected after round 3, R3-F3): a newly recognised call that cannot be resolved exactly makes its file doubt, which drops that file's other edges and fails every hop broad, so the graph's edges do not contain round 2's on every input. **An edge Python does not take is false evidence:** the selector reads any importer as evidence, so a false edge can turn a fail-broad into a narrow `selected` run that leaves out failing tests (R3-F1). A false edge is allowed only inside a named blind spot with a census in the tree: a non-loader called through a name that may be a loader (blind spot 10, 0 today), and an ambiguous file's relative imports (blind spot 12, 0 today).
 - **Not recognised (blind spot 8, section 16):** a loader reached any other way: passed as an argument (`functools.partial`, `map`), through `getattr` or a subscript, a tuple target, a parameter, a re-export from another module, `__builtins__`, private loaders such as `importlib._bootstrap._gcd_import`. The tree holds 5 such references today, all save-and-wrap of `builtins.__import__` in tests, each passing a computed name on, so the graph would not follow them even if it saw them (section 14). Making each one doubt would make the test files holding them unreadable and so every hop full (option C of round 2, rejected).
 
 A loader call with a constant name that the graph cannot resolve exactly (a computed `package`, `fromlist` or `level`, an unpacked argument, an unknown keyword) makes its file doubt, like a file that cannot be read or parsed: it may import anything, so every hop fails broad. **A computed name is not followed** (blind spot 6, section 16). No static graph can follow it, and a changed file holding one already fires `dynamic-import` (`select_tests.py:624-649`) when the call is spelled `import_module` or `__import__` (that rule keeps its two spellings; blind spot 8). Counting such files as importers of every module would make every hop the whole suite, because `tests/conftest.py:30` imports `tests/fixtures/abortive_self_pipe.py`, whose `:97` is one (22 such call sites today, section 14).
 
-Importing `a.b.c` runs `a` and `a.b` too, so every prefix that is a tracked module is an edge. `module_name` maps a path to the name Python imports: `src/` dropped, `__init__` naming its package. A part need not be an identifier (`importlib.import_module("tests.test_support-lib")` imports `tests/test_support-lib.py`), but a part holding a dot cannot be named. `importer_nodes` adds, for each importer:
+Importing `a.b.c` runs `a` and `a.b` too (PY-14), so every prefix that is a tracked module is an edge. `module_name` maps a path to the name Python imports: `src/` dropped, `__init__` naming its package. A part need not be an identifier (`importlib.import_module("tests.test_support-lib")` imports `tests/test_support-lib.py`), but a part holding a dot cannot be named.
+
+**A name the graph cannot place is no target (added after round 3).** `import_graph` groups the tracked files by `module_name`. A dotted name is **ambiguous** when:
+- two or more tracked files map to it (`pkg/a.py` and `src/pkg/a.py` are both `pkg.a`; Python loads one file for the name, decided by `sys.path`, which the graph does not model: PY-11 shows `pkg/a.py` with only the root on the path); or
+- a proper prefix of it is the name of a tracked file that is not an `__init__.py`. Beside `plain/child.py` with no `plain/__init__.py`, `plain.py` is a module, not a package: `from plain import child` loads no `plain/child.py` (PY-3, PY-13), and `from plain import *` loads no child (PY-4). Beside `plain/__init__.py`, the package wins over `plain.py` (PY-5), and the name `plain` then has two owners anyway.
+
+`modules`, the map from a dotted name to its target file, keeps only the names that are not ambiguous. An ambiguous file therefore gets no importers, and a change to it has no hop evidence and fails broad by the selector's invariant (`resolved to zero tests`). The rule replaces round 2's `modules.setdefault(name, path)` over sorted paths, which kept `plain.py` for the name `plain` (`.` sorts before `/`) and so gave the module file the package's importers. `package`, the anchor for a file's own relative imports, is computed as before from the file's own name, ambiguous or not: the rule decides only which file a name means as a target. An ambiguous file's relative imports are thus read as if Python imported it under that name, an over-approximation (blind spot 12). The real tree holds 0 ambiguous names (the orchestrator's census, section 15), so no real hop changes.
+
+`importer_nodes` adds, for each importer:
 - a test file: all its collected nodes;
 - a `conftest.py`: every collected node under its directory;
 - a `tests/` helper: the helper is followed to the files that import it (it is test-side code, not a hop of its own). A helper from which no test file, `conftest.py` or other non-helper importer can be reached through helpers cannot be related: nothing imports it, or only helpers that lead nowhere (a closed import cycle), so it may be run by path, as the `fake_*_worker.py` fixtures are;
@@ -65,14 +74,16 @@ Each item only runs more tests than S1c2 would; none runs fewer. The selector st
 
 **`SELECTOR_VERSION` stays `ad-1391.2`.** The map's fields keep their meaning; S1c1 reads the same contexts, measured files and census differently. **The probe does not change.** S1c1 edits no function the probe calls (`parse_name_status`, `matches_any`, `change_findings`, `changed_paths`, `code_findings`, `data_paths`, `classify_data_path`, `is_test_file`, `name_index`, `path_names`), so the probe's output on the pinned window must be **byte-identical** to S2a's (section 8). The probe's conservative column keeps counting an added module and a `tests/` helper as map-dependent: it has no map.
 
-**Size.** About 340 source lines and 670 test lines (revised after round 2, from 260 and 490; round 1 had raised them from 230 and 330), within one Builder milestone: round 2 adds two pure helpers, two constants and five pure-function or synthetic-repo tests, all inside P-1, P-2 and P-10. It is not split: the hop, the drift set and the smoke set meet in the one selection loop, and `files_nodes` (P-5) feeds all three. A forced split would cut S1c1a = the graph and the hop (P-2 without `drift_test_files` and `context_owner`, P-3, P-6, P-8, with `files_nodes` moved into it) from S1c1b = drift and smoke (P-1, P-5, P-7); the oracle would need two pair lists applied in order on the same base. Not recommended.
+**Size.** About 345 source lines and 730 test lines (revised after round 3, from 340 and 670; after round 2, from 260 and 490; round 1 had raised them from 230 and 330), within one Builder milestone: round 2 adds two pure helpers, two constants and five pure-function or synthetic-repo tests, all inside P-1, P-2 and P-10; round 3's repair deletes the `children` map, the wildcard block and the star binding (leftovers once a wildcard is doubt), adds two star checks and the ambiguity rule (about 15 lines), and changes three tests and adds three, all inside the same pairs. It is not split: the hop, the drift set and the smoke set meet in the one selection loop, and `files_nodes` (P-5) feeds all three. A forced split would cut S1c1a = the graph and the hop (P-2 without `drift_test_files` and `context_owner`, P-3, P-6, P-8, with `files_nodes` moved into it) from S1c1b = drift and smoke (P-1, P-5, P-7); the oracle would need two pair lists applied in order on the same base. Not recommended.
 
 **Heavier designs rejected:**
 - *Line-level contexts in the map (which lines each test ran), to tell a changed function from its neighbours.* The map stores files per context (`:1678-1686`); changing that is S2b's capture.
 - *Name-based import-time reachability (a changed function counts as module-level when the import-time code of its module or of an importer names it, closed over function bodies), to keep body-only narrowing.* A heuristic with holes, each a likely review finding; the exact answer is the capture's import-time lines (section 16).
 - *Counting every file with a computed dynamic-import name as an importer of every module.* Every hop would be the whole suite (`tests/conftest.py:30`, `tests/fixtures/abortive_self_pipe.py:97`).
 - *Following imports transitively.* One hop is the design's bound; transitive closure over `src/probos` would reach most of the suite from any core module.
-- *Scope-exact name resolution (a symbol table per function, class and comprehension, with `global`, `nonlocal` and flow order) for loader bindings (round 2).* Exact where the may-analysis over-approximates, at several times the code; an over-approximation only adds edges, and the tree holds no name bound to two targets of which one is a loader (section 14).
+- *Scope-exact name resolution (a symbol table per function, class and comprehension, with `global`, `nonlocal` and flow order) for loader bindings (round 2).* Exact where the may-analysis over-approximates, at several times the code. The over-approximation can add a false edge (blind spot 10; corrected after round 3, which disproved "only adds edges"), but the tree holds no name bound to two targets of which one is a loader (section 14), so the cost buys nothing today.
+- *Reading `__all__` by AST to bound a wildcard (round 3).* `__all__` may be computed or dotted (PY-2), and the target may not be a package (PY-4, PY-10); doubt is exact about what the graph knows and costs nothing today (0 wildcards).
+- *Modelling `sys.path` to choose between two files with one name (round 3).* It needs the run's path order, which differs between pytest, scripts and installed packages; 0 ambiguous names today.
 - *Fixing round 2 in the shared helpers (`import_aliases`, `canonical_callee`, `DYNAMIC_IMPORT_CALLEES`).* `dynamic_import_sites` and the probe call them, so the probe's output and campaign would be at stake.
 - *Reading the importers from the name index's parse.* `build_name_index` keeps string literals only; sharing one parse would change `PathNames`, which the probe calls (and would rerun its campaign).
 
@@ -81,7 +92,7 @@ Each item only runs more tests than S1c2 would; none runs fewer. The selector st
 | Step | Who | What |
 |---|---|---|
 | 1 | Builder | On main after B3a (S2a's tree), apply P-1 to P-3 and P-5 to P-10 (P-4 is withdrawn). Each SEARCH occurs once (section 14). |
-| 2 | Builder | Run the focused command (section 6). Record the sha256 of `scripts/select_tests.py` and the test file, then run the mutation campaign (section 7: after round 2, M0 and the 28 rerun rows; the rest stand on the round-2 campaign by section 7's proof). |
+| 2 | Builder | Run the focused command (section 6). Record the sha256 of `scripts/select_tests.py` and the test file, then run the mutation campaign (section 7: after round 3, M0 and the 28 rows of the rerun (21) and new (7) lists; the stand list stands by section 7's proofs; the void list is not run). |
 | 3 | Builder | Run S2a's real-tip probe command (S2a, section 8, step 1) and compare the sha256 with S2a's recorded value: **it must be identical** (section 8). Run the smoke timing and the real-tree graph check (section 8). |
 | 4 | Builder | Apply P-11 and P-12, regenerate the AD ledger pair (S2a, section 10), and commit with explicit paths: `AD-1391 S1c1: changed modules hop once to their importers; drift and smoke sets (Refs #1968)`. Run `git diff --cached --stat` first. |
 | 5 | Orchestrator | One focused check on the frozen candidate (section 6), then the Diff Reviewer (section 11), then B3b's gate (section 9). |
@@ -135,8 +146,10 @@ _DYNAMIC_IMPORT_PARAMETERS: dict[str, tuple[str, ...]] = {
 #: AD-1391 S1c1: every spelling the import graph reads as a loader call, once
 #: the call's head is resolved through the file's bindings
 #: (``loader_bindings``), and the callee whose parameters it takes. The
-#: builtin loader has three spellings (``importlib`` exports the same
-#: function). Any other way to reach a loader is a blind spot of the contract.
+#: builtin loader has three spellings; ``importlib.__import__`` is
+#: ``importlib._bootstrap.__import__``, not the builtin object, and takes the
+#: same parameters. Any other way to reach a loader is a blind spot of the
+#: contract.
 #: Graph-only: ``dynamic_import_sites`` keeps ``DYNAMIC_IMPORT_CALLEES``.
 _GRAPH_LOADERS: dict[str, str] = {
     "importlib.import_module": "importlib.import_module",
@@ -205,9 +218,10 @@ def dynamic_import_names(call: ast.Call, callee: str) -> set[str] | None:
     Empty when the name is computed: no static graph can follow it (the
     contract's blind spot 6). ``None`` when the name is a constant but the
     call cannot be resolved exactly (an unpacked argument, an unknown
-    keyword, or a computed ``package``, ``fromlist`` or ``level``): the file
-    may import anything. A ``"*"`` in ``fromlist`` stays as ``name.*``, which
-    :func:`import_graph` expands to the package's direct submodules.
+    keyword, or a computed ``package``, ``fromlist`` or ``level``), or when
+    a constant ``fromlist`` holds ``"*"``: a wildcard loads what the
+    package's ``__all__`` names, which may be a deeper module. The file may
+    then import anything.
     """
     parameters = _DYNAMIC_IMPORT_PARAMETERS[callee]
     bound: dict[str, ast.expr] = dict(zip(parameters, call.args))
@@ -244,6 +258,8 @@ def dynamic_import_names(call: ast.Call, callee: str) -> set[str] | None:
     ]
     if elements is None or len(items) != len(elements):
         return None
+    if "*" in items:
+        return None
     return {name.value, *(f"{name.value}.{item}" for item in items)}
 
 
@@ -264,14 +280,14 @@ def loader_bindings(tree: ast.AST) -> dict[str, set[str]]:
     so a binding in a function that never runs cannot hide a loader.
 
     The binding forms, a closed list: ``import a.b`` (binds ``a``) and
-    ``import a.b as c``; an absolute ``from m import n [as c]``;
-    ``from m import *``, which binds each loader ``m`` holds
-    (``_GRAPH_LOADERS``); and ``NAME = ref``, ``NAME: T = ref`` and
-    ``(NAME := ref)`` with a dotted ``ref`` that may be a loader or a
-    loader's module (``_GRAPH_LOADER_HOSTS``), followed through each other
-    to a fixpoint. Any other way to reach a loader (an argument,
-    ``getattr``, a tuple target, a parameter, a re-export) is a blind spot
-    of the contract.
+    ``import a.b as c``; an absolute ``from m import n [as c]``; and
+    ``NAME = ref``, ``NAME: T = ref`` and ``(NAME := ref)`` with a dotted
+    ``ref`` that may be a loader or a loader's module
+    (``_GRAPH_LOADER_HOSTS``), followed through each other to a fixpoint.
+    ``from m import *`` binds nothing a call head can name (its entry is
+    ``"*"``), and :func:`imported_names` makes its file doubt. Any other way
+    to reach a loader (an argument, ``getattr``, a tuple target, a
+    parameter, a re-export) is a blind spot of the contract.
     """
     bindings: dict[str, set[str]] = {}
     assigned: list[tuple[str, str]] = []
@@ -284,15 +300,9 @@ def loader_bindings(tree: ast.AST) -> dict[str, set[str]]:
                 )
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             for alias in node.names:
-                if alias.name == "*":
-                    for spelling in _GRAPH_LOADERS:
-                        host, _, attribute = spelling.rpartition(".")
-                        if host == node.module:
-                            bindings.setdefault(attribute, set()).add(spelling)
-                else:
-                    bindings.setdefault(alias.asname or alias.name, set()).add(
-                        f"{node.module}.{alias.name}"
-                    )
+                bindings.setdefault(alias.asname or alias.name, set()).add(
+                    f"{node.module}.{alias.name}"
+                )
         elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             rendered = "" if node.value is None else render_callee(node.value)
@@ -318,13 +328,15 @@ def loader_bindings(tree: ast.AST) -> dict[str, set[str]]:
 
 def imported_names(source: str, package: str) -> set[str] | None:
     """Every dotted name ``source`` imports, by AST: ``import``, ``from``
-    (relative ones resolved against ``package``; ``from m import *`` as
-    ``m.*``, which :func:`import_graph` expands), and loader calls: a call
+    (relative ones resolved against ``package``), and loader calls: a call
     whose head may stand for a spelling in ``_GRAPH_LOADERS`` through any
     binding :func:`loader_bindings` finds (:func:`dynamic_import_names`).
-    ``None`` when it cannot be parsed, or when a loader call with a constant
-    name cannot be resolved exactly: the file may then import anything. A
-    name in a string, a comment or a docstring is never an import."""
+    ``None`` when it cannot be parsed, when it holds a wildcard import
+    (``from m import *``, absolute or relative: it loads what ``m``'s
+    ``__all__`` names, which may be a deeper module, or nothing more when
+    ``m`` is not a package), or when a loader call with a constant name
+    cannot be resolved exactly: the file may then import anything. A name in
+    a string, a comment or a docstring is never an import."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -335,6 +347,8 @@ def imported_names(source: str, package: str) -> set[str] | None:
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
+            if any(alias.name == "*" for alias in node.names):
+                return None
             base = resolve_relative(node.module or "", node.level, package)
             if not base:
                 continue
@@ -369,17 +383,34 @@ def import_graph(files: dict[str, str | None]) -> ImportGraph:
     """An :class:`ImportGraph` from each tracked ``.py`` file's text (``None``
     when unreadable). Pure: :func:`build_import_graph` feeds it the working
     tree. Importing ``a.b.c`` runs ``a`` and ``a.b`` too, so every prefix that
-    is a tracked module is an edge. A wildcard ``a.*`` is also an edge to
-    every direct submodule of ``a``: Python imports the ones ``a.__all__``
-    names, and only a direct submodule can be named there."""
-    modules: dict[str, str] = {}
+    is a tracked module is an edge.
+
+    A file whose dotted name is ambiguous is no target: two tracked files
+    have that name, or a proper prefix of it is the name of a tracked file
+    that is not an ``__init__.py`` (``plain.py`` beside ``plain/child.py``).
+    The graph cannot tell which file Python loads for such a name, so the
+    file gets no importers and a change to it fails broad. As an importer
+    it is read as before, its relative imports against its own name (the
+    contract's blind spot 12)."""
+    owners: dict[str, list[str]] = {}
     for path in sorted(files):
         name = module_name(path)
         if name is not None:
-            modules.setdefault(name, path)
-    children: dict[str, list[str]] = {}
-    for name, target in modules.items():
-        children.setdefault(name.rpartition(".")[0], []).append(target)
+            owners.setdefault(name, []).append(path)
+    regular = {
+        name
+        for name, paths in owners.items()
+        if any(not path.endswith("/__init__.py") for path in paths)
+    }
+    modules = {
+        name: paths[0]
+        for name, paths in owners.items()
+        if len(paths) == 1
+        and not any(
+            ".".join(name.split(".")[:count]) in regular
+            for count in range(1, name.count(".") + 1)
+        )
+    }
     edges: dict[str, set[str]] = {}
     unreadable: list[str] = []
     for path in sorted(files):
@@ -396,10 +427,6 @@ def import_graph(files: dict[str, str | None]) -> ImportGraph:
                 target = modules.get(".".join(parts[:count]))
                 if target is not None and target != path:
                     edges.setdefault(target, set()).add(path)
-            if parts[-1] == "*":
-                for target in children.get(".".join(parts[:-1]), ()):
-                    if target != path:
-                        edges.setdefault(target, set()).add(path)
     return ImportGraph(
         importers={target: tuple(sorted(found)) for target, found in edges.items()},
         unreadable=tuple(unreadable),
@@ -1232,10 +1259,6 @@ def test_a_computed_dynamic_import_name_is_not_followed(selector: ModuleType) ->
             "MOD = load('probos.alpha')\n",
             id="chained-alias",
         ),
-        pytest.param(
-            "from importlib import *\n\nMOD = import_module('probos.alpha')\n",
-            id="star-from-importlib",
-        ),
     ],
 )
 def test_the_import_graph_recognises_every_loader_spelling(
@@ -1284,40 +1307,158 @@ def test_a_binding_in_another_scope_does_not_hide_a_loader(
 @pytest.mark.parametrize(
     "source",
     [
-        pytest.param("from probos.pkg import *\n", id="static-wildcard"),
+        pytest.param("from probos.pkg import *\n", id="static-absolute"),
+        pytest.param("from . import *\n", id="static-relative"),
+        pytest.param("from ... import *\n", id="relative-above-the-top"),
         pytest.param("MOD = __import__('probos.pkg', fromlist=['*'])\n", id="dynamic-wildcard"),
+        pytest.param(
+            "MOD = __import__('probos.pkg', fromlist=['helper', '*'])\n",
+            id="dynamic-wildcard-with-names",
+        ),
+        pytest.param(
+            "from importlib import *\n\nMOD = import_module('probos.alpha')\n",
+            id="star-from-importlib",
+        ),
     ],
 )
-def test_a_wildcard_import_may_load_every_direct_submodule(
-    selector: ModuleType, source: str
-) -> None:
-    """Python imports what the package's ``__all__`` names, which only its
-    direct submodules can be; a deeper module is a second hop."""
+def test_a_wildcard_import_makes_its_file_doubt(selector: ModuleType, source: str) -> None:
+    """A wildcard loads what the target's ``__all__`` names, which may be a
+    deeper module, or nothing more when the target is not a package (the
+    contract's section 14, PY-2 and PY-4): the file may import anything."""
     graph = selector.import_graph(
         {
             "src/probos/__init__.py": "",
-            "src/probos/pkg/__init__.py": "__all__ = ['helper', 'deep']\n",
-            "src/probos/pkg/helper.py": "VALUE = 1\n",
-            "src/probos/pkg/deep/__init__.py": "",
-            "src/probos/pkg/deep/leaf.py": "VALUE = 2\n",
+            "src/probos/alpha.py": "VALUE = 1\n",
+            "src/probos/pkg/__init__.py": "__all__ = ['helper']\n",
+            "src/probos/pkg/helper.py": "VALUE = 2\n",
             "tests/test_star.py": source,
         }
     )
-    assert graph.importers.get("src/probos/pkg/helper.py", ()) == ("tests/test_star.py",)
-    assert graph.importers.get("src/probos/pkg/deep/__init__.py", ()) == (
-        "tests/test_star.py",
+    assert graph.unreadable == ("tests/test_star.py",)
+
+
+def test_a_wildcard_importer_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """A wildcard is doubt through ``select`` too: the hop of a changed
+    helper cannot be bounded, so the run is full (round 3, R3-F1, R3-F2)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/__init__.py": "__all__ = ['helper']\n",
+            "tests/fixtures/helper.py": "HELP = 1\n",
+            "tests/test_user.py": (
+                "from tests.fixtures.helper import HELP\n\n\n"
+                "def test_user():\n    assert HELP\n"
+            ),
+            "tests/test_dyn.py": (
+                "from tests.fixtures import *\n\n\ndef test_dyn():\n    assert helper.HELP\n"
+            ),
+        },
     )
-    assert "src/probos/pkg/deep/leaf.py" not in graph.importers
+    (repo / "tests" / "fixtures" / "helper.py").write_text("HELP = 2\n", encoding="utf-8")
+    dyn = "tests/test_dyn.py::test_dyn"
+    contexts = {**USER_CONTEXTS, "tests.test_dyn.test_dyn": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, dyn, USER_NODE),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: 1 tracked .py file(s) cannot be read, parsed or resolved "
+        "and may import tests/fixtures/helper.py, first=tests/test_dyn.py"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    ("extra", "excluded", "kept"),
+    [
+        pytest.param(
+            {},
+            ("src/probos/plain/child.py",),
+            ("src/probos/plain.py",),
+            id="module-beside-directory",
+        ),
+        pytest.param(
+            {"src/probos/plain/__init__.py": ""},
+            (
+                "src/probos/plain.py",
+                "src/probos/plain/__init__.py",
+                "src/probos/plain/child.py",
+            ),
+            (),
+            id="module-beside-package",
+        ),
+    ],
+)
+def test_a_name_the_graph_cannot_place_is_no_target(
+    selector: ModuleType,
+    extra: dict[str, str],
+    excluded: tuple[str, ...],
+    kept: tuple[str, ...],
+) -> None:
+    """Beside a directory, ``plain.py`` is a module and ``child`` its
+    attribute, so ``plain/child.py`` is not loaded (PY-3, PY-13); beside a
+    package, the package is loaded, not ``plain.py`` (PY-5). The graph does
+    not guess: a file whose name is ambiguous has no importers."""
+    graph = selector.import_graph(
+        {
+            "src/probos/__init__.py": "",
+            "src/probos/plain.py": "child = 1\n",
+            "src/probos/plain/child.py": "VALUE = 1\n",
+            **extra,
+            "tests/test_plain.py": "from probos.plain import child\n",
+        }
+    )
+    for target in excluded:
+        assert target not in graph.importers
+    for target in kept:
+        assert graph.importers[target] == ("tests/test_plain.py",)
     assert graph.unreadable == ()
+
+
+def test_a_change_to_a_file_under_a_same_named_module_fails_broad(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """``tests/fixtures/plain.py`` is not a package, so its importer loads no
+    ``plain/child.py`` (PY-3, PY-13). The child is no target and has no
+    other evidence, so its change runs full (round 3, R3-F1's static twin)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/plain.py": "child = 1\n",
+            "tests/fixtures/plain/child.py": "VALUE = 1\n",
+            "tests/test_plain.py": (
+                "from tests.fixtures.plain import child\n\n\n"
+                "def test_plain():\n    assert child\n"
+            ),
+        },
+    )
+    (repo / "tests" / "fixtures" / "plain" / "child.py").write_text(
+        "VALUE = 2\n", encoding="utf-8"
+    )
+    plain = "tests/test_plain.py::test_plain"
+    contexts = {**BASE_CONTEXTS, "tests.test_plain.test_plain": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, plain),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: tests/fixtures/plain/child.py resolved to zero tests; a "
+        "changed path with no evidence is fail-broad, never neutral"
+    ) in result.details
 
 
 @pytest.mark.parametrize(
     "importer",
     [
-        pytest.param(
-            "from tests.fixtures import *\n\n\ndef test_dyn():\n    assert helper.HELP\n",
-            id="wildcard",
-        ),
         pytest.param(
             "from builtins import __import__ as load\n\n"
             "MOD = load('tests.fixtures.helper', fromlist=['HELP'])\n\n\n"
@@ -1333,15 +1474,17 @@ def test_a_wildcard_import_may_load_every_direct_submodule(
         ),
     ],
 )
-def test_a_loader_alias_or_wildcard_importer_is_selected(
+def test_a_loader_alias_importer_is_selected(
     selector: ModuleType, tmp_path: Path, importer: str
 ) -> None:
-    """Round 2's three gaps, through ``select``: each importer is selected."""
+    """Round 2's two loader gaps, through ``select``: each importer is
+    selected. (Round 2's wildcard case is now doubt: the wildcard select
+    test above.)"""
     repo, _ = _make_repo(tmp_path)
     head = _commit_main(
         repo,
         {
-            "tests/fixtures/__init__.py": "__all__ = ['helper']\n",
+            "tests/fixtures/__init__.py": "",
             "tests/fixtures/helper.py": "HELP = 1\n",
             "tests/test_user.py": (
                 "from tests.fixtures.helper import HELP\n\n\n"
@@ -1595,10 +1738,13 @@ def test_the_smoke_set_is_small_and_names_existing_test_files(
 | `test_the_import_graph_resolves_constant_dynamic_imports` (4) | `name=`, relative with a constant `package`, `fromlist`, level 0 | `[keyword-name]`, `[relative-with-package]`, `[dunder-fromlist]` fail: no edge (F1); `[dunder-level-zero]` control | C15, C33, C34, C35, C37 |
 | `test_an_unresolvable_constant_dynamic_import_is_doubt` (5) | constant name, unresolvable call: doubt | all five fail: not doubt (F1) | C36, C38, C39, C40, C42 |
 | `test_a_computed_dynamic_import_name_is_not_followed` | the blind spot: no edge, no doubt | control | C41 |
-| `test_the_import_graph_recognises_every_loader_spelling` (9) **(round 2)** | the closed list: three builtin spellings, every binding form, the fixpoint | **round-2 candidate:** all but `[module-level-alias]` fail: no edge (F2); `[module-level-alias]` control | C49, C50, C51, C44, C45, C46, C47, C48 |
+| `test_the_import_graph_recognises_every_loader_spelling` (8) **(round 2; `[star-from-importlib]` moved to the wildcard doubt test after round 3)** | the closed list: three builtin spellings, every binding form, the fixpoint | **round-2 candidate:** all but `[module-level-alias]` fail: no edge (F2); `[module-level-alias]` control. **Round-3 candidate:** control (all eight) | C49, C50, C51, C45, C46, C47, C48 |
 | `test_a_binding_in_another_scope_does_not_hide_a_loader` (3) **(round 2)** | the may-analysis: a binding elsewhere neither hides a loader nor a builtin | **round-2 candidate:** `[module-loader-function-other]`, `[builtin-shadowed-in-a-function]` fail: no edge (F3); `[function-loader-module-other]` control | C43, C52, C53 |
-| `test_a_wildcard_import_may_load_every_direct_submodule` (2) **(round 2)** | static and dynamic wildcards reach every direct submodule, no deeper | **round-2 candidate:** both fail: `pkg/helper.py` has no importer (F1) | C54, C55, C56, C57, C58 |
-| `test_a_loader_alias_or_wildcard_importer_is_selected` (3) **(round 2)** | the chain: a changed helper selects an importer of each new form through `select` | **round-2 candidate:** all three fail: `tests/test_dyn.py::test_dyn` missing (the reviewer's F1 to F3) | C49, C52, C54, C56 |
+| `test_a_wildcard_import_makes_its_file_doubt` (6) **(round 3, replaces `test_a_wildcard_import_may_load_every_direct_submodule`)** | every wildcard form is doubt: `[static-absolute]`, `[static-relative]`, `[relative-above-the-top]` (the check precedes `resolve_relative`), `[dynamic-wildcard]`, `[dynamic-wildcard-with-names]`, `[star-from-importlib]` | **round-3 candidate:** all six fail: `unreadable == ()` (the first five read edges, the last a loader edge) | C59, C60, C63 |
+| `test_a_wildcard_importer_fails_broad` **(round 3, the moved `[wildcard]` case)** | the chain: a wildcard importer makes a changed helper's hop full through `select` | **round-3 candidate:** fails: reads `selected` | C59 |
+| `test_a_name_the_graph_cannot_place_is_no_target` (2) **(round 3)** | an ambiguous name has no importers: `[module-beside-directory]` (a prefix owned by a regular module), `[module-beside-package]` (two owners) | **round-3 candidate:** both fail: `[module-beside-directory]` gives `plain/child.py` an importer; `[module-beside-package]` gives `plain.py` one (`setdefault`) | C61, C62, C64, C65 |
+| `test_a_change_to_a_file_under_a_same_named_module_fails_broad` **(round 3)** | the chain: a change to the ambiguous child fails broad by the invariant | **round-3 candidate:** fails: reads `selected` | C62 |
+| `test_a_loader_alias_importer_is_selected` (2) **(round 2; renamed after round 3 from `test_a_loader_alias_or_wildcard_importer_is_selected`, `[wildcard]` moved out, `tests/fixtures/__init__.py` emptied)** | the chain: a changed helper selects an importer of each new loader form through `select` | **round-2 candidate:** both fail: `tests/test_dyn.py::test_dyn` missing (the reviewer's F2, F3). **Round-3 candidate:** control (both) | C49, C52 |
 | `test_a_loader_reference_that_is_not_a_call_head_is_not_followed` (4) **(round 2)** | blind spot 8: no edge, no doubt; the tree's save-and-wrap shape stays readable | **round-2 candidate:** control (all four) | C41 (`[save-and-wrap]`) |
 | `test_module_name_is_the_name_python_imports` (6) | the name map | the `tests/ablation/sigma-x.py` row fails: `None` (F5); the other five control | C24, C25, C31, C32 |
 | `test_a_test_added_since_the_capture_is_selected_not_unaccounted` | drift nodes selected, not unaccounted | control | C18, C19 |
@@ -1611,9 +1757,11 @@ def test_the_smoke_set_is_small_and_names_existing_test_files(
 | `test_the_smoke_set_joins_every_selected_run` | smoke nodes selected | control | C22 |
 | `test_the_smoke_set_is_small_and_names_existing_test_files` | at most ten, sorted, existing test files | control (renamed; F6 recorded) | C23 |
 
-Counts: **30 functions, 65 collected** (3+1+1+1+1+1+1+3+1+1+1+1+4+5+1+9+3+2+3+4+6+1+1+1+3+2+1+1+1+1; the five round-2 functions add 9+3+2+3+4 = 21).
+Counts: **33 functions, 71 collected** (3+1+1+1+1+1+1+3+1+1+1+1+4+5+1+8+3+6+1+2+1+2+4+6+1+1+1+3+2+1+1+1+1; revised after round 3 from 30 and 65: the spelling test loses one case (9 to 8), the wildcard graph test is replaced (2 to 6), the alias select test loses one (3 to 2), and three functions are added (1 + 2 + 1); 65 - 1 + 4 - 1 + 4 = 71).
 
 **On the round-2 candidate (selector `dbafdbce`, test file `ec7b6ed7`; added after round 2).** The orchestrator runs each round-2 test against that selector before the review. Every round-2 test calls only `import_graph` or `select`, which that candidate has, so none fails by a missing name: "fails" is an assertion failure for the reason in the table, and "control" passes there. The 25 earlier functions are unchanged, and their column above still describes the first build. Expected on `dbafdbce`: 8 + 2 + 2 + 3 = **15 fail**, 1 + 1 + 4 = **6 controls**.
+
+**On the round-3 candidate (selector `2b0ebe17c844614443365dee71c71772d1973ffc`, test file `7c8ee68e052b3e603049fbcdd9e4c86c29c862ff`; added after round 3).** The orchestrator runs each test round 3's repair adds or changes against that selector before the review. Each calls only `import_graph` or `select`, which that candidate has, so none fails by a missing name. Expected: **10 fail** (the wildcard doubt test 6, the wildcard select test 1, the ambiguity graph test 2, the ambiguity select test 1), **10 controls** (the spelling test 8, the alias select test 2). Every other test is byte-identical to the round-3 candidate's.
 
 **Focused command:**
 ```
@@ -1631,9 +1779,17 @@ Not run by the Architect. Run M0 first; mutate in place (keep a `.mutbak`), run 
 - **Stand (C5 to C13, C16 to C32), if they were KILLED on `dbafdbce`,** by this proof, which the orchestrator checks before the review and records: (1) the mutated function's text is identical in `dbafdbce` and the repaired selector (`module_name`, `resolve_relative`, `importer_nodes`, `drift_test_files`, `context_owner`, the `SMOKE_TEST_FILES` tuple and `select`'s P-3, P-5 to P-8 hunks: round 2 changes none of them; compare by `ast.dump` of each, or the P-2 and P-3 to P-8 text in this file); (2) the 25 earlier test functions are unchanged (round 2 only adds functions after `test_a_computed_dynamic_import_name_is_not_followed`); (3) the functions round 2 changes (`dynamic_import_names`, `imported_names`, `import_graph`) sit on those rows' kill paths, but return the same graph on every fixture of the 25 earlier tests, because round 2 changes the graph only for a wildcard, a loader spelling or binding outside the round-1 table, or a name with two bindings, and those fixtures hold none (section 14, grep of P-10's earlier text: no `import *`, `"*"`, `builtins`, `importlib.__import__`, `:=` or loader assignment; their `= importlib.import_module(` hits are calls). If any check fails for a row, rerun that row. A row that SURVIVED on `dbafdbce` is a finding of the round-2 campaign and is handled first.
 - **Rerun on the repaired candidate:** M0; C14 (`import_graph` changes); C15 and C33 to C42 (`dynamic_import_names` and `imported_names` change; C41 also gains the `[save-and-wrap]` killer); and the new rows C43 to C58. 28 rows plus M0.
 
+**Campaign rule after round 3 (2026-12-02, the brake's rule).** The round-3 campaign (selector `2b0ebe17`, test file `7c8ee68e`; M0 `278 passed, 2 skipped`; C14, C15 and C33 to C58 all KILLED, `campaign-b3c-results.md`) is the campaign of record for the rows it ran that **stand**. A row of it stands only when, in the round-4 candidate, (1) the mutated function's (or constant's) statement text is byte-identical to round 3's, and (2) every test it records as a killer is byte-identical (name, parameter list, body). The three tests round 3's repair rewrites (`test_the_import_graph_recognises_every_loader_spelling`, whose parameter list loses a case; the wildcard graph test, replaced; the alias select test, renamed) fail (2) for every row that names them. A row whose mutated line the repair deletes, or whose mutant the repair makes equivalent, is **void** (not run; the hunk is named).
+- **Stand:** C5 to C13 and C16 to C32, on the round-2 campaign by the round-2 proof above, extended: (3') round 3's repair changes the graph only for a file holding a wildcard (now doubt) or a file whose name is ambiguous (now no target), and the fixtures of the 25 earlier test functions hold neither (section 15). C43, on the round-3 campaign: `_spellings` is unchanged and its killer `test_a_binding_in_another_scope_does_not_hide_a_loader[builtin-shadowed-in-a-function]` is byte-identical (its fixture holds neither a wildcard nor an ambiguous name).
+- **Void:** C1 to C4 (withdrawn after round 1); C44 (P-2's `loader_bindings` hunk deletes the star branch); C54, C55 and C58 (P-2's `import_graph` hunk deletes the `children` map and the wildcard block); C56 and C57 (their mutants filter `"*"` from lines no `"*"` reaches after the star checks in `imported_names` and `dynamic_import_names`; C59 and C60 replace them).
+- **Rerun on the round-4 candidate:** C14 and C15; C33 to C42 (the new `return None` paths change what reaches them; C39's anchor text is unchanged, the star check is a statement of its own); C45 to C53 except C44 (C45 to C48, C52 and C53 mutate `loader_bindings`, whose text changes; C49 and C50 name a killer in the spelling test, and C49 also one in the renamed alias test; C51 mutates `imported_names`). 21 rows.
+- **New:** C59 to C65 (R4-a to R4-d as C59 to C62; C63 to C65 pin the order of the static check and the two bounds of the ambiguity rule). 7 rows.
+- **M0** reruns on the round-4 tree first. Expected on the whole file: `284 passed, 2 skipped` (286 collected; round 3's 280 minus 65 plus 71), if the two skips are the same.
+- **Campaign of record:** one, on the round-4 candidate, with its base tree and the sha256 of `scripts/select_tests.py` and `tests/test_ad1270f_impact_selector.py`; a later candidate whose two files match those sha256 values does not rerun it. 28 rows plus M0.
+
 | Row | Mutant | Killed by (at least) |
 |---|---|---|
-| S1c1-M0 | none | all pass (65 new) |
+| S1c1-M0 | none | all pass (71 new) |
 | S1c1-C1 to C4 | withdrawn (`blank_bodies` and `body_only_edit` are removed) | none |
 | S1c1-C5 | in `importer_nodes`, `nodes.update(nodes_by_file.get(importer, ()))` becomes `pass` | measured-module hop test |
 | S1c1-C6 | `elif importer.rsplit("/", 1)[-1] == "conftest.py":` becomes `elif False:` | conftest test (the conftest becomes a helper nothing imports) |
@@ -1674,34 +1830,37 @@ Not run by the Architect. Run M0 first; mutate in place (keep a `.mutbak`), run 
 | S1c1-C41 | the computed-name `return set()` becomes `return None` | computed-name test, `[save-and-wrap]` (round 2) |
 | S1c1-C42 | `isinstance(argument, ast.Starred) for argument in call.args` becomes `False for argument in call.args` | `[unpacked-arguments]` |
 | S1c1-C43 | in `_spellings`, `for target in {head, *bindings.get(head, ())}` becomes `for target in (set(bindings.get(head, ())) or {head})` (a bound head loses its as-written spelling) | `[builtin-shadowed-in-a-function]` |
-| S1c1-C44 | in `loader_bindings`, the star branch's `bindings.setdefault(attribute, set()).add(spelling)` becomes `pass` | `[star-from-importlib]` |
+| S1c1-C44 | **void after round 3** (was: in `loader_bindings`, the star branch's `bindings.setdefault(attribute, set()).add(spelling)` becomes `pass`; the branch is deleted) | none |
 | S1c1-C45 | the `assigned.extend(...)` statement becomes `pass` | `[assignment-alias]`, `[annotated-alias]`, `[walrus-alias]`, `[chained-alias]` |
 | S1c1-C46 | `isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr))` becomes `isinstance(node, ast.Assign)` | `[annotated-alias]`, `[walrus-alias]` |
 | S1c1-C47 | the `grew = True` under `if relevant and ...` becomes `pass` (one pass, no fixpoint) | `[chained-alias]` |
 | S1c1-C48 | `relevant = spelling in _GRAPH_LOADERS or spelling in _GRAPH_LOADER_HOSTS` becomes `relevant = spelling in _GRAPH_LOADERS` | `[chained-alias]` |
-| S1c1-C49 | `_GRAPH_LOADERS` loses `"builtins.__import__": "__import__",` | `[builtins-import-alias]`, `[builtins-attribute]`, select `[builtin-loader-alias]` |
+| S1c1-C49 | `_GRAPH_LOADERS` loses `"builtins.__import__": "__import__",` | `[builtins-import-alias]`, `[builtins-attribute]`, `test_a_loader_alias_importer_is_selected[builtin-loader-alias]` |
 | S1c1-C50 | `_GRAPH_LOADERS` loses `"importlib.__import__": "__import__",` | `[importlib-dunder]` |
 | S1c1-C51 | in `imported_names`, `spellings = _spellings(render_callee(node.func), bindings)` becomes `spellings = {render_callee(node.func)}` | `[module-level-alias]` and every alias case |
-| S1c1-C52 | in `loader_bindings`' `from` branch, `bindings.setdefault(alias.asname or alias.name, set()).add(f"{node.module}.{alias.name}")` becomes `bindings[alias.asname or alias.name] = {f"{node.module}.{alias.name}"}` (last binding wins: the round-2 candidate's flat table) | `[module-loader-function-other]`, select `[scope-local-alias]` |
+| S1c1-C52 | in `loader_bindings`' `from` branch, `bindings.setdefault(alias.asname or alias.name, set()).add(f"{node.module}.{alias.name}")` becomes `bindings[alias.asname or alias.name] = {f"{node.module}.{alias.name}"}` (last binding wins: the round-2 candidate's flat table) | `[module-loader-function-other]`, `test_a_loader_alias_importer_is_selected[scope-local-alias]` |
 | S1c1-C53 | the same statement becomes `bindings.setdefault(alias.asname or alias.name, {f"{node.module}.{alias.name}"})` (first binding wins) | `[function-loader-module-other]` |
-| S1c1-C54 | in `import_graph`'s wildcard block, `edges.setdefault(target, set()).add(path)` becomes `pass` | both wildcard graph cases, select `[wildcard]` |
-| S1c1-C55 | `children.get(".".join(parts[:-1]), ())` becomes `[found for name, found in modules.items() if name.startswith(".".join(parts[:-1]) + ".")]` (every descendant) | both wildcard graph cases (`deep/leaf.py` gains an importer) |
-| S1c1-C56 | in `imported_names`, `found.update(f"{base}.{alias.name}" for alias in node.names)` becomes `found.update(f"{base}.{alias.name}" for alias in node.names if alias.name != "*")` (the round-2 candidate's filter) | `[static-wildcard]`, select `[wildcard]` |
-| S1c1-C57 | in `dynamic_import_names`, the final `return {name.value, *(f"{name.value}.{item}" for item in items)}` becomes `return {name.value, *(f"{name.value}.{item}" for item in items if item != "*")}` | `[dynamic-wildcard]` |
-| S1c1-C58 | `children.setdefault(name.rpartition(".")[0], []).append(target)` becomes `children.setdefault(name, []).append(target)` | both wildcard graph cases |
+| S1c1-C54 to C58 | **void after round 3** (C54, C55, C58 mutated the `children` map and the wildcard block, which P-2's `import_graph` hunk deletes; C56 and C57 added a `"*"` filter to lines no `"*"` reaches once the star checks return `None`) | none |
+| S1c1-C59 (R4-a) | in `imported_names`, `if any(alias.name == "*" for alias in node.names):` becomes `if False:` | `test_a_wildcard_import_makes_its_file_doubt[static-absolute]`, `[static-relative]`, `[relative-above-the-top]`, `[star-from-importlib]`; `test_a_wildcard_importer_fails_broad` |
+| S1c1-C60 (R4-b) | in `dynamic_import_names`, `if "*" in items:` becomes `if False:` | `[dynamic-wildcard]`, `[dynamic-wildcard-with-names]` |
+| S1c1-C61 (R4-c) | in `import_graph`'s `modules`, `if len(paths) == 1` becomes `if len(paths) >= 1` (a name with two owners keeps the first sorted path, round 3's `setdefault`) | `test_a_name_the_graph_cannot_place_is_no_target[module-beside-package]` (`plain.py` gains an importer) |
+| S1c1-C62 (R4-d) | the `and not any(".".join(name.split(".")[:count]) in regular for count in range(1, name.count(".") + 1))` clause is deleted (no prefix check) | `[module-beside-directory]`, `[module-beside-package]` (`plain/child.py` gains an importer); `test_a_change_to_a_file_under_a_same_named_module_fails_broad` |
+| S1c1-C63 | the two lines `if any(alias.name == "*" for alias in node.names):` / `return None` move below `if not base:` / `continue` (the star check after `resolve_relative`) | `[relative-above-the-top]` |
+| S1c1-C64 | in `regular`, `if any(not path.endswith("/__init__.py") for path in paths)` becomes `if paths` (a package's name also counts as a regular module's) | `test_the_import_graph_follows_every_import_form` (`src/probos/alpha.py` and `src/probos/pkg/inner.py` lose their importers: `probos` is a prefix), `[module-beside-directory]` (`plain.py` loses its importer) |
+| S1c1-C65 | `range(1, name.count(".") + 1)` becomes `range(1, name.count("."))` (the parent prefix is not checked) | `[module-beside-directory]` (`plain/child.py` gains an importer) |
 
 ## 8. The probe stays byte-identical, the smoke timing, and the real-tree graph
 
 - **The probe (Builder step 3; the orchestrator again after B3b's gate).** Run S2a's real-tip command (S2a, section 8, step 1) on S1c1's candidate. **Accept:** exit 0 and a sha256 identical to the one S2a's Builder recorded and the orchestrator reproduced. A difference means S1c1 changed a projected rule. That is a hard stop for the Architect, with both outputs. Its reading cannot differ from S2a's.
 - **The smoke timing (Builder step 3, recorded in the build report):** `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_config.py tests/test_events.py -q -n 0 -p no:randomly`, with its wall seconds. **Accept:** all pass. The design's target is about 60 s for the set; a serial wall time over 120 s is a hard stop for the Architect (the set is then resized, not this rule).
-- **The real-tree graph (Builder step 3, read-only, recorded in the build report; added after round 1).** From the worktree root: `d:/ProbOS/.venv/Scripts/python.exe -c "import importlib.util,sys;from pathlib import Path;s=importlib.util.spec_from_file_location('st',sys.argv[1]);m=importlib.util.module_from_spec(s);sys.modules['st']=m;s.loader.exec_module(m);g=m.build_import_graph(Path(sys.argv[2]));print('GRAPH','none' if g is None else len(g.importers),'unreadable='+('?' if g is None else ','.join(g.unreadable)))" scripts/select_tests.py .`. **Accept:** `GRAPH <n> unreadable=` with nothing after `=`. A listed file would make every real hop full (a file that cannot be parsed, or a constant-name dynamic import the graph cannot resolve, of which section 15 found none): hard stop for the Architect with the list. After round 2 this also checks the may-analysis on the real tree: it newly reads the three assignment aliases of `builtins.__import__` (`tests/test_ad1270a_capability_truth.py:971`, `tests/test_bf771_intent_authorization.py:304`, `tests/test_dotenv.py:26`) as loaders, and each is called only as `real_import(name, *args, **kwargs)` or `original_import(name, *args, **kwargs)` with a computed `name`, which adds no edge and no doubt (section 14); any other new doubt is the same hard stop.
+- **The real-tree graph (Builder step 3, read-only, recorded in the build report; added after round 1).** From the worktree root: `d:/ProbOS/.venv/Scripts/python.exe -c "import importlib.util,sys;from pathlib import Path;s=importlib.util.spec_from_file_location('st',sys.argv[1]);m=importlib.util.module_from_spec(s);sys.modules['st']=m;s.loader.exec_module(m);g=m.build_import_graph(Path(sys.argv[2]));print('GRAPH','none' if g is None else len(g.importers),'unreadable='+('?' if g is None else ','.join(g.unreadable)))" scripts/select_tests.py .`. **Accept:** `GRAPH <n> unreadable=` with nothing after `=`. A listed file would make every real hop full (a file that cannot be parsed, or a constant-name dynamic import the graph cannot resolve, of which section 15 found none): hard stop for the Architect with the list. After round 2 this also checks the may-analysis on the real tree: it newly reads the three assignment aliases of `builtins.__import__` (`tests/test_ad1270a_capability_truth.py:971`, `tests/test_bf771_intent_authorization.py:304`, `tests/test_dotenv.py:26`) as loaders, and each is called only as `real_import(name, *args, **kwargs)` or `original_import(name, *args, **kwargs)` with a computed `name`, which adds no edge and no doubt (section 14); any other new doubt is the same hard stop. **After round 3:** the repair changes the real graph only for a wildcard import (0 in the tree, section 15) or an ambiguous name (0, the orchestrator's census, section 15), so the printed importer count must equal the same command's count on the round-3 candidate's selector (`2b0ebe17`, run by the orchestrator beside it); a difference is a hard stop for the Architect with both outputs.
 
 ## 9. Gate and completion
 
 - **B3b's broad gate**, once, on S1c1's commit with `main` merged in first: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-b3b --receipt logs/gates/ad-1391-b3b.receipt.json`, **unflagged** (no `--serial-process-timing`), with no live night, workers by the commit-charge rule (as S2a, section 9). **Accept** only exit 0, the manifest's `failed_nodeids == []`, `tested_tree` equal to `git rev-parse HEAD^{tree}`, and a valid receipt. Then the orchestrator reruns section 8's probe on the gated head (read-only) and compares the sha256.
 - **The selector's own rule on this change:** `scripts/select_tests.py` and `tests/test_ad1270f_impact_selector.py` match `SELECTOR_SELF_PATTERNS` (`select_tests.py:307` on S2a's tree), so `selector-self-change` sends the change to the full suite.
 - **Scope check:** `git diff --name-only <S1c1's commit>^ <S1c1's commit>` (the commit against its own parent: main after B3a, or the prompt-only commit on it that carries this revision; a later merge of the base for B3b's gate does not change it) lists exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`, `scripts/select_tests.py` and `tests/test_ad1270f_impact_selector.py`.
-- **#1968, when B3b merges:** the orchestrator records S1c1 under the S1c item, with S1c2 named as not a Done-when line (closure list), and adds two items: **S1c1-R1 (recorded, not repaired; round 1 F6, P3, injected-only, not a regression):** `test_the_smoke_set_is_small_and_names_existing_test_files` checks that each smoke file exists, not that git tracks it; both files are tracked today (section 14), so only an untracked entry added later would pass it; carry to the next slice that edits `SMOKE_TEST_FILES`. **S1c1-D1 (deferred design):** body-only narrowing returns once a capture keeps each measured file's import-time lines (section 16). **S1c1-F4, for S2b (recorded after round 2; P2, ordinary reach, pre-existing, not a regression, outside this slice):** on Windows, `capture_map` normalises coverage's file names (`src\probos\alpha.py` to `src/probos/alpha.py`) before it queries `contexts_by_lineno`, which knows only the raw name, so every context is lost and every collected test is uncontexted (reproduced first-hand by the orchestrator with coverage 7.13.5; a Linux capture, where the separator is `/`, is unaffected). Repair in S2b, which owns the capture: query coverage by the raw name and normalise only what is serialised, with a test that fails on a backslash name. No S2b contract exists yet, so this #1968 item is the pointer its drafting reads. It costs narrowing, not safety: a test without a context is either listed as uncontexted, and then selected on every run (`selected: set[str] = set(known_uncontexted & full_set)`, P-7's SEARCH), or fires `uncontexted-test`.
+- **#1968, when B3b merges:** the orchestrator records S1c1 under the S1c item, with S1c2 named as not a Done-when line (closure list), and adds these items: **S1c1-R1 (recorded, not repaired; round 1 F6, P3, injected-only, not a regression):** `test_the_smoke_set_is_small_and_names_existing_test_files` checks that each smoke file exists, not that git tracks it; both files are tracked today (section 14), so only an untracked entry added later would pass it; carry to the next slice that edits `SMOKE_TEST_FILES`. **S1c1-D1 (deferred design):** body-only narrowing returns once a capture keeps each measured file's import-time lines (section 16). **S1c1-F4, for S2b (recorded after round 2; P2, ordinary reach, pre-existing, not a regression, outside this slice):** on Windows, `capture_map` normalises coverage's file names (`src\probos\alpha.py` to `src/probos/alpha.py`) before it queries `contexts_by_lineno`, which knows only the raw name, so every context is lost and every collected test is uncontexted (reproduced first-hand by the orchestrator with coverage 7.13.5; a Linux capture, where the separator is `/`, is unaffected). Repair in S2b, which owns the capture: query coverage by the raw name and normalise only what is serialised, with a test that fails on a backslash name. No S2b contract exists yet, so this #1968 item is the pointer its drafting reads. It costs narrowing, not safety: a test without a context is either listed as uncontexted, and then selected on every run (`selected: set[str] = set(known_uncontexted & full_set)`, P-7's SEARCH), or fires `uncontexted-test`. **S1c1-R2 (recorded after round 3; P3, contrived reach, not a regression, not repaired):** two over-approximations of the graph that can add an edge Python does not take, each with a real-tree census of 0, named as blind spots 10 and 11 (section 16): (10) a name bound to a loader in one scope and to a non-loader in another, called with a constant string that names a tracked module; (11) a package `__init__` that binds a name `n` without importing its own `n.py`, so `from pkg import n` loads no `pkg.n` (PY-6) while the graph gives `pkg/n.py` that importer. Blind spot 12 (an ambiguous file's relative imports) is the same kind, census 0. Repairing 10 needs a second closed list of non-loader binding forms and reverses round 2's F3 tests; repairing 11 needs the graph to read what each `__init__` binds. Carry to the next slice that edits the import graph; recount both censuses then. Wording findings of round 4 outside the lines its repair edits are carried here too.
 
 ## 10. Tracking
 
@@ -1714,7 +1873,7 @@ SEARCH:
 REPLACE:
 ```
 - **S2a, exact globs, rule 3 under open tracking with child processes, and the probe's S2 column (shadow-only).** A string literal with a wildcard after a `/` now names exactly the paths `fnmatch` matches, not every path under its directory, so the label `"prompts/ad-*.md filenames"` in `scripts/ad_ceiling.py` names no prompt. A map whose open tracking covered Python child processes (the new optional key `data_readers_cover_children`, which S2b's capture is to set) makes a data path that only non-test code names neutral, recorded with that code first, unless it is under `tests/`; without the flag it stays `data-read-by-code`. `SELECTOR_VERSION` is `ad-1391.2`. `scripts/selection_probe.py` adds the `s2` column and its pre-registered gate (`S2-GATE threshold 70%`: above 70% of merges full means S2's capture is not built), and runs git without inherited repository-redirection variables. New tests pin the naming rule's 260-character bound, the git configuration files the probe's tests read, the restoration of their environment, and a counted serial worker without parallel evidence in `--gate-balance`. Contract `prompts/ad-1391-s2a-probe-column-and-exact-globs.md`.
-- **S1c1, changed modules and test-side files hop once to their importers; the drift and smoke sets (shadow-only).** An added or modified `src/probos` module, measured or not, and every changed test file or `tests/` helper keep their own evidence and add one hop of importers: the test files that import it, every test under a `conftest.py` that imports it, the map's tests of a measured module that imports it; a `tests/` helper is followed to its own importers. An edit inside function bodies hops too: a module may call its own functions at import, and the map keeps no import-time lines, so body-only narrowing waits for a capture that keeps them. The import graph follows `import`, `from` (relative ones resolved as Python does; a wildcard reaches every direct submodule) and loader calls with a constant name (`name=`, a relative name with a constant `package`, a constant `fromlist`): `import_module` and the builtin loader under any of its three spellings, through every binding a name has in any scope (imports, `from importlib import *` and assignments of a loader); a constant-name call it cannot resolve exactly, or a file it cannot parse, makes every hop full, and a computed name or a loader passed around as a value is not followed. An importer that cannot be related (a script, an unmeasured module, a helper from which no test file, `conftest.py` or measured module is reachable, as in a closed import cycle) makes the run full. Test files changed since the map's base are always selected, and a stale context is dropped only when exactly one test file owns it and that file changed (above 150 changed, `map-stale`); `tests/test_config.py` and `tests/test_events.py` join every selected run. The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2) are not built; each only keeps runs fuller. Contract `prompts/ad-1391-s1c1-module-level-edits.md`.
+- **S1c1, changed modules and test-side files hop once to their importers; the drift and smoke sets (shadow-only).** An added or modified `src/probos` module, measured or not, and every changed test file or `tests/` helper keep their own evidence and add one hop of importers: the test files that import it, every test under a `conftest.py` that imports it, the map's tests of a measured module that imports it; a `tests/` helper is followed to its own importers. An edit inside function bodies hops too: a module may call its own functions at import, and the map keeps no import-time lines, so body-only narrowing waits for a capture that keeps them. The import graph follows `import`, `from` (relative ones resolved as Python does) and loader calls with a constant name (`name=`, a relative name with a constant `package`, a constant `fromlist`): `import_module` and the builtin loader under any of its three spellings, through every binding a name has in any scope (imports and assignments of a loader); a wildcard import (`from m import *`, or `"*"` in a `fromlist`), a constant-name call it cannot resolve exactly, or a file it cannot parse, makes every hop full, and a computed name or a loader passed around as a value is not followed. A module whose dotted name two tracked files share, or that sits under a module file of the same prefix (`plain.py` beside `plain/child.py`), has no importers in the graph, so a change to it runs full. An importer that cannot be related (a script, an unmeasured module, a helper from which no test file, `conftest.py` or measured module is reachable, as in a closed import cycle) makes the run full. Test files changed since the map's base are always selected, and a stale context is dropped only when exactly one test file owns it and that file changed (above 150 changed, `map-stale`); `tests/test_config.py` and `tests/test_events.py` join every selected run. The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2) are not built; each only keeps runs fuller. Contract `prompts/ad-1391-s1c1-module-level-edits.md`.
 ```
 
 **P-12** (`DECISIONS.md`; the same anchor as S2a's P-36)
@@ -1726,7 +1885,7 @@ SEARCH:
 REPLACE:
 ```
 - *S1c1: every changed module hops once.* An added or modified `src/probos` module, and every changed test file or `tests/` helper, adds the files that import it, one hop. Code that runs at import time is recorded under no test context (the capture keeps non-empty contexts only), and the AST cannot show which function bodies run then (`RULES_SHA256` in `src/probos/skills/violin/performer.py` calls the module's own `canonical_json` at import), so an edit inside function bodies hops too. Body-only narrowing waits for a capture that keeps import-time lines. Two hops are not followed; the nightly is the backstop.
-- *S1c1: what the import graph cannot resolve is doubt.* A tracked `.py` file that cannot be parsed, or that calls `import_module` or `__import__` with a constant name the graph cannot resolve exactly, makes every hop full; so does an importer the map cannot relate (a script, a module the map does not measure, a `tests/` helper from which no test file, `conftest.py` or measured module is reachable). A computed name is not followed: a changed file holding one fires `dynamic-import` when it is spelled as that rule knows it, and counting every such file as an importer of every module would make every hop the whole suite (`tests/conftest.py` imports one). Which calls are loader calls is a closed list, read as a may-analysis: `import_module` and the builtin loader's three spellings, through every binding a name has in any scope, so a binding in a function that never runs cannot hide a loader; a wildcard import reaches every direct submodule of its package. A loader passed around as a value is not followed (five save-and-wrap references in tests today, each passing a computed name on).
+- *S1c1: what the import graph cannot resolve is doubt.* A tracked `.py` file that cannot be parsed, or that calls `import_module` or `__import__` with a constant name the graph cannot resolve exactly, makes every hop full; so does an importer the map cannot relate (a script, a module the map does not measure, a `tests/` helper from which no test file, `conftest.py` or measured module is reachable). A computed name is not followed: a changed file holding one fires `dynamic-import` when it is spelled as that rule knows it, and counting every such file as an importer of every module would make every hop the whole suite (`tests/conftest.py` imports one). Which calls are loader calls is a closed list, read as a may-analysis: `import_module` and the builtin loader's three spellings, through every binding a name has in any scope, so a binding in a function that never runs cannot hide a loader. A wildcard import is doubt too: it loads what its target's `__all__` names, which may be a deeper module, or nothing more when the target is not a package. A dotted name that two tracked files share, or that has a proper prefix naming a module file, is no target: the graph cannot tell which file Python loads for it, so a change to that file has no evidence and runs full. An edge Python does not take is false evidence, allowed only inside a named blind spot with a census. A loader passed around as a value is not followed (five save-and-wrap references in tests today, each passing a computed name on).
 - *S1c1: drift since the capture is selected, not fatal.* Test files changed since the map's base are always selected, and a context that no longer resolves is dropped only when exactly one test file's dotted name prefixes it and that file changed, so a test added after the capture no longer makes every run full until the next map. Above 150 such files the map is `map-stale`.
 - *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
 ```
@@ -1738,13 +1897,18 @@ Then regenerate the AD ledger pair as S2a's section 10 says.
 Do not review the probe: it is unchanged by construction, and section 8 proves it.
 - **(a) Every changed module hops.** Every added or modified `.py` under `tests/` or `src/probos/` is in the hop list; no edit kind narrows it (no body-only shortcut, no `git show` of the old text).
 - **(b) The graph.** Static imports and relative imports resolve as Python resolves them; a constant-name loader call is either resolved exactly (positional or `name=`, a relative name with a constant `package`, level 0 with a constant `fromlist`) or makes its file doubt; a computed name adds no edge and no doubt; `module_name` accepts every part without a dot.
-- **(b2) Loader recognition (round 2).** A call is a loader call exactly when its head, read as written or through any binding of any scope, may stand for a spelling in `_GRAPH_LOADERS`; the binding forms are exactly section 2's closed list; a name bound in two scopes keeps both targets; a wildcard (static, or `"*"` in a constant `fromlist`) is an edge to every tracked direct submodule and no deeper; the shared `import_aliases`, `canonical_callee`, `render_callee`, `DYNAMIC_IMPORT_CALLEES` and `dynamic_import_sites` are unchanged; `dynamic_import_names` has no unused parameter. Anything else that reaches a loader is section 16's blind spot 8, not a finding, unless it is valid code the closed list claims to cover.
+- **(b2) Loader recognition (round 2).** A call is a loader call exactly when its head, read as written or through any binding of any scope, may stand for a spelling in `_GRAPH_LOADERS`; the binding forms are exactly section 2's closed list; a name bound in two scopes keeps both targets; the shared `import_aliases`, `canonical_callee`, `render_callee`, `DYNAMIC_IMPORT_CALLEES` and `dynamic_import_sites` are unchanged; `dynamic_import_names` has no unused parameter. Anything else that reaches a loader is section 16's blind spot 8, not a finding, unless it is valid code the closed list claims to cover.
+- **(b3) Wildcards and ambiguous names (round 3).** Every `from m import *`, absolute or relative (above the top-level package included), and every `"*"` anywhere in a constant `fromlist` makes its file doubt; no code builds an edge from a wildcard (no `children` map, no wildcard block, no star branch in `loader_bindings`). A dotted name with two or more tracked owners, or with a proper prefix that names a tracked file other than an `__init__.py`, is absent from `modules`, so its file has no importers; a module beside a directory and a module beside a package each leave no false edge. `package` is computed as before.
+- **(b4) Edge soundness wording (round 3).** The graph's edges are not claimed to contain round 2's: a newly recognised unresolvable call makes its file doubt (R3-F3). An edge Python does not take is false evidence, allowed only inside blind spots 10 to 12, each with a census.
+- **(b5) Every Python statement has a row (round 3).** Every statement about Python's import system in the lines round 3's amendment adds or changes, and in every comment or docstring of the round-4 delta, maps to a section 14 Python row (PY-1 to PY-11, run; PY-12 to PY-15, to be run by the orchestrator before the build) whose command you may rerun. A statement without a row is a finding.
 - **(c) The hop.** Exactly one hop from the changed file, except through `tests/` helpers; each importer kind maps as section 2 says; a helper that reaches no non-helper importer through helpers (a closed cycle included) is unrelatable; an unrelatable importer or a doubt file adds `unknown-module` with its detail; rules still accumulate (the hop runs even when another rule already fired).
 - **(d) Drift.** Drift files are test files changed between the map's base and the working tree; their nodes are selected and excluded from "unaccounted"; an unresolved context is dropped only when exactly one collected or drift test file prefixes it and that file is a drift file; a failed listing or more than `DRIFT_LIMIT` is `map-stale`.
 - **(e) The invariant holds.** Drift and smoke nodes never count as a changed path's evidence; a path whose own nodes, contexts and hop are empty still fails broad.
 - **(f) Scope.** No change to the probe or any function it calls, `SELECTOR_VERSION`, the tiers, `FAIL_BROAD_RULES`, `capture_map` or `gate_balance`; no existing test changed.
 
 Consumers that must accept it: `run_shadow` and the shadow ledger (the report's keys are unchanged); S3b's `--select` (it reads `nodes`); the probe (byte-identical).
+
+**Round 4's stop rule (the brake of 2026-12-02 06:23Z; put in the reviewer's brief verbatim).** Round 4 is the last round the brake grants. Review `git diff --cached refs/tmp/b3b-r3-candidate`, limited to: `dynamic_import_names`, `imported_names`, `loader_bindings`, `import_graph`, the `_GRAPH_LOADERS` comment, the replaced and added tests, the amended contract lines (sections 2, 7, 14, 16), and the mutation rows added or rerun. Verify that: R3-F1 to R3-F4 are closed; the ambiguous-name rule leaves no false edge for a module beside a directory or a package; every statement about Python's import system in the amended text has a section 14 row whose command you may rerun (property (b5)). A finding blocks this round only if it is a P1, a P2 with ordinary reach in a line this repair edits or adds, or a false sentence this repair adds. Behaviour inside named blind spots 1 to 12 is not a finding. Report any other finding with its severity, reach and regression flag; it does not change the verdict on the repair; the orchestrator records it and brings it to a new brake decision if convergence requires a repair. Wording findings outside the repair are carried to S1c1-R2. (The brake named blind spots 1 to 11; blind spot 12, the ambiguous file's relative imports, was named by this amendment with census 0, and a reviewer may contest that naming as a finding of this round.)
 
 ## 12. What this does NOT change
 
@@ -1753,10 +1917,10 @@ The hub patterns, `wide-reach` and the narrowed `change-deleted`/`change-renamed
 ## 13. Acceptance criteria
 
 1. P-1 to P-3 and P-5 to P-12 each match once on main after B3a (S2a's tree), in order; P-4 is withdrawn. P-11 matches only there: its SEARCH is the bullet S2a's P-35 adds, so it matches 0 times at `6df942d8`, R and C0c by design.
-2. The focused command passes; the selector file gains 65 collected.
-3. The campaign of section 7 kills every row as stated, on the committed files, with both sha256 values recorded; no row of the first campaign is carried over; a row of the round-2 campaign stands only by section 7's recorded proof, and every other row reruns.
+2. The focused command passes; the selector file gains 71 collected.
+3. The campaign of section 7 kills every row as stated, on the committed files, with both sha256 values recorded; no row of the first campaign is carried over; a row of the round-2 or round-3 campaign stands only by section 7's recorded proofs (the stand list after round 3), the void list is not run, and the rerun and new lists (28 rows) run after M0.
 4. Section 8: the probe's sha256 equals S2a's; the smoke set passes in at most 120 s serially (wall seconds recorded); the real-tree graph prints `unreadable=` with nothing after it.
-5. Before the review, the orchestrator records, for each test in section 6's "Unrepaired candidate" column marked "fails", that it fails on the first candidate's selector for the reason stated, and for each round-2 test, that it fails or passes on the round-2 candidate's selector (`dbafdbce`) as section 6 states (15 fail, 6 controls).
+5. Before the review, the orchestrator records, for each test in section 6's "Unrepaired candidate" column marked "fails", that it fails on the first candidate's selector for the reason stated, and for each round-2 test, that it fails or passes on the round-2 candidate's selector (`dbafdbce`) as section 6 states (15 fail, 6 controls), and for each test round 3's repair adds or changes, that it fails or passes on the round-3 candidate's selector (`2b0ebe17`) as section 6 states (10 fail, 10 controls). Before the build, the orchestrator runs section 14's rows PY-12 to PY-15 and records each output; a row whose output differs deletes its statement (or the Architect rewrites it).
 6. `gen_ad_ledger.py --check` exits 0 and `tests/test_ad1184_ad_ledger.py` passes.
 7. The scope check of section 9 (the S1c1 commit against its own parent) lists exactly the six paths named there.
 8. Section 11's properties hold.
@@ -1802,14 +1966,56 @@ The hub patterns, `wide-reach` and the narrowed `change-deleted`/`change-renamed
 | no git-tracked check in the selector tests (F6; 2026-12-02) | same file, grep `tracked_files\(REPO_ROOT` | none; `REPO_ROOT` at `:28` |
 | round 2's F1 to F3, F5 on the round-2 candidate (2026-12-02, round 2) | read `logs/architect/inputs/candidate-select_tests.py` (selector `dbafdbce`): Grep `import_aliases\(\|canonical_callee\(\|DYNAMIC_IMPORT_CALLEES`; the orchestrator's `probe-s1c1-r2.out.txt` | the graph reuses the shared table (`:1123` `aliases = import_aliases(tree)`, `:1137-1138`); `import_aliases` keeps one target per name, last met (`:613-623`); `DYNAMIC_IMPORT_CALLEES` is two spellings (`:319-321`); probe: wildcard fromlist, static star, six loader spellings, the scope-local alias all REPRODUCED with passing controls; `package` has 0 loads |
 | the shared helpers' other callers (2026-12-02, round 2) | same file, Grep as above | `dynamic_import_sites` (`:660`, `:665-666`) and two more AST checks (`:686-691`, `:708-720`) call `import_aliases` and `canonical_callee`; so the graph gets its own tables, and these stay unchanged |
-| `importlib` exports the builtin loader (2026-12-02, round 2) | Grep in the venv's base `Lib/importlib/__init__.py` (CPython 3.12, `d:/ProbOS/.venv/pyvenv.cfg` home) | `:2` `__all__ = ['__import__', 'import_module', 'invalidate_caches', 'reload']`; `:62` `from ._bootstrap import __import__` |
-| a wildcard imports direct submodules only (2026-12-02, round 2) | Grep `Lib/importlib/_bootstrap.py` | `:1390` `def _handle_fromlist`; `:1409-1411` recurses once over `module.__all__`; `:1413` `from_name = f'{module.__name__}.{x}'` |
+| `importlib` exports `importlib._bootstrap.__import__` under the name `__import__` (2026-12-02, round 2; **corrected after round 3, R3-F4**: it is not the builtin object, PY-1) | Grep in the venv's base `Lib/importlib/__init__.py` (CPython 3.12, `d:/ProbOS/.venv/pyvenv.cfg` home) | `:2` `__all__ = ['__import__', 'import_module', 'invalidate_caches', 'reload']`; `:62` `from ._bootstrap import __import__` |
 | the tree's non-callee loader references (2026-12-02, round 2) | the orchestrator's `reach-s1c1-r2.out.txt` (3168 parsed, 57 loader call sites); Grep `builtins\.__import__` in `tests/` with 6 lines after | 5 references, 3 assignment aliases: `test_ad1270a_capability_truth.py:971` and `test_bf771_intent_authorization.py:304` `real_import = builtins.__import__`, called at `:976`, `:309` as `real_import(name, *args, **kwargs)`; `test_dotenv.py:26` `original_import = ...`, called at `:31` as `original_import(name, *args, **kwargs)`; `test_ad1124_crew_session_contract.py:1824` passes it as an argument (`_ImportRecorder(builtins.__import__)`). A fifth reference is likely `tests/test_federation_nats.py:307` (`__builtins__.__import__ if hasattr(...) else __import__`), not confirmed against the census |
 | no other assignment of a loader or a loader's module (2026-12-02, round 2) | `grep -rEn --include=*.py "(=\|:=)[[:space:]]*(importlib\|builtins)(\.(import_module\|__import__))?[[:space:]]*(#.*)?$" src tests scripts` | the three aliases above only |
 | no loader re-export (2026-12-02, round 2) | `grep -rEn --include=*.py "^[[:space:]]*from [^ ]+ import .*(import_module\|__import__)" src tests scripts` | four `from importlib import import_module` (`maturity/registry.py:17`, `maturity/report.py:28`, `storage/registry.py:41`, `tests/test_ad654d_internal_emitters.py:18`); no other module re-exports a loader |
 | no static wildcard; runpy, `find_spec`, `importorskip`, `__builtins__` (2026-12-02, round 2) | `grep -rEn --include=*.py "importorskip\(\|run_module\(\|run_path\(\|resolve_name\(\|find_spec\(\|__builtins__\|^[[:space:]]*from [^ ]+ import \*" src tests scripts` | no `from ... import *` line; `pkgutil.resolve_name` 0; `runpy.run_module` 1 (`tests/test_ad1137_quickstart_chain.py:60`, `"probos"`); `pytest.importorskip` 11, all third-party; `find_spec` with a constant `probos` name about 10 in tests; `__builtins__.__import__` only at `tests/test_federation_nats.py:307` and in strings |
 | patch targets named by string (2026-12-02, round 2) | `grep -rEo --include=*.py "patch\([[:space:]]*[\"'](probos\|tests)\." src tests scripts \| wc -l`, the same with `-l`; the same with `setattr\(` | 540 single-line `patch("probos.…")`/`patch("tests.…")` targets in 97 files; 121 `setattr("probos.…")` targets (multi-line spellings not counted) |
 | the earlier S1c1 fixtures hold none of round 2's forms (2026-12-02) | Grep `import \*\|'\*'\|"\*"\|builtins\|importlib\.__import__\|:=\|= importlib\|__import__ =\|as load\|load =` in this file before round 2 | only P-2's two `"*"` filters (now removed) and five `= importlib.import_module(` calls in fixtures (calls, not references) |
+
+Round 2's row "a wildcard imports direct submodules only" is **deleted after round 3**: `_handle_fromlist` builds `f'{module.__name__}.{x}'` for each `x` in `__all__`, but `x` may itself be dotted (PY-2), so the premise was false (R3-F2).
+
+**Python rows (added after round 3; the class control).** Every statement about Python's import system that round 3's amendment adds or changes, in this file or in a comment or docstring of the round-4 delta, maps to one of these rows; a statement without a row is deleted. **PY-1 to PY-11 were run** by the orchestrator, 2026-12-02, with `d:/ProbOS/.venv/Scripts/python.exe logs/architect/inputs/python_rows_s1c1_r4.py` (Python 3.12.13; each row a fresh `python -I -B` with a temporary directory inserted first on `sys.path`; output `python-semantics-rows-s1c1-r4.out.txt`, `rows: 11 mismatches: []`). Quoted as each row's code and output:
+
+| Row | Files and code | Output |
+|---|---|---|
+| PY-1 | no files; `importlib.__import__ is builtins.__import__`; the two types; `inspect.signature(importlib.__import__)`; `importlib.__import__ is importlib._bootstrap.__import__` | `same object: False`; `types: function / builtin_function_or_method`; `importlib signature: (name, globals=None, locals=None, fromlist=(), level=0)`; `importlib.__import__ is importlib._bootstrap.__import__: True` |
+| PY-2 | `pkg/__init__.py` `__all__ = ["deep.leaf"]`, `pkg/deep/__init__.py`, `pkg/deep/leaf.py`; `__import__('pkg', fromlist=['*'])`, then (modules cleared) `exec('from pkg import *')` | `dynamic: pkg.deep.leaf loaded: True`; `static raised: AttributeError`; `static: pkg.deep.leaf loaded: True` |
+| PY-3 | `plain.py` `X = 1`, `plain/child.py`; `__import__('plain', fromlist=['child'])`; `from plain import child`; `import plain.child` | `plain.child loaded: False \| has __path__: False`; `from plain import child: ImportError`; `import plain.child: ModuleNotFoundError - No module named 'plain.child'; 'plain' is not a package` |
+| PY-4 | `plain.py`, `plain/child.py`; `exec('from plain import *')` | `plain.child loaded: False \| plain is the file: True` |
+| PY-5 | `plain.py` `WHO = 'file'`, `plain/__init__.py` `WHO = 'package'`, `plain/child.py`; `import plain`; `import plain.child` | `plain.WHO: package \| is a package: True`; `plain.child loads: True` |
+| PY-6 | `pkg/__init__.py` `def n(): return 'bound'`, `pkg/n.py` `RAN = True`; `from pkg import n`; `import pkg` | `n is the function: True \| pkg.n loaded: False`; `pkg.n attribute is the function: True` |
+| PY-7 | `pkg/__init__.py` `__all__ = ["helper"]`, `pkg/helper.py`; `exec('from pkg import *')` | `pkg.helper loaded: True` |
+| PY-8 | `pkg/__init__.py` `__all__ = ["other"]`, `pkg/helper.py`, `pkg/other.py`; `__import__('pkg', fromlist=['helper', '*'])` | `helper: True \| other: True` |
+| PY-9 | `pkg/__init__.py` `__all__ = ["helper"]`, `pkg/helper.py`, `pkg/user.py` `from . import *`; `import pkg.user` | `pkg.helper loaded: True` |
+| PY-10 | `ns/child.py` (no `__init__.py`); `exec('from ns import *')`; `import ns` | `ns.child loaded: False \| ns has __all__: False \| __path__ type: _NamespacePath` |
+| PY-11 | `pkg/__init__.py`, `pkg/a.py` `WHO = 'top'`, `src/pkg/a.py` `WHO = 'src'` (only the root on `sys.path`); `import pkg.a` | `pkg.a.WHO: top` |
+
+**PY-12 to PY-15 are not yet run** (no Python in a drafting call): the orchestrator runs each before the build and records its output; a mismatch deletes or rewrites its statement.
+
+| Row | Command | Expected output |
+|---|---|---|
+| PY-12 (the builtin takes the five parameters by name) | `d:/ProbOS/.venv/Scripts/python.exe -I -c "m = __import__(name='json', globals=None, locals=None, fromlist=(), level=0); print('builtin keywords:', m.__name__)"` | `builtin keywords: json` |
+| PY-13 (a bound attribute of a regular module: `from plain import child` loads no `plain/child.py`) | `d:/ProbOS/.venv/Scripts/python.exe -I -B -c "import sys,tempfile,pathlib; d=pathlib.Path(tempfile.mkdtemp()); (d/'plain').mkdir(); (d/'plain.py').write_text('child = 1\n'); (d/'plain'/'child.py').write_text('RAN = 1\n'); sys.path.insert(0,str(d)); from plain import child; print('child:', child, '\| plain.child loaded:', 'plain.child' in sys.modules)"` | `child: 1 \| plain.child loaded: False` |
+| PY-14 (importing `a.b.c` runs `a` and `a.b`) | `d:/ProbOS/.venv/Scripts/python.exe -I -B -c "import sys,tempfile,pathlib; d=pathlib.Path(tempfile.mkdtemp()); (d/'a'/'b').mkdir(parents=True); [(d/p).write_text('') for p in ('a/__init__.py','a/b/__init__.py','a/b/c.py')]; sys.path.insert(0,str(d)); import a.b.c; print(sorted(k for k in sys.modules if k=='a' or k.startswith('a.')))"` | `['a', 'a.b', 'a.b.c']` |
+| PY-15 (a relative import above the top-level package is refused; P-11's "as Python does") | `d:/ProbOS/.venv/Scripts/python.exe -I -B -c "import sys,tempfile,pathlib; d=pathlib.Path(tempfile.mkdtemp()); (d/'top').mkdir(); (d/'top'/'__init__.py').write_text(''); (d/'top'/'m.py').write_text('from ... import x\n'); sys.path.insert(0,str(d)); exec('try:\n    import top.m\nexcept ImportError as e:\n    print(type(e).__name__, e)')"` | `ImportError attempted relative import beyond top-level package` |
+
+(In the two tables, `\|` is a literal `|` escaped for the table; type `|` in the command.)
+
+**Statement to row map (round 3's amendment):**
+
+| Statement | Where | Row |
+|---|---|---|
+| `importlib.__import__` is `importlib._bootstrap.__import__`, not the builtin object, and takes the same parameters | section 2 Spellings; P-1's `_GRAPH_LOADERS` comment | PY-1, PY-12 |
+| a wildcard loads what the target's `__all__` names, which may be a deeper module | section 2; `dynamic_import_names` and `imported_names` docstrings; the doubt test's docstring; P-12 | PY-2, PY-7, PY-8, PY-9 |
+| a wildcard of a target that is not a package loads nothing more | section 2; `imported_names` docstring; the doubt test's docstring; P-12 | PY-4 (regular module), PY-10 (namespace package) |
+| `plain.py` beside `plain/child.py` is a module, not a package; `from plain import child` loads no `plain/child.py` | section 2; `import_graph` docstring's example; both ambiguity tests' docstrings; P-11 | PY-3, PY-13 |
+| a package wins over a same-named module file | section 2; the ambiguity graph test's docstring | PY-5 |
+| two files can map to one name; Python loads one of them | section 2; `import_graph` docstring ("cannot tell which file Python loads") | PY-11 (the graph's own `module_name` maps both; which one loads is not modelled) |
+| a package binding `n` without importing `n.py`: `from pkg import n` loads no `pkg.n` | section 9 S1c1-R2; section 16 blind spot 11 | PY-6 |
+| importing `a.b.c` runs `a` and `a.b` | section 2; `import_graph` docstring (kept, the docstring is edited) | PY-14 |
+| relative imports resolved as Python does; above the top-level package refused | P-11; section 2's static-check sentence | PY-15; section 14's CPython source row |
 
 **Each SEARCH of P-1 to P-3 and P-5 to P-10 occurs once at `6df942d8` (and so at R and C0c), and S2a does not touch it:** P-1 `select_tests.py:357-360` (S2a's P-2 ends at `:356`); P-2 `:984-986`; P-3 `:1393-1401`; P-5 `:1435-1445`; P-6 `:1466-1470` (`if reasons:` once at `:1470`); P-7 `:1482-1485` (`files_to_contexts = test_map.files_to_contexts()` once at `:1483`); P-8 `:1496-1497`; P-9 `tests/test_ad1270f_impact_selector.py:185-186`; P-10 `:1038-1041` (S2a's P-32 inserts after `:1024`). P-4 is withdrawn; it did not overlap P-5 (it edited the `code_findings` loop, `:1403-1412`), so P-5 still matches once. **P-11 and P-12 depend on S2a** (revised 2026-12-02, at R; qualified after S2a's round 2): P-11's SEARCH is S2a's P-35 bullet, which occurs nowhere at `6df942d8`, R or C0c (`grep -c "ad-1391-s2a-probe-column-and-exact-globs" PROGRESS.md` is 0 at R; the orchestrator's oracle reports 0 matches at `6df942d8` and R), so P-11 cannot be applied before S2a, and once after S2a's P-35, at `PROGRESS.md:35` right after S4c's bullet (`:34`) and before the `#1905 C1` heading, so S1c1's bullet lands at `:36`, the end of AD-1391's entry. P-12's SEARCH is `- *Shadow-only.*` (`DECISIONS.md:103` at R, once), the last bullet of AD-1391's decisions, which S2a's P-36 keeps once and last, so S1c1's decisions follow S2a's inside the entry. The two code and test files S1c1 edits hold the same blobs at `6df942d8`, R and C0c, so the line numbers above stand there; on S2a's tree (main after B3a) they shift, because S2a edits both files, while each SEARCH still occurs once (the orchestrator's oracle applied P-1 to P-10 on S2a's tree in round 1; P-1 to P-3 and P-5 to P-10 keep those SEARCH texts unchanged).
 
@@ -1827,12 +2033,17 @@ The hub patterns, `wide-reach` and the narrowed `change-deleted`/`change-renamed
 | no `tests/` helper sits in a closed import component without an exit (2026-12-02) | the orchestrator's reach scan (`logs/architect/inputs/reach-s1c1-r1.md`, F4), not re-derived | 0 of 60 helpers | yes, as measured |
 
 | no tracked file holds a wildcard import, a call spelled `builtins.__import__` or `importlib.__import__`, or a name bound to two targets of which one is a loader (2026-12-02, round 2) | the orchestrator's `reach-s1c1-r2.out.txt` over 3168 parsed files; my grep of section 14 for the static wildcard | 0 each (the static wildcard re-confirmed by grep) | yes: round 2's forms are ordinary reach with 0 occurrences, and the may-analysis adds no edge or doubt on the tree beyond the three computed-name aliases |
+| no tracked `.py` holds a wildcard import, static or in a `fromlist` (2026-12-02, round 3; the worktree at C0e `2254e51a`, whose tree outside `prompts/` is main `8e8a2ee8`'s) | Grep `^\s*from\s+\S+\s+import\s+\*\|fromlist\s*=\s*[\[\(][^\]\)]*['"]\*['"]` in `*.py`; then Grep `import\s+\*\|['"]\*['"]\s*[\]\),]` in `*.py` and read every hit | 0 for the first; the second's hits are all `"*"` arguments to `rglob`, `glob`, `nargs`, `domain=`, `field_validator`, `allow_methods` and similar, none an import | yes: the doubt rule turns no real file into doubt |
+| no tracked dotted name is ambiguous (2026-12-02, round 3) | the orchestrator's `census_s1c1_r4.py` (`census-s1c1-r4.out.txt`), not re-derived; premise: 3168 tracked `.py`, 3168 distinct names, 100 `__init__.py`; the probe fires on a planted repository (one duplicate name, one name under a regular module, three files left out) | names claimed by two or more files 0; names with a proper prefix that is a tracked regular module 0; files the rule leaves out of the targets 0; regular modules with a same-named directory of tracked files 0 | yes, as measured: the ambiguity rule changes no real edge, and blind spot 12 has 0 cases |
+| no package binds a submodule's name without importing it (blind spot 11; 2026-12-02, round 3) | the same census, part (b); the probe fires on a planted `pkg/__init__.py` defining `n` beside `pkg/n.py` | 3124 (package, submodule) pairs over 100 packages: 0 such pairs; 0 tracked importers of `from <package> import <such a name>` | yes, as measured |
+| no name is bound to a loader in one scope and a non-loader in another (blind spot 10; 2026-12-02) | the orchestrator's `reach-s1c1-r2.out.txt` (round 2's row above: "a name bound to two targets of which one is a loader") | 0 | yes, as measured |
+| the earlier S1c1 fixtures hold no ambiguous name (2026-12-02, round 3) | Grep `"(src\|tests\|scripts)/[A-Za-z0-9_./-]+\.py"` (only the match) in this file before round 3's tests were added; `tests/test_ad1270f_impact_selector.py:119-131` (`_make_repo`) | no path `X.py` beside a path under `X/`, and no two paths with one `module_name` (`tests/test_group.test_nested.py` and `tests/test_a.test_nested.py` have no name: a part holds a dot) | yes |
 
-**Not verified:** that the tests pass and the rows die (no pytest in a drafting call); the smoke set's wall time and the real-tree graph (section 8 measures both); the live hop's cost beyond the reviewer's measurement (about 20 s per hopping run).
+**Not verified:** that the tests pass and the rows die (no pytest in a drafting call); the smoke set's wall time and the real-tree graph (section 8 measures both); the live hop's cost beyond the reviewer's measurement (about 20 s per hopping run). After round 3: Python rows PY-12 to PY-15 (section 14 gives each command and expected output; the orchestrator runs them before the build); the round-3-candidate column of section 6 (the orchestrator runs it); the two ambiguity censuses and the blind-spot-11 census were run by the orchestrator, not re-derived here.
 
 ## 16. Prior Art and Blind Spots
 
-Date used: 2026-12-01, re-checked 2026-12-02; `docs/research/reference-projects.md` lists no test-selection project, so no overdue row applies. The round-1 repair added no external search: it repairs review findings, and the one external fact it needs (Python's relative-import rule) is cited from CPython's source (section 14). Round 2 added none either: its two external facts (`importlib` exports `__import__`; a wildcard imports only the direct submodules `__all__` names) are read from CPython 3.12's own `Lib/importlib` on this host (section 14). A may-analysis of bindings (every target any scope may give a name) is the standard flow-insensitive over-approximation; scope-exact resolution was rejected (section 2).
+Date used: 2026-12-01, re-checked 2026-12-02; `docs/research/reference-projects.md` lists no test-selection project, so no overdue row applies. The round-1 repair added no external search: it repairs review findings, and the one external fact it needs (Python's relative-import rule) is cited from CPython's source (section 14). Round 2 added none either: it read two external facts from CPython 3.12's own `Lib/importlib` on this host, and **round 3 showed both stated wrongly** (R3-F4: `importlib.__import__` is not the builtin object; R3-F2: `__all__` may name a deeper module). Reading the source was not evidence of behaviour. Since round 3, every statement about Python's import system has an executed row (section 14, PY-1 to PY-15). Round 3 added no external search: the repair is to treat what the AST cannot bound as doubt. A may-analysis of bindings (every target any scope may give a name) is the standard flow-insensitive over-approximation; scope-exact resolution was rejected (section 2).
 - **pytest-testmon** fingerprints executed code by method and treats a change that alters a method's signature as a change to its class and module, so every user of the module reruns ([PyPI](https://pypi.org/project/pytest-testmon)). **Deferred (revised after round 1):** the draft adapted this as body-only versus module-level, decided by AST because the map holds files, not blocks. Round 1 showed that the AST cannot tell which bodies run at import; testmon's split rests on line data, which our capture drops for import time. S1c1-D1 carries it.
 - **Bazel/Buck-style reverse dependencies** are transitive. **Rejected** for the one-hop bound (section 2, rejected designs).
 
@@ -1846,6 +2057,9 @@ Date used: 2026-12-01, re-checked 2026-12-02; `docs/research/reference-projects.
 7. **Body-only narrowing (S1c1-D1, deferred).** An exact rule needs each measured file's import-time line numbers (coverage's empty context, dropped at `select_tests.py:1720`), so that an edit is body-only only when none of its changed lines ran at import. That is a capture change (S2b's domain); considered, deferred.
 8. **A loader reached other than by a recognised call head (added after round 2).** Section 2 lists the spellings and binding forms the graph reads; anything else is not followed: a loader passed as an argument (`functools.partial(importlib.import_module, ...)`, `map(importlib.import_module, ...)`), through `getattr` or a subscript, as a tuple target or a parameter, re-exported by another module, `__builtins__.__import__` (in an imported module `__builtins__` is usually the builtins dict), or a private loader (`importlib._bootstrap._gcd_import`). Today: 5 non-callee references to `builtins.__import__`, all save-and-wrap in tests that pass a computed name on (section 14), 0 re-exports. Doubt on each would make those test files unreadable and every hop full. A changed file holding such a call may also escape `dynamic-import`, which knows its two spellings only; that rule is probe-facing and unchanged. The nightly is the backstop.
 9. **Module names in strings passed to other APIs (added after round 2).** `unittest.mock.patch("probos.x.y.f")` and `monkeypatch.setattr("probos.x.y.f", ...)` import `probos.x.y` when the test runs, `importlib.util.find_spec("probos.x.y")` imports the parent package `probos.x`, `runpy.run_module` runs a module, `pkgutil.resolve_name` imports one. Counted 2026-12-02 (section 14): 540 single-line `patch` targets in 97 files and 121 `setattr` targets naming `probos.` or `tests.`; about 10 constant `find_spec` names; 1 `runpy.run_module("probos")`; 0 `resolve_name`; 11 `importorskip`, all third-party. Such a call runs inside a test, so a first import there is recorded under that test's context; the miss is a test that reaches a module only by a string, after another file imported it at collection. Most such files also import the module (not counted). **Considered, deferred:** following them needs a per-API rule for which part of the string is a module; the nightly is the backstop.
+10. **A name bound to a loader in one scope and to a non-loader in another (added after round 3; item S1c1-R2).** The may-analysis keeps both targets, so a call of the non-loader with a constant string naming a tracked module adds an edge Python does not take (false evidence: it can make a change to that module read `selected`). Detecting it would need a second closed list of non-loader binding forms (`def`, parameters, `for`, `with`, `except`) and would reverse round 2's F3 tests. Census: 0 such names in the tree (section 15). P3, contrived, not a regression.
+11. **A package that binds a name without importing its own submodule (added after round 3; item S1c1-R2).** If `pkg/__init__.py` binds `n` and does not import `pkg/n.py`, `from pkg import n` returns the bound object and loads no `pkg.n` (PY-6), but the graph gives `pkg/n.py` that importer. Census: 0 of 3124 (package, submodule) pairs, 0 importers (section 15). P3, contrived, not a regression.
+12. **An ambiguous file's relative imports (added after round 3).** A file whose name is ambiguous is no target, but as an importer its relative imports are read against its own name (section 2). If Python cannot import it under that name (`plain/child.py` beside `plain.py`, PY-3), those edges may be false. Census: 0 ambiguous files (section 15). Making such a file doubt would turn every hop full whenever one exists; dropping its edges would lose real ones when it runs by path.
 
 ## 17. Review history (append-only)
 
@@ -1855,3 +2069,4 @@ Date used: 2026-12-01, re-checked 2026-12-02; `docs/research/reference-projects.
 - **Revision (2026-12-02, after 02:35Z, after S2a's round 2; `logs/architect/inputs/review-s2a-r2.md`).** **Finding 2 of S2a's round 2** (P3, ordinary reach, a regression of the first revision, no size finding): the Base paragraph ("No SEARCH below overlaps a region S2a changes") and section 14's summary ("Each SEARCH occurs once at `6df942d8`, and S2a does not touch it") were false for P-11, whose SEARCH is S2a's P-35 bullet (the orchestrator's oracle: 0 matches at `6df942d8` and R, once on S2a's staged tree). The Base sentence was also false for P-12, whose SEARCH is P-36's own (P-36 re-emits it once), though section 14 already said so correctly. **Repaired:** both summaries now cover P-1 to P-10 only and state how P-11 and P-12 depend on S2a; acceptance 1 says P-11 matches only on S2a's commit. **Chain sweep** (S2a's finding 1 is the same class): Base names C0c as S2a's parent and states that R's blobs are C0c's; section 9's scope check is the S1c1 commit against its own parent (the earlier `<S2a's commit>..HEAD` would also list the base's paths once the base is merged in for B3's gate), and acceptance 6 matches; section 14's last sentence said "five" files (S2a's count): S1c1 edits two, whose line numbers stand at `6df942d8`, R and C0c and shift on S2a's commit. Checked and true as written: section 3 step 1 ("On S2a's commit"), P-11's label ("once on S2a's tree"), the smoke rows "at R", the `PROGRESS.md:35`/`:36` and `DECISIONS.md:103` line numbers (re-read at R first-hand; prompt-only commits leave both files). No SEARCH or REPLACE text changed: every oracle blob stands.
 - **Revision (2026-12-02, about 03:30Z, after S1c1's review round 1; `logs/architect/inputs/review-s1c1-r1.md`, reach `logs/architect/inputs/reach-s1c1-r1.md`).** **Findings:** BLOCKED on staged tree `80095808`. F1 (P2): constant dynamic-import forms dropped (`name=`, a relative name with `package`, `__import__` `fromlist` submodules). F2 (P2): drift ownership by a dotted string prefix exempts another file's context. F3 (P2): blanked-AST equality does not prove import-time effects unchanged (`SNAPSHOT = snapshot()`; production `performer.py:112`). F4 (P2): closed helper cycles treated as relatable. F5 (P2): `isidentifier()` rejects names Python imports (`tests.test_support-lib`). F6 (P3, injected-only): the smoke-set test does not check tracked-ness. **Design: suspect.** The five P2s are one pattern, not five edge cases: each place where the graph or the classification met what it could not resolve read it as "nothing there" (a dropped edge, an exempt context, an assumed-safe body, a cycle without an exit, an unnamed file). The repair keeps the mechanism and inverts those defaults (doubt selects more), and removes the one shortcut whose safety cannot be decided from the AST. **Triage** (the convergence rule; reach classed by the repository's convention that ordinary means reachable by valid code a contributor may write, not only by code present today, since the selector must stay correct on the next change): F1, F2, F4 and F5 are ordinary reach with 0 occurrences today (valid Python each; F1 and F2 also regressions of the parent, which went broad): **repaired**. F3 is ordinary reach with real occurrences (at most 41 of 1122 `src/probos` modules): **repaired**. F6 is injected-only, P3, not a regression: **recorded** as S1c1-R1 (section 9), with the false word "tracked" removed from P-1's comment, section 2 and the test's name. **Repairs:** F3: body-only narrowing removed (`blank_bodies`, `body_only_edit`, `previous_source` and P-4 withdrawn), every added or modified `.py` under `tests/` or `src/probos/` hops (P-6), deferred as S1c1-D1 (section 16, blind spot 7). Name-based reachability was rejected as a heuristic with holes (section 2). F1: `dynamic_import_names` and `resolve_relative` (P-2) resolve the constant forms exactly as CPython does; any other constant-name call is doubt (its file joins `unreadable`, the P-6 detail now says "cannot be read, parsed or resolved"); computed names stay unfollowed (blind spot 6, with its reach); `_DYNAMIC_IMPORT_PARAMETERS` (P-1). `resolve_relative` also corrects the first candidate's off-by-one level bound (C26). F2: `context_owner` (P-2) and the owner check over collected and drift files (P-5). F4: helpers are unrelatable unless they reach a non-helper importer through helpers (the `leading` fixpoint in `importer_nodes`, P-2). F5: `module_name` accepts every part without a dot (P-2). **Tests:** 18 functions / 36 collected become 25 / 44 (removed: the body-only select test and `test_body_only_edit` (12); merged: the module-level test into a 3-case hop test; added: keyword-name, hyphen, helper-cycle, helper-chain, two-owner, `test_context_owner` (3), constant resolutions (4), doubt (5), computed-name control; changed: the `module_name` table (hyphen now named, dotted stem added), the graph test (`tests/sub/test_beyond.py`), the unparseable detail, the smoke test's name). Section 6 now names, per test, what it shows on the unrepaired candidate. **Rows:** C1 to C4 withdrawn; C7, C10, C11, C15, C17 new mutants; C26 to C42 added; the first campaign does not carry over (section 7). **Size:** about 260 source and 490 test lines, one milestone. **Chain sweep (B3 split, base = main after B3a):** header line, Status, Base (parent = main after B3a or a prompt-only commit on it; the four oracle blobs equal S2a's tree; a re-check if main moved), section 3 steps 1 and 5, section 4, section 8 (B3b's gate), section 9 (B3b's own gate command, label `ad-1391-b3b`, the scope check against the commit's own parent with the new parent named), section 10 P-11's label, section 13 items 1 and 7, section 14's summary (P-4 withdrawn, P-5 unaffected; "S2a's tree (main after B3a)"). Checked and true as written: P-11's and P-12's SEARCH dependence on S2a (unchanged SEARCH texts), the `6df942d8`/R/C0c line numbers, section 2's probe paragraph. **Blobs:** both code files' blobs after P-10 change; the oracle computes them.
 - **Revision (2026-12-02, about 05:30Z, after S1c1's review round 2; `logs/architect/inputs/review-s1c1-r2.md`, the orchestrator's probe `probe-s1c1-r2.out.txt` and reach `reach-s1c1-r2.out.txt`).** **Findings:** BLOCKED on staged tree `624356d3` (selector `dbafdbce`, test file `ec7b6ed7`). F1 (P2): `"*"` in a constant `fromlist` dropped (the static `from pkg import *` has the same hole, found by the orchestrator). F2 (P2): `from builtins import __import__ as load` not a loader (and five more spellings: `builtins.__import__`, `importlib.__import__`, an assignment alias, `functools.partial`, `map`). F3 (P2): the flat alias table lets a binding in an unrelated scope overwrite a loader alias. F4 (P2, pre-existing): `capture_map` queries coverage by the normalised name on Windows and loses every context. F5 (P3, size): `dynamic_import_names` never reads `package`. All five reproduced first-hand by the orchestrator, each with a passing control. **Design: suspect** (the recognition layer, not the graph): the graph decided that a call is a loader call through the probe-facing detector's must-style table (one target per name, the last met; two spellings), so "unrecognised reads as not a loader" is round 1's fail-open default one layer down. **Options ranked:** (A, chosen, refined) a graph-local closed list (`_GRAPH_LOADERS`, `_GRAPH_LOADER_HOSTS`) and a may-analysis of bindings (`loader_bindings`, `_spellings`), wildcard as an edge to every direct submodule; the shared helpers and the probe untouched. (B) the reviewer's three point fixes: closes the three reported spellings, leaves assignment aliases, `from importlib import *` and other binding forms for round 3 (the instance-by-instance pattern). (C) doubt on any loader reference outside the recognised forms: the tree's 5 save-and-wrap references would make their test files unreadable and every real hop full (section 8 forbids). (D) scope-exact resolution: exact, several times the code, no case in the tree that the may-analysis gets wrong. **Wildcard: edges, not doubt.** `_handle_fromlist` imports only `f'{module.__name__}.{x}'` for `x` in `__all__`, so every tracked direct submodule is an exact superset; doubt would make a valid `from pkg import *` turn every hop full for no safety gain (0 wildcards either way). **Triage** (convergence rule; reach by the round-1 convention): F1, F2, F3 ordinary reach with 0 occurrences, regressions of the parent: **repaired** as one root cause with the static twin and the spelling class. F4 pre-existing, outside the slice (`capture_map` is S2b's, section 11 (f)): **recorded** as #1968 item S1c1-F4 for S2b (section 9); no S2b contract exists to amend. F5 a leftover this change made (AD-1359): **deleted**. R1-F6 stays recorded (S1c1-R1). **Repairs:** P-1 adds `_GRAPH_LOADERS` and `_GRAPH_LOADER_HOSTS`; P-2's `dynamic_import_names` loses `package` and keeps `"*"` as `name.*`; `_spellings` and `loader_bindings` are new; `imported_names` reads loader calls through them and keeps `base.*`; `import_graph` expands `a.*` to direct submodules. **Tests:** 5 functions / 21 collected added (30 / 65): every loader spelling and binding form (9), bindings in other scopes (3), wildcards (2), the three gaps through `select` (3), blind spot 8 as no edge and no doubt (4); 15 fail and 6 pass on `dbafdbce`, none by a missing name. **Rows:** C41 gains a killer; C43 to C58 added; the campaign rule (section 7) keeps C5 to C13 and C16 to C32 from the round-2 campaign by a recorded proof and reruns M0, C14, C15, C33 to C58. **Blind spots:** 8 (a loader not reached by a recognised call head; 5 today) and 9 (module names in strings passed to `patch`, `setattr`, `find_spec`, `runpy`; counted); 6 notes the new spellings. **Size:** about 340 source and 670 test lines, one milestone. **Chain sweep:** header (Revised by, Estimated tests), section 2 (graph bullets, the closed list, the `dynamic-import` sentence, size, two rejected designs), section 3 step 2, section 6 (rows, counts, the round-2 paragraph), section 7, section 8 (the real-tree check now covers the three aliases), section 9 (S1c1-F4), P-11, P-12, section 11 (b2), section 12, section 13 items 2, 3, 5, sections 14 to 16. Checked and true as written: the base (`HEAD` `c821abfb` on main `8e8a2ee8`; the four blobs equal the Base paragraph's), every SEARCH text (round 2 edits REPLACE texts only, so section 14's once-only summary stands), `SELECTOR_VERSION`, the tiers and the probe's call list. **Blobs:** both code files' blobs after P-10 change again; the oracle computes them.
+- **Revision (2026-12-02, about 06:40Z, after S1c1's review round 3 and the round-three brake; `logs/architect/inputs/review-s1c1-r3.md`, `probe-s1c1-r3.out.txt`, `arch-brake-s1c1-r3.console.txt`, `census-s1c1-r4.out.txt`, `python-semantics-rows-s1c1-r4.out.txt`, `campaign-b3c-results.md`).** **Findings:** BLOCKED on reviewed tree `151360da` (selector `2b0ebe17`, test file `7c8ee68e`). R3-F1 (P2, ordinary, regression against the parent and round 2): a wildcard of a regular module `plain.py` gave `plain/child.py` a false importer, so `select` read `selected` (3 nodes) where the parent read `fail-broad` (17), leaving out a failing path-loading test. R3-F2 (P2, ordinary, regression against the parent): `__all__ = ["deep.leaf"]` loads `pkg.deep.leaf` in the wildcard call itself; round 2's direct-only premise was false. R3-F3 (P3): edge containment over round 2 is disproved (a newly recognised unresolvable call makes its file doubt). R3-F4 (P3): `importlib.__import__` is not the builtin object. The orchestrator reproduced all four in real Python. **Design line (the brake, 06:23Z):** `Design: suspect`: the contract treated an edge that over-approximates what Python imports as safe, and twice built an edge set from what the AST cannot read; the selector reads any importer as evidence, so a false edge turns a fail-broad into a narrow run. **Decision:** continue (round 4), narrow scope; no Captain condition. **Repairs (the brake's scope rows 1 to 6):** (1) a wildcard is doubt: `imported_names` returns `None` for any `from m import *` before `resolve_relative`; `dynamic_import_names` returns `None` for `"*"` anywhere in a constant `fromlist`; the `children` map, the wildcard block and `loader_bindings`' star branch are deleted as leftovers; four docstrings updated. (2) The ambiguity rule in `import_graph`: `owners` by name, `regular` names (an owner that is not an `__init__.py`), `modules` keeps a name only with one owner and no proper prefix in `regular`; `package` unchanged. (3) R3-F3: section 2 says "adds edges or makes a file doubt; an edge Python does not take is false evidence, allowed only inside a named blind spot with a census" (also P-12 and property (b4)). (4) R3-F4: P-1's comment, section 2 and section 14's `importlib` row. (5) The class control: Python rows PY-1 to PY-11 quoted as run, PY-12 to PY-15 listed for the orchestrator to run, and a statement-to-row map (section 14; property (b5)); round 2's direct-only row deleted. (6) Blind spots 10 and 11 recorded as item S1c1-R2 (section 9) with their censuses (0 and 0); blind spot 12 (an ambiguous file's relative imports, census 0) named by this amendment. **Tests:** 30 / 65 become 33 / 71: the wildcard graph test is replaced by `test_a_wildcard_import_makes_its_file_doubt` (6, including `[star-from-importlib]` moved from the spelling test and `[relative-above-the-top]` for the order); the alias select test is renamed `test_a_loader_alias_importer_is_selected` (2; `[wildcard]` moved to `test_a_wildcard_importer_fails_broad`); added `test_a_name_the_graph_cannot_place_is_no_target` (2) and `test_a_change_to_a_file_under_a_same_named_module_fails_broad`. On the round-3 candidate: 10 fail, 10 controls, none by a missing name. **Campaign (section 7):** stand C5 to C13, C16 to C32 (round-2 proof, extended) and C43; void C44, C54 to C58; rerun C14, C15, C33 to C42, C45 to C53 except C44 (21); new C59 to C65 (7); M0 expected `284 passed, 2 skipped`. **Size:** about 345 source and 730 test lines, one Builder milestone. **Stop rule:** section 11, for the reviewer's brief. **Chain sweep:** header (Revised by, Estimated tests), section 2 (the wildcard bullet, Spellings, Binding sources, the over-approximation sentence, the PY-14 reference, the ambiguity paragraph, Size, two rejected designs and the corrected scope-exact one), section 3 step 2, P-1, P-2, P-10, section 6 (rows, counts, the round-3 paragraph), section 7, section 8 (the importer count against round 3's), section 9 (S1c1-R2; "adds these items"), P-11, P-12, section 11 ((b2) trimmed, (b3) to (b5), the stop rule), section 13 items 2, 3, 5, sections 14 to 16. Checked and true as written: every SEARCH text (round 3 edits REPLACE texts only); the base (C0e `2254e51a` on main `8e8a2ee8`); `SELECTOR_VERSION`, the probe and every function it calls, `import_aliases`, `canonical_callee`, `render_callee`, `DYNAMIC_IMPORT_CALLEES`, `dynamic_import_sites`, the tiers, `capture_map` and `gate_balance` (no pair touches them); section 12. **Blobs:** both code files' blobs after P-10 change again, and `PROGRESS.md` and `DECISIONS.md` after P-11 and P-12; the oracle computes them.
