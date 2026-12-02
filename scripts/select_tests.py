@@ -2361,36 +2361,48 @@ def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple
     """The bytes of every file under ``path`` and ``""``; or, when ``check``
     returns a reason during the walk, the bytes counted so far and that reason.
 
-    AD-1391 S2b P-21a: one ``os.scandir`` per directory, each size taken from
-    its entry (``DirEntry.stat(follow_symlinks=False)``, which on Windows needs
-    no system call: the listing carries it), and ``check`` called after every
-    ``SCRATCH_WALK_CHECK_ENTRIES`` entries. A link or a junction is counted as
-    itself and never followed. A file or directory removed during the walk, or
-    one that cannot be listed, is skipped: it no longer takes space, or cannot
-    be measured."""
+    AD-1391 S2b P-21a, P-25a: ``os.walk`` top down, without following links,
+    so a directory that cannot be listed, at its start or part-way, is skipped
+    as ``os.walk`` skips it. Each file's size is read fresh with ``os.lstat``:
+    a file removed during the walk is skipped (it no longer takes space), and a
+    link to a file is counted as itself. Junctions are pruned, because
+    ``os.walk`` descends them on 3.12 (its no-follow test is
+    ``os.path.islink``, which a junction fails): a link or a junction to a
+    directory is neither followed nor counted. ``check`` is called each time
+    the count of entries (file names and directory names alike) reaches the
+    next multiple of ``SCRATCH_WALK_CHECK_ENTRIES``: after a directory's
+    subdirectories are counted, and in the loop over its files, before each
+    file is measured.
+
+    Two costs: the fresh ``lstat`` takes about 1.8 s per 30,000 files on this
+    host (measured 2026-12-02; the listing's cached sizes took about 0.03 s
+    but counted a removed file), and ``os.walk`` lists a whole directory
+    before it yields it, so one directory's listing is not interrupted."""
     every = SCRATCH_WALK_CHECK_ENTRIES
     total = 0
     entries = 0
-    pending = [path]
-    while pending:
-        try:
-            listing = os.scandir(pending.pop())
-        except OSError:
-            continue
-        with listing:
-            for entry in listing:
-                entries += 1
-                if check is not None and entries % every == 0:
-                    reason = check()
-                    if reason:
-                        return total, reason
-                try:
-                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
-                        pending.append(Path(entry.path))
-                    else:
-                        total += entry.stat(follow_symlinks=False).st_size
-                except OSError:
-                    continue
+    due = every
+    for root, directories, files in os.walk(path, followlinks=False):
+        entries += len(directories)
+        directories[:] = [
+            name for name in directories if not os.path.isjunction(os.path.join(root, name))
+        ]
+        if check is not None and entries >= due:
+            due = (entries // every + 1) * every
+            reason = check()
+            if reason:
+                return total, reason
+        for name in files:
+            entries += 1
+            if check is not None and entries >= due:
+                due = (entries // every + 1) * every
+                reason = check()
+                if reason:
+                    return total, reason
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
     return total, ""
 
 
@@ -2539,12 +2551,13 @@ class _Watch:
         return ""
 
     def stop_reason(self) -> str:
-        # S2b P-18d, P-21b: the deadline and the commit charge are judged
-        # before the scratch directory is walked and again after every
+        # S2b P-18d, P-21b, P-25a: the deadline and the commit charge are
+        # judged before the scratch directory is walked and again after every
         # ``SCRATCH_WALK_CHECK_ENTRIES`` entries of the walk, so a crossing
-        # during a walk is judged within that many entries, however many files
-        # the directory holds. A walk stopped early still records the bytes it
-        # counted, a lower bound, as the peak.
+        # during a walk is judged within that many entries, plus at most one
+        # directory's listing (``os.walk`` lists a directory whole before it
+        # yields it), however many files the directory holds. A walk stopped
+        # early still records the bytes it counted, a lower bound, as the peak.
         reason = self._time_or_charge()
         if reason:
             return reason

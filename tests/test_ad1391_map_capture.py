@@ -547,6 +547,7 @@ def test_the_capture_variables_agree() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 def test_an_installed_hook_records_its_start_opens_and_spawns(tmp_path: Path) -> None:
     hook_dir = tmp_path / "hook"
     select_tests.write_capture_hook(hook_dir)
@@ -605,6 +606,7 @@ def test_an_installed_hook_records_its_start_opens_and_spawns(tmp_path: Path) ->
         assert evidence.cover_children is False
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 def test_a_nested_capture_reports_its_root_to_every_outer_records(tmp_path: Path) -> None:
     audit = _capture_audit_under_test
     hook_dir, root = tmp_path / "hook", tmp_path / "repo"
@@ -1827,6 +1829,7 @@ def _run_hooked(
     return records, {path.stem: _read_records(path) for path in sorted(records.glob("*.jsonl"))}
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 @WINDOWS_ONLY
 def test_a_multiprocessing_child_is_named_by_its_application(tmp_path: Path) -> None:
     code = "\n".join(
@@ -1854,6 +1857,7 @@ def test_a_multiprocessing_child_is_named_by_its_application(tmp_path: Path) -> 
     assert evidence.cover_children is True
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 @WINDOWS_ONLY
 def test_os_open_os_system_and_os_spawn_are_recorded(tmp_path: Path) -> None:
     """The evidence on this host for the arguments of three events whose C sources are not pinned."""
@@ -1991,7 +1995,8 @@ def test_the_stop_rules_judge_time_and_charge_before_the_scratch_walk(
 
     monkeypatch.setattr(select_tests, "directory_bytes", walk)
     watch = select_tests._Watch(
-        deadline=time.monotonic() + (-1.0 if expired else 60.0),
+        # A6: a deadline already past or never reached, so no clock gap can change the verdict.
+        deadline=float("-inf") if expired else float("inf"),
         limits=select_tests.CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0),
         scratch=tmp_path,
         charge=lambda: charge,
@@ -2092,6 +2097,7 @@ def test_a_pass_ends_with_its_whole_tree(tmp_path: Path, mode: str) -> None:
             entered.__exit__(None, None, None)
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 def test_a_hook_that_cannot_install_ends_its_process(tmp_path: Path) -> None:
     audit = _capture_audit_under_test
     hook_dir = tmp_path / "hook"
@@ -2275,6 +2281,7 @@ def test_the_rules_after_the_analysis_are_read_before_the_scratch_is_deleted(
     assert figures["charge_peak"] == CALM
 
 
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
 @pytest.mark.parametrize("refused", [pytest.param(True, id="refused"), pytest.param(False, id="accepted")])
 def test_a_refused_hook_registration_ends_its_process(tmp_path: Path, refused: bool) -> None:
     audit = _capture_audit_under_test
@@ -2333,6 +2340,7 @@ def test_a_refused_hook_registration_ends_its_process(tmp_path: Path, refused: b
         pytest.param("stopped", id="stopped"),
         pytest.param("no-check", id="no-check"),
         pytest.param("missing", id="missing"),
+        pytest.param("directories", id="directories"),
     ],
 )
 def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
@@ -2346,6 +2354,9 @@ def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
         calls.append(1)
         return "stop" if case == "stopped" else ""
 
+    # P-25a counts root's one directory name (1), its two files (2: a check, 3),
+    # sub's one directory name (4: a check), sub's two files (5, 6: a check) and
+    # deeper's file (7): three checks, the first before any file is measured.
     if case == "complete":
         assert select_tests.directory_bytes(scratch, check) == (15, "")
         assert len(calls) == 3
@@ -2356,6 +2367,14 @@ def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
         assert len(calls) == 1
     elif case == "no-check":
         assert select_tests.directory_bytes(scratch) == (15, "")
+    elif case == "directories":
+        # Three directory names and no file: only the check after a directory's
+        # subdirectories are counted reaches entry 2.
+        bare = tmp_path / "directories"
+        for name in ("d1", "d2", "d3"):
+            (bare / name).mkdir(parents=True)
+        assert select_tests.directory_bytes(bare, check) == (0, "")
+        assert len(calls) == 1
     else:
         assert select_tests.directory_bytes(tmp_path / "absent", check) == (0, "")
         assert calls == []
@@ -2379,7 +2398,8 @@ def test_a_limit_crossed_during_the_scratch_walk_is_judged_in_it(
         return 95.0 if crosses and len(calls) > 1 else CALM
 
     watch = select_tests._Watch(
-        deadline=time.monotonic() + 60.0,
+        # A6: the deadline is never reached, so no clock gap can change the verdict.
+        deadline=float("inf"),
         limits=select_tests.CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0),
         scratch=_scratch_tree(tmp_path / "scratch"),
         charge=stub,
@@ -2498,3 +2518,93 @@ def test_a_map_that_is_not_utf8_is_map_missing(tmp_path: Path) -> None:
         # Before P-22a, ``load_map`` raised ``UnicodeDecodeError``.
         assert loaded is None
         assert len(errors) == 1 and "unreadable test map" in errors[0]
+
+
+def test_a_file_removed_during_the_scratch_walk_is_not_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 1)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    gone = scratch / "a-gone"
+    gone.write_bytes(b"x" * 123)
+    (scratch / "b-kept").write_bytes(b"xx")
+    calls: list[int] = []
+
+    def check() -> str:
+        # The first call comes after the listing named both files and before either is measured.
+        calls.append(1)
+        gone.unlink(missing_ok=True)
+        return ""
+
+    # Before P-25a, on Windows, the listing's cached size counted the removed file (125).
+    assert select_tests.directory_bytes(scratch, check) == (2, "")
+    assert len(calls) == 2
+    assert not gone.exists()
+
+
+class _ListingThatFails:
+    """An ``os.scandir`` listing whose ``fail_at``-th ``next`` raises ``PermissionError``."""
+
+    def __init__(self, listing: Any, fail_at: int) -> None:
+        self._listing = listing
+        self._fail_at = fail_at
+        self._count = 0
+
+    def __enter__(self) -> _ListingThatFails:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._listing.close()
+
+    def __iter__(self) -> _ListingThatFails:
+        return self
+
+    def __next__(self) -> Any:
+        self._count += 1
+        if self._count == self._fail_at:
+            raise PermissionError("listing became unreadable")
+        return next(self._listing)
+
+    def close(self) -> None:
+        self._listing.close()
+
+
+def test_a_directory_whose_listing_fails_is_skipped_as_os_walk_skips_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = _scratch_tree(tmp_path / "scratch")
+    original = os.scandir
+
+    def scandir(path: Any = ".") -> Any:
+        listing = original(path)
+        if os.path.basename(os.fspath(path)) == "sub":
+            return _ListingThatFails(listing, fail_at=2)
+        return listing
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    # The premise: os.walk (which calls the module's scandir) drops the whole of sub, c, d and deeper/e.
+    assert [os.path.basename(root) for root, _directories, _files in os.walk(scratch)] == ["scratch"]
+    # Before P-25a the error escaped from directory_bytes; now a and b remain.
+    assert select_tests.directory_bytes(scratch) == (3, "")
+
+
+@WINDOWS_ONLY
+def test_a_junction_in_the_scratch_is_not_followed(tmp_path: Path) -> None:
+    import _winapi
+
+    scratch = _scratch_tree(tmp_path / "scratch")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "big").write_bytes(b"x" * 100)
+    link = scratch / "link"
+    _winapi.CreateJunction(str(outside), str(link))
+    try:
+        # The premise: a junction, not a link, which os.walk(followlinks=False) descends on 3.12.
+        assert os.path.isjunction(link) and not os.path.islink(link)
+        assert str(link) in [root for root, _directories, _files in os.walk(scratch)]
+        assert select_tests.directory_bytes(scratch) == (15, "")
+    finally:
+        os.rmdir(link)
+    assert (outside / "big").exists()
