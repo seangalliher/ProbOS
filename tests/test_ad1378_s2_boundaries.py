@@ -1,5 +1,5 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a, L4b2b3b1, L4b2b3b2 and L4c1: who may remove a recording, what the floor, the recording store,
-the lesson service, the lesson port, the beats' pure module and the tools' shared lesson hook may import, and that the lesson port is the service's own
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a, L4b2b3b1, L4b2b3b2, L4c1 and L5a: who may remove a recording, what the floor, the recording store,
+the lesson service, the lesson port, the beats' pure module and the tools' shared lesson hook may import, what the Captain's routes may reach and import, and that the lesson port is the service's own
 signature (contract D9, A38, A94, A111, A129, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a
 run happens to load. A scan that finds nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and
 the real file it is about.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import inspect
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "probos"
+HXI_FIXTURES = REPO / "ui" / "src" / "__tests__" / "fixtures" / "ad1378"
 LESSON = "skills/violin/lesson.py"
 ROUTE = "routers/lessons.py"
 NO_SKILL_OR_ROUTER = ("probos.skills", "probos.routers")
@@ -86,8 +88,69 @@ def test_only_the_route_removes_recordings() -> None:
 
     callers = {rel: _uses(tree, "remove_recordings") for rel, tree in trees.items()}
     callers = {rel: uses for rel, uses in callers.items() if uses}
-    assert set(callers) <= {LESSON, ROUTE}  # the Captain's route (L5) is the one caller outside the service's own delegation
+    assert set(callers) == {LESSON, ROUTE}  # AD-1378 S2 L5a: the route exists now, so it must be the caller
     assert _functions_holding(trees[LESSON], callers[LESSON]) == {"remove_recordings"}  # the facade handing it to its history
+    assert _functions_holding(trees[ROUTE], callers[ROUTE]) == {"delete_recordings"}  # and the Captain's removal is the one handler
+
+
+def test_labels_pinned() -> None:
+    """D17: how a recording is named wherever the HXI shows it. The strings are the Captain's, so they are written out here, and
+    the HXI's fixture of the recordings carries them."""
+    from probos.routers import lessons as lessons_routes
+    from probos.skills.violin.lesson_record import CAPTAIN_LABEL, VOICE, agent_label
+
+    assert CAPTAIN_LABEL == "The Captain's violin"
+    assert VOICE == "playing a synthesizer voice"
+    assert agent_label("Ezri") == "Ezri, playing a synthesizer voice"
+    fixture = json.loads((HXI_FIXTURES / "lessons-recordings.json").read_text(encoding="utf-8"))  # a missing fixture fails here
+    shown = [(group["callsign"], entry["label"]) for group in fixture["lessons"] for entry in group["recordings"]]
+    assert {label for _, label in shown} == {CAPTAIN_LABEL, agent_label("Ezri"), agent_label("Odo")}  # premise: both forms are in it
+    assert all(label in (CAPTAIN_LABEL, agent_label(callsign)) for callsign, label in shown)
+    assert lessons_routes.UNLABELLED_RECORDING == "A lesson recording (its beat did not complete)"
+
+
+def test_routes_call_the_store_through_three_methods_only() -> None:
+    """The Captain's routes call the recording store through ``list_recordings``, ``total_bytes`` and ``audio_path`` only: they never
+    reserve, commit, discard, reconcile, write a lesson record or order a removal (a removal goes through ``LessonService``, which
+    announces it). A listing is not a pure read: it also finishes an unlink that an earlier removal left pending (``complete_unlink``,
+    the store's own clean-up)."""
+    from probos.audio.recordings import RecordingStore
+
+    methods = sorted(name for name, member in vars(RecordingStore).items() if not name.startswith("_") and callable(member))
+    assert {"reserve", "commit", "discard_uncommitted", "list_recordings", "audio_path", "audio_size", "remove_by_captain", "reconcile"} <= set(methods)
+    assert {"total_bytes", "write_lesson", "read_lessons"} <= set(methods)  # premise: these are the protocol's methods
+    allowed = {"list_recordings", "total_bytes", "audio_path"}
+    sample = ast.parse(
+        "await store.list_recordings()\nrun(store.total_bytes)\ngetattr(store, 'audio_path')\n"
+        "await self._s.write_lesson(a, b)\nstore.commit(r)\nawait store.remove_by_captain(x)\n"
+    )
+    assert {name for name in methods if _uses(sample, name)} == allowed | {"write_lesson", "commit", "remove_by_captain"}  # premise: each form
+    route = ast.parse((SRC / ROUTE).read_text(encoding="utf-8"))
+    assert {name for name in methods if _uses(route, name)} == allowed  # the route finds exactly the three it calls
+
+
+def test_routes_import_no_event_type() -> None:
+    """The routes emit nothing: ``LessonService`` is the one owner of ``lesson_changed`` and ``lesson_recordings_removed``. They import
+    no ``EventType`` and nothing of the admission service or of the expressive and hearing internals."""
+    forbidden = ("probos.events", "probos.admission", "probos.audio.expressive", "probos.audio.hearing")
+    sample_source = (
+        "from probos.events import EventType\nimport probos.admission\nfrom probos.audio.expressive import host_client\n"
+        "if TYPE_CHECKING:\n    from probos.audio.hearing.control import HearingControl\nfrom probos.audio import recordings\n"
+    )
+    assert _under(_imported(sample_source), forbidden) == [
+        "probos.admission", "probos.audio.expressive", "probos.audio.expressive.host_client", "probos.audio.hearing.control",
+        "probos.audio.hearing.control.HearingControl", "probos.events", "probos.events.EventType",
+    ]  # premise: the scan sees each form of import, a type-only one too, and lets the recording store through
+    sample = ast.parse("runtime.emit_event(EventType.X, {})\nself._emit(1)\nemit(2)\n")
+    assert all(_uses(sample, name) for name in ("EventType", "emit_event", "_emit", "emit"))  # premise: and each way of naming an emit
+    for rel in (ROUTE, "routers/audio.py"):
+        path = SRC / rel
+        assert path.is_file(), rel
+        source = path.read_text(encoding="utf-8")
+        assert "from fastapi import" in source  # premise: it is the right file, and the scan reads it
+        assert _under(_imported(source), forbidden) == [], rel
+        tree = ast.parse(source)
+        assert [name for name in ("EventType", "emit_event", "_emit", "emit") if _uses(tree, name)] == [], rel
 
 
 def test_floor_and_recordings_import_no_skill_or_router() -> None:
