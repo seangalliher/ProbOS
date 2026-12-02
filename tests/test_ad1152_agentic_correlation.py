@@ -369,6 +369,12 @@ async def _off_observation(
         "enabled": False, "crew_allowlist": [], "python_path": "tools/hearing/venv/Scripts/python",
         "profile_path": "tools/hearing/hearing.json", "max_listen_seconds": 30.0,
     }
+    # AD-1378 S2 L4a (#1935): the lessons section was added after this capture too. It is default off, and while off no
+    # lesson service is built and no lesson can start; this agentic-loop observation teaches nothing.
+    assert config.pop("lessons") == {
+        "enabled": False, "crew_allowlist": [], "recordings_dir": "lesson-recordings",
+        "idle_minutes": 20, "max_minutes": 90, "tts_wait_seconds": 20.0,
+    }
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["system"].pop("loop_stall_warn_seconds") == 1.0

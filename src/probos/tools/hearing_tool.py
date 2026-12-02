@@ -10,6 +10,16 @@ writes nothing: no thread message, no record, no file. It never raises except ``
 ``ToolResult.error`` is set for the faults only (section 8's table), to ``"<reason>: <message>"``: the loop shows the agent
 ``error`` alone when it is set, so the reason and the pinned sentence travel together. Every other status is an
 ``output`` the agent reads, and every ``output`` states ``hearing`` and ``input_read``.
+
+AD-1378 S2 (L4c1): a call can be one beat of the Captain's lesson open for her in this conversation. ``runtime.lessons`` and
+``runtime.audio_floor`` are looked up on the runtime as each step needs them. A call that passes S1's own checks asks the lesson
+service, when one is wired, for a ticket. The listen runs inside ``hold_floor``: the floor's ``capture`` hold when a floor is
+wired, where a taken floor answers ``busy``. With a ticket, the listener is given the ticket's reservation as the destination
+to record to, and the service is asked to complete the ticket exactly once on every way out, after any hold has ended. The
+result gains a ``lesson`` block only when the service answers with one; a muted call is S1's muted answer, with the block when
+the service gives one. With no service wired, the floor hold is the only change from before lessons. A fault's ``error`` stays
+S1's text inside a lesson, because the agentic loop shows the agent that text alone and the fault lane keys on it; a
+``lesson`` block, when there is one, is in ``output`` for the record.
 """
 
 from __future__ import annotations
@@ -23,16 +33,22 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from probos.audio.floor import FloorBusy
 from probos.audio.hearing.control import ListenTicket
 from probos.audio.hearing.features import A4_HZ, HearingResult, HeardNote, HeardPhrase, segment
+from probos.audio.hearing.listener import ListenOutcome
 from probos.audio.hearing.protocol import LISTEN_MAX_S, LISTEN_MIN_S, UNTIL_CHOICES
 from probos.tools.conversation_scope import in_conversation_thread
+from probos.tools.lesson_hook import hold_floor, lesson_call
+from probos.tools.lesson_port import LessonRefusal
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 
 if TYPE_CHECKING:
+    from probos.audio.floor import FloorGrant
     from probos.audio.hearing.control import HearingControl
-    from probos.audio.hearing.listener import HearingListener, ListenOutcome
+    from probos.audio.hearing.listener import HearingListener
     from probos.audio.hearing.protocol import CapturedEvent, ListenReply, ListeningEvent
+    from probos.tools.lesson_port import BeatTicket, LessonPort
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +127,7 @@ _REASONS: Mapping[str, str] = MappingProxyType(  # ListenOutcome.status -> the r
 )
 
 _Answer = tuple[dict[str, Any], str | None]  # ``ToolResult.output`` and ``ToolResult.error``
+_UNEXPECTED = "AD-1378 S1: listen_to_sound failed unexpectedly; the agent is told nothing was measured"
 
 
 def _allowlisted(runtime: Any, agent_id: str) -> bool:
@@ -220,7 +237,8 @@ def hearing_state_note(muted: bool) -> str:
 
 @dataclass
 class _Call:
-    """What one invoke knows: who asked, whether hearing is on for her, and how far her listen got."""
+    """What one invoke knows: who asked, whether hearing is on for her, how far her listen got and, for a lesson, what it ended
+    as (``outcome``) and the phrases her result reports (``phrases``)."""
 
     agent_id: str
     control: HearingControl | None = None
@@ -228,6 +246,8 @@ class _Call:
     listen_id: str = ""
     input_label: str = ""
     input_read: bool = False
+    outcome: ListenOutcome | None = None
+    phrases: tuple[HeardPhrase, ...] = ()
 
     def hearing(self) -> str:
         """``"on"`` only when hearing is enabled for her and the Captain's mute, read through the control, is not set."""
@@ -253,6 +273,11 @@ class _Call:
 
     def not_listened(self, reason: str) -> _Answer:
         return self._plain("not_listened", reason)
+
+    def lesson_refused(self, refusal: LessonRefusal) -> _Answer:
+        """A beat the lesson service refused (A53): its code and sentence in S1's own shape, with nothing read and no fault."""
+        output = {"status": "not_listened", "reason": refusal.code, "message": refusal.message, "hearing": self.hearing(), "input_read": False}
+        return output, None
 
     def bad_parameters(self, refusal: ToolResult) -> _Answer:
         """Step 1: the helper's refusal text, kept, with the state of her hearing and that nothing was listened to appended."""
@@ -282,6 +307,7 @@ class _Call:
 
     def _heard(self, reply: ListenReply, phrases: Sequence[HeardPhrase]) -> dict[str, Any]:
         kept, truncated = _capped(phrases)
+        self.phrases = kept  # what her result reports is what a lesson measures
         result = HearingResult(
             window=MappingProxyType(_window(reply)),
             phrases=kept,
@@ -376,7 +402,7 @@ class ListenToSoundTool:
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("AD-1378 S1: listen_to_sound failed unexpectedly; the agent is told nothing was measured")
+            logger.exception(_UNEXPECTED)
             output, error = call.not_listened("analysis_failed")
         return ToolResult(output=output, error=error, duration_ms=(time.monotonic() - started) * 1000.0)
 
@@ -388,21 +414,81 @@ class ListenToSoundTool:
             return call.not_listened("not_enabled")
         if not await _in_scope(runtime, call.agent_id, context):
             return call.not_listened("not_in_conversation")
+        lessons: LessonPort | None = getattr(runtime, "lessons", None)
+        thread_id = context.get("thread_id")  # ``_in_scope`` has checked it
         if control.muted(call.agent_id):
-            return call.not_listened("muted")
+            return await self._muted(call, lessons, thread_id)
         music_host = getattr(runtime, "music_host", None)
         if listener.listening or (music_host is not None and music_host.playing):
             return call.not_listened("busy")
-        return await self._listen(params, call, control, listener)
+        ticket = None if lessons is None else await lessons.begin_beat(call.agent_id, thread_id, "listen")
+        if isinstance(ticket, LessonRefusal):
+            return call.lesson_refused(ticket)
+        return await self._held(params, call, control, listener, lessons, ticket)  # no await from the ticket to the ``try`` there
 
-    async def _listen(self, params: dict[str, Any], call: _Call, control: HearingControl, listener: HearingListener) -> _Answer:
+    async def _muted(self, call: _Call, lessons: LessonPort | None, thread_id: str) -> _Answer:
+        """Step 4: S1's muted answer, built first, and the lesson's block when the service gives one. The listener is not called."""
+        output, error = call.not_listened("muted")
+        feedback = None if lessons is None else await lesson_call(lessons.observe_muted(call.agent_id, thread_id))
+        if feedback is not None:
+            output["lesson"] = feedback.as_result()
+        return output, error
+
+    async def _held(
+        self,
+        params: dict[str, Any],
+        call: _Call,
+        control: HearingControl,
+        listener: HearingListener,
+        lessons: LessonPort | None,
+        ticket: BeatTicket | None,
+    ) -> _Answer:
+        """The listen inside ``hold_floor`` (the audio floor's ``capture`` hold when a floor is wired) and, with a ticket, one beat of
+        the lesson: the listener is given the ticket's reservation as the destination to record to, and the service is asked to complete
+        the ticket exactly once on every way out, after any hold has ended, with the hold's grant (``None`` when the floor was busy or
+        none is wired). ``lesson_call`` lets the caller's cancellation through. Nothing awaits between the ticket's issue and the
+        ``try``. Without a ticket an ``Exception`` goes to ``invoke``, as it did before lessons."""
+        answer: _Answer | None = None
+        grant: FloorGrant | None = None
+        feedback = None
+        try:
+            floor = getattr(self._runtime, "audio_floor", None)
+            extra = {} if ticket is None else {"record_to": str(ticket.reservation.path)}
+            async with hold_floor(floor, "capture", call.agent_id) as grant:
+                answer = await self._listen(params, call, control, listener, **extra)
+        except FloorBusy:
+            call.outcome = ListenOutcome("busy")
+            answer = call.not_listened("busy")
+        except Exception:
+            if ticket is None:
+                raise
+            logger.exception(_UNEXPECTED)
+            answer = call.not_listened("analysis_failed")
+        finally:
+            if lessons is not None and ticket is not None:
+                result = None if answer is None else answer[0]
+                feedback = await lesson_call(
+                    lessons.complete_listen(ticket, outcome=call.outcome, phrases=call.phrases, result=result, floor=grant)
+                )
+        assert answer is not None  # a way out of the ``try`` that raises never gets here
+        output, error = answer
+        if feedback is not None:
+            output["lesson"] = feedback.as_result()
+        return output, error
+
+    async def _listen(
+        self, params: dict[str, Any], call: _Call, control: HearingControl, listener: HearingListener, **extra: str
+    ) -> _Answer:
         max_s, until = _seconds(params.get("max_seconds"), _ceiling(self._runtime)), _until(params.get("until"))
         ticket = control.begin_listen(call.agent_id, killer=listener.kill)  # no await from here to the listener's first step
         if not isinstance(ticket, ListenTicket):
             return call.not_listened(ticket)  # "muted" or "busy": reasons of the same names
         call.listen_id = ticket.listen_id
         try:
-            outcome = await listener.listen(max_s=max_s, until=until, on_listening=call.on_listening, on_captured=call.on_captured)
+            outcome = await listener.listen(
+                max_s=max_s, until=until, on_listening=call.on_listening, on_captured=call.on_captured, **extra
+            )
+            call.outcome = outcome
             control.end_listen(ticket.listen_id, outcome.ended_by or "failed")
             return call.settle(outcome, control.finish_listen(ticket.listen_id))
         finally:

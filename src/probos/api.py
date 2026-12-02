@@ -301,6 +301,8 @@ def create_app(runtime: Any) -> FastAPI:
         decision_pre_clearances as decision_pre_clearances_router,  # AD-1214: the Captain's decision pre-clearances
         agent_stop as agent_stop_router,  # AD-1343: the Captain's stop for one agent
         hearing as hearing_router,  # AD-1378 S1: the Captain's mute and the hearing state
+        lessons as lessons_router,  # AD-1378 S2: the Captain's lessons and the recordings they keep
+        audio as audio_router,  # AD-1378 S2: the HXI's speech signal for the audio floor
     )
     for r in (
         ontology, system, wardroom, wardroom_admin, records, identity,
@@ -348,6 +350,8 @@ def create_app(runtime: Any) -> FastAPI:
         decision_pre_clearances_router,  # AD-1214: the Captain's decision pre-clearances
         agent_stop_router,  # AD-1343: the Captain's stop for one agent
         hearing_router,  # AD-1378 S1: the Captain's mute and the hearing state
+        lessons_router,  # AD-1378 S2: the Captain's lessons and the recordings they keep
+        audio_router,  # AD-1378 S2: the HXI's speech signal for the audio floor
     ):
         app.include_router(r.router)
     if federation_attachments_router.peer_requests_armed(getattr(runtime, "config", None)):  # AD-1198 the signed peer route is served only while admission is armed

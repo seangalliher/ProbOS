@@ -1,0 +1,935 @@
+{
+  "format": "ad1378_s2_comparisons",
+  "v": 1,
+  "provenance": "Each comparison is Comparison.as_record() from S1's compare_attempt (feat/ad-1378-s1-hearing-20261129 at 99f4b5bd, run unchanged) for the heard notes and the attempt beside it, floats rounded to 6 decimals. Each stats block was derived apart from probos.skills.violin.progress and is what lesson_stats must return.",
+  "phrase": {
+    "phrase_key": "twinkle-1",
+    "phrase_label": "Twinkle, phrase 1",
+    "heard": [
+      {
+        "note": "C4",
+        "midi": 60,
+        "cents": 6.0,
+        "pitch_hz": 262.534,
+        "start_s": 0.31,
+        "dur_s": 0.4,
+        "level_dbfs": -21.5,
+        "onset": "energy"
+      },
+      {
+        "note": "C4",
+        "midi": 60,
+        "cents": -11.0,
+        "pitch_hz": 259.969,
+        "start_s": 0.82,
+        "dur_s": 0.41,
+        "level_dbfs": -20.9,
+        "onset": "energy"
+      },
+      {
+        "note": "G4",
+        "midi": 67,
+        "cents": 32.0,
+        "pitch_hz": 399.308,
+        "start_s": 1.33,
+        "dur_s": 0.39,
+        "level_dbfs": -22.4,
+        "onset": "pitch"
+      },
+      {
+        "note": "G4",
+        "midi": 67,
+        "cents": -4.0,
+        "pitch_hz": 391.091,
+        "start_s": 1.8,
+        "dur_s": 0.42,
+        "level_dbfs": -21.0,
+        "onset": "energy"
+      },
+      {
+        "note": "A4",
+        "midi": 69,
+        "cents": 9.0,
+        "pitch_hz": 442.293,
+        "start_s": 2.33,
+        "dur_s": 0.4,
+        "level_dbfs": -21.8,
+        "onset": "energy"
+      },
+      {
+        "note": "A4",
+        "midi": 69,
+        "cents": -28.0,
+        "pitch_hz": 432.941,
+        "start_s": 2.81,
+        "dur_s": 0.38,
+        "level_dbfs": -22.1,
+        "onset": "voicing"
+      },
+      {
+        "note": "G4",
+        "midi": 67,
+        "cents": 2.0,
+        "pitch_hz": 392.449,
+        "start_s": 3.3,
+        "dur_s": 0.8,
+        "level_dbfs": -20.5,
+        "onset": "energy"
+      }
+    ]
+  },
+  "cases": {
+    "all_right": {
+      "describes": "Every pitch right, on a grid; his own intonation is off by 32 and -28 cents on two notes.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.0,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": -10.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 3,
+            "cents_error": 4.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 4,
+            "cents_error": -9.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 5,
+            "cents_error": 28.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 6,
+            "cents_error": -2.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 7,
+          "n_matched": 7,
+          "median_abs_cents": 9.0,
+          "median_abs_onset_ms": 10.0,
+          "max_abs_onset_ms": 20.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 0,
+        "extra": 0,
+        "note_errors": 0,
+        "note_accuracy": 1.0,
+        "median_abs_onset_ms": 10.0,
+        "max_abs_onset_ms": 20.0,
+        "tempo_ratio": 1.003344,
+        "median_abs_ioi_error_pct": 3.010033,
+        "median_abs_cents_incl_captain_intonation": 9.0
+      }
+    },
+    "one_wrong_note": {
+      "describes": "The fifth note is G#4 where he played A4: a semitone mismatch, still matched in time.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 68,
+          "start_s": 2.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.0,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": -10.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 3,
+            "cents_error": 4.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 4,
+            "cents_error": -109.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 5,
+            "cents_error": 28.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 6,
+            "cents_error": -2.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 7,
+          "n_matched": 7,
+          "median_abs_cents": 11.0,
+          "median_abs_onset_ms": 10.0,
+          "max_abs_onset_ms": 20.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 1,
+        "missed": 0,
+        "extra": 0,
+        "note_errors": 1,
+        "note_accuracy": 0.857143,
+        "median_abs_onset_ms": 10.0,
+        "max_abs_onset_ms": 20.0,
+        "tempo_ratio": 1.003344,
+        "median_abs_ioi_error_pct": 3.010033,
+        "median_abs_cents_incl_captain_intonation": 11.0
+      }
+    },
+    "one_missed": {
+      "describes": "The fourth note is left out.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.0,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": -10.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 3,
+            "cents_error": -9.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 4,
+            "cents_error": 28.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 5,
+            "cents_error": -2.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [
+          3
+        ],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 6,
+          "n_matched": 6,
+          "median_abs_cents": 10.0,
+          "median_abs_onset_ms": 10.0,
+          "max_abs_onset_ms": 20.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 1,
+        "extra": 0,
+        "note_errors": 1,
+        "note_accuracy": 0.857143,
+        "median_abs_onset_ms": 10.0,
+        "max_abs_onset_ms": 20.0,
+        "tempo_ratio": 1.003344,
+        "median_abs_ioi_error_pct": 1.950948,
+        "median_abs_cents_incl_captain_intonation": 10.0
+      }
+    },
+    "one_extra": {
+      "describes": "An extra E4 between the third and fourth notes.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 64,
+          "start_s": 1.25,
+          "dur_s": 0.2
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.0,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": -10.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 4,
+            "cents_error": 4.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 5,
+            "cents_error": -9.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 6,
+            "cents_error": 28.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 7,
+            "cents_error": -2.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [],
+        "extra": [
+          3
+        ],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 8,
+          "n_matched": 7,
+          "median_abs_cents": 9.0,
+          "median_abs_onset_ms": 10.0,
+          "max_abs_onset_ms": 20.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 0,
+        "extra": 1,
+        "note_errors": 1,
+        "note_accuracy": 1.0,
+        "median_abs_onset_ms": 10.0,
+        "max_abs_onset_ms": 20.0,
+        "tempo_ratio": 1.003344,
+        "median_abs_ioi_error_pct": 3.010033,
+        "median_abs_cents_incl_captain_intonation": 9.0
+      }
+    },
+    "off_time": {
+      "describes": "Right pitches, uneven timing: every onset is early or late against his.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.56,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.1,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.61,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.17,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.62,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.14,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": 50.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": 80.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 3,
+            "cents_error": 4.0,
+            "onset_error_ms": 120.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 4,
+            "cents_error": -9.0,
+            "onset_error_ms": 150.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 5,
+            "cents_error": 28.0,
+            "onset_error_ms": 120.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 6,
+            "cents_error": -2.0,
+            "onset_error_ms": 150.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 7,
+          "n_matched": 7,
+          "median_abs_cents": 9.0,
+          "median_abs_onset_ms": 120.0,
+          "max_abs_onset_ms": 150.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 0,
+        "extra": 0,
+        "note_errors": 0,
+        "note_accuracy": 1.0,
+        "median_abs_onset_ms": 120.0,
+        "max_abs_onset_ms": 150.0,
+        "tempo_ratio": 1.050167,
+        "median_abs_ioi_error_pct": 2.086573,
+        "median_abs_cents_incl_captain_intonation": 9.0
+      }
+    },
+    "wrong_missed_extra": {
+      "describes": "One wrong note (second), one missed (fifth), one extra (after the end): three note errors.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 61,
+          "start_s": 0.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.5,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.0,
+          "dur_s": 0.9
+        },
+        {
+          "pitch": 60,
+          "start_s": 3.5,
+          "dur_s": 0.3
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 111.0,
+            "onset_error_ms": -10.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": -20.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 3,
+            "cents_error": 4.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 4,
+            "cents_error": 28.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 5,
+            "cents_error": -2.0,
+            "onset_error_ms": 10.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [
+          4
+        ],
+        "extra": [
+          6
+        ],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 7,
+          "n_matched": 6,
+          "median_abs_cents": 17.0,
+          "median_abs_onset_ms": 10.0,
+          "max_abs_onset_ms": 20.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 1,
+        "missed": 1,
+        "extra": 1,
+        "note_errors": 3,
+        "note_accuracy": 0.714286,
+        "median_abs_onset_ms": 10.0,
+        "max_abs_onset_ms": 20.0,
+        "tempo_ratio": 1.003344,
+        "median_abs_ioi_error_pct": 1.950948,
+        "median_abs_cents_incl_captain_intonation": 17.0
+      }
+    },
+    "slow": {
+      "describes": "Every pitch right at a steady 6 percent slower tempo: onsets drift, rhythm is even.",
+      "attempt": [
+        {
+          "pitch": 60,
+          "start_s": 0.0,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 60,
+          "start_s": 0.53,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.06,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 1.59,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.12,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 69,
+          "start_s": 2.65,
+          "dur_s": 0.45
+        },
+        {
+          "pitch": 67,
+          "start_s": 3.18,
+          "dur_s": 0.9
+        }
+      ],
+      "comparison": {
+        "offset_s": 0.31,
+        "matched": [
+          {
+            "model_index": 0,
+            "attempt_index": 0,
+            "cents_error": -6.0,
+            "onset_error_ms": 0.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 1,
+            "attempt_index": 1,
+            "cents_error": 11.0,
+            "onset_error_ms": 20.0,
+            "dur_ratio": 1.097561
+          },
+          {
+            "model_index": 2,
+            "attempt_index": 2,
+            "cents_error": -32.0,
+            "onset_error_ms": 40.0,
+            "dur_ratio": 1.153846
+          },
+          {
+            "model_index": 3,
+            "attempt_index": 3,
+            "cents_error": 4.0,
+            "onset_error_ms": 100.0,
+            "dur_ratio": 1.071429
+          },
+          {
+            "model_index": 4,
+            "attempt_index": 4,
+            "cents_error": -9.0,
+            "onset_error_ms": 100.0,
+            "dur_ratio": 1.125
+          },
+          {
+            "model_index": 5,
+            "attempt_index": 5,
+            "cents_error": 28.0,
+            "onset_error_ms": 150.0,
+            "dur_ratio": 1.184211
+          },
+          {
+            "model_index": 6,
+            "attempt_index": 6,
+            "cents_error": -2.0,
+            "onset_error_ms": 190.0,
+            "dur_ratio": 1.125
+          }
+        ],
+        "missed": [],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 7,
+          "n_matched": 7,
+          "median_abs_cents": 9.0,
+          "median_abs_onset_ms": 100.0,
+          "max_abs_onset_ms": 190.0
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 0,
+        "extra": 0,
+        "note_errors": 0,
+        "note_accuracy": 1.0,
+        "median_abs_onset_ms": 100.0,
+        "max_abs_onset_ms": 190.0,
+        "tempo_ratio": 1.063545,
+        "median_abs_ioi_error_pct": 3.010033,
+        "median_abs_cents_incl_captain_intonation": 9.0
+      }
+    },
+    "silent": {
+      "describes": "She played nothing: every note missed.",
+      "attempt": [],
+      "comparison": {
+        "offset_s": 0.0,
+        "matched": [],
+        "missed": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "extra": [],
+        "summary": {
+          "n_model": 7,
+          "n_attempt": 0,
+          "n_matched": 0,
+          "median_abs_cents": null,
+          "median_abs_onset_ms": null,
+          "max_abs_onset_ms": null
+        }
+      },
+      "stats": {
+        "n_model": 7,
+        "wrong_notes": 0,
+        "missed": 7,
+        "extra": 0,
+        "note_errors": 7,
+        "note_accuracy": 0.0,
+        "median_abs_onset_ms": null,
+        "max_abs_onset_ms": null,
+        "tempo_ratio": null,
+        "median_abs_ioi_error_pct": null,
+        "median_abs_cents_incl_captain_intonation": null
+      }
+    }
+  }
+}

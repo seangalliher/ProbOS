@@ -945,6 +945,89 @@ class HearingConfig(BaseModel):
         return value
 
 
+#: AD-1378 S2 (#1935): ``lessons.recordings_dir`` is one directory name under the data directory,
+#: in the ``lesson-`` namespace, which no reset tier, clean slate or UUID clear names. At most 64 characters.
+_LESSON_DIRECTORY_NAME = re.compile(r"lesson-[a-z0-9][a-z0-9_-]{0,56}")
+
+
+class LessonsConfig(BaseModel):
+    """AD-1378 (#1935) S2 -- Captain-started lessons over play_synth_phrase and listen_to_sound, with recordings kept under the data directory; off by default.
+
+    A lesson is the Captain's: the Captain starts it in the HXI, and audio is recorded only inside a lesson
+    the Captain started, while the crew member's hearing is unmuted. Lessons need ``music``, ``hearing`` and
+    ``creative_expression`` enabled, and a crew member's role on both the ``music`` and ``hearing``
+    allowlists as well as this one.
+    """
+
+    enabled: bool = False
+    """The master switch. ``false`` builds no lesson service, so no lesson can start."""
+
+    crew_allowlist: list[str] = Field(default_factory=list)
+    """The crew roles (an ``agent_type``, for example ``counselor``) a lesson can be started for when
+    ``enabled`` is true. Empty by default, so enabling lessons names no one. A misspelt role matches
+    no crew member and allows no lesson."""
+
+    recordings_dir: str = "lesson-recordings"
+    """The directory, relative to the data directory, that holds each lesson's recordings and its
+    ``lesson.json``. One lowercase name starting with ``lesson-`` (at most 64 characters), never a path;
+    no reset clears that namespace."""
+
+    idle_minutes: int = Field(default=20, ge=5, le=120)
+    """A lesson with no beat for this many minutes ends. It is checked when the lesson is next
+    touched, not by a timer."""
+
+    max_minutes: int = Field(default=90, ge=10, le=240)
+    """The longest a lesson runs, in minutes from its start. It is the lesson's own cap, checked as
+    ``idle_minutes`` is."""
+
+    tts_wait_seconds: float = Field(default=20.0, ge=0.0, le=60.0, allow_inf_nan=False)
+    """How long, in seconds, a phrase to play or a listen to record waits for an active speech lease
+    to end. Then it goes ahead and records that the lease timed out."""
+
+    @field_validator("idle_minutes", "max_minutes", "tts_wait_seconds", mode="before")
+    @classmethod
+    def _numbers_are_not_bools(cls, value: object) -> object:
+        """A bool is not a number here: Pydantic would read it as 0 or 1, and ``tts_wait_seconds`` allows both."""
+        if isinstance(value, bool):
+            raise ValueError("lessons: a bool is not a number")
+        return value
+
+    @field_validator("recordings_dir")
+    @classmethod
+    def _is_one_lowercase_directory_name(cls, value: str) -> str:
+        """The name is one directory under the data directory: ``lesson-`` followed by lowercase letters,
+        digits, ``-`` and ``_``, at most 64 characters. No separator, drive, dot, NUL or blank gets
+        through, and no reset tier, clean slate or UUID clear names the ``lesson-`` namespace."""
+        if not _LESSON_DIRECTORY_NAME.fullmatch(value):
+            raise ValueError(
+                f"lessons.recordings_dir: {value!r} is not one lowercase directory name starting with "
+                "'lesson-' (then lowercase letters, digits, - and _, at most 64 characters); "
+                "no reset clears that namespace"
+            )
+        return value
+
+    @field_validator("crew_allowlist")
+    @classmethod
+    def _entries_are_role_names(cls, value: list[str]) -> list[str]:
+        """An entry is an ``agent_type``: lowercase letters, digits and ``_``, at most 64
+        characters, not a name AD-741 treats as a secret field, and listed once."""
+        seen: set[str] = set()
+        for role in value:
+            if not _ROLE_NAME.fullmatch(role):
+                raise ValueError(f"lessons.crew_allowlist: {role!r} is not a role name (an agent_type)")
+            if is_secret_field_id(role):
+                # The config API reads a list as one leaf and would not hide an entry; the rule keeps
+                # one role name valid here and in tts.kokoro.agent_voices, which it does hide.
+                raise ValueError(
+                    f"lessons.crew_allowlist: {role!r} contains secret, token, password, api_key or "
+                    "private_key, which tts.kokoro.agent_voices refuses for a role name too (AD-741)"
+                )
+            if role in seen:
+                raise ValueError(f"lessons.crew_allowlist: {role!r} is listed more than once")
+            seen.add(role)
+        return value
+
+
 class TTSConfig(BaseModel):
     """AD-738 — Server-side TTS backend selection.
 

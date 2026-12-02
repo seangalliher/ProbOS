@@ -20,6 +20,12 @@ value of the wrong type is answered ``bad_request``; the worker keeps serving ei
 line it cannot read; 4 for a request whose ``v`` is not 1. stderr says which. ``stdout`` carries protocol lines only:
 ``main`` takes the binary stdout and points ``sys.stdout`` at stderr, so a library's ``print`` can never reach the pipe.
 
+A ``play`` may carry ``record_to`` (AD-1378 S2, D6): an absolute path to a new ``.wav`` named as a recording id (``RECORDING_NAME``), in a directory
+that exists; the worker refuses anything else ``bad_request`` before the job starts. A phrase that played in full is then also written there as the
+engine sent it to the device, 24-bit stereo at the host's rate: to ``<path>.part``, synced, then renamed. The reply gains ``recording``: the file's
+``path``, ``frames``, ``sample_rate``, ``channels`` and ``bytes``, or ``{"error": "write_failed", "detail": ...}``, which never fails the phrase. A
+phrase that was stopped, refused or killed leaves neither the file nor a ``.part``. A ``play`` without ``record_to`` is S0's, and so is its reply.
+
 An ``Engine`` hosts the instrument and plays. ``ENGINES`` holds one engine, ``pedalboard`` (``load_pedalboard_engine``: a VST3
 instrument rendered offline in blocks, then played through WASAPI); every other engine name is "not available". Every
 engine realises curves and legato joins through ``expand_curves`` and
@@ -45,6 +51,7 @@ import sys
 import threading
 import time
 import traceback
+import wave
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
@@ -144,6 +151,10 @@ _OP_FIELDS: dict[str, tuple[str, ...]] = {
     "health": (),
     "shutdown": (),
 }
+_OP_OPTIONAL: dict[str, tuple[str, ...]] = {"play": ("record_to",)}  # accepted and never required: a play without a recording is S0's request exactly
+RECORDING_NAME = re.compile(r"rec-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\.wav")  # D6: a recording id's file name (the contract's \d, ASCII digits only)
+PCM24_BYTES = 3
+PCM24_FULL_SCALE = 8388607.0  # 2**23 - 1: +1.0 is the largest 24-bit sample, -1.0 its negative
 _ID = re.compile(r"[0-9a-f]{32}")
 _CC_TARGET = re.compile(r"cc([0-9]+)(?:/([0-9]+))?")  # the form ``control_target`` gives a controller
 _PARAM_TARGET = "param:"  # the form ``control_target`` gives a plug-in parameter: ``param:<name>``
@@ -185,14 +196,15 @@ class Engine(Protocol):
     optionally ``parameters_available``.
     ``play`` blocks until the phrase has played and returns played_s, peak_dbfs (before scaling, or None for an engine
     that does not render), peak_scaled, control_events, started_ns and ended_ns; it returns or raises soon after
-    ``cancel`` is set. ``probe`` returns ``{"effects": ...}``; an engine without it answers ``unsupported``. Each
+    ``cancel`` is set. With ``record_to`` it also writes the rendered mix there once the phrase has played in full (``write_recording``) and adds
+    ``recording``; a write that fails is reported in it and never fails the phrase. ``probe`` returns ``{"effects": ...}``; an engine without it answers ``unsupported``. Each
     raises ``EngineError`` for a refusal. ``close`` releases the instrument and the device. ``play`` and ``probe`` run on
     the job thread; ``describe`` runs on the reader thread, so it must be safe to call while a phrase plays.
     """
 
     def describe(self) -> dict[str, Any]: ...
 
-    def play(self, phrase: dict[str, Any], cancel: threading.Event) -> dict[str, Any]: ...
+    def play(self, phrase: dict[str, Any], cancel: threading.Event, record_to: str | None = None) -> dict[str, Any]: ...
 
     def probe(self, controls: list[str] | None) -> dict[str, Any]: ...
 
@@ -1163,6 +1175,45 @@ class _Output:
         return EngineError("device_busy" if busy else "device_unavailable", f"{advice}. PortAudio: {exc}")
 
 
+def _pcm24_bytes(np: Any, samples: Any) -> bytes:
+    """``samples`` as 24-bit little-endian PCM: each value is clipped to +-1.0 (a NaN is silence), scaled by 8,388,607 and truncated toward zero.
+    The array is read in C order, so a stereo render goes in frames first (``audio.T``). ``np`` is the caller's numpy: this file imports none."""
+    values = np.clip(np.nan_to_num(np.asarray(samples, dtype=np.float64).reshape(-1), nan=0.0), -1.0, 1.0)
+    return (values * PCM24_FULL_SCALE).astype("<i4").view(np.uint8).reshape(-1, 4)[:, :PCM24_BYTES].tobytes()
+
+
+def _write_failed(exc: BaseException) -> dict[str, Any]:
+    return {"error": "write_failed", "detail": f"{type(exc).__name__}: {exc}"[:DETAIL_MAX_CHARS]}
+
+
+def write_recording(path: str, pcm: bytes, sample_rate: int, channels: int) -> dict[str, Any]:
+    """D6: ``pcm`` (24-bit little-endian frames) as a WAV at ``path``, so the file named is whole or absent: written to ``<path>.part``, synced,
+    then renamed. Returns the reply's ``recording`` object, or ``{"error": "write_failed", ...}``. Never raises: a failed write is reported and
+    the ``.part`` it made is removed."""
+    part = path + ".part"
+    created = False
+    try:
+        with open(part, "xb") as handle:  # "x": a .part that exists is never overwritten
+            created = True
+            with wave.open(handle, "wb") as writer:
+                writer.setnchannels(channels)
+                writer.setsampwidth(PCM24_BYTES)
+                writer.setframerate(sample_rate)
+                writer.writeframes(pcm)
+            handle.flush()
+            os.fsync(handle.fileno())
+            size = os.fstat(handle.fileno()).st_size
+        os.replace(part, path)
+    except Exception as exc:
+        if created:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        return _write_failed(exc)
+    return {"path": path, "frames": len(pcm) // (channels * PCM24_BYTES), "sample_rate": sample_rate, "channels": channels, "bytes": size}
+
+
 class PedalboardEngine:
     """The ``pedalboard`` engine: a VST3 instrument rendered offline, in blocks, then played through WASAPI (D1, D5, D21, D23).
 
@@ -1237,10 +1288,13 @@ class PedalboardEngine:
         )
         return RenderResult(audio, played_s, _dbfs(instrument_peak), gain is not None, len(control_events))
 
-    def play(self, phrase: dict[str, Any], cancel: threading.Event) -> dict[str, Any]:
-        """``render``, then the output step. A render below ``SILENT_DBFS`` is answered with its true peak like any other (D17)."""
+    def play(self, phrase: dict[str, Any], cancel: threading.Event, record_to: str | None = None) -> dict[str, Any]:
+        """``render``, then the output step. A render below ``SILENT_DBFS`` is answered with its true peak like any other (D17). With ``record_to``
+        (D6) the rendered mix, click and cap included, is then written there: only once the device play has returned and the phrase was not
+        stopped, and a write that fails is the ``recording`` the reply carries, not a failed phrase."""
         rendered = self.render(phrase, cancel)
         started_ns, ended_ns = self._output.play(rendered.audio, cancel)
+        recording = self._record(rendered.audio, record_to, cancel)
         return {
             "played_s": rendered.played_s,
             "peak_dbfs": rendered.peak_dbfs,
@@ -1248,6 +1302,7 @@ class PedalboardEngine:
             "control_events": rendered.control_events,
             "started_ns": started_ns,
             "ended_ns": ended_ns,
+            **recording,
         }
 
     def probe(self, controls: list[str] | None) -> dict[str, Any]:
@@ -1295,6 +1350,17 @@ class PedalboardEngine:
             (bytes((NOTE_ON, pitch, NOTE_VELOCITY)), PROBE_NOTE_ON_S), (bytes((NOTE_OFF, pitch, 0)), PROBE_NOTE_OFF_S),
         ]
         return tone_stats(self._np, self._instrument.held(events, writes, PROBE_RENDER_S), self._rate)
+
+    def _record(self, audio: Any, record_to: str | None, cancel: threading.Event) -> dict[str, Any]:
+        """``{"recording": ...}`` when one was asked for and the phrase was not stopped (a stop that landed as the stream finished is answered
+        ``cancelled``, and a cancelled phrase keeps nothing), else ``{}``, so a play without ``record_to`` is answered as S0's was."""
+        if record_to is None or cancel.is_set():
+            return {}
+        try:
+            pcm = _pcm24_bytes(self._np, audio.T)  # frames first: left, right, left, right
+        except Exception as exc:  # a render too large to convert is a failed write, never a failed phrase
+            return {"recording": _write_failed(exc)}
+        return {"recording": write_recording(record_to, pcm, self._rate, RENDER_CHANNELS)}
 
     def _say(self, text: str) -> None:
         _log(sys.stderr if self._log is None else self._log, text)
@@ -1439,6 +1505,24 @@ def parse_phrase(value: object) -> dict[str, Any]:
         "click": _click(phrase["click"]),
         "tail_s": _real(phrase["tail_s"], "phrase.tail_s", 0.0),
     }
+
+
+def parse_record_to(value: object) -> str:
+    """The ``record_to`` of a ``play`` request (D6): an absolute path to a new ``.wav`` whose name is a recording id, in a directory that exists.
+    Raises ``EngineError`` ``bad_request``; nothing is created."""
+    if type(value) is not str:
+        raise _bad("record_to must be text: an absolute path")
+    if not Path(value).is_absolute():
+        raise _bad("record_to must be an absolute path")
+    if not value.endswith(".wav"):
+        raise _bad("record_to must end in .wav")
+    if RECORDING_NAME.fullmatch(os.path.basename(value)) is None:
+        raise _bad("record_to's file name must be rec-<YYYYMMDD>T<HHMMSS>Z-<8 hex digits>.wav")
+    if not os.path.isdir(os.path.dirname(value)):
+        raise _bad("record_to's directory does not exist")
+    if os.path.lexists(value) or os.path.lexists(value + ".part"):
+        raise _bad("record_to or its .part file already exists")
+    return value
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1670,7 +1754,7 @@ class _Server:
             if op not in OPS:
                 raise EngineError("unknown_op", f"unknown op {op!r}")
             for key in request:
-                if key not in _REQUEST_ENVELOPE and key not in _OP_FIELDS[op]:
+                if key not in _REQUEST_ENVELOPE and key not in _OP_FIELDS[op] and key not in _OP_OPTIONAL.get(op, ()):
                     raise _bad(f"unknown request field {key!r}")
             for key in _OP_FIELDS[op]:
                 if key not in request:
@@ -1696,7 +1780,8 @@ class _Server:
             self._stop(request_id, target)
         elif op == "play":
             phrase = parse_phrase(request["phrase"])
-            self._start_job(request_id, lambda cancel: _play_fields(self._engine.play(phrase, cancel)), stoppable=True)
+            extra = {"record_to": parse_record_to(request["record_to"])} if "record_to" in request else {}
+            self._start_job(request_id, lambda cancel: _play_fields(self._engine.play(phrase, cancel, **extra)), stoppable=True)
         elif op == "probe":
             controls = request["controls"]
             if controls is not None and (

@@ -23,6 +23,11 @@ Options (this module takes them; every other argument goes to the worker):
                        when X is above ``host.json``'s ``max_peak_dbfs``. Use ``--peak-dbfs=-inf`` for an infinity.
 ``--no-probe``         the engine has no ``probe``, so the worker answers ``unsupported``, as an engine that cannot
                        render does.
+``--write-wav``        a ``play`` given ``record_to`` writes a short 24-bit stereo WAV there, at the hello's rate, through the worker's own
+                       ``write_recording`` (the real ``.part``, fsync and rename), once the phrase has played in full and was not stopped. Without
+                       it the engine accepts ``record_to`` and writes nothing.
+``--break-write``      with ``--write-wav``: the write fails, because a directory sits at ``<path>.part`` by the time it starts; the reply then
+                       carries ``{"error": "write_failed", ...}``.
 
 ``write_host_config`` writes a valid ``host.json`` for it.
 """
@@ -33,6 +38,7 @@ import argparse
 import importlib.util
 import json
 import os
+import struct
 import sys
 import threading
 import time
@@ -93,6 +99,8 @@ def parse_options(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("--controls", default=None)
     parser.add_argument("--peak-dbfs", type=_peak, default=-12.0)
     parser.add_argument("--no-probe", action="store_true")
+    parser.add_argument("--write-wav", action="store_true")
+    parser.add_argument("--break-write", action="store_true")
     return parser.parse_known_args(argv)
 
 
@@ -129,7 +137,7 @@ class FakeEngine:
             "max_peak_dbfs": self.config["max_peak_dbfs"],
         }
 
-    def play(self, phrase: dict[str, Any], cancel: threading.Event) -> dict[str, Any]:
+    def play(self, phrase: dict[str, Any], cancel: threading.Event, record_to: str | None = None) -> dict[str, Any]:
         worker = self.worker
         self._require_instrument()
         low, high = self.config["pitch_range"]
@@ -164,7 +172,19 @@ class FakeEngine:
             "control_events": len(control_events),
             "started_ns": started_ns,
             "ended_ns": time.perf_counter_ns(),
+            **self._recording(record_to, cancel),
         }
+
+    def _recording(self, record_to: str | None, cancel: threading.Event) -> dict[str, Any]:
+        """``{"recording": ...}`` as the real engine answers it: written only for a phrase that played in full and was not stopped."""
+        if record_to is None or not self.options.write_wav or cancel.is_set():
+            return {}
+        rate = self.describe()["sample_rate"]
+        channels = self.worker.RENDER_CHANNELS
+        pcm = b"".join(struct.pack("<i", frame * 997 % 4000000 - 2000000)[:3] * channels for frame in range(rate // 20))
+        if self.options.break_write:
+            os.mkdir(record_to + ".part")
+        return {"recording": self.worker.write_recording(record_to, pcm, rate, channels)}
 
     def probe(self, controls: list[str] | None) -> dict[str, Any]:
         names = sorted(self.controls) if controls is None else controls

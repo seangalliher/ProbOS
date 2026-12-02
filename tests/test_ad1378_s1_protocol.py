@@ -23,6 +23,7 @@ from probos.audio.hearing.protocol import (
     ListenReply,
     ListenRefusal,
     ListeningEvent,
+    RecordingWritten,
     ReplyAnalysis,
     ReplyWindow,
     decode_line,
@@ -362,7 +363,7 @@ def test_unknown_reply_fields_never_reach_the_result() -> None:
     assert isinstance(expected, ListenReply)
     holders = (expected, expected.analysis, expected.window, expected.frames)
     assert [sorted(vars(holder)) for holder in holders] == [
-        ["analysis", "engine", "engine_version", "frames", "onsets_s", "window"],
+        ["analysis", "engine", "engine_version", "frames", "onsets_s", "recording", "window"],  # AD-1378 S2 L3b: the ListenReply field set gains recording (a file report), as test_reply_carries_no_samples
         ["fmax_hz", "fmin_hz", "frame_length", "hop_length", "method", "refined_fraction", "sample_rate"],
         ["captured_s", "clipped", "ended_by", "gate_dbfs", "noise_floor_dbfs", "overflows", "peak_dbfs", "waited_s"],
         ["f0_hz", "hop_s", "rms_dbfs", "voiced_p"],
@@ -382,7 +383,9 @@ def test_unknown_reply_fields_never_reach_the_result() -> None:
 def test_reply_carries_no_samples() -> None:
     assert {f.name for f in dataclasses.fields(ListenReply)} == {
         "engine", "engine_version", "analysis", "window", "frames", "onsets_s",
+        "recording",  # AD-1378 S2 L3b: a file report (path and four integers), never samples
     }
+    assert {f.name for f in dataclasses.fields(RecordingWritten)} == {"path", "frames", "sample_rate", "channels", "bytes"}
     assert {f.name for f in dataclasses.fields(FrameTrack)} == {"hop_s", "f0_hz", "voiced_p", "rms_dbfs"}
     assert {f.name for f in dataclasses.fields(ListeningEvent)} == {
         "input_label", "channel", "channels_open", "sample_rate", "exclusive", "source", "started_ns",

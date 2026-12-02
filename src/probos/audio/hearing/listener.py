@@ -10,8 +10,9 @@ voice executor). The reader hands every line to the loop with ``call_soon_thread
 callback run and the outcome decided on the loop thread, which is where ``HearingControl`` emits.
 
 Nothing the worker sends is trusted: a line that fails ``decode_line``, names another request, or comes out of order is a
-protocol violation (logged with a bounded ``repr``, the worker killed, the listen ``failed``). The worker's stderr goes to a
-file in a private temporary directory (BF-918), and its last bytes to the log only, never to the caller.
+protocol violation (logged with a bounded ``repr``, the worker killed, the listen ``failed``). So is a reply whose
+``recording`` does not match the request: one when none was asked for, none when one was, or a file at another path (AD-1378 S2,
+D6). The worker's stderr goes to a file in a private temporary directory (BF-918), and its last bytes to the log only, never to the caller.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from probos.audio.hearing.protocol import (
     ListenRefusal,
     ListenReply,
     ListeningEvent,
+    RecordingFailed,
+    RecordingWritten,
     decode_line,
     encode_listen,
 )
@@ -96,10 +99,21 @@ class _Run:
     stderr: IO[bytes] | None = None
     released: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+    record_to: str | None = None  # the path the worker was asked to write the capture to (AD-1378 S2, D6)
 
 
 def _killed(reason: str) -> ListenOutcome:
     return ListenOutcome(reason, ended_by=reason, detail=f"the listen was stopped: {reason}")
+
+
+def _recording_matches(recording: RecordingWritten | RecordingFailed | None, record_to: str | None) -> bool:
+    """A reply carries a ``recording`` exactly when the request named a ``record_to``, and a file report names that path. A failure to write
+    is accepted: the listen succeeded and nothing was kept."""
+    if record_to is None:
+        return recording is None
+    if recording is None:
+        return False
+    return isinstance(recording, RecordingFailed) or recording.path == record_to
 
 
 def _call(callback: Callable[[Any], None], event: Any) -> None:
@@ -203,20 +217,24 @@ class HearingListener:
         until: str,
         on_listening: Callable[[ListeningEvent], None],
         on_captured: Callable[[CapturedEvent], None],
+        record_to: str | None = None,
     ) -> ListenOutcome:
         """One listen. The callbacks run on the event loop, each when the worker prints its line. Never raises except
-        ``CancelledError`` (the worker is killed first)."""
+        ``CancelledError`` (the worker is killed first). With ``record_to`` (D6) the worker also writes the capture there
+        once its analysis has succeeded, and an ``ok`` outcome's reply reports the file. The listener never removes it: the
+        caller keeps it for an ``ok`` reply that says it was written, and discards what a listen with any other outcome
+        left at that path."""
         if self._closed:
             return _killed("shutdown")
         if self._run is not None:
             return ListenOutcome("busy", detail="a listen is already running")
         try:
-            request_id, line = encode_listen(max_s=max_s, until=until)
+            request_id, line = encode_listen(max_s=max_s, until=until, record_to=record_to)
         except ValueError as exc:
             logger.warning("AD-1378 S1: the listen request is not valid: %s", exc)
             return ListenOutcome("failed", detail=str(exc))
         loop = asyncio.get_running_loop()
-        run = _Run(request_id, line, on_listening, on_captured, loop.create_future())
+        run = _Run(request_id, line, on_listening, on_captured, loop.create_future(), record_to=record_to)
         self._run = run
         try:
             return await self._listen(run, loop, max_s)
@@ -361,6 +379,8 @@ class HearingListener:
             self._stop(run, ListenOutcome(status, ended_by=None if run.stage == "start" else "failed", detail=message.detail))
         elif run.stage != "captured":
             self._violate(run, "a reply before captured", raw)
+        elif not _recording_matches(message.recording, run.record_to):
+            self._violate(run, "a recording that does not match the request", raw)
         else:
             self._stop(run, ListenOutcome("ok", reply=message, ended_by=message.window.ended_by))
 

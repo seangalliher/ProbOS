@@ -253,7 +253,8 @@ def _wire_music(*, runtime: Any, config: "SystemConfig") -> bool:
     """AD-1378 S0 (#1935): build the music host client and the practice record service.
 
     Off unless ``config.music.enabled``. Takes are written through ``runtime.creative_output_writer``, so without it the
-    tool stays unoffered. Starts nothing: the host's worker starts on the first call that needs it. The tool itself is
+    tool stays unoffered. The practice record service is given ``runtime.records_store`` as its records reader when the
+    runtime has one. Starts nothing: the host's worker starts on the first call that needs it. The tool itself is
     registered and offered per run by ``WorkItemAgenticExecutor``.
     """
     cfg = getattr(config, "music", None)
@@ -278,7 +279,7 @@ def _wire_music(*, runtime: Any, config: "SystemConfig") -> bool:
     from probos.skills.violin.practice_record import PracticeRecordService
 
     runtime.music_host = MusicHostClient(python_path=cfg.python_path, host_config_path=cfg.host_config_path)  # public attribute (Wave 5 convention #1)
-    runtime.practice_records = PracticeRecordService(writer, threads, callsigns)  # public attribute (Wave 5 convention #1)
+    runtime.practice_records = PracticeRecordService(writer, threads, callsigns, records=getattr(runtime, "records_store", None))  # public attribute (Wave 5 convention #1)
     offered = ", ".join(f"{role} ({callsigns.get_callsign(role) or '(no crew member)'})" for role in cfg.crew_allowlist)
     logger.info(
         "AD-1378: music host client and practice record service built, nothing started (the host starts on the first call); "
@@ -334,6 +335,116 @@ def _wire_hearing(*, runtime: Any, config: "SystemConfig") -> bool:
             role,
             callsign,
             ", ".join(states) or "profile missing: treated as muted",
+        )
+    return True
+
+
+def _wire_audio_floor(*, runtime: Any, config: "SystemConfig") -> bool:
+    """AD-1378 S2 (#1935): build the audio floor that her two tools hold when one is wired (D10).
+
+    Built when ``config.music.enabled`` or ``config.hearing.enabled`` is true, lessons or not; off or on,
+    ``runtime.audio_floor`` exists, and off it is ``None``. Its longest wait for the HXI's speech is
+    ``config.lessons.tts_wait_seconds``. Starts nothing.
+    """
+    runtime.audio_floor = None  # public attribute (Wave 5 convention #1)
+    if all(getattr(getattr(config, name, None), "enabled", False) is not True for name in ("music", "hearing")):
+        return False
+
+    from probos.audio.floor import AudioFloor
+
+    wait_s = config.lessons.tts_wait_seconds
+    runtime.audio_floor = AudioFloor(tts_wait_s=wait_s)
+    logger.info("AD-1378 S2: audio floor built, nothing started; its wait for the HXI's speech is at most %s s", wait_s)
+    return True
+
+
+#: AD-1378 S2: the boot reconcile's deadline (seconds). At it the wiring cancels the reconcile and lessons stay off for this boot.
+#: A call the reconcile is in that cannot be cancelled (the recording store never abandons a thread call) runs to its end first,
+#: so this limits how much of the reconcile starts, not how long one call may take: a call that hangs holds the boot.
+LESSON_RECONCILE_S = 30.0
+
+
+async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
+    """AD-1378 S2 (#1935): build the recording store and the lesson service, and settle what the last boot left (D7, D18).
+
+    Off unless ``config.lessons.enabled``; off or on, ``runtime.lessons`` and ``runtime.lesson_recordings`` exist, and they are
+    ``None`` unless this answers ``True``. A part of the runtime that lessons need and the runtime lacks is one WARNING naming
+    it. The service's reconcile runs before either attribute is set. One that raises leaves lessons off for this boot; so does
+    one still running at ``LESSON_RECONCILE_S``, which is cancelled there, and the wiring returns once the call it was in has
+    ended (a recording-store call cannot be cancelled and runs to its end, so a call that hangs holds the boot).
+    A cancellation of the wiring closes the store and is raised again once that call has ended; a service that cannot be built
+    closes the store and its error propagates. Starts neither the music host's worker nor the listener's.
+    """
+    runtime.lessons = None  # public attributes (Wave 5 convention #1)
+    runtime.lesson_recordings = None
+    cfg = getattr(config, "lessons", None)
+    if getattr(cfg, "enabled", False) is not True:
+        return False
+    missing = [
+        part
+        for part in (
+            "music_host", "practice_records", "hearing_control", "audio_floor", "creative_output_writer", "chat_thread_store",
+            "callsign_registry", "data_dir",
+        )
+        if getattr(runtime, part, None) is None
+    ]
+    for part in missing:
+        logger.warning("AD-1378 S2: lessons are enabled but the runtime has no %s, so lessons stay off", part)
+    if missing:
+        return False
+
+    from functools import partial
+    from pathlib import Path
+
+    from probos.audio.recordings import FilesystemRecordingStore
+    from probos.skills.violin.lesson import LessonService
+    from probos.tools.conversation_scope import in_conversation_thread
+
+    store = FilesystemRecordingStore(Path(runtime.data_dir) / cfg.recordings_dir)
+    try:
+        service = LessonService(
+            recordings=store,
+            practice_records=runtime.practice_records,
+            writer=runtime.creative_output_writer,
+            timeline=lambda: None if (o := getattr(runtime, "ontology", None)) is None else o.get_vessel_identity().instance_id,
+            emit=runtime.emit_event,
+            floor=runtime.audio_floor,
+            hearing=runtime.hearing_control,
+            threads=partial(in_conversation_thread, runtime),
+            callsigns=runtime.callsign_registry,
+            config=cfg,
+            stasis_s_at_boot=float(getattr(runtime, "_stasis_duration", 0.0) or 0.0),
+        )
+    except BaseException:
+        store.close()
+        raise
+    try:
+        await asyncio.wait_for(service.reconcile(), timeout=LESSON_RECONCILE_S)
+    except asyncio.CancelledError:
+        store.close()
+        raise
+    except Exception:
+        store.close()
+        logger.warning(
+            "AD-1378 S2: the lesson service's boot reconcile failed, or was still running at its %s-second deadline and was cancelled, "
+            "so lessons stay off for this boot",
+            LESSON_RECONCILE_S,
+            exc_info=True,
+        )
+        return False
+    runtime.lesson_recordings = store
+    runtime.lessons = service
+    callsigns = runtime.callsign_registry
+    for role in cfg.crew_allowlist:
+        logger.info(
+            "AD-1378 S2: lesson service built and its recordings reconciled; allowlisted for lessons: %s (%s)",
+            role,
+            callsigns.get_callsign(role) or "(no crew member)",
+        )
+    if not cfg.crew_allowlist:
+        logger.info(
+            "AD-1378 S2: lesson service built and its recordings reconciled; no one is allowlisted for lessons "
+            "(lessons.crew_allowlist is empty)"
         )
     return True
 
@@ -4335,6 +4446,8 @@ async def finalize_startup(
 
     _wire_music(runtime=runtime, config=config)  # after the creative writer it records through; logs its own line
     _wire_hearing(runtime=runtime, config=config)  # after the crew profile store it reads the mute from; logs its own lines
+    _wire_audio_floor(runtime=runtime, config=config)  # the one floor her two tools hold; logs its own line
+    await _wire_lessons(runtime=runtime, config=config)  # after the parts it reads off the runtime; logs its own lines
 
     if _wire_classification_gate(runtime=runtime, config=config):
         logger.info("AD-530: ClassificationGate v1 built, not invoked (BF-927, #1657)")

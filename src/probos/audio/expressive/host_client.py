@@ -36,7 +36,7 @@ from types import MappingProxyType
 from typing import IO, Any
 
 from probos.audio.expressive.phrase import Phrase
-from probos.audio.expressive.protocol import PerformanceLike, decode_reply, encode_play, encode_request
+from probos.audio.expressive.protocol import RECORDING_CHANNELS, PerformanceLike, decode_reply, encode_play, encode_request
 from probos.audio.tts.piper_backend import anchor_install_path, resolve_executable_path
 from probos.execution.command_env import trusted_command_env
 
@@ -101,8 +101,24 @@ class HostRefusal:
 
 
 @dataclass(frozen=True)
+class RecordingInfo:
+    """What the host reports of the WAV a ``play`` was asked to write (AD-1378 S2, D6). Written: ``path`` is the one the request named, and the
+    numbers describe the file (``bytes`` is its size); ``error`` is None. Not written: ``error`` is ``"write_failed"``, ``detail`` says why, and the
+    rest is empty. Either way the phrase played."""
+
+    path: str | None = None
+    frames: int = 0
+    sample_rate: int = 0
+    channels: int = 0
+    bytes: int = 0
+    error: str | None = None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
 class PlayOutcome:
-    """The result of ``play``: ``status`` is one of ``PLAY_STATUSES``; the other fields are zero or ``None`` unless played."""
+    """The result of ``play``: ``status`` is one of ``PLAY_STATUSES``; the other fields are zero or ``None`` unless played.
+    ``recording`` is set only by a played phrase that was given ``record_to``, and only when the host answers it."""
 
     status: str
     played_s: float = 0.0
@@ -110,6 +126,7 @@ class PlayOutcome:
     peak_scaled: bool = False
     control_events: int = 0
     detail: str = ""
+    recording: RecordingInfo | None = None
 
 
 class _Refused(Exception):
@@ -396,11 +413,34 @@ def _require(worker: _Worker, reply: dict[str, Any], names: tuple[str, ...]) -> 
         raise worker.violate(f"an ok reply that lacks {', '.join(missing)}")
 
 
-def _play_outcome(worker: _Worker, reply: dict[str, Any]) -> PlayOutcome:
+def _recording(worker: _Worker, reply: dict[str, Any], record_to: str | None) -> RecordingInfo | None:
+    """What an ok reply says of the file a play was asked to write. ``decode_reply`` has checked its shape; it is held here to the request and
+    the hello: the path is the one named, the rate is the hello's, and the channels are the render's (D6, A24, A25). A worker that says
+    otherwise broke the protocol."""
+    recording = reply.get("recording")
+    if recording is None:
+        return None
+    if "error" in recording:
+        return RecordingInfo(error=recording["error"], detail=recording["detail"])
+    hello = worker.hello
+    assert hello is not None  # a worker answers a play only once its hello is cached
+    if recording["path"] != record_to:
+        raise worker.violate("a recording at a path the play did not name")
+    if recording["sample_rate"] != hello.sample_rate:
+        raise worker.violate("a recording at a rate other than the hello's")
+    if recording["channels"] != RECORDING_CHANNELS:
+        raise worker.violate(f"a recording of {recording['channels']} channels, not the render's {RECORDING_CHANNELS}")
+    return RecordingInfo(**recording)
+
+
+def _play_outcome(worker: _Worker, reply: dict[str, Any], record_to: str | None = None) -> PlayOutcome:
+    if record_to is None and reply.get("recording") is not None:  # on every reply, a refusal as much as an ok one
+        raise worker.violate("a recording the play did not ask for")
     if reply["ok"]:
         _require(worker, reply, _PLAY_FIELDS)
         return PlayOutcome(
             "played", reply["played_s"], reply["peak_dbfs"], reply["peak_scaled"], reply["control_events"],
+            recording=_recording(worker, reply, record_to),
         )
     code, detail = reply["error"], reply["detail"]
     if code in _PLAY_KEEPS:
@@ -468,7 +508,7 @@ class MusicHostClient:
         assert hello is not None  # a worker is ready only once its hello is cached
         return hello
 
-    async def play(self, phrase: Phrase, performance: PerformanceLike) -> PlayOutcome:
+    async def play(self, phrase: Phrase, performance: PerformanceLike, *, record_to: Path | None = None) -> PlayOutcome:
         """Play ``phrase`` with the curves and joins of ``performance``; the host answers within the phrase's seconds
         plus ``RENDER_MARGIN_S``.
 
@@ -476,6 +516,9 @@ class MusicHostClient:
         does not answer within ``STOP_GRACE_S``, and the call answers ``timeout``. A caller's cancellation stops the
         phrase the same way and then re-raises. A worker's failure never raises. ``ValueError`` from ``encode_play`` (a
         performance the wire cannot carry) is a caller bug and propagates, whatever the host's state.
+
+        With ``record_to`` (AD-1378 S2) the host also writes what it played there, as a 24-bit stereo WAV, once the phrase has played in full;
+        ``outcome.recording`` says what it wrote. The host refuses a path that is not a new ``rec-<UTC time>-<8 hex>.wav`` in an existing directory.
         """
         wire = encode_play(phrase, performance)
         if self._closed:
@@ -483,7 +526,7 @@ class MusicHostClient:
         if self._job_lock.locked():
             return PlayOutcome("busy", detail="another phrase or probe is already running")
         async with self._job_lock:
-            return await self._play(phrase, wire)
+            return await self._play(phrase, wire, None if record_to is None else str(record_to))
 
     async def probe(self, controls: list[str] | None = None) -> dict[str, Any] | HostRefusal:
         """What each of ``controls`` (``None``: every mapped control) does to the sound: the worker's ``effects`` mapping,
@@ -584,14 +627,14 @@ class MusicHostClient:
 
     # -- the typed calls -------------------------------------------------------------------------------------------
 
-    async def _play(self, phrase: Phrase, wire: dict[str, Any]) -> PlayOutcome:
+    async def _play(self, phrase: Phrase, wire: dict[str, Any], record_to: str | None = None) -> PlayOutcome:
         ready = await self._ready()
         if isinstance(ready, HostRefusal):
             return PlayOutcome(ready.code, detail=ready.detail)
         worker = ready
         deadline = phrase.total_s + RENDER_MARGIN_S
         try:
-            request_id, line = encode_request("play", phrase=wire)
+            request_id, line = encode_request("play", phrase=wire, record_to=record_to)
             waiter = _watch(worker.register(request_id))
             write = self._submit_write(worker, line)
             try:
@@ -604,7 +647,7 @@ class MusicHostClient:
                 await self._interrupt(worker, request_id, waiter, write)
                 logger.warning("AD-1378: the phrase ran past its %g s deadline; the music host was stopped", deadline)
                 return PlayOutcome("timeout", detail=f"the music host did not finish the phrase within {deadline:g} s")
-            return _play_outcome(worker, reply)
+            return _play_outcome(worker, reply, record_to)
         except _WorkerLost as lost:
             return _lost_play(lost)
 

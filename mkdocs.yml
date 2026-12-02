@@ -79,6 +79,7 @@ nav:
     - Self-Perception Framing: architecture/self-perception-framing.md
     - Expressive Output: architecture/expressive-output.md
     - Hearing: architecture/hearing.md
+    - Lessons: architecture/lessons.md
     - Architecture Review (2026-10-20): architecture/architecture-review-2026-10-20.md
     - HXI Glass Bridge (Design): design/hxi-glass-bridge.md
   - Agents:
