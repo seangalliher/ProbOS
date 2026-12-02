@@ -3,6 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (License posture section, section 15 items 1 and 4, re-verified at main `8e8a2ee8` after batch B3a)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 1 after the C2a hard stop: P-6's selection-flag scan reads pytest's own arguments only; row C2-M10a; section 16)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 2 after C2a review round 1 and C2b's campaign: P-4's counter and encoding rules, P-5's cases, P-12's `another-backend` case; rows C2-M16a to C2-M16f, C2-M19a, C2-M25a; section 16)
 
 **File in the repository:** `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`. Batch **C2** of #1905, per the closure order of 2026-12-01 (F3 -> B3 -> **C2** -> B4 -> B5 -> C3 + F8). It is built after B3 of #1968 merges.
 **Status:** ready to build when C2's turn comes. **Owning issue:** #1905. **Number:** none allocated (no AD, no BF; the Captain's order of 2026-11-30). Commit and PR text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`). This is why the reference file lives in `scripts/`, not under `tests/fix…`: never name a path holding those letters in commit or PR text.
@@ -18,7 +19,7 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 - new in C2a: `scripts/junit_require_all_ran.py` (P-4), `tests/test_bf1008_c2_junit_require_all_ran.py` (P-5), `tests/test_bf1008_c2_ci_workflows.py` (P-6; edited by P-11)
 - new in C2b: `.github/workflows/ml-path.yml` (P-9), `scripts/ml_path_check.py` (P-10), `tests/test_bf1008_c2_ml_path.py` (P-12), and `scripts/ml_path_reference.json`, **generated** by the script (step C2b-3), never written by hand and not a block in this contract.
 
-**Estimated tests:** `tests/test_bf1008_c2_ci_workflows.py` **28** (C2a; P-11 changes no count), `tests/test_bf1008_c2_junit_require_all_ran.py` **6** (C2a), `tests/test_bf1008_c2_ml_path.py` **24** (C2b). `tests/test_ci_shards.py` unchanged in count (one comment).
+**Estimated tests:** `tests/test_bf1008_c2_ci_workflows.py` **28** (C2a; P-11 changes no count), `tests/test_bf1008_c2_junit_require_all_ran.py` **19** (C2a), `tests/test_bf1008_c2_ml_path.py` **25** (C2b) (amendment 2; were 6 and 24). `tests/test_ci_shards.py` unchanged in count (one comment).
 **Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`). Blocks are LF; match after normalising. All block text is ASCII.
 
 ---
@@ -52,15 +53,15 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 | Step | Who | What |
 |---|---|---|
 | C2a-1 | Builder | On the base, apply P-1 to P-6 in order. |
-| C2a-2 | Builder | Run C2a's focused command (section 6); expect 28 and 6 collected, all pass. |
-| C2a-3 | Builder | Mutation campaign C2-M1 to C2-M16 and C2-M10a (section 7); record the sha256 of the five C2a files first. |
+| C2a-2 | Builder | Run C2a's focused command (section 6); expect 28 and 19 collected, all pass. |
+| C2a-3 | Builder | Mutation campaign C2-M1 to C2-M16, C2-M10a and C2-M16a to C2-M16f (section 7; after amendment 2, only the rows section 7 marks RERUN or NEW); record the sha256 of the five C2a files first. |
 | C2a-4 | Builder | Apply P-7, P-8; regenerate the AD ledger pair (section 9). `git diff --cached --stat` (stop on an unexpected file or one with more than 200 deletions). Commit with explicit paths: `#1905 C2a: CI lock guard and the discord-extra job (Refs #1905)`. |
 | C2a-5 | Orchestrator | Consolidated focused check on the frozen candidate; Diff Reviewer (section 10, properties a-f). |
 | C2b-1 | Builder | Apply P-9 to P-12. |
 | C2b-2 | Builder | Probe B1 (section 6): print the interpreter's versions. |
 | C2b-3 | Builder | Generate the reference: `d:/ProbOS/.venv/Scripts/python.exe scripts/ml_path_check.py write-reference`. Expected last line `write-reference: wrote 7 rows to ...scripts\ml_path_reference.json`, exit 0. Needs network if the host lacks either model. |
-| C2b-4 | Builder | Windows witnesses W1 to W4 (section 6), then the focused command; expect 24 collected in the new file, all pass. |
-| C2b-5 | Builder | Mutation campaign C2-M17 to C2-M28. |
+| C2b-4 | Builder | Windows witnesses W1 to W4 (section 6), then the focused command; expect 25 collected in the new file, all pass. |
+| C2b-5 | Builder | Mutation campaign C2-M17 to C2-M28, C2-M19a and C2-M25a (after amendment 2, only the rows section 7 marks RERUN or NEW). |
 | C2b-6 | Builder | Apply P-13-1, P-13-2, P-14-1, P-14-2; regenerate the ledger pair; stat check; commit: `#1905 C2b: the ML-path workflow and its reference vectors (Refs #1905)`. Never stage `.ml-cache/` or any model file. |
 | C2b-7 | Orchestrator | Focused check; Diff Reviewer (properties g-l); then section 8 (merge `main`, gate, push, CI evidence). |
 
@@ -192,12 +193,19 @@ CREATE: scripts/junit_require_all_ran.py
 
 pytest exits 0 when a test is skipped, so the discord-adapter job would stay green if the discord extra went
 missing and ``pytest.importorskip("discord")`` skipped its test (``tests/test_ad472_channel_adapters.py``). This
-reads the report pytest wrote with ``--junitxml`` and sums every ``testsuite`` element.
+reads the report pytest wrote with ``--junitxml`` and sums the counters of every ``testsuite`` element.
 
     python scripts/junit_require_all_ran.py REPORT.xml
 
-Exit 0: at least one test, and none skipped. Exit 1: a test was skipped, or the report holds no test.
-Exit 2: usage, or the report is missing or is not a JUnit report.
+Exit 0: the ``tests`` counters sum to at least one, and every ``skipped`` counter is 0.
+Exit 1: a ``skipped`` counter is not 0, or the ``tests`` counters sum to 0.
+Exit 2: usage; or the report is missing or unreadable (an XML encoding Python does not know included); or its
+root is not ``testsuite`` or ``testsuites``; or it holds no ``testsuite``; or a ``testsuite`` lacks one of the
+``tests``, ``skipped``, ``failures`` and ``errors`` attributes, or holds one that is not a run of ASCII digits
+(a sign, a space, an underscore or an empty value is refused) or that has more digits than ``int()`` converts.
+
+It reads the ``testsuite`` counters only. pytest writes them from the same totals as its ``testcase`` elements,
+so a ``<skipped>`` child under a suite whose ``skipped`` counter is 0 is not seen. Nested suites are each summed.
 """
 
 from __future__ import annotations
@@ -217,11 +225,19 @@ class JunitTotals:
     errors: int
 
 
+def _count(path: Path, index: int, suite: ET.Element, key: str) -> int:
+    """One counter of the ``index``-th testsuite (from 1); ``ValueError`` unless it is a run of ASCII digits."""
+    raw = suite.get(key)
+    if raw is None or not (raw.isascii() and raw.isdigit()):
+        raise ValueError(f"{path}: testsuite {index} has {key}={raw!a}, not a run of ASCII digits")
+    return int(raw)
+
+
 def read_totals(path: Path) -> JunitTotals:
     """The summed counts of every ``testsuite`` element; ``ValueError`` when the file is not a JUnit report."""
     try:
         root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError) as exc:
+    except (OSError, ET.ParseError, LookupError) as exc:  # LookupError: an encoding Python does not know
         raise ValueError(f"{path}: unreadable JUnit report ({type(exc).__name__}: {exc})") from exc
     if root.tag not in {"testsuite", "testsuites"}:
         raise ValueError(f"{path}: the root element is {root.tag!r}, not testsuite or testsuites")
@@ -230,7 +246,7 @@ def read_totals(path: Path) -> JunitTotals:
         raise ValueError(f"{path}: no testsuite element")
 
     def total(key: str) -> int:
-        return sum(int(suite.get(key, "0")) for suite in suites)
+        return sum(_count(path, index, suite, key) for index, suite in enumerate(suites, start=1))
 
     return JunitTotals(total("tests"), total("skipped"), total("failures"), total("errors"))
 
@@ -296,7 +312,7 @@ def _load() -> ModuleType:
 junit = _load()
 
 
-def _report(tmp_path: Path, *suites: tuple[int, int]) -> Path:
+def _report(tmp_path: Path, *suites: tuple[int | str, int | str]) -> Path:
     body = "".join(
         f'<testsuite name="pytest" tests="{tests}" skipped="{skipped}" failures="0" errors="0"></testsuite>'
         for tests, skipped in suites
@@ -326,13 +342,59 @@ def test_junit_gate_sums_every_testsuite(tmp_path: Path) -> None:
     assert junit.main([str(path)]) == 1
 
 
-@pytest.mark.parametrize("content", [None, "not xml <"], ids=["missing", "malformed"])
+_ONE_SUITE = '<testsuite name="pytest" tests="1" skipped="0" failures="0" errors="0"></testsuite>'
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("not xml <", id="malformed"),
+        pytest.param(
+            '<?xml version="1.0" encoding="c2a-unknown-encoding"?><testsuites></testsuites>', id="unknown-encoding"
+        ),
+        pytest.param(f"<report>{_ONE_SUITE}</report>", id="root-not-junit"),
+        pytest.param("<testsuites></testsuites>", id="no-testsuite"),
+        pytest.param(
+            '<testsuites><testsuite name="pytest" tests="5" failures="0" errors="0"></testsuite></testsuites>',
+            id="absent-counter",
+        ),
+    ],
+)
 def test_junit_gate_reports_an_unreadable_report(tmp_path: Path, content: str | None) -> None:
     path = tmp_path / "report.xml"
     if content is not None:
         path.write_text(content, encoding="utf-8")
 
     assert junit.main([str(path)]) == 2
+
+
+@pytest.mark.parametrize(
+    ("suites", "key"),
+    [
+        pytest.param([("-1", 0)], "tests", id="negative-tests"),
+        pytest.param([("-5", 0), (10, 0)], "tests", id="balanced-negative-pair"),
+        pytest.param([(5, "-1")], "skipped", id="negative-skipped"),
+        pytest.param([("", 0)], "tests", id="empty"),
+        pytest.param([(" 5 ", 0)], "tests", id="whitespace"),
+        pytest.param([("+5", 0)], "tests", id="plus-sign"),
+        pytest.param([("1_0", 0)], "tests", id="underscore"),
+        pytest.param([("abc", 0)], "tests", id="not-an-integer"),
+        pytest.param([(chr(0xFF15), 0)], "tests", id="non-ascii-digit"),  # FULLWIDTH DIGIT FIVE
+    ],
+)
+def test_junit_gate_refuses_a_counter_that_is_not_a_count(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    suites: list[tuple[int | str, int | str]],
+    key: str,
+) -> None:
+    # Each case breaks the digit rule in its first testsuite only; the balanced pair sums to 5, so a check on the
+    # total alone would pass it.
+    path = _report(tmp_path, *suites)
+
+    assert junit.main([str(path)]) == 2
+    assert f"junit: {path}: testsuite 1 has {key}=" in capsys.readouterr().err
 ```
 
 ### Section 5: F1 and F10, the guard over the parsed workflows (`tests/test_bf1008_c2_ci_workflows.py`)
@@ -1379,6 +1441,8 @@ class _FakeFunction:
         pytest.param("local-hash", False, id="local-hash"),
         pytest.param(_FakeFunction("default", "all-MiniLM-L6-v2"), False, id="chroma-default"),
         pytest.param(_FakeFunction("sentence_transformer", "all-MiniLM-L6-v2"), False, id="another-model"),
+        # The production model behind another backend: only the name rule refuses it (C2-M25).
+        pytest.param(_FakeFunction("default", "multi-qa-MiniLM-L6-cos-v1"), False, id="another-backend"),
         pytest.param(_FakeFunction("sentence_transformer", "multi-qa-MiniLM-L6-cos-v1"), True, id="production-model"),
     ],
 )
@@ -1405,8 +1469,8 @@ def test_cache_bound(tmp_path: Path, limit: int, refused: bool) -> None:
 | File | Tests | Count |
 |---|---|---|
 | `tests/test_bf1008_c2_ci_workflows.py` (C2a) | `test_an_accepted_form_has_no_lock_problem` x7, `test_each_rejected_form_breaks_exactly_one_rule` x15, `test_the_guard_reads_every_declared_workflow`, `test_the_live_workflows_pass_the_lock_guard`, `test_ui_tests_installs_the_committed_lock`, `test_discord_job_installs_the_discord_extra_from_the_lock`, `test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip`, `test_discord_job_keeps_its_runner_timeout_and_network_free_embeddings` | 28 |
-| `tests/test_bf1008_c2_junit_require_all_ran.py` (C2a) | accepts, refuses a skip, refuses an empty run, sums every testsuite, unreadable x2 | 6 |
-| `tests/test_bf1008_c2_ml_path.py` (C2b) | workflow 3; reference well-formed 1; production names 1; valid reference 1; one defect x3; compare accepts 2; compare refuses x6; backend rule x5; cache bound x2 | 24 |
+| `tests/test_bf1008_c2_junit_require_all_ran.py` (C2a) | accepts, refuses a skip, refuses an empty run, sums every testsuite, unreadable x6 (`missing`, `malformed`, `unknown-encoding`, `root-not-junit`, `no-testsuite`, `absent-counter`), a counter that is not a count x9 (`negative-tests`, `balanced-negative-pair`, `negative-skipped`, `empty`, `whitespace`, `plus-sign`, `underscore`, `not-an-integer`, `non-ascii-digit`) | 19 |
+| `tests/test_bf1008_c2_ml_path.py` (C2b) | workflow 3; reference well-formed 1; production names 1; valid reference 1; one defect x3; compare accepts 2; compare refuses x6; backend rule x6 (`another-backend` added); cache bound x2 | 25 |
 
 At the base, `test_the_live_workflows_pass_the_lock_guard` would fail by reading: `ci.yml` has no workflow env (`env.UV_LOCKED is not set to 1`), and the discord job is declared but missing.
 
@@ -1426,7 +1490,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c2_ci_workflows.py tests/te
 - **B1.** `d:/ProbOS/.venv/Scripts/python.exe -c "import importlib.metadata as m; print({n: m.version(n) for n in ('torch','transformers','sentence-transformers','huggingface-hub','filelock','facenet-pytorch','chromadb','numpy')})"`. The lock holds torch 2.13.0, transformers 5.10.4, sentence-transformers 5.6.0, huggingface-hub 1.13.0, filelock 4.2.1, facenet-pytorch 2.5.3, chromadb 1.5.8 and numpy 2.5.1 (section 13). A difference is recorded, not a stop: the reference is a known-good from the vessel's interpreter, and the Linux run under the lock must agree with it within tolerance.
 - **W1.** `... scripts/ml_path_check.py write-reference`: exit 0, `write-reference: wrote 7 rows to ...` (step C2b-3).
 - **W2.** `... scripts/ml_path_check.py check`: exit 0. Expect seven `ok` rows (on the generating machine, `max_abs_diff` should be 0.000e+00), then `check: 7 of 7 rows ok`.
-- **W3.** Copy the reference to a scratch file outside the worktree, add 0.01 to the first value of `face:onet`, then run `... check --reference <copy>`: exit 1, the `face:onet` row ends `max_abs_diff`, `check: 6 of 7 rows ok`.
+- **W3.** Copy the reference to a scratch file outside the worktree, add 0.01 to the first value of `face:onet` (`rows["face:onet"][0]`: the payload's keys are `schema`, `embedding_model`, `face_model_id`, `sentences`, `generated_with` and `rows`), then run `... check --reference <copy>`: exit 1, the `face:onet` row ends `max_abs_diff`, `check: 6 of 7 rows ok`.
 - **W4.** `$env:PROBOS_EMBEDDINGS='local'; ... check` (then remove the variable): exit 1, stderr `ml-path: get_embedding_function() returned None ...`.
 - **W5.** `... scripts/ml_path_check.py fetch`: exit 0, a `lock: downloaded config.json at <sha> ...` line, then `fetch: ok` (needs network).
 
@@ -1436,7 +1500,7 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 
 | Row | Mutant | Killed by (at least) |
 |---|---|---|
-| C2-M0 | none | all pass (28, 6; then 24) |
+| C2-M0 | none | all pass (28, 19; then 25) |
 | C2-M1 | `ci.yml` ui-tests: `uv sync --locked --group dev ...` -> `uv sync --group dev ...` | `test_ui_tests_installs_the_committed_lock` |
 | C2-M2 | `ci.yml`: delete the workflow-level `env:` and `UV_LOCKED` lines | `test_the_live_workflows_pass_the_lock_guard` |
 | C2-M3 | `ci.yml`: `UV_LOCKED: "1"` -> `UV_LOCKED: "0"` | live guard |
@@ -1454,20 +1518,32 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 | C2-M14 | junit script: `if totals.skipped:` -> `if False:` | `test_junit_gate_refuses_a_skip` |
 | C2-M15 | junit script: `suites = list(root.iter("testsuite"))` -> `suites = list(root.iter("testsuite"))[:1]` | `test_junit_gate_sums_every_testsuite` |
 | C2-M16 | junit script: `if totals.tests == 0:` -> `if False:` | `test_junit_gate_refuses_an_empty_run` |
+| C2-M16a | junit script `_count`: `if raw is None or not (raw.isascii() and raw.isdigit()):` -> `if raw is None:` | `test_junit_gate_refuses_a_counter_that_is_not_a_count[negative-tests]`, `[balanced-negative-pair]`, `[whitespace]`, `[plus-sign]`, `[underscore]` (exit 0), `[negative-skipped]` (exit 1), `[empty]`, `[not-an-integer]` (exit 2 from `int()`, whose message names no file) |
+| C2-M16b | junit script `_count`: drop `raw.isascii() and ` | `test_junit_gate_refuses_a_counter_that_is_not_a_count[non-ascii-digit]` (`int(chr(0xFF15))`, FULLWIDTH DIGIT FIVE, is 5, so exit 0) |
+| C2-M16c | junit script `_count`: `raw = suite.get(key)` -> `raw = suite.get(key, "0")` | `test_junit_gate_reports_an_unreadable_report[absent-counter]` (`skipped` read as 0, exit 0) |
+| C2-M16d | junit script: `except (OSError, ET.ParseError, LookupError) as exc:` -> `except (OSError, ET.ParseError) as exc:` | `test_junit_gate_reports_an_unreadable_report[unknown-encoding]` (`LookupError` escapes `main`) |
+| C2-M16e | junit script: delete the `if root.tag not in {"testsuite", "testsuites"}:` check and its `raise` | `test_junit_gate_reports_an_unreadable_report[root-not-junit]` (the nested suite is read, exit 0) |
+| C2-M16f | junit script: delete the `if not suites:` check and its `raise` | `test_junit_gate_reports_an_unreadable_report[no-testsuite]` (the sum is 0, exit 1) |
 | C2-M17 | `ml-path.yml`: delete `- 'uv.lock'` under `pull_request` | `test_ml_path_workflow_runs_on_a_lock_change_its_own_files_weekly_and_by_hand` |
 | C2-M18 | `ml-path.yml`: delete the `schedule` trigger | the same test |
 | C2-M19 | `ml-path.yml` job `env`: add `PROBOS_EMBEDDINGS: local` | `test_ml_path_job_loads_the_real_models_from_a_cache` |
+| C2-M19a | `ml-path.yml` workflow-level `env`: add `PROBOS_EMBEDDINGS: local` beside `UV_LOCKED` | `test_ml_path_job_loads_the_real_models_from_a_cache` (its env-layer assertion alone: the job-env equality that also kills C2-M19 does not read the workflow layer) |
 | C2-M20 | `ml-path.yml`: `version: "0.10.9"` -> `version: "0.11.0"` | live guard (after P-11) |
 | C2-M21 | `ml-path.yml`: `uv sync --locked` -> `uv sync` | `test_ml_path_installs_the_committed_lock` |
 | C2-M22 | script: `else "cosine" if cosine < min_cosine` -> `else "cosine" if False` | `test_compare_refuses[cosine]` |
 | C2-M23 | script: the `if got is None:` branch's `continue` path removed (delete the branch) | `test_compare_refuses[missing]` (TypeError, or not `missing`) |
 | C2-M24 | script: `"max_abs_diff" if diff > atol` -> `"max_abs_diff" if False` | `test_compare_refuses[max-abs-diff]` |
-| C2-M25 | script `backend_problem`: delete the `if name != EMBEDDING_BACKEND:` check | `test_backend_rule[local-hash]`, `[chroma-default]` |
+| C2-M25 | script `backend_problem`: delete the `if name != EMBEDDING_BACKEND:` check | `test_backend_rule[another-backend]` (amendment 2; `[local-hash]` and `[chroma-default]` also carry a wrong model, so they cannot kill it) |
+| C2-M25a | script `backend_problem`: delete the `if model != EMBEDDING_MODEL:` check | `test_backend_rule[another-model]` (the only case with the right name and a wrong model) |
 | C2-M26 | script: `EMBEDDING_MODEL = "multi-qa-MiniLM-L6-cos-v1"` -> `"all-MiniLM-L6-v2"` | `test_the_script_names_the_models_production_loads`, `test_the_reference_file_is_well_formed`, `test_backend_rule[production-model]` |
 | C2-M27 | script: `if size > limit` -> `if False` | `test_cache_bound[over]` |
 | C2-M28 | reference JSON: delete the `face:onet` row | `test_the_reference_file_is_well_formed` |
 
 Not a row: the vector comparison against real models (W2 and W3 are its local witnesses; the PR's Linux run is its proof). Also not a row: YAML comment edits, which the guard deliberately ignores.
+
+**After amendment 2 (2026-12-02): what reruns and what stands.** Amendment 2 changes `scripts/junit_require_all_ran.py` (P-4), `tests/test_bf1008_c2_junit_require_all_ran.py` (P-5) and `tests/test_bf1008_c2_ml_path.py` (P-12, one added case). `ci.yml`, `test_ci_shards.py`, `tests/test_bf1008_c2_ci_workflows.py`, `ml-path.yml`, `scripts/ml_path_check.py` and the reference do not change. A row whose mutated file and named killer are both unchanged stands: tests were only added, and an added test cannot turn a killed mutant into a survivor.
+- **C2a. Stand:** C2-M1 to C2-M13 and C2-M10a, if the recorded sha256 of `ci.yml`, `test_ci_shards.py` and the guard file match the amended candidate. **Rerun** on the amended script and test file: C2-M0, C2-M14, C2-M15, C2-M16. **New:** C2-M16a to C2-M16f.
+- **C2b. Stand:** C2-M17 to C2-M24 and C2-M26 to C2-M28, if the recorded sha256 of `ml-path.yml`, the script, the reference and the guard file match. **Rerun:** C2-M0 and C2-M25 (with `[another-backend]`). **New:** C2-M19a, C2-M25a.
 
 ## 8. Gate, CI evidence and completion (C2a + C2b, one batch)
 
@@ -1475,8 +1551,8 @@ The orchestrator runs every step, after both slices are reviewed and committed a
 
 1. **One broad gate, without a flag:** `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1008-c2 --receipt logs/gates/bf-1008-c2.receipt.json`, with the worker count from the **Gate workers** rule in `.github/agents/orchestrator.agent.md`, recorded in the gate report. Accept only exit 0, a valid receipt, `failed_nodeids == []` and `tested_tree` equal to `git rev-parse HEAD^{tree}`. **Measure after it:**
    - the wall time;
-   - that the three new files collected 28, 6 and 24;
-   - that the skip total did not grow because of C2 (none of the 58 new tests skips).
+   - that the three new files collected 28, 19 and 25;
+   - that the skip total did not grow because of C2 (none of the 72 new tests skips).
    The Windows gate proves the guards, the YAML parse and the script's pure rules. It cannot run a workflow.
 2. **Push one PR:** title `#1905 C2: CI lock guard, discord-extra job, ML-path workflow (Refs #1905)`, with no release word in the title or body, and no path containing those letters.
 3. **Read the PR's CI before merging.** Linux is the proof for the jobs. Both new checks start on the PR by themselves: `ci.yml` has no path filter, and the PR adds `.github/workflows/ml-path.yml`, which matches `ml-path.yml`'s own `pull_request` paths. Do not rely on `workflow_dispatch` before the merge: GitHub dispatches only workflows already on the default branch.
@@ -1605,7 +1681,7 @@ C2a:
 - **(b) One rule per planted case.** Each REJECT row's expected list has one label. Each ACCEPT row is a form that GitHub and uv treat as locked and pinned. `UV_PIN` equals both live pins.
 - **(c) The live tree.** After P-1 and P-2, `ci.yml` parses. Its workflow env is exactly `{UV_LOCKED: "1"}`. Every job keeps its own `env` unchanged. The three uv jobs each have one setup-uv step with `with: {version: "0.10.9"}`.
 - **(d) The discord job.** It installs `--locked --group dev --extra discord`. It runs exactly the five files, with no selection flag among pytest's own arguments (python's `-m` before `pytest` is the module flag). The JUnit path is the same string in the pytest step and the check step. The check step runs after pytest. Neither job nor step has `continue-on-error`.
-- **(e) The JUnit script.** It exits 1 on any skip or on zero tests. It sums every `testsuite`. It exits 2 on a missing or malformed report. It reads nothing but the one file.
+- **(e) The JUnit script.** Its docstring's three exits are exactly what the code does. It exits 1 on a nonzero `skipped` counter or a `tests` sum of zero. It sums every `testsuite`. It exits 2, with a diagnostic and no traceback, on a missing or unreadable report (an unknown XML encoding included: `LookupError` is in the parse handler), a root that is not `testsuite`/`testsuites`, no `testsuite`, and any `testsuite` whose `tests`, `skipped`, `failures` or `errors` attribute is absent or not a run of ASCII digits: a negative counter in any one suite is refused even when the sum is positive (amendment 2). It reads the counters only, not the `testcase` elements (stated in its docstring and section 15, item 11). It reads nothing but the one file.
 - **(f) Scope.** `test_ci_shards.py` changes only its comment line (`:1594` intact). No other test, `src/`, `pyproject.toml`, `uv.lock`, `dependabot.yml` or `docs.yml` changes.
 
 C2b:
@@ -1623,8 +1699,8 @@ C2b:
 ## 12. Acceptance criteria
 
 1. P-1 to P-14 each match exactly once at the real base (the orchestrator's oracle). The ledger regenerates with `--check` exit 0, and `tests/test_ad1184_ad_ledger.py` passes.
-2. The C2a and C2b focused commands pass. `tests/test_bf1008_c2_ci_workflows.py` collects 28, `tests/test_bf1008_c2_junit_require_all_ran.py` 6, `tests/test_bf1008_c2_ml_path.py` 24.
-3. C2-M1 to C2-M28 and C2-M10a are killed as section 7 says (one campaign of record per slice).
+2. The C2a and C2b focused commands pass. `tests/test_bf1008_c2_ci_workflows.py` collects 28, `tests/test_bf1008_c2_junit_require_all_ran.py` 19, `tests/test_bf1008_c2_ml_path.py` 25.
+3. C2-M1 to C2-M28, C2-M10a, C2-M16a to C2-M16f, C2-M19a and C2-M25a are killed as section 7 says (one campaign of record per slice; after amendment 2, the rows section 7 lists as standing keep their recorded result).
 4. W1 to W5 print the expected lines (section 6). `scripts/ml_path_reference.json` comes from W1.
 5. `git diff --stat <base>..HEAD` names only the header's files and the ledger pair. No `.mutbak`, `.ml-cache` or model file is tracked: `git ls-files .ml-cache "*.pt" "*.safetensors"` prints nothing.
 6. Section 8's gate passes. The PR's CI shows `discord-adapter-tests` and `ml-path` green with the lines section 8, step 3 names. The post-merge `ml-path` push run is green.
@@ -1670,6 +1746,8 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 | script import pattern | read `scripts/hearing_smoke.py:43-45` | `sys.path.insert(0, str(_REPO_ROOT / "src"))` |
 | architecture checker scope | grep `scripts/check_architecture_principles.py` | `:155-156` scans `src` and `tests`; `:168` `private-access` is report-only |
 | tracker anchors (`8e8a2ee8`) | grep `^\*\*#1905 C1 \(`; `^### #1905 C1` | `PROGRESS.md:37` (`:36` at `481c182d`; `:38` expected after B3b); `DECISIONS.md:53` (unchanged; B3b's lines fall below it); one hit each; no `#1905 C2` heading yet |
+| pytest writes all four counters (amendment 2) | grep the vessel venv's `_pytest/junitxml.py`; grep `^name = "pytest"` in `uv.lock` | `:659-662` the `testsuite` element gets `errors`, `failures`, `skipped`, `tests` from `self.stats` and `numtests`; `:672-673` the `testsuites` root gets only `name`; `:237`, `:247` the `<skipped>` children come from the same reporter; `uv.lock:3487-3488` pytest 9.0.3 (the venv's own version not read: its dist-info Glob found nothing) |
+| `actions/cache` majors (amendment 2) | WebFetch https://github.com/actions/cache/releases (2026-12-02); the orchestrator's `gh api repos/actions/cache/releases` (input file, section C) | v5.0.0 (Node 24) to v5.1.0 (26 Jun, read-only cache handling); v6.0.0 (23 Jun, "Update packages, migrate to ESM") and v6.1.0 (26 Jun, the same read-only handling); no breaking change or runner requirement named for v6 |
 
 **Each SEARCH occurs exactly once at `8e8a2ee8`** (grep, this worktree):
 - P-1: `  pull_request:\n    branches: [main]\n\njobs:` (`ci.yml:6-9`).
@@ -1703,7 +1781,8 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 - Whether `UV_LOCKED=1` with `--frozen` on a command line errors (no workflow uses `--frozen`).
 - The vessel venv's installed versions: a shell listing of `site-packages` was denied, and the dist-info Globs found nothing. Probe B1 records them.
 - The vggface2 file's size (the release page did not render its assets).
-- `actions/cache@v5`'s exact current release: v5 exists, released 2025-12-12, and a v6 appears in mirrors. The Builder keeps v5 unless the PR's CI rejects it.
+- ~~`actions/cache@v5`'s exact current release~~ (verified in amendment 2: section 13 and section 15, item 12). The Builder keeps v5 unless the PR's CI rejects it.
+- That `ET.parse` raises `LookupError` (not `ParseError`) for the P-5 `unknown-encoding` text, whose body is an empty `testsuites`; the orchestrator reproduced it with a fuller body. P-5's case is the witness.
 - The Linux numeric difference against a Windows-made reference: measured only by the PR's run.
 
 ## License posture
@@ -1749,6 +1828,8 @@ Sources:
 8. **Cross-platform numerics.** The reference is Windows-made. Section 8, step 4 defines the triage, so nobody loosens the tolerance silently.
 9. **The weekly schedule runs on the default branch only.** A red weekly run is visible on the workflow's page, not on a PR (F13's acceptance allows either).
 10. **The interpreter prefix in a token scan (amendment 1).** A scan over a whole `uv run python -m pytest ...` command also reads python's own `-m`; the discord test scans `tokens[5:]` only, after asserting the five-token prefix. Given up, stated: a short flag with its value attached (`-mslow`, `-kfoo`) is not recognised; the guard defends good-faith edits, which use the spaced form.
+11. **The JUnit script reads counters, not test cases (amendment 2).** A `<skipped>` child under a suite whose `skipped` counter is 0, or a `tests` counter that disagrees with the number of `testcase` elements, is not seen. Given up, stated in the script's docstring: pytest writes the counters from the same reporter that writes the children (`_pytest/junitxml.py:237`, `:247`, `:659-662`), so a cross-check would defend only against a hand-made report, which can as easily drop the child. Also stated: a counter with more digits than `int()` converts (4300 by default) exits 2 through `int()`'s own `ValueError`, whose message names no file; with `PYTHONINTMAXSTRDIGITS=0` it is read as a count. No case pins it (it depends on the interpreter's setting).
+12. **`actions/cache@v5`, not `@v6` (amendment 2).** Both majors are maintained: v5.1.0 and v6.1.0 shipped the same read-only cache handling on the same day (https://github.com/actions/cache/releases). v6's only listed change is an internal ESM migration, with no input or behaviour change this job uses. Kept: `@v5`, the major the other actions here mostly use (`setup-python@v5`, `setup-uv@v5`), and the version P-9 and section 10 (l) were reviewed with. A major bump across this repository's actions is item 3's decision. P-12 checks only `actions/cache` before the `@`, so a later bump needs no test change.
 
 ## 16. Review history (append-only)
 
@@ -1762,3 +1843,43 @@ Sources:
   - *Amended lines:* P-6, the selection-flag assertion and a comment above it (`tokens` -> `tokens[5:]`). Section 7: new row C2-M10a (adds `-m "not slow"` to the discord pytest step; it is in the C2a set), since no row exercised that assertion before. Section 3, step C2a-3, and section 12, criterion 3, name C2-M10a. Section 10 (d): "among pytest's own arguments". Section 13: a row for the `uv run python -m pytest` prefix. Section 15: item 10. Test counts unchanged (28, 6, 24).
   - *Same-class sweep:* re-read P-4, P-5, the rest of P-6, P-9, P-11, P-10 and P-12 for an assertion that holds of the intent but not of the contract's own text. Nothing else found (the orchestrator's answer for this amendment lists each one).
   - No SEARCH text changed. No `UV_PIN`, `UV_JOBS`, REJECT label, timeout or cron value changed. Not run: pytest, the oracle, any script.
+- **Amendment 2 (2026-12-02, after C2a review round 1 and C2b's campaign).** Revised by `claude-architect` (headless) at the C2 branch `37288d61` (amendment 1). Inputs: `logs/architect/inputs/input-c2-findings-20261202-1049.src.md` and `review-c2a-r1.md`.
+  - *The findings (C2a round 1, gpt-6.1-sol, BLOCKED, two P3, injected-only, not regressions):* (1) `tests="-1" skipped="0"` exits 0; (2) `encoding="c2a-unknown-encoding"` exits 1 with a `LookupError` traceback. Blocking class: a claim in the candidate's text (the docstring's three exits) that its code does not support.
+  - *The orchestrator's reproductions (the oracle's script, Python 3.12.13):* control 154/0 exit 0; `-1` exit 0; suites `-5` and `10` exit 0 (`5 tests`), so a check on the total alone is not enough; `skipped="-1"` exit 1 with the skip message; unknown encoding exit 1 (traceback); `not xml <` exit 2; `tests="abc"` exit 2 through `int()`'s message, which names no file.
+  - *The survivor (C2b campaign, lanes C and D):* C2-M25 (delete the backend-name check) survived, `24 passed`. Every wrong-name case of `test_backend_rule` also had a wrong model (`chroma-default`; `local-hash`, whose `get_config()` is `{'dim': 384}`), so the model check refused it. Section 7's claim that those two cases kill C2-M25 was false.
+  - *Decision A: repair, not narrow.* Narrowing the docstring to "exit 0 when the counters sum as stated" would make a fail-open shape (a negative counter) the documented contract. The repair is one helper and one handler entry. `_count` requires each of the four counters on every suite, as a run of ASCII digits (`str.isascii() and str.isdigit()`), and names the file, the suite and the attribute (`!a`, so the message is ASCII). The handler gains `LookupError`. Rejected: a check on the total (the balanced pair passes it), and recording both as follow-ups (the claim stays false).
+  - *Decision B: add one isolating case.* `test_backend_rule[another-backend]` = `_FakeFunction("default", "multi-qa-MiniLM-L6-cos-v1")`, refused by the name rule alone; C2-M25's killer becomes it. Rejected: deleting the name rule (the name is the documented backend; the overlap holds only for today's fallbacks) and marking the row equivalent (a stated rule needs a test).
+  - *Sweep 1, the script's docstring against its code* (shapes, then what the amended code does):
+
+    | Shape | Before | After |
+    |---|---|---|
+    | negative `tests`, one suite or a balanced pair | exit 0 | exit 2 (`negative-tests`, `balanced-negative-pair`) |
+    | negative `skipped` | exit 1, the skip message | exit 2 (`negative-skipped`) |
+    | negative `failures`/`errors` | printed, ignored | exit 2 (same rule; no case: the four keys share one helper) |
+    | `""`, `" 5 "`, `"+5"`, `"1_0"`, U+FF15 (a fullwidth 5) | `""` exit 2; the others read as 5, 5, 10, 5 | exit 2 (`empty`, `whitespace`, `plus-sign`, `underscore`, `non-ascii-digit`) |
+    | `"abc"`, `"1.5"` | exit 2, message without the file | exit 2, the file and attribute named (`not-an-integer`) |
+    | an absent counter | read as 0 (an absent `skipped` gave exit 0) | exit 2 (`absent-counter`); pytest writes all four (section 13) |
+    | unknown XML encoding | exit 1, traceback | exit 2 (`unknown-encoding`) |
+    | root not `testsuite(s)`; no `testsuite` | exit 2, untested | exit 2 (`root-not-junit`, `no-testsuite`; rows C2-M16e, C2-M16f) |
+    | more digits than `int()` converts | exit 2, message without the file | unchanged; stated in the docstring and section 15, item 11 |
+    | `<skipped>` child, `skipped="0"` | exit 0 | unchanged; given up and stated (docstring, section 15, item 11) |
+    | nested suites | each summed | unchanged; with non-negative counters the sum's zero tests and the skip are exactly the per-suite ones, so the exit cannot change |
+    | a directory or unreadable path | `OSError`, exit 2 | unchanged |
+
+  - *Sweep 2, cases that violate two rules at once (C2b's tests and P-5):*
+
+    | Case | Rule it isolates |
+    |---|---|
+    | `test_backend_rule[none]` | `is None` (deleted, `None.name()` raises) |
+    | `[local-hash]`, `[chroma-default]` | none (name and model both wrong); now isolated by `[another-backend]` (name) and `[another-model]` (model, new row C2-M25a) |
+    | `test_compare_refuses` x6 | one each: `missing` and `unexpected` (deleted, `len(None)` raises), `dimension`, `not-finite` (deleted, NaN passes both bounds), `max-abs-diff` (cosine 1.0), `cosine` (diff 1e-4) |
+    | `test_reference_problems_names_one_defect` x3 | one each (the expected list is exact) |
+    | `test_cache_bound` x2 | `size > limit` (the equality boundary is untested; no row claims it) |
+    | C2-M19 (job env gains `PROBOS_EMBEDDINGS`) | two assertions kill it (the env-layer scan and the job-env equality); the scan alone guards the workflow and step layers, so new row C2-M19a mutates the workflow layer |
+    | P-5's skip, empty, sums, `missing`, `malformed` | one each |
+    | P-5's new cases | one each: every counter case breaks only the digit rule, in suite 1 only; `root-not-junit` holds a valid suite, so only the root rule refuses it |
+
+    Rules with no case at all (not this class; no row claims them): `reference_problems`' `schema`, `face_model_id`, `sentences`, `generated_with`, `rows is not an object`, `is not expected` and non-finite rules. The live reference test sees only their negatives. Considered, deferred.
+  - *Folded in:* W3's path (`rows["face:onet"][0]`, section 6); `actions/cache` facts and the reason to keep `@v5` (section 13, section 14, section 15, item 12).
+  - *Amended lines:* header (`Revised by`, estimated counts); section 3 (C2a-2, C2a-3, C2b-4, C2b-5); P-4 (docstring, `_count`, the handler, `total`); P-5 (`_report`'s annotation, `_ONE_SUITE`, `test_junit_gate_reports_an_unreadable_report` x6, new `test_junit_gate_refuses_a_counter_that_is_not_a_count` x9); P-12 (`[another-backend]`); section 6 (counts, W3); section 7 (C2-M0, C2-M25; new C2-M16a to C2-M16f, C2-M19a, C2-M25a; the rerun and stand lists); section 8 (28, 19, 25; 72 new tests); section 10 (e); section 12 (criteria 2, 3); sections 13 to 15.
+  - No SEARCH text changed (P-4, P-5 and P-12 are CREATE blocks). No `UV_PIN`, `UV_JOBS`, REJECT label, `ATOL`, `MIN_COSINE`, `CACHE_LIMIT_BYTES`, `SENTENCES`, synthetic-input formula, timeout or cron value changed. Not run: pytest, the oracle, any script.
