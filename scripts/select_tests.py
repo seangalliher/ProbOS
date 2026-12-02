@@ -1600,8 +1600,21 @@ class TestMap:
 def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
     """Parse a map file. Any failure is a ``map-missing`` input, never a crash."""
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = path.read_bytes()
+    except OSError as exc:
+        return None, [f"{path.as_posix()}: unreadable test map: {exc}"]
+    return parse_map(data, path)
+
+
+def parse_map(data: bytes, path: Path) -> tuple[TestMap | None, list[str]]:
+    """Parse a map's bytes, read from ``path`` (named in the messages).
+
+    AD-1391 S2b P-22a (D21): a caller that has checked the bytes against a
+    digest parses those same bytes, never the file again. Any failure, bytes
+    that are not UTF-8 included, is a ``map-missing`` input, never a crash."""
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return None, [f"{path.as_posix()}: unreadable test map: {exc}"]
     if not isinstance(payload, dict):
         return None, [f"{path.as_posix()}: test map is not a JSON object"]
@@ -2337,17 +2350,48 @@ def capture_workers(charge: float | None) -> int | None:
     return None
 
 
-def directory_bytes(path: Path) -> int:
-    """The bytes of every file under ``path``. A file removed during the walk
-    is skipped: it no longer takes space."""
+#: AD-1391 S2b P-21a: the scratch walk calls its check again after every this
+#: many directory entries (files and directories alike), so a limit crossed
+#: during a long walk is judged within that many entries, however many files
+#: the directory holds.
+SCRATCH_WALK_CHECK_ENTRIES = 1_000
+
+
+def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple[int, str]:
+    """The bytes of every file under ``path`` and ``""``; or, when ``check``
+    returns a reason during the walk, the bytes counted so far and that reason.
+
+    AD-1391 S2b P-21a: one ``os.scandir`` per directory, each size taken from
+    its entry (``DirEntry.stat(follow_symlinks=False)``, which on Windows needs
+    no system call: the listing carries it), and ``check`` called after every
+    ``SCRATCH_WALK_CHECK_ENTRIES`` entries. A link or a junction is counted as
+    itself and never followed. A file or directory removed during the walk, or
+    one that cannot be listed, is skipped: it no longer takes space, or cannot
+    be measured."""
+    every = SCRATCH_WALK_CHECK_ENTRIES
     total = 0
-    for root, _directories, files in os.walk(path):
-        for name in files:
-            try:
-                total += (Path(root) / name).stat().st_size
-            except OSError:
-                continue
-    return total
+    entries = 0
+    pending = [path]
+    while pending:
+        try:
+            listing = os.scandir(pending.pop())
+        except OSError:
+            continue
+        with listing:
+            for entry in listing:
+                entries += 1
+                if check is not None and entries % every == 0:
+                    reason = check()
+                    if reason:
+                        return total, reason
+                try:
+                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                        pending.append(Path(entry.path))
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    return total, ""
 
 
 def write_capture_hook(directory: Path) -> None:
@@ -2479,10 +2523,9 @@ class _Watch:
     charge_peak: float | None = None
     scratch_peak: int = 0
 
-    def stop_reason(self) -> str:
-        # S2b P-18d: the deadline and the commit charge are judged before the
-        # scratch directory is walked (one ``stat`` per file), so the walk
-        # never delays either of them.
+    def _time_or_charge(self) -> str:
+        """The deadline's or the commit charge's reason to stop, or ``""``; the
+        charge read is kept as a peak (S2b P-21b)."""
         charge = self.charge()
         if charge is not None:
             self.charge_peak = max(self.charge_peak or 0.0, charge)
@@ -2493,8 +2536,22 @@ class _Watch:
                 f"the commit charge reached {charge:.1f}% of the limit, at or over "
                 f"{self.limits.max_commit_percent:.1f}%"
             )
-        size = directory_bytes(self.scratch)
+        return ""
+
+    def stop_reason(self) -> str:
+        # S2b P-18d, P-21b: the deadline and the commit charge are judged
+        # before the scratch directory is walked and again after every
+        # ``SCRATCH_WALK_CHECK_ENTRIES`` entries of the walk, so a crossing
+        # during a walk is judged within that many entries, however many files
+        # the directory holds. A walk stopped early still records the bytes it
+        # counted, a lower bound, as the peak.
+        reason = self._time_or_charge()
+        if reason:
+            return reason
+        size, reason = directory_bytes(self.scratch, self._time_or_charge)
         self.scratch_peak = max(self.scratch_peak, size)
+        if reason:
+            return reason
         if size > self.limits.max_scratch_bytes:
             return (
                 f"the scratch directory holds {size} bytes, over "
@@ -3024,13 +3081,18 @@ def capture_map(
             tracked=tracked,
             windows=sys.platform == "win32",
         )
-    figures["audit"] = evidence.census
-    # S2b P-18g: the stop rules hold through the analysis too (it runs in this
-    # process and cannot be interrupted, so a capture past a limit here writes
-    # no map), and the checkout must still be the one the passes measured.
-    late = watch.stop_reason()
-    if late:
-        return finish(None, [f"{CAPTURE_STOPPED_PREFIX}after the analysis: {late}"])
+        figures["audit"] = evidence.census
+        # S2b P-18g, P-21c: the stop rules hold through the analysis too (it
+        # runs in this process and cannot be interrupted, so a capture past a
+        # limit here writes no map). They are judged here, right after the
+        # analysis and before the scratch directory is deleted, so the scratch
+        # rule walks the directory the passes filled and no rule is read
+        # during its deletion.
+        late = watch.stop_reason()
+        if late:
+            return finish(None, [f"{CAPTURE_STOPPED_PREFIX}after the analysis: {late}"])
+    # The checkout must still be the one the passes measured; this needs no
+    # scratch directory.
     moved = checkout_change(repo_root, head=head, tree=head_tree)
     if moved:
         return finish(None, [moved])
@@ -3093,8 +3155,18 @@ def receipt_problems(receipt: Path, *, commit: str, tree: str) -> list[str]:
     """Why ``receipt`` is not a green full-gate receipt of ``commit`` and ``tree``
     (``run_test_gate._write_success_receipt``'s schema 1); ``[]`` when it is."""
     try:
-        payload = json.loads(receipt.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = receipt.read_bytes()
+    except OSError as exc:
+        return [f"{receipt}: unreadable receipt: {exc}"]
+    return receipt_bytes_problems(data, receipt=receipt, commit=commit, tree=tree)
+
+
+def receipt_bytes_problems(data: bytes, *, receipt: Path, commit: str, tree: str) -> list[str]:
+    """:func:`receipt_problems` for bytes already read from ``receipt`` (S2b
+    P-22b, D21): a caller that hashes a receipt judges the same bytes."""
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f"{receipt}: unreadable receipt: {exc}"]
     if not isinstance(payload, dict) or payload.get("schema_version") != 1:
         return [f"{receipt}: not a schema-1 full-gate receipt"]
@@ -3154,26 +3226,45 @@ def read_vouch(store: Path) -> tuple[dict[str, Any] | None, list[str]]:
     return payload, problems
 
 
-def vouch_problems(store: Path, vouch: Mapping[str, Any]) -> list[str]:
-    """Whether the vouched map and receipt are still the bytes the vouch names,
-    and the receipt still a green receipt of the vouched commit and tree."""
+def vouched_map_bytes(store: Path, vouch: Mapping[str, Any]) -> tuple[bytes | None, list[str]]:
+    """The vouched map's bytes, and why they or the vouched receipt no longer
+    match the vouch, or the receipt is no longer a green receipt of the
+    vouched commit and tree; the bytes are ``None`` when the map cannot be read.
+
+    AD-1391 S2b P-22c (D21): each file is read once. The map's digest is taken
+    from the bytes returned, which the caller parses; the receipt's digest and
+    its verdict are taken from one read too. So the bytes used are the bytes
+    checked, whatever replaces either file meanwhile."""
     problems: list[str] = []
     map_path = store / vouch["map"]
+    map_data: bytes | None = None
     try:
-        if _sha256_file(map_path) != vouch["map_sha256"]:
-            problems.append(f"{map_path}: the map is not the vouched one")
+        map_data = map_path.read_bytes()
     except OSError as exc:
         problems.append(f"{map_path}: unreadable map: {exc}")
+    else:
+        if _sha256(map_data) != vouch["map_sha256"]:
+            problems.append(f"{map_path}: the map is not the vouched one")
     receipt = Path(vouch["receipt"])
     try:
-        changed = _sha256_file(receipt) != vouch["receipt_sha256"]
+        receipt_data = receipt.read_bytes()
     except OSError as exc:
         problems.append(f"{receipt}: unreadable receipt: {exc}")
     else:
-        if changed:
+        if _sha256(receipt_data) != vouch["receipt_sha256"]:
             problems.append(f"{receipt}: the receipt is not the vouched one")
-        problems.extend(receipt_problems(receipt, commit=vouch["commit"], tree=vouch["tree"]))
-    return problems
+        problems.extend(
+            receipt_bytes_problems(
+                receipt_data, receipt=receipt, commit=vouch["commit"], tree=vouch["tree"]
+            )
+        )
+    return map_data, problems
+
+
+def vouch_problems(store: Path, vouch: Mapping[str, Any]) -> list[str]:
+    """Whether the vouched map and receipt are still the bytes the vouch names,
+    and the receipt still a green receipt of the vouched commit and tree."""
+    return vouched_map_bytes(store, vouch)[1]
 
 
 def load_vouched_map(
@@ -3189,7 +3280,9 @@ def load_vouched_map(
     if vouch is None or problems:
         return None, problems, None
     map_path = store / vouch["map"]
-    problems = vouch_problems(store, vouch)
+    # S2b P-22d (D21): the map is read once; its digest is checked and the
+    # same bytes are parsed, so a file replaced after the check is never read.
+    map_data, problems = vouched_map_bytes(store, vouch)
     vouched_at = datetime.fromisoformat(vouch["vouched_at"])
     age = now - vouched_at
     if age < timedelta(0):
@@ -3199,9 +3292,9 @@ def load_vouched_map(
             f"{map_path}: last vouched at {vouch['vouched_at']}, more than "
             f"{MAP_FRESH_FOR.total_seconds() / 3600:g} h ago"
         )
-    if problems:
+    if problems or map_data is None:
         return None, problems, map_path
-    test_map, errors = load_map(map_path)
+    test_map, errors = parse_map(map_data, map_path)
     if test_map is None:
         return None, errors, map_path
     if (test_map.base_commit, test_map.base_tree) != (vouch["commit"], vouch["tree"]):

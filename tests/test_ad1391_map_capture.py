@@ -909,13 +909,21 @@ def test_contexts_are_read_by_the_recorded_name(tmp_path: Path) -> None:
     data = coverage.CoverageData(basename=str(data_file))
     data.set_context("tests/test_a.py::test_x[1]|run")
     data.add_lines({"src\\probos\\alpha.py": [1, 2], "tests\\test_a.py": [1, 2]})
+    # Round 2 (A5): the unparametrized ``test_y|setup`` context is the one that separates the node id
+    # from the recorded context name: in ``test_x[1]|run`` the ``[`` cut of ``context_for_node`` already
+    # removes the phase suffix, so a mutant that read the node id passed this test on M3.
+    data.set_context("tests/test_a.py::TestK::test_y|setup")
+    data.add_lines({"src\\probos\\alpha.py": [3]})
     data.set_context("")
     data.add_lines({"src\\probos\\beta.py": [1]})
     data.write()
     data.close()
 
     contexts, measured = select_tests.contexts_from_coverage(data_file, tmp_path)
-    assert contexts == {"tests.test_a.test_x": {"src/probos/alpha.py"}}
+    assert contexts == {
+        "tests.test_a.test_x": {"src/probos/alpha.py"},
+        "tests.test_a.TestK.test_y": {"src/probos/alpha.py"},
+    }
     assert measured == {"src/probos/alpha.py", "src/probos/beta.py"}
 
 
@@ -1893,12 +1901,11 @@ class _CalmThen:
 
 @pytest.mark.process_timing(reason="a pass's child must start and exit inside one poll interval")
 @pytest.mark.parametrize(
-    ("limits", "later", "code", "never_launched", "reason", "charge_peak"),
+    ("limits", "later", "never_launched", "reason", "charge_peak"),
     [
         pytest.param(
             select_tests.CaptureLimits(timeout_seconds=0.0, poll_seconds=0.2),
             CALM,
-            "open({marker!r}, 'w').close()",
             True,
             "ran past",
             CALM,
@@ -1907,7 +1914,6 @@ class _CalmThen:
         pytest.param(
             select_tests.CaptureLimits(timeout_seconds=60.0, poll_seconds=30.0),
             95.0,
-            "pass",
             False,
             "commit charge",
             95.0,
@@ -1917,25 +1923,35 @@ class _CalmThen:
 )
 def test_a_pass_is_judged_before_launch_and_after_exit(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     limits: Any,
     later: float,
-    code: str,
     never_launched: bool,
     reason: str,
     charge_peak: float,
 ) -> None:
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    marker = tmp_path / "launched"
     watch = select_tests._Watch(
         deadline=time.monotonic() + limits.timeout_seconds,
         limits=limits,
         scratch=scratch,
         charge=_CalmThen(later),
     )
+    launched: list[Any] = []
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        launched.append(args)
+        raise AssertionError("a pass was launched after its deadline")
+
+    # Round 2 (A5): [before-launch] used to plant a marker file that the child had to create; on M3 the
+    # 0.2 s poll killed a launched child before it wrote the marker in 1 of 6 mutant runs. With the spy no
+    # process starts in this case under the contract or any mutant, so the case cannot race.
+    if never_launched:
+        monkeypatch.setattr(select_tests.subprocess, "Popen", refuse)
     started = time.monotonic()
     result_code, stopped = select_tests.run_capture_pass(
-        [sys.executable, "-c", code.format(marker=str(marker))],
+        [sys.executable, "-c", "pass"],
         cwd=tmp_path,
         environment=dict(os.environ),
         log=tmp_path / "pass.log",
@@ -1946,8 +1962,7 @@ def test_a_pass_is_judged_before_launch_and_after_exit(
     assert result_code is None
     assert reason in stopped
     assert watch.charge_peak == charge_peak
-    if never_launched:
-        assert not marker.exists()
+    assert launched == []
 
 
 @pytest.mark.parametrize(
@@ -1969,9 +1984,10 @@ def test_the_stop_rules_judge_time_and_charge_before_the_scratch_walk(
 ) -> None:
     calls: list[Path] = []
 
-    def walk(path: Path) -> int:
+    def walk(path: Path, check: Callable[[], str] | None = None) -> tuple[int, str]:
+        # Round 2: the signature of P-21a; the earlier ``walk(path) -> 0`` fails on P-21b's call.
         calls.append(path)
-        return 0
+        return 0, ""
 
     monkeypatch.setattr(select_tests, "directory_bytes", walk)
     watch = select_tests._Watch(
@@ -2193,3 +2209,292 @@ def test_a_capture_is_judged_again_after_its_analysis(
     assert not output.exists()
     figures = json.loads(census.read_text(encoding="utf-8"))
     assert "audit" in figures
+
+
+def _scratch_tree(root: Path) -> Path:
+    """15 bytes in 7 directory entries (5 files, 2 directories): ``a`` (1), ``b`` (2), ``sub/c`` (3),
+    ``sub/d`` (4) and ``sub/deeper/e`` (5)."""
+    for name, size in (("a", 1), ("b", 2), ("sub/c", 3), ("sub/d", 4), ("sub/deeper/e", 5)):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+    return root
+
+
+def _swap_on_second_read(
+    monkeypatch: pytest.MonkeyPatch, target: Path, replacement: Path
+) -> Callable[[], int]:
+    """Make ``replacement`` replace ``target`` just before ``target`` is opened for reading a second time;
+    the returned callable gives the number of times ``target`` has been opened for reading."""
+    original = Path.open
+    key = os.path.normcase(os.path.abspath(target))
+    counts: dict[str, int] = {}
+
+    def swapping(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if "r" in mode:
+            name = os.path.normcase(os.path.abspath(self))
+            counts[name] = counts.get(name, 0) + 1
+            if name == key and counts[name] == 2:
+                os.replace(replacement, target)
+        return original(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", swapping)
+    return lambda: counts.get(key, 0)
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+def test_the_rules_after_the_analysis_are_read_before_the_scratch_is_deleted(
+    planted_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Path] = []
+    original = select_tests.read_audit_records
+
+    def wrapper(*arguments: Any, **keywords: Any) -> Any:
+        seen.append(Path(arguments[0]))
+        return original(*arguments, **keywords)
+
+    monkeypatch.setattr(select_tests, "read_audit_records", wrapper)
+    # It crosses only once the scratch directory is gone: a rule read after the deletion would stop the capture.
+    charge: Callable[[], float] = lambda: 95.0 if seen and not seen[0].exists() else CALM
+    output, census = tmp_path / "map.json", tmp_path / "census.json"
+
+    destination, errors = select_tests.capture_map(
+        repo_root=planted_repo,
+        targets=["tests"],
+        output=output,
+        census=census,
+        workers=1,
+        limits=select_tests.CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0),
+        charge=charge,
+    )
+
+    assert (destination, errors) == (output, [])
+    assert output.is_file()
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert figures["charge_peak"] == CALM
+
+
+@pytest.mark.parametrize("refused", [pytest.param(True, id="refused"), pytest.param(False, id="accepted")])
+def test_a_refused_hook_registration_ends_its_process(tmp_path: Path, refused: bool) -> None:
+    audit = _capture_audit_under_test
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+    root = tmp_path / "repo"
+    root.mkdir()
+    records = tmp_path / "rec"
+    records.mkdir()
+    environment = select_tests.capture_environment(
+        os.environ, hook_dir=hook_dir, records=records, repo_root=root, pass_name="pass-1"
+    )
+    first_hook = (
+        "def first(event, args):\n    if event == 'sys.addaudithook':\n        raise RuntimeError('refused by policy')\n"
+        if refused
+        else "def first(event, args):\n    return None\n"
+    )
+    module = select_tests.CAPTURE_AUDIT_MODULE
+    code = f"import sys\n{first_hook}sys.addaudithook(first)\nimport {module}\n{module}.install()\nprint('ran')\n"
+
+    completed = subprocess.run(
+        [sys.executable, "-S", "-c", code],
+        env=environment,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+
+    (record_file,) = sorted(records.glob("*.jsonl"))
+    rows = _read_records(record_file)
+    if refused:
+        assert completed.returncode == audit.INSTALL_FAILED_EXIT
+        assert "ran" not in completed.stdout
+        assert "the audit hook was not installed" in completed.stderr
+        assert [row["k"] for row in rows] == ["start", "error"]
+        assert rows[0]["p"] == "pass-1"
+        # The acknowledgement fired, not the refusal itself: CPython suppressed that (D19).
+        assert rows[1]["x"].startswith("install: RuntimeError")
+        assert "did not add the hook" in rows[1]["x"]
+        evidence = select_tests.read_audit_records(records, passes=["pass-1"], tracked=[], windows=ON_WINDOWS)
+        assert evidence.data_readers is None
+        assert evidence.census["problem_count"] == 1
+    else:
+        assert completed.returncode == 0, completed.stderr
+        assert "ran" in completed.stdout
+        assert [row["k"] for row in rows] == ["start"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param("complete", id="complete"),
+        pytest.param("stopped", id="stopped"),
+        pytest.param("no-check", id="no-check"),
+        pytest.param("missing", id="missing"),
+    ],
+)
+def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)
+    scratch = _scratch_tree(tmp_path / "scratch")
+    calls: list[int] = []
+
+    def check() -> str:
+        calls.append(1)
+        return "stop" if case == "stopped" else ""
+
+    if case == "complete":
+        assert select_tests.directory_bytes(scratch, check) == (15, "")
+        assert len(calls) == 3
+    elif case == "stopped":
+        size, reason = select_tests.directory_bytes(scratch, check)
+        assert reason == "stop"
+        assert size < 15
+        assert len(calls) == 1
+    elif case == "no-check":
+        assert select_tests.directory_bytes(scratch) == (15, "")
+    else:
+        assert select_tests.directory_bytes(tmp_path / "absent", check) == (0, "")
+        assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("crosses", "reason", "charge_calls"),
+    [
+        pytest.param(True, "commit charge", 2, id="during-walk"),
+        pytest.param(False, "", 4, id="calm"),
+    ],
+)
+def test_a_limit_crossed_during_the_scratch_walk_is_judged_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crosses: bool, reason: str, charge_calls: int
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)
+    calls: list[int] = []
+
+    def stub() -> float:
+        calls.append(1)
+        return 95.0 if crosses and len(calls) > 1 else CALM
+
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + 60.0,
+        limits=select_tests.CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0),
+        scratch=_scratch_tree(tmp_path / "scratch"),
+        charge=stub,
+    )
+
+    stopped = watch.stop_reason()
+
+    assert len(calls) == charge_calls
+    if crosses:
+        assert reason in stopped
+        assert watch.charge_peak == 95.0
+        assert watch.scratch_peak < 15
+    else:
+        assert stopped == ""
+        assert watch.scratch_peak == 15
+
+
+@pytest.mark.parametrize("swapped", ["map-swapped", "receipt-swapped"])
+def test_the_vouched_map_is_judged_and_parsed_from_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: str
+) -> None:
+    published = _Published(tmp_path)
+    if swapped == "map-swapped":
+        replacement = _write_map(
+            tmp_path / "swap.json",
+            commit=COMMIT,
+            tree=TREE,
+            contexts={"tests.test_a.test_x": ["src/probos/alpha.py"]},
+        )
+        target = published.map_path
+    else:
+        replacement = _write_receipt(
+            tmp_path / "swap.json", commit=COMMIT, tree=TREE, pytest_exit_code=1
+        )
+        target = published.receipt
+    count = _swap_on_second_read(monkeypatch, target, replacement)
+
+    test_map, errors, _path = select_tests.load_vouched_map(published.store, now=FIXED)
+
+    # Before P-22 the map was hashed and then parsed from a second read (the swapped map loaded under the
+    # first map's vouch) and the receipt was hashed and then judged from a second read (the store was refused).
+    assert errors == []
+    assert test_map is not None and test_map.contexts == {}
+    assert count() == 1
+
+
+@pytest.mark.parametrize("bytes_case", ["other-bytes", "same-bytes"])
+def test_a_stored_map_name_is_written_once(tmp_path: Path, bytes_case: str) -> None:
+    published = _Published(tmp_path)
+    before = _snapshot(published.store)
+    publish = _testmap_store_under_test.publish
+    if bytes_case == "other-bytes":
+        other = _write_map(
+            tmp_path / "other.json",
+            commit=COMMIT,
+            tree=TREE,
+            contexts={"tests.test_a.test_x": ["src/probos/alpha.py"]},
+        )
+        with pytest.raises(ValueError, match="already holds another map"):
+            publish(
+                published.store,
+                map_source=other,
+                commit=COMMIT,
+                tree=TREE,
+                receipt=published.receipt,
+                now=FIXED,
+            )
+    else:
+        result = publish(
+            published.store,
+            map_source=tmp_path / "source-map.json",
+            commit=COMMIT,
+            tree=TREE,
+            receipt=published.receipt,
+            now=FIXED,
+        )
+        assert result == (published.map_path, published.vouched_at)
+    assert _snapshot(published.store) == before
+
+
+@pytest.mark.parametrize("swapped", ["map-source-swapped", "receipt-swapped"])
+def test_publish_validates_stores_and_hashes_the_bytes_of_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: str
+) -> None:
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=COMMIT, tree=TREE)
+    source = _write_map(tmp_path / "source-map.json", commit=COMMIT, tree=TREE)
+    if swapped == "map-source-swapped":
+        target = source
+        replacement = _write_map(tmp_path / "swap.json", commit=OTHER_COMMIT, tree=OTHER_TREE)
+    else:
+        target = receipt
+        replacement = _write_receipt(
+            tmp_path / "swap.json", commit=COMMIT, tree=TREE, pytest_exit_code=1
+        )
+    expected = target.read_bytes()
+    count = _swap_on_second_read(monkeypatch, target, replacement)
+
+    stored, _moment = _testmap_store_under_test.publish(
+        tmp_path / "store", map_source=source, commit=COMMIT, tree=TREE, receipt=receipt, now=FIXED
+    )
+
+    vouch = json.loads((tmp_path / "store" / "current.json").read_text(encoding="utf-8"))
+    if swapped == "map-source-swapped":
+        assert stored.read_bytes() == expected
+        assert vouch["map_sha256"] == hashlib.sha256(expected).hexdigest()
+    else:
+        assert vouch["receipt_sha256"] == hashlib.sha256(expected).hexdigest()
+    assert count() == 1
+
+
+def test_a_map_that_is_not_utf8_is_map_missing(tmp_path: Path) -> None:
+    path = tmp_path / "map.json"
+    path.write_bytes(b'{"contexts": {"\xff": []}}')
+
+    for loaded, errors in (select_tests.load_map(path), select_tests.parse_map(path.read_bytes(), path)):
+        # Before P-22a, ``load_map`` raised ``UnicodeDecodeError``.
+        assert loaded is None
+        assert len(errors) == 1 and "unreadable test map" in errors[0]

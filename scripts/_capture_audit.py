@@ -14,7 +14,8 @@ Records: ``start`` (this process's token ``t``, the token it inherited ``p``),
 reading it ``r``, or ``""``: doubt), ``spawn`` (a process-creation event ``e``
 and its program ``prog``), ``error`` (the hook failed, or could not be
 installed; the capture then has no open-tracking evidence). A process whose
-hook cannot be installed does not run on: it exits with
+hook cannot be installed, or does not answer ``INSTALLED_EVENT`` after its
+registration (S2b P-23c), does not run on: it exits with
 ``INSTALL_FAILED_EXIT`` before any code of its own (S2b P-19c).
 """
 
@@ -53,6 +54,11 @@ UNKNOWN_PROGRAM = "?"
 #: The exit status of a process whose hook could not be installed (S2b P-19c):
 #: it ends before running any code of its own, so it opens nothing unrecorded.
 INSTALL_FAILED_EXIT = 86
+#: The audit event ``install`` raises right after adding the hook; only this
+#: hook answers it (S2b P-23c, D19). An earlier audit hook can refuse the
+#: registration without ``sys.addaudithook`` raising, so the answer, not the
+#: absence of an exception, shows the hook was added.
+INSTALLED_EVENT = "probos.capture.installed"
 #: Not counted (not in ``SPAWN_EVENTS``) and never recorded: it names the
 #: program of the ``_winapi.CreateProcess`` event that the same frame raises
 #: next on the same thread (S2b D15). ``subprocess`` raises it with the final
@@ -180,6 +186,9 @@ def _write(record: dict[str, object]) -> None:
 
 def _hook(event: str, args: tuple[object, ...]) -> None:
     if event != "open" and event != POPEN_EVENT and event not in SPAWN_EVENTS:
+        if event == INSTALLED_EVENT and len(args) == 1 and isinstance(args[0], list):
+            # S2b P-23b: the answer ``install`` waits for (D19).
+            args[0].append(_token)
         return
     if getattr(_state, "busy", False):
         return
@@ -239,6 +248,16 @@ def install() -> None:
             finally:
                 os.close(outer)
         sys.addaudithook(_hook)
+        # S2b P-23c (D19): ``sys.addaudithook`` returns without adding the hook
+        # when an earlier audit hook refuses it with an exception CPython
+        # suppresses, so no exception is no proof. The hook must answer this
+        # event, or the process ends below like any other failed install.
+        heard: list[str] = []
+        sys.audit(INSTALLED_EVENT, heard)
+        if heard != [token]:
+            raise RuntimeError(
+                "sys.addaudithook did not add the hook: an earlier audit hook refused it"
+            )
     except Exception as exc:
         # S2b P-19c: fail closed. ``site`` catches an exception from
         # ``sitecustomize`` and runs the program on, which would leave a

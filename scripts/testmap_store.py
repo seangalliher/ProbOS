@@ -15,9 +15,14 @@ One writer at a time, by the caller (S2b D20): :func:`publish` and :func:`revouc
 lock of their own. Their only caller is ``CaptureHook``, which the nightly's run stage calls
 while it holds ``nightly.lock``, and ``publish`` also runs under the gate lock. A second
 writer at the same moment needs a second nightly (another ``--state-root``, or another
-clone's nightly on this host, which shares the store); at worst its re-vouch writes back
-the vouch it read, which names a map still stored (``prune`` keeps the newest
-``MAPS_KEPT``), still bound and still green. Recorded as S2b-R3.
+clone's nightly on this host, which shares the store). Its worst case: a re-vouch that
+checked the vouch before a publish replaced it writes the older vouch back, and when that
+publish pruned the map the older vouch names, the selector refuses the store (an
+unreadable map: fail-broad) until the next publish; and of two publishes of one commit in
+one second, the second is refused (a stored name is written once, D21). No interleaving
+makes the selector use a map other than the one the vouch names, bound to its receipt: it
+reads each file once and parses the bytes it checked (``select_tests.load_vouched_map``).
+Recorded as S2b-R3.
 """
 
 from __future__ import annotations
@@ -91,6 +96,33 @@ def _write_atomic(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _store_new(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` once (S2b P-24b, D21): created exclusively and
+    written in full before any vouch names it, never replaced. ``ValueError``
+    when ``path`` already holds other bytes; nothing is written when it holds
+    exactly ``data``. A file this call created and could not finish is removed."""
+    try:
+        handle = path.open("xb")
+    except FileExistsError:
+        try:
+            existing = path.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"{path.name} already exists and cannot be read: {exc}") from exc
+        if existing != data:
+            raise ValueError(
+                f"{path.name} already holds another map; a stored name is written once"
+            )
+        return
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _write_vouch(store: Path, vouch: Mapping[str, Any]) -> None:
     data = (json.dumps(dict(vouch), indent=2, sort_keys=True) + "\n").encode("utf-8")
     _write_atomic(store / selector.VOUCH_NAME, data)
@@ -119,22 +151,28 @@ def publish(
     captured on ``commit`` and ``tree``, or ``receipt`` is not their green full receipt.
     The map is written before the vouch, so a reader sees the old vouch or the new one.
     """
-    size = map_source.stat().st_size
+    # S2b P-24c (D21): each input is read once; the bytes validated are the
+    # bytes stored and hashed into the vouch.
+    try:
+        data = map_source.read_bytes()
+        receipt_data = receipt.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"an input could not be read: {exc}") from exc
+    size = len(data)
     if size > selector.MAP_MAX_BYTES:
         raise ValueError(f"the map is {size} bytes, over {selector.MAP_MAX_BYTES}")
-    test_map, errors = selector.load_map(map_source)
+    test_map, errors = selector.parse_map(data, map_source)
     if test_map is None:
         raise ValueError("; ".join(errors))
     if (test_map.base_commit, test_map.base_tree) != (commit, tree):
         raise ValueError(f"the map's base {test_map.base_commit} is not the night's commit {commit}")
-    problems = selector.receipt_problems(receipt, commit=commit, tree=tree)
+    problems = selector.receipt_bytes_problems(receipt_data, receipt=receipt, commit=commit, tree=tree)
     if problems:
         raise ValueError("; ".join(problems))
     store.mkdir(parents=True, exist_ok=True)
     stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     name = f"testmap-{stamp}-{commit[:12]}.json"
-    data = map_source.read_bytes()
-    _write_atomic(store / name, data)
+    _store_new(store / name, data)
     moment = _iso(now)
     _write_vouch(
         store,
@@ -145,7 +183,7 @@ def publish(
             "commit": commit,
             "tree": tree,
             "receipt": str(receipt.resolve()),
-            "receipt_sha256": _sha256_bytes(receipt.read_bytes()),
+            "receipt_sha256": _sha256_bytes(receipt_data),
             "captured_at": moment,
             "vouched_at": moment,
         },
