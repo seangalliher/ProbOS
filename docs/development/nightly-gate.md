@@ -28,6 +28,8 @@ D:\ProbOS\.venv\Scripts\python.exe D:\ProbOS-worktrees\nightly\scripts\nightly_s
 | A crash of the run stage | `%LOCALAPPDATA%\ProbOS-gate\nightly\nightly-launch.log` (its console) |
 | The two nightly locks | `launch.lock` (the launcher) and `nightly.lock` (the run stage), beside the record |
 | The gate lock | `D:\ProbOS\.git\probos-test-gate.lock`, shared by every worktree of `D:\ProbOS` |
+| The test map | `%LOCALAPPDATA%\ProbOS-gate\maps\` (the newest maps and `current.json`, the vouch that binds the newest one to its commit and green receipt; usable for 28 hours after its last vouch) |
+| The map capture's figures | `testmap-census.json` in each green night's archive |
 
 A lane that moves to a separate clone has its own gate lock and no longer waits for the nightly, nor the nightly for it.
 
@@ -75,7 +77,7 @@ Why these settings:
 Start-ScheduledTask -TaskName 'ProbOS nightly gate'
 ```
 
-The night starts at once if the gate lock is free and takes about 40 minutes. While it runs, `Get-ScheduledTaskInfo -TaskName 'ProbOS nightly gate'` shows `LastTaskResult` 267009 (running). When it finishes, `LastTaskResult` is 0 and the status command above prints `nightly: green ... trigger=scheduled ... map=not-built`. A first night that is red follows the red procedure below; an error night prints its reason, and `nightly-gate.log` has the detail.
+The night starts at once if the gate lock is free and takes about 40 minutes. While it runs, `Get-ScheduledTaskInfo -TaskName 'ProbOS nightly gate'` shows `LastTaskResult` 267009 (running). When it finishes, `LastTaskResult` is 0 and the status command above prints `nightly: green ... trigger=scheduled ... map=captured` (after a green gate the night holds the gate lock while it captures the test map, which takes up to an hour more; `map=refused` or `map=error` with its reason leaves the night green). A first night that is red follows the red procedure below; an error night prints its reason, and `nightly-gate.log` has the detail.
 
 **The task's last result** is the script's exit code, never the verdict: **0** a night was recorded (read the verdict with the status command), **2** no `LOCALAPPDATA` and no `--state-root`, or a bad argument, **4** another launcher or nightly was running, **6** the record could not be written (see `nightly-gate.log`), **1** an unexpected fault: its traceback is in `nightly-gate.log` once the script has opened it (for the run stage, its console is in `nightly-launch.log` too).
 

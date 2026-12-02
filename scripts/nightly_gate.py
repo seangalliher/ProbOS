@@ -12,7 +12,8 @@ night through ``scripts/nightly_status.py``:
   because the lock was held or another pytest was running is busy, and polling goes on. A night
   with no admitted run before the deadline is ``skipped``.
 * A green night archives the receipt, manifest, JUnit report and collection artefact under
-  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (``NoMapHook`` until AD-1391 S2).
+  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (AD-1391 S2b's capture,
+  ``scripts/testmap_store.py``).
 * The record is appended to the ledger, then written to ``status.json``, while ``nightly.lock`` is
   held, so two nightlies never write the record at once.
 
@@ -154,7 +155,7 @@ class MapHook(Protocol):
 
 
 class NoMapHook:
-    """Until AD-1391 S2 builds the capture: every night records ``not-built``."""
+    """A hook that captures nothing: every night records ``not-built`` (tests)."""
 
     def capture(self, *, commit: str, tree: str | None, receipt: Path, archive_dir: Path) -> Any:
         return ns.NOT_BUILT
@@ -164,8 +165,18 @@ class NoMapHook:
 
 
 def default_map_hook() -> MapHook:
-    """The hook the nightly calls. AD-1391 S2 replaces this body, and nothing else."""
-    return NoMapHook()
+    """The hook the nightly calls: AD-1391 S2b's capture (``scripts/testmap_store.py``).
+
+    It captures in this script's own checkout, which the launcher put on the night's commit,
+    and refuses any other commit. Its outcomes are this module's ``MapOutcome`` class.
+    """
+    store = _load("_nightly_gate_map_store", _SCRIPTS / "testmap_store.py")
+    return store.CaptureHook(
+        repo_root=_SCRIPTS.parent,
+        store=store.default_store(os.environ),
+        outcome=ns.MapOutcome,
+        lock_factory=_gate_module().GateLock,
+    )
 
 
 def refuse_unsafe_git(args: Sequence[str]) -> None:

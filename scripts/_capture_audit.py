@@ -1,0 +1,190 @@
+"""AD-1391 S2b (#1968): the map capture's audit hook.
+
+The capture (``scripts/select_tests.py --capture-map``) copies this file into
+its scratch directory as ``_probos_capture_audit.py`` beside a generated
+``sitecustomize.py`` and puts that directory first on ``PYTHONPATH``. Every
+Python process of the capture that keeps that environment, and is not started
+with ``-I``, ``-E`` or ``-S``, imports it at start and calls :func:`install`.
+
+Standard library only. Each record is one JSON line written with one
+``os.write`` on a descriptor opened before the hook is added: an open is
+recorded before it happens, and a killed process keeps every record it wrote.
+Records: ``start`` (this process's token ``t``, the token it inherited ``p``),
+``open`` (a repository path that is not Python source ``f``, and the test file
+reading it ``r``, or ``""``: doubt), ``spawn`` (a process-creation event ``e``
+and its program ``prog``), ``error`` (the hook failed; the capture then has no
+open-tracking evidence).
+"""
+
+from __future__ import annotations
+
+import json
+import ntpath
+import os
+import sys
+import threading
+
+RECORDS_VARIABLE = "PROBOS_CAPTURE_RECORDS"
+ROOT_VARIABLE = "PROBOS_CAPTURE_ROOT"
+TOKEN_VARIABLE = "PROBOS_CAPTURE_TOKEN"
+CONTEXT_VARIABLE = "PROBOS_CAPTURE_CONTEXT"
+#: Every enclosing capture, a JSON list of ``[records directory, token]``
+#: pairs (S2b D6): the inner root writes one start record into each, naming
+#: that token, then drops the variable.
+OUTER_VARIABLE = "PROBOS_CAPTURE_OUTER"
+#: The audit events that start a process. ``subprocess.Popen`` is not one: on
+#: Windows it raises ``_winapi.CreateProcess`` as well, which is counted.
+SPAWN_EVENTS: frozenset[str] = frozenset(
+    {
+        "_winapi.CreateProcess",
+        "os.system",
+        "os.spawn",
+        "os.exec",
+        "os.startfile",
+        "os.posix_spawn",
+    }
+)
+#: Context phases whose opens belong to the running test; every other phase,
+#: and no context, is doubt.
+READER_PHASES: frozenset[str] = frozenset({"setup", "run"})
+UNKNOWN_PROGRAM = "?"
+_SKIPPED_SUFFIXES = (".py", ".pyc", ".pyo", ".pyd", ".pth")
+_SKIPPED_PARTS = frozenset({".git", "__pycache__"})
+_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | getattr(os, "O_BINARY", 0)
+
+_state = threading.local()
+_fd: int | None = None
+_token = ""
+_root = ""
+_seen: set[tuple[str, str]] = set()
+
+
+def first_word(command_line: str) -> str:
+    """The program of a Windows command line: a leading quoted run, else the
+    text before the first blank."""
+    text = command_line.lstrip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:] if end < 0 else text[1:end]
+    return text.split(None, 1)[0] if text else ""
+
+
+def program_name(event: str, args: tuple[object, ...]) -> str:
+    """The lower-case base name, without ``.exe``, of the program a spawn event
+    starts; ``?`` when the event does not say."""
+    raw: object = None
+    if event == "_winapi.CreateProcess":
+        application = args[0] if args else None
+        command_line = args[1] if len(args) > 1 else None
+        raw = application or (
+            first_word(command_line) if isinstance(command_line, str) else None
+        )
+    elif event == "os.system":
+        raw = "cmd"
+    elif event == "os.spawn":
+        raw = args[1] if len(args) > 1 else None
+    elif args:
+        raw = args[0]
+    try:
+        text = os.fsdecode(raw) if raw is not None else ""
+    except TypeError:
+        text = ""
+    name = ntpath.basename(text.strip()).lower()
+    if name.endswith(".exe"):
+        name = name[: -len(".exe")]
+    return name or UNKNOWN_PROGRAM
+
+
+def reader_of(context: str) -> str:
+    """The test file reading during ``context`` (``<node id>|<phase>``), or
+    ``""`` (doubt) outside a test's setup or call."""
+    node, separator, phase = context.rpartition("|")
+    if not separator or phase not in READER_PHASES:
+        return ""
+    path, separator, _rest = node.partition("::")
+    if not separator or not path:
+        return ""
+    return path.replace("\\", "/")
+
+
+def relative_path(path: object, root: str) -> str | None:
+    """``path`` relative to ``root`` in POSIX form, when it is under ``root``
+    and is not Python source, a ``.git`` or a ``__pycache__`` entry."""
+    if path is None or isinstance(path, int):
+        return None
+    text = os.fsdecode(path)  # type: ignore[arg-type]
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+    full = os.path.abspath(text)
+    prefix = os.path.normcase(os.path.abspath(root)) + os.sep
+    if not os.path.normcase(full).startswith(prefix):
+        return None
+    relative = full[len(prefix) :].replace("\\", "/")
+    if not relative or _SKIPPED_PARTS.intersection(relative.split("/")):
+        return None
+    if relative.lower().endswith(_SKIPPED_SUFFIXES):
+        return None
+    return relative
+
+
+def _line(record: dict[str, object]) -> bytes:
+    return (json.dumps(record, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _write(record: dict[str, object]) -> None:
+    if _fd is not None:
+        os.write(_fd, _line(record))
+
+
+def _hook(event: str, args: tuple[object, ...]) -> None:
+    if event != "open" and event not in SPAWN_EVENTS:
+        return
+    if getattr(_state, "busy", False):
+        return
+    _state.busy = True
+    try:
+        if event == "open":
+            relative = relative_path(args[0] if args else None, _root)
+            if relative is not None:
+                reader = reader_of(os.environ.get(CONTEXT_VARIABLE, ""))
+                key = (reader, relative)
+                if key not in _seen:
+                    _seen.add(key)
+                    _write({"k": "open", "t": _token, "r": reader, "f": relative})
+        else:
+            _write({"k": "spawn", "t": _token, "e": event, "prog": program_name(event, args)})
+    except Exception as exc:
+        # Log-and-degrade: the error record voids the capture's open tracking.
+        # If even that write fails, the exception propagates into the audited
+        # call, the test fails and the capture is red: never a silent loss.
+        _write({"k": "error", "t": _token, "x": f"{type(exc).__name__}: {exc}"[:200]})
+    finally:
+        _state.busy = False
+
+
+def install() -> None:
+    """Start recording, once per process, when the capture's variables are set."""
+    global _fd, _token, _root
+    records = os.environ.get(RECORDS_VARIABLE, "")
+    root = os.environ.get(ROOT_VARIABLE, "")
+    if _fd is not None or not records or not root:
+        return
+    parent = os.environ.get(TOKEN_VARIABLE, "")
+    token = os.urandom(16).hex()
+    _fd = os.open(os.path.join(records, f"{token}.jsonl"), _FLAGS)
+    _token, _root = token, os.path.abspath(root)
+    os.environ[TOKEN_VARIABLE] = token
+    _write({"k": "start", "t": token, "p": parent, "pid": os.getpid()})
+    try:
+        outers = json.loads(os.environ.pop(OUTER_VARIABLE, "") or "[]")
+    except json.JSONDecodeError:
+        outers = []  # every enclosing capture then sees a deficit: its flag is false
+    for pair in outers if isinstance(outers, list) else []:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair)):
+            continue
+        outer = os.open(os.path.join(pair[0], f"{token}.jsonl"), _FLAGS)
+        try:
+            os.write(outer, _line({"k": "start", "t": token, "p": pair[1], "pid": os.getpid()}))
+        finally:
+            os.close(outer)
+    sys.addaudithook(_hook)
