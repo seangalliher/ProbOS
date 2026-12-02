@@ -1,17 +1,18 @@
 # AD-1391 S2a (#1968): exact globs, rule 3 under open tracking with child processes, the probe's S2 column, and the four probe findings
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-01
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (round 1 of the Diff Reviewer: P-35's anchor, the probe's two "three columns" comments, the campaign rule for comment-only differences, and the S2 gate's recorded survivor; section 17)
 
 **File in the repository:** `prompts/ad-1391-s2a-probe-column-and-exact-globs.md`. Slice 1 of 2 of batch **B3** of AD-1391 part 1. The batch is S2a (this prompt), then S1c1 (`prompts/ad-1391-s1c1-module-level-edits.md`), then one broad gate (`ad-1391-b3`, section 9 here). **The S2 gate decides whether S1c1 is built** (section 8).
 **Status:** ready to build. **Owning issue:** #1968 (AD-1391). Commit and PR text say `Refs #1968`, and never use a release word (section 3). **Number:** none allocated (a slice of AD-1391).
 **What it builds:** decisions 1 to 3 of the Architect's reading of the selection probe (comment 7280915042), the four injected-only findings on the status comment's "Recorded, not repaired" list, and the carried finding S3a2-R1 (this is the first B3 slice that edits `scripts/select_tests.py`).
-**Base:** `6df942d8ade1e449d15ea6223cbba381f8d6d366` (tree `5702c9d3811561d7772af5a7c1202e99b0de7aae`), `main` after batch B2b (PR #2008). Blobs at the base:
+**Base:** `282d867e16dc4543a5b1141da0b1363815d62e72` (tree `c1d8c31422ea0583a4875cc45a72245edd064324`), called R: `main` at `481c182d` (the merge of #2011), then the contract commit `84c86493` and the record commit R. The draft was written at `6df942d8` (after B2b, PR #2008); the five code and test files are unchanged since, and `PROGRESS.md` and `DECISIONS.md` moved (PR #2009 inserted the `#1905 C1` entry after AD-1391's). Blobs at R (`git rev-parse 282d867e16dc4543a5b1141da0b1363815d62e72:<path>`):
 - `scripts/select_tests.py` `4c4f6ff904ee33427941b4fa38bb249026606e38` (P-1 to P-10)
-- `scripts/selection_probe.py` `0bee46fbe83deeeea78b1bba128a32c338440447` (P-11 to P-21)
+- `scripts/selection_probe.py` `0bee46fbe83deeeea78b1bba128a32c338440447` (P-11 to P-21, with P-16-1 and P-19-2)
 - `tests/test_ad1391_selection_probe.py` `2ca1882c16007a5c50829ceff64e1daa792e7819` (P-22 to P-28)
 - `tests/test_ad1270f_impact_selector.py` `70734539785c8430c3cf120c0a132b069a96f446` (P-29 to P-32)
 - `tests/test_ad1391_gate_balance_serial.py` `cd39513ffd358ae064b2bcc800c17ebd9c68ed67` (P-33, P-34)
-- `PROGRESS.md` `960b4a4a3c7263c6d6843c81e2289180d8c4e1b0` (P-35), `DECISIONS.md` `cb56bf0c31b1111e7f1a540554b11c5dea59c983` (P-36)
+- `PROGRESS.md` `2f557e6d7409405e45429da0b3f94d22390edc01` (P-35), `DECISIONS.md` `8fd8630fe862d64f976f38fbfc7360190fbc6274` (P-36)
 
 **Estimated tests:** `tests/test_ad1270f_impact_selector.py` gains 22 collected; `tests/test_ad1391_selection_probe.py` gains 12 (21 to 33); `tests/test_ad1391_gate_balance_serial.py` gains 1 (9 to 10). Four existing probe tests change their expectations (P-23 to P-27: the exact-rows test and the three premise tails).
 **Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`). The blocks are LF: match after normalising. ASCII only.
@@ -589,6 +590,21 @@ REPLACE:
             )
 ```
 
+**P-16-1** (`scripts/selection_probe.py`, the section comment above the columns; a comment only, added in round 1)
+
+SEARCH:
+```
+# ---------------------------------------------------------------------------
+# The three columns
+# ---------------------------------------------------------------------------
+```
+REPLACE:
+```
+# ---------------------------------------------------------------------------
+# The four columns
+# ---------------------------------------------------------------------------
+```
+
 **P-17** (`scripts/selection_probe.py`, `s1_reasons` signature and docstring)
 
 SEARCH:
@@ -670,6 +686,17 @@ REPLACE:
         s1_reasons(entries, sources, index, optimistic=True),
         s1_reasons(entries, sources, index, optimistic=False, children=True),
     )
+```
+
+**P-19-2** (`scripts/selection_probe.py`, `measure_merge`'s docstring; a docstring only, added in round 1)
+
+SEARCH:
+```
+    """One merge's row: its first-parent diff, classified in three columns."""
+```
+REPLACE:
+```
+    """One merge's row: its first-parent diff, classified in four columns."""
 ```
 
 **P-20** (`scripts/selection_probe.py`, the S2 gate)
@@ -1426,7 +1453,7 @@ Every new test fails on the unrepaired code, by reading: the S2a selector tests 
 | `test_open_tracking_with_children_still_selects_the_openers` | openers still selected under the flag | (control) |
 | `test_rule_3_clears_code_naming_only_under_open_tracking_with_children` (4) | the flag needs evidence; evidence needs the flag; rule 4 stands | R1 to R3 |
 | probe: `test_the_probe_reads_every_planted_merge_exactly` (changed) | the `s2` column, its reasons, its summary and its gate line | S1b2 rows, P1, P2, P4, P8 |
-| probe: `test_the_s2_gate_compares_integers` (5) | inclusive 70%, integers | P3 |
+| probe: `test_the_s2_gate_compares_integers` (5) | inclusive at exactly 70% (7/10 PROCEED), 80% STOP, the pinned window's 55/79 PROCEED and 56/79 STOP, 0/1 PROCEED. **Not pinned:** that the rule compares the integer counts rather than the printed one-decimal percentage; no case separates the two (S2a-R1-F1, section 16) | P3 |
 | probe: `test_repository_variables_cover_every_one_git_lists` | the constant covers the running git's list | P6 |
 | probe: `test_git_environment_drops_only_the_repository_variables` | exactly the listed names go | P7 |
 | probe: `test_an_inherited_repository_variable_does_not_redirect_the_probe` (3) | finding (a) | P5, P6, P7 |
@@ -1444,7 +1471,7 @@ Expected: all pass. `tests/test_ad1270e1_config_facade.py` parses the live `BLAS
 
 ## 7. Mutation rows (the probe campaign of record for B3)
 
-Not run by the Architect. Run the baseline (M0) first. Mutate one line or block in place (keep a `.mutbak`), run the named test file with `-q -n 0 -p no:randomly`, and restore after each row. At the end `git status` shows no `.mutbak`. **One campaign of record:** record first the sha256 of `scripts/select_tests.py`, `scripts/selection_probe.py` and the three test files. A later candidate whose five files match does not repeat it. If only a test file differs, rerun the rows whose killing test is in that file. Any difference in either script reruns every row of that script. S1c1 changes no function the probe calls (S1c1, section 2), so S1c1 does not rerun the probe rows; its byte-identical probe output is the evidence (S1c1, section 8).
+Not run by the Architect. Run the baseline (M0) first. Mutate one line or block in place (keep a `.mutbak`), run the named test file with `-q -n 0 -p no:randomly`, and restore after each row. At the end `git status` shows no `.mutbak`. **One campaign of record:** record first the sha256 of `scripts/select_tests.py`, `scripts/selection_probe.py` and the three test files. A later candidate whose five files match does not repeat it. If only a test file differs, rerun the rows whose killing test is in that file. **A script that differs from the campaign of record only in comments and docstrings reruns no row of that script** (added in round 1). The orchestrator proves it with an AST comparison of the campaign's copy (by its recorded sha256) and the candidate's, with every module, class and function docstring removed (comments are not in the AST, and `ast.dump` omits line numbers by default), and records the command and its output with the campaign. For example: `d:/ProbOS/.venv/Scripts/python.exe -I -c "import ast,sys;t=[ast.parse(open(p,encoding='utf-8').read()) for p in sys.argv[1:3]];[n.body.pop(0) for x in t for n in ast.walk(x) if isinstance(n,(ast.Module,ast.ClassDef,ast.FunctionDef,ast.AsyncFunctionDef)) and n.body and isinstance(n.body[0],ast.Expr) and isinstance(n.body[0].value,ast.Constant) and isinstance(n.body[0].value.value,str)];print('AST-EQUAL' if ast.dump(t[0])==ast.dump(t[1]) else 'AST-DIFFERENT')" <campaign copy> <candidate>`. Only `AST-EQUAL` spares the rows. **Any other difference in either script reruns every row of that script.** S1c1 changes no function the probe calls (S1c1, section 2), so S1c1 does not rerun the probe rows; its byte-identical probe output is the evidence (S1c1, section 8).
 
 **Rerun whole, from S1b2's campaign** (`prompts/ad-1391-s1b2-selection-probe.md`, section 7): S1b2-M1 to S1b2-M17 and S1b2-M19 to S1b2-M26, each mutant as written there, against `tests/test_ad1391_selection_probe.py`. Killed by at least the test named there. **One line moved:** S1b2-M6 now reads "in `s1_reasons`, `path, index, {}, children_covered=children` becomes `path, index, None, children_covered=children`". It is still killed by the exact-rows test: rows 9 and 13 read `data-unmapped`, and the `s2` row 8 reads `data-read-by-code`.
 
@@ -1455,7 +1482,7 @@ Not run by the Architect. Run the baseline (M0) first. Mutate one line or block 
 | S2a-M0 | none | the three test files pass (the probe file collects 33) |
 | S2a-P1 | in `s1_reasons`, `children_covered=children` becomes `children_covered=False` | exact rows (row 8 `s2=data-read-by-code`; `full 10/14`; `S2-GATE ... STOP`) |
 | S2a-P2 | in `measure_merge`, `optimistic=False, children=True` becomes `optimistic=False, children=False` | exact rows (as P1) |
-| S2a-P3 | in `s2_decision`, `<=` becomes `<` | `test_the_s2_gate_compares_integers[7-10-PROCEED]` and `[55-79-PROCEED]` |
+| S2a-P3 | in `s2_decision`, `<=` becomes `<` | `test_the_s2_gate_compares_integers[7-10-PROCEED]` only. `[55-79-PROCEED]` survives it: 100 * 55 = 5500 is below 70 * 79 = 5530, so `<` and `<=` agree (corrected in round 1) |
 | S2a-P4 | `s2_decision(full_s2, count)` becomes `s2_decision(full_conservative, count)` | exact rows (`STOP`: 10/14 is above 70%) |
 | S2a-P5 | delete `env=git_environment(os.environ),` | the three redirection cases |
 | S2a-P6 | delete `"GIT_DIR",` from `REPOSITORY_VARIABLES` | `[GIT_DIR-.git]`, `test_repository_variables_cover_every_one_git_lists` |
@@ -1503,7 +1530,7 @@ Do not capture it through PowerShell `>` or `Out-File`, which re-encode the byte
 - **Not a build failure:** any conservative or optimistic figure (the projections were 59/79 and about 51/79; exact globs may also move the optimistic figure); a nonzero `unparsed .py files at tip`; a wall time over 15 minutes (report it).
 
 **Step 2, the S2 gate (orchestrator, section 3 step 6).** The reading is the last line, `S2-GATE threshold 70%: PROCEED` or `STOP`.
-- **The rule, pre-registered (comment 7280915042, decision 3).** PROCEED exactly when `100 * X <= 70 * M`, with X the `S2 projection` count and M the merges: **inclusive**, on the integer counts, not the printed percentage. For M = 79, X = 55 is 69.6% (PROCEED) and X = 56 is 70.9% (STOP), so the rounded print and the rule agree on this window. The rule is the probe's own `s2_decision`, pinned by `test_the_s2_gate_compares_integers`.
+- **The rule, pre-registered (comment 7280915042, decision 3).** PROCEED exactly when `100 * X <= 70 * M`, with X the `S2 projection` count and M the merges: **inclusive**, on the integer counts, not the printed percentage. For M = 79, X = 55 is 69.6% (PROCEED) and X = 56 is 70.9% (STOP), so the rounded print and the rule agree on this window. The rule is the probe's own `s2_decision`. `test_the_s2_gate_compares_integers` pins its inclusive boundary (7/10) and this window's readings, not the integer comparison itself (a rule on the printed percentage passes all five cases; S2a-R1-F1, section 16).
 - **PROCEED:** the orchestrator decides nothing. It builds S1c1, then runs B3's gate (section 9) and, after it, the quiet-window capture measurement, then B4 (S2b, S3b) as the closure list plans.
 - **STOP:** S2's capture is not built (pre-registered). The orchestrator **does not start S1c1**: with no capture, the selector has no map, so S1c1's rules could never apply. It runs B3's gate on S2a alone (label `ad-1391-b3`; S2a is shadow-only and correct without the capture), merges it, then **stops AD-1391 and reports to the Captain** with the numbers: the full summary block, the sha256, and the S2 figure against 55 of 79. The orchestrator does not choose. The Captain's decision (closure list, "Needs the Captain", item 3): Done-when line 3 says the nightly "rebuilds the map", which cannot be met as written. The design's fall-back is the nightly and the serial pass only (design answer, decision 2), so B4's S2b and S3b are not built, and line 2's "selected gate" falls with them. Amending the Done-when is his decision. The Architect's recommendation, for the report: amend lines 2 and 3 to the nightly and the serial pass, then build B5 (P2a, S5) and close on the week's numbers.
 - **Who records it, and where:** the orchestrator posts the summary block (from `unparsed .py files at tip` to the last line), the S2 line, the S2-GATE line and the new sha256 on #1968. It updates the status comment's S2 item, recording S2a and the reading, and puts the reading in B3's PR body. The rule is already in `DECISIONS.md` (P-36).
@@ -1513,24 +1540,24 @@ Do not capture it through PowerShell `>` or `Out-File`, which re-encode the byte
 - **B3's broad gate**, once, after S1c1 (or after S2a alone on STOP), with the base merged in first: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-b3 --receipt logs/gates/ad-1391-b3.receipt.json`, **unflagged** (no `--serial-process-timing`), with no live night. Workers follow the commit-charge rule (`.github/agents/orchestrator.agent.md`, **Gate workers**; `DECISIONS.md` S4b2 bullet): 12 at or below 51% of the commit limit before the gate, 8 above 51%, 3 above 60%.
 - **Accept** only exit 0, the manifest's `failed_nodeids == []`, `tested_tree` equal to `git rev-parse HEAD^{tree}`, and a valid receipt. Then the orchestrator reruns section 8's step 1 on the gated head (read-only; it changes no file, so the gate stands) and compares the sha256.
 - **The selector's own rule on this change** (by reading `scripts/select_tests.py:304-313` and `:1373-1376`): `scripts/select_tests.py`, `scripts/selection_probe.py`, `tests/test_ad1270f_impact_selector.py` and `tests/test_ad1391_selection_probe.py` match `SELECTOR_SELF_PATTERNS`, so `selector-self-change` sends the change to the full suite. A selected gate could never stand for this batch.
-- **Scope check** (a command with its expected output): `git diff --name-only 6df942d8ade1e449d15ea6223cbba381f8d6d366..HEAD` lists, for S2a, exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`, `scripts/select_tests.py`, `scripts/selection_probe.py`, `tests/test_ad1270f_impact_selector.py`, `tests/test_ad1391_gate_balance_serial.py` and `tests/test_ad1391_selection_probe.py`. The code changes are under `scripts/` and `tests/` only; the rest are the trackers and the regenerated ledger pair.
+- **Scope check** (a command with its expected output): `git diff --name-only 282d867e16dc4543a5b1141da0b1363815d62e72..<S2a's commit>` lists (R, not the draft's `6df942d8`: PRs #2009 and #2011 and the contract commits lie between them), exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`, `scripts/select_tests.py`, `scripts/selection_probe.py`, `tests/test_ad1270f_impact_selector.py`, `tests/test_ad1391_gate_balance_serial.py` and `tests/test_ad1391_selection_probe.py`. The code changes are under `scripts/` and `tests/` only; the rest are the trackers and the regenerated ledger pair.
 - **#1968, when B3 merges:** the orchestrator ticks the four "Recorded, not repaired" items and S3a2-R1, and records S2a under the S2 item; S2 itself stays open (S2b remains). **S4b-R5 stays unticked:** neither B3 slice edits `scripts/nightly_status.py`, which is its carry target ("the next slice that edits `scripts/nightly_status.py`"). S3b-R1, W-C and BF1035-F1 are not B3's.
 
 ## 10. Tracking
 
-**P-35** (`PROGRESS.md`; the SEARCH is the empty line before the `#1905 F5` heading and that heading, so the bullet joins the end of AD-1391's entry, after S4c's)
+**P-35** (`PROGRESS.md`; the SEARCH is S4c's bullet, the last of AD-1391's entry (`PROGRESS.md:34` at R), so the bullet joins the end of AD-1391's entry, after S4c's and before the `#1905 C1` heading, whatever entry follows AD-1391's. Round 1: the draft anchored on the next entry's heading, which PR #2009 moved)
 
 SEARCH:
 ```
-
-**#1905 F5 (2026-11-30), BF-1008 residual findings -- the two episodic recall tests no longer depend on the temp path's shape.**
+- **S4c, the nightly launcher and the Captain's steps.** `nightly_gate.py`'s default stage, `launch`, holds `launch.lock`, fetches `origin main` in `D:\ProbOS`, checks it out detached in `D:\ProbOS-worktrees\nightly` (creating a missing worktree, refusing the main checkout itself, one with changes, or one that is not the repository's (unlisted, or with another git common directory), each refusal recorded as an error night), and re-runs the worktree's copy with `--stage run`, returning its exit code; path options reach the child absolute, and an unexpected fault is logged with its traceback and propagates. `docs/development/nightly-gate.md` holds the Captain's `Register-ScheduledTask` steps (01:00 local time daily, `pythonw.exe`, Interactive logon, wake and late-start rules), the exit codes, `--now`, the red procedure and the manual bisect; a test parses the task's argument line with the launcher's parser. The Captain registers the task after the batch merges. Contract `prompts/ad-1391-s4c-nightly-launcher.md`.
 ```
 REPLACE:
 ```
+- **S4c, the nightly launcher and the Captain's steps.** `nightly_gate.py`'s default stage, `launch`, holds `launch.lock`, fetches `origin main` in `D:\ProbOS`, checks it out detached in `D:\ProbOS-worktrees\nightly` (creating a missing worktree, refusing the main checkout itself, one with changes, or one that is not the repository's (unlisted, or with another git common directory), each refusal recorded as an error night), and re-runs the worktree's copy with `--stage run`, returning its exit code; path options reach the child absolute, and an unexpected fault is logged with its traceback and propagates. `docs/development/nightly-gate.md` holds the Captain's `Register-ScheduledTask` steps (01:00 local time daily, `pythonw.exe`, Interactive logon, wake and late-start rules), the exit codes, `--now`, the red procedure and the manual bisect; a test parses the task's argument line with the launcher's parser. The Captain registers the task after the batch merges. Contract `prompts/ad-1391-s4c-nightly-launcher.md`.
 - **S2a, exact globs, rule 3 under open tracking with child processes, and the probe's S2 column (shadow-only).** A string literal with a wildcard after a `/` now names exactly the paths `fnmatch` matches, not every path under its directory, so the label `"prompts/ad-*.md filenames"` in `scripts/ad_ceiling.py` names no prompt. A map whose open tracking covered Python child processes (the new optional key `data_readers_cover_children`, which S2b's capture is to set) makes a data path that only non-test code names neutral, recorded with that code first, unless it is under `tests/`; without the flag it stays `data-read-by-code`. `SELECTOR_VERSION` is `ad-1391.2`. `scripts/selection_probe.py` adds the `s2` column and its pre-registered gate (`S2-GATE threshold 70%`: above 70% of merges full means S2's capture is not built), and runs git without inherited repository-redirection variables. New tests pin the naming rule's 260-character bound, the git configuration files the probe's tests read, the restoration of their environment, and a counted serial worker without parallel evidence in `--gate-balance`. Contract `prompts/ad-1391-s2a-probe-column-and-exact-globs.md`.
-
-**#1905 F5 (2026-11-30), BF-1008 residual findings -- the two episodic recall tests no longer depend on the temp path's shape.**
 ```
+
+The bullet's last sentence names this contract's file, which no other line of `PROGRESS.md` names, so S1c1's P-11 anchors on this whole bullet and lands after it.
 
 **P-36** (`DECISIONS.md`)
 
@@ -1564,7 +1591,7 @@ Consumers that must accept it: S1c1 (next), the orchestrator's decision-point re
 
 ## 13. Acceptance criteria
 
-1. P-1 to P-36 each match once at the base (the oracle reads them as written).
+1. P-1 to P-36, with their sub-pairs (P-16-1 and P-19-2 among them), each match once at their turn on R (the oracle reads them as written).
 2. The focused command passes; the new counts are as section 6 says (selector +22, probe 33, gate balance 10).
 3. The campaign of section 7 kills every row as stated, on the committed files, with the five sha256 values recorded.
 4. Section 8, step 1: exit 0; the three pinned lines read exactly; S2 projection at most S1 conservative; the sha256 recorded and reproduced on the frozen candidate.
@@ -1600,11 +1627,13 @@ Consumers that must accept it: S1c1 (next), the orchestrator's decision-point re
 | `load_map` test | read `:997-1024` | the `data_readers` table |
 | S3a2-R1's test | read `tests/test_ad1391_gate_balance_serial.py:133-166` | `SERIAL_FAULTS`, five cases |
 | its expected text | read `scripts/_gate_timing.py:408-415`; `scripts/select_tests.py:2304-2319` | `missing {sorted(recorded - loaded)}, unexpected {...}`; the guard keeps a counted serial worker |
-| tracker anchors | grep in `PROGRESS.md`, `DECISIONS.md` | `#1905 F5` heading `:33` once; `- *Shadow-only.*` `:81` once |
+| tracker anchors (at `6df942d8`, superseded) | grep in `PROGRESS.md`, `DECISIONS.md` | `#1905 F5` heading `:33` once; `- *Shadow-only.*` `:81` once |
+| tracker anchors at R (round 1, 2026-12-02) | `grep -c -x -F -e "<S4c bullet>" PROGRESS.md`; read `PROGRESS.md:24-43`; `grep -n "Shadow-only" DECISIONS.md`; read `DECISIONS.md:84-107` | S4c's bullet `PROGRESS.md:34`, count 1, the last bullet of AD-1391's entry (heading `:25`); the `#1905 C1` heading follows at `:36`, so P-35's bullet lands at `:35`, inside AD-1391's entry. `- *Shadow-only.*` `DECISIONS.md:103` once, the last bullet of AD-1391's decisions (the `### BF-1030` heading at `:105`): P-36 inserts before it, inside the entry, so P-36 has no stale-anchor shape |
+| the probe's stale comments (round 1) | `grep -n three scripts/selection_probe.py` at R | `:5` (P-11), `:283` `# The three columns` (P-16-1), `:387` `measure_merge`'s docstring (P-19-2); `grep -c "# The three columns\|classified in three columns"` is 2 |
 | the ledger pair | read `scripts/gen_ad_ledger.py:72-73` | `open-ads-report.md`, `ad-ledger-snapshot.json` |
 | the default map hook (for S2b) | read `scripts/nightly_gate.py:144-168` | `NoMapHook` returns `NOT_BUILT`; S2 replaces `default_map_hook` |
 
-**Each SEARCH occurs once at the base** (read in this worktree): P-1 `:180-181`; P-2 `:354-356`; P-3 `:781-782`; P-4 `:788-799`; P-5 `:814-816`; P-6 `:833-835`; P-7 `:850`; P-8 `:911-924`; P-9 `:943-963`; P-10 `:1046-1048`; P-10-1 `:1086-1093` (the `return (` at `:2378` is not preceded by the dict); P-10-2 `:1108-1111`; P-10-3 `:1425`; P-10-4 `:91-95`; P-11 `selection_probe.py:3-5`; P-12 `:14-28`; P-13 `:32-34`; P-14 `:42`; P-15 `:119-122`; P-16 `:150-155`; P-17 `:324-335`; P-18 `:363-364`; P-19 `:376-378`; P-19-1 `:414-416`; P-20 `:437-439`; P-21 `:485-508`; P-21-1 `:531-535`; P-22 `tests/test_ad1391_selection_probe.py:3-4`; P-23 `:216-251`; P-24 `:286-299`; P-25 `:348-353`; P-26 `:407-410`; P-27 `:437-449`; P-28 `:475-479`; P-29 `tests/test_ad1270f_impact_selector.py:882-890`; P-30 `:970-974`; P-31 `:991-994`; P-32 `:1022-1024`; P-33 `tests/test_ad1391_gate_balance_serial.py:138-139`; P-34 `:157-159`; P-35 and P-36 as above.
+**Each SEARCH occurs once at the base** (read in this worktree): P-1 `:180-181`; P-2 `:354-356`; P-3 `:781-782`; P-4 `:788-799`; P-5 `:814-816`; P-6 `:833-835`; P-7 `:850`; P-8 `:911-924`; P-9 `:943-963`; P-10 `:1046-1048`; P-10-1 `:1086-1093` (the `return (` at `:2378` is not preceded by the dict); P-10-2 `:1108-1111`; P-10-3 `:1425`; P-10-4 `:91-95`; P-11 `selection_probe.py:3-5`; P-12 `:14-28`; P-13 `:32-34`; P-14 `:42`; P-15 `:119-122`; P-16 `:150-155`; P-16-1 `:282-284` (read at R; the dash lines alone recur, the three lines together once); P-17 `:324-335`; P-18 `:363-364`; P-19 `:376-378`; P-19-1 `:414-416`; P-19-2 `:387` (read at R); P-20 `:437-439`; P-21 `:485-508`; P-21-1 `:531-535`; P-22 `tests/test_ad1391_selection_probe.py:3-4`; P-23 `:216-251`; P-24 `:286-299`; P-25 `:348-353`; P-26 `:407-410`; P-27 `:437-449`; P-28 `:475-479`; P-29 `tests/test_ad1270f_impact_selector.py:882-890`; P-30 `:970-974`; P-31 `:991-994`; P-32 `:1022-1024`; P-33 `tests/test_ad1391_gate_balance_serial.py:138-139`; P-34 `:157-159`; P-35 and P-36 as in the "tracker anchors at R" row. The five code and test files hold the same blobs at R as at `6df942d8`, so their line numbers stand.
 
 ## 15. Absence Verified (2026-12-01)
 
@@ -1632,7 +1661,14 @@ Date used for overdue checks: 2026-12-01. `docs/research/reference-projects.md` 
 - **S2a-C3 (S2b requirement).** A data path absent at the map's base has no open-tracking evidence: it must not be neutral under the flag (S1b's blind spot 6). The probe's `s2` column does not model this, because the probe has no map.
 - **S2a-C4.** `fnmatch`'s `*` crosses `/`, so `docs/*/a.yaml` also names `docs/x/y/a.yaml`. That only names more, which selects more or falls back more.
 - A glob literal that is a regular expression or a format template (`"v?"` inside a message) now names only the paths it matches, which is fewer than before; a path named by fewer literals can only fall back more.
+- **S2a-R1-F1 (recorded in round 1, not repaired; a follow-up on #1968).** The S2 gate's tests do not pin the integer comparison. The five `test_the_s2_gate_compares_integers` cases and the exact-rows test (10/14) also pass for an `s2_decision` that decides on the printed one-decimal percentage: such a mutant returns PROCEED for 1401 of 2001 (printed `70.0%`), where the pre-registered rule gives STOP (100 * 1401 = 140100 > 70 * 2001 = 140070). Severity P2; reach injected-only (the shipped `s2_decision` compares integers, and on the pinned window, 79 merges, the printed figure and the rule agree for every count, since no X/79 rounds to 70.0%); not a regression. Remedy: one more case, `(1401, 2001, "STOP")`, in `test_the_s2_gate_compares_integers` (`tests/test_ad1391_selection_probe.py`), in the next slice that edits that file; it reruns that file's killing rows. Not repaired in S2a, because a change to that test file would rerun every row it kills (convergence rule).
 
 ## 17. Review history (append-only)
 
 - **Draft (2026-12-01, about 19:30Z).** Drafted by `claude-architect` (headless) at `6df942d8`, slice 1 of batch B3. Not run: pytest, the mutation rows, the probe.
+- **Round 1 (2026-12-02, about 02:05Z; Diff Reviewer `gpt-6.1-sol`, `logs/architect/inputs/review-s2a-r1.md`).** Part A (the S2a candidate, built from P-1 to P-34 on R): **BLOCKED**. Part B (the record commit R): **READY**. Real-tip run on the candidate: S2 projection 51 of 79 (64.6%), `S2-GATE threshold 70%: PROCEED`, sha256 `769d55c6509a6b2d56b9c3de2ea2ea7ad3479973d2f9cf113f22ce321bb70348`, reproduced by the orchestrator and the reviewer.
+  - **Finding 1** (P2, injected-only, not a regression): the S2 gate's cases accept a rule on the printed percentage (1401 of 2001). **Recorded, not repaired**: S2a-R1-F1 (section 16); section 6's and section 8's wording now state only what the cases pin. No test or test pair changes.
+  - **Finding 2** (P3, ordinary reach, a regression): P-35's anchor, written at `6df942d8`, put the bullet under PR #2009's `#1905 C1` heading (`PROGRESS.md:40` in the candidate). **Repaired:** P-35 now anchors on S4c's bullet, the last of AD-1391's entry, and S1c1's P-11 on S2a's bullet. P-36 checked for the same shape: its anchor is AD-1391's own last decision bullet, unchanged.
+  - **Finding 3** (P3, ordinary reach, a regression): two comments in `scripts/selection_probe.py` still said "three columns". **Repaired** by P-16-1 and P-19-2 (comment and docstring only). Section 7 now spares a script whose difference from the campaign of record is comments and docstrings only, proved by the AST comparison; **this revision's probe change is such a difference**, so the probe rows run in lanes A and B need no rerun once the orchestrator records `AST-EQUAL`. Each edit keeps its line count, so the rows' line references stand.
+  - **Table correction (lane B):** S2a-P3 is killed by `[7-10-PROCEED]` only; `[55-79-PROCEED]` is not a boundary case (5500 < 5530).
+  - **Campaign state at this revision:** lane A (probe) 17 of 17 rows killed, lane B 18 of 18 killed, both on the candidate without P-16-1 and P-19-2; lane C (selector rows) not reported. After this revision `scripts/select_tests.py` and the three test files keep their candidate blobs; only `scripts/selection_probe.py` changes. The base is now R (header).
