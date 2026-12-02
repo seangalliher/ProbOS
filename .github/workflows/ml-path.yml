@@ -1,0 +1,89 @@
+name: ML path
+
+# #1905 C2b (BF-1008 F13): the ML path on the locked dependencies -- the embedding model ProbOS loads, the
+# face-embedding models and huggingface-hub's download lock. The test shard cannot see it: ci.yml sets
+# PROBOS_EMBEDDINGS=local, and no shard test loads a model. This runs scripts/ml_path_check.py when uv.lock or one
+# of this workflow's own files changes, weekly, and by hand; it is not a required check. Pull requests and pushes
+# restore the models from a cache; the weekly run downloads them fresh, so it also sees an upstream model change.
+# tests/test_bf1008_c2_ml_path.py pins this file's shape; tests/test_bf1008_c2_ci_workflows.py its uv rules.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'uv.lock'
+      - '.github/workflows/ml-path.yml'
+      - 'scripts/ml_path_check.py'
+      - 'scripts/ml_path_reference.json'
+  push:
+    branches: [main]
+    paths:
+      - 'uv.lock'
+      - '.github/workflows/ml-path.yml'
+      - 'scripts/ml_path_check.py'
+      - 'scripts/ml_path_reference.json'
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The same lock rule as ci.yml (see the comment there).
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  ml-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      HF_HOME: ${{ github.workspace }}/.ml-cache/huggingface
+      TORCH_HOME: ${{ github.workspace }}/.ml-cache/torch
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.10.9"  # BF-1008 (#1881): the same uv as ci.yml's python-tests-shard; see the comment there
+          # Off, so this job neither restores nor saves the setup-uv cache entry the CI uv jobs share; it requests
+          # no extra, so its install differs from theirs. The lock guard permits this one input beside the pin.
+          # setup-uv @ e58605a9b6da7c637471fab8847a5e5a6b8df081: README L454-456; src/cache/restore-cache.ts
+          # L38-58; src/setup-uv.ts L57-58; src/save-cache.ts L18-19.
+          enable-cache: false
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Keyed on the script, which names the models; a new script version downloads them again.
+      - name: Restore the model cache
+        if: ${{ github.event_name != 'schedule' }}
+        uses: actions/cache@v5
+        with:
+          path: .ml-cache
+          key: ml-path-models-v1-${{ hashFiles('scripts/ml_path_check.py') }}
+
+      - name: Fetch the models and check the download lock
+        timeout-minutes: 10
+        run: uv run python scripts/ml_path_check.py fetch --cache-root .ml-cache
+
+      - name: Compare the vectors with the reference
+        timeout-minutes: 10
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: uv run python scripts/ml_path_check.py check --out "${{ runner.temp }}/ml-path-vectors.json"
+
+      - name: Upload the computed vectors
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ml-path-vectors
+          path: ${{ runner.temp }}/ml-path-vectors.json
+          if-no-files-found: ignore
+          retention-days: 7
