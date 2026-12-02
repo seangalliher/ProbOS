@@ -50,9 +50,30 @@ async def authorize_m365_personal(request: Request) -> dict[str, Any]:
         flow = app.initiate_device_flow(scopes=runtime.config.m365.scopes)
         
         if "user_code" not in flow:
+            # #1905 C1: this 500 now reaches the caller (the `except HTTPException`
+            # below), so it logs here. Keys only: the response's values may hold secrets.
+            logger.warning(
+                "M365 device-code initiation returned no user_code; response keys=%s",
+                sorted(flow),
+            )
             raise HTTPException(
                 status_code=500,
                 detail="Failed to initiate device-code flow.",
+            )
+        # #1905 C1 (F7): Microsoft's v2 device-code response documents
+        # `verification_uri`; `verification_url` is the older spelling. Neither is an
+        # upstream fault (502), refused before the flow is stored. Keys only in the log:
+        # `device_code` is the poll secret.
+        verification_uri = flow.get("verification_uri") or flow.get("verification_url")
+        if not verification_uri:
+            logger.warning(
+                "M365 device-code response has no verification_uri or "
+                "verification_url; response keys=%s",
+                sorted(flow),
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="M365 device-code response had no verification URI.",
             )
         
         # Store the flow in runtime for polling later
@@ -69,11 +90,13 @@ async def authorize_m365_personal(request: Request) -> dict[str, Any]:
             "status": "device_code_initiated",
             "device_code": flow["device_code"],
             "user_code": flow["user_code"],
-            "verification_uri": flow["verification_url"],
+            "verification_uri": verification_uri,
             "expires_in": flow.get("expires_in", 900),
             "interval": flow.get("interval", 5),
         }
     
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("M365 device-code initiation error")
         raise HTTPException(

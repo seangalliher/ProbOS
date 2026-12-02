@@ -359,7 +359,8 @@ def test_real_run_keeps_every_existing_key_and_adds_only_a_timing_block(
         "gw1.json",
     ]
     for name, payload in payloads.items():
-        expected = PRE_EXISTING_KEYS | {"timing"}
+        # AD-1391 S3a (#1968): every worker file also names its process_timing nodes, for the gate's partition proof.
+        expected = PRE_EXISTING_KEYS | {"timing", "marked_nodeids"}
         if name == "gw0":
             expected |= {"collected_nodeids", "collected_files"}
         assert set(payload) == expected

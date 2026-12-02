@@ -38,7 +38,7 @@ def test_no_credentials_logged_on_auth_failure(token_manager, caplog):
     mock_app.initiate_device_flow.return_value = {
         "device_code": "test-device-code",
         "user_code": "ABC123",
-        "verification_url": "https://example.com/auth",
+        "verification_uri": "https://example.com/auth",
     }
     mock_app.acquire_token_by_device_flow.return_value = {
         "error": "authorization_pending",
@@ -85,7 +85,7 @@ def test_token_not_logged_on_success(token_manager, caplog):
     mock_app.initiate_device_flow.return_value = {
         "device_code": "test-device-code",
         "user_code": "ABC123",
-        "verification_url": "https://example.com/auth",
+        "verification_uri": "https://example.com/auth",
         "expires_in": 900,
         "interval": 5,
     }

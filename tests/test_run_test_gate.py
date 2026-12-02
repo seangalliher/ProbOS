@@ -3633,16 +3633,17 @@ def test_the_budget_is_built_from_exactly_the_validated_worker_files(
     assert seen == [["gw0", "gw1", "gw2"]]
 
 
-def test_gate_result_ends_with_seven_trailing_optional_fields(gate: ModuleType) -> None:
-    """Formerly ``test_gate_result_ends_with_four_trailing_optional_fields``. BF-1006 (#1870) added ``temp_volume``
-    and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967) adds the flake record's three
-    inputs after them. Every earlier field stays required, so no existing constructor changes."""
+def test_gate_result_ends_with_eight_trailing_optional_fields(gate: ModuleType) -> None:
+    """Formerly ``test_gate_result_ends_with_seven_trailing_optional_fields`` (before that ``..._four_...``). BF-1006
+    (#1870) added ``temp_volume`` and ``worker_exit_log_path`` after the two duration-budget fields; BF-1030 (#1967)
+    adds the flake record's three inputs after them; AD-1391 S3a1 (#1968) adds ``serial_pass``, the serial pass's
+    record, last. Every earlier field stays required, so no existing constructor changes."""
     import dataclasses
 
     fields = dataclasses.fields(gate.GateResult)
 
-    assert all(field.default is dataclasses.MISSING for field in fields[:-7])
-    assert [field.name for field in fields[-7:]] == [
+    assert all(field.default is dataclasses.MISSING for field in fields[:-8])
+    assert [field.name for field in fields[-8:]] == [
         "duration_budget",
         "duration_budget_skipped",
         "temp_volume",
@@ -3650,8 +3651,9 @@ def test_gate_result_ends_with_seven_trailing_optional_fields(gate: ModuleType) 
         "tested_tree",
         "failed_nodeids",
         "flake_listed",
+        "serial_pass",
     ]
-    assert [field.default for field in fields[-7:]] == [None] * 7
+    assert [field.default for field in fields[-8:]] == [None] * 8
 
 
 def test_read_failed_nodeids_tells_no_record_from_no_failure(gate: ModuleType, tmp_path: Path) -> None:

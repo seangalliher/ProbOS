@@ -37,7 +37,7 @@ async def test_acquire_token_device_code_flow_success(token_manager):
     mock_app.initiate_device_flow.return_value = {
         "device_code": "test-device-code",
         "user_code": "ABC123",
-        "verification_url": "https://example.com/auth",
+        "verification_uri": "https://example.com/auth",
         "expires_in": 900,
         "interval": 5,
     }
@@ -74,7 +74,7 @@ async def test_acquire_token_device_code_flow_no_access_token(token_manager):
     mock_app.initiate_device_flow.return_value = {
         "device_code": "test-device-code",
         "user_code": "ABC123",
-        "verification_url": "https://example.com/auth",
+        "verification_uri": "https://example.com/auth",
     }
     mock_app.acquire_token_by_device_flow.return_value = {
         "error": "authorization_pending",

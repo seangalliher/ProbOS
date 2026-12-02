@@ -89,8 +89,9 @@ What this does NOT catch
     have recorded as a clean ``selected`` verdict. AD-1391 S1b (#1968)
     replaces the widening for non-``.py`` paths with rule 3
     (:func:`classify_data_path`): the test files that open or name the path
-    are selected; a path only code names fails broad (``data-read-by-code``);
-    a path nothing names fails broad (``data-unmapped``) unless the map's
+    are selected; a path only code names fails broad (``data-read-by-code``)
+    unless that evidence covered Python child processes (AD-1391 S2a); a path
+    nothing names fails broad (``data-unmapped``) unless the map's
     open-tracking evidence shows nothing opens it, and then it is neutral,
     recorded in ``details``.
 7.  **The 1.74x coverage multiplier is a 466-node subset figure**, not a
@@ -178,7 +179,9 @@ SCHEMA_VERSION = 1
 #: map. A map captured by a different selector cannot be trusted to mean the
 #: same thing, so a mismatch fires ``map-schema`` rather than being tolerated.
 #: ``ad-1391.1``: the change set is the change's own diff (AD-1391 S1a, #1968).
-SELECTOR_VERSION = "ad-1391.1"
+#: ``ad-1391.2``: a glob names exactly the paths it matches, and rule 3 reads
+#: the map's ``data_readers_cover_children`` flag (AD-1391 S2a).
+SELECTOR_VERSION = "ad-1391.2"
 
 #: Bumped when the capture procedure changes (coverage configuration, context
 #: mode, measured roots).
@@ -351,13 +354,52 @@ _MEASURED_SOURCE_PREFIX = "src/probos/"
 #: Rule 3 (AD-1391 S1b): a string literal longer than this, or with a newline,
 #: is prose, never a repository path.
 _LITERAL_MAX_LENGTH = 260
-#: A literal holding any of these is a glob; the directory before the first
-#: one names every path under it.
+#: A literal holding any of these, with a ``/`` before the first, is a glob: it
+#: names exactly the paths ``fnmatch.fnmatchcase`` matches (AD-1391 S2a).
 _GLOB_CHARACTERS = "*?["
 #: A directory literal names the paths under it only from two segments up.
 #: ``"docs"`` or ``"tests"`` alone appears in hundreds of files as a path
 #: piece; as evidence it would let any of them stand in for the real reader.
 _MIN_PREFIX_SEGMENTS = 2
+
+#: AD-1391 S1c1 (#1968): test files every selected run includes. They load the
+#: configuration and the event types, which a regression anywhere tends to
+#: break first. ``tests/test_runtime.py`` stays out: it builds a real runtime
+#: per test (about 180 s serial, measured 2026-12-02), and runtime and startup
+#: edits already run full (the hub patterns in ``BLAST_RADIUS_PATTERNS``).
+#: ``tests/test_ad1270f_impact_selector.py`` pins that there are at most ten
+#: and that each is an existing test file.
+SMOKE_TEST_FILES: tuple[str, ...] = (
+    "tests/test_config.py",
+    "tests/test_events.py",
+)
+#: AD-1391 S1c1: test files changed since the map's base (the drift set) are
+#: always selected. Above this many, the map is too old to select from
+#: (``map-stale``).
+DRIFT_LIMIT = 150
+#: AD-1391 S1c1: each dynamic-import callee's parameters, in order (the same
+#: two callees as ``DYNAMIC_IMPORT_CALLEES``).
+_DYNAMIC_IMPORT_PARAMETERS: dict[str, tuple[str, ...]] = {
+    "importlib.import_module": ("name", "package"),
+    "__import__": ("name", "globals", "locals", "fromlist", "level"),
+}
+#: AD-1391 S1c1: every spelling the import graph reads as a loader call, once
+#: the call's head is resolved through the file's bindings
+#: (``loader_bindings``), and the callee whose parameters it takes. The
+#: builtin loader has three spellings; ``importlib.__import__`` is
+#: ``importlib._bootstrap.__import__``, not the builtin object, and takes the
+#: same parameters. Any other way to reach a loader is a blind spot of the
+#: contract.
+#: Graph-only: ``dynamic_import_sites`` keeps ``DYNAMIC_IMPORT_CALLEES``.
+_GRAPH_LOADERS: dict[str, str] = {
+    "importlib.import_module": "importlib.import_module",
+    "__import__": "__import__",
+    "builtins.__import__": "__import__",
+    "importlib.__import__": "__import__",
+}
+#: AD-1391 S1c1: the modules that hold a loader, through which an assignment
+#: may reach one (``module = importlib`` then ``module.import_module``).
+_GRAPH_LOADER_HOSTS: frozenset[str] = frozenset({"importlib", "builtins"})
 
 
 # ---------------------------------------------------------------------------
@@ -779,7 +821,8 @@ class PathNames:
     """The string literals of one ``.py`` file that can name a path."""
 
     literals: frozenset[str]
-    glob_dirs: frozenset[str]
+    #: AD-1391 S2a: each glob literal whole (a wildcard with a ``/`` before it).
+    globs: frozenset[str]
 
 
 def path_names(source: str) -> PathNames | None:
@@ -787,16 +830,18 @@ def path_names(source: str) -> PathNames | None:
 
     AST only: a name in a comment is never seen, and a docstring or a message
     never equals a path, because a literal names a path only as a whole. A
-    glob such as ``prompts/*.md`` also yields the directory before its first
-    wildcard. ``None`` when ``source`` cannot be parsed: the caller treats the
-    file as code that may name anything.
+    glob such as ``prompts/ad-*.md``, with a ``/`` before its first wildcard,
+    is also kept whole in ``globs``: it names exactly the paths
+    ``fnmatch.fnmatchcase`` matches (AD-1391 S2a). ``None`` when ``source``
+    cannot be parsed: the caller treats the file as code that may name
+    anything.
     """
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
     literals: set[str] = set()
-    glob_dirs: set[str] = set()
+    globs: set[str] = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
@@ -812,8 +857,8 @@ def path_names(source: str) -> PathNames | None:
             default=-1,
         )
         if cut >= 0 and "/" in value[:cut]:
-            glob_dirs.add(value[:cut].rsplit("/", 1)[0])
-    return PathNames(frozenset(literals), frozenset(glob_dirs))
+            globs.add(value)
+    return PathNames(frozenset(literals), frozenset(globs))
 
 
 @dataclass(frozen=True)
@@ -831,8 +876,8 @@ class NameIndex:
 
     def namers(self, path: str) -> tuple[str, ...]:
         """Files with a literal naming ``path``: the exact path, a directory
-        prefix of at least two segments, a glob's directory, or a distinctive
-        basename."""
+        prefix of at least two segments, a glob that matches it
+        (``fnmatch.fnmatchcase``; AD-1391 S2a), or a distinctive basename."""
         parts = path.split("/")
         candidates = {path}
         candidates.update(
@@ -847,7 +892,7 @@ class NameIndex:
             if names is not None
             and (
                 names.literals & candidates
-                or any(path.startswith(f"{folder}/") for folder in names.glob_dirs)
+                or any(fnmatch.fnmatchcase(path, glob) for glob in names.globs)
             )
         ]
         return tuple(sorted(found))
@@ -912,15 +957,21 @@ def classify_data_path(
     path: str,
     index: NameIndex | None,
     data_readers: dict[str, tuple[str, ...]] | None,
+    *,
+    children_covered: bool = False,
 ) -> DataDisposition:
     """Rules 3 and 4 of AD-1391 (#1968) for one changed non-``.py`` path.
 
     1. Test files open it (``data_readers``) or name it: select them.
     2. Otherwise non-test code names it, or a ``.py`` file that cannot be
-       parsed might: ``data-read-by-code``.
+       parsed might: ``data-read-by-code``, unless ``children_covered`` and
+       ``data_readers`` is present (AD-1391 S2a): the open tracking then
+       covered Python child processes and saw no test open the path, so code
+       that names it is no evidence that a test reads it.
     3. Otherwise it is under ``tests/`` (rule 4), or the map has no
        open-tracking evidence (every v1 map): ``data-unmapped``.
-    4. Otherwise neutral: the evidence shows nothing opens or names it.
+    4. Otherwise neutral: the evidence shows nothing opens it, and the
+       detail names the first file of code that names it, if any.
     """
     if index is None:
         return DataDisposition(
@@ -940,7 +991,7 @@ def classify_data_path(
     code = sorted(
         {*(name for name in namers if not is_test_file(name)), *index.unreadable()}
     )
-    if code:
+    if code and not (children_covered and data_readers is not None):
         return DataDisposition(
             path,
             "data-read-by-code",
@@ -959,6 +1010,14 @@ def classify_data_path(
             "data-unmapped",
             f"{path}: no test file names it and the map has no open-tracking "
             "evidence",
+        )
+    if code:
+        return DataDisposition(
+            path,
+            "",
+            f"{path}: open tracking with child processes shows no test opens "
+            f"it; non-test code names it, first={code[0]}",
+            neutral=True,
         )
     return DataDisposition(
         path,
@@ -979,6 +1038,391 @@ def data_paths(paths: Iterable[str]) -> tuple[str, ...]:
         and matches_any(path, BLAST_RADIUS_PATTERNS) is None
         and matches_any(path, SELECTOR_SELF_PATTERNS) is None
     )
+
+
+# ---------------------------------------------------------------------------
+# One hop of importers, the drift set (AD-1391 S1c1)
+# ---------------------------------------------------------------------------
+
+
+def module_name(path: str) -> str | None:
+    """The dotted name a tracked ``.py`` path is imported as: ``src/``
+    dropped, ``__init__`` naming its package. A part need not be an
+    identifier (``import_module("tests.test_support-lib")`` imports
+    ``tests/test_support-lib.py``); ``None`` when a part is empty or holds a
+    dot, which no dotted name can reach."""
+    if not path.endswith(".py"):
+        return None
+    parts = path[: -len(".py")].split("/")
+    if parts[0] == "src":
+        parts = parts[1:]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    if not parts or any(not part or "." in part for part in parts):
+        return None
+    return ".".join(parts)
+
+
+def resolve_relative(module: str, level: int, package: str) -> str | None:
+    """The absolute name of ``module`` imported ``level`` dots up from
+    ``package``, as Python resolves it (``level`` 0: ``module`` itself).
+    ``None`` when the import climbs above the top-level package, or has no
+    package to climb from, which Python refuses."""
+    if not level:
+        return module
+    parts = package.split(".") if package else []
+    if level > len(parts):
+        return None
+    kept = parts[: len(parts) - (level - 1)]
+    return ".".join([*kept, module] if module else kept)
+
+
+def dynamic_import_names(call: ast.Call, callee: str) -> set[str] | None:
+    """The dotted names one loader call imports; ``callee`` is a value of
+    ``_GRAPH_LOADERS``.
+
+    Empty when the name is computed: no static graph can follow it (the
+    contract's blind spot 6). ``None`` when the name is a constant but the
+    call cannot be resolved exactly (an unpacked argument, an unknown
+    keyword, or a computed ``package``, ``fromlist`` or ``level``), or when
+    a constant ``fromlist`` holds ``"*"``: a wildcard loads what the
+    package's ``__all__`` names, which may be a deeper module. The file may
+    then import anything.
+    """
+    parameters = _DYNAMIC_IMPORT_PARAMETERS[callee]
+    bound: dict[str, ast.expr] = dict(zip(parameters, call.args))
+    bound.update(
+        (keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg
+    )
+    name = bound.get("name")
+    if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+        return set()
+    if any(isinstance(argument, ast.Starred) for argument in call.args) or any(
+        keyword.arg not in parameters for keyword in call.keywords
+    ):
+        return None
+    if callee == "importlib.import_module":
+        if not name.value.startswith("."):
+            return {name.value}
+        anchor = bound.get("package")
+        if not (isinstance(anchor, ast.Constant) and isinstance(anchor.value, str)):
+            return None
+        module = name.value.lstrip(".")
+        resolved = resolve_relative(module, len(name.value) - len(module), anchor.value)
+        return None if resolved is None else {resolved}
+    level = bound.get("level")
+    if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+        return None
+    listed = bound.get("fromlist")
+    if listed is None or (isinstance(listed, ast.Constant) and listed.value is None):
+        return {name.value}
+    elements = listed.elts if isinstance(listed, (ast.List, ast.Tuple)) else None
+    items = [
+        item.value
+        for item in elements or ()
+        if isinstance(item, ast.Constant) and isinstance(item.value, str)
+    ]
+    if elements is None or len(items) != len(elements):
+        return None
+    if "*" in items:
+        return None
+    return {name.value, *(f"{name.value}.{item}" for item in items)}
+
+
+def _spellings(rendered: str, bindings: dict[str, set[str]]) -> set[str]:
+    """Every dotted name the rendered reference ``rendered`` may stand for:
+    as written (a builtin, or a scope without a binding) and through each
+    binding of its head."""
+    head, _, tail = rendered.partition(".")
+    return {
+        f"{target}.{tail}" if tail else target
+        for target in {head, *bindings.get(head, ())}
+    }
+
+
+def loader_bindings(tree: ast.AST) -> dict[str, set[str]]:
+    """Every target each name in ``tree`` may be bound to, in any scope
+    (AD-1391 S1c1). A may-analysis: a name bound in two scopes keeps both,
+    so a binding in a function that never runs cannot hide a loader.
+
+    The binding forms, a closed list: ``import a.b`` (binds ``a``) and
+    ``import a.b as c``; an absolute ``from m import n [as c]``; and
+    ``NAME = ref``, ``NAME: T = ref`` and ``(NAME := ref)`` with a dotted
+    ``ref`` that may be a loader or a loader's module
+    (``_GRAPH_LOADER_HOSTS``), followed through each other to a fixpoint.
+    ``from m import *`` binds nothing a call head can name (its entry is
+    ``"*"``), and :func:`imported_names` makes its file doubt. Any other way
+    to reach a loader (an argument, ``getattr``, a tuple target, a
+    parameter, a re-export) is a blind spot of the contract.
+    """
+    bindings: dict[str, set[str]] = {}
+    assigned: list[tuple[str, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                bindings.setdefault(local, set()).add(
+                    alias.name if alias.asname else local
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name, set()).add(
+                    f"{node.module}.{alias.name}"
+                )
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            rendered = "" if node.value is None else render_callee(node.value)
+            if rendered:
+                assigned.extend(
+                    (target.id, rendered)
+                    for target in targets
+                    if isinstance(target, ast.Name)
+                )
+    # Each pass adds a loader or a loader's module to some name, a finite set,
+    # so the fixpoint ends.
+    grew = True
+    while grew:
+        grew = False
+        for local, rendered in assigned:
+            for spelling in _spellings(rendered, bindings):
+                relevant = spelling in _GRAPH_LOADERS or spelling in _GRAPH_LOADER_HOSTS
+                if relevant and spelling not in bindings.get(local, ()):
+                    bindings.setdefault(local, set()).add(spelling)
+                    grew = True
+    return bindings
+
+
+def imported_names(source: str, package: str) -> set[str] | None:
+    """Every dotted name ``source`` imports, by AST: ``import``, ``from``
+    (relative ones resolved against ``package``), and loader calls: a call
+    whose head may stand for a spelling in ``_GRAPH_LOADERS`` through any
+    binding :func:`loader_bindings` finds (:func:`dynamic_import_names`).
+    ``None`` when it cannot be parsed, when it holds a wildcard import
+    (``from m import *``, absolute or relative: it loads what ``m``'s
+    ``__all__`` names, which may be a deeper module, or nothing more when
+    ``m`` is not a package), or when a loader call with a constant name
+    cannot be resolved exactly: the file may then import anything. A name in
+    a string, a comment or a docstring is never an import."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    bindings = loader_bindings(tree)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name == "*" for alias in node.names):
+                return None
+            base = resolve_relative(node.module or "", node.level, package)
+            if not base:
+                continue
+            found.add(base)
+            found.update(f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call):
+            spellings = _spellings(render_callee(node.func), bindings)
+            callees = {_GRAPH_LOADERS[s] for s in spellings if s in _GRAPH_LOADERS}
+            for callee in sorted(callees):
+                names = dynamic_import_names(node, callee)
+                if names is None:
+                    return None
+                found.update(names)
+    return found
+
+
+@dataclass(frozen=True)
+class ImportGraph:
+    """Which tracked ``.py`` files import which (AD-1391 S1c1).
+
+    ``importers`` maps a file to the files that import it, or a module under
+    it; ``unreadable`` lists the files that could not be read or parsed, or
+    that call ``import_module`` or ``__import__`` with a constant name the
+    graph cannot resolve exactly. Each of those may import anything.
+    ``ambiguous`` lists the files whose dotted name is ambiguous
+    (:func:`import_graph`): no edge targets them, and :func:`select` makes
+    every hop doubt while any is listed.
+    """
+
+    importers: dict[str, tuple[str, ...]]
+    unreadable: tuple[str, ...]
+    ambiguous: tuple[str, ...]
+
+
+def import_graph(files: dict[str, str | None]) -> ImportGraph:
+    """An :class:`ImportGraph` from each tracked ``.py`` file's text (``None``
+    when unreadable). Pure: :func:`build_import_graph` feeds it the working
+    tree. Importing ``a.b.c`` runs ``a`` and ``a.b`` too, so every prefix that
+    is a tracked module is an edge.
+
+    A dotted name is ambiguous when two or more tracked files have it, or
+    when a proper prefix of it is the name of a tracked file that is not an
+    ``__init__.py`` (``plain/child.py`` beside ``plain.py``). The graph does
+    not decide what Python loads for such a name: the name is no target,
+    and every file that has it is listed in ``ambiguous``, so :func:`select`
+    makes every hop doubt while any is listed, whatever other evidence a
+    path has. As an importer such a file is read as before, its relative
+    imports against its own name; the global doubt covers any edge that
+    reading gets wrong."""
+    owners: dict[str, list[str]] = {}
+    for path in sorted(files):
+        name = module_name(path)
+        if name is not None:
+            owners.setdefault(name, []).append(path)
+    regular = {
+        name
+        for name, paths in owners.items()
+        if any(not path.endswith("/__init__.py") for path in paths)
+    }
+    ambiguous_names = {
+        name
+        for name, paths in owners.items()
+        if len(paths) > 1
+        or any(
+            ".".join(name.split(".")[:count]) in regular
+            for count in range(1, name.count(".") + 1)
+        )
+    }
+    modules = {
+        name: paths[0]
+        for name, paths in owners.items()
+        if name not in ambiguous_names
+    }
+    ambiguous = tuple(
+        sorted(path for name in ambiguous_names for path in owners[name])
+    )
+    edges: dict[str, set[str]] = {}
+    unreadable: list[str] = []
+    for path in sorted(files):
+        source = files[path]
+        name = module_name(path) or ""
+        package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
+        names = None if source is None else imported_names(source, package)
+        if names is None:
+            unreadable.append(path)
+            continue
+        for dotted in names:
+            parts = dotted.split(".")
+            for count in range(1, len(parts) + 1):
+                target = modules.get(".".join(parts[:count]))
+                if target is not None and target != path:
+                    edges.setdefault(target, set()).add(path)
+    return ImportGraph(
+        importers={target: tuple(sorted(found)) for target, found in edges.items()},
+        unreadable=tuple(unreadable),
+        ambiguous=ambiguous,
+    )
+
+
+def build_import_graph(repo_root: Path) -> ImportGraph | None:
+    """The import graph of the working tree's tracked ``.py`` files, or
+    ``None`` when git cannot list them. Reads every tracked ``.py`` file, so
+    :func:`select` builds it only when a change needs a hop."""
+    tracked = tracked_files(repo_root)
+    if tracked is None:
+        return None
+    files: dict[str, str | None] = {}
+    for name in tracked:
+        if not name.endswith(".py"):
+            continue
+        target = repo_root / name
+        if not target.is_file():
+            continue  # deleted in the working tree: it imports nothing there
+        try:
+            files[name] = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            files[name] = None
+    return import_graph(files)
+
+
+def importer_nodes(
+    path: str,
+    graph: ImportGraph,
+    *,
+    measured: set[str],
+    files_to_contexts: dict[str, tuple[str, ...]],
+    context_index: dict[str, tuple[str, ...]],
+    nodes_by_file: dict[str, tuple[str, ...]],
+) -> tuple[set[str], tuple[str, ...]]:
+    """The nodes one hop of importers of ``path`` selects, and the importers
+    that cannot be related to tests.
+
+    A test file selects its own nodes; a ``conftest.py`` every node under its
+    directory; a module the map measures its map contexts. A ``tests/``
+    helper is followed to the files that import it. A helper from which no
+    importer other than a helper can be reached through helpers (nothing
+    imports it, or only helpers that lead nowhere, as in a closed import
+    cycle) cannot be related: it may be run by path. Any other importer (a
+    script, a module the map does not measure) cannot be related.
+    """
+    nodes: set[str] = set()
+    unrelated: set[str] = set()
+    helpers: dict[str, tuple[str, ...]] = {}
+    seen = {path}
+    pending = list(graph.importers.get(path, ()))
+    while pending:
+        importer = pending.pop()
+        if importer in seen:
+            continue
+        seen.add(importer)
+        if is_test_file(importer):
+            nodes.update(nodes_by_file.get(importer, ()))
+        elif importer.rsplit("/", 1)[-1] == "conftest.py":
+            folder = importer.rpartition("/")[0]
+            prefix = f"{folder}/" if folder else ""
+            for name, found in nodes_by_file.items():
+                if name.startswith(prefix):
+                    nodes.update(found)
+        elif importer.startswith("tests/"):
+            helpers[importer] = graph.importers.get(importer, ())
+            pending.extend(helpers[importer])
+        elif importer in measured:
+            for context in files_to_contexts.get(importer, ()):
+                nodes.update(context_index.get(context, ()))
+        else:
+            unrelated.add(importer)
+    # A helper leads somewhere when one of its importers is not a helper, or
+    # is a helper that leads somewhere; the rest may only be run by path.
+    leading: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for helper, ups in helpers.items():
+            if helper not in leading and any(
+                up in leading or up not in helpers for up in ups
+            ):
+                leading.add(helper)
+                grew = True
+    unrelated.update(set(helpers) - leading)
+    return nodes, tuple(sorted(unrelated))
+
+
+def drift_test_files(repo_root: Path, map_base: str) -> tuple[tuple[str, ...], str]:
+    """Test files changed between the map's base and the working tree (the
+    drift set), and an error. An error is doubt, never "no drift"."""
+    completed = _git(repo_root, "diff", "--name-only", "--no-renames", "-z", map_base)
+    if completed is None or completed.returncode != 0:
+        detail = "git is unavailable" if completed is None else completed.stderr.strip()
+        return (), f"git diff {map_base} failed: {detail or 'unknown error'}"
+    names = {
+        name.replace("\\", "/")
+        for name in (completed.stdout or "").split("\0")
+        if name
+    }
+    return tuple(sorted(name for name in names if is_test_file(name))), ""
+
+
+def context_owner(context: str, test_files: Iterable[str]) -> str | None:
+    """The one file of ``test_files`` whose dotted name (as
+    :func:`context_for_node` writes it) prefixes ``context``, or ``None`` when
+    none does or several do: ``tests/test_a.py`` and ``tests/test_a.b.py``
+    both prefix ``tests.test_a.b.test_x``, so its owner is unknown."""
+    owners = [
+        name
+        for name in test_files
+        if context.startswith(f"{name[: -len('.py')].replace('/', '.')}.")
+    ]
+    return owners[0] if len(owners) == 1 else None
 
 
 # ---------------------------------------------------------------------------
@@ -1046,6 +1490,12 @@ class TestMap:
     #: no path can be neutral. S2's audit hook fills it; ``MAP_VERSION`` stays
     #: ``"1"`` because the field is optional.
     data_readers: dict[str, tuple[str, ...]] | None = None
+    #: AD-1391 S2a: true only when that open tracking also covered every Python
+    #: child process of the capture (map key ``data_readers_cover_children``,
+    #: JSON ``true`` exactly, beside readable ``data_readers``). Then a path that
+    #: only non-test code names, and no test opened, is neutral instead of
+    #: ``data-read-by-code``. S2b's capture sets it.
+    data_readers_cover_children: bool = False
 
     def files_to_contexts(self) -> dict[str, tuple[str, ...]]:
         reverse: dict[str, list[str]] = {}
@@ -1089,6 +1539,12 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             )
             for name, files in readers_raw.items()
         }
+    # AD-1391 S2a: the coverage flag counts only as JSON ``true`` beside
+    # readable evidence; anything else is no coverage.
+    cover_children = (
+        data_readers is not None
+        and payload.get("data_readers_cover_children") is True
+    )
     return (
         TestMap(
             schema_version=payload.get("schema_version"),
@@ -1106,6 +1562,7 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             if isinstance(uncontexted, list)
             else (),
             data_readers=data_readers,
+            data_readers_cover_children=cover_children,
         ),
         [],
     )
@@ -1390,15 +1847,16 @@ def select(
             continue
         if path in measured:
             continue
-        if path.startswith("tests/") and path.endswith(".py"):
+        if path.startswith(("tests/", _MEASURED_SOURCE_PREFIX)):
+            # AD-1391 S1c1: a test-side file, or a module the map does not
+            # measure (added, or run by no test at the capture), is related by
+            # one hop of importers below; with none it resolves to zero tests
+            # and the invariant fails the run broad.
             continue
         reasons.add("unknown-module")
-        if path.startswith(_MEASURED_SOURCE_PREFIX) and path.endswith(".py"):
-            details.append(f"unknown-module: {path} is absent from the map")
-        else:
-            details.append(
-                f"unknown-module: {path} cannot be related to any test by the map"
-            )
+        details.append(
+            f"unknown-module: {path} cannot be related to any test by the map"
+        )
 
     for entry in entries:
         if entry.status == "D" or not entry.path.endswith(".py"):
@@ -1422,7 +1880,12 @@ def select(
     if pending:
         names = build_name_index(repo_root)
         for path in pending:
-            disposition = classify_data_path(path, names, test_map.data_readers)
+            disposition = classify_data_path(
+                path,
+                names,
+                test_map.data_readers,
+                children_covered=test_map.data_readers_cover_children,
+            )
             if disposition.rule:
                 reasons.add(disposition.rule)
                 details.append(f"{disposition.rule}: {disposition.detail}")
@@ -1433,16 +1896,41 @@ def select(
                 data_evidence[path] = disposition.evidence
 
     context_index = build_context_index(full)
+    grouped: dict[str, list[str]] = {}
+    for node in full:
+        grouped.setdefault(node.split("::", 1)[0], []).append(node)
+    files_nodes = {name: tuple(found) for name, found in grouped.items()}
+
+    # AD-1391 S1c1: the drift set. A test file changed since the map's base has
+    # nodes the map cannot know and contexts that may no longer resolve: its
+    # nodes are always selected, and a context it alone owns is not evidence.
+    drift: tuple[str, ...] = ()
+    if "map-base-unknown" not in reasons:
+        drift, drift_error = drift_test_files(repo_root, test_map.base_commit)
+        if drift_error:
+            reasons.add("map-stale")
+            details.append(f"map-stale: {drift_error}")
+        elif len(drift) > DRIFT_LIMIT:
+            reasons.add("map-stale")
+            details.append(
+                f"map-stale: {len(drift)} test files changed since the map's base "
+                f"{test_map.base_commit}, more than {DRIFT_LIMIT}; first={drift[0]}"
+            )
+    drift_set = set(drift)
+    owners = sorted(set(files_nodes) | drift_set)
+    drift_nodes = {node for name in drift for node in files_nodes.get(name, ())}
+
     resolved: set[str] = set()
     unresolvable: list[str] = []
     for context in sorted(test_map.contexts):
         nodes = context_index.get(context)
         if not nodes:
-            unresolvable.append(context)
+            if context_owner(context, owners) not in drift_set:
+                unresolvable.append(context)
         else:
             resolved.update(nodes)
     known_uncontexted = set(test_map.uncontexted_tests)
-    unaccounted = sorted(set(full) - resolved - known_uncontexted)
+    unaccounted = sorted(set(full) - resolved - known_uncontexted - drift_nodes)
     if unresolvable:
         reasons.add("uncontexted-test")
         details.append(
@@ -1467,6 +1955,63 @@ def select(
             f"uncontexted-test: seam manifest: {problem}" for problem in seam_errors
         )
 
+    # AD-1391 S1c1: one hop of importers. Every added or modified test-side
+    # file and src/probos module hops: the map measures src/probos only, and
+    # code that runs at import time, which may call any function, is recorded
+    # under no test context.
+    files_to_contexts = test_map.files_to_contexts()
+    hopping = [
+        entry.path
+        for entry in entries
+        if entry.status in {"A", "M"}
+        and entry.path.endswith(".py")
+        and entry.path.startswith(("tests/", _MEASURED_SOURCE_PREFIX))
+    ]
+    hop_nodes: dict[str, set[str]] = {}
+    if hopping:
+        graph = build_import_graph(repo_root)
+        if graph is None:
+            reasons.add("unknown-module")
+            details.append(
+                "unknown-module: git could not list the tracked files, so the "
+                f"importers of {hopping[0]} are unknown"
+            )
+        elif graph.unreadable:
+            reasons.add("unknown-module")
+            details.append(
+                f"unknown-module: {len(graph.unreadable)} tracked .py file(s) "
+                f"cannot be read, parsed or resolved and may import {hopping[0]}, "
+                f"first={graph.unreadable[0]}"
+            )
+        elif graph.ambiguous:
+            # A name the graph does not place leaves no hop vouched for: doubt,
+            # whatever contexts a changed path has (round 4, R4-F1).
+            reasons.add("unknown-module")
+            details.append(
+                f"unknown-module: {len(graph.ambiguous)} tracked .py file(s) "
+                "have an ambiguous dotted name (two files share it, or a proper "
+                "prefix of it names a file that is not an __init__.py), so every "
+                f"hop is doubt, including {hopping[0]}, first={graph.ambiguous[0]}"
+            )
+        else:
+            for path in hopping:
+                found, unrelatable = importer_nodes(
+                    path,
+                    graph,
+                    measured=measured,
+                    files_to_contexts=files_to_contexts,
+                    context_index=context_index,
+                    nodes_by_file=files_nodes,
+                )
+                hop_nodes[path] = found
+                if unrelatable:
+                    reasons.add("unknown-module")
+                    details.append(
+                        f"unknown-module: {path} needs one hop of importers, and "
+                        f"{len(unrelatable)} cannot be related to tests, "
+                        f"first={unrelatable[0]}"
+                    )
+
     if reasons:
         return SelectionResult(
             verdict="fail-broad",
@@ -1480,9 +2025,13 @@ def select(
         )
 
     full_set = set(full)
-    files_to_contexts = test_map.files_to_contexts()
     selected: set[str] = set(known_uncontexted & full_set)
     selected.update(node for node in crossing if node in full_set)
+    # AD-1391 S1c1: the drift set and the smoke set join every selected run.
+    # Neither counts as evidence for a changed path (the invariant below).
+    selected.update(drift_nodes)
+    for name in SMOKE_TEST_FILES:
+        selected.update(files_nodes.get(name, ()))
     unrelated: list[str] = []
     for path in paths:
         if path in neutral:
@@ -1494,7 +2043,8 @@ def select(
         for context in files_to_contexts.get(path, ()):
             found.update(context_index.get(context, ()))
         if path.endswith(".py"):
-            found.update(node for node in full if node.split("::", 1)[0] == path)
+            found.update(files_nodes.get(path, ()))
+            found.update(hop_nodes.get(path, ()))
         else:
             readers = set(data_evidence.get(path, ()))
             found.update(node for node in full if node.split("::", 1)[0] in readers)
@@ -2124,6 +2674,23 @@ def _relative_posix(path: Path, repo_root: Path) -> str:
 #: budget and this report rebuild node IDs from JUnit identically.
 junit_node_id = _gate_timing.junit_node_id
 
+#: AD-1391 S3a2 (#1968): the collection artifact's count key for the serial
+#: process_timing pass's one worker (``run_test_gate._SERIAL_WORKER_KEY``; a test
+#: pins the two together). Its worker file is the serial pass's own
+#: ``<stem>-serial.collection-workers/gw0.json``.
+GATE_SERIAL_WORKER_KEY = "serial:gw0"
+
+
+def _serial_workers_dir(collection_path: Path) -> Path:
+    """AD-1391 S3a2 (#1968): where the wrapper keeps the serial pass's worker file.
+
+    The wrapper names it from the run's stem, beside ``<stem>.collection-workers``,
+    so it is found from the collection artifact whatever ``workers_dir`` is passed.
+    """
+    parallel = _gate_timing.default_workers_dir(collection_path)
+    stem = parallel.name[: -len(".collection-workers")]
+    return parallel.with_name(f"{stem}-serial.collection-workers")
+
 
 def gate_balance(
     collection_path: Path,
@@ -2146,6 +2713,13 @@ def gate_balance(
     evidence that does not match the collection artifact (other workers, a
     non-zero exit status, a node executed twice or not at all, a different count),
     is an error and also leaves ``busy`` empty.
+
+    AD-1391 S3a2 (#1968): a gate run with ``--serial-process-timing`` counts its
+    serial pass's one worker as ``GATE_SERIAL_WORKER_KEY``. That worker's file is
+    read from ``<stem>-serial.collection-workers`` and checked with the parallel
+    workers, so the run is one whole gate; ``busy`` and the worker spread describe
+    the parallel workers, and ``serial_pass`` reports the serial one (None when the
+    artifact counts no serial worker).
     """
     workers_path = (
         workers_dir
@@ -2160,6 +2734,7 @@ def gate_balance(
         "workers_dir": workers_path.as_posix(),
         "warnings": [],
         "busy": None,
+        "serial_pass": None,
     }
     try:
         payload = json.loads(collection_path.read_text(encoding="utf-8"))
@@ -2181,6 +2756,11 @@ def gate_balance(
         if isinstance(worker_counts, dict)
         else {}
     )
+    # AD-1391 S3a2 (#1968): the balance describes the parallel workers. A serial pass's
+    # one worker ran after them, so it counts in the total but not in the spread.
+    parallel_counts = {
+        key: value for key, value in counts.items() if key != GATE_SERIAL_WORKER_KEY
+    }
 
     try:
         junit = _gate_timing.read_junit_times(junit_path)
@@ -2215,12 +2795,12 @@ def gate_balance(
             "duplicate_collected_nodes": duplicate_collected[:12],
             "duplicate_junit_nodes": duplicate_junit[:12],
             "worker_execution_counts": dict(sorted(counts.items())),
-            "worker_count": len(counts),
-            "worker_min": min(counts.values()) if counts else None,
-            "worker_max": max(counts.values()) if counts else None,
+            "worker_count": len(parallel_counts),
+            "worker_min": min(parallel_counts.values()) if parallel_counts else None,
+            "worker_max": max(parallel_counts.values()) if parallel_counts else None,
             "worker_spread_ratio": (
-                round(max(counts.values()) / min(counts.values()), 2)
-                if counts and min(counts.values()) > 0
+                round(max(parallel_counts.values()) / min(parallel_counts.values()), 2)
+                if parallel_counts and min(parallel_counts.values()) > 0
                 else None
             ),
             "worker_total": sum(counts.values()) if counts else 0,
@@ -2240,7 +2820,14 @@ def gate_balance(
             ),
         }
     )
-    _attach_busy(report, counts, collected_strings, junit, workers_path)
+    _attach_busy(
+        report,
+        counts,
+        collected_strings,
+        junit,
+        workers_path,
+        _serial_workers_dir(collection_path),
+    )
     return report
 
 
@@ -2250,24 +2837,83 @@ def _attach_busy(
     collected: list[str],
     junit: _gate_timing.JUnitTimes,
     workers_path: Path,
+    serial_dir: Path,
 ) -> None:
     """Fill ``busy`` from per-worker evidence that stands for the whole gate.
 
     No per-worker directory is a warning, because gates that predate it exist.
     Evidence that is there but unreadable, invalid, incomplete or at odds with the
     collection artifact is an error and leaves ``busy`` empty: a critical path
-    drawn from some of the workers would name the wrong one.
+    drawn from some of the workers would name the wrong one. AD-1391 S3a2: when the
+    artifact counts ``GATE_SERIAL_WORKER_KEY``, that worker's file joins the check,
+    and ``busy`` is still drawn from the parallel workers only. A counted serial
+    worker is checked even without parallel evidence: only a wrapper that also writes
+    that evidence counts it, so its absence is a damaged artifact, and the check then
+    reports the missing parallel workers as an error.
     """
     load = _gate_timing.load_worker_evidence(workers_path)
     report["warnings"].extend(load.warnings)
     report["errors"].extend(load.errors)
-    if load.errors or not load.workers:
+    if load.errors or not (load.workers or GATE_SERIAL_WORKER_KEY in counts):
         return
-    problems = _gate_timing.evidence_problems(load.workers, counts, collected)
+    workers = list(load.workers)
+    serial: _gate_timing.WorkerEvidence | None = None
+    if GATE_SERIAL_WORKER_KEY in counts:
+        serial = _serial_worker(report, serial_dir)
+        if serial is None:
+            return
+        workers.append(serial)
+    problems = _gate_timing.evidence_problems(workers, counts, collected)
     if problems:
         report["errors"].extend(problems)
         return
     report["busy"] = _gate_timing.compute_busy(load.workers, junit)
+    if serial is not None:
+        report["serial_pass"] = {
+            "worker": GATE_SERIAL_WORKER_KEY,
+            "workers_dir": serial_dir.as_posix(),
+            "executed_count": len(serial.executed_nodeids),
+            "junit_seconds": round(
+                sum(junit.node_seconds.get(node, 0.0) for node in serial.executed_nodeids), 3
+            ),
+        }
+
+
+def _serial_worker(
+    report: dict[str, Any], serial_dir: Path
+) -> _gate_timing.WorkerEvidence | None:
+    """AD-1391 S3a2 (#1968): the serial pass's worker under its count key; None after an error.
+
+    The artifact counts this worker, so a missing directory is an error here, not the
+    warning a gate that predates per-worker evidence gets. Any worker file other than
+    ``gw0.json`` is an error too, refused as the wrapper's own proof refuses it
+    (``run_test_gate._validate_serial_pass``).
+    """
+    if not serial_dir.is_dir():
+        report["errors"].append(
+            f"the collection artifact counts {GATE_SERIAL_WORKER_KEY} but there is no "
+            f"serial pass evidence at {serial_dir.as_posix()}"
+        )
+        return None
+    others = sorted(
+        path.name for path in serial_dir.glob("gw*.json") if path.name != "gw0.json"
+    )
+    if others:
+        report["errors"].append(f"serial pass evidence has unexpected workers: {others}")
+        return None
+    load = _gate_timing.load_worker_evidence(serial_dir, ["gw0"])
+    report["warnings"].extend(f"serial pass: {warning}" for warning in load.warnings)
+    report["errors"].extend(f"serial pass: {error}" for error in load.errors)
+    if load.errors:
+        return None
+    (worker,) = load.workers
+    return _gate_timing.WorkerEvidence(
+        worker=GATE_SERIAL_WORKER_KEY,
+        index=worker.index,
+        exitstatus=worker.exitstatus,
+        executed_nodeids=worker.executed_nodeids,
+        timing=worker.timing,
+    )
 
 
 def _critical_path_line(busy: dict[str, Any] | None) -> str:
@@ -2407,6 +3053,13 @@ def main(argv: list[str] | None = None) -> int:
             f"spread={report['worker_spread_ratio']}x"
         )
         print(_critical_path_line(report["busy"]))
+        serial = report["serial_pass"]
+        if serial is not None:
+            print(
+                f"serial pass: {serial['executed_count']} node(s) on {serial['worker']}, "
+                f"{serial['junit_seconds']:.1f}s JUnit time, run after the parallel workers "
+                "(not in the critical path)"
+            )
         return 0
 
     if args.check:
