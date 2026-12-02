@@ -1,9 +1,15 @@
-"""AD-1378 S2 L6a1 (#1935): the violin skill, its by-ear qualification, the chain between them and the registration (contract section 13).
+"""AD-1378 S2 L6a (#1935): the violin skill, its by-ear qualification, the chain between them, the registration and the chain's three
+points in the lesson (contract section 13).
 
-Real components over ``tmp_path`` SQLite: the skill registry and the agent skill service (``skills.db``), the qualification store, the
+L6a1: real components over ``tmp_path`` SQLite: the skill registry and the agent skill service (``skills.db``), the qualification store, the
 harness and the bridge. The skill's level is read through ``get_profile`` and a result through the store, as their consumers read them,
 never from a return value alone. The record a lesson hands over at its close is the dict the service builds; the tests build the same shape
 (``tests/test_ad1378_s2_lesson_beats.py`` pins its blocks), and one test grades the blocks the real ``measure`` makes.
+
+L6a2 (from ``# L6a2`` on): the real lesson service (S2a's ``world`` over a real recording store, its stand-ins for the writer and the
+event bus) given the real chain, over the same real parts, as the wiring gives it. A lesson is played through the service's own calls
+(beats, rounds, End, expiry), so each hook is reached the way the service reaches it, and what it did is read from the stopped
+component: skills.db, the harness's store and ``lesson.json``, never from a return value alone.
 """
 
 from __future__ import annotations
@@ -15,23 +21,27 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Coroutine, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
 
-from probos.audio.recordings import IO_THREAD_PREFIX
+from probos.audio.recordings import IO_THREAD_PREFIX, FilesystemRecordingStore
 from probos.cognitive.qual_skill_bridge import QualificationSkillBridge
 from probos.cognitive.qualification import QualificationHarness, QualificationStore, QualificationTest
 from probos.config import SystemConfig
+from probos.events import EventType
 from probos.runtime import ProbOSRuntime
 from probos.skill_framework import AgentSkillRecord, AgentSkillService, ProficiencyLevel, SkillCategory, SkillRegistry
+from probos.skills.violin import lesson as lesson_module
 from probos.skills.violin import qualification as qualification_module
-from probos.skills.violin.lesson import phrase_key_of
+from probos.skills.violin.lesson import LessonService, phrase_key_of
 from probos.skills.violin.lesson_beats import measure
+from probos.skills.violin.lesson_record import parse_lesson
 from probos.skills.violin.progress import STATS_KEYS
 from probos.skills.violin.qualification import (
     NAME,
@@ -47,7 +57,41 @@ from probos.skills.violin.qualification import (
 from probos.skills.violin.skill import VIOLIN_BY_EAR, ViolinSkillChain
 from probos.startup import finalize as finalize_module
 from probos.startup import shutdown as shutdown_module
+from probos.tools.lesson_port import LessonRefusal
+from tests.test_ad1378_s0_synth_tool import record_of, workers  # noqa: F401  (``workers`` is a fixture)
+from tests.test_ad1378_s1_e2e import _spawns  # noqa: F401  (an autouse fixture)
+from tests.test_ad1378_s2_e2e import (  # noqa: F401  (``lesson_vessel`` and ``_every_worker_exits`` are fixtures)
+    CAPTAIN,
+    TIMING,
+    LessonLLM,
+    _action,
+    _every_worker_exits,
+    _lesson,
+    lesson_vessel,
+    round_steps,
+)
+from tests.test_ad1378_s2_e2e import TIMELINE as E2E_TIMELINE
+from tests.test_ad1378_s2_e2e import _start as _route_start
 from tests.test_ad1378_s2_lesson_beats import MODEL, RIGHT, WRONG_PITCH, as_s0_notes
+from tests.test_ad1378_s2_lesson_service import (  # noqa: F401  (``world`` is a fixture)
+    AGENT as WORLD_AGENT,
+    EARLIER_TIMELINE as WORLD_EARLIER,
+    TIMELINE as WORLD_TIMELINE,
+    World,
+    _a_take,
+    _at,
+    _completed,
+    _finish,
+    _heard,
+    _hold_close,
+    _hosted,
+    _iso,
+    _play_ticket,
+    _read_lesson,
+    _start,
+    _ticket,
+    world,
+)
 
 SKILL = "violin_by_ear"
 AGENT, OTHER_AGENT = "agent-ezri-0001", "agent-worf-0002"
@@ -57,6 +101,7 @@ ENDED_AT = "2026-12-02T12:20:00Z"
 DAY = 86400.0
 WIRING = finalize_module.logger.name
 SKILL_LOG = "probos.skills.violin.skill"
+LESSON_LOG = lesson_module.logger.name
 QUALIFICATION_LOG = qualification_module.logger.name
 SENTINEL = "SENTINEL-fault-text"
 ANSWER_KEYS = {"name", "passed", "score", "level_before", "level_after", "lesson_id", "take_ids", "timeline_id", "at", "error"}
@@ -1433,3 +1478,851 @@ async def test_cancelled_while_held_leaves_no_task_pending_when_its_part_is_neve
         await cancelled_while_held(gate, never_reaches_its_part(), timeout=0.05)
 
     assert asyncio.all_tasks() - before == set()  # the helper's task has finished: no child of it is left pending
+
+
+# --------------------------------------------------------------------------- #
+# L6a2: the chain at the lesson's three points, in the real lesson service
+# --------------------------------------------------------------------------- #
+class Spy:
+    """The real chain, noted: each hook call is kept as ``(name, a copy of the record it was handed)`` and named in ``order``, the list
+    the world's writer and event bus note their own calls in. Every call is passed on to the chain."""
+
+    def __init__(self, chain: ViolinSkillChain, order: list[str]) -> None:
+        self.chain, self.order = chain, order
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.answers: list[Any] = []
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.calls]
+
+    def note(self, name: str, record: Any) -> None:
+        self.order.append(name)
+        self.calls.append((name, copy.deepcopy(record)))
+
+    async def opened(self, record: Any) -> None:
+        self.note("opened", record)
+        await self.chain.opened(record)
+
+    async def round_completed(self, record: Any) -> None:
+        self.note("round_completed", record)
+        await self.chain.round_completed(record)
+
+    async def closed(self, record: Any) -> Any:
+        self.note("closed", record)
+        answer = await self.chain.closed(record)
+        self.answers.append(answer)
+        return answer
+
+
+class Spoiling(Spy):
+    """A hook that changes what it is handed, once the chain has read it."""
+
+    @staticmethod
+    def spoil(record: dict[str, Any]) -> None:
+        record["lesson_id"], record["status"], record["stray"] = "lesson-spoiled", "spoiled", True
+        record["summary"]["rounds_completed"] = 99
+        record["rounds"].clear()
+
+    async def opened(self, record: Any) -> None:
+        await super().opened(record)
+        self.spoil(record)
+
+    async def round_completed(self, record: Any) -> None:
+        await super().round_completed(record)
+        self.spoil(record)
+
+    async def closed(self, record: Any) -> Any:
+        answer = await super().closed(record)
+        self.spoil(record)
+        return answer
+
+
+class Raising(Spy):
+    """A hook that raises, before it does anything, at the one point it is told: ``opened``, ``round_completed`` or ``closed``."""
+
+    def __init__(self, chain: ViolinSkillChain, order: list[str], at: str) -> None:
+        super().__init__(chain, order)
+        self.at = at
+
+    async def opened(self, record: Any) -> None:
+        if self.at != "opened":
+            return await super().opened(record)
+        self.note("opened", record)
+        raise RuntimeError(SENTINEL)
+
+    async def round_completed(self, record: Any) -> None:
+        if self.at != "round_completed":
+            return await super().round_completed(record)
+        self.note("round_completed", record)
+        raise RuntimeError(SENTINEL)
+
+    async def closed(self, record: Any) -> Any:
+        if self.at != "closed":
+            return await super().closed(record)
+        self.note("closed", record)
+        raise RuntimeError(SENTINEL)
+
+
+@dataclass
+class Rig:
+    world: World
+    parts: Parts
+    spy: Spy
+    writes: list[dict[str, Any]]  # every lesson.json the real store was asked to write, as it was asked
+    ended: Any = None  # what the Captain's End answered, in ``passed_lesson``
+
+
+def rigged(world: World, parts: Parts, monkeypatch: pytest.MonkeyPatch, make: type[Spy] = Spy, **extra: Any) -> Rig:
+    """The world's service rebuilt with the chain over the real parts (``parts``: the registrations the wiring makes), as the wiring
+    gives it: the chain reads the world's own timeline. The store's writes and the skill service's exercises are noted in the world's
+    ``order``, after the writer's entries and the bus's events."""
+    spy = make(parts.chain(timeline=world.timeline), world.order, **extra)
+    world.parts["skills"] = spy
+    world.service = LessonService(**world.parts)
+    writes: list[dict[str, Any]] = []
+    real_write, real_exercise = world.store.write_lesson, parts.skills.record_exercise
+
+    async def noted_write(lesson_id: str, data: dict[str, Any]) -> None:
+        world.order.append("write")
+        writes.append(copy.deepcopy(data))
+        await real_write(lesson_id, data)
+
+    async def noted_exercise(*args: Any, **kwargs: Any) -> Any:
+        world.order.append("exercise")
+        return await real_exercise(*args, **kwargs)
+
+    monkeypatch.setattr(world.store, "write_lesson", noted_write)
+    monkeypatch.setattr(parts.skills, "record_exercise", noted_exercise)
+    return Rig(world, parts, spy, writes)
+
+
+@pytest.fixture
+def rigging(world: World, parts: Parts, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Rig]:
+    """Builds the rig, with the spy class a test wants (the world, the parts and the monkeypatch are closed over)."""
+    return partial(rigged, world, parts, monkeypatch)
+
+
+@pytest.fixture
+def rig(rigging: Callable[..., Rig]) -> Rig:
+    return rigging()
+
+
+MOVE = ["write", "publish", "emit:lesson_changed"]  # what a move of the lesson does before the hooks: its record, its entry, its event
+
+
+def shaped(order: list[str]) -> list[str]:
+    """The world's and the rig's notes with the entry's path left out."""
+    return ["publish" if item.startswith("publish:") else item for item in order]
+
+
+async def heard_beat(world: World) -> None:
+    """His phrase, or his correction, is heard: a real listen over S1's ``slurred`` track."""
+    ticket = await _ticket(world.service)
+    await _completed(world.service, ticket, _heard(ticket, "slurred"))
+
+
+async def play(world: World, second: str = "B4", *, complete: bool = True) -> SimpleNamespace:
+    """Her play: A4 then ``second`` (B4 is what he played, any other is a wrong second note), begun and, unless told not to, completed
+    by the real service with S0's real take and the host's report."""
+    ticket = await _play_ticket(world.service)
+    made = await _a_take(world, "A4", second)
+    outcome = _hosted(ticket)
+    if complete:
+        await _finish(world.service, ticket, made, outcome)
+    return SimpleNamespace(ticket=ticket, made=made, outcome=outcome)
+
+
+async def played_round(world: World, spec: str = "ok") -> None:
+    """One whole round: his phrase is heard, she plays her attempt (``ok``: every note right, ``bad``: her second note a semitone
+    high), his correction is heard and she plays her retry, every note right. The retry completes the round."""
+    await heard_beat(world)
+    await play(world, "B4" if spec == "ok" else "C5")
+    await heard_beat(world)
+    await play(world, "B4")
+
+
+async def lesson_with_rounds(world: World, *specs: str, **start: Any) -> str:
+    """A lesson on Twinkle phrase 1 started with no retention check, then one whole round for each of ``specs``. Its id."""
+    lesson_id = (await _start(world, retention_check=False, **start))["lesson_id"]
+    for spec in specs:
+        await played_round(world, spec)
+    return lesson_id
+
+
+async def passed_lesson(rig: Rig) -> str:
+    """Three right attempts in three rounds, then the Captain's End: the id of the lesson, closed."""
+    lesson_id = await lesson_with_rounds(rig.world, "ok", "ok", "ok")
+    ended = await rig.world.service.end(lesson_id)
+    assert isinstance(ended, dict) and ended["status"] == "closed"  # premise: the End closed it
+    rig.ended = ended
+    return lesson_id
+
+
+def attempt_figures(record: dict[str, Any]) -> list[tuple[Any, ...]]:
+    """``(note_errors, median_abs_onset_ms, max_abs_onset_ms)`` of each round's by-ear attempt, as ``lesson.json`` holds them."""
+    keys = ("note_errors", "median_abs_onset_ms", "max_abs_onset_ms")
+    return [tuple(item["attempt"]["measured"]["stats"][key] for key in keys) for item in record["rounds"] if "attempt" in item]
+
+
+def attempt_takes(record: dict[str, Any]) -> list[str]:
+    return [item["attempt"]["take_id"] for item in record["rounds"] if "attempt" in item]
+
+
+async def exercise_count(skills: AgentSkillService, agent: str = WORLD_AGENT) -> int | None:
+    held = await skill_record(skills, agent)
+    return None if held is None else held.exercise_count
+
+
+def the_lessons_errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == LESSON_LOG and r.levelno >= logging.ERROR]
+
+
+async def test_first_lesson_acquires_by_mentoring_once(rig: Rig) -> None:
+    world, skills = rig.world, rig.parts.skills
+    assert await skill_record(skills, WORLD_AGENT) is None  # premise: she holds nothing before her first lesson
+
+    first = (await _start(world, retention_check=False))["lesson_id"]
+
+    held = await skill_record(skills, WORLD_AGENT)
+    assert held is not None and (held.proficiency, held.acquisition_source, held.exercise_count) == (ProficiencyLevel.FOLLOW, "mentoring", 0)
+    assert rig.spy.names() == ["opened"]
+    given = await whole_profile(skills, WORLD_AGENT)
+    await heard_beat(world)  # a later move of the same lesson opens nothing
+    assert rig.spy.names() == ["opened"] and await whole_profile(skills, WORLD_AGENT) == given
+
+    await world.service.end(first)  # no attempt, so nothing is graded
+    await skills.update_proficiency(
+        agent_id=WORLD_AGENT, skill_id=SKILL, new_level=ProficiencyLevel.ASSIST, source="qualification", notes="an earlier pass"
+    )
+    assert await skills.record_exercise(WORLD_AGENT, SKILL) is not None
+    advanced = await whole_profile(skills, WORLD_AGENT)
+    assert advanced != given  # premise: acquiring her again would reset a level and its exercises
+
+    second = (await _start(world, retention_check=False))["lesson_id"]  # the next lesson's start
+
+    assert second != first and rig.spy.names() == ["opened", "closed", "opened"]  # the hook ran, and the adapter kept what she holds
+    assert await whole_profile(skills, WORLD_AGENT) == advanced
+    held = await skill_record(skills, WORLD_AGENT)
+    assert held is not None and (held.proficiency, held.exercise_count) == (ProficiencyLevel.ASSIST, 1)
+
+
+async def test_round_records_exercise(rig: Rig) -> None:
+    world, skills = rig.world, rig.parts.skills
+    await _start(world, retention_check=False)
+    assert await exercise_count(skills) == 0  # premise: she holds the skill, with no exercise
+
+    await heard_beat(world)  # his phrase
+    assert await exercise_count(skills) == 0
+    await play(world)  # her attempt
+    assert await exercise_count(skills) == 0
+    await heard_beat(world)  # his correction
+    assert await exercise_count(skills) == 0 and rig.spy.names() == ["opened"]
+
+    await play(world)  # her retry completes the round: exactly one exercise
+    assert await exercise_count(skills) == 1 and rig.spy.names() == ["opened", "round_completed"]
+    assert rig.spy.calls[-1][1]["summary"]["rounds_completed"] == 1  # the record the hook was handed is the one written
+
+    await heard_beat(world)  # round 2's phrase
+    assert await exercise_count(skills) == 1 and rig.spy.names() == ["opened", "round_completed"]
+    moved = await world.service.next_round((await world.service.snapshot())["lesson_id"])  # the Captain closes round 2 early: not completed
+    assert isinstance(moved, dict) and moved["round"] == 3
+    assert await exercise_count(skills) == 1 and rig.spy.names() == ["opened", "round_completed"]
+
+
+async def test_lesson_close_advances_through_the_bridge(rig: Rig) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    open_record = _read_lesson(world, lesson_id)
+    figures = attempt_figures(open_record)
+    assert len(figures) == 3 and all(errors == 0 and median <= 60 and most <= 120 for errors, median, most in figures)  # premise: right attempts
+    assert (open_record["status"], await level_of(parts.skills, WORLD_AGENT), await exercise_count(parts.skills)) == ("open", 1, 3)
+
+    ended = await world.service.end(lesson_id)
+
+    assert isinstance(ended, dict) and (ended["status"], ended["ended_by"]) == ("closed", "captain")
+    held = await skill_record(parts.skills, WORLD_AGENT)  # skills.db: one level, through the real bridge
+    assert held is not None and held.proficiency is ProficiencyLevel.ASSIST
+    assert held.assessment_history[-1]["source"] == "qualification" and NAME in held.assessment_history[-1]["notes"]
+    assert [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+    [row] = await parts.store.get_history(WORLD_AGENT, NAME)  # the harness's store, qualification_results.db: one row
+    assert (parts.path / "qualification_results.db").is_file()
+    assert (row.passed, row.score, row.tier, row.inconclusive, row.error) == (True, 1.0, 2, False, None)
+    assert (row.details["lesson_id"], row.details["take_ids"]) == (lesson_id, attempt_takes(open_record))
+    closed = _read_lesson(world, lesson_id)  # lesson.json
+    assert closed["status"] == "closed" and closed["summary"]["qualification"]["level_after"] == held.proficiency.value
+    assert rig.spy.names() == ["opened", "round_completed", "round_completed", "round_completed", "closed"]  # the close ran its hook once
+
+
+async def test_pass_writes_lineage_summary(rig: Rig) -> None:
+    world = rig.world
+    lesson_id = await passed_lesson(rig)
+
+    record = _read_lesson(world, lesson_id)
+    assert record["ended_at"] == _iso(world.clock.now)  # premise: the End's time
+    qualification = record["summary"]["qualification"]
+    assert qualification == {
+        "name": NAME, "passed": True, "score": 1.0, "level_before": 1, "level_after": 2, "lesson_id": lesson_id,
+        "take_ids": attempt_takes(record)[:3], "timeline_id": WORLD_TIMELINE, "at": record["ended_at"], "error": None,
+    }
+    assert set(qualification) == ANSWER_KEYS and qualification["at"] == record["ended_at"]
+    assert set(record["summary"]) == {"rounds_completed", "first_attempt", "best_retry", "qualification"}  # the one key it gained
+    assert len(set(qualification["take_ids"])) == 3 and all(isinstance(take, str) and take for take in qualification["take_ids"])
+    assert rig.spy.answers == [qualification]  # what the hook answered is what was written
+    written = rig.writes[-2]  # the close as the service wrote it, before the qualification
+    assert rig.ended == {
+        **lesson_module.lesson_changed_payload(written), "phrase_label": written["phrase_label"], "started_at": written["started_at"],
+        "last_measured": lesson_module.lesson_beats.last_measured(written),
+    }  # the End answers the closed snapshot as it always did: the summary is not in it
+    entry = parse_lesson(world.records.published[-1]["content"])  # the Ship's Records entry carries the same JSON
+    assert entry == record and entry["summary"]["qualification"] == qualification
+
+
+async def test_a_failed_qualification_writes_its_summary_and_advances_nothing(rig: Rig) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "bad", "ok")  # the longest run of right attempts is one
+    before = await whole_profile(parts.skills, WORLD_AGENT)
+
+    await world.service.end(lesson_id)
+
+    record = _read_lesson(world, lesson_id)
+    assert attempt_figures(record)[1][0] == 1  # premise: round 2's attempt has a wrong note
+    assert record["summary"]["qualification"] == {
+        "name": NAME, "passed": False, "score": 1 / 3, "level_before": 1, "level_after": 1, "lesson_id": lesson_id,
+        "take_ids": attempt_takes(record)[:1], "timeline_id": WORLD_TIMELINE, "at": record["ended_at"], "error": None,
+    }
+    assert parse_lesson(world.records.published[-1]["content"]) == record  # the entry says so too
+    assert await level_of(parts.skills, WORLD_AGENT) == 1 and parts.bridge.get_advancement_history() == []
+    assert await whole_profile(parts.skills, WORLD_AGENT) == before  # the close moved nothing of hers, her exercises included
+    row = await parts.store.get_latest(WORLD_AGENT, NAME)
+    assert row is not None and (row.passed, row.score, row.inconclusive, row.error) == (False, 1 / 3, False, None)
+
+
+@pytest.mark.parametrize("case", ["another_phrase", "null_timeline", "another_timeline", "no_attempt"])
+async def test_a_lesson_on_another_phrase_writes_no_qualification(rig: Rig, case: str) -> None:
+    """Each case is the passing lesson of ``test_lesson_close_advances_through_the_bridge`` with the one thing the grader refuses: the
+    phrase, a vessel with no instance id (a lesson of no crew), a vessel that is another crew's by the close, or no attempt at all."""
+    world, parts = rig.world, rig.parts
+    if case == "null_timeline":
+        world.timeline.value = None
+    start = {"phrase_label": "Mary had a little lamb"} if case == "another_phrase" else {}
+    lesson_id = await lesson_with_rounds(world, *(() if case == "no_attempt" else ("ok", "ok", "ok")), **start)
+    if case == "another_timeline":
+        world.timeline.value = WORLD_EARLIER
+    open_record = _read_lesson(world, lesson_id)
+    assert open_record["timeline_id"] == (None if case == "null_timeline" else WORLD_TIMELINE)  # premise: what the lesson was started as
+    assert len(attempt_figures(open_record)) == (0 if case == "no_attempt" else 3)  # premise: three right attempts, or none
+    before, writes = await whole_profile(parts.skills, WORLD_AGENT), len(rig.writes)
+
+    ended = await world.service.end(lesson_id)
+
+    assert isinstance(ended, dict) and ended["status"] == "closed"
+    closed = _read_lesson(world, lesson_id)
+    assert closed["status"] == "closed" and "qualification" not in closed["summary"]
+    assert len(rig.writes) == writes + 1  # the close alone: nothing is written for a qualification that does not exist
+    assert rig.spy.names()[-1] == "closed" and rig.spy.answers == [None]  # the hook ran, and answered nothing
+    assert await whole_profile(parts.skills, WORLD_AGENT) == before and parts.bridge.get_advancement_history() == []
+    assert await parts.store.get_latest(WORLD_AGENT, NAME) is None  # nothing was graded
+
+
+async def test_a_close_that_is_not_written_runs_no_chain(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    names, written = rig.spy.names(), world.store.write_lesson
+    before = await whole_profile(parts.skills, WORLD_AGENT)
+
+    async def refusing(lesson: str, data: dict[str, Any]) -> None:
+        raise OSError(SENTINEL)
+
+    monkeypatch.setattr(world.store, "write_lesson", refusing)
+    refused = await world.service.end(lesson_id)
+
+    assert isinstance(refused, LessonRefusal) and refused.code == "lesson_not_saved"
+    assert rig.spy.names() == names  # the close was not written, so no hook ran for it
+    assert await whole_profile(parts.skills, WORLD_AGENT) == before and parts.bridge.get_advancement_history() == []
+    assert await parts.store.get_latest(WORLD_AGENT, NAME) is None
+    assert world.service._beats.live is not None and _read_lesson(world, lesson_id)["status"] == "open"  # the lesson is as it was
+
+    monkeypatch.setattr(world.store, "write_lesson", written)  # the store works again: the next End is the lesson's one close
+    ended = await world.service.end(lesson_id)
+
+    assert isinstance(ended, dict) and ended["status"] == "closed"
+    assert rig.spy.names() == [*names, "closed"] and await level_of(parts.skills, WORLD_AGENT) == 2
+    assert [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+
+
+async def test_the_chain_runs_after_the_close_is_written_and_announced(rig: Rig) -> None:
+    world = rig.world
+    await passed_lesson(rig)
+
+    shape = shaped(world.order)
+    assert "emit:lesson_changed" in shape  # premise: the bus's notes are in the list
+    points = ("opened", "round_completed", "closed")
+    assert [item for item in shape if item in points] == ["opened", "round_completed", "round_completed", "round_completed", "closed"]
+    for index, item in enumerate(shape):
+        if item in points:
+            assert shape[index - 3 : index] == MOVE, (index, item)  # each hook comes straight after its move's record, entry and event
+        if item == "round_completed":
+            assert shape[index + 1] == "exercise"
+    assert shape[shape.index("closed") + 1 :] == ["write", "publish"]  # the rewrite of the record is last, and no event follows it
+    assert len(world.events.of(EventType.LESSON_CHANGED)) == shape.count("write") - 1  # one event for each move, none for the rewrite
+    assert len(world.records.published) == shape.count("write")
+    closed, rewritten = (parse_lesson(entry["content"]) for entry in world.records.published[-2:])
+    assert "qualification" not in closed["summary"] and rewritten["summary"]["qualification"]["passed"] is True
+    assert {key: value for key, value in rewritten.items() if key != "summary"} == {key: value for key, value in closed.items() if key != "summary"}
+
+
+@pytest.mark.parametrize("held", ["captain_end", "expired"])
+async def test_a_held_back_close_exercises_then_qualifies_once(rig: Rig, held: str) -> None:
+    world, parts = rig.world, rig.parts
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await lesson_with_rounds(world, "ok", "ok")  # rounds 1 and 2, whole
+    await heard_beat(world)
+    await play(world)
+    await heard_beat(world)  # round 3: his phrase, her attempt and his correction
+    world.clock.now = _at(9)
+    retry = await play(world, complete=False)  # her retry is out
+    await _hold_close(world, lesson_id, held)  # the Captain's End, or the maximum minutes, is held back until it completes (A88)
+    names = rig.spy.names()
+    assert names == ["opened", "round_completed", "round_completed"] and await exercise_count(parts.skills) == 2  # premise: round 3 is open
+    assert await level_of(parts.skills, WORLD_AGENT) == 1
+    world.clock.now = _at(12)
+    writes = len(rig.writes)
+
+    await _finish(world.service, retry.ticket, retry.made, retry.outcome)
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "captain" if held == "captain_end" else "expired", _iso(_at(12)))
+    assert record["summary"]["rounds_completed"] == 3 and record["summary"]["qualification"]["at"] == record["ended_at"]
+    assert rig.spy.names() == [*names, "round_completed", "closed"]  # one move: its round's exercise first, then the close's one qualification
+    assert shaped(world.order)[-8:] == [*MOVE, "round_completed", "exercise", "closed", "write", "publish"]
+    assert len(rig.writes) == writes + 2 and await exercise_count(parts.skills) == 3  # the move's record and the one rewrite
+    assert await level_of(parts.skills, WORLD_AGENT) == 2 and [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+
+
+async def test_a_failed_exercise_does_not_keep_the_close_it_comes_with_from_qualifying(
+    rigging: Callable[..., Rig], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The held-back close of ``test_a_held_back_close_exercises_then_qualifies_once``, with every round's hook raising before it
+    reaches the chain: the move that completes round 3 and closes the lesson fails its exercise hook, and the close is still graded."""
+    rig = rigging(Raising, at="round_completed")
+    world, parts = rig.world, rig.parts
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = await lesson_with_rounds(world, "ok", "ok")  # rounds 1 and 2, whole
+    await heard_beat(world)
+    await play(world)
+    await heard_beat(world)  # round 3: his phrase, her attempt and his correction
+    world.clock.now = _at(9)
+    retry = await play(world, complete=False)  # her retry is out
+    await _hold_close(world, lesson_id, "captain_end")  # the Captain's End is held back until it completes (A88)
+    names = rig.spy.names()
+    assert names == ["opened", "round_completed", "round_completed"]  # premise: the hooks of rounds 1 and 2 were reached, and raised
+    assert _read_lesson(world, lesson_id)["status"] == "open" and world.service._beats.live.closing == "captain_end"  # premise: End held
+    world.clock.now = _at(12)
+    caplog.clear()  # the ERRORs of rounds 1 and 2 are not this move's
+
+    with caplog.at_level(logging.DEBUG, logger=LESSON_LOG):
+        await _finish(world.service, retry.ticket, retry.made, retry.outcome)
+
+    errors = the_lessons_errors(caplog)
+    assert len(errors) == 1 and lesson_id in errors[0].getMessage() and "round_completed" in errors[0].getMessage()  # one ERROR, naming both
+    assert SENTINEL not in errors[0].getMessage() and errors[0].exc_info is not None and errors[0].exc_info[0] is RuntimeError
+    assert rig.spy.names() == [*names, "round_completed", "closed"]  # the failed hook did not keep the close's from running
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["summary"]["rounds_completed"]) == ("closed", 3)
+    qualification = record["summary"]["qualification"]
+    assert qualification["passed"] is True and qualification["level_after"] == 2
+    assert await level_of(parts.skills, WORLD_AGENT) == 2 and [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+    assert len(await parts.store.get_history(WORLD_AGENT, NAME)) == 1 and await exercise_count(parts.skills) == 0  # one grade, no exercise
+    assert world.service._beats.live is None and not world.service._lock.locked()
+
+
+async def test_an_expiry_close_qualifies(rig: Rig) -> None:
+    world, parts = rig.world, rig.parts
+    world.config.idle_minutes, world.config.max_minutes = 20, 90
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    world.clock.now = _at(25)  # the idle minutes ran out at minute 20
+
+    assert await world.service.snapshot() is None  # the lazy expiry closes the lesson
+
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"], record["ended_at"]) == ("closed", "expired", _iso(_at(20)))
+    assert record["summary"]["qualification"] == {
+        "name": NAME, "passed": True, "score": 1.0, "level_before": 1, "level_after": 2, "lesson_id": lesson_id,
+        "take_ids": attempt_takes(record)[:3], "timeline_id": WORLD_TIMELINE, "at": record["ended_at"], "error": None,
+    }
+    assert rig.spy.names().count("closed") == 1 and await level_of(parts.skills, WORLD_AGENT) == 2
+    assert [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+
+
+async def test_a_cancelled_end_still_qualifies_once(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    gate = Gate()
+    monkeypatch.setattr(parts.bridge, "process_qualification", gate.holding(parts.bridge.process_qualification))
+    caller = asyncio.create_task(world.service.end(lesson_id))
+    try:
+        await asyncio.wait_for(gate.entered.wait(), 10)  # the close is written, and the chain is in the bridge
+        assert caller.cancel() is True  # the Captain's call is cancelled while the hook is held
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+    finally:
+        gate.release.set()
+        caller.cancel()
+        await asyncio.gather(caller, return_exceptions=True)  # a premise that failed leaves nothing pending
+
+    assert await level_of(parts.skills, WORLD_AGENT) == 2 and [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+    record = _read_lesson(world, lesson_id)  # what the stopped components hold: the level once, and the summary written
+    assert record["status"] == "closed" and record["summary"]["qualification"]["level_after"] == 2
+    assert rig.spy.names().count("closed") == 1 and world.service._beats.live is None and not world.service._lock.locked()
+
+
+@pytest.mark.parametrize("where", ["in_the_hook", "in_the_rewrite"])
+async def test_a_cancelled_commit_task_is_never_retried(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, where: str
+) -> None:
+    """The one exception to the chain's run (contract A140 (d)): the task that runs the move's write, its hooks and its rewrite (it
+    is the End's own, and no caller's cancellation reaches it) is itself cancelled. It stops at the await it is in, and nothing runs
+    again for the move: the hook is not retried, the level moves once, and the record is whole."""
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    cancelled: list[asyncio.Task[Any]] = []
+    never = asyncio.Event()
+
+    async def cancel_this_task() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        cancelled.append(task)
+        task.cancel()
+        await never.wait()  # the cancellation arrives here
+
+    if where == "in_the_hook":
+        real = parts.bridge.process_qualification
+
+        async def advanced_then_cancelled(*args: Any, **kwargs: Any) -> Any:
+            answer = await real(*args, **kwargs)
+            await cancel_this_task()
+            return answer
+
+        monkeypatch.setattr(parts.bridge, "process_qualification", advanced_then_cancelled)
+    else:
+        real_write, closed_writes = world.store.write_lesson, []
+
+        async def written_then_cancelled(lesson: str, data: dict[str, Any]) -> None:
+            await real_write(lesson, data)
+            if data.get("status") == "closed":
+                closed_writes.append(lesson)
+                if len(closed_writes) == 2:  # the second write of the closed lesson is the qualification's
+                    await cancel_this_task()
+
+        monkeypatch.setattr(world.store, "write_lesson", written_then_cancelled)
+
+    caller = asyncio.current_task()
+    with caplog.at_level(logging.DEBUG, logger=LESSON_LOG), pytest.raises(asyncio.CancelledError):
+        await world.service.end(lesson_id)  # the cancellation reaches the caller
+
+    [task] = cancelled  # premise: it was the commit's own task that was cancelled, and not the End's caller
+    assert task is not caller and task.cancelled()
+    errors = [r.getMessage() for r in the_lessons_errors(caplog)]
+    assert len(errors) == 1 and "was cancelled before it finished" in errors[0]  # the service said so, and no hook failed for it
+    assert rig.spy.names().count("closed") == 1 and await level_of(parts.skills, WORLD_AGENT) == 2  # once: never twice
+    assert [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+    record = _read_lesson(world, lesson_id)  # whole: it parses and says what the service wrote
+    assert (record["lesson_id"], record["status"], record["ended_by"]) == (lesson_id, "closed", "captain")
+    assert world.service._beats.live is None and not world.service._lock.locked()
+
+    assert await world.service.snapshot() is None  # nothing retries it, whatever is asked of the service later
+    again = await world.service.end(lesson_id)
+    assert isinstance(again, LessonRefusal) and again.code == "lesson_not_found"
+    assert rig.spy.names().count("closed") == 1 and await level_of(parts.skills, WORLD_AGENT) == 2
+    assert [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+    assert len(await parts.store.get_history(WORLD_AGENT, NAME)) == 1  # the harness ran once
+
+
+async def test_a_restart_close_is_never_qualified(rig: Rig) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")  # three right attempts, and the lesson is still open
+    names, before = rig.spy.names(), await whole_profile(parts.skills, WORLD_AGENT)
+    path = world.root / lesson_id / "lesson.json"
+    held_open = path.read_bytes()
+
+    shutdown_module._close_lessons(SimpleNamespace(lesson_recordings=FilesystemRecordingStore(world.root)))  # the stop: no close at all
+
+    assert path.read_bytes() == held_open and _read_lesson(world, lesson_id)["status"] == "open" and rig.spy.names() == names
+    restarted = LessonService(**world.parts)  # the next boot: a new service over the same directories, given the chain as well
+    assert restarted._beats._skills is rig.spy  # premise: a hook it called would be noted
+
+    findings = await restarted.reconcile()
+
+    assert findings.restarted == (lesson_id,)
+    record = _read_lesson(world, lesson_id)
+    assert (record["status"], record["ended_by"]) == ("closed", "restart") and "qualification" not in record["summary"]
+    assert rig.spy.names() == names  # no hook ran for the restart's close
+    assert await whole_profile(parts.skills, WORLD_AGENT) == before and parts.bridge.get_advancement_history() == []
+    assert await parts.store.get_latest(WORLD_AGENT, NAME) is None
+
+
+@pytest.mark.parametrize("at", ["opened", "round_completed", "closed"])
+async def test_a_raising_hook_never_undoes_the_move(rigging: Callable[..., Rig], caplog: pytest.LogCaptureFixture, at: str) -> None:
+    rig = rigging(Raising, at=at)
+    world, parts = rig.world, rig.parts
+    with caplog.at_level(logging.DEBUG, logger=LESSON_LOG):
+        if at == "closed":
+            lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+            answer = await world.service.end(lesson_id)
+        else:
+            lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+            answer = None
+            if at == "round_completed":
+                await played_round(world)
+    errors = the_lessons_errors(caplog)
+
+    assert len(errors) == 1 and lesson_id in errors[0].getMessage() and SENTINEL not in errors[0].getMessage()  # one ERROR, naming the lesson
+    assert at in errors[0].getMessage()  # and the hook
+    assert errors[0].exc_info is not None and errors[0].exc_info[0] is RuntimeError
+    assert rig.spy.names().count(at) == 1  # premise: the hook was reached, once
+    record = _read_lesson(world, lesson_id)
+    assert record == rig.writes[-1]  # the move was written, and nothing came after it
+    live = world.service._beats.live
+    if at == "closed":
+        assert isinstance(answer, dict) and answer["status"] == "closed" and record["status"] == "closed" and live is None
+        assert "qualification" not in record["summary"] and await level_of(parts.skills, WORLD_AGENT) == 1  # nothing was graded
+    else:
+        assert live is not None and live.lesson_id == lesson_id and live.record == record  # the lesson is open, held as it was written
+    if at == "round_completed":
+        assert record["summary"]["rounds_completed"] == 1 and "retry" in record["rounds"][0]  # the retry's beat is stored
+        assert await exercise_count(parts.skills) == 0  # the exercise the hook would have recorded
+    if at == "opened":
+        assert await skill_record(parts.skills, WORLD_AGENT) is None and record["status"] == "open"
+
+
+async def test_a_rewrite_that_cannot_be_written_is_one_error_and_the_move_stands(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    world, parts = rig.world, rig.parts
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    real_write, closed_writes = world.store.write_lesson, []
+
+    async def second_closed_write_fails(lesson: str, data: dict[str, Any]) -> None:
+        if data.get("status") == "closed":
+            closed_writes.append(lesson)
+            if len(closed_writes) == 2:
+                raise OSError(SENTINEL)
+        await real_write(lesson, data)
+
+    monkeypatch.setattr(world.store, "write_lesson", second_closed_write_fails)
+
+    with caplog.at_level(logging.DEBUG, logger=LESSON_LOG):
+        ended = await world.service.end(lesson_id)
+
+    assert closed_writes == [lesson_id, lesson_id]  # premise: the write that failed was the second of the closed lesson
+    assert isinstance(ended, dict) and ended["status"] == "closed"
+    [line] = the_lessons_errors(caplog)
+    assert lesson_id in line.getMessage() and line.exc_info is not None and line.exc_info[0] is OSError
+    record = _read_lesson(world, lesson_id)
+    assert record["status"] == "closed" and "qualification" not in record["summary"]  # the close stands as it was written
+    assert parse_lesson(world.records.published[-1]["content"]) == record  # and so does its entry
+    assert await level_of(parts.skills, WORLD_AGENT) == 2 and rig.spy.names().count("closed") == 1  # her level moved, once
+
+
+async def test_a_hook_that_changes_its_argument_changes_nothing(rigging: Callable[..., Rig]) -> None:
+    rig = rigging(Spoiling)
+    world, parts = rig.world, rig.parts
+    world.config.idle_minutes, world.config.max_minutes = 20, 10
+    lesson_id = (await _start(world, retention_check=False))["lesson_id"]
+    live = world.service._beats.live
+    assert live is not None and live.record == _read_lesson(world, lesson_id)  # ``opened`` spoiled its own copy, and nothing else
+    await played_round(world)
+    live = world.service._beats.live
+    assert live is not None and live.record == _read_lesson(world, lesson_id)  # so did the round's hook
+    await played_round(world)
+    await heard_beat(world)
+    await play(world)
+    await heard_beat(world)  # round 3: his phrase, her attempt and his correction
+    world.clock.now = _at(9)
+    retry = await play(world, complete=False)
+    await _hold_close(world, lesson_id, "captain_end")
+    world.clock.now = _at(12)
+
+    await _finish(world.service, retry.ticket, retry.made, retry.outcome)  # one move: the round's hook, which spoils, then the close's
+
+    written, rewritten = rig.writes[-2:]  # the move's own record, then the same record with the qualification
+    assert [name for name, _ in rig.spy.calls[-2:]] == ["round_completed", "closed"]
+    assert all(record == written for _, record in rig.spy.calls[-2:])  # each hook was handed the record as written, whatever the first did
+    qualification = rig.spy.answers[-1]
+    assert qualification is not None and qualification["passed"] is True  # the close was graded on a whole record
+    assert rewritten == {**written, "summary": {**written["summary"], "qualification": qualification}}  # the summary gained one key
+    assert _read_lesson(world, lesson_id) == rewritten and "stray" not in rewritten
+    assert (rewritten["lesson_id"], rewritten["status"]) == (lesson_id, "closed") and len(rewritten["rounds"]) == 4
+    assert await level_of(parts.skills, WORLD_AGENT) == 2
+
+
+def ref_statuses(node: Any) -> list[str]:
+    """The ``status`` of every recording ref a lesson record holds."""
+    if isinstance(node, dict):
+        if isinstance(node.get("recording_id"), str) and "status" in node:
+            return [node["status"]]
+        return [status for value in node.values() for status in ref_statuses(value)]
+    if isinstance(node, list):
+        return [status for item in node for status in ref_statuses(item)]
+    return []
+
+
+async def test_a_removal_after_the_close_keeps_the_qualification(rig: Rig) -> None:
+    world = rig.world
+    lesson_id = await passed_lesson(rig)
+    ids = [meta.recording_id for meta in await world.store.list_recordings(lesson_id=lesson_id)]
+    closed = _read_lesson(world, lesson_id)
+    assert len(ids) == 12 and ref_statuses(closed) == ["kept"] * 12  # premise: four recordings in each of three rounds, all kept
+
+    removed = await world.service.remove_recordings(ids)
+
+    assert set(removed.values()) == {"removed"}
+    record = _read_lesson(world, lesson_id)
+    assert record["summary"]["qualification"] == closed["summary"]["qualification"]  # the removal's rewrite read the record that had it
+    assert ref_statuses(record) == ["removed"] * 12 and parse_lesson(world.records.published[-1]["content"]) == record
+
+
+class WatchedLock(asyncio.Lock):
+    """The service's lock, which says once something waits for it while it is held."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contended = asyncio.Event()
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self.contended.set()
+        return await super().acquire()
+
+
+async def test_a_removal_cannot_slip_between_the_close_and_its_qualification(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    world, parts = rig.world, rig.parts
+    service, lock = world.service, WatchedLock()
+    service._lock = service._history._lock = service._beats._lock = lock  # the one lock the three share
+    lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+    ids = [meta.recording_id for meta in await world.store.list_recordings(lesson_id=lesson_id)]
+    gate = Gate()
+    monkeypatch.setattr(parts.bridge, "process_qualification", gate.holding(parts.bridge.process_qualification))
+    ending, removing = asyncio.create_task(service.end(lesson_id)), None
+    try:
+        await asyncio.wait_for(gate.entered.wait(), 10)  # the close is written, and the chain is in the bridge
+        assert lock.locked() and not lock.contended.is_set()  # premise: the hook holds the lock, and nothing waits for it yet
+        closed = _read_lesson(world, lesson_id)
+        assert closed["status"] == "closed" and "qualification" not in closed["summary"]
+        removing = asyncio.create_task(service.remove_recordings(ids))
+        await asyncio.wait_for(lock.contended.wait(), 10)  # the removal has tombstoned the recordings, and its marking waits for the lock
+        assert _read_lesson(world, lesson_id) == closed  # it has marked nothing
+        gate.release.set()
+        assert (await ending)["status"] == "closed"
+        assert set((await removing).values()) == {"removed"}
+    finally:
+        gate.release.set()
+        tasks = [task for task in (ending, removing) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # a premise that failed leaves nothing pending
+
+    record = _read_lesson(world, lesson_id)
+    assert record["summary"]["qualification"]["level_after"] == 2  # the qualification, and every mark of the removal, in one record
+    assert ref_statuses(record) == ["removed"] * 12
+
+
+async def test_without_skills_the_service_writes_exactly_what_it_wrote(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    world, parts = rig.world, rig.parts
+    chained_id = await passed_lesson(rig)
+    chained, writes, entries = _read_lesson(world, chained_id), len(rig.writes), len(world.records.published)
+    names, exercised = rig.spy.names(), await exercise_count(parts.skills)
+    rig.writes.clear()
+    plain = LessonService(**{**world.parts, "skills": None})
+    world.service = plain
+    assert plain._beats._skills is None  # premise
+    caplog.clear()  # the chained lesson's lines are not the plain service's
+
+    with caplog.at_level(logging.DEBUG, logger=LESSON_LOG):
+        lesson_id = await lesson_with_rounds(world, "ok", "ok", "ok")
+        ended = await plain.end(lesson_id)
+
+    assert [r.getMessage() for r in caplog.records if r.name == LESSON_LOG and r.levelno >= logging.WARNING] == []  # it says nothing of skills
+    assert isinstance(ended, dict) and ended["status"] == "closed"
+    record = _read_lesson(world, lesson_id)
+    assert len(rig.writes) == writes - 1  # the same moves, and none for a qualification
+    assert len(world.records.published) == entries + writes - 1
+    assert set(record) == set(chained) and set(record["summary"]) == set(chained["summary"]) - {"qualification"}
+    assert record == rig.writes[-1]  # the close is the last write
+    assert rig.spy.names() == names and await exercise_count(parts.skills) == exercised  # no hook, so nothing of hers moved either
+    assert await level_of(parts.skills, WORLD_AGENT) == 2 and [advance.to_level for advance in parts.bridge.get_advancement_history()] == [2]
+
+
+# --------------------------------------------------------------------------- #
+# The wiring and the whole vessel
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("how", ["all_parts", "service_only", "no_service"])
+async def test_wiring_gives_the_service_its_chain_only_with_the_skill_service(tmp_path: Path, wired: Any, how: str) -> None:
+    (tmp_path / "skills").mkdir()
+    made = await start_parts(tmp_path / "skills")
+    try:
+        held = {
+            "skill_registry": made.registry, "skill_service": made.skills, "qualification_harness": made.harness, "qual_skill_bridge": made.bridge,
+        }
+        if how == "service_only":
+            held = {"skill_service": made.skills}
+        if how == "no_service":
+            del held["skill_service"]
+        runtime = _runtime(tmp_path, **held)
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True
+        wired(runtime)
+
+        chain = runtime.lessons._beats._skills
+        if how == "no_service":
+            assert chain is None
+        else:
+            assert isinstance(chain, ViolinSkillChain) and chain._skills is made.skills
+            assert chain._harness is held.get("qualification_harness") and chain._bridge is held.get("qual_skill_bridge")  # absent: None
+            assert chain._timeline is runtime.lessons._history._timeline  # the one callable the service reads the instance id with
+    finally:
+        await stop_parts(made)
+
+
+@TIMING
+async def test_e2e_wired_chain_advances_her_skill(lesson_vessel: Any, tmp_path: Path) -> None:
+    vessel = await lesson_vessel()
+    (tmp_path / "skills").mkdir()
+    made = await start_parts(tmp_path / "skills")  # nothing registered: the wiring does it
+    try:
+        runtime = vessel.runtime
+        runtime.skill_registry, runtime.skill_service = made.registry, made.skills
+        runtime.qualification_harness, runtime.qual_skill_bridge = made.harness, made.bridge
+        await vessel.restart()  # the next boot: ``_wire_lessons`` registers the skill and its test and gives the service its chain
+        assert isinstance(vessel.runtime.lessons._beats._skills, ViolinSkillChain)  # premise
+        assert made.registry.get_skill(SKILL) == VIOLIN_BY_EAR and NAME in made.harness.registered_tests
+
+        lesson_id = (await _route_start(vessel))["lesson_id"]
+        agent = _lesson(vessel, lesson_id)["agent_id"]
+        assert await level_of(made.skills, agent) == 1  # the start gave her the skill at FOLLOW
+        llm = LessonLLM(*round_steps(0), *round_steps(0), *round_steps(0))  # three whole rounds, her attempt of each every note right
+        for _ in range(3):
+            for words in CAPTAIN:
+                await vessel.chat(llm, words)
+        held = await skill_record(made.skills, agent)
+        assert held is not None and (held.proficiency, held.acquisition_source, held.exercise_count) == (ProficiencyLevel.FOLLOW, "mentoring", 3)
+
+        ended = await _action(vessel, lesson_id, "end")
+
+        assert (ended["status"], ended["ended_by"]) == ("closed", "captain")
+        held = await skill_record(made.skills, agent)  # skills.db, as the profile reads it
+        assert held is not None and held.proficiency is ProficiencyLevel.ASSIST
+        assert [advance.to_level for advance in made.bridge.get_advancement_history()] == [2]
+        lesson = _lesson(vessel, lesson_id)
+        figures = attempt_figures(lesson)
+        assert len(figures) == 3 and all(errors == 0 and median <= 60 and most <= 120 for errors, median, most in figures)
+        assert lesson["summary"]["qualification"] == {
+            "name": NAME, "passed": True, "score": 1.0, "level_before": 1, "level_after": 2, "lesson_id": lesson_id,
+            "take_ids": attempt_takes(lesson)[:3], "timeline_id": E2E_TIMELINE, "at": lesson["ended_at"], "error": None,
+        }
+        row = await made.store.get_latest(agent, NAME)
+        assert row is not None and (row.passed, row.score, row.details["lesson_id"]) == (True, 1.0, lesson_id)
+        [entry] = (vessel.records_root / "creative" / "Ezri").glob("music-lesson-*.md")
+        assert record_of(entry.read_text(encoding="utf-8")) == lesson  # the readable publication says what lesson.json says
+    finally:
+        await stop_parts(made)
