@@ -2,6 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (License posture section, section 15 items 1 and 4, re-verified at main `8e8a2ee8` after batch B3a)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 1 after the C2a hard stop: P-6's selection-flag scan reads pytest's own arguments only; row C2-M10a; section 16)
 
 **File in the repository:** `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`. Batch **C2** of #1905, per the closure order of 2026-12-01 (F3 -> B3 -> **C2** -> B4 -> B5 -> C3 + F8). It is built after B3 of #1968 merges.
 **Status:** ready to build when C2's turn comes. **Owning issue:** #1905. **Number:** none allocated (no AD, no BF; the Captain's order of 2026-11-30). Commit and PR text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`). This is why the reference file lives in `scripts/`, not under `tests/fix…`: never name a path holding those letters in commit or PR text.
@@ -52,7 +53,7 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 |---|---|---|
 | C2a-1 | Builder | On the base, apply P-1 to P-6 in order. |
 | C2a-2 | Builder | Run C2a's focused command (section 6); expect 28 and 6 collected, all pass. |
-| C2a-3 | Builder | Mutation campaign C2-M1 to C2-M16 (section 7); record the sha256 of the five C2a files first. |
+| C2a-3 | Builder | Mutation campaign C2-M1 to C2-M16 and C2-M10a (section 7); record the sha256 of the five C2a files first. |
 | C2a-4 | Builder | Apply P-7, P-8; regenerate the AD ledger pair (section 9). `git diff --cached --stat` (stop on an unexpected file or one with more than 200 deletions). Commit with explicit paths: `#1905 C2a: CI lock guard and the discord-extra job (Refs #1905)`. |
 | C2a-5 | Orchestrator | Consolidated focused check on the frozen candidate; Diff Reviewer (section 10, properties a-f). |
 | C2b-1 | Builder | Apply P-9 to P-12. |
@@ -648,7 +649,8 @@ def test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip() -> None:
     assert tokens[:5] == ["uv", "run", "python", "-m", "pytest"]
     assert [token for token in tokens if token.startswith("tests/")] == list(DISCORD_FILES)
     assert all((REPO_ROOT / path).is_file() for path in DISCORD_FILES)
-    assert not [token for token in tokens if token.split("=", 1)[0] in SELECTION_FLAGS]
+    # Only pytest's own arguments: tokens[3] is python's -m (run a module), not pytest's marker flag.
+    assert not [token for token in tokens[5:] if token.split("=", 1)[0] in SELECTION_FLAGS]
     assert tokens[tokens.index("--junitxml") + 1] == JUNIT
     assert shlex.split(require["run"]) == ["uv", "run", "python", "scripts/junit_require_all_ran.py", JUNIT]
     assert steps.index(run) < steps.index(require)
@@ -1445,6 +1447,7 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 | C2-M8 | `ci.yml` discord install: drop `--extra discord` | `test_discord_job_installs_the_discord_extra_from_the_lock` |
 | C2-M9 | `ci.yml` discord pytest: delete the `tests/test_ad472_channel_adapters.py` line | `test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip` |
 | C2-M10 | `ci.yml`: delete the `Require that every adapter test ran` step | the same test |
+| C2-M10a | `ci.yml` discord pytest: `uv run python -m pytest -n auto -q --tb=short` -> `uv run python -m pytest -n auto -q --tb=short -m "not slow"` | the same test (its selection-flag assertion over `tokens[5:]`) |
 | C2-M11 | guard `_is_setup_uv`: drop `.casefold()` | ACCEPT `action-name-in-another-case`, REJECT `undeclared-job-action-in-another-case` |
 | C2-M12 | guard: delete the `for index, step in enumerate(steps)` loop | REJECT `step-env-uv-key` |
 | C2-M13 | guard: `step.get("with") != {"version": pin}` -> `(step.get("with") or {}).get("version") != pin` | REJECT `version-chosen-by-file` |
@@ -1601,7 +1604,7 @@ C2a:
 - **(a) Parsed only.** `lock_problems` reads no `run` value. Its labels come from the workflow env, job and step envs, setup-uv `with`, the job names and step counts.
 - **(b) One rule per planted case.** Each REJECT row's expected list has one label. Each ACCEPT row is a form that GitHub and uv treat as locked and pinned. `UV_PIN` equals both live pins.
 - **(c) The live tree.** After P-1 and P-2, `ci.yml` parses. Its workflow env is exactly `{UV_LOCKED: "1"}`. Every job keeps its own `env` unchanged. The three uv jobs each have one setup-uv step with `with: {version: "0.10.9"}`.
-- **(d) The discord job.** It installs `--locked --group dev --extra discord`. It runs exactly the five files, with no selection flag. The JUnit path is the same string in the pytest step and the check step. The check step runs after pytest. Neither job nor step has `continue-on-error`.
+- **(d) The discord job.** It installs `--locked --group dev --extra discord`. It runs exactly the five files, with no selection flag among pytest's own arguments (python's `-m` before `pytest` is the module flag). The JUnit path is the same string in the pytest step and the check step. The check step runs after pytest. Neither job nor step has `continue-on-error`.
 - **(e) The JUnit script.** It exits 1 on any skip or on zero tests. It sums every `testsuite`. It exits 2 on a missing or malformed report. It reads nothing but the one file.
 - **(f) Scope.** `test_ci_shards.py` changes only its comment line (`:1594` intact). No other test, `src/`, `pyproject.toml`, `uv.lock`, `dependabot.yml` or `docs.yml` changes.
 
@@ -1621,7 +1624,7 @@ C2b:
 
 1. P-1 to P-14 each match exactly once at the real base (the orchestrator's oracle). The ledger regenerates with `--check` exit 0, and `tests/test_ad1184_ad_ledger.py` passes.
 2. The C2a and C2b focused commands pass. `tests/test_bf1008_c2_ci_workflows.py` collects 28, `tests/test_bf1008_c2_junit_require_all_ran.py` 6, `tests/test_bf1008_c2_ml_path.py` 24.
-3. C2-M1 to C2-M28 are killed as section 7 says (one campaign of record per slice).
+3. C2-M1 to C2-M28 and C2-M10a are killed as section 7 says (one campaign of record per slice).
 4. W1 to W5 print the expected lines (section 6). `scripts/ml_path_reference.json` comes from W1.
 5. `git diff --stat <base>..HEAD` names only the header's files and the ledger pair. No `.mutbak`, `.ml-cache` or model file is tracked: `git ls-files .ml-cache "*.pt" "*.safetensors"` prints nothing.
 6. Section 8's gate passes. The PR's CI shows `discord-adapter-tests` and `ml-path` green with the lines section 8, step 3 names. The post-merge `ml-path` push run is green.
@@ -1642,6 +1645,7 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 | line endings | `git ls-files --eol` (ci.yml, docs.yml, test_ci_shards.py, PROGRESS.md, DECISIONS.md) | `i/lf w/crlf` for all |
 | every workflow | Glob `.github/workflows/*` | `ci.yml`, `docs.yml` only |
 | uv installs, pins, flags | grep `setup-uv\|--locked\|--extra\|version:` in `.github/workflows` | `ci.yml:50` `astral-sh/setup-uv@v5`, `:54` `version: "0.10.9"`, `:61` `uv sync --locked --group dev --extra discovery --extra browser`; `:200`, `:202`, `:205` the same in `ui-tests`; `:82` `uv run python -m pytest ...`; `docs.yml` has none (`:24` `pip install mkdocs-material`) |
+| the pytest commands start `uv run python -m pytest` (amendment 1, 2026-12-02) | grep `uv run python -m pytest` in `ci.yml` at main `107b6dfa`; the orchestrator's read of the oracle's output (`ci.yml` blob `b268d9c6`) | base `:82` (the shard); after P-1 and P-2 `:89` (the shard) and `:219` (the discord job). `shlex.split` puts python's `-m` at `tokens[3]`; the orchestrator's reproduction (`logs/architect/inputs/input-c2a-hardstop-20261202-1025.src.md`) found `(3, '-m')` over all tokens and no hit over `tokens[5:]` |
 | no workflow env today | read `ci.yml:1-9` | `on:` then `jobs:` |
 | embeddings off in CI | grep `PROBOS_EMBEDDINGS` | `ci.yml:40`, `:189`; `embeddings.py:170-173` returns `None` |
 | jobs in `ci.yml` | read `ci.yml` | `python-tests-shard` (:16), `python-tests` (:116), `desktop-tests` (:152), `ui-tests` (:180) |
@@ -1744,8 +1748,17 @@ Sources:
 7. **Upstream model drift** at Hugging Face `main` is seen only by the weekly cold run (or a cache miss). A fresh-install vessel would meet it first. Covered weekly, not per change.
 8. **Cross-platform numerics.** The reference is Windows-made. Section 8, step 4 defines the triage, so nobody loosens the tolerance silently.
 9. **The weekly schedule runs on the default branch only.** A red weekly run is visible on the workflow's page, not on a PR (F13's acceptance allows either).
+10. **The interpreter prefix in a token scan (amendment 1).** A scan over a whole `uv run python -m pytest ...` command also reads python's own `-m`; the discord test scans `tokens[5:]` only, after asserting the five-token prefix. Given up, stated: a short flag with its value attached (`-mslow`, `-kfoo`) is not recognised; the guard defends good-faith edits, which use the spaced form.
 
 ## 16. Review history (append-only)
 
 - **Draft (2026-12-02).** Drafted by `claude-architect` (headless) at `481c182d`, as batch C2 of #1905 per the closure order of 2026-12-01. Not run: pytest, the mutation rows, the witnesses, any script.
 - **Revision 1 (2026-12-02, after the c2flags consult and batch B3a's merge).** Revised by `claude-architect` (headless) at `8e8a2ee8`. Added the **License posture** section before section 15 (the policy's step 4; the MS MARCO statement is labelled as not read first-hand). Section 15 item 1 records F15 on #1905 instead of a separate BF; item 4 points to the new section. Section 8 step 5 and section 9 now say C2 ticks only F1, F10 and F13 and name what stays open (F2, F3, F8, F9, F12, F14, F15). Header base, section 13 and the oracle note re-verified at `8e8a2ee8`: `ci.yml` and `test_ci_shards.py` blobs unchanged; the `#1905 C1` anchors still occur once (`PROGRESS.md:37`, was `:36`; `DECISIONS.md:53`); the uv-pin citation moved to `DECISIONS.md:247`/`:250`. B3b's tracker pairs anchor inside AD-1391's entry, so P-7 and P-8 stay valid. Nothing in C2 depends on B3a or B3b: the selector is shadow-only and names none of C2's files. No SEARCH or REPLACE pair changed; scope lines (section 4, section 11) unchanged. Not run: pytest, the oracle, any script.
+- **Amendment 1 (2026-12-02, after the C2a hard stop).** Revised by `claude-architect` (headless) at main `107b6dfa` (prompt commit `458bf214`).
+  - *The hard stop:* the C2a Builder applied P-1 to P-6 exactly (blobs equal to the oracle's) and C2a's focused command gave `1 failed, 324 passed`. The failure was `test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip`: `assert not ['-m']`. Both campaign lanes stopped at M0 on the same failure, so no row ran.
+  - *The orchestrator's reproduction* (`logs/architect/inputs/input-c2a-hardstop-20261202-1025.src.md`): `tokens[:9]` = `uv run python -m pytest -n auto -q --tb=short`; hit `(3, '-m')` over all tokens; no hit over `tokens[5:]`.
+  - *The cause:* a self-conflict in P-6. The test asserts the prefix `uv run python -m pytest`, then scans every token, prefix included, against `SELECTION_FLAGS`, which holds pytest's `-m`.
+  - *Decision:* scan pytest's own arguments only (`tokens[5:]`), after the prefix assertion. Rejected: dropping `-m` from `SELECTION_FLAGS` (a real `-m "not slow"` would then pass unseen), and respelling P-2's command (it matches the shard's `uv run python -m pytest` spelling on purpose).
+  - *Amended lines:* P-6, the selection-flag assertion and a comment above it (`tokens` -> `tokens[5:]`). Section 7: new row C2-M10a (adds `-m "not slow"` to the discord pytest step; it is in the C2a set), since no row exercised that assertion before. Section 3, step C2a-3, and section 12, criterion 3, name C2-M10a. Section 10 (d): "among pytest's own arguments". Section 13: a row for the `uv run python -m pytest` prefix. Section 15: item 10. Test counts unchanged (28, 6, 24).
+  - *Same-class sweep:* re-read P-4, P-5, the rest of P-6, P-9, P-11, P-10 and P-12 for an assertion that holds of the intent but not of the contract's own text. Nothing else found (the orchestrator's answer for this amendment lists each one).
+  - No SEARCH text changed. No `UV_PIN`, `UV_JOBS`, REJECT label, timeout or cron value changed. Not run: pytest, the oracle, any script.
