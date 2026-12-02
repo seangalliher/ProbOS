@@ -11,7 +11,7 @@
   ],
   "watch": {
     "issue": 1967,
-    "after_commit": null,
+    "after_commit": "481c182d8249c7745191c9bbefcbb9441ab65fac",
     "required_consecutive_runs": 20,
     "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. The pairs an entry is first written with are its discovery, not a recurrence; only a later pair of a listed test reopens #1967. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746); efc50d4b (BF-1030 S3, #1997), closed 2026-12-01 at run 9 of 20 by the [finalize_started_event] case of the three-boot rollback test, a listed class R entry whose mechanism names no input, so no probe exemption applied (#1967 comment 7325436820)."
   },
