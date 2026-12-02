@@ -1,0 +1,2836 @@
+# AD-1391 S2b (#1968): the map capture, its audit hook, host storage and vouching, the nightly's map hook, and the quiet-window capture measurement
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02. **Revised by:** the orchestrator, 2026-12-02 (two pinned CPython line numbers; see section 17). **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (T-2 to T-4; see section 17).
+
+**File in the repository:** `prompts/ad-1391-s2b-capture-and-measurement.md`. Slice 1 of 2 of batch **B4a** of AD-1391 part 1 (the Architect's ruling of 2026-12-02, `consult-next`): S2b (this prompt), then P2a (its own prompt), then one unflagged broad gate `ad-1391-b4a`. S2b does not need the AD-1270f promotion (only S3b does: #1968 comment 7293813809 row 2; comment 7269153503 decision 7).
+**Status:** ready to build with **provisional constants**. It is **frozen** only after the quiet-window capture measurement (section 9) and the freeze amendment that sets the constants from it (section 10). **Owning issue:** #1968. Commit and PR text say `Refs #1968` and never hold `fix`, `close` or `resolve`, even inside another word (`fixture`, `prefix`, `closed`). **Number:** none allocated (a slice of AD-1391); no new AD or BF.
+**What it builds:** row 2's "S2b (capture, audit hook, host storage, vouching, `default_map_hook`)" and row 3's "the map hook in S2b" (comment 7293813809); the carried requirements **S2a-C1 to S2a-C4** (`prompts/ad-1391-s2a-probe-column-and-exact-globs.md:1662-1665`); the carried item **S1c1-F4** (`prompts/ad-1391-s1c1-module-level-edits.md:2023`).
+**Base:** `origin/main` `6b30f771c9f0f73b2c056ce3fa791ed83b01539f` (tree `ad827379371c8d4fa467d824171f51be9d629d0a`), after B3a (#2023) and B3b (#2025). Batch C2 (#1905) is in its gate and touches none of these files. Blobs at the base (`git rev-parse 6b30f771:<path>`):
+- `scripts/select_tests.py` `d69bd7d159a9e54c6d8868359a8ad39facc04acd` (P-1 to P-14)
+- `scripts/nightly_gate.py` `68323b94ee8282970d92f271fc7b454929756e9b` (G-1 to G-3)
+- `tests/test_ad1270f_impact_selector.py` `54ba0a26e3f675d841f03a5b07da1c38166210f7` (T-1 to T-4)
+- `docs/development/nightly-gate.md` `e37ab4d6d793063fc382228c8cf8d5f9bd82fc0e` (D-1, D-2)
+- `PROGRESS.md` `c5eb677030b3a5667ffbd89c15a28a4074710f46` (R-1), `DECISIONS.md` `7e8a6c3dd1d187ad5bcb27535c3dd8516881a2c6` (R-2)
+- new: `scripts/_capture_audit.py` (N-1), `scripts/_capture_pytest_plugin.py` (N-2), `scripts/testmap_store.py` (N-3), `tests/test_ad1391_map_capture.py` (section 6)
+
+**Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`). The blocks are LF: match after normalising. ASCII only.
+**Estimated tests:** `tests/test_ad1391_map_capture.py` new, 40 functions (about 85 collected; four run a planted capture of a few seconds each); `tests/test_ad1270f_impact_selector.py` three tests rewritten (T-1, the capture test; T-2 and T-3, the neutral test; T-4, the rename test), none added; no other test file changes.
+
+---
+
+## 1. Problem
+
+The selector can read a map's open-tracking evidence (`data_readers`, S1b) and its child-coverage flag (`data_readers_cover_children`, S2a), but nothing writes either, and the capture that exists cannot produce a usable map on this host:
+
+1. **The capture is serial, single-process and per-function.** `capture_map` runs `coverage run ... -m pytest` with `dynamic_context = test_function` and `-n 0` (`scripts/select_tests.py:2186-2213`, `:2100-2110`). The full suite at `-n 0` is far past any nightly window (75.4 min at 3 workers, `.github/agents/orchestrator.agent.md:160`), and the design calls for `pytest -n 12 --cov-context=test` (comment 7269153503, decision 5).
+2. **On Windows it loses every context (S1c1-F4).** It normalises coverage's file names before it asks for their contexts (`:2223-2233`); coverage looks a name up by exact key (`coverage/sqldata.py:444-451`, `:1076-1078` at coverage 7.13.5), so `src\probos\alpha.py` asked as `src/probos/alpha.py` answers `{}` and every test is uncontexted (`prompts/ad-1391-s1c1-module-level-edits.md:2023`).
+3. **No open tracking.** Nothing records which test opened which data file, so `data_readers` is absent in every map and no data path can be neutral (`:1007-1013`).
+4. **No storage, binding or freshness.** A map is written to `logs/gates/testmap-<tree>.json` (`:2246-2248`) and `--select` takes the newest such file (`:2944-2948`). Nothing binds a map to a green full receipt, and no reader refuses an old one. The design keeps maps on the host at `%LOCALAPPDATA%\ProbOS-gate\maps`, valid 28 h, bound to a green full receipt (decision 5).
+5. **The nightly never captures.** `default_map_hook()` returns `NoMapHook` (`scripts/nightly_gate.py:166-168`), so every green night records `map = not-built` (`scripts/nightly_status.py:106`).
+6. **Three carried requirements have no implementation.** S2a-C1 (write the flag only when the hook ran in every Python child), S2a-C2 (an open outside any test's context is doubt, never dropped), S2a-C3 (a data path absent at the map's base is never neutral) (`prompts/ad-1391-s2a-probe-column-and-exact-globs.md:1662-1664`).
+
+The S2 gate read **PROCEED** (comment 7334848330: probe column 51/79 = 64.6%, `100 x 51 = 5100 <= 70 x 79 = 5530`), so S2's capture is built. That projection assumed the flag can be true on the real suite; only this slice's capture can show whether it is (section 9, figure F11).
+
+## 2. Solution and decisions
+
+**D1. Two passes under `--cov-context=test`.** Pass 1 runs `-m "not process_timing"` on W xdist workers (`--dist=loadfile`); pass 2 runs the files holding the marked tests, `-m process_timing`, at `-n 0`, as the gate's serial pass does (decision 4; BF-1030's marker). Both use pytest-cov with `--cov=src/probos`, a per-pass rc file (`relative_files = True`, its own `data_file`) and `--cov-report=` (none). The context of a line is `<node id>|setup`, `|run` or `|teardown` (pytest-cov 7.0.0, `src/pytest_cov/plugin.py:445-447`); the capture turns each into the dotted name `context_for_node` gives, so the selector's context index (`:511-538`) is unchanged. Empty-context lines (import time) are dropped, as today.
+
+**D2. Coverage is read by the recorded name (S1c1-F4).** `contexts_from_coverage` asks `contexts_by_lineno(raw)` and normalises only the name it writes into the map.
+
+**D3. The audit hook, installed at interpreter start in every captured Python process.** The capture writes a scratch directory holding a generated `sitecustomize.py` and copies of `scripts/_capture_audit.py` (as `_probos_capture_audit.py`) and `scripts/_capture_pytest_plugin.py` (as `_probos_capture_plugin.py`), and puts it first on `PYTHONPATH`. `site` imports `sitecustomize` at start (CPython 3.12.13 `Lib/site.py:564-568`, `:629`), so every Python process that keeps the capture's environment and is not started with `-I`, `-E` or `-S` installs the hook. Each process writes its own record file: `start` (its token, its parent's token), `open` (repository path, reader), `spawn` (event, program), `error`. One `os.write` per record on a descriptor opened before the hook is added, so a record exists before the open it reports (the `open` event fires before the OS call: CPython v3.12.13 `Modules/_io/fileio.c:366`), and a killed process keeps what it wrote.
+
+**D4. Attribution (S2a-C2).** The plugin sets `PROBOS_CAPTURE_CONTEXT` to `<node id>|setup`, `|run` or `|teardown`, to `""` after each test, and to `""` while a fixture wider than a function sets up. An open is read by the test file of the node id only in `setup` and `run`; everything else (collection and import time, a session/package/module/class fixture's setup, every teardown, between tests) records reader `""`: **doubt**. A doubted path goes to the map's new key `data_doubt`; rule 3 sends it to `data-unmapped` even when a test names it. Children inherit the variable, so a child's opens belong to the test that was running when it started.
+
+**D5. The child-coverage flag (S2a-C1).** Each `start` names the token it inherited; each process counts the process-creation audit events it raised (`_winapi.CreateProcess`, `os.system`, `os.spawn`, `os.exec`, `os.startfile`, `os.posix_spawn`; `subprocess.Popen` is not counted, because on Windows it raises `_winapi.CreateProcess` too: CPython 3.12.13 `Lib/subprocess.py:1534-1538`; `_winapi.CreateProcess` raises its own event: `Modules/_winapi.c:1255-1256` at v3.12.13). A spawn of a program in the closed list `NON_PYTHON_PROGRAMS` expects no child record; every other spawn, including an unknown program, expects exactly one. `data_readers_cover_children` is `true` only when: the platform is Windows; no record is unreadable and no `error` record exists; each pass has exactly one root; every process's children equal its expected count (no deficit and no surplus); and no `start` names an unknown parent. Anything else writes `false`, which is safe (rule 3 then keeps `data-read-by-code`). Off Windows the flag is always `false` (the capture runs on this host only).
+
+**D6. A capture inside a capture.** A test that runs the capture (this slice's own tests, `test_capture_map_*`) starts Python under a second capture's environment. `capture_environment` passes every enclosing capture on in `PROBOS_CAPTURE_OUTER`, a JSON list of `[records directory, token]` pairs (the base's own list, plus the base's records directory and token when it has them); the inner root, on start, writes one `start` into each listed directory naming that pair's token, then drops the variable. So every enclosing capture counts the inner root as the hooked child it is, and the nightly's own capture can still read `true`. A malformed list is ignored: the enclosing capture then sees a deficit and writes `false` (safe).
+
+**D7. Absent at the map's base (S2a-C3).** `select` asks `git cat-file -e <map base>:<path>` for each changed data path when the map has open-tracking evidence; any failure reads as absent. `classify_data_path(..., at_base=False)` returns `data-unmapped` wherever it would have returned neutral.
+
+**D8. Map schema.** `MAP_VERSION` becomes `"2"` (the capture procedure changed: contexts, passes, open tracking), so any older map fires `map-schema`. New optional key `data_doubt` (a list of strings; absent means none; anything else voids `data_readers`). `SELECTOR_VERSION` stays `ad-1391.2`: the selector's new behaviour applies only to maps that carry evidence, which only a version-2 map can, and the probe's output stays byte-identical (section 8).
+
+**D9. Host storage.** `%LOCALAPPDATA%\ProbOS-gate\maps` (`select_tests.default_map_store`), outside both repositories and the vessel's data. Immutable map files `testmap-<UTC yyyymmddThhmmssZ>-<commit12>.json` (name order is time order) and one vouch, `current.json`, written last and atomically. The store keeps the newest `MAPS_KEPT` maps and never removes the vouched one.
+
+**D10. Vouching and freshness.** The vouch binds the map (name, sha256) to its commit and tree and to the green full receipt of that commit (absolute path, sha256), with `captured_at` and `vouched_at`. `load_vouched_map` (selector side) re-checks every binding, re-reads the receipt (schema 1, wrapper and pytest exit 0 as integers, not preflight-only, `tree.head` and `tree.head_tree` equal to the vouch), and refuses a vouch older than `MAP_FRESH_FOR` (28 h) or later than now. A selected receipt (S3b, no `schema_version`) is refused by the schema check. `--select` without `--map` reads the store through the vouch; `--map PATH` keeps today's unvouched read for out-of-band use.
+
+**D11. The nightly's map hook.** `default_map_hook()` returns `testmap_store.CaptureHook`, built with this script's own checkout (the launcher put it on the night's commit), the default store, `nightly_status.MapOutcome` (injected, so `_map_outcome`'s `isinstance` check holds: `scripts/nightly_gate.py:484-491`) and the wrapper's `GateLock`. `capture` refuses unless the checkout's HEAD and tree are the night's and the receipt is their green receipt, takes the gate lock (held: `refused`), captures, publishes (`captured`). `revouch` renews the vouch of the map already captured on that commit and receipt (none: `refused`). A failed capture is `error`. The verdict never changes (`:477-492`).
+
+**D12. Stop rules and the workers rule, built in.** Every capture (the nightly's and the CLI's) stops at `CAPTURE_TIMEOUT_SECONDS`, at `CAPTURE_MAX_SCRATCH_BYTES` in its scratch directory, or at `CAPTURE_MAX_COMMIT_PERCENT` of the commit limit, checked every 10 s; it kills the pass's process tree and returns no map. Without an explicit worker count it reads the commit charge first: at or below 51% it uses 12 workers, at or below 60% it uses 8, above that (or unreadable) it refuses. The 12 is the measured gate default (`run_test_gate.py:110-114`) and 8 the standing order's first lower count (`.github/agents/orchestrator.agent.md:162`); the 51% and 60% bounds are the Architect's B2 workers ruling of 2026-12-01 for the nightly, and are provisional here (section 10). `--capture-map` holds the gate lock for the whole capture.
+
+**Provisional constants.** Section 10 lists every constant the measurement sets. The build uses the values written in P-3 and N-3; the freeze amendment replaces them.
+
+**Heavier designs rejected (one line each):**
+- *pytest-testmon instead of our capture.* It stores its own database and older releases list data files as untracked ([PyPI 0.9.x](https://pypi.org/project/pytest-testmon/0.9.16)); S1/S2a already built rule 3 on coverage contexts.
+- *strace/DLL-injection file tracing (Fabricate, tup) to cover non-Python children too.* Native tracing on Windows adds an injected component to every process; S2a-C1 accepts that non-Python children are not covered, and the key's name says so.
+- *Per-process coverage in children (`[run] patch = subprocess`).* The map needs which test opened what, not children's lines; process code already fails broad (`process-code`).
+- *A separate `collect-only` run for the uncontexted census* (`_collect_nodes`, `:2113-2139`). The plugin writes each process's collected and deselected node ids during the passes; a third run would add minutes.
+- *A per-test-file "uncovered children" list instead of one flag.* Finer, but S2a's flag is global; if the measurement reads `false`, that list is the follow-up (section 9, F11), not this slice.
+- *Bumping `SELECTOR_VERSION`.* It changes the probe's header bytes and buys nothing that `MAP_VERSION = "2"` does not already enforce.
+
+## 3. Operation order and commit
+
+| Step | Who | What |
+|---|---|---|
+| 1 | Builder | Apply P-1 to P-14, N-1 to N-3, G-1 to G-3, D-1, D-2, T-1 to T-4 and write the new test file (section 6), each SEARCH once at its turn. |
+| 2 | Builder | Focused command (section 6); then the mutation campaign (section 7) with the sha256 of the seven code and test files recorded; then the probe's byte check (section 8). |
+| 3 | Builder | Apply R-1 and R-2, regenerate the AD ledger pair (section 11), stage explicit paths, `git diff --cached --stat`, commit locally: `AD-1391 S2b: the map capture, its audit hook, host storage and vouching, and the nightly's map hook (Refs #1968)`. |
+| 4 | Orchestrator | One focused check on the candidate (section 6), then the Diff Reviewer (section 12) until READY, repairs through this contract. |
+| 5 | Orchestrator | **The quiet-window capture measurement** (section 9) on the reviewed candidate's commit. |
+| 6 | Architect | **The freeze amendment** (section 10): a prompt-only commit that sets the constants from the measurement. |
+| 7 | Builder, then orchestrator | Apply the amendment; rerun the focused command and the rows section 10 names; delta review; amend or add the commit. **S2b is frozen.** |
+| 8 | Orchestrator | P2a (its own prompt), then the B4a gate (section 11). |
+
+## 4. Builder: may and may not
+
+**May:** wrap long lines; adjust comments and docstrings, keeping every string a test asserts and every fact a comment states; order tests within the new file; split a long test into helpers.
+
+**May not:**
+- edit any file outside the list above (in particular `scripts/run_test_gate.py`, `scripts/nightly_status.py`, `scripts/selection_probe.py`, any probe test, `pyproject.toml`, `uv.lock`);
+- change a constant marked *provisional* (section 10) before the freeze amendment, or set one from a number of your own;
+- run the capture over the real suite (`--capture-map` without `--target` on this repository): that is the orchestrator's measurement (section 9). The planted captures in the tests run on synthetic repositories only;
+- write to `%LOCALAPPDATA%\ProbOS-gate` from any test: every store path in a test is under `tmp_path`;
+- install `sys.addaudithook` in the pytest process (an audit hook cannot be removed): hook tests run in child processes;
+- change `EXPECTED`, a planted case or an expected string to make a test pass; a mismatch is a hard stop for the Architect with the actual and expected text;
+- commit a census, a map, a mutant or a `.mutbak`; stage with `git add -A`.
+
+A SEARCH that does not match exactly once is a hard stop: report it, do not improvise.
+
+## 5. Implementation
+
+### Section 1: imports, version, self-patterns and constants (`scripts/select_tests.py`)
+
+**P-1** (imports)
+
+SEARCH:
+```
+import os
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Iterable, Sequence
+```
+REPLACE:
+```
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Iterable, Mapping, Sequence
+```
+
+**P-2** (`MAP_VERSION`)
+
+SEARCH:
+```
+#: Bumped when the capture procedure changes (coverage configuration, context
+#: mode, measured roots).
+MAP_VERSION = "1"
+```
+REPLACE:
+```
+#: Bumped when the capture procedure changes (coverage configuration, context
+#: mode, measured roots).
+#: ``2``: two passes under pytest-cov's ``--cov-context=test``, coverage read by
+#: the recorded file name, and the audit hook's open tracking (AD-1391 S2b).
+MAP_VERSION = "2"
+```
+
+**P-3** (`SELECTOR_SELF_PATTERNS`)
+
+SEARCH:
+```
+    "scripts/selection_probe.py",
+    "tests/test_ad1391_selection_probe.py",
+    "docs/development/test-selection-shadow-ledger.jsonl",
+    "logs/gates/testmap-*.json",
+)
+```
+REPLACE:
+```
+    "scripts/selection_probe.py",
+    "tests/test_ad1391_selection_probe.py",
+    "docs/development/test-selection-shadow-ledger.jsonl",
+    "logs/gates/testmap-*.json",
+    # AD-1391 S2b: the capture's audit hook and plugin, the host store and
+    # their tests decide what a map means.
+    "scripts/_capture_audit.py",
+    "scripts/_capture_pytest_plugin.py",
+    "scripts/testmap_store.py",
+    "tests/test_ad1391_map_capture.py",
+)
+```
+
+**P-4** (capture and store constants, after `_GRAPH_LOADER_HOSTS`)
+
+SEARCH:
+```
+#: AD-1391 S1c1: the modules that hold a loader, through which an assignment
+#: may reach one (``module = importlib`` then ``module.import_module``).
+_GRAPH_LOADER_HOSTS: frozenset[str] = frozenset({"importlib", "builtins"})
+```
+REPLACE:
+```
+#: AD-1391 S1c1: the modules that hold a loader, through which an assignment
+#: may reach one (``module = importlib`` then ``module.import_module``).
+_GRAPH_LOADER_HOSTS: frozenset[str] = frozenset({"importlib", "builtins"})
+
+#: AD-1391 S2b (#1968): the capture's pytest overrides, the canonical gate's
+#: (``run_test_gate._PYTEST_CONFIG_OVERRIDES``; a test pins the two equal), so
+#: the capture collects the gate's node set.
+CAPTURE_PYTEST_OVERRIDES: tuple[str, ...] = (
+    "addopts=",
+    "python_files=test_*.py *_test.py",
+    "python_classes=Test*",
+    "python_functions=test_*",
+    "norecursedirs=",
+    "junit_family=legacy",
+)
+#: AD-1391 S2b: the marker of the gate's serial pass; the capture's pass 2.
+CAPTURE_SERIAL_MARKER = "process_timing"
+#: AD-1391 S2b: the two passes, also the token each pass's root inherits.
+CAPTURE_PASSES: tuple[str, str] = ("pass-1", "pass-2")
+#: AD-1391 S2b: workers of pass 1 by the commit charge before the capture
+#: (percent of the commit limit): the first bound it is at or below decides;
+#: above every bound, or unreadable, the capture is refused. Provisional: set
+#: from the quiet-window measurement (S2b section 10).
+CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((51.0, 12), (60.0, 8))
+#: AD-1391 S2b: stop rules, checked every ``CAPTURE_POLL_SECONDS`` while a pass
+#: runs. Provisional: set from the measurement (S2b section 10).
+CAPTURE_TIMEOUT_SECONDS = 3600.0
+CAPTURE_MAX_SCRATCH_BYTES = 5_000_000_000
+CAPTURE_MAX_COMMIT_PERCENT = 92.0
+CAPTURE_POLL_SECONDS = 10.0
+#: AD-1391 S2b: a larger map is not stored. Provisional (S2b section 10).
+MAP_MAX_BYTES = 1_073_741_824
+#: AD-1391 S2b: programs a captured process may start that are not Python, so
+#: no child record is expected for them. A program not listed, including an
+#: unknown one (``?``), must be matched by exactly one hooked child, or the map
+#: does not claim child coverage. Provisional: the measurement's census of
+#: spawned programs sets it (S2b section 10).
+NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"git"})
+#: AD-1391 S2b: messages that start with these mean the capture refused to start
+#: (the nightly records ``refused``) or a stop rule ended it (CLI exit 3).
+CAPTURE_REFUSED_PREFIX = "capture refused: "
+CAPTURE_STOPPED_PREFIX = "capture stopped: "
+EXIT_CAPTURE_STOPPED = 3
+EXIT_LOCK_HELD = 4
+#: AD-1391 S2b: the wrapper's gate lock, in the git common directory
+#: (``nightly_gate.GATE_LOCK_NAME``; a test pins the two equal).
+GATE_LOCK_NAME = "probos-test-gate.lock"
+#: AD-1391 S2b: the host store of vouched maps (``LOCALAPPDATA`` joined with
+#: these), outside both repositories and the vessel's data.
+MAP_STORE_PARTS: tuple[str, str] = ("ProbOS-gate", "maps")
+VOUCH_NAME = "current.json"
+VOUCH_SCHEMA_VERSION = 1
+#: AD-1391 S2b: a vouched map is usable this long after its last vouch
+#: (design decision 5, comment 7269153503).
+MAP_FRESH_FOR = timedelta(hours=28)
+#: AD-1391 S2b: stored map names, capture time first so name order is time order.
+STORED_MAP_NAME = re.compile(r"testmap-\d{8}T\d{6}Z-[0-9a-f]{12}\.json")
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_SHA256_TEXT = re.compile(r"[0-9a-f]{64}")
+```
+
+### Section 2: rule 3 reads doubt and the map's base (`scripts/select_tests.py`)
+
+**P-5** (`classify_data_path` signature)
+
+SEARCH:
+```
+    data_readers: dict[str, tuple[str, ...]] | None,
+    *,
+    children_covered: bool = False,
+) -> DataDisposition:
+```
+REPLACE:
+```
+    data_readers: dict[str, tuple[str, ...]] | None,
+    *,
+    children_covered: bool = False,
+    doubted: bool = False,
+    at_base: bool = True,
+) -> DataDisposition:
+```
+
+**P-6** (docstring tail and the doubt rule)
+
+SEARCH:
+```
+    4. Otherwise neutral: the evidence shows nothing opens it, and the
+       detail names the first file of code that names it, if any.
+    """
+    if index is None:
+        return DataDisposition(
+            path, "data-unmapped", f"{path}: the name index could not be built"
+        )
+```
+REPLACE:
+```
+    4. Otherwise neutral: the evidence shows nothing opens it, and the
+       detail names the first file of code that names it, if any.
+
+    AD-1391 S2b: ``doubted`` (the capture saw the path opened outside any
+    test's setup or call, S2a-C2) is ``data-unmapped`` before every other
+    rule; ``at_base`` false (the path is not in the map's base commit, S2a-C3)
+    is ``data-unmapped`` wherever the result would be neutral.
+    """
+    if index is None:
+        return DataDisposition(
+            path, "data-unmapped", f"{path}: the name index could not be built"
+        )
+    if doubted:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: the capture saw it opened outside any test's setup or call "
+            "(collection, a wider fixture, a teardown or no test)",
+        )
+```
+
+**P-7** (absent at the map's base)
+
+SEARCH:
+```
+    if data_readers is None:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: no test file names it and the map has no open-tracking "
+            "evidence",
+        )
+```
+REPLACE:
+```
+    if data_readers is None:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: no test file names it and the map has no open-tracking "
+            "evidence",
+        )
+    if not at_base:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: absent at the map's base, so its open tracking cannot show "
+            "that no test opens it",
+        )
+```
+
+**P-8** (`TestMap.data_doubt`)
+
+SEARCH:
+```
+    #: ``data-read-by-code``. S2b's capture sets it.
+    data_readers_cover_children: bool = False
+```
+REPLACE:
+```
+    #: ``data-read-by-code``. S2b's capture sets it.
+    data_readers_cover_children: bool = False
+    #: AD-1391 S2b: data paths the capture saw opened outside any test's setup
+    #: or call (map key ``data_doubt``); rule 3 sends each to ``data-unmapped``.
+    data_doubt: tuple[str, ...] = ()
+```
+
+**P-9** (`load_map` reads `data_doubt`)
+
+SEARCH:
+```
+    # AD-1391 S2a: the coverage flag counts only as JSON ``true`` beside
+    # readable evidence; anything else is no coverage.
+    cover_children = (
+```
+REPLACE:
+```
+    # AD-1391 S2b: doubt is a list of strings or absent (none). Anything else
+    # voids the open-tracking evidence, so no path can be neutral.
+    doubt_raw = payload.get("data_doubt", [])
+    data_doubt: tuple[str, ...] = ()
+    if isinstance(doubt_raw, list) and all(isinstance(name, str) for name in doubt_raw):
+        data_doubt = tuple(sorted(name.replace("\\", "/") for name in doubt_raw))
+    else:
+        data_readers = None
+    # AD-1391 S2a: the coverage flag counts only as JSON ``true`` beside
+    # readable evidence; anything else is no coverage.
+    cover_children = (
+```
+
+**P-10** (`load_map` constructor)
+
+SEARCH:
+```
+            data_readers=data_readers,
+            data_readers_cover_children=cover_children,
+        ),
+        [],
+    )
+```
+REPLACE:
+```
+            data_readers=data_readers,
+            data_readers_cover_children=cover_children,
+            data_doubt=data_doubt,
+        ),
+        [],
+    )
+```
+
+**P-11** (`present_at`, before `select`)
+
+SEARCH:
+```
+def select(
+    *,
+    repo_root: Path,
+    test_map: TestMap | None,
+```
+REPLACE:
+```
+def present_at(repo_root: Path, commit: str, path: str) -> bool:
+    """Whether ``path`` is in ``commit`` (AD-1391 S2a-C3). Any failure reads as
+    absent, so the map's open tracking cannot clear the path."""
+    completed = _git(repo_root, "cat-file", "-e", f"{commit}:{path}")
+    return completed is not None and completed.returncode == 0
+
+
+def select(
+    *,
+    repo_root: Path,
+    test_map: TestMap | None,
+```
+
+**P-12** (`select` passes doubt and the base)
+
+SEARCH:
+```
+            disposition = classify_data_path(
+                path,
+                names,
+                test_map.data_readers,
+                children_covered=test_map.data_readers_cover_children,
+            )
+```
+REPLACE:
+```
+            disposition = classify_data_path(
+                path,
+                names,
+                test_map.data_readers,
+                children_covered=test_map.data_readers_cover_children,
+                doubted=path in test_map.data_doubt,
+                at_base=test_map.data_readers is None
+                or present_at(repo_root, test_map.base_commit, path),
+            )
+```
+
+### Section 3: the capture, the evidence and the vouch reader (`scripts/select_tests.py`)
+
+**P-13** replaces the whole capture section after its banner (`_pytest_base_command`, `_collect_nodes`, `capture_map`; base lines 2096-2269).
+
+SEARCH:
+```
+def _pytest_base_command() -> list[str]:
+    """Shared pytest flags. ``-o addopts=`` is mandatory: ``pyproject.toml``
+    sets ``addopts = "-n 16 --dist=loadfile"``, and inheriting it spawns sixteen
+    xdist workers per invocation."""
+    return [
+        "-q",
+        "-n",
+        "0",
+        "-p",
+        "no:randomly",
+        "-p",
+        "no:cacheprovider",
+        "-o",
+        "addopts=",
+    ]
+
+
+def _collect_nodes(repo_root: Path, targets: Sequence[str]) -> tuple[str, ...]:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-o",
+            "addopts=",
+            *targets,
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    nodes = [
+        line.strip()
+        for line in (completed.stdout or "").splitlines()
+        if "::" in line and not line.startswith(" ")
+    ]
+    return tuple(sorted(set(nodes)))
+
+
+def capture_map(
+    *, repo_root: Path, targets: Sequence[str], output: Path | None
+) -> tuple[Path | None, list[str]]:
+    """Run the instrumented suite out of band and write a map.
+
+    **Never invoked by ``run_test_gate.py``.** Coverage instrumentation measured
+    1.74x on a 466-node subset, which extrapolates to roughly +11 minutes on
+    release authority; putting an acceleration tool on the critical path of the
+    frozen gate is the exact boundary AD-1270f draws.
+
+    ``tests`` must be inside the coverage ``source``: ``dynamic_context =
+    test_function`` only labels a context when the *measured* frame is a test
+    function, so restricting ``source`` to ``src/probos`` yields zero contexts.
+    Measured on this tree -- 0 contexts with ``source = src/probos``, 202 with
+    ``source = src/probos,tests``.
+    """
+    try:
+        import coverage
+    except ImportError:
+        return None, ["coverage is not installed; cannot capture a test map"]
+
+    head = _git_text(repo_root, "rev-parse", "HEAD")
+    head_tree = _git_text(repo_root, "rev-parse", "HEAD^{tree}")
+    if head is None or head_tree is None:
+        return None, ["git could not resolve HEAD; refusing to capture an unbound map"]
+    # The map is measured against the working tree but declares HEAD as its
+    # base, and every staleness rule trusts that binding. Capturing on a dirty
+    # tree would produce a map that passes validation while describing content
+    # no commit contains -- undetectable afterwards, so it is refused here.
+    dirty = _git(repo_root, "status", "--porcelain=v1", "--untracked-files=no")
+    if dirty is None or dirty.returncode != 0:
+        return None, ["git could not report worktree status; refusing to capture"]
+    if dirty.stdout.strip():
+        return None, [
+            "refusing to capture a map on a dirty tree: the map would declare "
+            f"base_commit {head[:12]} while measuring uncommitted content. "
+            "Capture at a known-green commit."
+        ]
+
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="probos-testmap-") as scratch:
+        scratch_dir = Path(scratch)
+        data_file = scratch_dir / "cov.data"
+        rc_file = scratch_dir / "coveragerc"
+        rc_file.write_text(
+            "[run]\n"
+            "branch = False\n"
+            "source = src/probos,tests\n"
+            "relative_files = True\n"
+            f"data_file = {data_file.as_posix()}\n"
+            "dynamic_context = test_function\n",
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                f"--rcfile={rc_file}",
+                "-m",
+                "pytest",
+                *targets,
+                *_pytest_base_command(),
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if completed.returncode != 0:
+            errors.append(
+                "instrumented run exited "
+                f"{completed.returncode}; a map captured from a red tree is not usable"
+            )
+            return None, errors
+
+        data = coverage.CoverageData(basename=str(data_file))
+        data.read()
+        measured = sorted(
+            name.replace("\\", "/")
+            for name in data.measured_files()
+            if name.replace("\\", "/").startswith(_MEASURED_SOURCE_PREFIX)
+        )
+        contexts: dict[str, list[str]] = {}
+        for name in measured:
+            for found in data.contexts_by_lineno(name).values():
+                for context in found:
+                    if context:
+                        contexts.setdefault(context, []).append(name)
+        payload_contexts = {
+            context: sorted(set(files)) for context, files in contexts.items()
+        }
+
+    collected = _collect_nodes(repo_root, targets)
+    covered_contexts = set(payload_contexts)
+    uncontexted = sorted(
+        node
+        for node in collected
+        if (context_for_node(node) or "") not in covered_contexts
+    )
+
+    destination = output or (
+        _DEFAULT_ARTIFACT_DIR / f"testmap-{head_tree[:12]}.json"
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        json.dumps(
+            {
+                "schema_version": SCHEMA_VERSION,
+                "selector_version": SELECTOR_VERSION,
+                "map_version": MAP_VERSION,
+                "base_commit": head,
+                "base_tree": head_tree,
+                "targets": list(targets),
+                "measured_files": measured,
+                "contexts": payload_contexts,
+                "uncontexted_tests": uncontexted,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return destination, errors
+```
+REPLACE:
+```
+#: AD-1391 S2b: the two files the capture copies into its scratch directory,
+#: and the module names they take there (``sitecustomize`` imports the hook by
+#: the first; ``-p`` names the plugin by the second).
+_CAPTURE_AUDIT_SOURCE = Path(__file__).resolve().with_name("_capture_audit.py")
+_CAPTURE_PLUGIN_SOURCE = Path(__file__).resolve().with_name("_capture_pytest_plugin.py")
+CAPTURE_AUDIT_MODULE = "_probos_capture_audit"
+CAPTURE_PLUGIN_MODULE = "_probos_capture_plugin"
+#: AD-1391 S2b: environment a capture never passes on: hidden pytest options,
+#: an outer pytest's or xdist's identity, and coverage's own child measurement.
+_CAPTURE_DROPPED_VARIABLES = frozenset(
+    {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_CURRENT_TEST", "COVERAGE_PROCESS_START"}
+)
+_CAPTURE_DROPPED_PREFIXES = ("PYTEST_XDIST_", "COV_CORE_")
+
+
+def _load_sibling(name: str, filename: str) -> ModuleType:
+    """A script beside this one, loaded by path under ``name`` (as
+    :func:`_load_gate_timing` does), reused when already loaded from there."""
+    path = Path(__file__).resolve().with_name(filename)
+    cached = sys.modules.get(name)
+    cached_file = getattr(cached, "__file__", None)
+    if cached is not None and cached_file and Path(cached_file).resolve() == path:
+        return cached
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"{filename} cannot be loaded: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def capture_audit_module() -> ModuleType:
+    """``scripts/_capture_audit.py``, for its variable names. Loading it installs
+    nothing: only its ``install()`` does."""
+    return _load_sibling("_capture_audit", "_capture_audit.py")
+
+
+@dataclass(frozen=True)
+class CaptureLimits:
+    """AD-1391 S2b: the stop rules of one capture, checked every ``poll_seconds``."""
+
+    timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS
+    max_scratch_bytes: int = CAPTURE_MAX_SCRATCH_BYTES
+    max_commit_percent: float = CAPTURE_MAX_COMMIT_PERCENT
+    poll_seconds: float = CAPTURE_POLL_SECONDS
+
+
+@dataclass(frozen=True)
+class AuditEvidence:
+    """AD-1391 S2b: what the audit hook's records show (:func:`read_audit_records`).
+
+    ``data_readers`` is ``None`` and ``data_doubt`` empty when any record is
+    unreadable or reports a hook failure: then there is no open-tracking evidence.
+    """
+
+    data_readers: dict[str, tuple[str, ...]] | None
+    data_doubt: tuple[str, ...]
+    cover_children: bool
+    collected: tuple[str, ...]
+    deselected: tuple[str, ...]
+    census: dict[str, Any]
+
+
+def head_identity(repo_root: Path) -> tuple[str | None, str | None]:
+    """HEAD's commit and tree in ``repo_root``; ``None`` for what git cannot resolve."""
+    return (
+        _git_text(repo_root, "rev-parse", "HEAD"),
+        _git_text(repo_root, "rev-parse", "HEAD^{tree}"),
+    )
+
+
+def gate_lock_path(repo_root: Path) -> Path | None:
+    """The wrapper's gate lock, ``<git common dir>/probos-test-gate.lock``, or
+    ``None`` when git cannot name the common directory."""
+    raw = _git_text(repo_root, "rev-parse", "--git-common-dir")
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = repo_root / path
+    return path.resolve() / GATE_LOCK_NAME
+
+
+def commit_charge_percent() -> float | None:
+    """The host's commit charge as a percent of its commit limit, or ``None``
+    off Windows or when Windows does not answer (``GetPerformanceInfo``)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _PerformanceInformation(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("CommitTotal", ctypes.c_size_t),
+            ("CommitLimit", ctypes.c_size_t),
+            ("CommitPeak", ctypes.c_size_t),
+            ("PhysicalTotal", ctypes.c_size_t),
+            ("PhysicalAvailable", ctypes.c_size_t),
+            ("SystemCache", ctypes.c_size_t),
+            ("KernelTotal", ctypes.c_size_t),
+            ("KernelPaged", ctypes.c_size_t),
+            ("KernelNonpaged", ctypes.c_size_t),
+            ("PageSize", ctypes.c_size_t),
+            ("HandleCount", wintypes.DWORD),
+            ("ProcessCount", wintypes.DWORD),
+            ("ThreadCount", wintypes.DWORD),
+        ]
+
+    info = _PerformanceInformation()
+    info.cb = ctypes.sizeof(info)
+    if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+        return None
+    if not info.CommitLimit:
+        return None
+    return 100.0 * info.CommitTotal / info.CommitLimit
+
+
+def capture_workers(charge: float | None) -> int | None:
+    """Workers for pass 1 at commit charge ``charge``; ``None`` refuses."""
+    if charge is None:
+        return None
+    for bound, workers in CAPTURE_WORKERS_BY_CHARGE:
+        if charge <= bound:
+            return workers
+    return None
+
+
+def directory_bytes(path: Path) -> int:
+    """The bytes of every file under ``path``. A file removed during the walk
+    is skipped: it no longer takes space."""
+    total = 0
+    for root, _directories, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def write_capture_hook(directory: Path) -> None:
+    """The scratch directory every captured Python process finds first on
+    ``PYTHONPATH``: ``sitecustomize.py`` and copies of the hook and the plugin."""
+    audit = capture_audit_module()
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_CAPTURE_AUDIT_SOURCE, directory / f"{CAPTURE_AUDIT_MODULE}.py")
+    shutil.copyfile(_CAPTURE_PLUGIN_SOURCE, directory / f"{CAPTURE_PLUGIN_MODULE}.py")
+    (directory / "sitecustomize.py").write_text(
+        '"""AD-1391 S2b: written by scripts/select_tests.py --capture-map."""\n'
+        "import os\n"
+        f"if os.environ.get({audit.RECORDS_VARIABLE!r}):\n"
+        f"    import {CAPTURE_AUDIT_MODULE}\n"
+        f"    {CAPTURE_AUDIT_MODULE}.install()\n",
+        encoding="utf-8",
+    )
+
+
+def capture_environment(
+    base: Mapping[str, str],
+    *,
+    hook_dir: Path,
+    records: Path,
+    repo_root: Path,
+    pass_name: str,
+) -> dict[str, str]:
+    """The environment of one pass's root process.
+
+    An outer capture's records directory and token, when ``base`` holds them,
+    are passed on so the inner root reports itself to the outer capture too
+    (S2b D6): a test that runs a capture does not read as an unhooked child.
+    """
+    audit = capture_audit_module()
+    environment = {
+        name: value
+        for name, value in base.items()
+        if name not in _CAPTURE_DROPPED_VARIABLES
+        and not name.startswith(_CAPTURE_DROPPED_PREFIXES)
+    }
+    try:
+        outers = json.loads(base.get(audit.OUTER_VARIABLE, "") or "[]")
+    except json.JSONDecodeError:
+        outers = []
+    if not isinstance(outers, list):
+        outers = []
+    outer_records = base.get(audit.RECORDS_VARIABLE, "")
+    outer_token = base.get(audit.TOKEN_VARIABLE, "")
+    if outer_records and outer_token:
+        outers.append([outer_records, outer_token])
+    if outers:
+        environment[audit.OUTER_VARIABLE] = json.dumps(outers)
+    existing = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = str(hook_dir) + (os.pathsep + existing if existing else "")
+    environment[audit.RECORDS_VARIABLE] = str(records)
+    environment[audit.ROOT_VARIABLE] = str(repo_root.resolve())
+    environment[audit.TOKEN_VARIABLE] = pass_name
+    environment.pop(audit.CONTEXT_VARIABLE, None)
+    return environment
+
+
+def capture_command(
+    *, targets: Sequence[str], rc_file: Path, workers: int | None, marker: str
+) -> list[str]:
+    """One capture pass. ``workers`` ``None`` runs it in one process (pass 2).
+    ``-o addopts=`` is mandatory: ``pyproject.toml`` sets ``-n 16``."""
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        *targets,
+        "-q",
+        "-p",
+        "no:randomly",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        CAPTURE_PLUGIN_MODULE,
+        "-m",
+        marker,
+        f"--cov={_MEASURED_SOURCE_PREFIX.rstrip('/')}",
+        f"--cov-config={rc_file}",
+        "--cov-context=test",
+        "--cov-report=",
+    ]
+    command += ["-n", "0"] if workers is None else ["-n", str(workers), "--dist=loadfile"]
+    for override in CAPTURE_PYTEST_OVERRIDES:
+        command += ["-o", override]
+    return command
+
+
+def terminate_tree(process: subprocess.Popen[Any]) -> None:
+    """Kill ``process`` and every descendant, then reap it (a stopped pass)."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+    else:
+        import signal
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=30)
+
+
+@dataclass
+class _Watch:
+    """The stop rules of one capture and the peaks they saw."""
+
+    deadline: float
+    limits: CaptureLimits
+    scratch: Path
+    charge: Callable[[], float | None]
+    charge_peak: float | None = None
+    scratch_peak: int = 0
+
+    def stop_reason(self) -> str:
+        charge = self.charge()
+        if charge is not None:
+            self.charge_peak = max(self.charge_peak or 0.0, charge)
+        size = directory_bytes(self.scratch)
+        self.scratch_peak = max(self.scratch_peak, size)
+        if time.monotonic() >= self.deadline:
+            return f"the capture ran past {self.limits.timeout_seconds:.0f} s"
+        if size > self.limits.max_scratch_bytes:
+            return (
+                f"the scratch directory holds {size} bytes, over "
+                f"{self.limits.max_scratch_bytes}"
+            )
+        if charge is not None and charge >= self.limits.max_commit_percent:
+            return (
+                f"the commit charge reached {charge:.1f}% of the limit, at or over "
+                f"{self.limits.max_commit_percent:.1f}%"
+            )
+        return ""
+
+
+def run_capture_pass(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    environment: Mapping[str, str],
+    log: Path,
+    watch: _Watch,
+) -> tuple[int | None, str]:
+    """Run one pass under the stop rules: its exit code and ``""``, or ``None``
+    and the rule that stopped it (its process tree is killed)."""
+    extra: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}
+    with log.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen(
+            list(command),
+            cwd=cwd,
+            env=dict(environment),
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            **extra,
+        )
+        try:
+            while True:
+                try:
+                    return process.wait(timeout=watch.limits.poll_seconds), ""
+                except subprocess.TimeoutExpired:
+                    pass
+                reason = watch.stop_reason()
+                if reason:
+                    terminate_tree(process)
+                    return None, reason
+        except BaseException:
+            terminate_tree(process)
+            raise
+
+
+def collected_nodes(records: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Node ids the capture's processes collected, and those deselected and
+    never collected (the plugin's ``collected-*.txt``: ``+`` and ``-`` lines)."""
+    collected: set[str] = set()
+    deselected: set[str] = set()
+    for path in sorted(records.glob("collected-*.txt")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("+"):
+                collected.add(line[1:])
+            elif line.startswith("-"):
+                deselected.add(line[1:])
+    return tuple(sorted(collected)), tuple(sorted(deselected - collected))
+
+
+def read_audit_records(
+    records: Path, *, passes: Sequence[str], tracked: Iterable[str], windows: bool
+) -> AuditEvidence:
+    """The open tracking and the child coverage the hook's records show.
+
+    Each ``<token>.jsonl`` is one process. Its first record is ``start``
+    (``p``: the token it inherited); a line that is not a record of that
+    process, a late ``start`` or an ``error`` record voids the evidence. The
+    flag needs Windows, no void, one root per pass, every process's children
+    equal to its spawns of programs outside ``NON_PYTHON_PROGRAMS``, and no
+    unknown parent (S2a-C1). An open resolves to a tracked data path exactly,
+    or on Windows case-insensitively; a case-insensitive name that matches
+    several is doubt for each. Reader ``""`` is doubt (S2a-C2).
+    """
+    starts: dict[str, str] = {}
+    expected: dict[str, int] = {}
+    programs: dict[str, int] = {}
+    opens: list[tuple[str, str]] = []
+    problems: list[str] = []
+    empty = 0
+    for path in sorted(records.glob("*.jsonl")):
+        token = path.stem
+        try:
+            lines = path.read_bytes().decode("ascii").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{path.name}: unreadable: {exc}")
+            continue
+        if not lines:
+            # The process died between creating its file and its first write,
+            # before its hook was added: it recorded nothing and opened nothing.
+            empty += 1
+            continue
+        for number, line in enumerate(lines, 1):
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                record = None
+            if not isinstance(record, dict) or record.get("t") != token:
+                problems.append(f"{path.name}:{number}: not a record of this process")
+                continue
+            kind = record.get("k")
+            if number == 1:
+                if kind == "start" and isinstance(record.get("p"), str):
+                    starts[token] = record["p"]
+                else:
+                    problems.append(f"{path.name}:1: the first record is not a start")
+            elif kind == "open" and isinstance(record.get("r"), str) and isinstance(
+                record.get("f"), str
+            ):
+                opens.append((record["r"], record["f"]))
+            elif kind == "spawn" and isinstance(record.get("prog"), str):
+                program = record["prog"]
+                programs[program] = programs.get(program, 0) + 1
+                if program not in NON_PYTHON_PROGRAMS:
+                    expected[token] = expected.get(token, 0) + 1
+            elif kind == "error":
+                problems.append(f"{path.name}:{number}: the audit hook failed: {record.get('x')!r}")
+            else:
+                problems.append(f"{path.name}:{number}: an unexpected record")
+    children: dict[str, int] = {}
+    for parent in starts.values():
+        children[parent] = children.get(parent, 0) + 1
+    deficits = sorted(t for t in starts if children.get(t, 0) < expected.get(t, 0))
+    surpluses = sorted(t for t in starts if children.get(t, 0) > expected.get(t, 0))
+    roots = {name: children.get(name, 0) for name in passes}
+    orphans = sorted(p for p in children if p not in starts and p not in passes)
+    cover = (
+        windows
+        and not problems
+        and all(count == 1 for count in roots.values())
+        and not deficits
+        and not surpluses
+        and not orphans
+    )
+    data = set(data_paths(tracked))
+    folded: dict[str, list[str]] = {}
+    if windows:
+        for name in data:
+            folded.setdefault(name.casefold(), []).append(name)
+    readers: dict[str, set[str]] = {}
+    doubt: set[str] = set()
+    unresolved = ambiguous = 0
+    for reader, relative in opens:
+        if relative in data:
+            names = [relative]
+        elif windows:
+            names = folded.get(relative.casefold(), [])
+        else:
+            names = []
+        if not names:
+            unresolved += 1
+            continue
+        if len(names) > 1:
+            ambiguous += 1
+            doubt.update(names)
+            continue
+        if reader:
+            readers.setdefault(names[0], set()).add(reader)
+        else:
+            doubt.add(names[0])
+    collected, deselected = collected_nodes(records)
+    void = bool(problems)
+    census = {
+        "record_files": len(list(records.glob("*.jsonl"))),
+        "empty_record_files": empty,
+        "starts": len(starts),
+        "opens": len(opens),
+        "unresolved_opens": unresolved,
+        "ambiguous_opens": ambiguous,
+        "spawns": sum(programs.values()),
+        "programs": dict(sorted(programs.items())),
+        "roots": roots,
+        "deficit_tokens": len(deficits),
+        "surplus_tokens": len(surpluses),
+        "orphan_parents": len(orphans),
+        "problem_count": len(problems),
+        "problems": problems[:20],
+        "cover_children": cover,
+        "collected": len(collected),
+        "deselected_never_run": len(deselected),
+    }
+    return AuditEvidence(
+        data_readers=None
+        if void
+        else {path: tuple(sorted(found)) for path, found in sorted(readers.items())},
+        data_doubt=() if void else tuple(sorted(doubt)),
+        cover_children=cover,
+        collected=collected,
+        deselected=deselected,
+        census=census,
+    )
+
+
+def contexts_from_coverage(
+    data_file: Path, repo_root: Path
+) -> tuple[dict[str, set[str]], set[str]]:
+    """A pass's contexts (dotted test names) and its measured ``src/probos`` files.
+
+    Coverage is asked by the file name it recorded; only the name written into
+    the map is normalised (AD-1391 S1c1-F4: on Windows the recorded name holds
+    ``\\``, and coverage finds a name by exact key). A context is
+    ``<node id>|<phase>`` (``--cov-context=test``); the empty context, import
+    time, names no test and is dropped.
+    """
+    import coverage
+
+    data = coverage.CoverageData(basename=str(data_file))
+    data.read()
+    root = repo_root.resolve()
+    contexts: dict[str, set[str]] = {}
+    measured: set[str] = set()
+    for raw in data.measured_files():
+        name = raw.replace("\\", "/")
+        if Path(raw).is_absolute():
+            try:
+                name = Path(raw).resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue
+        if not name.startswith(_MEASURED_SOURCE_PREFIX):
+            continue
+        measured.add(name)
+        for found in (data.contexts_by_lineno(raw) or {}).values():
+            for context in found:
+                node, separator, _phase = context.rpartition("|")
+                dotted = context_for_node(node) if separator else None
+                if dotted is not None:
+                    contexts.setdefault(dotted, set()).add(name)
+    return contexts, measured
+
+
+def _capture_pass(
+    name: str,
+    *,
+    targets: Sequence[str],
+    workers: int | None,
+    marker: str,
+    scratch: Path,
+    hook_dir: Path,
+    records: Path,
+    repo_root: Path,
+    watch: _Watch,
+) -> dict[str, Any]:
+    """Run one pass; its figures, with its coverage data file under ``data_file``."""
+    data_file = scratch / f"{name}.coverage"
+    rc_file = scratch / f"{name}.coveragerc"
+    rc_file.write_text(
+        "[run]\n"
+        "branch = False\n"
+        "relative_files = True\n"
+        f"data_file = {data_file.as_posix()}\n",
+        encoding="utf-8",
+    )
+    begun = time.monotonic()
+    code, stopped = run_capture_pass(
+        capture_command(targets=targets, rc_file=rc_file, workers=workers, marker=marker),
+        cwd=repo_root,
+        environment=capture_environment(
+            os.environ, hook_dir=hook_dir, records=records, repo_root=repo_root, pass_name=name
+        ),
+        log=scratch / f"{name}.log",
+        watch=watch,
+    )
+    return {
+        "name": name,
+        "workers": workers,
+        "targets": len(targets),
+        "exit_code": code,
+        "stopped": stopped,
+        "seconds": round(time.monotonic() - begun, 1),
+        "data_file": data_file.as_posix(),
+    }
+
+
+def _pass_problem(figures: Mapping[str, Any]) -> str:
+    if figures["stopped"]:
+        return f"{CAPTURE_STOPPED_PREFIX}{figures['name']}: {figures['stopped']}"
+    if figures["exit_code"] != 0:
+        return (
+            f"instrumented run exited {figures['exit_code']} in {figures['name']}; "
+            "a map captured from a red tree is not usable"
+        )
+    return ""
+
+
+def capture_map(
+    *,
+    repo_root: Path,
+    targets: Sequence[str],
+    output: Path | None,
+    census: Path | None = None,
+    workers: int | None = None,
+    limits: CaptureLimits | None = None,
+    charge: Callable[[], float | None] = commit_charge_percent,
+) -> tuple[Path | None, list[str]]:
+    """Run the instrumented suite out of band, in two passes, and write a map.
+
+    **Never invoked by ``run_test_gate.py``.** Coverage instrumentation measured
+    1.74x on a 466-node subset, which extrapolates to roughly +11 minutes on
+    release authority; putting an acceleration tool on the critical path of the
+    frozen gate is the exact boundary AD-1270f draws.
+
+    AD-1391 S2b (#1968): pass 1 runs every test not marked ``process_timing``
+    on ``workers`` xdist workers (without a count, :func:`capture_workers` reads
+    the commit charge); pass 2 runs the marked tests in one process, as the
+    gate's serial pass does. Both run under ``--cov-context=test`` with the
+    audit hook in every Python process that keeps the capture's environment,
+    and under the stop rules of ``limits``. ``census``, when given, receives
+    the capture's figures on every outcome (S2b section 9).
+    """
+    limits = limits or CaptureLimits()
+    started = time.monotonic()
+    figures: dict[str, Any] = {"started_at": _utc_now(), "targets": list(targets)}
+    watches: list[_Watch] = []
+
+    def finish(destination: Path | None, errors: list[str]) -> tuple[Path | None, list[str]]:
+        figures["seconds_total"] = round(time.monotonic() - started, 1)
+        if watches:
+            figures["charge_peak"] = watches[0].charge_peak
+            figures["scratch_peak_bytes"] = watches[0].scratch_peak
+        figures["errors"] = list(errors)
+        figures["map"] = None if destination is None else destination.as_posix()
+        if census is not None:
+            census.parent.mkdir(parents=True, exist_ok=True)
+            census.write_text(json.dumps(figures, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return destination, errors
+
+    try:
+        import coverage  # noqa: F401
+    except ImportError:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}coverage is not installed"])
+    head, head_tree = head_identity(repo_root)
+    if head is None or head_tree is None:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not resolve HEAD"])
+    # The map is measured against the working tree but declares HEAD as its
+    # base, and every staleness rule trusts that binding. Capturing on a dirty
+    # tree would produce a map that passes validation while describing content
+    # no commit contains -- undetectable afterwards, so it is refused here.
+    dirty = _git(repo_root, "status", "--porcelain=v1", "--untracked-files=no")
+    if dirty is None or dirty.returncode != 0:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not report worktree status"])
+    if dirty.stdout.strip():
+        return finish(
+            None,
+            [
+                f"{CAPTURE_REFUSED_PREFIX}a map captured on a dirty tree would declare "
+                f"base_commit {head[:12]} while measuring uncommitted content. "
+                "Capture at a known-green commit."
+            ],
+        )
+    tracked = tracked_files(repo_root)
+    if tracked is None:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not list the tracked files"])
+    before = charge()
+    chosen = workers if workers is not None else capture_workers(before)
+    figures.update(commit=head, tree=head_tree, charge_before=before, workers=chosen)
+    if chosen is None:
+        return finish(
+            None,
+            [
+                f"{CAPTURE_REFUSED_PREFIX}the commit charge before the capture is "
+                f"{'unreadable' if before is None else f'{before:.1f}%'}, above every "
+                "bound of CAPTURE_WORKERS_BY_CHARGE"
+            ],
+        )
+    with tempfile.TemporaryDirectory(
+        prefix="probos-testmap-", ignore_cleanup_errors=True
+    ) as scratch:
+        scratch_dir = Path(scratch)
+        hook_dir = scratch_dir / "hook"
+        records = scratch_dir / "records"
+        records.mkdir()
+        write_capture_hook(hook_dir)
+        watch = _Watch(
+            deadline=started + limits.timeout_seconds,
+            limits=limits,
+            scratch=scratch_dir,
+            charge=charge,
+        )
+        watches.append(watch)
+        shared = {
+            "scratch": scratch_dir,
+            "hook_dir": hook_dir,
+            "records": records,
+            "repo_root": repo_root,
+            "watch": watch,
+        }
+        passes = [
+            _capture_pass(
+                CAPTURE_PASSES[0],
+                targets=list(targets),
+                workers=chosen,
+                marker=f"not {CAPTURE_SERIAL_MARKER}",
+                **shared,
+            )
+        ]
+        figures["passes"] = passes
+        problem = _pass_problem(passes[-1])
+        if problem:
+            return finish(None, [problem])
+        _, marked = collected_nodes(records)
+        marked_files = sorted({node.split("::", 1)[0] for node in marked})
+        if marked_files:
+            passes.append(
+                _capture_pass(
+                    CAPTURE_PASSES[1],
+                    targets=marked_files,
+                    workers=None,
+                    marker=CAPTURE_SERIAL_MARKER,
+                    **shared,
+                )
+            )
+            problem = _pass_problem(passes[-1])
+            if problem:
+                return finish(None, [problem])
+        contexts: dict[str, set[str]] = {}
+        measured: set[str] = set()
+        for item in passes:
+            found, names = contexts_from_coverage(Path(item["data_file"]), repo_root)
+            measured |= names
+            for context, files in found.items():
+                contexts.setdefault(context, set()).update(files)
+        evidence = read_audit_records(
+            records,
+            passes=[item["name"] for item in passes],
+            tracked=tracked,
+            windows=sys.platform == "win32",
+        )
+    figures["audit"] = evidence.census
+    if not evidence.collected:
+        return finish(None, ["the capture collected no test node"])
+    if not contexts:
+        return finish(None, ["the capture recorded no test context: no test ran a measured line"])
+    uncontexted = sorted(
+        node for node in evidence.collected if (context_for_node(node) or "") not in contexts
+    )
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "selector_version": SELECTOR_VERSION,
+        "map_version": MAP_VERSION,
+        "base_commit": head,
+        "base_tree": head_tree,
+        "targets": list(targets),
+        "measured_files": sorted(measured),
+        "contexts": {context: sorted(files) for context, files in sorted(contexts.items())},
+        "uncontexted_tests": uncontexted,
+        "data_doubt": list(evidence.data_doubt),
+        "data_readers_cover_children": evidence.cover_children,
+    }
+    if evidence.data_readers is not None:
+        payload["data_readers"] = {
+            path: list(files) for path, files in evidence.data_readers.items()
+        }
+    destination = output or (_DEFAULT_ARTIFACT_DIR / f"testmap-{head_tree[:12]}.json")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    figures["map_bytes"] = destination.stat().st_size
+    figures["counts"] = {
+        "contexts": len(contexts),
+        "measured_files": len(measured),
+        "collected": len(evidence.collected),
+        "uncontexted_tests": len(uncontexted),
+        "data_readers_paths": len(evidence.data_readers or {}),
+        "data_reader_pairs": sum(len(files) for files in (evidence.data_readers or {}).values()),
+        "data_doubt_paths": len(evidence.data_doubt),
+    }
+    return finish(destination, [])
+
+
+# ---------------------------------------------------------------------------
+# The host store, read through its vouch (AD-1391 S2b)
+# ---------------------------------------------------------------------------
+
+
+def default_map_store(environ: Mapping[str, str]) -> Path | None:
+    """``%LOCALAPPDATA%/ProbOS-gate/maps``; ``None`` when ``LOCALAPPDATA`` is unset."""
+    local = environ.get("LOCALAPPDATA")
+    return Path(local).joinpath(*MAP_STORE_PARTS) if local else None
+
+
+def _is_zero(value: object) -> bool:
+    return type(value) is int and value == 0
+
+
+def receipt_problems(receipt: Path, *, commit: str, tree: str) -> list[str]:
+    """Why ``receipt`` is not a green full-gate receipt of ``commit`` and ``tree``
+    (``run_test_gate._write_success_receipt``'s schema 1); ``[]`` when it is."""
+    try:
+        payload = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"{receipt}: unreadable receipt: {exc}"]
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return [f"{receipt}: not a schema-1 full-gate receipt"]
+    status = payload.get("status")
+    identity = payload.get("tree")
+    if not isinstance(status, dict) or not isinstance(identity, dict):
+        return [f"{receipt}: the receipt has no status or tree block"]
+    problems: list[str] = []
+    if not (_is_zero(status.get("wrapper_exit_code")) and _is_zero(status.get("pytest_exit_code"))):
+        problems.append(f"{receipt}: the receipt is not green")
+    if status.get("preflight_only") is not False:
+        problems.append(f"{receipt}: the receipt is preflight-only")
+    if identity.get("head") != commit:
+        problems.append(f"{receipt}: the receipt is for commit {identity.get('head')!r}, not {commit}")
+    if identity.get("head_tree") != tree:
+        problems.append(f"{receipt}: the receipt is for tree {identity.get('head_tree')!r}, not {tree}")
+    return problems
+
+
+def _is_moment(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+#: The vouch's fields and what each must be.
+_VOUCH_FIELDS: dict[str, Callable[[object], bool]] = {
+    "schema_version": lambda value: type(value) is int and value == VOUCH_SCHEMA_VERSION,
+    "map": lambda value: isinstance(value, str) and bool(STORED_MAP_NAME.fullmatch(value)),
+    "map_sha256": lambda value: isinstance(value, str) and bool(_SHA256_TEXT.fullmatch(value)),
+    "commit": lambda value: isinstance(value, str) and bool(_OBJECT_ID.fullmatch(value)),
+    "tree": lambda value: isinstance(value, str) and bool(_OBJECT_ID.fullmatch(value)),
+    "receipt": lambda value: isinstance(value, str) and Path(value).is_absolute(),
+    "receipt_sha256": lambda value: isinstance(value, str) and bool(_SHA256_TEXT.fullmatch(value)),
+    "captured_at": _is_moment,
+    "vouched_at": _is_moment,
+}
+
+
+def read_vouch(store: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    """The store's vouch and every field that is missing or invalid."""
+    path = store / VOUCH_NAME
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, [f"{path}: no readable vouch: {exc}"]
+    if not isinstance(payload, dict):
+        return None, [f"{path}: the vouch is not a JSON object"]
+    problems = [
+        f"{path}: {name} is missing or invalid"
+        for name, valid in _VOUCH_FIELDS.items()
+        if not valid(payload.get(name))
+    ]
+    return payload, problems
+
+
+def vouch_problems(store: Path, vouch: Mapping[str, Any]) -> list[str]:
+    """Whether the vouched map and receipt are still the bytes the vouch names,
+    and the receipt still a green receipt of the vouched commit and tree."""
+    problems: list[str] = []
+    map_path = store / vouch["map"]
+    try:
+        if _sha256_file(map_path) != vouch["map_sha256"]:
+            problems.append(f"{map_path}: the map is not the vouched one")
+    except OSError as exc:
+        problems.append(f"{map_path}: unreadable map: {exc}")
+    receipt = Path(vouch["receipt"])
+    try:
+        changed = _sha256_file(receipt) != vouch["receipt_sha256"]
+    except OSError as exc:
+        problems.append(f"{receipt}: unreadable receipt: {exc}")
+    else:
+        if changed:
+            problems.append(f"{receipt}: the receipt is not the vouched one")
+        problems.extend(receipt_problems(receipt, commit=vouch["commit"], tree=vouch["tree"]))
+    return problems
+
+
+def load_vouched_map(
+    store: Path, *, now: datetime
+) -> tuple[TestMap | None, list[str], Path | None]:
+    """The store's vouched map, with the problems that refuse it and its path.
+
+    Every binding is checked again: the map's and the receipt's bytes, the
+    receipt's verdict and identity, the map's own base, and the vouch's age:
+    a vouch older than ``MAP_FRESH_FOR``, or later than ``now``, is refused.
+    """
+    vouch, problems = read_vouch(store)
+    if vouch is None or problems:
+        return None, problems, None
+    map_path = store / vouch["map"]
+    problems = vouch_problems(store, vouch)
+    vouched_at = datetime.fromisoformat(vouch["vouched_at"])
+    age = now - vouched_at
+    if age < timedelta(0):
+        problems.append(f"{map_path}: vouched at {vouch['vouched_at']}, after now")
+    elif age > MAP_FRESH_FOR:
+        problems.append(
+            f"{map_path}: last vouched at {vouch['vouched_at']}, more than "
+            f"{MAP_FRESH_FOR.total_seconds() / 3600:g} h ago"
+        )
+    if problems:
+        return None, problems, map_path
+    test_map, errors = load_map(map_path)
+    if test_map is None:
+        return None, errors, map_path
+    if (test_map.base_commit, test_map.base_tree) != (vouch["commit"], vouch["tree"]):
+        return (
+            None,
+            [f"{map_path}: the map's base {test_map.base_commit} is not the vouched commit {vouch['commit']}"],
+            map_path,
+        )
+    return test_map, [], map_path
+```
+
+### Section 4: the CLI (`scripts/select_tests.py`)
+
+**P-14a** (`_resolve_inputs`: no newest-file fallback for the map)
+
+SEARCH:
+```
+    map_path = (
+        Path(args.map)
+        if args.map
+        else latest_artifact(_DEFAULT_ARTIFACT_DIR, "testmap-*.json")
+    )
+```
+REPLACE:
+```
+    # AD-1391 S2b: without --map the map comes from the host store, through
+    # its vouch (main); a newest file under logs/gates is no longer evidence.
+    map_path = Path(args.map) if args.map else None
+```
+
+**P-14b** (new arguments, after `--output`)
+
+SEARCH:
+```
+    parser.add_argument("--output", metavar="PATH", help="--capture-map destination")
+```
+REPLACE:
+```
+    parser.add_argument("--output", metavar="PATH", help="--capture-map destination")
+    parser.add_argument(
+        "--census", metavar="PATH", help="--capture-map: write the capture's figures here"
+    )
+    parser.add_argument(
+        "--capture-workers",
+        type=int,
+        metavar="N",
+        help="--capture-map: pass-1 workers (default: by the commit charge)",
+    )
+    parser.add_argument(
+        "--map-store",
+        metavar="PATH",
+        help="vouched map store for --select (default %%LOCALAPPDATA%%/ProbOS-gate/maps)",
+    )
+```
+
+**P-14c** (`--capture-map` holds the gate lock)
+
+SEARCH:
+```
+    if args.capture_map:
+        targets = args.target or ["tests"]
+        destination, errors = capture_map(
+            repo_root=repo_root, targets=targets, output=Path(args.output) if args.output else None
+        )
+        for problem in errors:
+            print(f"  - {problem}", file=sys.stderr)
+        if destination is None:
+            return 1
+        print(f"wrote {_relative_posix(destination, repo_root)}")
+        return 0
+```
+REPLACE:
+```
+    if args.capture_map:
+        targets = args.target or ["tests"]
+        lock_path = gate_lock_path(repo_root)
+        if lock_path is None:
+            print("  - git could not name the gate lock; refusing to capture", file=sys.stderr)
+            return 1
+        # AD-1391 S2b: a capture is a full instrumented run; it holds the gate
+        # lock so no gate starts beside it.
+        gate_lock = _load_sibling("_select_tests_run_test_gate", "run_test_gate.py").GateLock(
+            lock_path
+        )
+        try:
+            gate_lock.__enter__()
+        except RuntimeError as exc:
+            print(f"  - the gate lock is held: {exc}", file=sys.stderr)
+            return EXIT_LOCK_HELD
+        try:
+            destination, errors = capture_map(
+                repo_root=repo_root,
+                targets=targets,
+                output=Path(args.output) if args.output else None,
+                census=Path(args.census) if args.census else None,
+                workers=args.capture_workers,
+            )
+        finally:
+            gate_lock.__exit__(None, None, None)
+        for problem in errors:
+            print(f"  - {problem}", file=sys.stderr)
+        if destination is None:
+            stopped = bool(errors) and errors[0].startswith(CAPTURE_STOPPED_PREFIX)
+            return EXIT_CAPTURE_STOPPED if stopped else 1
+        print(f"wrote {_relative_posix(destination, repo_root)}")
+        return 0
+```
+
+**P-14d** (`--select` reads the store)
+
+SEARCH:
+```
+    if map_path is None:
+        map_errors = ["no test map found; run --capture-map at a known-green commit"]
+    else:
+        test_map, map_errors = load_map(map_path)
+```
+REPLACE:
+```
+    if map_path is not None:
+        test_map, map_errors = load_map(map_path)
+    else:
+        store = Path(args.map_store) if args.map_store else default_map_store(os.environ)
+        if store is None:
+            map_errors = ["no test map: LOCALAPPDATA is not set; pass --map-store or --map"]
+        else:
+            test_map, map_errors, map_path = load_vouched_map(
+                store, now=datetime.now(timezone.utc)
+            )
+```
+
+### Section 5: `scripts/_capture_audit.py` (N-1, new file, full)
+
+```python
+"""AD-1391 S2b (#1968): the map capture's audit hook.
+
+The capture (``scripts/select_tests.py --capture-map``) copies this file into
+its scratch directory as ``_probos_capture_audit.py`` beside a generated
+``sitecustomize.py`` and puts that directory first on ``PYTHONPATH``. Every
+Python process of the capture that keeps that environment, and is not started
+with ``-I``, ``-E`` or ``-S``, imports it at start and calls :func:`install`.
+
+Standard library only. Each record is one JSON line written with one
+``os.write`` on a descriptor opened before the hook is added: an open is
+recorded before it happens, and a killed process keeps every record it wrote.
+Records: ``start`` (this process's token ``t``, the token it inherited ``p``),
+``open`` (a repository path that is not Python source ``f``, and the test file
+reading it ``r``, or ``""``: doubt), ``spawn`` (a process-creation event ``e``
+and its program ``prog``), ``error`` (the hook failed; the capture then has no
+open-tracking evidence).
+"""
+
+from __future__ import annotations
+
+import json
+import ntpath
+import os
+import sys
+import threading
+
+RECORDS_VARIABLE = "PROBOS_CAPTURE_RECORDS"
+ROOT_VARIABLE = "PROBOS_CAPTURE_ROOT"
+TOKEN_VARIABLE = "PROBOS_CAPTURE_TOKEN"
+CONTEXT_VARIABLE = "PROBOS_CAPTURE_CONTEXT"
+#: Every enclosing capture, a JSON list of ``[records directory, token]``
+#: pairs (S2b D6): the inner root writes one start record into each, naming
+#: that token, then drops the variable.
+OUTER_VARIABLE = "PROBOS_CAPTURE_OUTER"
+#: The audit events that start a process. ``subprocess.Popen`` is not one: on
+#: Windows it raises ``_winapi.CreateProcess`` as well, which is counted.
+SPAWN_EVENTS: frozenset[str] = frozenset(
+    {
+        "_winapi.CreateProcess",
+        "os.system",
+        "os.spawn",
+        "os.exec",
+        "os.startfile",
+        "os.posix_spawn",
+    }
+)
+#: Context phases whose opens belong to the running test; every other phase,
+#: and no context, is doubt.
+READER_PHASES: frozenset[str] = frozenset({"setup", "run"})
+UNKNOWN_PROGRAM = "?"
+_SKIPPED_SUFFIXES = (".py", ".pyc", ".pyo", ".pyd", ".pth")
+_SKIPPED_PARTS = frozenset({".git", "__pycache__"})
+_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | getattr(os, "O_BINARY", 0)
+
+_state = threading.local()
+_fd: int | None = None
+_token = ""
+_root = ""
+_seen: set[tuple[str, str]] = set()
+
+
+def first_word(command_line: str) -> str:
+    """The program of a Windows command line: a leading quoted run, else the
+    text before the first blank."""
+    text = command_line.lstrip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return text[1:] if end < 0 else text[1:end]
+    return text.split(None, 1)[0] if text else ""
+
+
+def program_name(event: str, args: tuple[object, ...]) -> str:
+    """The lower-case base name, without ``.exe``, of the program a spawn event
+    starts; ``?`` when the event does not say."""
+    raw: object = None
+    if event == "_winapi.CreateProcess":
+        application = args[0] if args else None
+        command_line = args[1] if len(args) > 1 else None
+        raw = application or (
+            first_word(command_line) if isinstance(command_line, str) else None
+        )
+    elif event == "os.system":
+        raw = "cmd"
+    elif event == "os.spawn":
+        raw = args[1] if len(args) > 1 else None
+    elif args:
+        raw = args[0]
+    try:
+        text = os.fsdecode(raw) if raw is not None else ""
+    except TypeError:
+        text = ""
+    name = ntpath.basename(text.strip()).lower()
+    if name.endswith(".exe"):
+        name = name[: -len(".exe")]
+    return name or UNKNOWN_PROGRAM
+
+
+def reader_of(context: str) -> str:
+    """The test file reading during ``context`` (``<node id>|<phase>``), or
+    ``""`` (doubt) outside a test's setup or call."""
+    node, separator, phase = context.rpartition("|")
+    if not separator or phase not in READER_PHASES:
+        return ""
+    path, separator, _rest = node.partition("::")
+    if not separator or not path:
+        return ""
+    return path.replace("\\", "/")
+
+
+def relative_path(path: object, root: str) -> str | None:
+    """``path`` relative to ``root`` in POSIX form, when it is under ``root``
+    and is not Python source, a ``.git`` or a ``__pycache__`` entry."""
+    if path is None or isinstance(path, int):
+        return None
+    text = os.fsdecode(path)  # type: ignore[arg-type]
+    if text.startswith("\\\\?\\"):
+        text = text[4:]
+    full = os.path.abspath(text)
+    prefix = os.path.normcase(os.path.abspath(root)) + os.sep
+    if not os.path.normcase(full).startswith(prefix):
+        return None
+    relative = full[len(prefix) :].replace("\\", "/")
+    if not relative or _SKIPPED_PARTS.intersection(relative.split("/")):
+        return None
+    if relative.lower().endswith(_SKIPPED_SUFFIXES):
+        return None
+    return relative
+
+
+def _line(record: dict[str, object]) -> bytes:
+    return (json.dumps(record, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _write(record: dict[str, object]) -> None:
+    if _fd is not None:
+        os.write(_fd, _line(record))
+
+
+def _hook(event: str, args: tuple[object, ...]) -> None:
+    if event != "open" and event not in SPAWN_EVENTS:
+        return
+    if getattr(_state, "busy", False):
+        return
+    _state.busy = True
+    try:
+        if event == "open":
+            relative = relative_path(args[0] if args else None, _root)
+            if relative is not None:
+                reader = reader_of(os.environ.get(CONTEXT_VARIABLE, ""))
+                key = (reader, relative)
+                if key not in _seen:
+                    _seen.add(key)
+                    _write({"k": "open", "t": _token, "r": reader, "f": relative})
+        else:
+            _write({"k": "spawn", "t": _token, "e": event, "prog": program_name(event, args)})
+    except Exception as exc:
+        # Log-and-degrade: the error record voids the capture's open tracking.
+        # If even that write fails, the exception propagates into the audited
+        # call, the test fails and the capture is red: never a silent loss.
+        _write({"k": "error", "t": _token, "x": f"{type(exc).__name__}: {exc}"[:200]})
+    finally:
+        _state.busy = False
+
+
+def install() -> None:
+    """Start recording, once per process, when the capture's variables are set."""
+    global _fd, _token, _root
+    records = os.environ.get(RECORDS_VARIABLE, "")
+    root = os.environ.get(ROOT_VARIABLE, "")
+    if _fd is not None or not records or not root:
+        return
+    parent = os.environ.get(TOKEN_VARIABLE, "")
+    token = os.urandom(16).hex()
+    _fd = os.open(os.path.join(records, f"{token}.jsonl"), _FLAGS)
+    _token, _root = token, os.path.abspath(root)
+    os.environ[TOKEN_VARIABLE] = token
+    _write({"k": "start", "t": token, "p": parent, "pid": os.getpid()})
+    try:
+        outers = json.loads(os.environ.pop(OUTER_VARIABLE, "") or "[]")
+    except json.JSONDecodeError:
+        outers = []  # every enclosing capture then sees a deficit: its flag is false
+    for pair in outers if isinstance(outers, list) else []:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair)):
+            continue
+        outer = os.open(os.path.join(pair[0], f"{token}.jsonl"), _FLAGS)
+        try:
+            os.write(outer, _line({"k": "start", "t": token, "p": pair[1], "pid": os.getpid()}))
+        finally:
+            os.close(outer)
+    sys.addaudithook(_hook)
+```
+
+### Section 6: `scripts/_capture_pytest_plugin.py` (N-2, new file, full)
+
+```python
+"""AD-1391 S2b (#1968): the map capture's pytest plugin.
+
+The capture copies this file into its scratch directory as
+``_probos_capture_plugin.py`` and loads it with ``-p``. It tells the audit hook
+(``scripts/_capture_audit.py``) which test is running, through the environment
+so that a test's Python children inherit it, and lists each process's
+collected and deselected node ids for the capture.
+
+``PROBOS_CAPTURE_CONTEXT`` is ``<node id>|setup``, ``|run`` or ``|teardown``
+while a test runs and ``""`` between tests. While a fixture wider than a
+function sets up it is ``""`` too: what such a fixture opens serves every test
+that uses it, so it is doubt, never one test's (S2a-C2).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Generator, Iterable
+from typing import Any
+
+import pytest
+
+#: The audit hook's names (``_capture_audit``); a test pins them equal.
+CONTEXT_VARIABLE = "PROBOS_CAPTURE_CONTEXT"
+RECORDS_VARIABLE = "PROBOS_CAPTURE_RECORDS"
+TOKEN_VARIABLE = "PROBOS_CAPTURE_TOKEN"
+
+
+def _set(value: str) -> None:
+    os.environ[CONTEXT_VARIABLE] = value
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    _set(f"{item.nodeid}|setup")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_call(item: pytest.Item) -> None:
+    _set(f"{item.nodeid}|run")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    _set(f"{item.nodeid}|teardown")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logfinish(nodeid: str, location: tuple[str, int | None, str]) -> None:
+    _set("")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef: Any, request: Any) -> Generator[None, Any, Any]:
+    if fixturedef.scope == "function":
+        return (yield)
+    saved = os.environ.get(CONTEXT_VARIABLE, "")
+    _set("")
+    try:
+        return (yield)
+    finally:
+        _set(saved)
+
+
+def _append(prefix: str, node_ids: Iterable[str]) -> None:
+    records = os.environ.get(RECORDS_VARIABLE, "")
+    token = os.environ.get(TOKEN_VARIABLE, "")
+    lines = [f"{prefix}{node_id}\n" for node_id in node_ids]
+    if not records or not token or not lines:
+        return
+    with open(os.path.join(records, f"collected-{token}.txt"), "a", encoding="utf-8") as handle:
+        handle.writelines(lines)
+
+
+def pytest_deselected(items: list[pytest.Item]) -> None:
+    _append("-", (item.nodeid for item in items))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _append("+", (item.nodeid for item in session.items))
+```
+
+### Section 7: `scripts/testmap_store.py` (N-3, new file, full)
+
+The name avoids `test_*.py` so no collector ever takes it for a test module.
+
+```python
+"""AD-1391 S2b (#1968): the test map's host store, its vouching, and the nightly's map hook.
+
+The store is ``%LOCALAPPDATA%\\ProbOS-gate\\maps`` (``select_tests.default_map_store``),
+outside both repositories and the vessel's data. It holds immutable maps named
+``testmap-<UTC capture time>-<commit12>.json`` and one vouch, ``current.json``, written last,
+that binds the newest map to its commit and tree and to the green full-gate receipt of that
+commit. The selector reads only through the vouch (``select_tests.load_vouched_map``).
+
+``CaptureHook`` is the nightly's map hook (``nightly_gate.MapHook``). After a green night it
+takes the gate lock, captures on the night's commit and publishes; on a re-vouch night it
+renews the vouch of the map captured on that commit. A refusal or a failure is the night's
+``map`` outcome and never its verdict.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+_SCRIPTS = Path(__file__).resolve().parent
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    """A sibling script, loaded by path under a private name (``scripts/`` is not a package)."""
+    loaded = sys.modules.get(name)
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+selector = _load("_testmap_store_selector", _SCRIPTS / "select_tests.py")
+
+#: Stored maps kept (the vouched one always among them). Provisional: set from the
+#: quiet-window measurement (S2b section 10).
+MAPS_KEPT = 3
+#: The capture's figures, written into the night's archive directory.
+CENSUS_NAME = "testmap-census.json"
+
+
+def default_store(environ: Mapping[str, str]) -> Path | None:
+    """The host store; ``None`` when ``LOCALAPPDATA`` is unset."""
+    return selector.default_map_store(environ)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _write_vouch(store: Path, vouch: Mapping[str, Any]) -> None:
+    data = (json.dumps(dict(vouch), indent=2, sort_keys=True) + "\n").encode("utf-8")
+    _write_atomic(store / selector.VOUCH_NAME, data)
+
+
+def prune(store: Path, *, keep: str) -> list[str]:
+    """Remove all but the newest ``MAPS_KEPT`` stored maps, never ``keep``: the removed names."""
+    names = sorted(
+        path.name
+        for path in store.iterdir()
+        if path.is_file() and selector.STORED_MAP_NAME.fullmatch(path.name)
+    )
+    kept = set(names[-MAPS_KEPT:]) | {keep}
+    removed = [name for name in names if name not in kept]
+    for name in removed:
+        (store / name).unlink(missing_ok=True)
+    return removed
+
+
+def publish(
+    store: Path, *, map_source: Path, commit: str, tree: str, receipt: Path, now: datetime
+) -> tuple[Path, str]:
+    """Store ``map_source`` and vouch for it: the stored path and ``vouched_at``.
+
+    ``ValueError`` when the map is over ``select_tests.MAP_MAX_BYTES``, unreadable, not
+    captured on ``commit`` and ``tree``, or ``receipt`` is not their green full receipt.
+    The map is written before the vouch, so a reader sees the old vouch or the new one.
+    """
+    size = map_source.stat().st_size
+    if size > selector.MAP_MAX_BYTES:
+        raise ValueError(f"the map is {size} bytes, over {selector.MAP_MAX_BYTES}")
+    test_map, errors = selector.load_map(map_source)
+    if test_map is None:
+        raise ValueError("; ".join(errors))
+    if (test_map.base_commit, test_map.base_tree) != (commit, tree):
+        raise ValueError(f"the map's base {test_map.base_commit} is not the night's commit {commit}")
+    problems = selector.receipt_problems(receipt, commit=commit, tree=tree)
+    if problems:
+        raise ValueError("; ".join(problems))
+    store.mkdir(parents=True, exist_ok=True)
+    stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"testmap-{stamp}-{commit[:12]}.json"
+    data = map_source.read_bytes()
+    _write_atomic(store / name, data)
+    moment = _iso(now)
+    _write_vouch(
+        store,
+        {
+            "schema_version": selector.VOUCH_SCHEMA_VERSION,
+            "map": name,
+            "map_sha256": _sha256_bytes(data),
+            "commit": commit,
+            "tree": tree,
+            "receipt": str(receipt.resolve()),
+            "receipt_sha256": _sha256_bytes(receipt.read_bytes()),
+            "captured_at": moment,
+            "vouched_at": moment,
+        },
+    )
+    prune(store, keep=name)
+    return store / name, moment
+
+
+def revouch(
+    store: Path, *, commit: str, receipt_sha256: str, now: datetime
+) -> tuple[Path, str]:
+    """Renew the vouch of the map captured on ``commit``: its path and the new ``vouched_at``.
+
+    ``ValueError`` unless a valid vouch names ``commit`` and that receipt and both still match.
+    Its age is not checked: main has not moved, so the commit's green receipt still stands
+    (``nightly_gate.revouch_source``).
+    """
+    vouch, problems = selector.read_vouch(store)
+    if vouch is None or problems:
+        raise ValueError("; ".join(problems) or "no vouch")
+    if vouch["commit"] != commit:
+        raise ValueError(f"the vouched map is for {vouch['commit']}, not {commit}")
+    if vouch["receipt_sha256"] != receipt_sha256:
+        raise ValueError("the vouched map's receipt is not the night's receipt")
+    problems = selector.vouch_problems(store, vouch)
+    if problems:
+        raise ValueError("; ".join(problems))
+    renewed = {**vouch, "vouched_at": _iso(now)}
+    _write_vouch(store, renewed)
+    return store / vouch["map"], renewed["vouched_at"]
+
+
+class CaptureHook:
+    """The nightly's map hook (``nightly_gate.MapHook``), with its collaborators injected."""
+
+    def __init__(
+        self,
+        *,
+        repo_root: Path,
+        store: Path | None,
+        outcome: Callable[..., Any],
+        lock_factory: Callable[[Path], contextlib.AbstractContextManager[Any]],
+        capture: Callable[..., tuple[Path | None, list[str]]] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.repo_root = repo_root
+        self.store = store
+        self.outcome = outcome
+        self._lock_factory = lock_factory
+        self._capture = capture or selector.capture_map
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def _refused(self, detail: str) -> Any:
+        return self.outcome(status="refused", detail=detail)
+
+    def capture(self, *, commit: str, tree: str | None, receipt: Path, archive_dir: Path) -> Any:
+        """After a green night: capture on ``commit`` under the gate lock and publish."""
+        if self.store is None:
+            return self._refused("LOCALAPPDATA is not set: there is no map store")
+        if tree is None:
+            return self._refused("the night recorded no tree")
+        head, head_tree = selector.head_identity(self.repo_root)
+        if (head, head_tree) != (commit, tree):
+            return self._refused(
+                f"the scripts' checkout {self.repo_root} is at {head}, not the night's commit {commit}"
+            )
+        problems = selector.receipt_problems(receipt, commit=commit, tree=tree)
+        if problems:
+            return self._refused("; ".join(problems))
+        lock_path = selector.gate_lock_path(self.repo_root)
+        if lock_path is None:
+            return self._refused("git could not name the gate lock")
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(self._lock_factory(lock_path))
+            except RuntimeError as exc:
+                return self._refused(f"the gate lock is held: {exc}")
+            scratch = Path(
+                stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix="probos-nightly-map-", ignore_cleanup_errors=True)
+                )
+            )
+            destination, errors = self._capture(
+                repo_root=self.repo_root,
+                targets=["tests"],
+                output=scratch / "testmap.json",
+                census=archive_dir / CENSUS_NAME,
+            )
+            if destination is None:
+                refused = bool(errors) and errors[0].startswith(selector.CAPTURE_REFUSED_PREFIX)
+                return self.outcome(
+                    status="refused" if refused else "error",
+                    detail="; ".join(errors[:3]) or "the capture wrote no map",
+                )
+            try:
+                stored, vouched_at = publish(
+                    self.store,
+                    map_source=destination,
+                    commit=commit,
+                    tree=tree,
+                    receipt=receipt,
+                    now=self._clock(),
+                )
+            except ValueError as exc:
+                return self._refused(f"the map was not stored: {exc}")
+        test_map, _ = selector.load_map(stored)
+        summary = (
+            "captured and vouched"
+            if test_map is None
+            else (
+                f"{len(test_map.contexts)} contexts, {len(test_map.data_readers or {})} data paths "
+                f"with readers, {len(test_map.data_doubt)} in doubt, children covered: "
+                f"{test_map.data_readers_cover_children}"
+            )
+        )
+        return self.outcome(status="captured", detail=summary, path=str(stored), vouched_at=vouched_at)
+
+    def revouch(self, *, commit: str, receipt_sha256: str, vouched_from: str) -> Any:
+        """On a re-vouch night: renew the vouch of the map captured on ``commit``."""
+        if self.store is None:
+            return self._refused("LOCALAPPDATA is not set: there is no map store")
+        try:
+            path, vouched_at = revouch(
+                self.store, commit=commit, receipt_sha256=receipt_sha256, now=self._clock()
+            )
+        except ValueError as exc:
+            return self._refused(f"no map of {commit} to vouch again: {exc}")
+        return self.outcome(
+            status="revouched",
+            detail=f"the map of {commit[:12]} is vouched again (receipt of run {vouched_from})",
+            path=str(path),
+            vouched_at=vouched_at,
+        )
+```
+
+An `OSError` from `publish`, `revouch` or the capture propagates: `_map_outcome` records `map.status = error` with its text (`scripts/nightly_gate.py:479-483`).
+
+### Section 8: the nightly's hook (`scripts/nightly_gate.py`)
+
+S4's rule "S2 replaces only the body of `default_map_hook()`" (`prompts/ad-1391-s4-nightly-gate.md:100`) was about the protocol, the schema and the CLI; none of them changes. G-1 and G-2 update two docstrings that would otherwise state what is no longer true.
+
+**G-1** (module docstring)
+
+SEARCH:
+```
+* A green night archives the receipt, manifest, JUnit report and collection artefact under
+  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (``NoMapHook`` until AD-1391 S2).
+```
+REPLACE:
+```
+* A green night archives the receipt, manifest, JUnit report and collection artefact under
+  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (AD-1391 S2b's capture,
+  ``scripts/testmap_store.py``).
+```
+
+**G-2** (`NoMapHook`)
+
+SEARCH:
+```
+class NoMapHook:
+    """Until AD-1391 S2 builds the capture: every night records ``not-built``."""
+```
+REPLACE:
+```
+class NoMapHook:
+    """A hook that captures nothing: every night records ``not-built`` (tests)."""
+```
+
+**G-3** (`default_map_hook`)
+
+SEARCH:
+```
+def default_map_hook() -> MapHook:
+    """The hook the nightly calls. AD-1391 S2 replaces this body, and nothing else."""
+    return NoMapHook()
+```
+REPLACE:
+```
+def default_map_hook() -> MapHook:
+    """The hook the nightly calls: AD-1391 S2b's capture (``scripts/testmap_store.py``).
+
+    It captures in this script's own checkout, which the launcher put on the night's commit,
+    and refuses any other commit. Its outcomes are this module's ``MapOutcome`` class.
+    """
+    store = _load("_nightly_gate_map_store", _SCRIPTS / "testmap_store.py")
+    return store.CaptureHook(
+        repo_root=_SCRIPTS.parent,
+        store=store.default_store(os.environ),
+        outcome=ns.MapOutcome,
+        lock_factory=_gate_module().GateLock,
+    )
+```
+
+### Section 9: the Captain's page (`docs/development/nightly-gate.md`)
+
+**D-1**
+
+SEARCH:
+```
+| The gate lock | `D:\ProbOS\.git\probos-test-gate.lock`, shared by every worktree of `D:\ProbOS` |
+```
+REPLACE:
+```
+| The gate lock | `D:\ProbOS\.git\probos-test-gate.lock`, shared by every worktree of `D:\ProbOS` |
+| The test map | `%LOCALAPPDATA%\ProbOS-gate\maps\` (the newest maps and `current.json`, the vouch that binds the newest one to its commit and green receipt; usable for 28 hours after its last vouch) |
+| The map capture's figures | `testmap-census.json` in each green night's archive |
+```
+
+**D-2**
+
+SEARCH:
+```
+`nightly: green ... trigger=scheduled ... map=not-built`
+```
+REPLACE:
+```
+`nightly: green ... trigger=scheduled ... map=captured` (after a green gate the night holds the gate lock while it captures the test map, which takes up to an hour more; `map=refused` or `map=error` with its reason leaves the night green)
+```
+
+### Section 10: the existing capture test (`tests/test_ad1270f_impact_selector.py`)
+
+**T-1** The synthetic repository's tests import nothing under `src/probos`, so the new capture runs and then refuses for lack of contexts; off Windows the commit charge is unreadable, so the test names a worker count.
+
+SEARCH:
+```
+    repo, _ = _make_repo(tmp_path)
+    destination, errors = selector.capture_map(
+        repo_root=repo, targets=["tests"], output=tmp_path / "map.json"
+    )
+    assert not any("dirty tree" in problem for problem in errors), errors
+    if destination is None:
+        # The synthetic repo has no probos package, so the instrumented run
+        # itself may fail -- that is a different refusal, and it is the one
+        # that proves the guard let the clean tree through.
+        assert any("instrumented run exited" in problem for problem in errors), errors
+```
+REPLACE:
+```
+    repo, _ = _make_repo(tmp_path)
+    destination, errors = selector.capture_map(
+        repo_root=repo, targets=["tests"], output=tmp_path / "map.json", workers=1
+    )
+    assert not any("dirty tree" in problem for problem in errors), errors
+    if destination is None:
+        # AD-1391 S2b: the synthetic repo's tests run no line under
+        # src/probos, so the capture runs and then refuses for lack of
+        # contexts (or its run fails) -- a later refusal, which proves the
+        # guard let the clean tree through.
+        assert any(
+            "instrumented run exited" in problem or "no test context" in problem
+            for problem in errors
+        ), errors
+```
+
+`test_capture_map_refuses_a_dirty_tree` (`:3741-3752`) is unchanged: the dirty-tree message still contains `dirty tree`.
+
+**T-2 to T-4: two tests that asserted a neutral path added after the map's base (S2a-C3, D7).** At the base, `test_no_changed_path_reads_as_neutral_without_evidence` (`:643`) adds `notes/plan.txt` after the map's base `head` and asserts `selected` with its `neutral:` detail (`:684-689`); `test_a_renamed_data_file_goes_through_rule_3_on_both_sides` (`:856`) renames onto `data/catalog-v2.json`, which is not in `head`, and asserts `selected` (`:869-873`). Under D7 both read `fail-broad` (the orchestrator's oracle run, 2026-12-02). Each test keeps what it tests (the neutral exception; a renamed data file goes through rule 3 on both sides, never `change-renamed`) on a path that **is** in the map's base, and gains the control: the same shape on a path absent at the map's base reads `fail-broad` with `data-unmapped` and the `absent at the map's base` detail. The map's base stays an ancestor of the diff base, so `validate_map` and `stale_map_paths` add nothing (`notes/` and `data/` match no pattern in `BLAST_RADIUS_PATTERNS` or `SELECTOR_SELF_PATTERNS`). Each SEARCH occurs once in the file after T-1.
+
+**T-2** (the neutral test's docstring)
+
+SEARCH:
+```
+    never silently, and only with that evidence: without it the same path is
+    ``data-unmapped``.
+    """
+```
+REPLACE:
+```
+    never silently, and only with that evidence: without it the same path is
+    ``data-unmapped``. AD-1391 S2b (S2a-C3): only for a path present at the
+    map's base; a path added after it is ``data-unmapped`` even with that
+    evidence, because the capture could not have seen a test open it.
+    """
+```
+
+**T-3** (the neutral test's second half: the path is in the map's base, then the control)
+
+SEARCH:
+```
+    # The one recorded exception (AD-1391 S1b).
+    _git(repo, "checkout", "--", "src/probos/movable.py")
+    (repo / "notes").mkdir()
+    (repo / "notes" / "plan.txt").write_text("plan\n", encoding="utf-8")
+    _git(repo, "add", "notes/plan.txt")
+    with_evidence = _select(
+        selector, repo, _map(selector, repo, head, data_readers={})
+    )
+    assert with_evidence.changed_paths == ("notes/plan.txt", "src/probos/alpha.py")
+    assert with_evidence.verdict == "selected"
+    assert [d for d in with_evidence.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
+    without_evidence = _select(selector, repo, _map(selector, repo, head))
+    assert without_evidence.verdict == "fail-broad"
+    assert without_evidence.reasons == ("data-unmapped",)
+```
+REPLACE:
+```
+    # The one recorded exception (AD-1391 S1b). AD-1391 S2b (S2a-C3): the path
+    # is in the map's base (main gained it before the capture), and the change
+    # edits it.
+    _git(repo, "checkout", "--", "src/probos/alpha.py", "src/probos/movable.py")
+    planned = _advance_main(repo, "notes/plan.txt", "plan\n")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    (repo / "notes" / "plan.txt").write_text("plan, revised\n", encoding="utf-8")
+    with_evidence = _select(
+        selector, repo, _map(selector, repo, planned, data_readers={})
+    )
+    assert with_evidence.changed_paths == ("notes/plan.txt", "src/probos/alpha.py")
+    assert with_evidence.verdict == "selected"
+    assert [d for d in with_evidence.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
+    without_evidence = _select(selector, repo, _map(selector, repo, planned))
+    assert without_evidence.verdict == "fail-broad"
+    assert without_evidence.reasons == ("data-unmapped",)
+
+    # AD-1391 S2b (S2a-C3): a path added after the map's base is never
+    # neutral, even with the evidence; the path present at the base still is.
+    (repo / "notes" / "fresh.txt").write_text("fresh\n", encoding="utf-8")
+    _git(repo, "add", "notes/fresh.txt")
+    added = _select(selector, repo, _map(selector, repo, planned, data_readers={}))
+    assert added.changed_paths == (
+        "notes/fresh.txt",
+        "notes/plan.txt",
+        "src/probos/alpha.py",
+    )
+    assert added.verdict == "fail-broad"
+    assert added.reasons == ("data-unmapped",)
+    assert [d for d in added.details if d.startswith("data-unmapped: ")] == [
+        "data-unmapped: notes/fresh.txt: absent at the map's base, so its open "
+        "tracking cannot show that no test opens it"
+    ]
+    assert [d for d in added.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
+```
+
+**T-4** (the rename test: the new side is in the map's base, then the control). Main gains `data/catalog-v2.json` (the map's base `captured`), then removes it (the diff base `removed`); the change renames the catalog onto it, so the diff from `removed` is the rename (identical content, `R100`).
+
+SEARCH:
+```
+    """The test names the old path and nothing names the new one: with
+    open-tracking evidence the new side is neutral, never ``change-renamed``."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    _git(repo, "mv", "data/catalog.json", "data/catalog-v2.json")
+    _commit(repo, "rename the catalog")
+    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in result.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert "change-renamed" not in result.reasons
+    assert result.verdict == "selected"
+    assert (
+        "neutral: data/catalog-v2.json: open-tracking evidence shows no test "
+        "opens it and no tracked .py file names it"
+    ) in result.details
+```
+REPLACE:
+```
+    """The test names the old path and nothing names the new one: with
+    open-tracking evidence the new side is neutral, never ``change-renamed``.
+
+    AD-1391 S2b (S2a-C3): the new side is neutral only when it is in the
+    map's base. The map is captured while main holds ``data/catalog-v2.json``;
+    main then removes it, and the change renames the catalog onto it. Against
+    a map captured after the removal the same rename fails broad with
+    ``data-unmapped``, still never ``change-renamed``."""
+    repo, _ = _make_data_repo(tmp_path, test_names_it=True)
+    captured = _advance_main(repo, "data/catalog-v2.json", '{"catalog": 0}\n')
+    (repo / "data" / "catalog-v2.json").unlink()
+    _git(repo, "add", "-A")
+    removed = _commit(repo, "main removes the old v2 catalog")
+    _git(repo, "update-ref", "refs/remotes/origin/main", removed)
+    _git(repo, "mv", "data/catalog.json", "data/catalog-v2.json")
+    _commit(repo, "rename the catalog")
+    result = _select(
+        selector, repo, _map(selector, repo, captured, data_readers={})
+    )
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in result.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert "change-renamed" not in result.reasons
+    assert result.verdict == "selected"
+    assert (
+        "neutral: data/catalog-v2.json: open-tracking evidence shows no test "
+        "opens it and no tracked .py file names it"
+    ) in result.details
+
+    # AD-1391 S2b (S2a-C3): absent at the map's base, the new side is
+    # data-unmapped; the rename still goes through rule 3.
+    absent = _select(selector, repo, _map(selector, repo, removed, data_readers={}))
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in absent.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert absent.verdict == "fail-broad"
+    assert absent.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: data/catalog-v2.json: absent at the map's base, so its "
+        "open tracking cannot show that no test opens it"
+    ) in absent.details
+```
+
+**Other tests searched (2026-12-02), none needs a change.** Every `select` call in `tests/` with a map carrying `data_readers` is in this file (`rg "data_readers=|neutral: |absent at the map" tests`: `:682`, `:772`, `:812`, `:833`, `:864`, `:902`, `:922`, `:930`, `:945`). Besides T-3 and T-4: `:772`, `:812`, `:902`, `:922`, `:930`, `:945` change `docs/guide.md` or `data/catalog.json`, both in their map's base (`_make_data_repo`, `:700-721`; `:900`); `:833` adds `tests/fixtures/sample.json` after the base and expects `data-unmapped` "under tests/", which rule 4 returns before the base check (P-7 sits after it). The probe calls `classify_data_path` directly without `at_base` (`scripts/selection_probe.py:406-408`), so the default `True` keeps its rows (section 8).
+
+### Section 11: trackers
+
+**R-1** (`PROGRESS.md`, the AD-1391 entry's own last bullet; the SEARCH is the tail of line 48, matched once)
+
+SEARCH:
+```
+The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2) are not built; each only keeps runs fuller. Contract `prompts/ad-1391-s1c1-module-level-edits.md`.
+```
+REPLACE:
+```
+The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2) are not built; each only keeps runs fuller. Contract `prompts/ad-1391-s1c1-module-level-edits.md`.
+- **S2b, the map capture, its audit hook, host storage and vouching, and the nightly's map hook (shadow-only).** `scripts/select_tests.py --capture-map` runs the suite in two passes under pytest-cov's `--cov-context=test` (pass 1 without the `process_timing` tests on 12 or 8 workers by the commit charge, pass 2 the marked tests in one process), holds the gate lock, and stops at an hour, 5 GB of scratch space or 92% commit charge (constants set by the quiet-window measurement). Coverage is read by the file name it recorded, so Windows captures keep their contexts. An audit hook installed at interpreter start in every Python process that keeps the capture's environment records which test file opened which repository data file; an open outside a test's setup or call is doubt (`data_doubt`, always `data-unmapped`), and `data_readers_cover_children` is written true only on Windows when every process's Python children were hooked. A changed data path absent at the map's base is never neutral. `MAP_VERSION` is `"2"`. Maps live in `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch that binds the newest map to its commit and green full receipt; `--select` reads only through it and refuses a vouch older than 28 h. The nightly's hook captures after a green night and renews the vouch on a re-vouch night; a refusal or failure never changes the night's verdict. Contract `prompts/ad-1391-s2b-capture-and-measurement.md`.
+```
+
+**R-2** (`DECISIONS.md`, AD-1391 section; the anchor occurs once: `grep -c` = 1)
+
+SEARCH:
+```
+- *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
+```
+REPLACE:
+```
+- *S2b: an open outside a test is doubt.* What the audit hook sees opened during collection, a fixture wider than a function, a teardown or between tests is recorded as doubt and sends the path to the full suite, even when a test names it: such an open serves tests the capture cannot name.
+- *S2b: child coverage is counted, not assumed.* Each hooked process records the token it inherited and the processes it started; the map claims child coverage only on Windows, with every process's started programs (outside a closed list of non-Python programs) matched one for one by hooked children. A test that runs a capture reports its inner root to the outer capture.
+- *S2b: a map is evidence only through its vouch.* The store binds the newest map to its commit, tree and green full receipt; the selector re-checks every binding and refuses a vouch older than 28 h. A selected receipt can never vouch for a map.
+- *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
+```
+
+Then regenerate the ledger pair, never by hand: `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`; then `... gen_ad_ledger.py --check` (exit 0); then `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1184_ad_ledger.py -q -n 0`. Expected to move: the `PROGRESS.md:<line>` references after R-1, and the snapshot's `captured_at`, `head` and `subject_count`. Anything else is a hard stop. `docs/development/roadmap.md`: none.
+
+## 6. Tests (`tests/test_ad1391_map_capture.py`, new) and the focused command
+
+**Module setup.** Load `scripts/select_tests.py` as `select_tests` (as `tests/test_ad1270f_impact_selector.py:35-41` does), `scripts/_capture_audit.py` as `_capture_audit_under_test`, `scripts/_capture_pytest_plugin.py` as `_capture_plugin_under_test`, `scripts/testmap_store.py` as `_testmap_store_under_test`, `scripts/nightly_gate.py` as `nightly_gate` and `scripts/run_test_gate.py` as `_run_test_gate_under_test`, each by path. Never call `install()` in the pytest process.
+
+**Fixtures.**
+- `hermetic_git` (function): `monkeypatch.setenv("GIT_CONFIG_GLOBAL", <empty file under tmp_path>)`, `monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")`, `monkeypatch.delenv` of every `GIT_*` name in `os.environ` other than those two. Used by every test that runs git. After the fixture body, assert `git config --list --show-origin` in a bare temp directory lists no `file:` origin (the hermetic read-back, per the S1b2 lesson).
+- `planted_repo(tmp_path, hermetic_git)`: a git repository (`git init -b main`, commit with `-c user.name=... -c user.email=...`) holding: `conftest.py` that inserts `<repo>/src` into `sys.path` and defines a **session** fixture `shared_text` that opens `docs/c.md`; `src/probos/__init__.py` (empty), `src/probos/alpha.py` (`def value(): return 1`); `docs/a.md`, `docs/b.md`, `docs/c.md`, `docs/d.md`, `docs/e.md` (one line each); `tests/test_a.py` with module-level `open(<repo>/docs/b.md).close()` (collection time), `test_reads` (opens `docs/a.md`, calls `alpha.value()`), `test_uses_shared(shared_text)` (calls `alpha.value()`), and a function fixture whose teardown opens `docs/d.md` used by `test_teardown_reads`; `tests/test_t.py` with `@pytest.mark.process_timing(reason="planted")` `test_timing` (calls `alpha.value()`, opens `docs/e.md`). Paths are built from `Path(__file__).resolve().parents[1]`.
+
+**Tests** (name: what it does, what it asserts; "W" = asserted only on win32, `pytest.mark.skipif(sys.platform != "win32")`)
+
+*The hook's pure functions (in-process, nothing installed)*
+1. `test_first_word_reads_a_windows_command_line` (params: `'"C:\\a b\\python.exe" -c pass'` -> `C:\a b\python.exe`; `'git status'` -> `git`; `'  '` -> `""`; `'"unterminated'` -> `unterminated`).
+2. `test_program_name_reads_each_spawn_event` (params: `_winapi.CreateProcess` with application `C:\x\Python.EXE` -> `python`; with `None` and command line `'"C:\\venv\\Scripts\\python.exe" -m pytest'` -> `python`; `os.system` -> `cmd`; `os.spawn` `(0, "C:\\g\\git.exe", [], None)` -> `git`; `os.exec` `("/usr/bin/node", [], {})` -> `node`; `os.startfile` with no args -> `?`; a non-path object -> `?`).
+3. `test_reader_is_the_test_file_only_in_setup_and_run` (params: `tests/test_a.py::test_x|setup` -> `tests/test_a.py`; `...|run` -> same; `...|teardown` -> `""`; `""` -> `""`; `tests/test_a.py|run` (no `::`) -> `""`; `tests\\test_a.py::C::t[1|2]|run` -> `tests/test_a.py`).
+4. `test_relative_path_keeps_repository_data_paths_only` (root `tmp_path`): `docs/a.md` -> `docs/a.md`; `src/x.py` -> None; `pkg/__pycache__/m.txt` -> None; `.git/HEAD` -> None; a path outside -> None; an int -> None; `bytes` of `docs/a.md` -> `docs/a.md`; a `Path` -> same; a relative path after `monkeypatch.chdir(tmp_path)` -> resolved. W: `DOCS\\A.md` keeps its own case (`DOCS/A.md`) and `\\?\<root>\docs\a.md` -> `docs/a.md`.
+5. `test_the_capture_variables_agree` : the plugin's three names equal the hook's; `select_tests.CAPTURE_PYTEST_OVERRIDES == run_test_gate._PYTEST_CONFIG_OVERRIDES`; `select_tests.GATE_LOCK_NAME == nightly_gate.GATE_LOCK_NAME`; `"subprocess.Popen" not in SPAWN_EVENTS`.
+
+*The installed hook (child processes; each child's environment from `select_tests.capture_environment` over `os.environ`, so an outer capture, if any, is chained)*
+6. `test_an_installed_hook_records_its_start_opens_and_spawns`: `write_capture_hook(tmp/hook)`; root `tmp/repo` with `docs/a.md`; records `tmp/rec`; pass name `pass-1`; child `[sys.executable, "-c", code]` where `code` sets `PROBOS_CAPTURE_CONTEXT=tests/test_x.py::test_y|run`, opens `docs/a.md` twice, sets the context to `""`, opens `docs/a.md` again, runs `subprocess.run([sys.executable, "-c", "pass"], check=True)`. Asserts: exactly two record files; the child's first record is `start` with `p == "pass-1"`; the grandchild's `start` names the child's token; exactly two `open` records (`r` `tests/test_x.py` and `r` `""`, both `f` `docs/a.md`: the duplicate is not rewritten). `read_audit_records(rec, passes=["pass-1"], tracked=["docs/a.md"], windows=sys.platform == "win32")` gives `data_readers == {"docs/a.md": ("tests/test_x.py",)}`, `data_doubt == ("docs/a.md",)`. W: one `spawn` record with `prog == "python"`, `census["programs"] == {"python": 1}` and `cover_children is True`. Off Windows: `cover_children is False`.
+7. `test_a_nested_capture_reports_its_root_to_every_outer_records`: base environment = `dict(os.environ)` plus `PROBOS_CAPTURE_OUTER = json.dumps([[str(tmp/outer), "outer-token"]])` (never replace the base's own records variable or token: under a real capture they must stay, so the real capture is told too); inner environment from `capture_environment(base, records=tmp/inner, pass_name="pass-1", ...)`; child `-c "import os; print(os.environ.get('PROBOS_CAPTURE_OUTER', ''))"`. Asserts one file in `tmp/outer` whose only record is `start` with `p == "outer-token"` and the token of the child's file in `tmp/inner` (whose `start` has `p == "pass-1"`); the child printed an empty line (the variable was dropped); when `os.environ` holds a records variable (the test runs under a capture), the inner environment's list ends with that directory and token.
+8. `test_the_capture_environment_prepends_the_hook_and_drops_hidden_options`: from a base with `PYTHONPATH=X`, `PYTEST_ADDOPTS=-k a`, `PYTEST_XDIST_WORKER=gw3`, `PYTEST_CURRENT_TEST=t`, `COV_CORE_SOURCE=s`, `PROBOS_CAPTURE_CONTEXT=c` and no capture variables: `PYTHONPATH == hook + os.pathsep + X`; none of the dropped names present; `TOKEN == pass_name`; `ROOT == str(repo.resolve())`; no `PROBOS_CAPTURE_OUTER`. From a base with `RECORDS=R`, `TOKEN=T` and `PROBOS_CAPTURE_OUTER='[["Q","U"]]'`: the list is `[["Q","U"],["R","T"]]`; with `PROBOS_CAPTURE_OUTER='not json'`: `[["R","T"]]`.
+
+*The records analysis (synthetic record files written by the test)*
+9. `test_an_open_outside_a_test_is_doubt` (S2a-C2): opens `("", "docs/a.md")` and `("tests/test_b.py", "docs/b.md")` -> doubt `("docs/a.md",)`, readers only `docs/b.md`.
+10. `test_an_unreadable_record_voids_the_evidence`: a truncated last line -> `data_readers is None`, `data_doubt == ()`, `cover_children is False`, `census["problem_count"] == 1`.
+11. `test_an_error_record_voids_the_evidence`.
+12. `test_a_late_start_or_a_foreign_record_voids_the_evidence` (params: a second `start`; a record whose `t` is another token; a first record that is `open`).
+13. `test_a_deficit_clears_the_flag` (windows=True): parent spawns `python` twice, one child start.
+14. `test_a_surplus_clears_the_flag` (windows=True): parent spawns nothing, one child start names it.
+15. `test_non_python_programs_need_no_child` (windows=True): `prog` `git` with no child -> flag true; `prog` `?` with no child -> false.
+16. `test_each_pass_needs_exactly_one_root` (params: 0 and 2 roots for `pass-1`) -> false; an unknown parent token -> false.
+17. `test_the_flag_needs_windows`: the balanced records of test 15 with `windows=False` -> false.
+18. `test_opens_resolve_to_tracked_data_paths` (params): exact; untracked -> ignored (`unresolved_opens`); `.py` tracked -> ignored; `windows=True` `DOCS/A.md` -> `docs/a.md`; `windows=True` with tracked `docs/a.md` and `docs/A.md`, open `DOCS/a.MD` -> both in doubt; `windows=False` `DOCS/A.md` -> ignored.
+19. `test_collected_nodes_keep_deselected_only_when_never_run`.
+20. `test_the_census_counts_every_record_file`: two files and one empty file -> `record_files == 3`, `empty_record_files == 1`.
+
+*Coverage, commands and the stop rules*
+21. `test_contexts_are_read_by_the_recorded_name` (S1c1-F4): write a `coverage.CoverageData` file with `set_context("tests/test_a.py::test_x[1]|run")` and `add_lines({"src\\probos\\alpha.py": [1, 2]})`, plus a line under context `""` for `src\\probos\\beta.py`, plus `tests\\test_a.py` lines. `contexts_from_coverage` gives `{"tests.test_a.test_x": {"src/probos/alpha.py"}}` and measured `{"src/probos/alpha.py", "src/probos/beta.py"}`.
+22. `test_the_two_pass_commands`: pass 1 (`workers=12`) holds `-m "not process_timing"` as two tokens, `-n 12 --dist=loadfile`, `--cov=src/probos`, `--cov-context=test`, `--cov-report=`, `-p _probos_capture_plugin`, every override after `-o`; pass 2 (`workers=None`) holds `-n 0` and no `--dist`.
+23. `test_capture_workers_follow_the_commit_charge` (params: 40 -> 12, 51.0 -> 12, 51.01 -> 8, 60.0 -> 8, 60.01 -> None, None -> None).
+24. `test_a_pass_stops_at_each_limit` (params): a child `-c "import time; time.sleep(120)"` under `CaptureLimits(poll_seconds=0.2, ...)`: timeout 1 s -> reason holds `ran past`; scratch limit 10 bytes with an 11-byte file in scratch -> `scratch directory`; charge stub returning exactly `92.0` -> `commit charge`. Each returns `(None, reason)` in under 30 s, and `charge_peak`/`scratch_peak` hold the sampled values.
+25. `test_the_capture_refuses_without_a_worker_count`: `capture_map(..., charge=lambda: 75.0)` on `planted_repo` -> `(None, [message])`, message starts with `CAPTURE_REFUSED_PREFIX`; census written with `workers is None`.
+
+*The planted capture (the seam: plugin -> hook -> passes -> map)*
+26. `test_a_planted_capture_writes_contexts_readers_and_doubt`: `capture_map(repo_root=planted_repo, targets=["tests"], output=tmp/map.json, census=tmp/census.json, workers=2)`. Asserts: no errors; `load_map` reads `MAP_VERSION` `"2"`; contexts hold `tests.test_a.test_reads`, `tests.test_a.test_uses_shared` and `tests.test_t.test_timing` (pass 2 ran), each -> `src/probos/alpha.py`; `data_readers == {"docs/a.md": ["tests/test_a.py"], "docs/e.md": ["tests/test_t.py"]}`; `data_doubt == ["docs/b.md", "docs/c.md", "docs/d.md"]` (collection, the session fixture, the teardown); census `passes` has two entries with exit 0, `counts.collected == 4`; W: `data_readers_cover_children is True`; off Windows false.
+27. `test_a_red_pass_writes_no_map`: `planted_repo` plus a committed failing test -> `(None, [...])` with `instrumented run exited 1 in pass-1`; no file at `output`.
+28. `test_the_cli_capture_holds_the_gate_lock`: with the planted repo's gate lock held by a `GateLock` in the test, `select_tests.main(["--capture-map", ...])` run with `repo_root` monkeypatched to the planted repo (`monkeypatch.setattr(select_tests, "_REPO_ROOT", planted_repo)`) returns `EXIT_LOCK_HELD` and writes nothing.
+
+*Rule 3 and the map (synthetic repositories as in `tests/test_ad1270f_impact_selector.py:111-137`)*
+29. `test_a_doubted_path_is_unmapped_even_when_a_test_names_it`: `classify_data_path("docs/a.md", index_naming_it_from_a_test, {"docs/a.md": ("tests/test_a.py",)}, doubted=True)` -> `data-unmapped`, detail holds `outside any test's setup or call`.
+30. `test_a_path_absent_at_the_map_base_is_never_neutral` (S2a-C3; params: flag on/off, code names it or not): repository with map base B; `docs/new.md` added after B; map with `data_readers={}` -> `select` reasons hold `data-unmapped` with `absent at the map's base`; the control `docs/old.md` present at B and changed -> neutral (in `details`).
+31. `test_load_map_reads_the_doubt_list` (params: absent -> `()` and readers kept; `["docs\\b.md","docs/a.md"]` -> `("docs/a.md","docs/b.md")`; `"docs/a.md"` (not a list) -> `data_readers is None` and flag false; `[1]` -> same).
+32. `test_the_map_version_names_the_s2b_capture`: `MAP_VERSION == "2"`; a map stamped `"1"` fires `map-schema` through `validate_map`.
+33. `test_the_selector_treats_the_capture_files_as_itself` (params: the four new paths).
+
+*The store, the vouch and the hook (stores under `tmp_path`)*
+34. `test_a_fresh_vouched_map_loads_and_each_broken_binding_refuses` (params, each a one-field mutation of a valid published store; each asserts `None` and a message substring): valid at age 0 and at exactly 28 h -> loads; age 28 h + 1 s -> `more than 28 h`; `vouched_at` 1 s in the future -> `after now`; no `current.json` -> `no readable vouch`; `schema_version` 2 -> `schema_version is missing or invalid`; map bytes changed -> `not the vouched one`; receipt bytes changed -> `receipt is not the vouched one`; receipt `pytest_exit_code` 1 -> `not green`; receipt `wrapper_exit_code` `false` -> `not green`; receipt `preflight_only` true -> `preflight-only`; receipt `tree.head` another commit -> `is for commit`; a selected receipt (no `schema_version`, `receipt_kind: "selected"`) -> `not a schema-1`; map whose `base_commit` differs from the vouch -> `is not the vouched commit`.
+35. `test_publish_stores_then_vouches_and_keeps_the_newest`: four publishes (clock steps one hour) -> three map files remain, the oldest removed, `current.json` names the newest; a map over `MAP_MAX_BYTES` (monkeypatched to 10) -> `ValueError` and the store unchanged; a map of another commit -> `ValueError`.
+36. `test_revouch_renews_only_the_same_commit_and_receipt` (params: same -> new `vouched_at`, same map; other commit -> `ValueError`; other receipt sha -> `ValueError`; no vouch -> `ValueError`).
+37. `test_the_capture_hook_refuses_before_capturing` (params; the injected `capture` records calls and must not be called): store `None`; tree `None`; checkout at another commit; red receipt; lock factory raising `RuntimeError` -> each `status == "refused"`; a capture returning `(None, ["capture refused: ..."])` -> `refused`; `(None, ["instrumented run exited 1 ..."])` -> `error`. The outcome is an instance of the injected class (`nightly_status.MapOutcome` loaded as `nightly_gate.ns`).
+38. `test_a_captured_map_is_what_the_selector_selects_from` (the chain): a synthetic repository at commit C with a green receipt file for C; `CaptureHook(repo_root=repo, store=tmp/store, outcome=nightly_gate.ns.MapOutcome, lock_factory=<recording context manager>, capture=<writes a valid version-2 map of C with data_readers {}>, clock=fixed)`; `hook.capture(...)` -> `captured` with `path` and `vouched_at`, and the lock was entered before and exited after the capture call; then `load_vouched_map(tmp/store, now=fixed + 1 h)` returns the map, and `select_tests.select(...)` with it on a change to `docs/old.md` (present at C, named by nothing) returns `verdict == "selected"` with the neutral detail. `hook.revouch(commit=C, receipt_sha256=<sha>, vouched_from="r")` -> `revouched` and `load_vouched_map(..., now=fixed + 50 h)` still loads (renewed at `fixed + 30 h` by the clock).
+39. `test_default_map_hook_is_the_capture_hook`: `nightly_gate.default_map_hook()` is a `CaptureHook` whose `outcome is nightly_gate.ns.MapOutcome` and `repo_root == <scripts>.parent`; `run_night` with the nightly tests' fake green runner is **not** needed here (the launcher test `tests/test_ad1391_nightly_launcher.py:333-340` runs the default hook on a fake commit and must stay green: the hook refuses at the HEAD check, before any capture).
+40. `test_a_capture_without_contexts_writes_no_map`: a planted repository whose only test runs no line under `src/probos`, `workers=1` -> `(None, [message])` with `no test context`, and no file at `output`.
+
+**Focused command** (Builder after each section and at the end; orchestrator once on the candidate):
+`d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_map_capture.py tests/test_ad1270f_impact_selector.py tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_launcher.py tests/test_ad1391_nightly_status.py tests/test_ad1391_selection_probe.py tests/test_ad1270e1_config_facade.py -q -n 0`
+Report the collected and passed counts and the skipped list (the W rows skip off Windows; on this host none may skip).
+
+## 7. Mutation rows (campaign of record by the Builder; one mutant at a time, focused command on the new file plus the named file)
+
+| Row | Mutant | Killed by |
+|---|---|---|
+| M1 | `READER_PHASES` gains `teardown` | 3[teardown], 26 |
+| M2 | `READER_PHASES` loses `setup` | 3[setup] |
+| M3 | `relative_path` keeps `.py` | 4 |
+| M4 | `relative_path` drops the root prefix check | 4[outside] |
+| M5 | `relative_path` compares without `normcase` | 4 (W) |
+| M6 | `program_name` ignores `application_name` | 2 |
+| M7 | `first_word` ignores quotes | 1 |
+| M8 | `SPAWN_EVENTS` gains `subprocess.Popen` | 5, 6 (W) |
+| M9 | `install` does not set `TOKEN_VARIABLE` | 6 |
+| M10 | `install` skips the outer starts | 7 |
+| M11 | `install` keeps `PROBOS_CAPTURE_OUTER` | 7 |
+| M11b | `capture_environment` drops the base's list instead of extending it | 8 |
+| M12 | hook dedup key drops the reader | 6 |
+| M13 | analysis skips unparseable lines silently | 10 |
+| M14 | analysis ignores `error` records | 11 |
+| M15 | analysis accepts a late `start` | 12 |
+| M16 | `surpluses` not checked | 14 |
+| M17 | `NON_PYTHON_PROGRAMS` test removed (every spawn expects a child) | 15 |
+| M18 | `roots` check removed | 16 |
+| M19 | `orphans` check removed | 16 |
+| M20 | `windows` not required for the flag | 17 |
+| M21 | reader `""` counted as a reader | 9 |
+| M22 | casefold resolution removed | 18 |
+| M23 | ambiguous casefold takes the first | 18 |
+| M24 | `contexts_from_coverage` queries the normalised name | 21 |
+| M25 | the phase suffix kept in the context | 21 |
+| M26 | `capture_command` drops `-m` | 22 |
+| M27 | `capture_workers` uses `<` | 23 |
+| M28 | `_Watch` charge rule uses `>` | 24[charge] |
+| M29 | pass 2 skipped | 26 |
+| M30 | plugin's fixture wrapper does not blank wider scopes | 26 |
+| M31 | plugin's teardown hook removed | 26 |
+| M32 | `classify_data_path` ignores `doubted` | 29 |
+| M33 | `classify_data_path` ignores `at_base` | 30; T-3 and T-4 (their controls read `selected`) |
+| M34 | `select` passes `at_base=True` | 30; T-3 and T-4 (same) |
+| M35 | `load_map` keeps readers on a malformed `data_doubt` | 31 |
+| M36 | `MAP_FRESH_FOR` check uses `>=` | 34[exactly-28h] |
+| M37 | `vouch_problems` skips the receipt sha | 34[receipt-changed] |
+| M38 | `receipt_problems` accepts `False` as 0 | 34[exit-false] |
+| M39 | `load_vouched_map` skips the base binding | 34[base] |
+| M40 | `prune` may remove `keep` | 35 |
+| M41 | `revouch` skips the receipt sha | 36 |
+| M42 | `CaptureHook.capture` skips the HEAD check | 37 |
+| M43 | `CaptureHook.capture` takes no lock | 38 |
+| M44 | `default_map_hook` passes another outcome class | 39 |
+| M45 | the no-context guard removed | 40 |
+
+Rows the Builder cannot kill are a hard stop for the Architect with the mutant and the run.
+
+## 8. The probe's byte check
+
+Rule 3's new keywords default to today's behaviour and `SELECTOR_VERSION` is unchanged, so the probe's output on the pinned window must be **byte-identical** to the S2 gate reading's (comment 7334848330: stdout sha256 `769d55c6509a6b2d56b9c3de2ea2ea7ad3479973d2f9cf113f22ce321bb70348`). Run in the build worktree, read-only:
+
+`d:/ProbOS/.venv/Scripts/python.exe -c "import hashlib,subprocess,sys,time;t=time.perf_counter();p=subprocess.run([sys.executable,'scripts/selection_probe.py','--repo','D:/ProbOS','--tip','53fb5cfd68514e87c90a8b603abb086890e17078','--since','2026-11-10','--expect-ad1270f','79/79'],capture_output=True);sys.stdout.write(p.stdout.decode('ascii'));sys.stdout.write(p.stderr.decode('utf-8','replace'));print('exit',p.returncode,'seconds',round(time.perf_counter()-t,1),'sha256',hashlib.sha256(p.stdout).hexdigest())"`
+
+A different sha256 is a hard stop for the Architect.
+
+## 9. The quiet-window capture measurement (orchestrator; before S2b is frozen)
+
+Required by the design (comment 7269153503, decision 5: at most 60 min and 5 GB) and the closure list (comment 7293813809, "measurement"). **The orchestrator runs it, not the Builder**, on the reviewed candidate (step 5 of section 3).
+
+**Preconditions** (each checked and recorded with its value):
+1. The candidate's commit is checked out and the worktree is clean (`git status --porcelain=v1 --untracked-files=no` prints nothing).
+2. No other pytest on the host: `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'pytest' } | Select-Object ProcessId, CommandLine` lists nothing.
+3. The gate lock is free (the command takes it and exits 4 if not).
+4. Commit charge at most 51%: `(Get-Counter '\Memory\% Committed Bytes In Use').CounterSamples[0].CookedValue`.
+
+**When the host is not quiet:** recheck every 5 minutes for up to 60 minutes. If it never becomes quiet, do not run; post "measurement deferred: <which precondition, its value>" on #1968, continue other work that does not depend on S2b's freeze (P2a's build and review may proceed; the B4a gate may not), and retry at the next quiet window. Never lower the bar to 60% or run at 8 workers to get a figure.
+
+**The command** (from the candidate's worktree; `<E>` = `D:\ProbOS-worktrees\.gate-evidence\ad-1391-s2b-measure`, outside every worktree so it survives):
+
+`d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --capture-map --capture-workers 12 --output <E>/testmap.json --census <E>/census.json`
+
+Beside it, a commit-charge sampler for the record (the command samples too; this one has a finer clock and also covers the minutes before and after): `Get-Counter '\Memory\% Committed Bytes In Use' -SampleInterval 5 -MaxSamples 780 | ForEach-Object { $_.CounterSamples[0] | Select-Object Timestamp, CookedValue } | Export-Csv <E>/charge.csv -NoTypeInformation`, started 1 minute before the command.
+
+**Stop rules** (built into the command: section 2, D12): it stops itself at 3600 s, at 5,000,000,000 bytes in its scratch directory, or at 92% commit charge, kills the pass's process tree and exits 3. The orchestrator also stops it by hand (Ctrl+C, then `taskkill /T /F` on the root if needed) if the sampler shows 95% or the vessel reports trouble. A stopped run is a result, not a retry: record it.
+
+**Figures to record** (from `census.json`, `charge.csv` and the map), in one #1968 comment titled "S2b capture measurement":
+
+| # | Figure | Source |
+|---|---|---|
+| F1 | wall time: total, pass 1, pass 2 | `seconds_total`, `passes[].seconds` |
+| F2 | workers, and exit codes of each pass, or the stop rule | `workers`, `passes[]` |
+| F3 | commit charge before (precondition 4 and `charge_before`) and at peak (`charge_peak`, the sampler's max) | census, `charge.csv` |
+| F4 | scratch peak bytes | `scratch_peak_bytes` |
+| F5 | the map's size in bytes | `map_bytes` |
+| F6 | entry counts: contexts, measured files, collected nodes, uncontexted tests, data paths with readers, reader pairs, doubt paths | `counts` |
+| F7 | collected nodes against the newest green full receipt's collection total | `counts.collected` vs `collection.totals` of that receipt |
+| F8 | coverage overhead: (pass 1 + pass 2 seconds) / the plain run, where the plain run is `elapsed_seconds` of the newest green 12-worker canonical gate manifest without `--serial-process-timing` on a tree within the last two days (name its stem; say that it includes preflight and materialisation) | census, manifest |
+| F9 | the audit census: record files, empty files, starts, opens, unresolved and ambiguous opens, spawns, `programs` (every name and count), roots, deficit, surplus and orphan counts, problems | `audit` |
+| F10 | `deselected_never_run` (must be 0) | `audit` |
+| F11 | `data_readers_cover_children` | `audit.cover_children` |
+
+**Where the result goes:** the comment on #1968 (figures, the command, the candidate commit, the preconditions with values); the files stay in `<E>`. The Architect drafts the freeze amendment from that comment (section 10).
+
+**What each outcome means:**
+- **exit 0:** proceed to section 10.
+- **exit 3 at the time limit or the scratch limit:** S2b is not frozen. The Architect rules (scope options: fewer measured paths, a weekly instead of nightly capture, or a Captain decision if line 3 of the Done-when cannot be met); nothing is set from a partial run.
+- **exit 3 at the charge limit:** one rerun at `--capture-workers 8` in the same quiet window if at least 65 minutes remain, else at the next window; F3 for both runs is recorded.
+- **exit 1, a pass red:** triage by the hard-stop rules as a test failure under coverage (the flake record first, then the failing node's text). A node that fails only under the capture is an S2b finding for the Architect.
+- **F11 false:** S2b still freezes (the flag is false-safe). The comment lists the deficit, surplus and orphan counts and every program name; the Architect then decides whether a per-test-file attribution of unhooked children (S2c) is needed, and reports on #1968 that the S2 projection assumed the flag true (it does not reverse the S2 gate reading, and is not a Captain decision unless week one's fall-back rate trips the stop rule).
+- **F10 not 0** or F7 unequal: a finding for the Architect before the freeze (the map would leave nodes unaccounted, which fails selection broad: safe, but a defect).
+
+## 10. The freeze amendment (Architect, after the measurement)
+
+A prompt-only commit that changes only the constants below (SEARCH/REPLACE on their lines) and, if the measurement shows it, the overhead sentence of `capture_map`'s docstring and the module docstring (`scripts/select_tests.py:97-99`, `:112-116` at the base: "1.74x on a 466-node subset"). Each value is computed by the rule, and the amendment shows the arithmetic.
+
+| Constant | Provisional | Rule |
+|---|---|---|
+| `CAPTURE_WORKERS_BY_CHARGE` | `((51.0, 12), (60.0, 8))` | keep if F3's peak at 12 workers is below 90%; otherwise `((51.0, 8), (60.0, 3))` and the 8-worker rerun's F3 is the evidence |
+| `CAPTURE_TIMEOUT_SECONDS` | `3600.0` | `min(3600, ceil(1.5 x F1 total / 60) x 60)`; if F1 total exceeds 2400 s the margin is under 1.5x: keep 3600 and say so |
+| `CAPTURE_MAX_SCRATCH_BYTES` | `5_000_000_000` | `min(5e9, 2 x F4)`, rounded up to 100 MB |
+| `MAP_MAX_BYTES` | `1_073_741_824` | `2 x F5`, rounded up to 1 MiB |
+| `MAPS_KEPT` (`scripts/testmap_store.py`) | `3` | 3, or 2 when `3 x F5` exceeds 1 GiB |
+| `NON_PYTHON_PROGRAMS` | `{"git"}` | every name in F9's `programs` that the Architect identifies by name as a program that is not a Python interpreter or launcher (`git`, `cmd`, `node`, `powershell`, ...), each listed with its count; `?`, any `python*`/`py`/`pythonw` name and any name not identified stay out |
+| docstring overhead text | "1.74x on a 466-node subset" | F8's ratio with its date and its caveat, only if F8 was measured |
+
+Rows to rerun after the amendment: the focused command; mutation rows M15-M20, M27, M28 and M36 (they read the changed constants); the probe's byte check (section 8) is not affected and is not rerun. The delta goes to the Diff Reviewer as a delta round.
+
+## 11. Gate and completion
+
+- **Batch B4a = S2b + P2a, one unflagged broad gate** after both are frozen and committed locally: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-b4a --receipt logs/gates/ad-1391-b4a.receipt.json`, at the default 12 workers, after merging `origin/main` into the batch branch. Run `--preflight-only` against the staged candidate first and repair every cheap failure it reports (it also runs the phantom-API precheck on this staged prompt).
+- **Scope check** for the S2b commit: `git diff --name-only <S2b commit>^ <S2b commit>` lists exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/nightly-gate.md`, `docs/development/open-ads-report.md`, `scripts/_capture_audit.py`, `scripts/_capture_pytest_plugin.py`, `scripts/nightly_gate.py`, `scripts/select_tests.py`, `scripts/testmap_store.py`, `tests/test_ad1270f_impact_selector.py`, `tests/test_ad1391_map_capture.py` (12 paths; the freeze amendment's apply commit lists only the files whose constants changed).
+- **Push** one PR for B4a after the green gate. **#1968, when B4a merges:** tick row 2's S2b and row 3's "the map hook in S2b"; record the measurement comment's link; record S2b-R1 and S2b-R2 (section 16) under "Recorded, not repaired". #1968 stays open (S3b, S5, P2a if not merged, the week).
+- **After merge (not a gate condition):** the next scheduled night's record must show `map=captured` (or a `refused`/`error` with a reason the orchestrator reports the same morning). A first-night `error` is triaged as a BF the same day.
+
+## 12. Diff Reviewer: properties to verify
+
+The consumer that must accept this change is the nightly run stage (`scripts/nightly_gate.py:_finish` and `_revouch`) and, after S3b, the selected gate reading `--select`. Verify:
+1. No path through `capture_map`, `publish` or `CaptureHook` writes a map or a vouch for a commit other than the checked-out HEAD whose tree is the vouch's tree and whose green schema-1 receipt is the vouch's.
+2. Every failure to read, parse or match a record, the receipt or the vouch leads to *less* evidence (no `data_readers`, flag false, `data-unmapped`, `map-missing`), never to a neutral path or a usable map.
+3. `data_readers_cover_children` can be true only under the conditions of D5; a process that skipped the hook cannot be balanced out by another process's extra child except through the documented surplus check.
+4. Nothing in the pytest process installs an audit hook; no test writes under `%LOCALAPPDATA%`; the launcher test's default hook refuses before capturing.
+5. The capture holds the gate lock for its whole run on both paths (CLI and hook) and always releases it, including when the capture raises.
+6. A stopped pass leaves no live process of its tree, and the stop rules cover both passes under one deadline.
+7. The selection probe's output is byte-identical (section 8), and `classify_data_path`'s defaults keep every existing caller's result.
+8. Every sentence about coverage.py, pytest-cov, pytest, xdist or CPython in code or comments states only the conclusion this repository depends on, with the pinned citation of section 15 (the replacement rule of the Architect's C2b ruling).
+
+## 13. What this does NOT change
+
+The canonical gate and its receipts (`scripts/run_test_gate.py`); `--select`'s use by any gate (S3b, and only after the AD-1270f promotion); `scripts/nightly_status.py` (its schema, `MAP_STATUSES`, `NOT_BUILT`'s text: S2b-R1); the nightly's verdict rules, CLI, exit codes and launcher; `SELECTOR_VERSION`, `FAIL_BROAD_RULES` and `FIRING_TESTS` (no new rule id); the probe and its tests (S2a-R1-F1 stays carried to the next slice that edits the probe's test file); the hub patterns and S1c2; the body-only narrowing (S1c1-D1: the capture still drops import-time lines; considered, deferred); any standing order or engineering principle (S5); the vessel and its data.
+
+## 14. Acceptance criteria
+
+1. **S2a-C1 (named):** `data_readers_cover_children` is written `true` only when every Python child of every captured process ran the hook, by the D5 count; non-Python children are never covered (tests 6, 13-17, 26).
+2. **S2a-C2 (named):** an open outside any test's setup or call is never dropped: it lands in `data_doubt` and rule 3 returns `data-unmapped` for it (tests 3, 9, 26, 29).
+3. **S2a-C3 (named):** a changed data path absent at the map's base is never neutral, flag or no flag (test 30).
+4. **S2a-C4 (named, accepted as is):** glob naming keeps `fnmatch` semantics (`*` crosses `/`); it only names more. Nothing here narrows it (`select_tests.py` `PathNames`/`namers` unchanged).
+5. **S1c1-F4:** contexts are read by the recorded name (test 21).
+6. Two passes under `--cov-context=test`; maps are `MAP_VERSION` `"2"`; the stop rules and the workers rule hold (tests 22-25).
+7. Maps are stored at `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch bound to a green full receipt; `--select` refuses an unvouched, changed, mismatched or older-than-28-h map (tests 34-38).
+8. `default_map_hook()` returns the capture hook; a green night captures, a re-vouch night renews, and neither ever changes a verdict (tests 37-39 and the nightly suites).
+9. The quiet-window measurement is recorded on #1968 and the freeze amendment sets every constant of section 10 from it before the B4a gate.
+10. Focused command green with no skips on this host; mutation campaign of record complete (every row killed); probe byte-identical; `gen_ad_ledger.py --check` exit 0.
+11. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 15. Verified Against Codebase (2026-12-02, base `6b30f771`)
+
+```
+grep -n "MAP_VERSION = \|SELECTOR_VERSION = \|^_GRAPH_LOADER_HOSTS\|\"logs/gates/testmap-\*.json\"," scripts/select_tests.py
+  184: SELECTOR_VERSION = "ad-1391.2"     188: MAP_VERSION = "1"
+  315:     "logs/gates/testmap-*.json",   402: _GRAPH_LOADER_HOSTS: frozenset[str] = ...
+grep -n "def classify_data_path\|children_covered: bool = False\|if data_readers is None:" scripts/select_tests.py
+  956, 961, 1007
+grep -n "data_readers_cover_children: bool = False\|cover_children = (\|data_readers_cover_children=cover_children" scripts/select_tests.py
+  1498, 1544, 1565
+grep -n "children_covered=test_map.data_readers_cover_children" scripts/select_tests.py      1887
+grep -n "def _pytest_base_command\|def _collect_nodes\|def capture_map\|return destination, errors" scripts/select_tests.py
+  2096, 2113, 2142, 2269
+grep -n "contexts_by_lineno(name)" scripts/select_tests.py                                  2230  (S1c1-F4: normalised name)
+grep -n "latest_artifact(_DEFAULT_ARTIFACT_DIR, \"testmap-\*.json\")\|if args.capture_map:\|map_errors = \[\"no test map found" scripts/select_tests.py
+  2947, 3085, 3114
+grep -n "def _load_gate_timing\|def _sha256_file\|def _utc_now\|def data_paths\|def context_for_node" scripts/select_tests.py
+  148, 422, 410, 1031, 511
+grep -n "def default_map_hook\|return NoMapHook()\|class NoMapHook\|NoMapHook. until AD-1391 S2" scripts/nightly_gate.py
+  166, 168, 156, 15
+grep -n "def _map_outcome\|isinstance(outcome, ns.MapOutcome)\|hook.capture(\|hook.revouch(" scripts/nightly_gate.py
+  477, 485, 706, 567
+grep -n "GATE_LOCK_NAME = \|def gate_lock_path\|def _gate_module" scripts/nightly_gate.py   99, 313, 78
+grep -n "MAP_STATUSES\|class MapOutcome\|^NOT_BUILT" scripts/nightly_status.py              43, 97, 106
+grep -n "_PYTEST_CONFIG_OVERRIDES = \|DEFAULT_WORKERS = 12\|class GateLock\|def _write_success_receipt" scripts/run_test_gate.py
+  92, 114, 239, 2248
+grep -n "\"schema_version\": 1,\|\"head\": source_snapshot.head\|\"head_tree\": head_tree" scripts/run_test_gate.py   2273, 2284, 2285
+grep -n "def test_capture_map_accepts_a_clean_tree_far_enough_to_run\|def test_capture_map_refuses_a_dirty_tree" tests/test_ad1270f_impact_selector.py   3755, 3741
+grep -n "ng.main(\[\"--stage\", \"run\"" tests/test_ad1391_nightly_launcher.py             337  (default hook, fake commit)
+grep -n "map=not-built\|probos-test-gate.lock., shared" docs/development/nightly-gate.md   78, 30
+grep -c "^- \*Shadow-only.\* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.$" DECISIONS.md   1
+grep -n -o "The hub patterns, .wide-reach. ... Contract .prompts/ad-1391-s1c1-module-level-edits.md.\.$" PROGRESS.md   48
+grep -n "timeout = 180\|addopts = \"-n 16 --dist=loadfile\"" pyproject.toml                190, 196
+uv.lock: coverage 7.13.5 (:694-695), pytest-cov 7.0.0 (:3516-3517), pytest-xdist 3.8.0 (:3542-3543), pytest 9.0.3 (:3487-3488), pluggy 1.6.0 (:2866-2867)
+d:/ProbOS/.venv/pyvenv.cfg: version_info = 3.12.13
+```
+
+**Pinned citations (other projects; the conclusion this repository depends on, nothing more):**
+- pytest-cov 7.0.0, `src/pytest_cov/plugin.py:294-295` and `:445-447` (installed copy, same lines): with `--cov-context=test` each line's context is `<node id>|setup`, `|run` or `|teardown`.
+- pytest-cov 7.0.0, `src/pytest_cov/engine.py:380-390`: the controller combines the workers' data into the configured data file at the end of the run.
+- coverage 7.13.5, `coverage/sqldata.py:444-451` and `:1076-1078`: a file is found by its exact recorded name; an unknown name has no contexts.
+- pytest 9.0.3, `src/_pytest/fixtures.py:1030-1032`: `FixtureDef.scope` is the scope's name (`"function"` ... `"session"`); `src/_pytest/hookspec.py:293`, `:712`, `:732`, `:751`, `:767`, `:868`: the hooks the plugin implements.
+- CPython 3.12.13, `Lib/site.py:564-568`, `:629`: `site` imports `sitecustomize` at start.
+- CPython 3.12.13, `Lib/subprocess.py:1534`, `:1538`: on Windows, `Popen` raises `subprocess.Popen` and then calls `_winapi.CreateProcess`; `Lib/multiprocessing/popen_spawn_win32.py:75`: multiprocessing calls `_winapi.CreateProcess` directly.
+- CPython tag `v3.12.13` (commit `3bb231a6a5dc02b95658877318bf61501a7209e9`), `Modules/_winapi.c:1255-1256` (the call is inside `_winapi_CreateProcess_impl`, defined at `:1238`; blob `ac3ee113ffda71283c03c440ee237de0042455e1`): the `_winapi.CreateProcess` audit event with `application_name, command_line, current_directory`; `Modules/_io/fileio.c:366` (inside `_io_FileIO___init___impl`, defined at `:229`; blob `bab68077a2144aa6fe7f66100a3f22f923abc8be`): the `open` audit event, raised before the OS open. The orchestrator read both files at the tag on 2026-12-02 and corrected the draft's line numbers (`:1250-1251` and `:365`), so the Diff Reviewer needs only to re-confirm them.
+- Windows `GetPerformanceInfo` / `PERFORMANCE_INFORMATION` (psapi): `CommitTotal` and `CommitLimit` in pages ([Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-performance_information)).
+
+## Absence Verified (2026-12-02)
+
+```
+CLAIM: no sitecustomize or usercustomize exists in the venv or the base interpreter's Lib
+RUN:   Glob **/{sitecustomize,usercustomize}.py in d:/ProbOS/.venv and in
+       C:\Users\seang\AppData\Roaming\uv\python\cpython-3.12.13-windows-x86_64-none\Lib
+FOUND: none in either
+HOLDS: yes -- the capture's generated sitecustomize shadows nothing
+
+CLAIM: nothing in scripts/, tests/ or docs/ has data_doubt, a vouch reader, a map store, or the new module names
+RUN:   rg "data_doubt|load_vouched|current\.json|ProbOS-gate.{0,3}maps|_capture_audit|_capture_pytest_plugin|test_map_store" scripts tests docs
+FOUND: no match
+HOLDS: yes
+
+CLAIM: no test relies on the testmap-* newest-file fallback, --map or _resolve_inputs
+RUN:   rg "testmap|_resolve_inputs|\"--map\"|--capture-map" tests
+FOUND: no match
+HOLDS: yes -- P-14a removes the fallback without a test change
+
+CLAIM: no test asserts that default_map_hook returns NoMapHook; only one test reaches the default hook
+RUN:   rg "default_map_hook|NoMapHook|NOT_BUILT" tests ; rg "\bmain\(" tests/test_ad1391_nightly_*.py
+FOUND: NoMapHook passed explicitly (launcher :320); RecordingHook passed in every run_night/main call of
+       test_ad1391_nightly_gate.py except :660, :670, :738 (usage errors, no night); launcher :337 runs a
+       green night on fake COMMIT with the default hook
+HOLDS: yes -- the default hook refuses at its HEAD check there; the night stays green
+
+CLAIM: no commit-charge reader exists in scripts/
+RUN:   rg "GetPerformanceInfo|GlobalMemoryStatusEx|psutil\.virtual_memory" scripts
+FOUND: no match (taskkill /T /F exists at run_test_gate.py:1090 and _gate_process_supervisor.py:19, both private)
+HOLDS: yes -- commit_charge_percent and terminate_tree are new; the tree kill mirrors the private helper
+
+CLAIM: SELECTOR_VERSION is pinned literally by one test only, and the probe prints it
+RUN:   rg "ad-1391\.2|SELECTOR_VERSION" tests scripts
+FOUND: tests/test_ad1270f_impact_selector.py:1141; scripts/selection_probe.py:540 (header)
+HOLDS: yes -- not bumping it keeps both
+
+CLAIM: no test outside tests/test_ad1270f_impact_selector.py runs select with a map carrying data_readers,
+       and inside it only T-3's and T-4's tests expect neutral or selected for a path absent at the map's base
+RUN:   rg "data_readers=|neutral: |absent at the map" tests ; rg "data_readers|classify_data_path|data-unmapped" tests/test_ad1391_selection_probe.py
+       ; rg "data_readers|classify_data_path|present_at" scripts --glob !select_tests.py
+FOUND: only tests/test_ad1270f_impact_selector.py (:682 :686 :687 :772 :812 :833 :864 :871 :902 :922 :926 :927 :930 :945);
+       the probe test asserts reason strings only (:250-275, :445); scripts/selection_probe.py:406 calls classify_data_path without at_base
+HOLDS: yes -- :772/:812/:902/:922/:930/:945 change paths in their map's base; :833's path is under tests/ (rule 4 first)
+```
+
+## 16. Prior art and blind spots
+
+**Internal.** The S2a contract's PEP 578 note (section 16 there) is absorbed as D3/D5. `docs/research/` holds no study of coverage-based selection or file-access tracing (searched by name for `select`, `coverage`, `testmon`: none); decision 5 and the AD-1270f contract (`prompts/ad-1270f-impact-selector-shadow.md`) are the internal design sources.
+**External** (date used: 2026-12-02; `docs/research/reference-projects.md` was not examined row by row in this draft: considered, deferred, no row updated):
+- pytest-testmon: coverage-based selection; its older docs list data files as not tracked and suggest declaring them by hand ([PyPI 0.9.16](https://pypi.org/project/pytest-testmon/0.9.16)). Rejected as a replacement; it confirms the gap our open tracking fills.
+- Fabricate and strace-based tracers record file access per process ([fabricate wiki](https://github.com/brushtechnology/fabricate/wiki), [waf on strace](https://waf.io/blog/2015/02/using-strace-to-obtain-build.html), [TraceCode](https://github.com/aboutcode-org/tracecode-toolkit-strace)). Adopted: one record file per process. Rejected: silently ignoring what cannot be resolved (waf's critique of Fabricate); here it is doubt or void.
+- tup's Windows DLL injection traces non-Python processes too (mentioned in the [NixOS thread](https://discourse.nixos.org/t/tracking-used-files-during-build/56934)). Rejected: native injection; non-Python children stay uncovered by name.
+
+**Blind spots (each named, none silent):**
+1. A Python process started with `-I`, `-E` or `-S`, or with an environment without the hook's `PYTHONPATH` entry, is unhooked: the flag goes false (measured as F9's deficit). 45 test files pass `-I`/`-E`/`-S` or set `PYTHONPATH` (`rg '"-I"|"-E"|"-S"|PYTHONPATH' tests`, 71 matches): F11 may well be false.
+2. A background thread's open is attributed to whatever test is running when it happens.
+3. An open through a spelling of the repository path other than its absolute path (an 8.3 short name, a junction, a `\\?\UNC` path) is not recognised as the repository's and is lost: it can make a path look unopened. Not measurable by the capture; recorded as **S2b-R2**.
+4. A process killed inside `os.write` can leave a partial line: the evidence is void (safe), counted in F9.
+5. The count can be balanced wrongly only if one process both starts an unhooked Python child and gets a surplus child through a program outside `NON_PYTHON_PROGRAMS`; the surplus check makes that process fail unless both happen in it. Not observable separately.
+6. A broad fixture's finalizer runs inside some test's teardown: doubt (correct). A broad fixture's lazily-created resource opened later in a test's call phase is attributed to that test only.
+7. **S2b-R1 (recorded, not repaired):** a red or skipped night still records `map = not-built` with the detail "AD-1391 S2 has not built the map capture" (`scripts/nightly_status.py:106`, used as the default at `scripts/nightly_gate.py:454`). Carry to the next slice that edits `scripts/nightly_status.py`, with S4b-R5.
+8. Body-only narrowing (S1c1-D1) would need the import-time lines this capture drops; considered, deferred.
+
+## 17. Review history
+
+- 2026-12-02: drafted at base `6b30f771` (claude-architect). Constants provisional; frozen after section 9 and section 10.
+- 2026-12-02: the orchestrator checked every edit of sections 5 and 11 with an independent oracle (28 edits, 3 new files, every SEARCH once, every result parses; applied before P2a's 31 edits, all still once), and corrected two pinned CPython line numbers (`_winapi.c` `:1250-1251` to `:1255-1256`, `fileio.c` `:365` to `:366`; the checks of `site.py`, `subprocess.py`, `popen_spawn_win32.py` and pytest-cov `plugin.py` held).
+- 2026-12-02: Revised by: claude-architect, 2026-12-02. The orchestrator found two existing tests that D7 turns red on the oracle tree (`test_no_changed_path_reads_as_neutral_without_evidence`, `test_a_renamed_data_file_goes_through_rule_3_on_both_sides`: each asserted `selected` for a data path added after the map's base). Added T-2 to T-4 in section 10: each test now puts the path in the map's base (via `_advance_main`; for the rename, main gains and then removes the target before the change renames onto it) and gains a control that reads `fail-broad` with the `absent at the map's base` detail. Updated the header blob line, the test estimate, section 3 step 1 and rows M33/M34 (T-3 and T-4 also kill them); added an Absence Verified entry for the `tests/` search. No code block of sections 5 (1 to 9) or 11 changed. Not run: the rewritten tests (no tests in this call).
