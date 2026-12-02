@@ -4,6 +4,7 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (License posture section, section 15 items 1 and 4, re-verified at main `8e8a2ee8` after batch B3a)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 1 after the C2a hard stop: P-6's selection-flag scan reads pytest's own arguments only; row C2-M10a; section 16)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 2 after C2a review round 1 and C2b's campaign: P-4's counter and encoding rules, P-5's cases, P-12's `another-backend` case; rows C2-M16a to C2-M16f, C2-M19a, C2-M25a; section 16)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment 3 after C2b review round 1: P-9 turns setup-uv's cache off, P-11 lets the guard permit that one input, P-10's row values are finite floats and `check` catches `RecursionError`, P-12's cases, P-13-3 and P-14-3; rows C2-M13a to C2-M13c, C2-M21a, C2-M29 to C2-M38; section 16)
 
 **File in the repository:** `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`. Batch **C2** of #1905, per the closure order of 2026-12-01 (F3 -> B3 -> **C2** -> B4 -> B5 -> C3 + F8). It is built after B3 of #1968 merges.
 **Status:** ready to build when C2's turn comes. **Owning issue:** #1905. **Number:** none allocated (no AD, no BF; the Captain's order of 2026-11-30). Commit and PR text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`). This is why the reference file lives in `scripts/`, not under `tests/fix…`: never name a path holding those letters in commit or PR text.
@@ -19,7 +20,7 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 - new in C2a: `scripts/junit_require_all_ran.py` (P-4), `tests/test_bf1008_c2_junit_require_all_ran.py` (P-5), `tests/test_bf1008_c2_ci_workflows.py` (P-6; edited by P-11)
 - new in C2b: `.github/workflows/ml-path.yml` (P-9), `scripts/ml_path_check.py` (P-10), `tests/test_bf1008_c2_ml_path.py` (P-12), and `scripts/ml_path_reference.json`, **generated** by the script (step C2b-3), never written by hand and not a block in this contract.
 
-**Estimated tests:** `tests/test_bf1008_c2_ci_workflows.py` **28** (C2a; P-11 changes no count), `tests/test_bf1008_c2_junit_require_all_ran.py` **19** (C2a), `tests/test_bf1008_c2_ml_path.py` **25** (C2b) (amendment 2; were 6 and 24). `tests/test_ci_shards.py` unchanged in count (one comment).
+**Estimated tests:** `tests/test_bf1008_c2_ci_workflows.py` **31** after C2b (28 as C2a committed it; P-11 adds one ACCEPT and two REJECT cases), `tests/test_bf1008_c2_junit_require_all_ran.py` **19** (C2a), `tests/test_bf1008_c2_ml_path.py` **42** (C2b) (amendment 3; were 28, 19 and 25 after amendment 2). `tests/test_ci_shards.py` unchanged in count (one comment).
 **Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`). Blocks are LF; match after normalising. All block text is ASCII.
 
 ---
@@ -34,10 +35,10 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 
 | Finding | Change |
 |---|---|
-| F1 | **Enforce by construction, guard the parsed YAML.** `ci.yml` (and `ml-path.yml`) set `UV_LOCKED: "1"` in the workflow-level `env`, so every uv command in every job installs the committed lock however it is spelled; the literal `--locked` flags stay. `tests/test_bf1008_c2_ci_workflows.py::lock_problems` reads the parsed YAML of every workflow file and returns one label per breach. A workflow that holds a declared job or a setup-uv step sets `env.UV_LOCKED` true and no other `UV_` key. No job or step `env` sets a `UV_` key, and an `env` that is an expression is refused. Every setup-uv step's `with` is exactly `{version: "0.10.9"}`, so neither a changed pin nor `uv-file`/`pyproject-file` can choose the uv. The jobs that run setup-uv are exactly the declared set, one step each. It reads no `run` text. Exact install-line tests pin `ui-tests` (and the new jobs) as `:1594` pins the shard. |
+| F1 | **Enforce by construction, guard the parsed YAML.** `ci.yml` (and `ml-path.yml`) set `UV_LOCKED: "1"` in the workflow-level `env`, so every uv command in every job installs the committed lock however it is spelled; the literal `--locked` flags stay. `tests/test_bf1008_c2_ci_workflows.py::lock_problems` reads the parsed YAML of every workflow file and returns one label per breach. A workflow that holds a declared job or a setup-uv step sets `env.UV_LOCKED` true and no other `UV_` key. No job or step `env` sets a `UV_` key, and an `env` that is an expression is refused. Every setup-uv step's `with` is exactly `{version: "0.10.9"}`, alone or with `enable-cache: false` (amendment 3, for `ml-path.yml`), so neither a changed pin nor `uv-file`/`pyproject-file` can choose the uv. The jobs that run setup-uv are exactly the declared set, one step each. It reads no `run` text. Exact install-line tests pin `ui-tests` (and the new jobs) as `:1594` pins the shard. |
 | F1 `uv run` | **A locked `uv run` is wanted** (batch A deferred it). With `UV_LOCKED` the shard's `uv run` (`ci.yml:82`) asserts that the lock is current before it runs. Its sync is inexact, so the extras the job installed stay. |
 | F10 | A `discord-adapter-tests` job in `ci.yml`: `uv sync --locked --group dev --extra discord`, a version print, pytest over the five adapter files with `--junitxml`, then `scripts/junit_require_all_ran.py` fails the job on any skipped test or an empty run (pytest itself exits 0 on a skip). |
-| F13 | `.github/workflows/ml-path.yml`, its own file. It runs on `pull_request` and `push` to main when `uv.lock`, the workflow, the script or the reference changes, weekly (Monday 06:23 UTC) and by `workflow_dispatch`. It runs `scripts/ml_path_check.py`. **fetch** (online) loads the embedding model through `get_embedding_function()` and refuses any fallback. It loads the face models through `IdentityResolver._load_models()` and downloads one small file of the embedding model into an empty cache through huggingface-hub, which takes its download lock. With `--cache-root` it checks a 400 MiB bound. **check** (offline, `HF_HUB_OFFLINE=1`) compares 7 rows with `scripts/ml_path_reference.json` within `max_abs_diff <= 1e-3` and `cosine >= 0.999`: three sentence embeddings, InceptionResnetV1 and the three MTCNN nets on fixed synthetic inputs. Pull requests and pushes restore the models from `actions/cache`. The weekly run skips the cache and downloads fresh, so it also sees an upstream model change and a full download. It is not a required check, and it stays out of the shard: a separate workflow, and a script outside `tests/`. |
+| F13 | `.github/workflows/ml-path.yml`, its own file. It runs on `pull_request` and `push` to main when `uv.lock`, the workflow, the script or the reference changes, weekly (Monday 06:23 UTC) and by `workflow_dispatch`. It installs the lock with setup-uv's cache off, so it neither restores nor saves the uv cache the CI jobs share (amendment 3). It runs `scripts/ml_path_check.py`. **fetch** (online) loads the embedding model through `get_embedding_function()` and refuses any fallback. It loads the face models through `IdentityResolver._load_models()` and downloads one small file of the embedding model into an empty cache through huggingface-hub, which takes its download lock. With `--cache-root` it checks a 400 MiB bound. **check** (offline, `HF_HUB_OFFLINE=1`) compares 7 rows with `scripts/ml_path_reference.json` within `max_abs_diff <= 1e-3` and `cosine >= 0.999`: three sentence embeddings, InceptionResnetV1 and the three MTCNN nets on fixed synthetic inputs. Pull requests and pushes restore the models from `actions/cache`. The weekly run skips the cache and downloads fresh, so it also sees an upstream model change and a full download. It is not a required check, and it stays out of the shard: a separate workflow, and a script outside `tests/`. |
 
 **Heavier designs rejected:**
 - A guard that reads `run` text with a shell-aware parser. That is batch A's five rounds; the env design removes the need.
@@ -60,9 +61,9 @@ They are coupled (one guard file, one tracker entry), so the orchestrator batche
 | C2b-1 | Builder | Apply P-9 to P-12. |
 | C2b-2 | Builder | Probe B1 (section 6): print the interpreter's versions. |
 | C2b-3 | Builder | Generate the reference: `d:/ProbOS/.venv/Scripts/python.exe scripts/ml_path_check.py write-reference`. Expected last line `write-reference: wrote 7 rows to ...scripts\ml_path_reference.json`, exit 0. Needs network if the host lacks either model. |
-| C2b-4 | Builder | Windows witnesses W1 to W4 (section 6), then the focused command; expect 25 collected in the new file, all pass. |
-| C2b-5 | Builder | Mutation campaign C2-M17 to C2-M28, C2-M19a and C2-M25a (after amendment 2, only the rows section 7 marks RERUN or NEW). |
-| C2b-6 | Builder | Apply P-13-1, P-13-2, P-14-1, P-14-2; regenerate the ledger pair; stat check; commit: `#1905 C2b: the ML-path workflow and its reference vectors (Refs #1905)`. Never stage `.ml-cache/` or any model file. |
+| C2b-4 | Builder | Windows witnesses W1 to W4 (section 6), then the focused command; expect 42 collected in the new file and 31 in the guard file, all pass. |
+| C2b-5 | Builder | Mutation campaign: after amendment 3, the rows section 7's amendment-3 list marks RERUN or NEW, in its three lanes. |
+| C2b-6 | Builder | Apply P-13-1, P-13-2, P-13-3, P-14-1, P-14-2, P-14-3; regenerate the ledger pair; stat check; commit: `#1905 C2b: the ML-path workflow and its reference vectors (Refs #1905)`. Never stage `.ml-cache/` or any model file. |
 | C2b-7 | Orchestrator | Focused check; Diff Reviewer (properties g-l); then section 8 (merge `main`, gate, push, CI evidence). |
 
 ## 4. Builder: may and may not
@@ -788,6 +789,10 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           version: "0.10.9"  # BF-1008 (#1881): the same uv as ci.yml's python-tests-shard; see the comment there
+          # Off: on GitHub-hosted runners setup-uv caches by default, under one key for every uv job here (the same
+          # uv, runner, Python and uv.lock). This job installs no dev group and no extra, so a save by it could
+          # leave CI a partial cache. It installs cold instead. The lock guard permits this one input beside the pin.
+          enable-cache: false
 
       - name: Install dependencies
         run: uv sync --locked
@@ -820,7 +825,24 @@ jobs:
           retention-days: 7
 ```
 
-**P-11** (`tests/test_bf1008_c2_ci_workflows.py`, C2a's guard learns the ML job)
+**P-11** (`tests/test_bf1008_c2_ci_workflows.py`, C2a's guard learns the ML job and the cache-off input). Six pairs, applied in order. Each SEARCH matches once in the committed C2a file (`77494e40`, blob `f42242c9`, whose text equals P-6). Amendment 3 added P-11-1 and P-11-3 to P-11-6; P-11-2 is the original P-11.
+
+**P-11-1** (`tests/test_bf1008_c2_ci_workflows.py`, the module docstring)
+
+SEARCH:
+```
+key. Every ``astral-sh/setup-uv`` step's ``with`` is exactly the uv that wrote uv.lock, and the jobs that run
+setup-uv are exactly ``UV_JOBS``, one step each. ``lock_problems`` reads parsed YAML only, never ``run`` text:
+```
+REPLACE:
+```
+key. Every ``astral-sh/setup-uv`` step's ``with`` is exactly the uv that wrote uv.lock, alone or with
+``enable-cache: false``, which chooses neither the uv nor the lock (ml-path.yml sets it: setup-uv caches by
+default, under one key for every uv job here). The jobs that run setup-uv are exactly ``UV_JOBS``, one step each.
+``lock_problems`` reads parsed YAML only, never ``run`` text:
+```
+
+**P-11-2** (`tests/test_bf1008_c2_ci_workflows.py`, the declared jobs)
 
 SEARCH:
 ```
@@ -833,6 +855,80 @@ REPLACE:
     ("ml-path.yml", "ml-path"),
 })
 ```
+
+**P-11-3** (`tests/test_bf1008_c2_ci_workflows.py`, `lock_problems`' docstring)
+
+SEARCH:
+```
+    step; no other job has one; and every setup-uv step's ``with`` is exactly ``{version: pin}``.
+    """
+```
+REPLACE:
+```
+    step; no other job has one; and every setup-uv step's ``with`` is exactly ``{version: pin}``, alone or with
+    ``enable-cache: false`` (the label names only ``{version: pin}``).
+    """
+```
+
+**P-11-4** (`tests/test_bf1008_c2_ci_workflows.py`, the `with` rule)
+
+SEARCH:
+```
+            problems += [
+                f"{name}: jobs.{job_name} setup-uv with is not {{version: {pin}}}"
+                for step in setup
+                if step.get("with") != {"version": pin}
+            ]
+```
+REPLACE:
+```
+            # The pin, alone or with setup-uv's cache off: neither input chooses the uv or the lock (ml-path.yml).
+            problems += [
+                f"{name}: jobs.{job_name} setup-uv with is not {{version: {pin}}}"
+                for step in setup
+                if step.get("with") not in ({"version": pin}, {"version": pin, "enable-cache": False})
+            ]
+```
+
+**P-11-5** (`tests/test_bf1008_c2_ci_workflows.py`, the ACCEPT case)
+
+SEARCH:
+```
+        id="action-name-in-another-case",
+    ),
+]
+```
+REPLACE:
+```
+        id="action-name-in-another-case",
+    ),
+    pytest.param(_set("jobs", "build", "steps", 1, "with", "enable-cache", value=False), _BASE_TEXT, id="cache-off"),
+]
+```
+
+**P-11-6** (`tests/test_bf1008_c2_ci_workflows.py`, the two REJECT cases, after `version-chosen-by-file`)
+
+SEARCH:
+```
+        id="version-chosen-by-file",
+    ),
+```
+REPLACE:
+```
+        id="version-chosen-by-file",
+    ),
+    pytest.param(_set("jobs", "build", "steps", 1, "with", "enable-cache", value=True), [_PIN_LABEL], id="cache-on"),
+    pytest.param(
+        _set(
+            "jobs", "build", "steps", 1, "with",
+            value={"version": UV_PIN, "enable-cache": False, "uv-file": "uv.toml"},
+        ),
+        [_PIN_LABEL],
+        id="cache-off-and-a-file",
+    ),
+```
+
+Each new case breaks or keeps one rule: `cache-off` is the permitted pair; `cache-on` differs from it only in the cache value; `cache-off-and-a-file` is the permitted pair plus one input (the version-by-file loophole, which the allowance must not reopen). Every existing label and case is unchanged.
 
 ### Section 7: F13, the check script (`scripts/ml_path_check.py`)
 
@@ -856,7 +952,9 @@ none there and no CI test loads a model. ``.github/workflows/ml-path.yml`` runs 
 
 Exit 0: every row and check holds. Exit 1: a row differs, the embedding function is a fallback, the lock check
 fails or the cache is over its bound; an unexpected exception also exits 1, with its traceback. Exit 2: usage, or
-the reference is missing or malformed.
+the reference is missing, unreadable or malformed: not a file, not UTF-8, not JSON, nested deeper than the JSON
+decoder reads, or a payload ``reference_problems`` refuses (every row value a finite float, as ``write-reference``
+writes it).
 
 Models (both are the vessel's own; this script adds none):
 - ``sentence-transformers/multi-qa-MiniLM-L6-cos-v1`` (``probos.knowledge.embeddings._MODEL_NAME``): sentence-
@@ -998,7 +1096,11 @@ def cache_size_problem(root: Path, limit: int = CACHE_LIMIT_BYTES) -> str | None
 
 
 def reference_problems(payload: Any) -> list[str]:
-    """Every defect of a reference payload, as text; [] when it can be compared against."""
+    """Every defect of a reference payload, as text; [] when it can be compared against.
+
+    A row value must be a finite float: ``write-reference`` writes nothing else, and an integer can lie outside the
+    float range (``math.isfinite`` raises ``OverflowError``) or overflow ``compare_rows``' sums of squares.
+    """
     if not isinstance(payload, dict):
         return ["the reference is not a JSON object"]
     problems: list[str] = []
@@ -1023,10 +1125,8 @@ def reference_problems(payload: Any) -> list[str]:
         row = rows[name]
         if not isinstance(row, list) or len(row) != EXPECTED_DIMS[name]:
             problems.append(f"rows.{name} does not hold {EXPECTED_DIMS[name]} numbers")
-        elif not all(
-            isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in row
-        ):
-            problems.append(f"rows.{name} holds a value that is not a finite number")
+        elif not all(isinstance(value, float) and math.isfinite(value) for value in row):
+            problems.append(f"rows.{name} holds a value that is not a finite float")
     return problems
 
 
@@ -1137,7 +1237,7 @@ def _check(reference_path: Path, out: Path | None) -> int:
         problems = reference_problems(reference)
         if problems:
             raise ValueError("; ".join(problems))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # RecursionError: JSON nested deeper than the decoder reads
         print(f"ml-path: the reference {reference_path} is unusable: {exc}", file=sys.stderr)
         return 2
     try:
@@ -1334,6 +1434,14 @@ def test_ml_path_installs_the_committed_lock() -> None:
     assert install["run"] == "uv sync --locked"
 
 
+def test_ml_path_keeps_out_of_the_uv_cache_the_ci_jobs_share() -> None:
+    # setup-uv caches by default on GitHub-hosted runners, under one key for every uv job here; this job installs
+    # no dev group and no extra, so a save by it could leave CI a partial cache (#1905 C2b review round 1).
+    setup = _step_named(_workflow()["jobs"]["ml-path"], "Install uv")
+
+    assert setup["with"]["enable-cache"] is False
+
+
 # -- the reference --------------------------------------------------------------------------------------------
 
 
@@ -1361,6 +1469,19 @@ def _valid_reference() -> dict[str, Any]:
     }
 
 
+def _out_of_range(payload: dict[str, Any]) -> None:
+    payload["rows"]["face:onet"][0] = 10**400  # an int outside the float range; 401 digits, under int()'s limit
+
+
+def _reference_bytes(edit: Callable[[dict[str, Any]], Any]) -> bytes:
+    payload = _valid_reference()
+    edit(payload)
+    return json.dumps(payload).encode("utf-8")
+
+
+_TOO_DEEP = b"[" * 100_000 + b"]" * 100_000  # deeper than the JSON decoder reads
+
+
 def test_a_valid_reference_has_no_problem() -> None:
     assert ml.reference_problems(_valid_reference()) == []
 
@@ -1379,6 +1500,36 @@ def test_a_valid_reference_has_no_problem() -> None:
             "embedding_model is 'all-MiniLM-L6-v2', not 'multi-qa-MiniLM-L6-cos-v1'",
             id="another-model",
         ),
+        # Amendment 3: one case for each rule that had none.
+        pytest.param(
+            lambda p: p.__setitem__("schema", ml.SCHEMA + 1), f"schema is {ml.SCHEMA + 1}, not {ml.SCHEMA!r}",
+            id="another-schema",
+        ),
+        pytest.param(
+            lambda p: p.__setitem__("face_model_id", "facenet-pytorch-casia-webface-1.0"),
+            f"face_model_id is 'facenet-pytorch-casia-webface-1.0', not {ml.FACE_MODEL_ID!r}",
+            id="another-face-model",
+        ),
+        pytest.param(
+            lambda p: p.__setitem__("sentences", p["sentences"][:2]),
+            f"sentences is {list(ml.SENTENCES)[:2]!r}, not {list(ml.SENTENCES)!r}",
+            id="another-sentence",
+        ),
+        pytest.param(
+            lambda p: p.__setitem__("generated_with", {}), "generated_with.packages is missing", id="no-packages"
+        ),
+        pytest.param(lambda p: p.__setitem__("rows", []), "rows is not an object", id="rows-not-an-object"),
+        pytest.param(
+            lambda p: p["rows"].__setitem__("face:extra", [0.5]), "rows.face:extra is not expected", id="unexpected-row"
+        ),
+        pytest.param(
+            _out_of_range, "rows.face:onet holds a value that is not a finite float", id="out-of-range-integer"
+        ),
+        pytest.param(
+            lambda p: p["rows"]["face:onet"].__setitem__(0, float("inf")),
+            "rows.face:onet holds a value that is not a finite float",
+            id="infinity",
+        ),
     ],
 )
 def test_reference_problems_names_one_defect(edit: Callable[[dict[str, Any]], Any], expected: str) -> None:
@@ -1386,6 +1537,45 @@ def test_reference_problems_names_one_defect(edit: Callable[[dict[str, Any]], An
     edit(payload)
 
     assert ml.reference_problems(payload) == [expected]
+
+
+def test_reference_problems_refuses_a_payload_that_is_not_an_object() -> None:
+    assert ml.reference_problems([]) == ["the reference is not a JSON object"]
+
+
+def test_the_unusable_references_reach_the_exceptions_check_must_catch() -> None:
+    # Premises of [too-deep] and [out-of-range-integer] below (rows C2-M31 and C2-M29): the JSON decoder raises
+    # RecursionError on the first; the second comes back from JSON as an int that float() (and so math.isfinite)
+    # cannot convert.
+    with pytest.raises(RecursionError):
+        json.loads(_TOO_DEEP)
+    value = json.loads(_reference_bytes(_out_of_range))["rows"]["face:onet"][0]
+    assert type(value) is int
+    with pytest.raises(OverflowError):
+        float(value)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param(b"\xff", id="not-utf8"),
+        pytest.param(b"not json", id="not-json"),
+        pytest.param(_TOO_DEEP, id="too-deep"),
+        pytest.param(b"[]", id="not-an-object"),
+        pytest.param(_reference_bytes(_out_of_range), id="out-of-range-integer"),
+    ],
+)
+def test_check_exits_2_on_an_unusable_reference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None
+) -> None:
+    reference = tmp_path / "reference.json"
+    if content is not None:
+        reference.write_bytes(content)
+
+    # check reads the reference before it loads any model, so no case here imports torch.
+    assert ml.main(["check", "--reference", str(reference)]) == 2
+    assert f"the reference {reference} is unusable" in capsys.readouterr().err
 
 
 # -- the comparison -------------------------------------------------------------------------------------------
@@ -1468,9 +1658,9 @@ def test_cache_bound(tmp_path: Path, limit: int, refused: bool) -> None:
 
 | File | Tests | Count |
 |---|---|---|
-| `tests/test_bf1008_c2_ci_workflows.py` (C2a) | `test_an_accepted_form_has_no_lock_problem` x7, `test_each_rejected_form_breaks_exactly_one_rule` x15, `test_the_guard_reads_every_declared_workflow`, `test_the_live_workflows_pass_the_lock_guard`, `test_ui_tests_installs_the_committed_lock`, `test_discord_job_installs_the_discord_extra_from_the_lock`, `test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip`, `test_discord_job_keeps_its_runner_timeout_and_network_free_embeddings` | 28 |
+| `tests/test_bf1008_c2_ci_workflows.py` (C2a; P-11 in C2b) | `test_an_accepted_form_has_no_lock_problem` x8 (`cache-off` added by P-11-5), `test_each_rejected_form_breaks_exactly_one_rule` x17 (`cache-on`, `cache-off-and-a-file` added by P-11-6), `test_the_guard_reads_every_declared_workflow`, `test_the_live_workflows_pass_the_lock_guard`, `test_ui_tests_installs_the_committed_lock`, `test_discord_job_installs_the_discord_extra_from_the_lock`, `test_discord_job_runs_the_five_adapter_files_and_fails_on_a_skip`, `test_discord_job_keeps_its_runner_timeout_and_network_free_embeddings` | 31 (28 at C2a) |
 | `tests/test_bf1008_c2_junit_require_all_ran.py` (C2a) | accepts, refuses a skip, refuses an empty run, sums every testsuite, unreadable x6 (`missing`, `malformed`, `unknown-encoding`, `root-not-junit`, `no-testsuite`, `absent-counter`), a counter that is not a count x9 (`negative-tests`, `balanced-negative-pair`, `negative-skipped`, `empty`, `whitespace`, `plus-sign`, `underscore`, `not-an-integer`, `non-ascii-digit`) | 19 |
-| `tests/test_bf1008_c2_ml_path.py` (C2b) | workflow 3; reference well-formed 1; production names 1; valid reference 1; one defect x3; compare accepts 2; compare refuses x6; backend rule x6 (`another-backend` added); cache bound x2 | 25 |
+| `tests/test_bf1008_c2_ml_path.py` (C2b) | workflow 4 (amendment 3: `test_ml_path_keeps_out_of_the_uv_cache_the_ci_jobs_share`); reference well-formed 1; production names 1; valid reference 1; one defect x11 (amendment 3: `another-schema`, `another-face-model`, `another-sentence`, `no-packages`, `rows-not-an-object`, `unexpected-row`, `out-of-range-integer`, `infinity`); not an object 1; the premises of the escaping exceptions 1; `test_check_exits_2_on_an_unusable_reference` x6 (`missing`, `not-utf8`, `not-json`, `too-deep`, `not-an-object`, `out-of-range-integer`); compare accepts 2; compare refuses x6; backend rule x6 (`another-backend` added); cache bound x2 | 42 |
 
 At the base, `test_the_live_workflows_pass_the_lock_guard` would fail by reading: `ci.yml` has no workflow env (`env.UV_LOCKED is not set to 1`), and the discord job is declared but missing.
 
@@ -1500,7 +1690,7 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 
 | Row | Mutant | Killed by (at least) |
 |---|---|---|
-| C2-M0 | none | all pass (28, 19; then 25) |
+| C2-M0 | none | all pass (C2a as committed: 28, 19; after C2b and amendment 3: 31, 19, 42) |
 | C2-M1 | `ci.yml` ui-tests: `uv sync --locked --group dev ...` -> `uv sync --group dev ...` | `test_ui_tests_installs_the_committed_lock` |
 | C2-M2 | `ci.yml`: delete the workflow-level `env:` and `UV_LOCKED` lines | `test_the_live_workflows_pass_the_lock_guard` |
 | C2-M3 | `ci.yml`: `UV_LOCKED: "1"` -> `UV_LOCKED: "0"` | live guard |
@@ -1514,7 +1704,10 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 | C2-M10a | `ci.yml` discord pytest: `uv run python -m pytest -n auto -q --tb=short` -> `uv run python -m pytest -n auto -q --tb=short -m "not slow"` | the same test (its selection-flag assertion over `tokens[5:]`) |
 | C2-M11 | guard `_is_setup_uv`: drop `.casefold()` | ACCEPT `action-name-in-another-case`, REJECT `undeclared-job-action-in-another-case` |
 | C2-M12 | guard: delete the `for index, step in enumerate(steps)` loop | REJECT `step-env-uv-key` |
-| C2-M13 | guard: `step.get("with") != {"version": pin}` -> `(step.get("with") or {}).get("version") != pin` | REJECT `version-chosen-by-file` |
+| C2-M13 | guard (after P-11-4): `step.get("with") not in ({"version": pin}, {"version": pin, "enable-cache": False})` -> `(step.get("with") or {}).get("version") != pin` (amendment 3 restates it on the new line; it was the same mutant of `step.get("with") != {"version": pin}`) | REJECT `version-chosen-by-file` (also `cache-on`, `cache-off-and-a-file`) |
+| C2-M13a | guard: the condition -> `step.get("with") not in ({"version": pin},)` (a one-element tuple: the allowance gone, nothing else; amendment 3 follow-up, was "delete `, {"version": pin, "enable-cache": False}`", which leaves a dict, not a tuple, and fails 23 tests) | ACCEPT `cache-off`; the live guard (`ml-path.yml`) |
+| C2-M13b | guard: the condition -> `{key: value for key, value in (step.get("with") or {}).items() if key != "enable-cache"} != {"version": pin}` (any cache value accepted) | REJECT `cache-on` alone |
+| C2-M13c | guard: the condition -> `step.get("with") != {"version": pin} and (step.get("with") or {}).get("enable-cache") is not False` (no pin check while the cache is off) | REJECT `cache-off-and-a-file` alone |
 | C2-M14 | junit script: `if totals.skipped:` -> `if False:` | `test_junit_gate_refuses_a_skip` |
 | C2-M15 | junit script: `suites = list(root.iter("testsuite"))` -> `suites = list(root.iter("testsuite"))[:1]` | `test_junit_gate_sums_every_testsuite` |
 | C2-M16 | junit script: `if totals.tests == 0:` -> `if False:` | `test_junit_gate_refuses_an_empty_run` |
@@ -1530,6 +1723,7 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 | C2-M19a | `ml-path.yml` workflow-level `env`: add `PROBOS_EMBEDDINGS: local` beside `UV_LOCKED` | `test_ml_path_job_loads_the_real_models_from_a_cache` (its env-layer assertion alone: the job-env equality that also kills C2-M19 does not read the workflow layer) |
 | C2-M20 | `ml-path.yml`: `version: "0.10.9"` -> `version: "0.11.0"` | live guard (after P-11) |
 | C2-M21 | `ml-path.yml`: `uv sync --locked` -> `uv sync` | `test_ml_path_installs_the_committed_lock` |
+| C2-M21a | `ml-path.yml`: delete the `enable-cache: false` line (and its comment) | `test_ml_path_keeps_out_of_the_uv_cache_the_ci_jobs_share` alone (the guard accepts `{version: pin}`) |
 | C2-M22 | script: `else "cosine" if cosine < min_cosine` -> `else "cosine" if False` | `test_compare_refuses[cosine]` |
 | C2-M23 | script: the `if got is None:` branch's `continue` path removed (delete the branch) | `test_compare_refuses[missing]` (TypeError, or not `missing`) |
 | C2-M24 | script: `"max_abs_diff" if diff > atol` -> `"max_abs_diff" if False` | `test_compare_refuses[max-abs-diff]` |
@@ -1538,6 +1732,16 @@ The Architect did not run these (a drafting call, no pytest). Mutate one place, 
 | C2-M26 | script: `EMBEDDING_MODEL = "multi-qa-MiniLM-L6-cos-v1"` -> `"all-MiniLM-L6-v2"` | `test_the_script_names_the_models_production_loads`, `test_the_reference_file_is_well_formed`, `test_backend_rule[production-model]` |
 | C2-M27 | script: `if size > limit` -> `if False` | `test_cache_bound[over]` |
 | C2-M28 | reference JSON: delete the `face:onet` row | `test_the_reference_file_is_well_formed` |
+| C2-M29 | script `reference_problems`: `isinstance(value, float) and math.isfinite(value)` -> `isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)` (amendment 2's rule) | `test_reference_problems_names_one_defect[out-of-range-integer]` (`OverflowError`), `test_check_exits_2_on_an_unusable_reference[out-of-range-integer]` (the traceback escapes `main`) |
+| C2-M30 | script `reference_problems`: `isinstance(value, float) and math.isfinite(value)` -> `isinstance(value, float)` | `test_reference_problems_names_one_defect[infinity]` |
+| C2-M31 | script `_check`: `except (OSError, ValueError, RecursionError) as exc:` -> `except (OSError, ValueError) as exc:` | `test_check_exits_2_on_an_unusable_reference[too-deep]` |
+| C2-M32 | script `reference_problems`: delete `"schema": SCHEMA,` from `expected` | `test_reference_problems_names_one_defect[another-schema]` |
+| C2-M33 | script `reference_problems`: delete `"face_model_id": FACE_MODEL_ID,` from `expected` | `[another-face-model]` |
+| C2-M34 | script `reference_problems`: delete `"sentences": list(SENTENCES),` from `expected` | `[another-sentence]` |
+| C2-M35 | script `reference_problems`: delete the `generated_with` check (its `if` and `append`) | `[no-packages]` |
+| C2-M36 | script `reference_problems`: delete `if not isinstance(rows, dict):` and its `return` | `[rows-not-an-object]` (seven `is missing` labels instead) |
+| C2-M37 | script `reference_problems`: delete the `is not expected` line | `[unexpected-row]` |
+| C2-M38 | script `reference_problems`: delete `if not isinstance(payload, dict):` and its `return` | `test_reference_problems_refuses_a_payload_that_is_not_an_object` (`AttributeError`), `test_check_exits_2_on_an_unusable_reference[not-an-object]` |
 
 Not a row: the vector comparison against real models (W2 and W3 are its local witnesses; the PR's Linux run is its proof). Also not a row: YAML comment edits, which the guard deliberately ignores.
 
@@ -1545,14 +1749,21 @@ Not a row: the vector comparison against real models (W2 and W3 are its local wi
 - **C2a. Stand:** C2-M1 to C2-M13 and C2-M10a, if the recorded sha256 of `ci.yml`, `test_ci_shards.py` and the guard file match the amended candidate. **Rerun** on the amended script and test file: C2-M0, C2-M14, C2-M15, C2-M16. **New:** C2-M16a to C2-M16f.
 - **C2b. Stand:** C2-M17 to C2-M24 and C2-M26 to C2-M28, if the recorded sha256 of `ml-path.yml`, the script, the reference and the guard file match. **Rerun:** C2-M0 and C2-M25 (with `[another-backend]`). **New:** C2-M19a, C2-M25a.
 
+**After amendment 3 (2026-12-02): what reruns and what stands.** Amendment 3 changes `ml-path.yml` (P-9), `scripts/ml_path_check.py` (P-10), `tests/test_bf1008_c2_ml_path.py` (P-12) and the guard file through P-11 (C2b's edit of C2a's committed file). `ci.yml`, `tests/test_ci_shards.py`, `scripts/junit_require_all_ran.py`, its test and the reference JSON do not change. The rule: a row reruns when its mutated file, its killer's file or the code its killer calls changes; otherwise it stands.
+- **Stand:** C2-M1 to C2-M3, C2-M6 to C2-M10 and C2-M10a (`ci.yml` is unchanged, and their killers read rules P-11 leaves alone: the install-line and discord tests, and the live guard's env, step-count and declared-job rules); C2-M14 to C2-M16 and C2-M16a to C2-M16f (the JUnit script and its test are unchanged).
+- **Lane G** (the guard file; mutates `ci.yml` or the guard; runs `tests/test_bf1008_c2_ci_workflows.py`): **rerun** C2-M0 (31), C2-M4 and C2-M5 (the live guard's `with` rule changed), C2-M11 and C2-M12 (their file changed), C2-M13 (restated); **new** C2-M13a, C2-M13b, C2-M13c.
+- **Lane Y** (mutates `ml-path.yml`; runs the guard file and `tests/test_bf1008_c2_ml_path.py`): **rerun** C2-M0, C2-M17 to C2-M21 and C2-M19a (their file changed); **new** C2-M21a.
+- **Lane S** (mutates the script or the reference; runs `tests/test_bf1008_c2_ml_path.py`): **rerun** C2-M0 (42), C2-M22 to C2-M28 and C2-M25a (the script or the killers' file changed; C2-M28's killer calls the changed `reference_problems`); **new** C2-M29 to C2-M38.
+- Lane G reads the live `ml-path.yml` (`test_the_live_workflows_pass_the_lock_guard`), so lanes G and Y never mutate in the same worktree at the same time: separate worktrees, or one after the other. Record each lane's file sha256 first; the result is the campaign of record for amendment 3's candidate.
+
 ## 8. Gate, CI evidence and completion (C2a + C2b, one batch)
 
 The orchestrator runs every step, after both slices are reviewed and committed and `main` (with B3a and B3b) is merged in.
 
 1. **One broad gate, without a flag:** `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1008-c2 --receipt logs/gates/bf-1008-c2.receipt.json`, with the worker count from the **Gate workers** rule in `.github/agents/orchestrator.agent.md`, recorded in the gate report. Accept only exit 0, a valid receipt, `failed_nodeids == []` and `tested_tree` equal to `git rev-parse HEAD^{tree}`. **Measure after it:**
    - the wall time;
-   - that the three new files collected 28, 19 and 25;
-   - that the skip total did not grow because of C2 (none of the 72 new tests skips).
+   - that the three new files collected 31, 19 and 42;
+   - that the skip total did not grow because of C2 (none of the 92 new tests skips).
    The Windows gate proves the guards, the YAML parse and the script's pure rules. It cannot run a workflow.
 2. **Push one PR:** title `#1905 C2: CI lock guard, discord-extra job, ML-path workflow (Refs #1905)`, with no release word in the title or body, and no path containing those letters.
 3. **Read the PR's CI before merging.** Linux is the proof for the jobs. Both new checks start on the PR by themselves: `ci.yml` has no path filter, and the PR adds `.github/workflows/ml-path.yml`, which matches `ml-path.yml`'s own `pull_request` paths. Do not rely on `workflow_dispatch` before the merge: GitHub dispatches only workflows already on the default branch.
@@ -1634,7 +1845,18 @@ SEARCH:
 REPLACE:
 ```
 - **F10.** A `discord-adapter-tests` job installs `--extra discord` from the lock and runs the five Discord adapter test files. `scripts/junit_require_all_ran.py` fails the job when its JUnit report shows a skipped test or none, so the test that skips without discord.py runs there.
-- **F13.** `.github/workflows/ml-path.yml` runs `scripts/ml_path_check.py` on a uv.lock change, a change to its own files, weekly and by hand; it is not a required check and is not part of the shard. It loads the embedding model through `get_embedding_function` and refuses any fallback. It loads the face models through `IdentityResolver`'s loader and downloads one small file into an empty cache through huggingface-hub's lock. It then compares seven rows with `scripts/ml_path_reference.json` (three sentence embeddings, InceptionResnetV1 and the three MTCNN nets on fixed synthetic inputs) within a max difference of 1e-3 and a cosine of 0.999. Pull requests and pushes restore the models from a cache bounded at 400 MiB; the weekly run downloads them fresh. No model is added: both are the vessel's own. Contract `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`.
+- **F13.** `.github/workflows/ml-path.yml` runs `scripts/ml_path_check.py` on a uv.lock change, a change to its own files, weekly and by hand; it is not a required check and is not part of the shard. It loads the embedding model through `get_embedding_function` and refuses any fallback. It loads the face models through `IdentityResolver`'s loader and downloads one small file into an empty cache through huggingface-hub's lock. It then compares seven rows with `scripts/ml_path_reference.json` (three sentence embeddings, InceptionResnetV1 and the three MTCNN nets on fixed synthetic inputs) within a max difference of 1e-3 and a cosine of 0.999. Pull requests and pushes restore the models from a cache bounded at 400 MiB; the weekly run downloads them fresh. Its setup-uv step turns uv's cache off, so it neither restores nor saves the package cache the CI jobs share. No model is added: both are the vessel's own. Contract `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`.
+```
+
+**P-13-3** (`PROGRESS.md`, C2b; amendment 3: the F1 bullet P-7 wrote, now that the guard permits the cache-off input and names three more forms)
+
+SEARCH:
+```
+- **F1.** `.github/workflows/ci.yml` sets `UV_LOCKED: "1"` for the whole workflow, so every uv command installs the committed lock however it is spelled; the literal `--locked` flags stay, and the shard's `uv run` now checks that the lock is current. `tests/test_bf1008_c2_ci_workflows.py` reads the parsed YAML of every workflow, never `run` text. A workflow that runs uv sets `UV_LOCKED`; no job or step `env` sets a `UV_` key; every setup-uv step's `with` is exactly `version: 0.10.9`; and the jobs that run setup-uv are exactly the declared ones, one step each. Seven accepted and fifteen rejected forms are named; each rejected form breaks one rule. An exact install-line test pins `ui-tests` as the shard's already was. Given up, stated in the test: a `run` line that overrides `UV_LOCKED` in shell.
+```
+REPLACE:
+```
+- **F1.** `.github/workflows/ci.yml` sets `UV_LOCKED: "1"` for the whole workflow, so every uv command installs the committed lock however it is spelled; the literal `--locked` flags stay, and the shard's `uv run` now checks that the lock is current. `tests/test_bf1008_c2_ci_workflows.py` reads the parsed YAML of every workflow, never `run` text. A workflow that runs uv sets `UV_LOCKED`; no job or step `env` sets a `UV_` key; every setup-uv step's `with` is exactly `version: 0.10.9`, alone or with `enable-cache: false` (which `ml-path.yml` sets); and the jobs that run setup-uv are exactly the declared ones, one step each. Eight accepted and seventeen rejected forms are named; each rejected form breaks one rule. An exact install-line test pins `ui-tests` as the shard's already was. Given up, stated in the test: a `run` line that overrides `UV_LOCKED` in shell.
 ```
 
 **P-14-1** (`DECISIONS.md`, C2b; the C2 section's heading names F13)
@@ -1657,7 +1879,18 @@ SEARCH:
 REPLACE:
 ```
 - *F10, every adapter test must run.* pytest exits 0 on a skip, so a step reads the JUnit report and fails on any skip or an empty run. The job runs the five adapter files only, not a second shard.
-- *F13, the ML path outside the shard.* `.github/workflows/ml-path.yml` and `scripts/ml_path_check.py` (with `scripts/ml_path_reference.json` and `tests/test_bf1008_c2_ml_path.py`). It runs on a uv.lock change, a change to its own files, weekly and by hand; it is not a required check, so a pull request that touches none of those files is not held. The script loads what the vessel loads: `get_embedding_function`, where a fallback fails the job rather than passing it with other vectors, and `IdentityResolver`'s loader. The reference is seven rows; the face rows use fixed synthetic inputs, because a committed face photograph would bring licence and privacy questions. The tolerance is a max difference of 1e-3 and a cosine of 0.999: a different model misses both by far. The reference was made on Windows, and the pull request's Linux run is the cross-platform check (its numbers are recorded on #1905). Pull requests and pushes use the cache, keyed on the script; the weekly run skips it, so it also exercises a full download and sees an upstream change to the model's `main`.
+- *F13, the ML path outside the shard.* `.github/workflows/ml-path.yml` and `scripts/ml_path_check.py` (with `scripts/ml_path_reference.json` and `tests/test_bf1008_c2_ml_path.py`). It runs on a uv.lock change, a change to its own files, weekly and by hand; it is not a required check, so a pull request that touches none of those files is not held. The script loads what the vessel loads: `get_embedding_function`, where a fallback fails the job rather than passing it with other vectors, and `IdentityResolver`'s loader. The reference is seven rows; the face rows use fixed synthetic inputs, because a committed face photograph would bring licence and privacy questions. The tolerance is a max difference of 1e-3 and a cosine of 0.999: a different model misses both by far. The reference was made on Windows, and the pull request's Linux run is the cross-platform check (its numbers are recorded on #1905). Pull requests and pushes use the cache, keyed on the script; the weekly run skips it, so it also exercises a full download and sees an upstream change to the model's `main`. Its setup-uv step sets `enable-cache: false`: on GitHub-hosted runners setup-uv caches by default, under one key for every uv job here (the uv version, runner, Python and `uv.lock`), and this job, without the dev group or the extras, could win that save and leave CI a partial cache (C2b review round 1). The lock guard permits that one input beside the pin. A reference row value must be a finite float, so a hand-edited integer outside the float range is a malformed reference (exit 2), not a traceback.
+```
+
+**P-14-3** (`DECISIONS.md`, C2b; amendment 3: the F1 bullet P-8 wrote)
+
+SEARCH:
+```
+- *F1, enforce by construction; guard the parsed YAML.* Batch A's five review rounds showed that inferring "this run syncs" from shell text is either too loose or too tight. `UV_LOCKED: "1"` in the workflow-level env makes every uv command locked however it is spelled (uv reads it as `--locked`). A locked `uv run` is wanted: it only checks that the lock is current. The guard reads the workflow env, every job and step env, every setup-uv step's `with` (exactly `version`, so neither a changed pin nor `uv-file` or `pyproject-file` chooses the uv), and the declared set of jobs that run setup-uv. Given up: a `run` line that overrides `UV_LOCKED` in shell; a runner-provided uv in an undeclared job without setup-uv (its version only); a `container.env`. No workflow uses `--frozen`, which uv treats as the opposite of `--locked`.
+```
+REPLACE:
+```
+- *F1, enforce by construction; guard the parsed YAML.* Batch A's five review rounds showed that inferring "this run syncs" from shell text is either too loose or too tight. `UV_LOCKED: "1"` in the workflow-level env makes every uv command locked however it is spelled (uv reads it as `--locked`). A locked `uv run` is wanted: it only checks that the lock is current. The guard reads the workflow env, every job and step env, every setup-uv step's `with` (exactly `version`, alone or with `enable-cache: false`, so neither a changed pin nor `uv-file` or `pyproject-file` chooses the uv), and the declared set of jobs that run setup-uv. Given up: a `run` line that overrides `UV_LOCKED` in shell; a runner-provided uv in an undeclared job without setup-uv (its version only); a `container.env`. No workflow uses `--frozen`, which uv treats as the opposite of `--locked`.
 ```
 
 No AD number appears in any hunk, so the ledger gains no row.
@@ -1691,6 +1924,8 @@ C2b:
 - **(j) The reference.** It was written by `write-reference` (its `generated_with` names the Builder's platform and packages). It has seven rows with the declared dimensions and is LF-terminated. Its path is in both `paths` lists.
 - **(k) Lock row.** It downloads into a fresh temporary directory at the cached snapshot's revision and compares bytes with the cached copy. Nothing is written into the job's cache by it.
 - **(l) No new dependency or model.** `pyproject.toml` and `uv.lock` are unchanged. The models are the two the vessel loads (`embeddings.py:29`, `identity.py:69`). The only new action is `actions/cache@v5`.
+- **(m) Cache isolation (amendment 3).** `ml-path.yml` writes no state another workflow reads. Its setup-uv step sets `enable-cache: false`, so it neither restores nor saves setup-uv's cache, whose key (uv version, runner, Python, `uv.lock`) every CI uv job shares; `test_ml_path_keeps_out_of_the_uv_cache_the_ci_jobs_share` pins it. Its other cross-job state is `actions/cache`'s `.ml-cache` under its own `ml-path-models-v1-` key (saved only after a successful job, skipped on `schedule`) and a run-scoped artifact holding only the vectors file. The guard permits a setup-uv `with` of exactly `{version: pin}` or that plus `enable-cache: false`, nothing else.
+- **(n) Reference exits (amendment 3).** `check` exits 2, with a diagnostic and no traceback, for every shape its docstring names: missing, not a file, not UTF-8, not JSON, nested too deep, or a payload `reference_problems` refuses. `reference_problems` returns text for any row value `json.loads` can give (an integer outside the float range included) and accepts only finite floats, so `compare_rows` never sums integer squares.
 
 ## 11. What this does NOT change
 
@@ -1699,8 +1934,8 @@ C2b:
 ## 12. Acceptance criteria
 
 1. P-1 to P-14 each match exactly once at the real base (the orchestrator's oracle). The ledger regenerates with `--check` exit 0, and `tests/test_ad1184_ad_ledger.py` passes.
-2. The C2a and C2b focused commands pass. `tests/test_bf1008_c2_ci_workflows.py` collects 28, `tests/test_bf1008_c2_junit_require_all_ran.py` 19, `tests/test_bf1008_c2_ml_path.py` 25.
-3. C2-M1 to C2-M28, C2-M10a, C2-M16a to C2-M16f, C2-M19a and C2-M25a are killed as section 7 says (one campaign of record per slice; after amendment 2, the rows section 7 lists as standing keep their recorded result).
+2. The C2a and C2b focused commands pass. `tests/test_bf1008_c2_ci_workflows.py` collects 31 after C2b (28 at C2a), `tests/test_bf1008_c2_junit_require_all_ran.py` 19, `tests/test_bf1008_c2_ml_path.py` 42.
+3. C2-M1 to C2-M38, C2-M10a, C2-M13a to C2-M13c, C2-M16a to C2-M16f, C2-M19a, C2-M21a and C2-M25a are killed as section 7 says (one campaign of record per slice; after amendment 3, the rows section 7 lists as standing keep their recorded result).
 4. W1 to W5 print the expected lines (section 6). `scripts/ml_path_reference.json` comes from W1.
 5. `git diff --stat <base>..HEAD` names only the header's files and the ledger pair. No `.mutbak`, `.ml-cache` or model file is tracked: `git ls-files .ml-cache "*.pt" "*.safetensors"` prints nothing.
 6. Section 8's gate passes. The PR's CI shows `discord-adapter-tests` and `ml-path` green with the lines section 8, step 3 names. The post-merge `ml-path` push run is green.
@@ -1748,6 +1983,12 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 | tracker anchors (`8e8a2ee8`) | grep `^\*\*#1905 C1 \(`; `^### #1905 C1` | `PROGRESS.md:37` (`:36` at `481c182d`; `:38` expected after B3b); `DECISIONS.md:53` (unchanged; B3b's lines fall below it); one hit each; no `#1905 C2` heading yet |
 | pytest writes all four counters (amendment 2) | grep the vessel venv's `_pytest/junitxml.py`; grep `^name = "pytest"` in `uv.lock` | `:659-662` the `testsuite` element gets `errors`, `failures`, `skipped`, `tests` from `self.stats` and `numtests`; `:672-673` the `testsuites` root gets only `name`; `:237`, `:247` the `<skipped>` children come from the same reporter; `uv.lock:3487-3488` pytest 9.0.3 (the venv's own version not read: its dist-info Glob found nothing) |
 | `actions/cache` majors (amendment 2) | WebFetch https://github.com/actions/cache/releases (2026-12-02); the orchestrator's `gh api repos/actions/cache/releases` (input file, section C) | v5.0.0 (Node 24) to v5.1.0 (26 Jun, read-only cache handling); v6.0.0 (23 Jun, "Update packages, migrate to ESM") and v6.1.0 (26 Jun, the same read-only handling); no breaking change or runner requirement named for v6 |
+| setup-uv v5's cache (amendment 3) | WebFetch `raw.githubusercontent.com/astral-sh/setup-uv/v5/`: `action.yml`, `src/utils/inputs.ts`, `src/setup-uv.ts`, `src/save-cache.ts`, `README.md` (2026-12-02); the orchestrator's `gh api` read of the same tag (`e58605a9`, input file) | `enable-cache` default `"auto"`; `getEnableCache`: `"auto"` gives `RUNNER_ENVIRONMENT === "github-hosted"`, any other value `input === "true"`; `if (enableCache) { await restoreCache(); }`; post step `post-if: success()`, `if (enableCache) { await saveCache(); }`, no save on an exact hit; `prune-cache` default `"true"` runs `uv cache prune --ci` before the save (README: "removing pre-built wheels, but retaining any wheels that were built from source"); `core.exportVariable("UV_CACHE_DIR", cacheLocalPath)`, default `$RUNNER_TEMP/setup-uv-cache` |
+| the other actions' implicit inputs (amendment 3) | WebFetch the `action.yml` of `actions/checkout@v7`, `actions/setup-python@v5`, `actions/cache@v5`, `actions/upload-artifact@v7` (2026-12-02) | checkout `persist-credentials: true`, `token: ${{ github.token }}`, `fetch-depth: 1`; setup-python `cache` has no default (no cache); cache `lookup-only`, `fail-on-cache-miss`, `enableCrossOsArchive` all `'false'`, `post-if: "success()"`; upload-artifact `overwrite: 'false'`, `include-hidden-files: 'false'` |
+| the CI extras ship Linux wheels (amendment 3) | Grep `uv.lock` for cp312 or py3 manylinux x86_64 and `py3-none-any` wheels | `aiohttp-3.14.4-cp312-cp312-manylinux...x86_64.whl` (:45), `discord_py-2.7.1-py3-none-any.whl` (:968), `playwright-1.59.0-py3-none-manylinux1_x86_64.whl` (:2858), `zeroconf-0.150.0-cp312-cp312-manylinux...x86_64.whl` (:4749) |
+| C2a as committed (amendment 3) | `git ls-tree HEAD` at `77494e40`; read the guard file `:1-40`, `:72-111`, `:140-259`; Grep `ci.yml` for `uses:`/`version:`; Grep the two F1 bullets whole | guard blob `f42242c9`, text equal to P-6; P-11's SEARCH texts at `:5-6`, `:37-38`, `:78-79`, `:99-103`, `:205-207`, `:232-233`, one hit each; `ci.yml` blob `b268d9c6`, three setup-uv steps (`:57`, `:207`, `:250`), each `with` holding only `version`; `PROGRESS.md:39` and `DECISIONS.md:56` equal P-7's and P-8's F1 bullets (one hit each) |
+| the escaping exceptions (amendment 3) | the reviewer's and the orchestrator's executions on script blob `441ebeff` (`logs/architect/inputs/review-c2b-r1.md`, `input-c2b-findings-20261202-1127.src.md`) | `10**400`, `-10**400`, `2**1024` raise `OverflowError` at `:185`; 100000-level JSON raises `RecursionError` from `json.loads`; `inf`, `nan`, bool, str, None, a nested list, the key and shape defects, an empty file, whitespace and a BOM are handled |
+| `main`'s `logging.basicConfig` is a no-op under pytest (amendment 3) | Grep the vessel venv's `_pytest/logging.py` | `:355` `root_logger.addHandler(self.handler)` in `catching_logs`, entered around every test phase (`:816-820`, `:871-872`), so the root logger has handlers when `main` runs |
 
 **Each SEARCH occurs exactly once at `8e8a2ee8`** (grep, this worktree):
 - P-1: `  pull_request:\n    branches: [main]\n\njobs:` (`ci.yml:6-9`).
@@ -1758,8 +1999,8 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 **What the oracle reruns at the build (main after B3b), and what is chain-independent:**
 - *Rerun there:* P-7 and P-8, the only pairs whose files B3b edits; the header's base, tree and the `PROGRESS.md`/`DECISIONS.md` blobs; the ledger regeneration (section 9). The P-7 and P-8 texts are expected to match once, because B3b inserts inside AD-1391's entry and section and never names a `#1905 C1` line.
 - *Rerun there as a check only:* P-1, P-2 and P-3. Their files are untouched by B3a, and B3b's lists name neither file, so a mismatch would be news.
-- *Chain-independent:* P-11, P-13-1, P-13-2, P-14-1 and P-14-2, whose SEARCH is the text an earlier pair of this contract writes, and the six new files. Each is checked against its own creating pair, not the base.
-- P-11: P-6's text. P-13-1 and P-13-2: P-7's new heading and F10 bullet. P-14-1 and P-14-2: P-8's new heading and F10 bullet. Each occurs once after its own creating pair.
+- *Chain-independent:* P-11-1 to P-11-6, P-13-1 to P-13-3 and P-14-1 to P-14-3, whose SEARCH is the text an earlier pair of this contract writes, and the six new files. Each is checked against its own creating pair, not the base.
+- P-11-1 to P-11-6: P-6's text, now committed (`77494e40`, blob `f42242c9`). P-13-1, P-13-2 and P-13-3: P-7's new heading, F10 bullet and F1 bullet. P-14-1, P-14-2 and P-14-3: P-8's new heading, F10 bullet and F1 bullet. Each occurs once after its own creating pair.
 - P-4, P-5, P-6, P-9, P-10, P-12: new files (Glob found none of them).
 
 ## 14. Absence Verified (2026-12-02)
@@ -1773,6 +2014,9 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 | none of the new files exists | Glob `scripts/ml_path*`, `scripts/junit*`, `tests/test_bf1008_c2*`, `.github/workflows/ml-path*` | none | yes |
 | no other caller of `_load_models` | grep `_load_models` in `*.py` | `identity.py:64` (def), `:171` | yes |
 | no licence entry for the embedding model | grep `MiniLM` in `THIRD_PARTY_LICENSES.md` | none | yes (section 15, item 4) |
+| no P-12 test read ml-path's setup-uv step before amendment 3 | read P-12's `_step_named` calls | `Restore the model cache`, `Fetch the models ...`, `Compare the vectors ...`, `Upload the computed vectors`, `Install dependencies`; no `Install uv` | yes (amendment 3 adds one) |
+| no live setup-uv step passes an input but `version` | Grep `uses:\|version:\|enable-cache` in `ci.yml` at `77494e40` | three setup-uv steps, `version` only; no `enable-cache` | yes |
+| no other exception escapes `check`'s reference read (amendment 3) | read P-10's `_check`, `reference_problems`, `compare_rows`; the reviewer's and orchestrator's probes | missing and not-a-file raise `OSError`; not UTF-8 `UnicodeDecodeError` and bad JSON `JSONDecodeError` (both `ValueError`); more than 4300 digits `ValueError`; too deep `RecursionError` (now caught); an out-of-range or any other integer is refused as text before `compare_rows`; a `repr` of a nested value in a diagnostic can raise only `RecursionError`, inside the same handler | yes |
 
 **Not verified (no command run, or denied):**
 - That the tests pass and the rows die as section 7 says (no pytest in a drafting call).
@@ -1784,6 +2028,9 @@ Rows not marked otherwise were read at `481c182d`. `git diff --stat 481c182d 8e8
 - ~~`actions/cache@v5`'s exact current release~~ (verified in amendment 2: section 13 and section 15, item 12). The Builder keeps v5 unless the PR's CI rejects it.
 - That `ET.parse` raises `LookupError` (not `ParseError`) for the P-5 `unknown-encoding` text, whose body is an empty `testsuites`; the orchestrator reproduced it with a fuller body. P-5's case is the witness.
 - The Linux numeric difference against a Windows-made reference: measured only by the PR's run.
+- Amendment 3: whether any package of the dev group builds from source on the runner (only such wheels survive setup-uv's prune). It does not change the decision: with the cache off, `ml-path` neither reads nor writes that cache, whatever it holds.
+- Amendment 3: the cold install's duration for `ml-path` (no log read; the PR's run records it, section 8, step 3). The shard's install with a cache hit is 17 to 23 s (the orchestrator's read of run `46858989578`), and the restored cache holds no pre-built wheel.
+- Amendment 3: that 100,000 levels exceed the JSON decoder's limit on the gate's interpreter (the orchestrator measured Python 3.12; `test_the_unusable_references_reach_the_exceptions_check_must_catch` is the premise check).
 
 ## License posture
 
@@ -1830,6 +2077,24 @@ Sources:
 10. **The interpreter prefix in a token scan (amendment 1).** A scan over a whole `uv run python -m pytest ...` command also reads python's own `-m`; the discord test scans `tokens[5:]` only, after asserting the five-token prefix. Given up, stated: a short flag with its value attached (`-mslow`, `-kfoo`) is not recognised; the guard defends good-faith edits, which use the spaced form.
 11. **The JUnit script reads counters, not test cases (amendment 2).** A `<skipped>` child under a suite whose `skipped` counter is 0, or a `tests` counter that disagrees with the number of `testcase` elements, is not seen. Given up, stated in the script's docstring: pytest writes the counters from the same reporter that writes the children (`_pytest/junitxml.py:237`, `:247`, `:659-662`), so a cross-check would defend only against a hand-made report, which can as easily drop the child. Also stated: a counter with more digits than `int()` converts (4300 by default) exits 2 through `int()`'s own `ValueError`, whose message names no file; with `PYTHONINTMAXSTRDIGITS=0` it is read as a count. No case pins it (it depends on the interpreter's setting).
 12. **`actions/cache@v5`, not `@v6` (amendment 2).** Both majors are maintained: v5.1.0 and v6.1.0 shipped the same read-only cache handling on the same day (https://github.com/actions/cache/releases). v6's only listed change is an internal ESM migration, with no input or behaviour change this job uses. Kept: `@v5`, the major the other actions here mostly use (`setup-python@v5`, `setup-uv@v5`), and the version P-9 and section 10 (l) were reviewed with. A major bump across this repository's actions is item 3's decision. P-12 checks only `actions/cache` before the `@`, so a later bump needs no test change.
+13. **setup-uv's default cache crosses workflows (amendment 3; C2b review round 1, F1).** On GitHub-hosted runners setup-uv v5 restores and saves the uv cache by default (`enable-cache: auto`), keyed on the uv version, the runner, Python and the files matching `cache-dependency-glob` (`uv.lock`). Every uv job here (the three shards, `ui-tests`, `discord-adapter-tests`, `ml-path`) computes the same key, and the first job to finish on a miss wins the save (upstream's own FAQ on resolution strategies). Before the save, `uv cache prune --ci` drops every pre-built wheel, so the shared entry holds only wheels built from source.
+    - *Decision for `ml-path`: (A) `enable-cache: false`.* It neither restores nor saves, so it writes no state another workflow reads. The cost is small: the restored entry would hold no pre-built wheel anyway, and the job runs rarely, inside a 30-minute limit. The guard permits exactly that input (P-11).
+    - *Rejected: (B) `cache-suffix: ml-path`.* It adds its own entry, which after the prune would hold almost nothing for this job. The guard would also have to permit a free-form input. *(C) leave it and document:* an ordinary-reach interaction that turns a CI cache partial.
+    - *C2a's `discord-adapter-tests` (committed) shares the key with a different extra set* (`--extra discord` against `--extra discovery --extra browser`). **Left, recorded for #1905.** Its effect is nil today: discord.py, aiohttp, playwright and zeroconf all ship pre-built Linux wheels (section 13), which the prune removes, and the job installs the same dev group. A change would need its own delta review and campaign rerun on a committed slice for no measured gain. If an extra later gains a package built from source, the same one-line `enable-cache: false` (or a suffix) is the remedy.
+    - *Seen, not guarded:* setup-uv exports `UV_CACHE_DIR` (under `$RUNNER_TEMP`) at run time. The YAML guard cannot see runtime exports. This one chooses neither the uv nor the lock. The guard compares `with` by equality, so `enable-cache: 0` would also pass; setup-uv reads every value but `"true"` and `"auto"` as off.
+14. **Implicit inputs that cross the job's boundary (amendment 3 sweep, `ml-path.yml`).**
+
+    | Action | Implicit input | Crosses | Safe as written |
+    |---|---|---|---|
+    | `actions/checkout@v7` | `persist-credentials: true` (`GITHUB_TOKEN` in `.git/config`) | no: the token is `contents: read`; neither `.ml-cache` nor the artifact path includes `.git` | yes (as in `ci.yml`) |
+    | `actions/setup-python@v5` | `cache` (none by default); `update-environment` | no | yes |
+    | `astral-sh/setup-uv@v5` | `enable-cache: auto`, `prune-cache`, `cache-dependency-glob`, `cache-local-path` | **yes before amendment 3** (item 13) | yes after P-9 |
+    | `astral-sh/setup-uv@v5` | `github-token` (fetches uv) | no | yes |
+    | `actions/cache@v5` | `lookup-only`, `fail-on-cache-miss`, `enableCrossOsArchive` (all false); `post-if: success()` | its own key prefix `ml-path-models-v1-`; pull-request saves stay in the PR's ref scope; no partial save after a failed step; `schedule` skips both restore and save | yes |
+    | `actions/upload-artifact@v7` | `overwrite: false`, `include-hidden-files: false`, the run's scope | no: run-scoped, holds the vectors file only (platform, versions, rows) | yes |
+
+15. **`check --out` equal to `--reference` (amendment 3 sweep).** The script reads the reference, then writes its record over it. No exception escapes, and the exit follows the rows. It happens only in a hand run (CI writes under `runner.temp`), and the reference is tracked, so `git status` shows the overwrite. Given up, stated here.
+16. **Reference row values are floats only (amendment 3; C2b review round 1, F2).** `write-reference` writes Python floats, and `json.dumps` always gives a float a `.` or an exponent, so `json.loads` returns floats. An integer could lie outside the float range (`math.isfinite` raises `OverflowError`) or, inside it, overflow `compare_rows`' integer sums of squares. Refusing integers closes both with one rule. Bool is not a float, so the separate bool exclusion goes. The diagnostic now says "not a finite float".
 
 ## 16. Review history (append-only)
 
@@ -1883,3 +2148,30 @@ Sources:
   - *Folded in:* W3's path (`rows["face:onet"][0]`, section 6); `actions/cache` facts and the reason to keep `@v5` (section 13, section 14, section 15, item 12).
   - *Amended lines:* header (`Revised by`, estimated counts); section 3 (C2a-2, C2a-3, C2b-4, C2b-5); P-4 (docstring, `_count`, the handler, `total`); P-5 (`_report`'s annotation, `_ONE_SUITE`, `test_junit_gate_reports_an_unreadable_report` x6, new `test_junit_gate_refuses_a_counter_that_is_not_a_count` x9); P-12 (`[another-backend]`); section 6 (counts, W3); section 7 (C2-M0, C2-M25; new C2-M16a to C2-M16f, C2-M19a, C2-M25a; the rerun and stand lists); section 8 (28, 19, 25; 72 new tests); section 10 (e); section 12 (criteria 2, 3); sections 13 to 15.
   - No SEARCH text changed (P-4, P-5 and P-12 are CREATE blocks). No `UV_PIN`, `UV_JOBS`, REJECT label, `ATOL`, `MIN_COSINE`, `CACHE_LIMIT_BYTES`, `SENTENCES`, synthetic-input formula, timeout or cron value changed. Not run: pytest, the oracle, any script.
+- **Amendment 3 (2026-12-02, after C2b review round 1).** Revised by `claude-architect` (headless) at `77494e40` (C2a committed after a READY round 2). Inputs: `logs/architect/inputs/review-c2b-r1.md` (gpt-6.1-sol, BLOCKED, candidate tree `3f8e2bb9`) and `input-c2b-findings-20261202-1127.src.md`.
+  - *F1 (P2, ordinary reach, not a regression):* `ml-path.yml`'s setup-uv step passed only `version`. setup-uv v5 caches by default on GitHub-hosted runners, under the key every uv job here shares, so the ML job (no dev group, no extras) could win the save on a miss and leave CI a partial cache. The orchestrator verified it first-hand from the action at `v5` (`e58605a9`), including upstream's FAQ on the same key. I re-read `action.yml`, `inputs.ts`, `setup-uv.ts`, `save-cache.ts` and the README (section 13). Added fact: the save is preceded by `uv cache prune --ci`, which keeps only wheels built from source.
+  - *F2 (P3, injected-only, not a regression):* an integer outside the float range in a row raised `OverflowError` at `math.isfinite` (script `:185`), outside `_check`'s `(OSError, ValueError)`, so the result was exit 1 with a traceback where the docstring promised exit 2. The orchestrator also found `RecursionError` from a 100000-level JSON file escaping the same handler.
+  - *Decision F1: (A) `enable-cache: false` on `ml-path`'s setup-uv step;* the guard (P-11-1, P-11-3, P-11-4) permits exactly that input beside the pin. New ACCEPT `cache-off`; new REJECTs `cache-on` (another cache value) and `cache-off-and-a-file` (the allowance must not reopen version-by-file), each with `_PIN_LABEL`. Every existing label and case is unchanged, and the guard still reads parsed YAML only. P-12 gains `test_ml_path_keeps_out_of_the_uv_cache_the_ci_jobs_share`. The guard change lives in P-11 (C2b's edit of the committed file), not P-6; P-6's block stays as built. Rejected (B) `cache-suffix`: the orchestrator's stated reason, a multi-GB entry, does not hold, because the prune leaves almost nothing. The real reasons are an entry that saves this job almost nothing, and a free-form input the guard would have to admit. Rejected (C): an ordinary-reach interaction. Details: section 15, item 13.
+  - *Decision F2: repair.* (1) A row value must be a finite float (`isinstance(value, float) and math.isfinite(value)`; diagnostic "not a finite float"). This closes the overflow and, with it, `compare_rows`' integer sums of squares: an integer inside the float range whose square is not, such as `2**1023`, would raise `OverflowError` there, after the handler. One rule closes both, which a range check alone would not. (2) `_check` catches `RecursionError`. (3) The docstring's exit-2 sentence names each shape. The generated reference holds floats only (section 15, item 16), so it is not regenerated, and W1 to W5 stand; `test_the_reference_file_is_well_formed` re-proves it under the narrower rule.
+  - *Sweep A, every exit claim of the script:*
+
+    | Shape | Before | After |
+    |---|---|---|
+    | missing reference; a directory | `OSError`, exit 2 | unchanged (`missing` case) |
+    | not UTF-8; not JSON; more than 4300 digits | `ValueError`, exit 2 | unchanged (`not-utf8`, `not-json` cases) |
+    | JSON nested too deep | `RecursionError`, exit 1, traceback | exit 2 (`too-deep`; C2-M31) |
+    | an integer outside the float range | `OverflowError`, exit 1, traceback | exit 2 (`out-of-range-integer` in both tests; C2-M29) |
+    | an integer inside the range whose square is not | `OverflowError` in `compare_rows`, exit 1, traceback (by reading, not executed) | exit 2 (the same float rule) |
+    | `inf` (`1e400`), `nan`, bool, str, None, nested list | exit 2 | exit 2 (`infinity` case; C2-M30) |
+    | top level not an object | exit 2, untested | exit 2 (`not-an-object` in both tests; C2-M38) |
+    | `--out` equal to `--reference` | the reference is overwritten, no exception | unchanged; given up (section 15, item 15) |
+    | `--out` unwritable; a model load error in `check`, `fetch` or `write-reference`; `--cache-root` unreadable | exit 1 with a traceback | unchanged: the docstring's "unexpected exception" |
+    | usage | exit 2 (`SystemExit` mapped) | unchanged |
+
+  - *Sweep B, implicit inputs that cross a workflow's boundary:* section 15, item 14 (only setup-uv's cache crossed). C2a's `discord-adapter-tests` shares the setup-uv key with a different extra set: **left, recorded for #1905** (section 15, item 13). Its effect is nil, because all four extra packages ship pre-built Linux wheels that the prune removes. Amending a committed, reviewed slice for that is not worth a round.
+  - *The seven rules amendment 2 left without a case:* no longer right to leave them, now that a second defect has turned up in `reference_problems`. They close cheaply, one isolating case each (`another-schema`, `another-face-model`, `another-sentence`, `no-packages`, `rows-not-an-object`, `unexpected-row`, `infinity`), plus `test_reference_problems_refuses_a_payload_that_is_not_an_object`; rows C2-M30 and C2-M32 to C2-M38.
+  - *Amended lines:* header (`Revised by`, estimated tests 31 / 19 / 42); section 2 (F1 and F13 rows); section 3 (C2b-4, C2b-5, C2b-6); P-9 (`enable-cache: false` and its comment); P-11 (now P-11-1 to P-11-6); P-10 (docstring exits, `reference_problems`' docstring and value rule, `_check`'s handler); P-12 (helpers `_out_of_range`, `_reference_bytes`, `_TOO_DEEP`; one workflow test, eight one-defect cases, the not-an-object test, the premise test, `test_check_exits_2_on_an_unusable_reference` x6); P-13-2 and P-14-2 (a cache sentence); new P-13-3 and P-14-3 (the F1 bullets C2a committed); section 6 (counts); section 7 (C2-M0, C2-M13 restated; new C2-M13a to C2-M13c, C2-M21a, C2-M29 to C2-M38; the amendment-3 rerun and stand lists and lanes); section 8 (31, 19, 42; 92 new tests); section 10 ((m), (n)); section 12 (criteria 2, 3); sections 13 to 15.
+  - Nothing in C2a's committed files changes except through P-11, P-13-3 and P-14-3 (C2b's pairs, whose SEARCH texts match the committed text). No `UV_PIN`, REJECT label, `ATOL`, `MIN_COSINE`, `CACHE_LIMIT_BYTES`, `SENTENCES`, synthetic-input formula, timeout or cron value changed; `UV_JOBS` gains only P-11-2's original entry. Not run: pytest, the oracle, any script.
+  - *Follow-up (2026-12-02, after the orchestrator's first-hand check of amendment 3).* Verified by the orchestrator: the five C2a files after the oracle are blob-equal to `77494e40`; the C2b focused command gave 397 passed; an exit probe over 27 unusable-reference shapes found 0 escapes (6 in round 1); the 15 new rows were each killed by exactly the named test (a pre-check, not the campaign of record). Two defects in this text, repaired:
+    - *The oracle reported `FAIL P-11-n: SEARCH occurs 0 times` for P-11-1 to P-11-6.* Their labels named no file, so each inherited Section 6's heading file, `.github/workflows/ml-path.yml`. Each label now opens with `tests/test_bf1008_c2_ci_workflows.py`; no SEARCH or REPLACE byte changed. On a copy with those labels, the orchestrator found all six SEARCHes matching once and the guard file ending at 338 lines (blob `1e902942c456` after P-11-6). The other `**P-` labels in sections 5, 6 and 9 (P-1 to P-10, P-12, P-7, P-8, P-13-1 to P-13-3, P-14-1 to P-14-3) each carry their own path, read line by line; the P-11 lead-in line is not a pair.
+    - *C2-M13a was not isolated.* Its text, "delete `, {"version": pin, "enable-cache": False}` from that tuple", leaves `not in ({"version": pin})`, a dict, and failed 23 tests. It now reads `step.get("with") not in ({"version": pin},)`, a one-element tuple; the orchestrator ran it and exactly `[cache-off]` and `test_the_live_workflows_pass_the_lock_guard` fail.
