@@ -3329,7 +3329,10 @@ class WorkItemAgenticExecutor:
         # conversation only. Off by default (music.enabled); never in plan mode, under a confinement or in a child run,
         # and only once startup has wired the host client and the practice record service. The id is the tool
         # module's constant, so no literal id reaches test_every_tool_the_executor_can_offer_is_classified.
+        # AD-1378 S2 (L4c2): the lesson service's own note, when it gives one for this run's conversation, is added to the
+        # definition (D22); an ``offer_note`` that raises withdraws the tool, as any other failure in this block does.
         synth_ids: list[str] = []
+        synth_note: str | None = None
         if (
             getattr(getattr(getattr(runtime, "config", None), "music", None), "enabled", False) is True
             and plan_mode_tool_ids is None
@@ -3374,6 +3377,10 @@ class WorkItemAgenticExecutor:
                         agent_rank=rank,
                     ):
                         synth_ids = []
+                    else:
+                        lessons = getattr(runtime, "lessons", None)
+                        if lessons is not None:
+                            synth_note = lessons.offer_note(agent_id, thread_id)
             except Exception:
                 logger.warning(
                     "AD-1378: failed to register/offer the play_synth_phrase tool "
@@ -3381,11 +3388,14 @@ class WorkItemAgenticExecutor:
                     agent_id, exc_info=True,
                 )
                 synth_ids = []
+                synth_note = None
 
         # AD-1378 S1 (#1935): the hearing tool listen_to_sound, offered under S0's gate: the same outer conditions (enabled,
         # no plan mode, no confinement, startup has wired both halves), the Captain-conversation provenance, the
         # allowlist and the thread, and block-only so a grant never adds it. A muted agent is still offered it and is
-        # told so by the note (D17), which is computed once per run. The id is the tool module's constant.
+        # told so by the note (D17), which is computed once per run. The id is the tool module's constant. AD-1378 S2 (L4c2):
+        # the lesson service's own note, when it gives one for this run's conversation, follows it (D22); an ``offer_note``
+        # that raises withdraws the tool, as any other failure in this block does.
         hearing_ids: list[str] = []
         hearing_note: str | None = None
         if (
@@ -3435,6 +3445,11 @@ class WorkItemAgenticExecutor:
                         hearing_ids = []
                     else:
                         hearing_note = hearing_state_note(runtime.hearing_control.muted(agent_id))
+                        lessons = getattr(runtime, "lessons", None)
+                        if lessons is not None:
+                            note = lessons.offer_note(agent_id, thread_id)
+                            if note is not None:
+                                hearing_note += note
             except Exception:
                 logger.warning(
                     "AD-1378: failed to register/offer the listen_to_sound tool "
@@ -3912,6 +3927,15 @@ class WorkItemAgenticExecutor:
                 if tid == "browser" and _captain_row is not None:
                     definition = _announce_shared_session(definition, _captain_row)
                     logger.info("AD-1163: reserved shared browser offered to agent %s", agent_id)
+                if synth_note is not None and tid in synth_ids:
+                    definition = _append_offer_note(
+                        definition,
+                        synth_note,
+                        warning=(
+                            "AD-1378: the play_synth_phrase offer has no function block to annotate (shape %s); "
+                            "the agent will not be told about the lesson open in this conversation."
+                        ),
+                    )
                 if hearing_note is not None and tid in hearing_ids:
                     definition = _append_offer_note(
                         definition,
@@ -3929,6 +3953,7 @@ class WorkItemAgenticExecutor:
                     or not manifest_offer.may_defer(tid)
                     or (tid == "browser" and _captain_row is not None)
                     or (hearing_note is not None and tid in hearing_ids)
+                    or (synth_note is not None and tid in synth_ids)
                     or (tid == "read_file" and _recovery_reader_full)
                 ):
                     keep_full.add((definition.get("function") or {}).get("name") or "")

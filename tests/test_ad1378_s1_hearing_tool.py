@@ -919,7 +919,8 @@ async def test_writes_nothing(tmp_path: Path) -> None:
     await rig.invoke(context=rig.context(thread_id="no-such-thread"))
     assert rig.threads.list_messages(rig.thread_id) == []  # nothing she heard is put in the conversation
     reads = rig.runtime.__dict__["_reads"]
-    assert reads <= {"config", "registry", "chat_thread_store", "hearing_control", "hearing_listener", "music_host"}, reads
+    # AD-1378 S2 L4: the lesson hook and the floor are runtime attributes the tool may read; neither writes from the tool
+    assert reads <= {"config", "registry", "chat_thread_store", "hearing_control", "hearing_listener", "music_host", "lessons", "audio_floor"}, reads
     assert {"chat_thread_store", "hearing_control", "hearing_listener"} <= reads  # premise: the spy saw the tool work
 
 

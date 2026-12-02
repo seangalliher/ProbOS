@@ -22,6 +22,7 @@ from probos.crew_utils import is_crew_agent
 from probos.audio.expressive.host_client import MusicHostClient
 from probos.audio.hearing.control import HearingControl
 from probos.audio.hearing.listener import HearingListener
+from probos.audio.recordings import FilesystemRecordingStore
 from probos.audio.tts.resident import VoiceSynthesisService
 from probos.execution.long_runs import LONG_RUN_SETTLE_SECONDS, LongRunService
 from probos.execution.workspace_results import resolve_workspace_results
@@ -162,6 +163,21 @@ def _close_hearing(runtime: Any) -> None:
             part.close()
         except Exception:
             logger.warning("AD-1378 S1: hearing %s close failed", kind.__name__, exc_info=True)
+
+
+def _close_lessons(runtime: Any) -> None:
+    """AD-1378 S2 (#1935): close the lesson recording store. Writes nothing (D18).
+
+    Synchronous and idempotent; never raises (a lesson is not worth a failed shutdown). A lesson that is open stays open in its
+    record. A runtime without the store, or one whose ``lesson_recordings`` is not a store, has nothing to close.
+    """
+    store = getattr(runtime, "lesson_recordings", None)
+    if not isinstance(store, FilesystemRecordingStore):
+        return
+    try:
+        store.close()
+    except Exception:
+        logger.warning("AD-1378 S2: lesson recording store close failed", exc_info=True)
 
 
 def _close_attachment_store(runtime: Any) -> None:
@@ -1732,6 +1748,7 @@ async def shutdown(
     _close_voice_synthesis(runtime)
     _close_music_host(runtime)
     _close_hearing(runtime)  # the control first: it ends a listen in flight; the listener's worker dies with it
+    _close_lessons(runtime)  # closes the recording store and writes nothing (D18)
 
     # AD-733-1: Stop attachment retention reaper.
     if hasattr(runtime, 'attachment_reaper') and runtime.attachment_reaper is not None:
