@@ -110,7 +110,8 @@ Writes nothing in ``--select``, ``--check`` and ``--gate-balance``. ``--shadow``
 writes exactly two artifacts of its own -- the bulky record under the ignored
 ``logs/gates/shadow/`` and one appended line in the tracked ledger -- and never
 edits source, tests, or configuration. ``--capture-map`` runs an instrumented
-suite out of band and writes only its map; it is never invoked by
+suite out of band and writes its map, and with ``--census`` its census and each
+pass's kept log beside that (AD-1391 S2b); it is never invoked by
 ``run_test_gate.py`` and must never be, because coverage instrumentation
 measured **1.74x** on a 466-node subset, which extrapolates to roughly +11
 minutes on release authority.
@@ -1574,9 +1575,9 @@ class TestMap:
     measured_files: tuple[str, ...]
     uncontexted_tests: tuple[str, ...]
     #: AD-1391 S1b (#1968): data path -> the test files that opened it during
-    #: the capture. ``None`` (every v1 map) means no open-tracking evidence, so
-    #: no path can be neutral. S2's audit hook fills it; ``MAP_VERSION`` stays
-    #: ``"1"`` because the field is optional.
+    #: the capture. ``None`` means no open-tracking evidence, so no path can be
+    #: neutral. S2b's audit hook fills it; ``MAP_VERSION`` became ``"2"`` with
+    #: that capture (S2b D8), and a map of another version fires ``map-schema``.
     data_readers: dict[str, tuple[str, ...]] | None = None
     #: AD-1391 S2a: true only when that open tracking also covered every Python
     #: child process of the capture (map key ``data_readers_cover_children``,
@@ -2445,22 +2446,21 @@ def capture_command(
     return command
 
 
-def terminate_tree(process: subprocess.Popen[Any]) -> None:
-    """Kill ``process`` and every descendant, then reap it (a stopped pass)."""
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            check=False,
-            capture_output=True,
-            timeout=30,
-        )
-    else:
-        import signal
+def end_pass_tree(process: subprocess.Popen[Any], guard: Any | None) -> None:
+    """End every process of a pass and reap its root, on every return (S2b P-18c).
 
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    ``guard`` is the gate's ``_ProcessTreeGuard``, built before the root (the
+    gate's supervisor) was released to start the pass. On Windows closing it
+    closes a Job object that kills every process still in it, the pass's
+    descendants included, whether or not the root has already exited. On POSIX
+    it signals the supervisor's session (SIGTERM, SIGKILL after 5 s); the
+    supervisor ends its child's session on that signal and whenever its child
+    exits. ``guard`` ``None`` means the root was never released and started
+    nothing, so killing the root is enough."""
+    if guard is not None:
+        guard.close()
+    elif process.poll() is None:
+        process.kill()
     try:
         process.wait(timeout=30)
     except subprocess.TimeoutExpired:
@@ -2480,22 +2480,25 @@ class _Watch:
     scratch_peak: int = 0
 
     def stop_reason(self) -> str:
+        # S2b P-18d: the deadline and the commit charge are judged before the
+        # scratch directory is walked (one ``stat`` per file), so the walk
+        # never delays either of them.
         charge = self.charge()
         if charge is not None:
             self.charge_peak = max(self.charge_peak or 0.0, charge)
-        size = directory_bytes(self.scratch)
-        self.scratch_peak = max(self.scratch_peak, size)
         if time.monotonic() >= self.deadline:
             return f"the capture ran past {self.limits.timeout_seconds:.0f} s"
-        if size > self.limits.max_scratch_bytes:
-            return (
-                f"the scratch directory holds {size} bytes, over "
-                f"{self.limits.max_scratch_bytes}"
-            )
         if charge is not None and charge >= self.limits.max_commit_percent:
             return (
                 f"the commit charge reached {charge:.1f}% of the limit, at or over "
                 f"{self.limits.max_commit_percent:.1f}%"
+            )
+        size = directory_bytes(self.scratch)
+        self.scratch_peak = max(self.scratch_peak, size)
+        if size > self.limits.max_scratch_bytes:
+            return (
+                f"the scratch directory holds {size} bytes, over "
+                f"{self.limits.max_scratch_bytes}"
             )
         return ""
 
@@ -2509,31 +2512,58 @@ def run_capture_pass(
     watch: _Watch,
 ) -> tuple[int | None, str]:
     """Run one pass under the stop rules: its exit code and ``""``, or ``None``
-    and the rule that stopped it (its process tree is killed)."""
-    extra: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}
+    and the rule that stopped it.
+
+    AD-1391 S2b P-18e: the rules are read before the pass starts, at every poll
+    and once more after it exits, so a pass that ends between two polls is
+    judged too. The pass runs under the gate's process supervisor
+    (``scripts/_gate_process_supervisor.py``), which waits until
+    ``run_test_gate._ProcessTreeGuard`` has contained it (on Windows, a Job
+    object) before it starts the command, so every process of the pass is
+    contained from its start. The supervisor runs on the base interpreter
+    (``sys._base_executable``, as ``multiprocessing`` does on Windows), so no
+    venv launcher starts a process before the containment, and with ``-I``, so
+    the capture's hook does not load in it and it writes no record (its child
+    inherits the capture's environment unchanged). Every return, a green one
+    included, ends the pass's whole tree (:func:`end_pass_tree`)."""
+    gate = _load_sibling("_select_tests_run_test_gate", "run_test_gate.py")
+    supervisor = Path(__file__).resolve().with_name("_gate_process_supervisor.py")
+    interpreter = getattr(sys, "_base_executable", "") or sys.executable
+    extra: dict[str, Any] = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
     with log.open("w", encoding="utf-8") as output:
+        reason = watch.stop_reason()
+        if reason:
+            return None, reason
         process = subprocess.Popen(
-            list(command),
+            [interpreter, "-I", str(supervisor), "--parent-pid", str(os.getpid()), "--", *command],
             cwd=cwd,
             env=dict(environment),
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,
+            encoding="ascii",
             **extra,
         )
+        guard: Any | None = None
         try:
+            guard = gate._ProcessTreeGuard(process)
+            guard.release()
             while True:
                 try:
-                    return process.wait(timeout=watch.limits.poll_seconds), ""
+                    code = process.wait(timeout=watch.limits.poll_seconds)
                 except subprocess.TimeoutExpired:
-                    pass
+                    reason = watch.stop_reason()
+                    if reason:
+                        return None, reason
+                    continue
                 reason = watch.stop_reason()
-                if reason:
-                    terminate_tree(process)
-                    return None, reason
-        except BaseException:
-            terminate_tree(process)
-            raise
+                return (None, reason) if reason else (code, "")
+        finally:
+            end_pass_tree(process, guard)
 
 
 def collected_nodes(records: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -2806,6 +2836,31 @@ def keep_pass_log(log: Path, kept: Path) -> str | None:
     return kept.as_posix()
 
 
+def checkout_change(repo_root: Path, *, head: str, tree: str) -> str:
+    """Why ``repo_root`` is no longer the checkout a capture began on, or ``""``.
+
+    AD-1391 S2b P-18f: a map declares ``head`` as its base, and every staleness
+    rule trusts that, so a capture after which HEAD has moved, or a tracked file
+    differs from HEAD, writes no map. A change made and undone while the
+    capture ran is not seen (S2b-R4)."""
+    now_head, now_tree = head_identity(repo_root)
+    if (now_head, now_tree) != (head, tree):
+        return (
+            f"the checkout moved during the capture: HEAD was {head[:12]} and is now "
+            f"{(now_head or 'unresolvable')[:12]}; a map would declare the wrong base"
+        )
+    dirty = _git(repo_root, "status", "--porcelain=v1", "--untracked-files=no")
+    if dirty is None or dirty.returncode != 0:
+        return "the checkout could not be rechecked after the capture: git could not report worktree status"
+    if dirty.stdout.strip():
+        first = dirty.stdout.strip().splitlines()[0].strip()
+        return (
+            f"the checkout changed during the capture: git status reports {first!r}; "
+            "a map would describe content no commit holds"
+        )
+    return ""
+
+
 def capture_map(
     *,
     repo_root: Path,
@@ -2970,6 +3025,15 @@ def capture_map(
             windows=sys.platform == "win32",
         )
     figures["audit"] = evidence.census
+    # S2b P-18g: the stop rules hold through the analysis too (it runs in this
+    # process and cannot be interrupted, so a capture past a limit here writes
+    # no map), and the checkout must still be the one the passes measured.
+    late = watch.stop_reason()
+    if late:
+        return finish(None, [f"{CAPTURE_STOPPED_PREFIX}after the analysis: {late}"])
+    moved = checkout_change(repo_root, head=head, tree=head_tree)
+    if moved:
+        return finish(None, [moved])
     if not evidence.collected:
         return finish(None, ["the capture collected no test node"])
     if not contexts:

@@ -12,8 +12,10 @@ recorded before it happens, and a killed process keeps every record it wrote.
 Records: ``start`` (this process's token ``t``, the token it inherited ``p``),
 ``open`` (a repository path that is not Python source ``f``, and the test file
 reading it ``r``, or ``""``: doubt), ``spawn`` (a process-creation event ``e``
-and its program ``prog``), ``error`` (the hook failed; the capture then has no
-open-tracking evidence).
+and its program ``prog``), ``error`` (the hook failed, or could not be
+installed; the capture then has no open-tracking evidence). A process whose
+hook cannot be installed does not run on: it exits with
+``INSTALL_FAILED_EXIT`` before any code of its own (S2b P-19c).
 """
 
 from __future__ import annotations
@@ -48,6 +50,9 @@ SPAWN_EVENTS: frozenset[str] = frozenset(
 #: and no context, is doubt.
 READER_PHASES: frozenset[str] = frozenset({"setup", "run"})
 UNKNOWN_PROGRAM = "?"
+#: The exit status of a process whose hook could not be installed (S2b P-19c):
+#: it ends before running any code of its own, so it opens nothing unrecorded.
+INSTALL_FAILED_EXIT = 86
 #: Not counted (not in ``SPAWN_EVENTS``) and never recorded: it names the
 #: program of the ``_winapi.CreateProcess`` event that the same frame raises
 #: next on the same thread (S2b D15). ``subprocess`` raises it with the final
@@ -214,22 +219,41 @@ def install() -> None:
     root = os.environ.get(ROOT_VARIABLE, "")
     if _fd is not None or not records or not root:
         return
-    parent = os.environ.get(TOKEN_VARIABLE, "")
-    token = os.urandom(16).hex()
-    _fd = os.open(os.path.join(records, f"{token}.jsonl"), _FLAGS)
-    _token, _root = token, os.path.abspath(root)
-    os.environ[TOKEN_VARIABLE] = token
-    _write({"k": "start", "t": token, "p": parent, "pid": os.getpid()})
     try:
-        outers = json.loads(os.environ.pop(OUTER_VARIABLE, "") or "[]")
-    except json.JSONDecodeError:
-        outers = []  # every enclosing capture then sees a deficit: its flag is false
-    for pair in outers if isinstance(outers, list) else []:
-        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair)):
-            continue
-        outer = os.open(os.path.join(pair[0], f"{token}.jsonl"), _FLAGS)
+        parent = os.environ.get(TOKEN_VARIABLE, "")
+        token = os.urandom(16).hex()
+        _fd = os.open(os.path.join(records, f"{token}.jsonl"), _FLAGS)
+        _token, _root = token, os.path.abspath(root)
+        os.environ[TOKEN_VARIABLE] = token
+        _write({"k": "start", "t": token, "p": parent, "pid": os.getpid()})
         try:
-            os.write(outer, _line({"k": "start", "t": token, "p": pair[1], "pid": os.getpid()}))
-        finally:
-            os.close(outer)
-    sys.addaudithook(_hook)
+            outers = json.loads(os.environ.pop(OUTER_VARIABLE, "") or "[]")
+        except json.JSONDecodeError:
+            outers = []  # every enclosing capture then sees a deficit: its flag is false
+        for pair in outers if isinstance(outers, list) else []:
+            if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) for v in pair)):
+                continue
+            outer = os.open(os.path.join(pair[0], f"{token}.jsonl"), _FLAGS)
+            try:
+                os.write(outer, _line({"k": "start", "t": token, "p": pair[1], "pid": os.getpid()}))
+            finally:
+                os.close(outer)
+        sys.addaudithook(_hook)
+    except Exception as exc:
+        # S2b P-19c: fail closed. ``site`` catches an exception from
+        # ``sitecustomize`` and runs the program on, which would leave a
+        # ``start`` standing for a hook that was never added. So: an ``error``
+        # record if the descriptor is open (it voids the capture's open
+        # tracking), a line on stderr, and exit before any of this process's
+        # own code runs. Both writes are best effort: the exit is the signal.
+        detail = f"install: {type(exc).__name__}: {exc}"[:200]
+        try:
+            _write({"k": "error", "t": _token, "x": detail})
+        except Exception:
+            pass
+        try:
+            sys.stderr.write(f"probos capture: the audit hook was not installed ({detail})\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(INSTALL_FAILED_EXIT)

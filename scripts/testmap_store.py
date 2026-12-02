@@ -10,6 +10,14 @@ commit. The selector reads only through the vouch (``select_tests.load_vouched_m
 takes the gate lock, captures on the night's commit and publishes; on a re-vouch night it
 renews the vouch of the map captured on that commit. A refusal or a failure is the night's
 ``map`` outcome and never its verdict.
+
+One writer at a time, by the caller (S2b D20): :func:`publish` and :func:`revouch` take no
+lock of their own. Their only caller is ``CaptureHook``, which the nightly's run stage calls
+while it holds ``nightly.lock``, and ``publish`` also runs under the gate lock. A second
+writer at the same moment needs a second nightly (another ``--state-root``, or another
+clone's nightly on this host, which shares the store); at worst its re-vouch writes back
+the vouch it read, which names a map still stored (``prune`` keeps the newest
+``MAPS_KEPT``), still bound and still green. Recorded as S2b-R3.
 """
 
 from __future__ import annotations

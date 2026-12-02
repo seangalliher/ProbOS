@@ -1872,3 +1872,324 @@ def test_os_open_os_system_and_os_spawn_are_recorded(tmp_path: Path) -> None:
         ("os.system", "cmd"),
         ("os.spawn", "git"),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Round-1 repairs (S2b P-18 to P-19; D16 to D19)
+# ---------------------------------------------------------------------------
+
+
+class _CalmThen:
+    """A commit-charge stub: ``CALM`` on its first call and ``later`` on every later one."""
+
+    def __init__(self, later: float) -> None:
+        self.later = later
+        self.calls = 0
+
+    def __call__(self) -> float:
+        self.calls += 1
+        return CALM if self.calls == 1 else self.later
+
+
+@pytest.mark.process_timing(reason="a pass's child must start and exit inside one poll interval")
+@pytest.mark.parametrize(
+    ("limits", "later", "code", "never_launched", "reason", "charge_peak"),
+    [
+        pytest.param(
+            select_tests.CaptureLimits(timeout_seconds=0.0, poll_seconds=0.2),
+            CALM,
+            "open({marker!r}, 'w').close()",
+            True,
+            "ran past",
+            CALM,
+            id="before-launch",
+        ),
+        pytest.param(
+            select_tests.CaptureLimits(timeout_seconds=60.0, poll_seconds=30.0),
+            95.0,
+            "pass",
+            False,
+            "commit charge",
+            95.0,
+            id="after-exit",
+        ),
+    ],
+)
+def test_a_pass_is_judged_before_launch_and_after_exit(
+    tmp_path: Path,
+    limits: Any,
+    later: float,
+    code: str,
+    never_launched: bool,
+    reason: str,
+    charge_peak: float,
+) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    marker = tmp_path / "launched"
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + limits.timeout_seconds,
+        limits=limits,
+        scratch=scratch,
+        charge=_CalmThen(later),
+    )
+    started = time.monotonic()
+    result_code, stopped = select_tests.run_capture_pass(
+        [sys.executable, "-c", code.format(marker=str(marker))],
+        cwd=tmp_path,
+        environment=dict(os.environ),
+        log=tmp_path / "pass.log",
+        watch=watch,
+    )
+    # The pass of [after-exit] ends before the first 30 s poll: only the check after its exit saw the charge.
+    assert time.monotonic() - started < 25
+    assert result_code is None
+    assert reason in stopped
+    assert watch.charge_peak == charge_peak
+    if never_launched:
+        assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("expired", "charge", "reason", "walks", "charge_peak"),
+    [
+        pytest.param(True, CALM, "ran past", 0, CALM, id="deadline"),
+        pytest.param(False, 92.0, "commit charge", 0, 92.0, id="charge"),
+        pytest.param(False, CALM, "", 1, CALM, id="calm"),
+    ],
+)
+def test_the_stop_rules_judge_time_and_charge_before_the_scratch_walk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    expired: bool,
+    charge: float,
+    reason: str,
+    walks: int,
+    charge_peak: float,
+) -> None:
+    calls: list[Path] = []
+
+    def walk(path: Path) -> int:
+        calls.append(path)
+        return 0
+
+    monkeypatch.setattr(select_tests, "directory_bytes", walk)
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + (-1.0 if expired else 60.0),
+        limits=select_tests.CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0),
+        scratch=tmp_path,
+        charge=lambda: charge,
+    )
+
+    stopped = watch.stop_reason()
+
+    if reason:
+        assert reason in stopped
+    else:
+        assert stopped == ""
+    assert len(calls) == walks
+    assert watch.charge_peak == charge_peak
+
+
+_HOLDER = '''\
+import importlib.util
+import sys
+import time
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("ad1391_s2b_holder_gate", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules["ad1391_s2b_holder_gate"] = module
+spec.loader.exec_module(module)
+with module.GateLock(Path(sys.argv[2])):
+    Path(sys.argv[3]).write_bytes(b"ready")
+    stop = Path(sys.argv[4])
+    deadline = time.monotonic() + 120
+    while not stop.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+'''
+_HOLDER_ROOT = '''\
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+holder, gate, lock, ready, stop, mode = sys.argv[1:7]
+subprocess.Popen(
+    [sys.executable, holder, gate, lock, ready, stop],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+deadline = time.monotonic() + 60
+while not Path(ready).exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+if mode == "stopped":
+    time.sleep(120)
+'''
+
+
+@pytest.mark.process_timing(reason="a pass's descendants must be dead within 10 s of its end")
+@pytest.mark.parametrize("mode", ["exited", "stopped"])
+def test_a_pass_ends_with_its_whole_tree(tmp_path: Path, mode: str) -> None:
+    holder, root = tmp_path / "holder.py", tmp_path / "root.py"
+    _write(holder, _HOLDER)
+    _write(root, _HOLDER_ROOT)
+    lock, ready, stop = tmp_path / "gate.lock", tmp_path / "ready", tmp_path / "stop"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    limits = select_tests.CaptureLimits(timeout_seconds=60.0, poll_seconds=0.2)
+    charge = (lambda: 95.0 if ready.exists() else CALM) if mode == "stopped" else (lambda: CALM)
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + limits.timeout_seconds, limits=limits, scratch=scratch, charge=charge
+    )
+    entered: Any = None
+    try:
+        code, stopped = select_tests.run_capture_pass(
+            [sys.executable, str(root), str(holder), str(SCRIPTS / "run_test_gate.py"), str(lock),
+             str(ready), str(stop), mode],
+            cwd=tmp_path,
+            environment=dict(os.environ),
+            log=tmp_path / "pass.log",
+            watch=watch,
+        )
+        if mode == "exited":
+            assert (code, stopped) == (0, "")
+        else:
+            assert code is None and "commit charge" in stopped
+        assert ready.exists()
+        # The holder is a descendant of the pass (in [exited], one that outlived its root): the lock it held
+        # is free within 10 s of the pass's end only if the whole tree was ended.
+        deadline = time.monotonic() + 10
+        while entered is None:
+            candidate = _run_test_gate_under_test.GateLock(lock)
+            try:
+                candidate.__enter__()
+            except RuntimeError:
+                assert time.monotonic() < deadline, "the holder outlived its pass by more than 10 s"
+                time.sleep(0.1)
+            else:
+                entered = candidate
+    finally:
+        stop.write_bytes(b"stop")
+        if entered is not None:
+            entered.__exit__(None, None, None)
+
+
+def test_a_hook_that_cannot_install_ends_its_process(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+    root = tmp_path / "repo"
+    root.mkdir()
+    records = tmp_path / "rec"
+    records.mkdir()
+    environment = select_tests.capture_environment(
+        os.environ, hook_dir=hook_dir, records=records, repo_root=root, pass_name="pass-1"
+    )
+    # At the END of the list: under a real capture the capture's own pair comes first and still receives
+    # this child's start, so the real capture stays balanced.
+    outers = json.loads(environment.get(audit.OUTER_VARIABLE, "[]"))
+    outers.append([str(tmp_path / "missing"), "missing-token"])
+    environment[audit.OUTER_VARIABLE] = json.dumps(outers)
+
+    completed = subprocess.run(
+        [sys.executable, "-c", "print('ran')"],
+        env=environment,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+
+    assert completed.returncode == audit.INSTALL_FAILED_EXIT
+    assert "ran" not in completed.stdout
+    assert "the audit hook was not installed" in completed.stderr
+    assert "FileNotFoundError" in completed.stderr
+    (record_file,) = sorted(records.glob("*.jsonl"))
+    rows = _read_records(record_file)
+    assert [row["k"] for row in rows] == ["start", "error"]
+    assert rows[0]["p"] == "pass-1"
+    assert rows[1]["x"].startswith("install: FileNotFoundError")
+    evidence = select_tests.read_audit_records(records, passes=["pass-1"], tracked=[], windows=ON_WINDOWS)
+    assert evidence.data_readers is None
+    assert evidence.data_doubt == ()
+    assert evidence.cover_children is False
+    assert evidence.census["problem_count"] == 1
+
+
+_PLANTED_MOVE = '''\
+import subprocess
+
+
+def test_move():
+    subprocess.run(
+        ["git", "-c", "user.name=planted", "-c", "user.email=planted@example.invalid",
+         "commit", "--allow-empty", "-q", "-m", "moved"],
+        check=True,
+    )
+'''
+_PLANTED_EDIT = '''\
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_edit():
+    with open(ROOT / "docs" / "a.md", "w") as handle:
+        handle.write("edited\\n")
+'''
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("case", ["charge-after-analysis", "head-moved", "tracked-edited"])
+def test_a_capture_is_judged_again_after_its_analysis(
+    planted_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    analysed = {"done": False}
+    charge: Callable[[], float] = lambda: CALM
+    if case == "charge-after-analysis":
+        original = select_tests.read_audit_records
+
+        def wrapper(*arguments: Any, **keywords: Any) -> Any:
+            result = original(*arguments, **keywords)
+            analysed["done"] = True
+            return result
+
+        monkeypatch.setattr(select_tests, "read_audit_records", wrapper)
+        charge = lambda: 95.0 if analysed["done"] else CALM
+    else:
+        name, text = (
+            ("tests/test_move.py", _PLANTED_MOVE) if case == "head-moved" else ("tests/test_edit.py", _PLANTED_EDIT)
+        )
+        _write(planted_repo / name, text)
+        _git(planted_repo, "add", name)
+        _commit(planted_repo, f"a test that changes the checkout: {case}")
+    output, census = tmp_path / "map.json", tmp_path / "census.json"
+
+    destination, errors = select_tests.capture_map(
+        repo_root=planted_repo,
+        targets=["tests"],
+        output=output,
+        census=census,
+        workers=1,
+        limits=select_tests.CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0),
+        charge=charge,
+    )
+
+    assert destination is None
+    assert len(errors) == 1, errors
+    (message,) = errors
+    if case == "charge-after-analysis":
+        assert message.startswith(select_tests.CAPTURE_STOPPED_PREFIX)
+        assert "after the analysis" in message and "commit charge" in message
+    elif case == "head-moved":
+        assert "moved during the capture" in message
+    else:
+        assert "changed during the capture" in message and "docs/a.md" in message
+    assert not output.exists()
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert "audit" in figures
