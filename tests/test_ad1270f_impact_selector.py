@@ -182,6 +182,29 @@ def _select(selector: ModuleType, repo: Path, test_map, **kwargs):
     )
 
 
+#: The default map's contexts (``_map``), for tests that add their own.
+BASE_CONTEXTS: dict[str, tuple[str, ...]] = {
+    "tests.test_alpha.test_one": ("src/probos/alpha.py",),
+    "tests.test_alpha.test_two": ("src/probos/beta.py",),
+}
+
+
+def _commit_main(repo: Path, files: dict[str, str | None]) -> str:
+    """Write ``files`` (``None`` deletes one), commit, and move origin/main to
+    the commit (AD-1391 S1c1's fixtures)."""
+    for relative, text in files.items():
+        target = repo / relative
+        if text is None:
+            target.unlink()
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    commit = _commit(repo, "main advances")
+    _git(repo, "update-ref", "refs/remotes/origin/main", commit)
+    return commit
+
+
 @pytest.fixture()
 def benign(selector: ModuleType, tmp_path: Path):
     """A repo with one ordinary edit to a mapped, non-blast-radius module."""
@@ -1189,6 +1212,1041 @@ def test_a_test_file_is_a_pytest_default_name_under_tests(
     selector: ModuleType, path: str, expected: bool
 ) -> None:
     assert selector.is_test_file(path) is expected
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 S1c1 (#1968): one hop of importers, the drift and smoke sets
+# ---------------------------------------------------------------------------
+
+ALPHA_WITH_BODY = (
+    "VALUE = 1\n\n\ndef value():\n    return VALUE\n\n\n"
+    "def other():\n    return VALUE\n\n\nSNAPSHOT = value()\n"
+)
+USER_TEST = "from probos.alpha import VALUE\n\n\ndef test_user():\n    assert VALUE\n"
+USER_NODE = "tests/test_user.py::test_user"
+USER_CONTEXTS = {**BASE_CONTEXTS, "tests.test_user.test_user": ("src/probos/beta.py",)}
+
+
+def _user_repo(selector: ModuleType, tmp_path: Path):
+    """A repo where tests/test_user.py imports src/probos/alpha.py, whose
+    import-time code calls ``value()``; the map's base is that commit."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo, {"src/probos/alpha.py": ALPHA_WITH_BODY, "tests/test_user.py": USER_TEST}
+    )
+    return repo, _map(selector, repo, head, contexts=USER_CONTEXTS)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [
+        pytest.param(
+            "VALUE = 1\n\n\ndef value():\n    return VALUE\n\n\n"
+            "def other():\n    return VALUE + 0\n\n\nSNAPSHOT = value()\n",
+            id="function-body",
+        ),
+        pytest.param(
+            "VALUE = 1\n\n\ndef value():\n    return VALUE + 1\n\n\n"
+            "def other():\n    return VALUE\n\n\nSNAPSHOT = value()\n",
+            id="called-at-import",
+        ),
+        pytest.param(
+            "VALUE = 2\n\n\ndef value():\n    return VALUE\n\n\n"
+            "def other():\n    return VALUE\n\n\nSNAPSHOT = value()\n",
+            id="constant",
+        ),
+    ],
+)
+def test_an_edit_to_a_measured_module_hops_to_the_test_files_that_import_it(
+    selector: ModuleType, tmp_path: Path, alpha: str
+) -> None:
+    repo, test_map = _user_repo(selector, tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text(alpha, encoding="utf-8")
+    result = _select(selector, repo, test_map, full_nodes=(*FULL_NODES, USER_NODE))
+    assert result.verdict == "selected"
+    assert result.nodes == (
+        "tests/test_alpha.py::test_one",
+        "tests/test_alpha.py::test_three",
+        USER_NODE,
+    )
+
+
+def test_an_added_module_is_related_by_the_test_files_that_import_it(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "gamma.py").write_text("NEW = 1\n", encoding="utf-8")
+    (repo / "tests" / "test_gamma.py").write_text(
+        "from probos.gamma import NEW\n\n\ndef test_new():\n    assert NEW\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "src/probos/gamma.py", "tests/test_gamma.py")
+    new = "tests/test_gamma.py::test_new"
+    result = _select(
+        selector, repo, _map(selector, repo, head), full_nodes=(*FULL_NODES, new)
+    )
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert new in result.nodes
+
+
+def test_a_changed_helper_selects_the_test_files_that_import_it(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/helper.py": "HELP = 1\n",
+            "tests/test_user.py": (
+                "from tests.fixtures.helper import HELP\n\n\n"
+                "def test_user():\n    assert HELP\n"
+            ),
+        },
+    )
+    (repo / "tests" / "fixtures" / "helper.py").write_text("HELP = 2\n", encoding="utf-8")
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=USER_CONTEXTS),
+        full_nodes=(*FULL_NODES, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == ("tests/test_alpha.py::test_three", USER_NODE)
+
+
+def test_a_changed_test_file_hops_to_the_test_files_that_import_it(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/test_lib.py": (
+                "def helper():\n    return 1\n\n\ndef test_lib():\n    assert helper()\n"
+            ),
+            "tests/test_user.py": (
+                "from tests.test_lib import helper\n\n\n"
+                "def test_user():\n    assert helper()\n"
+            ),
+        },
+    )
+    (repo / "tests" / "test_lib.py").write_text(
+        "def helper():\n    return 2\n\n\ndef test_lib():\n    assert helper()\n",
+        encoding="utf-8",
+    )
+    contexts = {**USER_CONTEXTS, "tests.test_lib.test_lib": ("src/probos/beta.py",)}
+    lib = "tests/test_lib.py::test_lib"
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, lib, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == ("tests/test_alpha.py::test_three", lib, USER_NODE)
+
+
+def test_a_dynamic_importer_with_a_keyword_name_is_selected(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/helper.py": "HELP = 1\n",
+            "tests/test_user.py": (
+                "from tests.fixtures.helper import HELP\n\n\n"
+                "def test_user():\n    assert HELP\n"
+            ),
+            "tests/test_dyn.py": (
+                "import importlib\n\n"
+                'MOD = importlib.import_module(name="tests.fixtures.helper")\n\n\n'
+                "def test_dyn():\n    assert MOD.HELP\n"
+            ),
+        },
+    )
+    (repo / "tests" / "fixtures" / "helper.py").write_text("HELP = 2\n", encoding="utf-8")
+    dyn = "tests/test_dyn.py::test_dyn"
+    contexts = {**USER_CONTEXTS, "tests.test_dyn.test_dyn": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, dyn, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == ("tests/test_alpha.py::test_three", dyn, USER_NODE)
+
+
+def test_a_test_file_with_a_hyphen_hops_to_its_dynamic_importer(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/test_support-lib.py": (
+                "def helper():\n    return 1\n\n\ndef test_lib():\n    assert helper()\n"
+            ),
+            "tests/test_user.py": (
+                "import importlib\n\n"
+                'LIB = importlib.import_module("tests.test_support-lib")\n\n\n'
+                "def test_user():\n    assert LIB.helper()\n"
+            ),
+        },
+    )
+    (repo / "tests" / "test_support-lib.py").write_text(
+        "def helper():\n    return 2\n\n\ndef test_lib():\n    assert helper()\n",
+        encoding="utf-8",
+    )
+    lib = "tests/test_support-lib.py::test_lib"
+    contexts = {**USER_CONTEXTS, "tests.test_support-lib.test_lib": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, lib, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == ("tests/test_alpha.py::test_three", lib, USER_NODE)
+
+
+def test_a_conftest_importer_selects_every_test_under_its_directory(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/sub/conftest.py": "from probos.alpha import VALUE\n",
+            "tests/sub/test_sub.py": "def test_sub():\n    pass\n",
+        },
+    )
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 3\n", encoding="utf-8")
+    contexts = {**BASE_CONTEXTS, "tests.sub.test_sub.test_sub": ("src/probos/beta.py",)}
+    sub = "tests/sub/test_sub.py::test_sub"
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, sub),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == (
+        sub,
+        "tests/test_alpha.py::test_one",
+        "tests/test_alpha.py::test_three",
+    )
+
+
+@pytest.mark.parametrize(
+    "importer",
+    [
+        pytest.param("scripts/tool.py", id="a-script"),
+        pytest.param("tests/fixtures/worker.py", id="a-helper-nothing-imports"),
+        pytest.param("src/probos/unmapped.py", id="an-unmeasured-module"),
+    ],
+)
+def test_an_importer_that_cannot_be_related_fails_broad(
+    selector: ModuleType, tmp_path: Path, importer: str
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(repo, {importer: "from probos.alpha import VALUE\n"})
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 7\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: src/probos/alpha.py needs one hop of importers, and 1 "
+        f"cannot be related to tests, first={importer}"
+    ) in result.details
+
+
+def test_helpers_that_only_import_each_other_fail_broad(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/worker_a.py": (
+                "from probos.alpha import VALUE\nimport tests.fixtures.worker_b\n"
+            ),
+            "tests/fixtures/worker_b.py": "import tests.fixtures.worker_a\n",
+        },
+    )
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 14\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: src/probos/alpha.py needs one hop of importers, and 2 "
+        "cannot be related to tests, first=tests/fixtures/worker_a.py"
+    ) in result.details
+
+
+def test_a_helper_chain_that_reaches_a_test_file_is_related(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/worker_a.py": "from probos.alpha import VALUE\n",
+            "tests/fixtures/worker_b.py": "import tests.fixtures.worker_a\n",
+            "tests/test_user.py": (
+                "import tests.fixtures.worker_b\n\n\ndef test_user():\n    pass\n"
+            ),
+        },
+    )
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 16\n", encoding="utf-8")
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=USER_CONTEXTS),
+        full_nodes=(*FULL_NODES, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert USER_NODE in result.nodes
+
+
+def test_a_file_that_cannot_be_parsed_makes_the_importers_unknown(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(repo, {"scripts/broken.py": "def (\n"})
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 8\n", encoding="utf-8")
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: 1 tracked .py file(s) cannot be read, parsed or resolved "
+        "and may import src/probos/alpha.py, first=scripts/broken.py"
+    ) in result.details
+
+
+def test_the_import_graph_follows_every_import_form(selector: ModuleType) -> None:
+    graph = selector.import_graph(
+        {
+            "src/probos/__init__.py": "",
+            "src/probos/alpha.py": "VALUE = 1\n",
+            "src/probos/pkg/__init__.py": "from . import inner\n",
+            "src/probos/pkg/inner.py": "from ..alpha import VALUE\n",
+            "tests/test_dynamic.py": (
+                "import importlib\n\nMOD = importlib.import_module('probos.alpha')\n"
+            ),
+            "tests/test_plain.py": "import probos.pkg.inner\n",
+            "tests/test_from.py": "from probos import alpha\n",
+            "tests/test_prose.py": "TEXT = 'import probos.alpha'\n",
+            "tests/sub/test_beyond.py": "from ...probos.alpha import VALUE\n",
+            "scripts/broken.py": "def (\n",
+        }
+    )
+    assert graph.importers["src/probos/alpha.py"] == (
+        "src/probos/pkg/inner.py",
+        "tests/test_dynamic.py",
+        "tests/test_from.py",
+    )
+    assert graph.importers["src/probos/pkg/inner.py"] == (
+        "src/probos/pkg/__init__.py",
+        "tests/test_plain.py",
+    )
+    assert graph.importers["src/probos/pkg/__init__.py"] == ("tests/test_plain.py",)
+    assert graph.importers["src/probos/__init__.py"] == (
+        "src/probos/pkg/__init__.py",
+        "src/probos/pkg/inner.py",
+        "tests/test_dynamic.py",
+        "tests/test_from.py",
+        "tests/test_plain.py",
+    )
+    assert graph.unreadable == ("scripts/broken.py",)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "import importlib\n\nMOD = importlib.import_module(name='probos.alpha')\n",
+            id="keyword-name",
+        ),
+        pytest.param(
+            "import importlib\n\nMOD = importlib.import_module('.alpha', package='probos')\n",
+            id="relative-with-package",
+        ),
+        pytest.param("MOD = __import__('probos', fromlist=['alpha'])\n", id="dunder-fromlist"),
+        pytest.param(
+            "MOD = __import__('probos.alpha', None, None, (), 0)\n", id="dunder-level-zero"
+        ),
+    ],
+)
+def test_the_import_graph_resolves_constant_dynamic_imports(
+    selector: ModuleType, source: str
+) -> None:
+    graph = selector.import_graph(
+        {"src/probos/alpha.py": "VALUE = 1\n", "tests/test_dynamic.py": source}
+    )
+    assert graph.importers.get("src/probos/alpha.py", ()) == ("tests/test_dynamic.py",)
+    assert graph.unreadable == ()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "import importlib\n\nMOD = importlib.import_module('.alpha', package=__package__)\n",
+            id="relative-computed-package",
+        ),
+        pytest.param(
+            "MOD = __import__('alpha', globals(), None, (), 1)\n", id="dunder-level-one"
+        ),
+        pytest.param(
+            "NAMES = ['alpha']\nMOD = __import__('probos', fromlist=NAMES)\n",
+            id="dunder-computed-fromlist",
+        ),
+        pytest.param(
+            "import importlib\n\nOPTIONS = {}\n"
+            "MOD = importlib.import_module('probos.alpha', **OPTIONS)\n",
+            id="unpacked-keywords",
+        ),
+        pytest.param(
+            "ARGS = ()\nMOD = __import__('probos.alpha', *ARGS)\n", id="unpacked-arguments"
+        ),
+    ],
+)
+def test_an_unresolvable_constant_dynamic_import_is_doubt(
+    selector: ModuleType, source: str
+) -> None:
+    graph = selector.import_graph(
+        {"src/probos/alpha.py": "VALUE = 1\n", "tests/test_dynamic.py": source}
+    )
+    assert graph.unreadable == ("tests/test_dynamic.py",)
+
+
+def test_a_computed_dynamic_import_name_is_not_followed(selector: ModuleType) -> None:
+    """A computed name is the documented blind spot (the contract's section 16):
+    as doubt it would make every real hop full, through tests/conftest.py."""
+    graph = selector.import_graph(
+        {
+            "src/probos/alpha.py": "VALUE = 1\n",
+            "tests/test_dynamic.py": (
+                "import importlib\n\n\ndef load(name):\n"
+                "    return importlib.import_module(name)\n"
+            ),
+        }
+    )
+    assert "src/probos/alpha.py" not in graph.importers
+    assert graph.unreadable == ()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "from importlib import import_module as load\n\nMOD = load('probos.alpha')\n",
+            id="module-level-alias",
+        ),
+        pytest.param(
+            "from builtins import __import__ as load\n\nMOD = load('probos.alpha')\n",
+            id="builtins-import-alias",
+        ),
+        pytest.param(
+            "import builtins\n\nMOD = builtins.__import__('probos.alpha')\n",
+            id="builtins-attribute",
+        ),
+        pytest.param(
+            "import importlib\n\nMOD = importlib.__import__('probos.alpha')\n",
+            id="importlib-dunder",
+        ),
+        pytest.param(
+            "import importlib\n\nload = importlib.import_module\nMOD = load('probos.alpha')\n",
+            id="assignment-alias",
+        ),
+        pytest.param(
+            "import importlib\nfrom typing import Callable\n\n"
+            "load: Callable[..., object] = importlib.import_module\n"
+            "MOD = load('probos.alpha')\n",
+            id="annotated-alias",
+        ),
+        pytest.param(
+            "import importlib\n\nif (load := importlib.import_module):\n"
+            "    MOD = load('probos.alpha')\n",
+            id="walrus-alias",
+        ),
+        pytest.param(
+            "import importlib\n\n\ndef setup():\n    global module\n"
+            "    module = importlib\n\n\nsetup()\nload = module.import_module\n"
+            "MOD = load('probos.alpha')\n",
+            id="chained-alias",
+        ),
+    ],
+)
+def test_the_import_graph_recognises_every_loader_spelling(
+    selector: ModuleType, source: str
+) -> None:
+    """The closed list of the contract's section 2: three spellings of the
+    builtin loader, and every binding form, followed to a fixpoint."""
+    graph = selector.import_graph(
+        {"src/probos/alpha.py": "VALUE = 1\n", "tests/test_dynamic.py": source}
+    )
+    assert graph.importers.get("src/probos/alpha.py", ()) == ("tests/test_dynamic.py",)
+    assert graph.unreadable == ()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "from importlib import import_module as load\n\nMOD = load('probos.alpha')\n"
+            "\n\ndef unused():\n    from math import floor as load\n    return load(1.5)\n",
+            id="module-loader-function-other",
+        ),
+        pytest.param(
+            "from math import floor as load\n\nVALUE = load(1.5)\n\n\ndef read():\n"
+            "    from importlib import import_module as load\n"
+            "    return load('probos.alpha')\n",
+            id="function-loader-module-other",
+        ),
+        pytest.param(
+            "MOD = __import__('probos.alpha')\n\n\ndef unused():\n"
+            "    from math import floor as __import__\n    return __import__(1.5)\n",
+            id="builtin-shadowed-in-a-function",
+        ),
+    ],
+)
+def test_a_binding_in_another_scope_does_not_hide_a_loader(
+    selector: ModuleType, source: str
+) -> None:
+    graph = selector.import_graph(
+        {"src/probos/alpha.py": "VALUE = 1\n", "tests/test_dynamic.py": source}
+    )
+    assert graph.importers.get("src/probos/alpha.py", ()) == ("tests/test_dynamic.py",)
+    assert graph.unreadable == ()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("from probos.pkg import *\n", id="static-absolute"),
+        pytest.param("from . import *\n", id="static-relative"),
+        pytest.param("from ... import *\n", id="relative-above-the-top"),
+        pytest.param("MOD = __import__('probos.pkg', fromlist=['*'])\n", id="dynamic-wildcard"),
+        pytest.param(
+            "MOD = __import__('probos.pkg', fromlist=['helper', '*'])\n",
+            id="dynamic-wildcard-with-names",
+        ),
+        pytest.param(
+            "from importlib import *\n\nMOD = import_module('probos.alpha')\n",
+            id="star-from-importlib",
+        ),
+    ],
+)
+def test_a_wildcard_import_makes_its_file_doubt(selector: ModuleType, source: str) -> None:
+    """A wildcard loads what the target's ``__all__`` names, which may be a
+    deeper module, or nothing more when the target is not a package (the
+    contract's section 14, PY-2 and PY-4): the file may import anything."""
+    graph = selector.import_graph(
+        {
+            "src/probos/__init__.py": "",
+            "src/probos/alpha.py": "VALUE = 1\n",
+            "src/probos/pkg/__init__.py": "__all__ = ['helper']\n",
+            "src/probos/pkg/helper.py": "VALUE = 2\n",
+            "tests/test_star.py": source,
+        }
+    )
+    assert graph.unreadable == ("tests/test_star.py",)
+
+
+def test_a_wildcard_importer_fails_broad(selector: ModuleType, tmp_path: Path) -> None:
+    """A wildcard is doubt through ``select`` too: the hop of a changed
+    helper cannot be bounded, so the run is full (round 3, R3-F1, R3-F2)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/__init__.py": "__all__ = ['helper']\n",
+            "tests/fixtures/helper.py": "HELP = 1\n",
+            "tests/test_user.py": (
+                "from tests.fixtures.helper import HELP\n\n\n"
+                "def test_user():\n    assert HELP\n"
+            ),
+            "tests/test_dyn.py": (
+                "from tests.fixtures import *\n\n\ndef test_dyn():\n    assert helper.HELP\n"
+            ),
+        },
+    )
+    (repo / "tests" / "fixtures" / "helper.py").write_text("HELP = 2\n", encoding="utf-8")
+    dyn = "tests/test_dyn.py::test_dyn"
+    contexts = {**USER_CONTEXTS, "tests.test_dyn.test_dyn": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, dyn, USER_NODE),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: 1 tracked .py file(s) cannot be read, parsed or resolved "
+        "and may import tests/fixtures/helper.py, first=tests/test_dyn.py"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    ("extra", "ambiguous", "kept"),
+    [
+        pytest.param(
+            {"src/probos/plain.py": "child = 1\n"},
+            ("src/probos/plain/child.py",),
+            ("src/probos/plain.py",),
+            id="module-beside-directory",
+        ),
+        pytest.param(
+            {"src/probos/plain.py": "child = 1\n", "src/probos/plain/__init__.py": ""},
+            (
+                "src/probos/plain.py",
+                "src/probos/plain/__init__.py",
+                "src/probos/plain/child.py",
+            ),
+            (),
+            id="module-beside-package",
+        ),
+        pytest.param(
+            {"src/probos/plain/__init__.py": ""},
+            (),
+            ("src/probos/plain/__init__.py", "src/probos/plain/child.py"),
+            id="package-alone",
+        ),
+    ],
+)
+def test_a_name_the_graph_cannot_place_is_no_target(
+    selector: ModuleType,
+    extra: dict[str, str],
+    ambiguous: tuple[str, ...],
+    kept: tuple[str, ...],
+) -> None:
+    """Beside a directory, ``plain.py`` is a module and ``child`` its
+    attribute, so ``plain/child.py`` is not loaded (PY-3, PY-13); beside a
+    package, the package is loaded, not ``plain.py``, and ``plain/child.py``
+    loads as its submodule (PY-5, PY-16). The graph does not decide either:
+    an ambiguous name is no target, and its files are listed in
+    ``ambiguous``. A package alone is not ambiguous (the control)."""
+    graph = selector.import_graph(
+        {
+            "src/probos/__init__.py": "",
+            "src/probos/plain/child.py": "VALUE = 1\n",
+            **extra,
+            "tests/test_plain.py": "from probos.plain import child\n",
+        }
+    )
+    for target in ambiguous:
+        assert target not in graph.importers
+    for target in kept:
+        assert graph.importers[target] == ("tests/test_plain.py",)
+    assert graph.unreadable == ()
+    assert graph.ambiguous == ambiguous
+
+
+def test_a_change_to_a_file_under_a_same_named_module_fails_broad(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """``tests/fixtures/plain.py`` is not a package, so its importer loads no
+    ``plain/child.py`` (PY-3, PY-13). The child's name is ambiguous, so the
+    run is full by doubt, the ambiguous detail, not by the invariant (round
+    3, R3-F1's static twin; round 4 brake)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/plain.py": "child = 1\n",
+            "tests/fixtures/plain/child.py": "VALUE = 1\n",
+            "tests/test_plain.py": (
+                "from tests.fixtures.plain import child\n\n\n"
+                "def test_plain():\n    assert child\n"
+            ),
+        },
+    )
+    (repo / "tests" / "fixtures" / "plain" / "child.py").write_text(
+        "VALUE = 2\n", encoding="utf-8"
+    )
+    plain = "tests/test_plain.py::test_plain"
+    contexts = {**BASE_CONTEXTS, "tests.test_plain.test_plain": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, plain),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: 1 tracked .py file(s) have an ambiguous dotted name "
+        "(two files share it, or a proper prefix of it names a file that is not "
+        "an __init__.py), so every hop is doubt, including "
+        "tests/fixtures/plain/child.py, first=tests/fixtures/plain/child.py"
+    ) in result.details
+
+
+def test_a_measured_file_under_an_ambiguous_name_fails_broad(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """``plain/child.py`` beside ``plain.py`` and ``plain/__init__.py``: the
+    package wins, so ``from probos.plain.child import VALUE`` loads the child
+    (PY-5, PY-16), and ``test_constant`` depends on it. The child's map
+    context is evidence, but not all of it: while any tracked file is
+    ambiguous every hop is doubt, so the run is full (round 4, R4-F1, the
+    reviewer's scenario)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "src/probos/__init__.py": "",
+            "src/probos/plain.py": "WHO = 'file'\n",
+            "src/probos/plain/__init__.py": "",
+            "src/probos/plain/child.py": "VALUE = 1\n",
+            "tests/test_plainfn.py": "def test_fn():\n    pass\n",
+            "tests/test_plain.py": (
+                "from probos.plain.child import VALUE\n\n\n"
+                "def test_constant():\n    assert VALUE == 1\n"
+            ),
+        },
+    )
+    (repo / "src" / "probos" / "plain" / "child.py").write_text(
+        "VALUE = 2\n", encoding="utf-8"
+    )
+    contexts = {
+        **BASE_CONTEXTS,
+        "tests.test_plainfn.test_fn": ("src/probos/plain/child.py",),
+        "tests.test_plain.test_constant": ("src/probos/beta.py",),
+    }
+    measured = (
+        "src/probos/alpha.py",
+        "src/probos/beta.py",
+        "src/probos/movable.py",
+        "src/probos/runtime.py",
+        "src/probos/plain/child.py",
+    )
+    full = (
+        *FULL_NODES,
+        "tests/test_plainfn.py::test_fn",
+        "tests/test_plain.py::test_constant",
+    )
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts, measured_files=measured),
+        full_nodes=full,
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert result.nodes == tuple(sorted(full))
+    assert (
+        "unknown-module: 3 tracked .py file(s) have an ambiguous dotted name "
+        "(two files share it, or a proper prefix of it names a file that is not "
+        "an __init__.py), so every hop is doubt, including "
+        "src/probos/plain/child.py, first=src/probos/plain.py"
+    ) in result.details
+
+
+def test_an_ambiguous_name_elsewhere_makes_every_hop_doubt(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """The doubt is global: an ambiguous name anywhere in the tree (here
+    ``tests/fixtures/plain/child.py`` under the module file
+    ``tests/fixtures/plain.py``) makes the hop of an unrelated, unambiguous
+    measured module full (round 4 brake; blind spot 12 closed). Without the
+    two fixture files the same edit reads ``selected``
+    (``test_an_edit_to_a_measured_module_hops_to_the_test_files_that_import_it``
+    ``[constant]``)."""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "src/probos/alpha.py": ALPHA_WITH_BODY,
+            "tests/test_user.py": USER_TEST,
+            "tests/fixtures/plain.py": "child = 1\n",
+            "tests/fixtures/plain/child.py": "VALUE = 1\n",
+        },
+    )
+    (repo / "src" / "probos" / "alpha.py").write_text(
+        "VALUE = 2\n\n\ndef value():\n    return VALUE\n\n\n"
+        "def other():\n    return VALUE\n\n\nSNAPSHOT = value()\n",
+        encoding="utf-8",
+    )
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=USER_CONTEXTS),
+        full_nodes=(*FULL_NODES, USER_NODE),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("unknown-module",)
+    assert (
+        "unknown-module: 1 tracked .py file(s) have an ambiguous dotted name "
+        "(two files share it, or a proper prefix of it names a file that is not "
+        "an __init__.py), so every hop is doubt, including src/probos/alpha.py, "
+        "first=tests/fixtures/plain/child.py"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    "importer",
+    [
+        pytest.param(
+            "from builtins import __import__ as load\n\n"
+            "MOD = load('tests.fixtures.helper', fromlist=['HELP'])\n\n\n"
+            "def test_dyn():\n    assert MOD.HELP\n",
+            id="builtin-loader-alias",
+        ),
+        pytest.param(
+            "from importlib import import_module as load\n\n"
+            "MOD = load('tests.fixtures.helper')\n\n\n"
+            "def unused():\n    from math import floor as load\n    return load(1.5)\n\n\n"
+            "def test_dyn():\n    assert MOD.HELP\n",
+            id="scope-local-alias",
+        ),
+    ],
+)
+def test_a_loader_alias_importer_is_selected(
+    selector: ModuleType, tmp_path: Path, importer: str
+) -> None:
+    """Round 2's two loader gaps, through ``select``: each importer is
+    selected. (Round 2's wildcard case is now doubt: the wildcard select
+    test above.)"""
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(
+        repo,
+        {
+            "tests/fixtures/__init__.py": "",
+            "tests/fixtures/helper.py": "HELP = 1\n",
+            "tests/test_user.py": (
+                "from tests.fixtures.helper import HELP\n\n\n"
+                "def test_user():\n    assert HELP\n"
+            ),
+            "tests/test_dyn.py": importer,
+        },
+    )
+    (repo / "tests" / "fixtures" / "helper.py").write_text("HELP = 2\n", encoding="utf-8")
+    dyn = "tests/test_dyn.py::test_dyn"
+    contexts = {**USER_CONTEXTS, "tests.test_dyn.test_dyn": ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, dyn, USER_NODE),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == ("tests/test_alpha.py::test_three", dyn, USER_NODE)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "import functools\nimport importlib\n\n"
+            "MOD = functools.partial(importlib.import_module, 'probos.alpha')()\n",
+            id="partial",
+        ),
+        pytest.param(
+            "import importlib\n\nMODS = list(map(importlib.import_module, ['probos.alpha']))\n",
+            id="map",
+        ),
+        pytest.param(
+            "import importlib\n\nMOD = getattr(importlib, 'import_module')('probos.alpha')\n",
+            id="getattr",
+        ),
+        pytest.param(
+            "import builtins\n\nreal_import = builtins.__import__\n\n\n"
+            "def fake(name, *args, **kwargs):\n    return real_import(name, *args, **kwargs)\n",
+            id="save-and-wrap",
+        ),
+    ],
+)
+def test_a_loader_reference_that_is_not_a_call_head_is_not_followed(
+    selector: ModuleType, source: str
+) -> None:
+    """The contract's blind spot 8: no edge and no doubt. ``save-and-wrap`` is
+    the shape of the tree's five such references; as doubt they would make
+    every real hop full."""
+    graph = selector.import_graph(
+        {"src/probos/alpha.py": "VALUE = 1\n", "tests/test_dynamic.py": source}
+    )
+    assert "src/probos/alpha.py" not in graph.importers
+    assert graph.unreadable == ()
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        ("src/probos/alpha.py", "probos.alpha"),
+        ("src/probos/pkg/__init__.py", "probos.pkg"),
+        ("tests/fixtures/helper.py", "tests.fixtures.helper"),
+        ("tests/ablation/sigma-x.py", "tests.ablation.sigma-x"),
+        ("tests/test_group.test_nested.py", None),
+        ("README.md", None),
+    ],
+)
+def test_module_name_is_the_name_python_imports(
+    selector: ModuleType, path: str, name: str | None
+) -> None:
+    assert selector.module_name(path) == name
+
+
+def test_a_test_added_since_the_capture_is_selected_not_unaccounted(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    _commit_main(repo, {"tests/test_new.py": "def test_new():\n    pass\n"})
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 9\n", encoding="utf-8")
+    new = "tests/test_new.py::test_new"
+    result = _select(
+        selector, repo, _map(selector, repo, head), full_nodes=(*FULL_NODES, new)
+    )
+    assert result.verdict == "selected"
+    assert result.reasons == ()
+    assert new in result.nodes
+
+
+def test_contexts_of_a_test_file_deleted_since_the_capture_are_dropped(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    head = _commit_main(repo, {"tests/test_gone.py": "def test_vanished():\n    pass\n"})
+    _commit_main(repo, {"tests/test_gone.py": None})
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 10\n", encoding="utf-8")
+    contexts = {**BASE_CONTEXTS, "tests.test_gone.test_vanished": ("src/probos/alpha.py",)}
+    result = _select(selector, repo, _map(selector, repo, head, contexts=contexts))
+    assert result.verdict == "selected"
+    assert "uncontexted-test" not in result.reasons
+
+
+def test_a_context_another_test_file_may_own_is_not_dropped(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    _commit_main(repo, {"tests/test_group.py": "def test_group():\n    pass\n"})
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 15\n", encoding="utf-8")
+    group = "tests/test_group.py::test_group"
+    kept = "tests/test_group.test_nested.py::test_kept"
+    contexts = {
+        **BASE_CONTEXTS,
+        "tests.test_group.test_nested.test_kept": ("src/probos/beta.py",),
+        "tests.test_group.test_nested.test_optional": ("src/probos/beta.py",),
+    }
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, group, kept),
+    )
+    assert result.verdict == "fail-broad"
+    assert result.reasons == ("uncontexted-test",)
+    assert (
+        "uncontexted-test: 1 map context(s) resolve to no collected node, "
+        "first=tests.test_group.test_nested.test_optional"
+    ) in result.details
+
+
+@pytest.mark.parametrize(
+    ("context", "owner"),
+    [
+        pytest.param("tests.test_a.test_x", "tests/test_a.py", id="one-owner"),
+        pytest.param("tests.test_a.test_nested.test_x", None, id="two-owners"),
+        pytest.param("tests.test_b.test_x", None, id="no-owner"),
+    ],
+)
+def test_context_owner(selector: ModuleType, context: str, owner: str | None) -> None:
+    files = ("tests/test_a.py", "tests/test_a.test_nested.py")
+    assert selector.context_owner(context, files) == owner
+
+
+@pytest.mark.parametrize(("limit", "stale"), [(1, True), (2, False)])
+def test_the_drift_limit(
+    selector: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    stale: bool,
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    _commit_main(
+        repo,
+        {
+            "tests/test_new_a.py": "def test_a():\n    pass\n",
+            "tests/test_new_b.py": "def test_b():\n    pass\n",
+        },
+    )
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 11\n", encoding="utf-8")
+    monkeypatch.setattr(selector, "DRIFT_LIMIT", limit)
+    nodes = ("tests/test_new_a.py::test_a", "tests/test_new_b.py::test_b")
+    result = _select(
+        selector, repo, _map(selector, repo, head), full_nodes=(*FULL_NODES, *nodes)
+    )
+    if stale:
+        assert result.reasons == ("map-stale",)
+        assert (
+            f"map-stale: 2 test files changed since the map's base {head}, more "
+            "than 1; first=tests/test_new_a.py"
+        ) in result.details
+    else:
+        assert result.verdict == "selected"
+        assert set(nodes) <= set(result.nodes)
+
+
+def test_an_unreadable_drift_listing_is_map_stale(
+    selector: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 12\n", encoding="utf-8")
+    monkeypatch.setattr(
+        selector,
+        "drift_test_files",
+        lambda repo_root, map_base: ((), "git diff boom failed: refused"),
+    )
+    result = _select(selector, repo, _map(selector, repo, head))
+    assert result.reasons == ("map-stale",)
+    assert "map-stale: git diff boom failed: refused" in result.details
+
+
+def test_drift_test_files_reports_a_failed_listing(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    missing = "0" * 40
+    files, error = selector.drift_test_files(repo, missing)
+    assert files == ()
+    assert error.startswith(f"git diff {missing} failed: ")
+
+
+def test_the_smoke_set_joins_every_selected_run(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_repo(tmp_path)
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 13\n", encoding="utf-8")
+    first = selector.SMOKE_TEST_FILES[0]
+    smoke = f"{first}::test_smoke"
+    context = f"{first[: -len('.py')].replace('/', '.')}.test_smoke"
+    contexts = {**BASE_CONTEXTS, context: ("src/probos/beta.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, contexts=contexts),
+        full_nodes=(*FULL_NODES, smoke),
+    )
+    assert result.verdict == "selected"
+    assert smoke in result.nodes
+
+
+def test_the_smoke_set_is_small_and_names_existing_test_files(
+    selector: ModuleType,
+) -> None:
+    files = selector.SMOKE_TEST_FILES
+    assert 1 <= len(files) <= 10
+    assert list(files) == sorted(set(files))
+    for name in files:
+        assert selector.is_test_file(name), name
+        assert (REPO_ROOT / name).is_file(), name
 
 
 # ---------------------------------------------------------------------------

@@ -362,6 +362,45 @@ _GLOB_CHARACTERS = "*?["
 #: piece; as evidence it would let any of them stand in for the real reader.
 _MIN_PREFIX_SEGMENTS = 2
 
+#: AD-1391 S1c1 (#1968): test files every selected run includes. They load the
+#: configuration and the event types, which a regression anywhere tends to
+#: break first. ``tests/test_runtime.py`` stays out: it builds a real runtime
+#: per test (about 180 s serial, measured 2026-12-02), and runtime and startup
+#: edits already run full (the hub patterns in ``BLAST_RADIUS_PATTERNS``).
+#: ``tests/test_ad1270f_impact_selector.py`` pins that there are at most ten
+#: and that each is an existing test file.
+SMOKE_TEST_FILES: tuple[str, ...] = (
+    "tests/test_config.py",
+    "tests/test_events.py",
+)
+#: AD-1391 S1c1: test files changed since the map's base (the drift set) are
+#: always selected. Above this many, the map is too old to select from
+#: (``map-stale``).
+DRIFT_LIMIT = 150
+#: AD-1391 S1c1: each dynamic-import callee's parameters, in order (the same
+#: two callees as ``DYNAMIC_IMPORT_CALLEES``).
+_DYNAMIC_IMPORT_PARAMETERS: dict[str, tuple[str, ...]] = {
+    "importlib.import_module": ("name", "package"),
+    "__import__": ("name", "globals", "locals", "fromlist", "level"),
+}
+#: AD-1391 S1c1: every spelling the import graph reads as a loader call, once
+#: the call's head is resolved through the file's bindings
+#: (``loader_bindings``), and the callee whose parameters it takes. The
+#: builtin loader has three spellings; ``importlib.__import__`` is
+#: ``importlib._bootstrap.__import__``, not the builtin object, and takes the
+#: same parameters. Any other way to reach a loader is a blind spot of the
+#: contract.
+#: Graph-only: ``dynamic_import_sites`` keeps ``DYNAMIC_IMPORT_CALLEES``.
+_GRAPH_LOADERS: dict[str, str] = {
+    "importlib.import_module": "importlib.import_module",
+    "__import__": "__import__",
+    "builtins.__import__": "__import__",
+    "importlib.__import__": "__import__",
+}
+#: AD-1391 S1c1: the modules that hold a loader, through which an assignment
+#: may reach one (``module = importlib`` then ``module.import_module``).
+_GRAPH_LOADER_HOSTS: frozenset[str] = frozenset({"importlib", "builtins"})
+
 
 # ---------------------------------------------------------------------------
 # Primitives
@@ -1002,6 +1041,391 @@ def data_paths(paths: Iterable[str]) -> tuple[str, ...]:
 
 
 # ---------------------------------------------------------------------------
+# One hop of importers, the drift set (AD-1391 S1c1)
+# ---------------------------------------------------------------------------
+
+
+def module_name(path: str) -> str | None:
+    """The dotted name a tracked ``.py`` path is imported as: ``src/``
+    dropped, ``__init__`` naming its package. A part need not be an
+    identifier (``import_module("tests.test_support-lib")`` imports
+    ``tests/test_support-lib.py``); ``None`` when a part is empty or holds a
+    dot, which no dotted name can reach."""
+    if not path.endswith(".py"):
+        return None
+    parts = path[: -len(".py")].split("/")
+    if parts[0] == "src":
+        parts = parts[1:]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    if not parts or any(not part or "." in part for part in parts):
+        return None
+    return ".".join(parts)
+
+
+def resolve_relative(module: str, level: int, package: str) -> str | None:
+    """The absolute name of ``module`` imported ``level`` dots up from
+    ``package``, as Python resolves it (``level`` 0: ``module`` itself).
+    ``None`` when the import climbs above the top-level package, or has no
+    package to climb from, which Python refuses."""
+    if not level:
+        return module
+    parts = package.split(".") if package else []
+    if level > len(parts):
+        return None
+    kept = parts[: len(parts) - (level - 1)]
+    return ".".join([*kept, module] if module else kept)
+
+
+def dynamic_import_names(call: ast.Call, callee: str) -> set[str] | None:
+    """The dotted names one loader call imports; ``callee`` is a value of
+    ``_GRAPH_LOADERS``.
+
+    Empty when the name is computed: no static graph can follow it (the
+    contract's blind spot 6). ``None`` when the name is a constant but the
+    call cannot be resolved exactly (an unpacked argument, an unknown
+    keyword, or a computed ``package``, ``fromlist`` or ``level``), or when
+    a constant ``fromlist`` holds ``"*"``: a wildcard loads what the
+    package's ``__all__`` names, which may be a deeper module. The file may
+    then import anything.
+    """
+    parameters = _DYNAMIC_IMPORT_PARAMETERS[callee]
+    bound: dict[str, ast.expr] = dict(zip(parameters, call.args))
+    bound.update(
+        (keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg
+    )
+    name = bound.get("name")
+    if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+        return set()
+    if any(isinstance(argument, ast.Starred) for argument in call.args) or any(
+        keyword.arg not in parameters for keyword in call.keywords
+    ):
+        return None
+    if callee == "importlib.import_module":
+        if not name.value.startswith("."):
+            return {name.value}
+        anchor = bound.get("package")
+        if not (isinstance(anchor, ast.Constant) and isinstance(anchor.value, str)):
+            return None
+        module = name.value.lstrip(".")
+        resolved = resolve_relative(module, len(name.value) - len(module), anchor.value)
+        return None if resolved is None else {resolved}
+    level = bound.get("level")
+    if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+        return None
+    listed = bound.get("fromlist")
+    if listed is None or (isinstance(listed, ast.Constant) and listed.value is None):
+        return {name.value}
+    elements = listed.elts if isinstance(listed, (ast.List, ast.Tuple)) else None
+    items = [
+        item.value
+        for item in elements or ()
+        if isinstance(item, ast.Constant) and isinstance(item.value, str)
+    ]
+    if elements is None or len(items) != len(elements):
+        return None
+    if "*" in items:
+        return None
+    return {name.value, *(f"{name.value}.{item}" for item in items)}
+
+
+def _spellings(rendered: str, bindings: dict[str, set[str]]) -> set[str]:
+    """Every dotted name the rendered reference ``rendered`` may stand for:
+    as written (a builtin, or a scope without a binding) and through each
+    binding of its head."""
+    head, _, tail = rendered.partition(".")
+    return {
+        f"{target}.{tail}" if tail else target
+        for target in {head, *bindings.get(head, ())}
+    }
+
+
+def loader_bindings(tree: ast.AST) -> dict[str, set[str]]:
+    """Every target each name in ``tree`` may be bound to, in any scope
+    (AD-1391 S1c1). A may-analysis: a name bound in two scopes keeps both,
+    so a binding in a function that never runs cannot hide a loader.
+
+    The binding forms, a closed list: ``import a.b`` (binds ``a``) and
+    ``import a.b as c``; an absolute ``from m import n [as c]``; and
+    ``NAME = ref``, ``NAME: T = ref`` and ``(NAME := ref)`` with a dotted
+    ``ref`` that may be a loader or a loader's module
+    (``_GRAPH_LOADER_HOSTS``), followed through each other to a fixpoint.
+    ``from m import *`` binds nothing a call head can name (its entry is
+    ``"*"``), and :func:`imported_names` makes its file doubt. Any other way
+    to reach a loader (an argument, ``getattr``, a tuple target, a
+    parameter, a re-export) is a blind spot of the contract.
+    """
+    bindings: dict[str, set[str]] = {}
+    assigned: list[tuple[str, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                bindings.setdefault(local, set()).add(
+                    alias.name if alias.asname else local
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                bindings.setdefault(alias.asname or alias.name, set()).add(
+                    f"{node.module}.{alias.name}"
+                )
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            rendered = "" if node.value is None else render_callee(node.value)
+            if rendered:
+                assigned.extend(
+                    (target.id, rendered)
+                    for target in targets
+                    if isinstance(target, ast.Name)
+                )
+    # Each pass adds a loader or a loader's module to some name, a finite set,
+    # so the fixpoint ends.
+    grew = True
+    while grew:
+        grew = False
+        for local, rendered in assigned:
+            for spelling in _spellings(rendered, bindings):
+                relevant = spelling in _GRAPH_LOADERS or spelling in _GRAPH_LOADER_HOSTS
+                if relevant and spelling not in bindings.get(local, ()):
+                    bindings.setdefault(local, set()).add(spelling)
+                    grew = True
+    return bindings
+
+
+def imported_names(source: str, package: str) -> set[str] | None:
+    """Every dotted name ``source`` imports, by AST: ``import``, ``from``
+    (relative ones resolved against ``package``), and loader calls: a call
+    whose head may stand for a spelling in ``_GRAPH_LOADERS`` through any
+    binding :func:`loader_bindings` finds (:func:`dynamic_import_names`).
+    ``None`` when it cannot be parsed, when it holds a wildcard import
+    (``from m import *``, absolute or relative: it loads what ``m``'s
+    ``__all__`` names, which may be a deeper module, or nothing more when
+    ``m`` is not a package), or when a loader call with a constant name
+    cannot be resolved exactly: the file may then import anything. A name in
+    a string, a comment or a docstring is never an import."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    bindings = loader_bindings(tree)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if any(alias.name == "*" for alias in node.names):
+                return None
+            base = resolve_relative(node.module or "", node.level, package)
+            if not base:
+                continue
+            found.add(base)
+            found.update(f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Call):
+            spellings = _spellings(render_callee(node.func), bindings)
+            callees = {_GRAPH_LOADERS[s] for s in spellings if s in _GRAPH_LOADERS}
+            for callee in sorted(callees):
+                names = dynamic_import_names(node, callee)
+                if names is None:
+                    return None
+                found.update(names)
+    return found
+
+
+@dataclass(frozen=True)
+class ImportGraph:
+    """Which tracked ``.py`` files import which (AD-1391 S1c1).
+
+    ``importers`` maps a file to the files that import it, or a module under
+    it; ``unreadable`` lists the files that could not be read or parsed, or
+    that call ``import_module`` or ``__import__`` with a constant name the
+    graph cannot resolve exactly. Each of those may import anything.
+    ``ambiguous`` lists the files whose dotted name is ambiguous
+    (:func:`import_graph`): no edge targets them, and :func:`select` makes
+    every hop doubt while any is listed.
+    """
+
+    importers: dict[str, tuple[str, ...]]
+    unreadable: tuple[str, ...]
+    ambiguous: tuple[str, ...]
+
+
+def import_graph(files: dict[str, str | None]) -> ImportGraph:
+    """An :class:`ImportGraph` from each tracked ``.py`` file's text (``None``
+    when unreadable). Pure: :func:`build_import_graph` feeds it the working
+    tree. Importing ``a.b.c`` runs ``a`` and ``a.b`` too, so every prefix that
+    is a tracked module is an edge.
+
+    A dotted name is ambiguous when two or more tracked files have it, or
+    when a proper prefix of it is the name of a tracked file that is not an
+    ``__init__.py`` (``plain/child.py`` beside ``plain.py``). The graph does
+    not decide what Python loads for such a name: the name is no target,
+    and every file that has it is listed in ``ambiguous``, so :func:`select`
+    makes every hop doubt while any is listed, whatever other evidence a
+    path has. As an importer such a file is read as before, its relative
+    imports against its own name; the global doubt covers any edge that
+    reading gets wrong."""
+    owners: dict[str, list[str]] = {}
+    for path in sorted(files):
+        name = module_name(path)
+        if name is not None:
+            owners.setdefault(name, []).append(path)
+    regular = {
+        name
+        for name, paths in owners.items()
+        if any(not path.endswith("/__init__.py") for path in paths)
+    }
+    ambiguous_names = {
+        name
+        for name, paths in owners.items()
+        if len(paths) > 1
+        or any(
+            ".".join(name.split(".")[:count]) in regular
+            for count in range(1, name.count(".") + 1)
+        )
+    }
+    modules = {
+        name: paths[0]
+        for name, paths in owners.items()
+        if name not in ambiguous_names
+    }
+    ambiguous = tuple(
+        sorted(path for name in ambiguous_names for path in owners[name])
+    )
+    edges: dict[str, set[str]] = {}
+    unreadable: list[str] = []
+    for path in sorted(files):
+        source = files[path]
+        name = module_name(path) or ""
+        package = name if path.endswith("/__init__.py") else name.rpartition(".")[0]
+        names = None if source is None else imported_names(source, package)
+        if names is None:
+            unreadable.append(path)
+            continue
+        for dotted in names:
+            parts = dotted.split(".")
+            for count in range(1, len(parts) + 1):
+                target = modules.get(".".join(parts[:count]))
+                if target is not None and target != path:
+                    edges.setdefault(target, set()).add(path)
+    return ImportGraph(
+        importers={target: tuple(sorted(found)) for target, found in edges.items()},
+        unreadable=tuple(unreadable),
+        ambiguous=ambiguous,
+    )
+
+
+def build_import_graph(repo_root: Path) -> ImportGraph | None:
+    """The import graph of the working tree's tracked ``.py`` files, or
+    ``None`` when git cannot list them. Reads every tracked ``.py`` file, so
+    :func:`select` builds it only when a change needs a hop."""
+    tracked = tracked_files(repo_root)
+    if tracked is None:
+        return None
+    files: dict[str, str | None] = {}
+    for name in tracked:
+        if not name.endswith(".py"):
+            continue
+        target = repo_root / name
+        if not target.is_file():
+            continue  # deleted in the working tree: it imports nothing there
+        try:
+            files[name] = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            files[name] = None
+    return import_graph(files)
+
+
+def importer_nodes(
+    path: str,
+    graph: ImportGraph,
+    *,
+    measured: set[str],
+    files_to_contexts: dict[str, tuple[str, ...]],
+    context_index: dict[str, tuple[str, ...]],
+    nodes_by_file: dict[str, tuple[str, ...]],
+) -> tuple[set[str], tuple[str, ...]]:
+    """The nodes one hop of importers of ``path`` selects, and the importers
+    that cannot be related to tests.
+
+    A test file selects its own nodes; a ``conftest.py`` every node under its
+    directory; a module the map measures its map contexts. A ``tests/``
+    helper is followed to the files that import it. A helper from which no
+    importer other than a helper can be reached through helpers (nothing
+    imports it, or only helpers that lead nowhere, as in a closed import
+    cycle) cannot be related: it may be run by path. Any other importer (a
+    script, a module the map does not measure) cannot be related.
+    """
+    nodes: set[str] = set()
+    unrelated: set[str] = set()
+    helpers: dict[str, tuple[str, ...]] = {}
+    seen = {path}
+    pending = list(graph.importers.get(path, ()))
+    while pending:
+        importer = pending.pop()
+        if importer in seen:
+            continue
+        seen.add(importer)
+        if is_test_file(importer):
+            nodes.update(nodes_by_file.get(importer, ()))
+        elif importer.rsplit("/", 1)[-1] == "conftest.py":
+            folder = importer.rpartition("/")[0]
+            prefix = f"{folder}/" if folder else ""
+            for name, found in nodes_by_file.items():
+                if name.startswith(prefix):
+                    nodes.update(found)
+        elif importer.startswith("tests/"):
+            helpers[importer] = graph.importers.get(importer, ())
+            pending.extend(helpers[importer])
+        elif importer in measured:
+            for context in files_to_contexts.get(importer, ()):
+                nodes.update(context_index.get(context, ()))
+        else:
+            unrelated.add(importer)
+    # A helper leads somewhere when one of its importers is not a helper, or
+    # is a helper that leads somewhere; the rest may only be run by path.
+    leading: set[str] = set()
+    grew = True
+    while grew:
+        grew = False
+        for helper, ups in helpers.items():
+            if helper not in leading and any(
+                up in leading or up not in helpers for up in ups
+            ):
+                leading.add(helper)
+                grew = True
+    unrelated.update(set(helpers) - leading)
+    return nodes, tuple(sorted(unrelated))
+
+
+def drift_test_files(repo_root: Path, map_base: str) -> tuple[tuple[str, ...], str]:
+    """Test files changed between the map's base and the working tree (the
+    drift set), and an error. An error is doubt, never "no drift"."""
+    completed = _git(repo_root, "diff", "--name-only", "--no-renames", "-z", map_base)
+    if completed is None or completed.returncode != 0:
+        detail = "git is unavailable" if completed is None else completed.stderr.strip()
+        return (), f"git diff {map_base} failed: {detail or 'unknown error'}"
+    names = {
+        name.replace("\\", "/")
+        for name in (completed.stdout or "").split("\0")
+        if name
+    }
+    return tuple(sorted(name for name in names if is_test_file(name))), ""
+
+
+def context_owner(context: str, test_files: Iterable[str]) -> str | None:
+    """The one file of ``test_files`` whose dotted name (as
+    :func:`context_for_node` writes it) prefixes ``context``, or ``None`` when
+    none does or several do: ``tests/test_a.py`` and ``tests/test_a.b.py``
+    both prefix ``tests.test_a.b.test_x``, so its owner is unknown."""
+    owners = [
+        name
+        for name in test_files
+        if context.startswith(f"{name[: -len('.py')].replace('/', '.')}.")
+    ]
+    return owners[0] if len(owners) == 1 else None
+
+
+# ---------------------------------------------------------------------------
 # Seam manifest input
 # ---------------------------------------------------------------------------
 
@@ -1423,15 +1847,16 @@ def select(
             continue
         if path in measured:
             continue
-        if path.startswith("tests/") and path.endswith(".py"):
+        if path.startswith(("tests/", _MEASURED_SOURCE_PREFIX)):
+            # AD-1391 S1c1: a test-side file, or a module the map does not
+            # measure (added, or run by no test at the capture), is related by
+            # one hop of importers below; with none it resolves to zero tests
+            # and the invariant fails the run broad.
             continue
         reasons.add("unknown-module")
-        if path.startswith(_MEASURED_SOURCE_PREFIX) and path.endswith(".py"):
-            details.append(f"unknown-module: {path} is absent from the map")
-        else:
-            details.append(
-                f"unknown-module: {path} cannot be related to any test by the map"
-            )
+        details.append(
+            f"unknown-module: {path} cannot be related to any test by the map"
+        )
 
     for entry in entries:
         if entry.status == "D" or not entry.path.endswith(".py"):
@@ -1471,16 +1896,41 @@ def select(
                 data_evidence[path] = disposition.evidence
 
     context_index = build_context_index(full)
+    grouped: dict[str, list[str]] = {}
+    for node in full:
+        grouped.setdefault(node.split("::", 1)[0], []).append(node)
+    files_nodes = {name: tuple(found) for name, found in grouped.items()}
+
+    # AD-1391 S1c1: the drift set. A test file changed since the map's base has
+    # nodes the map cannot know and contexts that may no longer resolve: its
+    # nodes are always selected, and a context it alone owns is not evidence.
+    drift: tuple[str, ...] = ()
+    if "map-base-unknown" not in reasons:
+        drift, drift_error = drift_test_files(repo_root, test_map.base_commit)
+        if drift_error:
+            reasons.add("map-stale")
+            details.append(f"map-stale: {drift_error}")
+        elif len(drift) > DRIFT_LIMIT:
+            reasons.add("map-stale")
+            details.append(
+                f"map-stale: {len(drift)} test files changed since the map's base "
+                f"{test_map.base_commit}, more than {DRIFT_LIMIT}; first={drift[0]}"
+            )
+    drift_set = set(drift)
+    owners = sorted(set(files_nodes) | drift_set)
+    drift_nodes = {node for name in drift for node in files_nodes.get(name, ())}
+
     resolved: set[str] = set()
     unresolvable: list[str] = []
     for context in sorted(test_map.contexts):
         nodes = context_index.get(context)
         if not nodes:
-            unresolvable.append(context)
+            if context_owner(context, owners) not in drift_set:
+                unresolvable.append(context)
         else:
             resolved.update(nodes)
     known_uncontexted = set(test_map.uncontexted_tests)
-    unaccounted = sorted(set(full) - resolved - known_uncontexted)
+    unaccounted = sorted(set(full) - resolved - known_uncontexted - drift_nodes)
     if unresolvable:
         reasons.add("uncontexted-test")
         details.append(
@@ -1505,6 +1955,63 @@ def select(
             f"uncontexted-test: seam manifest: {problem}" for problem in seam_errors
         )
 
+    # AD-1391 S1c1: one hop of importers. Every added or modified test-side
+    # file and src/probos module hops: the map measures src/probos only, and
+    # code that runs at import time, which may call any function, is recorded
+    # under no test context.
+    files_to_contexts = test_map.files_to_contexts()
+    hopping = [
+        entry.path
+        for entry in entries
+        if entry.status in {"A", "M"}
+        and entry.path.endswith(".py")
+        and entry.path.startswith(("tests/", _MEASURED_SOURCE_PREFIX))
+    ]
+    hop_nodes: dict[str, set[str]] = {}
+    if hopping:
+        graph = build_import_graph(repo_root)
+        if graph is None:
+            reasons.add("unknown-module")
+            details.append(
+                "unknown-module: git could not list the tracked files, so the "
+                f"importers of {hopping[0]} are unknown"
+            )
+        elif graph.unreadable:
+            reasons.add("unknown-module")
+            details.append(
+                f"unknown-module: {len(graph.unreadable)} tracked .py file(s) "
+                f"cannot be read, parsed or resolved and may import {hopping[0]}, "
+                f"first={graph.unreadable[0]}"
+            )
+        elif graph.ambiguous:
+            # A name the graph does not place leaves no hop vouched for: doubt,
+            # whatever contexts a changed path has (round 4, R4-F1).
+            reasons.add("unknown-module")
+            details.append(
+                f"unknown-module: {len(graph.ambiguous)} tracked .py file(s) "
+                "have an ambiguous dotted name (two files share it, or a proper "
+                "prefix of it names a file that is not an __init__.py), so every "
+                f"hop is doubt, including {hopping[0]}, first={graph.ambiguous[0]}"
+            )
+        else:
+            for path in hopping:
+                found, unrelatable = importer_nodes(
+                    path,
+                    graph,
+                    measured=measured,
+                    files_to_contexts=files_to_contexts,
+                    context_index=context_index,
+                    nodes_by_file=files_nodes,
+                )
+                hop_nodes[path] = found
+                if unrelatable:
+                    reasons.add("unknown-module")
+                    details.append(
+                        f"unknown-module: {path} needs one hop of importers, and "
+                        f"{len(unrelatable)} cannot be related to tests, "
+                        f"first={unrelatable[0]}"
+                    )
+
     if reasons:
         return SelectionResult(
             verdict="fail-broad",
@@ -1518,9 +2025,13 @@ def select(
         )
 
     full_set = set(full)
-    files_to_contexts = test_map.files_to_contexts()
     selected: set[str] = set(known_uncontexted & full_set)
     selected.update(node for node in crossing if node in full_set)
+    # AD-1391 S1c1: the drift set and the smoke set join every selected run.
+    # Neither counts as evidence for a changed path (the invariant below).
+    selected.update(drift_nodes)
+    for name in SMOKE_TEST_FILES:
+        selected.update(files_nodes.get(name, ()))
     unrelated: list[str] = []
     for path in paths:
         if path in neutral:
@@ -1532,7 +2043,8 @@ def select(
         for context in files_to_contexts.get(path, ()):
             found.update(context_index.get(context, ()))
         if path.endswith(".py"):
-            found.update(node for node in full if node.split("::", 1)[0] == path)
+            found.update(files_nodes.get(path, ()))
+            found.update(hop_nodes.get(path, ()))
         else:
             readers = set(data_evidence.get(path, ()))
             found.update(node for node in full if node.split("::", 1)[0] in readers)
