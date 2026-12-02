@@ -48,6 +48,14 @@ SPAWN_EVENTS: frozenset[str] = frozenset(
 #: and no context, is doubt.
 READER_PHASES: frozenset[str] = frozenset({"setup", "run"})
 UNKNOWN_PROGRAM = "?"
+#: Not counted (not in ``SPAWN_EVENTS``) and never recorded: it names the
+#: program of the ``_winapi.CreateProcess`` event that the same frame raises
+#: next on the same thread (S2b D15). ``subprocess`` raises it with the final
+#: executable and command line, then passes those to ``_winapi.CreateProcess``
+#: (CPython 3.12.13 ``Lib/subprocess.py:1534``, ``:1538``); ``multiprocessing``
+#: calls ``_winapi.CreateProcess`` directly, with the interpreter's path as the
+#: application name (``Lib/multiprocessing/popen_spawn_win32.py:75-77``).
+POPEN_EVENT = "subprocess.Popen"
 _SKIPPED_SUFFIXES = (".py", ".pyc", ".pyo", ".pyd", ".pth")
 _SKIPPED_PARTS = frozenset({".git", "__pycache__"})
 _FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | getattr(os, "O_BINARY", 0)
@@ -71,14 +79,23 @@ def first_word(command_line: str) -> str:
 
 def program_name(event: str, args: tuple[object, ...]) -> str:
     """The lower-case base name, without ``.exe``, of the program a spawn event
-    starts; ``?`` when the event does not say."""
+    or ``subprocess.Popen`` names; ``?`` when the event does not say.
+
+    ``_winapi.CreateProcess`` is named by its application name only, never by
+    its command-line argument: on CPython 3.12.13 that argument is not the
+    command line (``Modules/_winapi.c:1240``, ``:1255-1256``; S2b D15)."""
     raw: object = None
     if event == "_winapi.CreateProcess":
-        application = args[0] if args else None
-        command_line = args[1] if len(args) > 1 else None
-        raw = application or (
-            first_word(command_line) if isinstance(command_line, str) else None
-        )
+        raw = args[0] if args and isinstance(args[0], str) else None
+    elif event == POPEN_EVENT:
+        executable = args[0] if args else None
+        command = args[1] if len(args) > 1 else None
+        if executable is not None:
+            raw = executable
+        elif isinstance(command, str):
+            raw = first_word(command)
+        elif isinstance(command, (list, tuple)) and command:
+            raw = command[0]
     elif event == "os.system":
         raw = "cmd"
     elif event == "os.spawn":
@@ -93,6 +110,26 @@ def program_name(event: str, args: tuple[object, ...]) -> str:
     if name.endswith(".exe"):
         name = name[: -len(".exe")]
     return name or UNKNOWN_PROGRAM
+
+
+def spawn_program(event: str, args: tuple[object, ...], caller: object) -> str | None:
+    """The program a spawn event records, or ``None`` for ``subprocess.Popen``,
+    which records nothing and leaves ``(caller, name)`` on this thread.
+
+    The next ``_winapi.CreateProcess`` of the thread always clears it, and
+    takes its name only when its own caller is that same frame object: a
+    ``Popen`` whose process never starts leaves a name no other caller can
+    take. ``caller`` ``None`` (no Python frame) never leaves a name."""
+    if event == POPEN_EVENT:
+        _state.pending = None if caller is None else (caller, program_name(event, args))
+        return None
+    name = program_name(event, args)
+    if event == "_winapi.CreateProcess":
+        pending = getattr(_state, "pending", None)
+        _state.pending = None
+        if pending is not None and pending[0] is caller:
+            name = pending[1]
+    return name
 
 
 def reader_of(context: str) -> str:
@@ -137,7 +174,7 @@ def _write(record: dict[str, object]) -> None:
 
 
 def _hook(event: str, args: tuple[object, ...]) -> None:
-    if event != "open" and event not in SPAWN_EVENTS:
+    if event != "open" and event != POPEN_EVENT and event not in SPAWN_EVENTS:
         return
     if getattr(_state, "busy", False):
         return
@@ -152,7 +189,15 @@ def _hook(event: str, args: tuple[object, ...]) -> None:
                     _seen.add(key)
                     _write({"k": "open", "t": _token, "r": reader, "f": relative})
         else:
-            _write({"k": "spawn", "t": _token, "e": event, "prog": program_name(event, args)})
+            # The audit machinery calls the hook directly, so frame 1 is the
+            # Python code that raised the event.
+            try:
+                caller: object = sys._getframe(1)
+            except ValueError:
+                caller = None
+            program = spawn_program(event, args, caller)
+            if program is not None:
+                _write({"k": "spawn", "t": _token, "e": event, "prog": program})
     except Exception as exc:
         # Log-and-degrade: the error record voids the capture's open tracking.
         # If even that write fails, the exception propagates into the audited

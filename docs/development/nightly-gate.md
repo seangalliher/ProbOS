@@ -30,6 +30,7 @@ D:\ProbOS\.venv\Scripts\python.exe D:\ProbOS-worktrees\nightly\scripts\nightly_s
 | The gate lock | `D:\ProbOS\.git\probos-test-gate.lock`, shared by every worktree of `D:\ProbOS` |
 | The test map | `%LOCALAPPDATA%\ProbOS-gate\maps\` (the newest maps and `current.json`, the vouch that binds the newest one to its commit and green receipt; usable for 28 hours after its last vouch) |
 | The map capture's figures | `testmap-census.json` in each green night's archive |
+| The map capture's pass logs | `testmap-census-pass-1.log` and `testmap-census-pass-2.log` beside the census (whole up to 256 KiB, else the first 16 KiB and the last 240 KiB: pytest's summary names each failed node) |
 
 A lane that moves to a separate clone has its own gate lock and no longer waits for the nightly, nor the nightly for it.
 

@@ -2379,6 +2379,12 @@ def capture_environment(
     An outer capture's records directory and token, when ``base`` holds them,
     are passed on so the inner root reports itself to the outer capture too
     (S2b D6): a test that runs a capture does not read as an unhooked child.
+
+    ``PYTHONPATH`` is the hook directory, then ``<repo_root>/src``, then the
+    caller's own entries, as the gate's pytest environment puts the checkout's
+    ``src`` on it (``run_test_gate._pytest_subprocess_env``): the passes import
+    the checkout they measure, not the one the shared venv's editable install
+    names (S2b D13).
     """
     audit = capture_audit_module()
     environment = {
@@ -2400,7 +2406,8 @@ def capture_environment(
     if outers:
         environment[audit.OUTER_VARIABLE] = json.dumps(outers)
     existing = environment.get("PYTHONPATH", "")
-    environment["PYTHONPATH"] = str(hook_dir) + (os.pathsep + existing if existing else "")
+    entries = [str(hook_dir), str((repo_root / "src").resolve())]
+    environment["PYTHONPATH"] = os.pathsep.join(entries + ([existing] if existing else []))
     environment[audit.RECORDS_VARIABLE] = str(records)
     environment[audit.ROOT_VARIABLE] = str(repo_root.resolve())
     environment[audit.TOKEN_VARIABLE] = pass_name
@@ -2767,6 +2774,38 @@ def _pass_problem(figures: Mapping[str, Any]) -> str:
     return ""
 
 
+#: AD-1391 S2b P-16: a pass's log is kept beside the census, whole up to this
+#: many bytes; a longer log keeps its first ``PASS_LOG_HEAD_BYTES`` and its last
+#: bytes up to the bound, where pytest's short test summary names every failed
+#: node. Diagnostic only: no figure is read from it.
+PASS_LOG_KEPT_BYTES = 262_144
+PASS_LOG_HEAD_BYTES = 16_384
+
+
+def keep_pass_log(log: Path, kept: Path) -> str | None:
+    """Copy ``log`` to ``kept``, cut to ``PASS_LOG_KEPT_BYTES``: the kept path,
+    or ``None`` when it could not be kept (an ``OSError``, reported on stderr;
+    the capture's outcome never depends on it)."""
+    try:
+        with log.open("rb") as source:
+            size = source.seek(0, os.SEEK_END)
+            source.seek(0)
+            if size <= PASS_LOG_KEPT_BYTES:
+                body = source.read()
+            else:
+                head = source.read(PASS_LOG_HEAD_BYTES)
+                tail_bytes = PASS_LOG_KEPT_BYTES - PASS_LOG_HEAD_BYTES
+                source.seek(size - tail_bytes)
+                omitted = size - PASS_LOG_KEPT_BYTES
+                body = head + f"\n[... {omitted} bytes omitted ...]\n".encode("ascii") + source.read()
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(body)
+    except OSError as exc:
+        print(f"select_tests: the pass log {log} was not kept at {kept}: {exc}", file=sys.stderr)
+        return None
+    return kept.as_posix()
+
+
 def capture_map(
     *,
     repo_root: Path,
@@ -2790,7 +2829,9 @@ def capture_map(
     gate's serial pass does. Both run under ``--cov-context=test`` with the
     audit hook in every Python process that keeps the capture's environment,
     and under the stop rules of ``limits``. ``census``, when given, receives
-    the capture's figures on every outcome (S2b section 9).
+    the capture's figures on every outcome (S2b section 9), and each pass that
+    ran leaves its log beside it as ``<census stem>-<pass>.log``, cut by
+    :func:`keep_pass_log` (S2b P-16): a red or stopped pass names its nodes.
     """
     limits = limits or CaptureLimits()
     started = time.monotonic()
@@ -2869,13 +2910,29 @@ def capture_map(
             "repo_root": repo_root,
             "watch": watch,
         }
+        def kept(item: dict[str, Any]) -> dict[str, Any]:
+            # S2b P-16: the log ``_capture_pass`` wrote to ``<scratch>/<name>.log``
+            # is copied beside the census on every outcome, before the scratch
+            # directory is deleted; after the pass's figures are taken.
+            item["log"] = (
+                None
+                if census is None
+                else keep_pass_log(
+                    scratch_dir / f"{item['name']}.log",
+                    census.with_name(f"{census.stem}-{item['name']}.log"),
+                )
+            )
+            return item
+
         passes = [
-            _capture_pass(
-                CAPTURE_PASSES[0],
-                targets=list(targets),
-                workers=chosen,
-                marker=f"not {CAPTURE_SERIAL_MARKER}",
-                **shared,
+            kept(
+                _capture_pass(
+                    CAPTURE_PASSES[0],
+                    targets=list(targets),
+                    workers=chosen,
+                    marker=f"not {CAPTURE_SERIAL_MARKER}",
+                    **shared,
+                )
             )
         ]
         figures["passes"] = passes
@@ -2886,12 +2943,14 @@ def capture_map(
         marked_files = sorted({node.split("::", 1)[0] for node in marked})
         if marked_files:
             passes.append(
-                _capture_pass(
-                    CAPTURE_PASSES[1],
-                    targets=marked_files,
-                    workers=None,
-                    marker=CAPTURE_SERIAL_MARKER,
-                    **shared,
+                kept(
+                    _capture_pass(
+                        CAPTURE_PASSES[1],
+                        targets=marked_files,
+                        workers=None,
+                        marker=CAPTURE_SERIAL_MARKER,
+                        **shared,
+                    )
                 )
             )
             problem = _pass_problem(passes[-1])

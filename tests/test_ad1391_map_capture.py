@@ -1,0 +1,1874 @@
+"""AD-1391 S2b (#1968): the map capture, its audit hook, the host store and vouch, and the nightly's map hook.
+
+Section 6 of ``prompts/ad-1391-s2b-capture-and-measurement.md``. The audit hook's pure functions run in this
+process and nothing is installed here (an audit hook cannot be removed); the installed hook runs in child
+processes. The planted captures run ``select_tests.capture_map`` over synthetic repositories under ``tmp_path``
+only, never over this repository, and every store, map, census and records path below is under ``tmp_path``.
+A "W" row of the prompt holds only on win32 (a skipped parameter, or a branch on the platform).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO_ROOT / "scripts"
+ON_WINDOWS = sys.platform == "win32"
+WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, reason="a Windows-only row (W)")
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+select_tests = _load("ad1391_s2b_select_tests", SCRIPTS / "select_tests.py")
+_capture_audit_under_test = _load("ad1391_s2b_capture_audit", SCRIPTS / "_capture_audit.py")
+_capture_plugin_under_test = _load("ad1391_s2b_capture_plugin", SCRIPTS / "_capture_pytest_plugin.py")
+_testmap_store_under_test = _load("ad1391_s2b_testmap_store", SCRIPTS / "testmap_store.py")
+nightly_gate = _load("ad1391_s2b_nightly_gate", SCRIPTS / "nightly_gate.py")
+_run_test_gate_under_test = _load("ad1391_s2b_run_test_gate", SCRIPTS / "run_test_gate.py")
+
+COMMIT = "a" * 40
+TREE = "b" * 40
+OTHER_COMMIT = "c" * 40
+OTHER_TREE = "d" * 40
+FIXED = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)
+ABSENT = object()
+CALM = 10.0
+
+#: The files of the synthetic repositories that the selector tests (29 to 33, 37 and 38) commit as "main".
+BASE_FILES = {
+    "src/probos/alpha.py": "VALUE = 1\n",
+    "tests/test_alpha.py": "def test_one():\n    pass\n",
+    "docs/old.md": "old\n",
+}
+FULL_NODES = ("tests/test_alpha.py::test_one",)
+
+# No sys.path insertion: the planted tests import probos.alpha only through the capture's own PYTHONPATH,
+# whose second entry is <repo>/src (S2b D13), so a planted capture crosses that seam.
+PLANTED_CONFTEST = '''\
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent
+
+
+@pytest.fixture(scope="session")
+def shared_text():
+    with open(ROOT / "docs" / "c.md") as handle:
+        return handle.read()
+'''
+PLANTED_TEST_A = '''\
+from pathlib import Path
+
+import pytest
+
+from probos import alpha
+
+ROOT = Path(__file__).resolve().parents[1]
+open(ROOT / "docs" / "b.md").close()
+
+
+@pytest.fixture
+def reads_on_teardown():
+    yield
+    open(ROOT / "docs" / "d.md").close()
+
+
+def test_reads():
+    open(ROOT / "docs" / "a.md").close()
+    assert alpha.value() == 1
+
+
+def test_uses_shared(shared_text):
+    assert alpha.value() == 1
+
+
+def test_teardown_reads(reads_on_teardown):
+    pass
+'''
+PLANTED_TEST_T = '''\
+from pathlib import Path
+
+import pytest
+
+from probos import alpha
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.process_timing(reason="planted")
+def test_timing():
+    assert alpha.value() == 1
+    open(ROOT / "docs" / "e.md").close()
+'''
+PLANTED_FILES = {
+    "conftest.py": PLANTED_CONFTEST,
+    "src/probos/__init__.py": "",
+    "src/probos/alpha.py": "def value():\n    return 1\n",
+    "docs/a.md": "a\n",
+    "docs/b.md": "b\n",
+    "docs/c.md": "c\n",
+    "docs/d.md": "d\n",
+    "docs/e.md": "e\n",
+    "tests/test_a.py": PLANTED_TEST_A,
+    "tests/test_t.py": PLANTED_TEST_T,
+}
+
+
+# ---------------------------------------------------------------------------
+# Fixtures and helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hermetic_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git reads no configuration file and no inherited ``GIT_*`` variable, for this test."""
+    empty = tmp_path / "gitconfig-empty"
+    empty.write_bytes(b"")
+    keep = {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"}
+    for name in [name for name in os.environ if name.startswith("GIT_") and name not in keep]:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    bare = tmp_path / "gitconfig-bare"
+    bare.mkdir()
+    listing = subprocess.run(
+        ["git", "config", "--list", "--show-origin"],
+        cwd=bare,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert [line for line in listing.stdout.splitlines() if line.startswith("file:")] == []
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _git(repo: Path, *arguments: str) -> str:
+    completed = subprocess.run(
+        ["git", *arguments], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8"
+    )
+    return completed.stdout.strip()
+
+
+def _commit(repo: Path, message: str) -> str:
+    _git(
+        repo,
+        "-c",
+        "user.name=ProbOS Tests",
+        "-c",
+        "user.email=tests@probos.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _init_repo(
+    tmp_path: Path, files: dict[str, str], *, name: str = "repo"
+) -> tuple[Path, str, str]:
+    """A repository holding ``files`` at one commit, which ``origin/main`` also names: the repository,
+    its commit and its tree."""
+    repo = tmp_path / name
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    for relative, text in files.items():
+        _write(repo / relative, text)
+    _git(repo, "add", "-A")
+    commit = _commit(repo, "initial")
+    _git(repo, "update-ref", "refs/remotes/origin/main", commit)
+    return repo, commit, _git(repo, "rev-parse", "HEAD^{tree}")
+
+
+@pytest.fixture
+def planted_repo(tmp_path: Path, hermetic_git: None) -> Path:
+    repo, _commit_id, _tree_id = _init_repo(tmp_path, PLANTED_FILES)
+    return repo
+
+
+def _write_receipt(
+    path: Path,
+    *,
+    commit: str,
+    tree: str,
+    wrapper_exit_code: Any = 0,
+    pytest_exit_code: Any = 0,
+    preflight_only: bool = False,
+) -> Path:
+    """The schema-1 full-gate receipt that ``select_tests.receipt_problems`` reads."""
+    payload = {
+        "schema_version": 1,
+        "status": {
+            "wrapper_exit_code": wrapper_exit_code,
+            "pytest_exit_code": pytest_exit_code,
+            "preflight_only": preflight_only,
+        },
+        "tree": {"head": commit, "head_tree": tree},
+    }
+    _write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def _write_map(path: Path, *, commit: str, tree: str, **overrides: Any) -> Path:
+    """A valid version-2 map of ``commit``, without evidence of any test."""
+    payload: dict[str, Any] = {
+        "schema_version": select_tests.SCHEMA_VERSION,
+        "selector_version": select_tests.SELECTOR_VERSION,
+        "map_version": select_tests.MAP_VERSION,
+        "base_commit": commit,
+        "base_tree": tree,
+        "targets": ["tests"],
+        "measured_files": [],
+        "contexts": {},
+        "uncontexted_tests": [],
+        "data_doubt": [],
+        "data_readers_cover_children": False,
+        "data_readers": {},
+    }
+    payload.update(overrides)
+    _write(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def _map_of(commit: str, tree: str, **overrides: Any) -> Any:
+    payload: dict[str, Any] = {
+        "schema_version": select_tests.SCHEMA_VERSION,
+        "selector_version": select_tests.SELECTOR_VERSION,
+        "map_version": select_tests.MAP_VERSION,
+        "base_commit": commit,
+        "base_tree": tree,
+        "contexts": {"tests.test_alpha.test_one": ("src/probos/alpha.py",)},
+        "measured_files": ("src/probos/alpha.py",),
+        "uncontexted_tests": (),
+        "data_readers": {},
+    }
+    payload.update(overrides)
+    return select_tests.TestMap(**payload)
+
+
+def _select(repo: Path, test_map: Any) -> Any:
+    seams = repo / "docs" / "development" / "seams"
+    seams.mkdir(parents=True, exist_ok=True)
+    return select_tests.select(
+        repo_root=repo,
+        test_map=test_map,
+        map_errors=[],
+        full_nodes=FULL_NODES,
+        seams_dir=seams,
+    )
+
+
+def _line(kind: str, token: str, **fields: object) -> str:
+    return json.dumps({"k": kind, "t": token, **fields}, separators=(",", ":"))
+
+
+def _start(token: str, parent: str) -> str:
+    return _line("start", token, p=parent, pid=1)
+
+
+def _open(token: str, reader: str, path: str) -> str:
+    return _line("open", token, r=reader, f=path)
+
+
+def _spawn(token: str, program: str) -> str:
+    return _line("spawn", token, e="_winapi.CreateProcess", prog=program)
+
+
+def _failure(token: str) -> str:
+    return _line("error", token, x="OSError: planted")
+
+
+def _records(directory: Path, files: dict[str, Sequence[str]]) -> Path:
+    """One ``<token>.jsonl`` per entry of ``files``, one record per line."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for token, lines in files.items():
+        (directory / f"{token}.jsonl").write_bytes("".join(f"{line}\n" for line in lines).encode("ascii"))
+    return directory
+
+
+def _evidence(
+    directory: Path,
+    files: dict[str, Sequence[str]],
+    *,
+    passes: Sequence[str] = ("pass-1",),
+    tracked: Sequence[str] = ("docs/a.md",),
+    windows: bool = True,
+) -> Any:
+    return select_tests.read_audit_records(
+        _records(directory, files), passes=list(passes), tracked=list(tracked), windows=windows
+    )
+
+
+def _read_records(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_bytes().decode("ascii").splitlines()]
+
+
+def _run_child(code: str, environment: dict[str, str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        env=environment,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed
+
+
+def _has_pair(command: Sequence[str], first: str, second: str) -> bool:
+    return any(command[index] == first and command[index + 1] == second for index in range(len(command) - 1))
+
+
+def _planted_capture(repo: Path, tmp_path: Path, *, workers: int) -> tuple[Path | None, list[str], Path, Path]:
+    """A capture of a synthetic repository, with a steady commit charge and a bound on a hang."""
+    output = tmp_path / "map.json"
+    census = tmp_path / "census.json"
+    destination, errors = select_tests.capture_map(
+        repo_root=repo,
+        targets=["tests"],
+        output=output,
+        census=census,
+        workers=workers,
+        limits=select_tests.CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0),
+        charge=lambda: CALM,
+    )
+    return destination, errors, output, census
+
+
+class _RecordingLock:
+    """A gate lock that notes when it is entered and left, in the events the capture also notes."""
+
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
+
+    def __enter__(self) -> _RecordingLock:
+        self._events.append("lock-enter")
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self._events.append("lock-exit")
+
+
+class _Published:
+    """A store holding one published map and its vouch, written by ``testmap_store.publish`` at ``FIXED``."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.store = tmp_path / "store"
+        self.receipt = _write_receipt(tmp_path / "receipt.json", commit=COMMIT, tree=TREE)
+        source = _write_map(tmp_path / "source-map.json", commit=COMMIT, tree=TREE)
+        self.map_path, self.vouched_at = _testmap_store_under_test.publish(
+            self.store, map_source=source, commit=COMMIT, tree=TREE, receipt=self.receipt, now=FIXED
+        )
+        self.vouch_path = self.store / "current.json"
+
+    def vouch(self) -> dict[str, Any]:
+        return json.loads(self.vouch_path.read_text(encoding="utf-8"))
+
+    def edit_vouch(self, **changes: Any) -> None:
+        payload = self.vouch()
+        payload.update(changes)
+        _write(self.vouch_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+    def rewrite_receipt(self, **fields: Any) -> None:
+        fields.setdefault("commit", COMMIT)
+        fields.setdefault("tree", TREE)
+        _write_receipt(self.receipt, **fields)
+
+
+def _snapshot(store: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in sorted(store.iterdir())}
+
+
+# ---------------------------------------------------------------------------
+# The hook's pure functions (in-process, nothing installed)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command_line", "expected"),
+    [
+        pytest.param('"C:\\a b\\python.exe" -c pass', "C:\\a b\\python.exe", id="quoted"),
+        pytest.param("git status", "git", id="plain"),
+        pytest.param("  ", "", id="blank"),
+        pytest.param('"unterminated', "unterminated", id="unterminated-quote"),
+    ],
+)
+def test_first_word_reads_a_windows_command_line(command_line: str, expected: str) -> None:
+    assert _capture_audit_under_test.first_word(command_line) == expected
+
+
+@pytest.mark.parametrize(
+    ("event", "arguments", "expected"),
+    [
+        pytest.param(
+            "_winapi.CreateProcess", ("C:\\x\\Python.EXE", "\x02", None), "python", id="cp-application"
+        ),
+        # D15: the command-line argument of _winapi.CreateProcess is never read (on CPython 3.12.13 it is
+        # not the command line).
+        pytest.param(
+            "_winapi.CreateProcess",
+            (None, '"C:\\venv\\Scripts\\python.exe" -m pytest', None),
+            "?",
+            id="cp-command-line",
+        ),
+        pytest.param("_winapi.CreateProcess", (None, "\x02", None), "?", id="cp-garbled"),
+        pytest.param(
+            "subprocess.Popen",
+            (None, '"C:\\a b\\python.exe" -c pass', None, None),
+            "python",
+            id="popen-quoted",
+        ),
+        pytest.param(
+            "subprocess.Popen",
+            (
+                "C:\\Windows\\System32\\cmd.exe",
+                'C:\\Windows\\System32\\cmd.exe /c "git status"',
+                None,
+                None,
+            ),
+            "cmd",
+            id="popen-executable",
+        ),
+        pytest.param("subprocess.Popen", (None, ["git", "status"], None, None), "git", id="popen-list"),
+        pytest.param("subprocess.Popen", (None, None, None, None), "?", id="popen-empty"),
+        pytest.param("os.system", ("dir",), "cmd", id="system"),
+        pytest.param("os.spawn", (0, "C:\\g\\git.exe", [], None), "git", id="spawn"),
+        pytest.param("os.exec", ("/usr/bin/node", [], {}), "node", id="exec"),
+        pytest.param("os.startfile", (), "?", id="startfile-without-arguments"),
+        pytest.param("os.exec", (object(),), "?", id="not-a-path"),
+    ],
+)
+def test_program_name_reads_each_spawn_event(
+    event: str, arguments: tuple[object, ...], expected: str
+) -> None:
+    assert _capture_audit_under_test.program_name(event, arguments) == expected
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        pytest.param("tests/test_a.py::test_x|setup", "tests/test_a.py", id="setup"),
+        pytest.param("tests/test_a.py::test_x|run", "tests/test_a.py", id="run"),
+        pytest.param("tests/test_a.py::test_x|teardown", "", id="teardown"),
+        pytest.param("", "", id="empty"),
+        pytest.param("tests/test_a.py|run", "", id="no-node-separator"),
+        pytest.param("tests\\test_a.py::C::t[1|2]|run", "tests/test_a.py", id="windows-path-and-pipe-in-parameter"),
+    ],
+)
+def test_reader_is_the_test_file_only_in_setup_and_run(context: str, expected: str) -> None:
+    assert _capture_audit_under_test.reader_of(context) == expected
+
+
+@pytest.mark.parametrize(
+    ("make", "expected"),
+    [
+        pytest.param(lambda root: str(root / "docs" / "a.md"), "docs/a.md", id="data-file"),
+        pytest.param(lambda root: str(root / "src" / "x.py"), None, id="python-source"),
+        pytest.param(lambda root: str(root / "pkg" / "__pycache__" / "m.txt"), None, id="pycache"),
+        pytest.param(lambda root: str(root / ".git" / "HEAD"), None, id="git-directory"),
+        pytest.param(lambda root: str(root.parent / "elsewhere" / "docs" / "a.md"), None, id="outside"),
+        pytest.param(
+            lambda root: str(root) + "-sibling" + os.sep + "docs" + os.sep + "a.md", None, id="sibling-prefix"
+        ),
+        pytest.param(lambda root: 3, None, id="descriptor"),
+        pytest.param(lambda root: os.fsencode(str(root / "docs" / "a.md")), "docs/a.md", id="bytes"),
+        pytest.param(lambda root: root / "docs" / "a.md", "docs/a.md", id="path-object"),
+        pytest.param(lambda root: os.path.join("docs", "a.md"), "docs/a.md", id="relative"),
+        pytest.param(
+            lambda root: str(root / "DOCS" / "A.md"), "DOCS/A.md", marks=WINDOWS_ONLY, id="windows-case-kept"
+        ),
+        pytest.param(
+            lambda root: "\\\\?\\" + str(root / "docs" / "a.md"),
+            "docs/a.md",
+            marks=WINDOWS_ONLY,
+            id="windows-long-prefix",
+        ),
+        pytest.param(
+            lambda root: str(root).upper() + "\\Docs\\A.md",
+            "Docs/A.md",
+            marks=WINDOWS_ONLY,
+            id="windows-root-in-other-case",
+        ),
+    ],
+)
+def test_relative_path_keeps_repository_data_paths_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make: Callable[[Path], object],
+    expected: str | None,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert _capture_audit_under_test.relative_path(make(tmp_path), str(tmp_path)) == expected
+
+
+def test_the_capture_variables_agree() -> None:
+    for name in ("CONTEXT_VARIABLE", "RECORDS_VARIABLE", "TOKEN_VARIABLE"):
+        assert getattr(_capture_plugin_under_test, name) == getattr(_capture_audit_under_test, name)
+    assert select_tests.CAPTURE_PYTEST_OVERRIDES == _run_test_gate_under_test._PYTEST_CONFIG_OVERRIDES
+    assert select_tests.GATE_LOCK_NAME == nightly_gate.GATE_LOCK_NAME
+    assert "subprocess.Popen" not in _capture_audit_under_test.SPAWN_EVENTS
+    assert _capture_audit_under_test.POPEN_EVENT == "subprocess.Popen"
+
+
+# ---------------------------------------------------------------------------
+# The installed hook (child processes)
+# ---------------------------------------------------------------------------
+
+
+def test_an_installed_hook_records_its_start_opens_and_spawns(tmp_path: Path) -> None:
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+    root = tmp_path / "repo"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "a.md").write_bytes(b"a\n")
+    records = tmp_path / "rec"
+    records.mkdir()
+    environment = select_tests.capture_environment(
+        os.environ, hook_dir=hook_dir, records=records, repo_root=root, pass_name="pass-1"
+    )
+    target = str((root / "docs" / "a.md").resolve())
+    code = "; ".join(
+        [
+            "import os, subprocess, sys",
+            f"path = {target!r}",
+            "os.environ['PROBOS_CAPTURE_CONTEXT'] = 'tests/test_x.py::test_y|run'",
+            "open(path).close()",
+            "open(path).close()",
+            "os.environ['PROBOS_CAPTURE_CONTEXT'] = ''",
+            "open(path).close()",
+            "subprocess.run([sys.executable, '-c', 'pass'], check=True)",
+            "subprocess.run(['git', '--version'], check=True, capture_output=True)",
+        ]
+    )
+    _run_child(code, environment, tmp_path)
+
+    files = sorted(records.glob("*.jsonl"))
+    assert len(files) == 2
+    rows = {path.stem: _read_records(path) for path in files}
+    child = [token for token, entries in rows.items() if entries[0].get("p") == "pass-1"]
+    assert len(child) == 1
+    (grandchild,) = [token for token in rows if token != child[0]]
+    assert rows[child[0]][0]["k"] == "start" and rows[child[0]][0]["t"] == child[0]
+    assert rows[grandchild][0]["k"] == "start" and rows[grandchild][0]["p"] == child[0]
+    opens = [(row["r"], row["f"]) for row in rows[child[0]] if row["k"] == "open"]
+    assert opens == [("tests/test_x.py", "docs/a.md"), ("", "docs/a.md")]
+    assert [row for row in rows[grandchild] if row["k"] == "open"] == []
+
+    evidence = select_tests.read_audit_records(
+        records, passes=["pass-1"], tracked=["docs/a.md"], windows=ON_WINDOWS
+    )
+    assert evidence.data_readers == {"docs/a.md": ("tests/test_x.py",)}
+    assert evidence.data_doubt == ("docs/a.md",)
+    spawns = [row for row in rows[child[0]] if row["k"] == "spawn"]
+    if ON_WINDOWS:
+        # D15: each spawn is named through the subprocess.Popen event raised just before its
+        # _winapi.CreateProcess, whose own command-line argument is not read. git needs no hooked child.
+        assert [(row["e"], row["prog"]) for row in spawns] == [
+            ("_winapi.CreateProcess", "python"),
+            ("_winapi.CreateProcess", "git"),
+        ]
+        assert evidence.census["programs"] == {"git": 1, "python": 1}
+        assert evidence.cover_children is True
+    else:
+        assert evidence.cover_children is False
+
+
+def test_a_nested_capture_reports_its_root_to_every_outer_records(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir, root = tmp_path / "hook", tmp_path / "repo"
+    outer, inner = tmp_path / "outer", tmp_path / "inner"
+    for folder in (root, outer, inner):
+        folder.mkdir()
+    select_tests.write_capture_hook(hook_dir)
+    # The base keeps its own records variable and token: under a real capture the real capture is told too.
+    base = dict(os.environ)
+    base[audit.OUTER_VARIABLE] = json.dumps([[str(outer), "outer-token"]])
+    environment = select_tests.capture_environment(
+        base, hook_dir=hook_dir, records=inner, repo_root=root, pass_name="pass-1"
+    )
+    completed = _run_child(
+        "import os; print(os.environ.get('PROBOS_CAPTURE_OUTER', ''))", environment, tmp_path
+    )
+
+    assert completed.stdout.strip() == ""
+    inner_files, outer_files = sorted(inner.glob("*.jsonl")), sorted(outer.glob("*.jsonl"))
+    assert len(inner_files) == 1 and len(outer_files) == 1
+    token = inner_files[0].stem
+    assert outer_files[0].stem == token
+    assert [(row["k"], row["p"], row["t"]) for row in _read_records(inner_files[0])] == [
+        ("start", "pass-1", token)
+    ]
+    assert [(row["k"], row["p"], row["t"]) for row in _read_records(outer_files[0])] == [
+        ("start", "outer-token", token)
+    ]
+    listed = json.loads(environment[audit.OUTER_VARIABLE])
+    real_records = os.environ.get(audit.RECORDS_VARIABLE, "")
+    real_token = os.environ.get(audit.TOKEN_VARIABLE, "")
+    if real_records and real_token:
+        assert listed[-1] == [real_records, real_token]
+    else:
+        assert listed == [[str(outer), "outer-token"]]
+
+
+def test_the_capture_environment_prepends_the_hook_and_drops_hidden_options(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir, records, root = tmp_path / "hook", tmp_path / "rec", tmp_path / "repo"
+    root.mkdir()
+    hidden = {
+        "PYTEST_ADDOPTS": "-k a",
+        "PYTEST_XDIST_WORKER": "gw3",
+        "PYTEST_CURRENT_TEST": "t",
+        "COV_CORE_SOURCE": "s",
+        audit.CONTEXT_VARIABLE: "c",
+    }
+    fresh = select_tests.capture_environment(
+        {"PYTHONPATH": "X", "KEPT": "kept", **hidden},
+        hook_dir=hook_dir,
+        records=records,
+        repo_root=root,
+        pass_name="pass-1",
+    )
+    # The hook directory, then the checkout's own src (S2b D13), then the caller's entries.
+    source = str((root / "src").resolve())
+    assert fresh["PYTHONPATH"] == os.pathsep.join([str(hook_dir), source, "X"])
+    assert fresh["KEPT"] == "kept"
+    assert not set(hidden) & set(fresh)
+    assert fresh[audit.TOKEN_VARIABLE] == "pass-1"
+    assert fresh[audit.RECORDS_VARIABLE] == str(records)
+    assert fresh[audit.ROOT_VARIABLE] == str(root.resolve())
+    assert audit.OUTER_VARIABLE not in fresh
+
+    unset = select_tests.capture_environment(
+        {"KEPT": "kept"}, hook_dir=hook_dir, records=records, repo_root=root, pass_name="pass-1"
+    )
+    assert unset["PYTHONPATH"] == os.pathsep.join([str(hook_dir), source])
+
+    nested = {audit.RECORDS_VARIABLE: "R", audit.TOKEN_VARIABLE: "T"}
+    extended = select_tests.capture_environment(
+        {**nested, audit.OUTER_VARIABLE: '[["Q","U"]]'},
+        hook_dir=hook_dir,
+        records=records,
+        repo_root=root,
+        pass_name="pass-1",
+    )
+    assert json.loads(extended[audit.OUTER_VARIABLE]) == [["Q", "U"], ["R", "T"]]
+    broken = select_tests.capture_environment(
+        {**nested, audit.OUTER_VARIABLE: "not json"},
+        hook_dir=hook_dir,
+        records=records,
+        repo_root=root,
+        pass_name="pass-1",
+    )
+    assert json.loads(broken[audit.OUTER_VARIABLE]) == [["R", "T"]]
+
+
+# ---------------------------------------------------------------------------
+# The records analysis (synthetic record files)
+# ---------------------------------------------------------------------------
+
+
+def test_an_open_outside_a_test_is_doubt(tmp_path: Path) -> None:
+    """S2a-C2: an open with no test running is doubt, never a reader."""
+    evidence = _evidence(
+        tmp_path / "rec",
+        {
+            "root": [
+                _start("root", "pass-1"),
+                _open("root", "", "docs/a.md"),
+                _open("root", "tests/test_b.py", "docs/b.md"),
+            ]
+        },
+        tracked=["docs/a.md", "docs/b.md"],
+    )
+    assert evidence.data_doubt == ("docs/a.md",)
+    assert evidence.data_readers == {"docs/b.md": ("tests/test_b.py",)}
+
+
+def test_an_unreadable_record_voids_the_evidence(tmp_path: Path) -> None:
+    records = tmp_path / "rec"
+    records.mkdir()
+    truncated = _start("root", "pass-1") + "\n" + '{"k":"open","t":"root","r":"","f":"docs/a'
+    (records / "root.jsonl").write_bytes(truncated.encode("ascii"))
+    evidence = select_tests.read_audit_records(
+        records, passes=["pass-1"], tracked=["docs/a.md"], windows=True
+    )
+    assert evidence.data_readers is None
+    assert evidence.data_doubt == ()
+    assert evidence.cover_children is False
+    assert evidence.census["problem_count"] == 1
+
+
+def test_an_error_record_voids_the_evidence(tmp_path: Path) -> None:
+    evidence = _evidence(
+        tmp_path / "rec",
+        {"root": [_start("root", "pass-1"), _open("root", "tests/test_a.py", "docs/a.md"), _failure("root")]},
+    )
+    assert evidence.data_readers is None
+    assert evidence.data_doubt == ()
+    assert evidence.cover_children is False
+    assert evidence.census["problem_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param([_start("root", "pass-1"), _start("root", "pass-1")], id="late-start"),
+        pytest.param([_start("root", "pass-1"), _open("other", "", "docs/a.md")], id="foreign-token"),
+        pytest.param([_open("root", "", "docs/a.md"), _start("root", "pass-1")], id="first-record-not-start"),
+    ],
+)
+def test_a_late_start_or_a_foreign_record_voids_the_evidence(tmp_path: Path, lines: list[str]) -> None:
+    evidence = _evidence(tmp_path / "rec", {"root": lines})
+    assert evidence.data_readers is None
+    assert evidence.data_doubt == ()
+    assert evidence.cover_children is False
+    assert evidence.census["problem_count"] >= 1
+
+
+def test_a_deficit_clears_the_flag(tmp_path: Path) -> None:
+    evidence = _evidence(
+        tmp_path / "rec",
+        {
+            "p0": [_start("p0", "pass-1"), _spawn("p0", "python"), _spawn("p0", "python")],
+            "c1": [_start("c1", "p0")],
+        },
+    )
+    assert evidence.cover_children is False
+    assert evidence.census["deficit_tokens"] == 1
+    assert evidence.data_readers == {}
+
+
+def test_a_surplus_clears_the_flag(tmp_path: Path) -> None:
+    evidence = _evidence(
+        tmp_path / "rec",
+        {"p0": [_start("p0", "pass-1")], "c1": [_start("c1", "p0")]},
+    )
+    assert evidence.cover_children is False
+    assert evidence.census["surplus_tokens"] == 1
+    assert evidence.data_readers == {}
+
+
+@pytest.mark.parametrize(
+    ("program", "covered"),
+    [
+        pytest.param("git", True, id="git"),
+        pytest.param("?", False, id="unknown-program"),
+    ],
+)
+def test_non_python_programs_need_no_child(tmp_path: Path, program: str, covered: bool) -> None:
+    evidence = _evidence(tmp_path / "rec", {"p0": [_start("p0", "pass-1"), _spawn("p0", program)]})
+    assert evidence.cover_children is covered
+    assert evidence.census["programs"] == {program: 1}
+
+
+@pytest.mark.parametrize(
+    ("passes", "files", "covered"),
+    [
+        pytest.param(("pass-1",), {"p0": [_start("p0", "pass-1")]}, True, id="one-root"),
+        pytest.param(("pass-1", "pass-2"), {"p0": [_start("p0", "pass-1")]}, False, id="no-root-for-pass-2"),
+        pytest.param(
+            ("pass-1",),
+            {"p0": [_start("p0", "pass-1")], "p1": [_start("p1", "pass-1")]},
+            False,
+            id="two-roots-for-pass-1",
+        ),
+        pytest.param(
+            ("pass-1",),
+            {"p0": [_start("p0", "pass-1")], "p1": [_start("p1", "ghost")]},
+            False,
+            id="unknown-parent",
+        ),
+    ],
+)
+def test_each_pass_needs_exactly_one_root(
+    tmp_path: Path, passes: tuple[str, ...], files: dict[str, list[str]], covered: bool
+) -> None:
+    evidence = _evidence(tmp_path / "rec", files, passes=passes)
+    assert evidence.cover_children is covered
+    assert evidence.data_readers == {}
+
+
+def test_the_flag_needs_windows(tmp_path: Path) -> None:
+    balanced = {"p0": [_start("p0", "pass-1"), _spawn("p0", "git")]}
+    assert _evidence(tmp_path / "windows", balanced, windows=True).cover_children is True
+    assert _evidence(tmp_path / "posix", balanced, windows=False).cover_children is False
+
+
+@pytest.mark.parametrize(
+    ("opened", "tracked", "windows", "readers", "doubt", "unresolved", "ambiguous"),
+    [
+        pytest.param("docs/a.md", ["docs/a.md"], False, {"docs/a.md": ("tests/test_a.py",)}, (), 0, 0, id="exact"),
+        pytest.param("docs/x.md", ["docs/a.md"], False, {}, (), 1, 0, id="untracked"),
+        pytest.param("src/x.py", ["src/x.py"], False, {}, (), 1, 0, id="tracked-python"),
+        pytest.param(
+            "DOCS/A.md", ["docs/a.md"], True, {"docs/a.md": ("tests/test_a.py",)}, (), 0, 0, id="windows-case"
+        ),
+        pytest.param(
+            "DOCS/a.MD",
+            ["docs/a.md", "docs/A.md"],
+            True,
+            {},
+            ("docs/A.md", "docs/a.md"),
+            0,
+            1,
+            id="windows-ambiguous-case",
+        ),
+        pytest.param("DOCS/A.md", ["docs/a.md"], False, {}, (), 1, 0, id="posix-case"),
+    ],
+)
+def test_opens_resolve_to_tracked_data_paths(
+    tmp_path: Path,
+    opened: str,
+    tracked: list[str],
+    windows: bool,
+    readers: dict[str, tuple[str, ...]],
+    doubt: tuple[str, ...],
+    unresolved: int,
+    ambiguous: int,
+) -> None:
+    evidence = _evidence(
+        tmp_path / "rec",
+        {"root": [_start("root", "pass-1"), _open("root", "tests/test_a.py", opened)]},
+        tracked=tracked,
+        windows=windows,
+    )
+    assert evidence.data_readers == readers
+    assert evidence.data_doubt == doubt
+    assert evidence.census["unresolved_opens"] == unresolved
+    assert evidence.census["ambiguous_opens"] == ambiguous
+
+
+def test_collected_nodes_keep_deselected_only_when_never_run(tmp_path: Path) -> None:
+    records = tmp_path / "rec"
+    _write(
+        records / "collected-a.txt",
+        "+tests/test_a.py::test_x\n-tests/test_t.py::test_timing\n-tests/test_a.py::test_y\n",
+    )
+    _write(records / "collected-b.txt", "+tests/test_a.py::test_y\n-tests/test_t.py::test_timing\n")
+    collected, deselected = select_tests.collected_nodes(records)
+    assert collected == ("tests/test_a.py::test_x", "tests/test_a.py::test_y")
+    assert deselected == ("tests/test_t.py::test_timing",)
+
+
+def test_the_census_counts_every_record_file(tmp_path: Path) -> None:
+    evidence = _evidence(
+        tmp_path / "rec",
+        {
+            "root": [_start("root", "pass-1")],
+            "worker": [_start("worker", "root")],
+            "empty": [],
+        },
+    )
+    assert evidence.census["record_files"] == 3
+    assert evidence.census["empty_record_files"] == 1
+    assert evidence.census["problem_count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Coverage, commands and the stop rules
+# ---------------------------------------------------------------------------
+
+
+def test_contexts_are_read_by_the_recorded_name(tmp_path: Path) -> None:
+    """S1c1-F4: coverage is asked by the name it recorded (backslashes); only the map's name is normalised."""
+    import coverage
+
+    data_file = tmp_path / "pass-1.coverage"
+    data = coverage.CoverageData(basename=str(data_file))
+    data.set_context("tests/test_a.py::test_x[1]|run")
+    data.add_lines({"src\\probos\\alpha.py": [1, 2], "tests\\test_a.py": [1, 2]})
+    data.set_context("")
+    data.add_lines({"src\\probos\\beta.py": [1]})
+    data.write()
+    data.close()
+
+    contexts, measured = select_tests.contexts_from_coverage(data_file, tmp_path)
+    assert contexts == {"tests.test_a.test_x": {"src/probos/alpha.py"}}
+    assert measured == {"src/probos/alpha.py", "src/probos/beta.py"}
+
+
+def test_the_two_pass_commands(tmp_path: Path) -> None:
+    rc_file = tmp_path / "pass.coveragerc"
+    first = select_tests.capture_command(
+        targets=["tests"], rc_file=rc_file, workers=12, marker="not process_timing"
+    )
+    assert _has_pair(first, "-m", "not process_timing")
+    assert _has_pair(first, "-n", "12") and "--dist=loadfile" in first
+    for token in ("--cov=src/probos", "--cov-context=test", "--cov-report="):
+        assert token in first
+    assert _has_pair(first, "-p", "_probos_capture_plugin")
+    for override in select_tests.CAPTURE_PYTEST_OVERRIDES:
+        assert _has_pair(first, "-o", override)
+
+    second = select_tests.capture_command(
+        targets=["tests/test_t.py"], rc_file=rc_file, workers=None, marker="process_timing"
+    )
+    assert _has_pair(second, "-m", "process_timing")
+    assert _has_pair(second, "-n", "0")
+    assert not any(item.startswith("--dist") for item in second)
+
+
+@pytest.mark.parametrize(
+    ("charge", "workers"),
+    [
+        pytest.param(40, 12, id="low"),
+        pytest.param(51.0, 12, id="first-bound"),
+        pytest.param(51.01, 8, id="above-first-bound"),
+        pytest.param(60.0, 8, id="second-bound"),
+        pytest.param(60.01, None, id="above-second-bound"),
+        pytest.param(None, None, id="unreadable"),
+    ],
+)
+def test_capture_workers_follow_the_commit_charge(charge: float | None, workers: int | None) -> None:
+    assert select_tests.capture_workers(charge) == workers
+
+
+@pytest.mark.process_timing(reason="a stopped pass's process tree must be killed and reaped within 30 s")
+@pytest.mark.parametrize(
+    ("limits", "charge", "scratch_bytes", "reason", "charge_peak", "scratch_peak"),
+    [
+        pytest.param(
+            select_tests.CaptureLimits(
+                timeout_seconds=1.0, max_scratch_bytes=10**9, max_commit_percent=92.0, poll_seconds=0.2
+            ),
+            CALM,
+            0,
+            "ran past",
+            CALM,
+            0,
+            id="timeout",
+        ),
+        pytest.param(
+            select_tests.CaptureLimits(
+                timeout_seconds=25.0, max_scratch_bytes=10, max_commit_percent=92.0, poll_seconds=0.2
+            ),
+            CALM,
+            11,
+            "scratch directory",
+            CALM,
+            11,
+            id="scratch",
+        ),
+        pytest.param(
+            select_tests.CaptureLimits(
+                timeout_seconds=25.0, max_scratch_bytes=10**9, max_commit_percent=92.0, poll_seconds=0.2
+            ),
+            92.0,
+            0,
+            "commit charge",
+            92.0,
+            0,
+            id="charge",
+        ),
+    ],
+)
+def test_a_pass_stops_at_each_limit(
+    tmp_path: Path,
+    limits: Any,
+    charge: float,
+    scratch_bytes: int,
+    reason: str,
+    charge_peak: float,
+    scratch_peak: int,
+) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    if scratch_bytes:
+        (scratch / "weight.bin").write_bytes(b"x" * scratch_bytes)
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + limits.timeout_seconds,
+        limits=limits,
+        scratch=scratch,
+        charge=lambda: charge,
+    )
+    started = time.monotonic()
+    code, stopped = select_tests.run_capture_pass(
+        [sys.executable, "-c", "import time; time.sleep(120)"],
+        cwd=tmp_path,
+        environment=dict(os.environ),
+        log=tmp_path / "pass.log",
+        watch=watch,
+    )
+    assert time.monotonic() - started < 30
+    assert code is None
+    assert reason in stopped
+    assert watch.charge_peak == charge_peak
+    assert watch.scratch_peak == scratch_peak
+
+
+def test_the_capture_refuses_without_a_worker_count(planted_repo: Path, tmp_path: Path) -> None:
+    output, census = tmp_path / "map.json", tmp_path / "census.json"
+    destination, errors = select_tests.capture_map(
+        repo_root=planted_repo,
+        targets=["tests"],
+        output=output,
+        census=census,
+        charge=lambda: 75.0,
+    )
+    assert destination is None
+    assert len(errors) == 1 and errors[0].startswith(select_tests.CAPTURE_REFUSED_PREFIX)
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert figures["workers"] is None
+    assert not output.exists()
+
+
+# ---------------------------------------------------------------------------
+# The planted capture (the seam: plugin -> hook -> passes -> map)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+def test_a_planted_capture_writes_contexts_readers_and_doubt(planted_repo: Path, tmp_path: Path) -> None:
+    destination, errors, output, census = _planted_capture(planted_repo, tmp_path, workers=2)
+
+    assert errors == [], errors
+    assert destination == output
+    test_map, load_errors = select_tests.load_map(output)
+    assert load_errors == [] and test_map is not None
+    assert test_map.map_version == select_tests.MAP_VERSION == "2"
+    for context in ("tests.test_a.test_reads", "tests.test_a.test_uses_shared", "tests.test_t.test_timing"):
+        assert test_map.contexts[context] == ("src/probos/alpha.py",)
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["data_readers"] == {"docs/a.md": ["tests/test_a.py"], "docs/e.md": ["tests/test_t.py"]}
+    assert payload["data_doubt"] == ["docs/b.md", "docs/c.md", "docs/d.md"]
+    assert payload["data_readers_cover_children"] is ON_WINDOWS
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert [item["exit_code"] for item in figures["passes"]] == [0, 0]
+    assert figures["counts"]["collected"] == 4
+    # S2b P-16: each pass that ran leaves its log beside the census.
+    for index, name in enumerate(("pass-1", "pass-2")):
+        kept = tmp_path / f"census-{name}.log"
+        assert figures["passes"][index]["log"] == kept.as_posix()
+        assert kept.is_file()
+    assert b"3 passed" in (tmp_path / "census-pass-1.log").read_bytes()
+    assert b"1 passed" in (tmp_path / "census-pass-2.log").read_bytes()
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+def test_a_red_pass_writes_no_map(planted_repo: Path, tmp_path: Path) -> None:
+    _write(planted_repo / "tests" / "test_red.py", "def test_red():\n    assert False\n")
+    _git(planted_repo, "add", "tests/test_red.py")
+    _commit(planted_repo, "a red test")
+
+    destination, errors, output, census = _planted_capture(planted_repo, tmp_path, workers=2)
+
+    assert destination is None
+    assert len(errors) == 1 and "instrumented run exited 1 in pass-1" in errors[0]
+    assert not output.exists()
+    # S2b P-16: the red pass's log names its failed node, and no second pass ran.
+    log = tmp_path / "census-pass-1.log"
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert len(figures["passes"]) == 1 and figures["passes"][0]["log"] == log.as_posix()
+    kept = log.read_bytes()
+    assert b"FAILED tests/test_red.py::test_red" in kept
+    assert b"1 failed" in kept
+    assert not (tmp_path / "census-pass-2.log").exists()
+
+
+def test_the_cli_capture_holds_the_gate_lock(
+    planted_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(select_tests, "_REPO_ROOT", planted_repo)
+    lock_path = select_tests.gate_lock_path(planted_repo)
+    assert lock_path is not None
+    output, census = tmp_path / "map.json", tmp_path / "census.json"
+
+    with _run_test_gate_under_test.GateLock(lock_path):
+        code = select_tests.main(["--capture-map", "--output", str(output), "--census", str(census)])
+
+    assert code == select_tests.EXIT_LOCK_HELD
+    assert "the gate lock is held" in capsys.readouterr().err
+    assert not output.exists() and not census.exists()
+
+
+# ---------------------------------------------------------------------------
+# Rule 3 and the map (synthetic repositories)
+# ---------------------------------------------------------------------------
+
+
+def test_a_doubted_path_is_unmapped_even_when_a_test_names_it() -> None:
+    index = select_tests.name_index(
+        ("docs/a.md", "tests/test_a.py"),
+        {"tests/test_a.py": select_tests.path_names('P = "docs/a.md"\n')},
+    )
+    readers = {"docs/a.md": ("tests/test_a.py",)}
+
+    named = select_tests.classify_data_path("docs/a.md", index, readers)
+    assert named.rule == "" and named.evidence == ("tests/test_a.py",)
+
+    doubted = select_tests.classify_data_path("docs/a.md", index, readers, doubted=True)
+    assert doubted.rule == "data-unmapped"
+    assert "outside any test's setup or call" in doubted.detail
+
+
+@pytest.mark.parametrize(
+    ("covered", "named", "control_verdict", "control_reasons", "added_reasons"),
+    [
+        pytest.param(False, False, "selected", (), ("data-unmapped",), id="no-flag-unnamed"),
+        pytest.param(True, False, "selected", (), ("data-unmapped",), id="flag-unnamed"),
+        pytest.param(True, True, "selected", (), ("data-unmapped",), id="flag-named-by-code"),
+        pytest.param(
+            False,
+            True,
+            "fail-broad",
+            ("data-read-by-code",),
+            ("data-read-by-code",),
+            id="no-flag-named-by-code",
+        ),
+    ],
+)
+def test_a_path_absent_at_the_map_base_is_never_neutral(
+    hermetic_git: None,
+    tmp_path: Path,
+    covered: bool,
+    named: bool,
+    control_verdict: str,
+    control_reasons: tuple[str, ...],
+    added_reasons: tuple[str, ...],
+) -> None:
+    """S2a-C3: the capture could not have seen a test open a path that was not in the map's base."""
+    files = dict(BASE_FILES)
+    if named:
+        files["src/probos/loader.py"] = 'PATHS = ("docs/new.md", "docs/old.md")\n'
+    repo, base, tree = _init_repo(tmp_path, files)
+    test_map = _map_of(base, tree, data_readers={}, data_readers_cover_children=covered)
+
+    # The control: a path present at the base and changed.
+    _write(repo / "docs" / "old.md", "old, revised\n")
+    control = _select(repo, test_map)
+    assert (control.verdict, control.reasons) == (control_verdict, control_reasons)
+    if control_verdict == "selected":
+        assert [d for d in control.details if d.startswith("neutral: docs/old.md: ")]
+
+    # A path added after the base is never neutral.
+    _write(repo / "docs" / "new.md", "new\n")
+    _git(repo, "add", "docs/new.md")
+    added = _select(repo, test_map)
+    assert added.verdict == "fail-broad"
+    assert added.reasons == added_reasons
+    if added_reasons == ("data-unmapped",):
+        assert any(
+            d.startswith("data-unmapped: docs/new.md: absent at the map's base") for d in added.details
+        )
+        assert not [d for d in added.details if d.startswith("neutral: docs/new.md")]
+
+
+@pytest.mark.parametrize(
+    ("doubt", "readers_kept", "expected"),
+    [
+        pytest.param(ABSENT, True, (), id="absent"),
+        pytest.param(["docs\\b.md", "docs/a.md"], True, ("docs/a.md", "docs/b.md"), id="slashed-and-sorted"),
+        pytest.param("docs/a.md", False, (), id="not-a-list"),
+        pytest.param([1], False, (), id="not-strings"),
+    ],
+)
+def test_load_map_reads_the_doubt_list(
+    tmp_path: Path, doubt: object, readers_kept: bool, expected: tuple[str, ...]
+) -> None:
+    payload: dict[str, Any] = {
+        "schema_version": select_tests.SCHEMA_VERSION,
+        "contexts": {},
+        "data_readers": {"docs/a.md": ["tests/test_a.py"]},
+        "data_readers_cover_children": True,
+    }
+    if doubt is not ABSENT:
+        payload["data_doubt"] = doubt
+    path = tmp_path / "map.json"
+    _write(path, json.dumps(payload))
+
+    test_map, errors = select_tests.load_map(path)
+
+    assert errors == [] and test_map is not None
+    assert test_map.data_doubt == expected
+    if readers_kept:
+        assert test_map.data_readers == {"docs/a.md": ("tests/test_a.py",)}
+        assert test_map.data_readers_cover_children is True
+    else:
+        assert test_map.data_readers is None
+        assert test_map.data_readers_cover_children is False
+
+
+def test_the_map_version_names_the_s2b_capture(hermetic_git: None, tmp_path: Path) -> None:
+    assert select_tests.MAP_VERSION == "2"
+    repo, commit, tree = _init_repo(tmp_path, BASE_FILES)
+
+    current = select_tests.validate_map(_map_of(commit, tree), repo)
+    stale = select_tests.validate_map(_map_of(commit, tree, map_version="1"), repo)
+
+    assert current == []
+    assert [rule for rule, _detail in stale] == ["map-schema"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("scripts/_capture_audit.py", id="capture-audit"),
+        pytest.param("scripts/_capture_pytest_plugin.py", id="capture-plugin"),
+        pytest.param("scripts/testmap_store.py", id="testmap-store"),
+        pytest.param("tests/test_ad1391_map_capture.py", id="this-test"),
+    ],
+)
+def test_the_selector_treats_the_capture_files_as_itself(
+    hermetic_git: None, tmp_path: Path, path: str
+) -> None:
+    repo, commit, tree = _init_repo(tmp_path, {**BASE_FILES, path: "X = 1\n"})
+    _write(repo / path, "X = 2\n")
+
+    result = _select(repo, _map_of(commit, tree))
+
+    assert result.verdict == "fail-broad"
+    assert "selector-self-change" in result.reasons
+    assert f"selector-self-change: {path} matches {path}" in result.details
+
+
+# ---------------------------------------------------------------------------
+# The store, the vouch and the hook (stores under tmp_path)
+# ---------------------------------------------------------------------------
+
+
+def _remove_vouch(published: _Published) -> None:
+    published.vouch_path.unlink()
+
+
+def _schema_two(published: _Published) -> None:
+    published.edit_vouch(schema_version=2)
+
+
+def _change_map_bytes(published: _Published) -> None:
+    published.map_path.write_bytes(published.map_path.read_bytes() + b" ")
+
+
+def _change_receipt_bytes(published: _Published) -> None:
+    published.receipt.write_bytes(published.receipt.read_bytes() + b" ")
+
+
+def _red_pytest_exit(published: _Published) -> None:
+    published.rewrite_receipt(pytest_exit_code=1)
+
+
+def _false_wrapper_exit(published: _Published) -> None:
+    published.rewrite_receipt(wrapper_exit_code=False)
+
+
+def _preflight_receipt(published: _Published) -> None:
+    published.rewrite_receipt(preflight_only=True)
+
+
+def _receipt_of_another_commit(published: _Published) -> None:
+    published.rewrite_receipt(commit=OTHER_COMMIT)
+
+
+def _selected_receipt(published: _Published) -> None:
+    payload = {
+        "receipt_kind": "selected",
+        "status": {"wrapper_exit_code": 0, "pytest_exit_code": 0, "preflight_only": False},
+        "tree": {"head": COMMIT, "head_tree": TREE},
+    }
+    _write(published.receipt, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+
+def _map_of_another_base(published: _Published) -> None:
+    # The map changes, and the vouch's digest of it follows, so only the base binding is left to refuse it.
+    _write_map(published.map_path, commit=OTHER_COMMIT, tree=TREE)
+    published.edit_vouch(map_sha256=hashlib.sha256(published.map_path.read_bytes()).hexdigest())
+
+
+def _unchanged(published: _Published) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("mutate", "age", "refusal"),
+    [
+        pytest.param(_unchanged, timedelta(0), None, id="fresh"),
+        pytest.param(_unchanged, timedelta(hours=28), None, id="exactly-28h"),
+        pytest.param(_unchanged, timedelta(hours=28, seconds=1), "more than 28 h", id="older-than-28h"),
+        pytest.param(_unchanged, timedelta(seconds=-1), "after now", id="future"),
+        pytest.param(_remove_vouch, timedelta(0), "no readable vouch", id="no-vouch"),
+        pytest.param(_schema_two, timedelta(0), "schema_version is missing or invalid", id="schema-2"),
+        pytest.param(_change_map_bytes, timedelta(0), "not the vouched one", id="map-changed"),
+        pytest.param(_change_receipt_bytes, timedelta(0), "receipt is not the vouched one", id="receipt-changed"),
+        pytest.param(_red_pytest_exit, timedelta(0), "not green", id="exit-1"),
+        pytest.param(_false_wrapper_exit, timedelta(0), "not green", id="exit-false"),
+        pytest.param(_preflight_receipt, timedelta(0), "preflight-only", id="preflight"),
+        pytest.param(_receipt_of_another_commit, timedelta(0), "is for commit", id="other-commit"),
+        pytest.param(_selected_receipt, timedelta(0), "not a schema-1", id="selected-receipt"),
+        pytest.param(_map_of_another_base, timedelta(0), "is not the vouched commit", id="base"),
+    ],
+)
+def test_a_fresh_vouched_map_loads_and_each_broken_binding_refuses(
+    tmp_path: Path,
+    mutate: Callable[[_Published], None],
+    age: timedelta,
+    refusal: str | None,
+) -> None:
+    published = _Published(tmp_path)
+    mutate(published)
+
+    test_map, problems, path = select_tests.load_vouched_map(published.store, now=FIXED + age)
+
+    if refusal is None:
+        assert problems == []
+        assert test_map is not None and test_map.base_commit == COMMIT
+        assert path == published.map_path
+    else:
+        assert test_map is None
+        assert any(refusal in problem for problem in problems), problems
+
+
+def test_publish_stores_then_vouches_and_keeps_the_newest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish = _testmap_store_under_test.publish
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=COMMIT, tree=TREE)
+    source = _write_map(tmp_path / "source-map.json", commit=COMMIT, tree=TREE)
+    store = tmp_path / "store"
+
+    names: list[str] = []
+    moment = ""
+    for hour in range(4):
+        stored, moment = publish(
+            store,
+            map_source=source,
+            commit=COMMIT,
+            tree=TREE,
+            receipt=receipt,
+            now=FIXED + timedelta(hours=hour),
+        )
+        names.append(stored.name)
+    assert len(set(names)) == 4
+    assert sorted(path.name for path in store.glob("testmap-*.json")) == sorted(names[1:])
+    vouch = json.loads((store / "current.json").read_text(encoding="utf-8"))
+    assert vouch["map"] == names[-1]
+    assert vouch["vouched_at"] == moment == (FIXED + timedelta(hours=3)).isoformat(timespec="seconds")
+    assert (vouch["commit"], vouch["tree"]) == (COMMIT, TREE)
+    assert vouch["map_sha256"] == hashlib.sha256((store / names[-1]).read_bytes()).hexdigest()
+
+    before = _snapshot(store)
+    with monkeypatch.context() as patch:
+        patch.setattr(_testmap_store_under_test.selector, "MAP_MAX_BYTES", 10)
+        with pytest.raises(ValueError, match="over 10"):
+            publish(
+                store,
+                map_source=source,
+                commit=COMMIT,
+                tree=TREE,
+                receipt=receipt,
+                now=FIXED + timedelta(hours=9),
+            )
+    assert _snapshot(store) == before
+    other = _write_map(tmp_path / "other-map.json", commit=OTHER_COMMIT, tree=OTHER_TREE)
+    with pytest.raises(ValueError, match="not the night's commit"):
+        publish(
+            store,
+            map_source=other,
+            commit=COMMIT,
+            tree=TREE,
+            receipt=receipt,
+            now=FIXED + timedelta(hours=9),
+        )
+    assert _snapshot(store) == before
+
+    # The map just vouched is never pruned, even when its capture time sorts before every stored map.
+    earliest, _moment = publish(
+        store,
+        map_source=source,
+        commit=COMMIT,
+        tree=TREE,
+        receipt=receipt,
+        now=FIXED - timedelta(hours=1),
+    )
+    assert earliest.is_file()
+    assert sorted(path.name for path in store.glob("testmap-*.json")) == sorted([*names[1:], earliest.name])
+    assert json.loads((store / "current.json").read_text(encoding="utf-8"))["map"] == earliest.name
+
+
+@pytest.mark.parametrize(
+    ("commit", "receipt_sha256", "published", "refusal"),
+    [
+        pytest.param(None, None, True, None, id="same"),
+        pytest.param(OTHER_COMMIT, None, True, f"not {OTHER_COMMIT}", id="other-commit"),
+        pytest.param(None, "0" * 64, True, "not the night's receipt", id="other-receipt"),
+        pytest.param(None, None, False, "no readable vouch", id="no-vouch"),
+    ],
+)
+def test_revouch_renews_only_the_same_commit_and_receipt(
+    tmp_path: Path,
+    commit: str | None,
+    receipt_sha256: str | None,
+    published: bool,
+    refusal: str | None,
+) -> None:
+    store = tmp_path / "store"
+    store.mkdir()
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=COMMIT, tree=TREE)
+    if published:
+        source = _write_map(tmp_path / "source-map.json", commit=COMMIT, tree=TREE)
+        _testmap_store_under_test.publish(
+            store, map_source=source, commit=COMMIT, tree=TREE, receipt=receipt, now=FIXED
+        )
+    vouch_path = store / "current.json"
+    before_bytes = vouch_path.read_bytes() if vouch_path.exists() else None
+    renewed_at = FIXED + timedelta(hours=30)
+    arguments = {
+        "commit": commit or COMMIT,
+        "receipt_sha256": receipt_sha256 or hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        "now": renewed_at,
+    }
+
+    if refusal is None:
+        before = json.loads(before_bytes.decode("utf-8"))
+        path, moment = _testmap_store_under_test.revouch(store, **arguments)
+        after = json.loads(vouch_path.read_text(encoding="utf-8"))
+        assert moment == renewed_at.isoformat(timespec="seconds") != before["vouched_at"]
+        assert path == store / before["map"]
+        assert after == {**before, "vouched_at": moment}
+    else:
+        with pytest.raises(ValueError) as caught:
+            _testmap_store_under_test.revouch(store, **arguments)
+        assert refusal in str(caught.value)
+        assert (vouch_path.read_bytes() if vouch_path.exists() else None) == before_bytes
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "detail", "capture_calls"),
+    [
+        pytest.param("no-store", "refused", "LOCALAPPDATA is not set", 0, id="no-store"),
+        pytest.param("no-tree", "refused", "no tree", 0, id="no-tree"),
+        pytest.param("other-commit", "refused", "not the night's commit", 0, id="other-commit"),
+        pytest.param("red-receipt", "refused", "not green", 0, id="red-receipt"),
+        pytest.param("lock-held", "refused", "the gate lock is held", 0, id="lock-held"),
+        pytest.param("capture-refused", "refused", "capture refused: planted", 1, id="capture-refused"),
+        pytest.param("capture-failed", "error", "instrumented run exited 1", 1, id="capture-failed"),
+    ],
+)
+def test_the_capture_hook_refuses_before_capturing(
+    hermetic_git: None, tmp_path: Path, case: str, status: str, detail: str, capture_calls: int
+) -> None:
+    repo, commit, tree = _init_repo(tmp_path, BASE_FILES)
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=commit, tree=tree)
+    store: Path | None = tmp_path / "store"
+    night_commit: str = commit
+    night_tree: str | None = tree
+    lock_error: Exception | None = None
+    result: tuple[Path | None, list[str]] = (None, ["capture refused: planted"])
+    if case == "no-store":
+        store = None
+    elif case == "no-tree":
+        night_tree = None
+    elif case == "other-commit":
+        # A green receipt of the night's commit, for a checkout that is at another commit.
+        night_commit, night_tree = OTHER_COMMIT, OTHER_TREE
+        _write_receipt(receipt, commit=OTHER_COMMIT, tree=OTHER_TREE)
+    elif case == "red-receipt":
+        _write_receipt(receipt, commit=commit, tree=tree, pytest_exit_code=1)
+    elif case == "lock-held":
+        lock_error = RuntimeError("planted: another gate owns the lock")
+    elif case == "capture-failed":
+        result = (None, ["instrumented run exited 1 in pass-1; a map captured from a red tree is not usable"])
+
+    calls: list[dict[str, Any]] = []
+    events: list[str] = []
+
+    def capture(**arguments: Any) -> tuple[Path | None, list[str]]:
+        calls.append(arguments)
+        return result
+
+    def lock_factory(path: Path) -> _RecordingLock:
+        if lock_error is not None:
+            raise lock_error
+        return _RecordingLock(events)
+
+    hook = _testmap_store_under_test.CaptureHook(
+        repo_root=repo,
+        store=store,
+        outcome=nightly_gate.ns.MapOutcome,
+        lock_factory=lock_factory,
+        capture=capture,
+        clock=lambda: FIXED,
+    )
+
+    outcome = hook.capture(
+        commit=night_commit, tree=night_tree, receipt=receipt, archive_dir=tmp_path / "archive"
+    )
+
+    assert isinstance(outcome, nightly_gate.ns.MapOutcome)
+    assert outcome.status == status
+    assert detail in outcome.detail
+    assert outcome.path is None and outcome.vouched_at is None
+    assert len(calls) == capture_calls
+    assert store is None or not (store / "current.json").exists()
+
+
+def test_a_captured_map_is_what_the_selector_selects_from(hermetic_git: None, tmp_path: Path) -> None:
+    """The chain: the hook locks, captures and publishes; the selector reads only through the vouch; a later
+    re-vouch renews it."""
+    repo, commit, tree = _init_repo(tmp_path, BASE_FILES)
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=commit, tree=tree)
+    store = tmp_path / "store"
+    events: list[str] = []
+    lock_paths: list[Path] = []
+    clock = [FIXED]
+
+    def lock_factory(path: Path) -> _RecordingLock:
+        lock_paths.append(path)
+        return _RecordingLock(events)
+
+    def capture(
+        *, repo_root: Path, targets: list[str], output: Path, census: Path
+    ) -> tuple[Path | None, list[str]]:
+        events.append("capture")
+        _write_map(
+            output,
+            commit=commit,
+            tree=tree,
+            contexts={"tests.test_alpha.test_one": ["src/probos/alpha.py"]},
+            measured_files=["src/probos/alpha.py"],
+            data_readers={},
+        )
+        return output, []
+
+    hook = _testmap_store_under_test.CaptureHook(
+        repo_root=repo,
+        store=store,
+        outcome=nightly_gate.ns.MapOutcome,
+        lock_factory=lock_factory,
+        capture=capture,
+        clock=lambda: clock[0],
+    )
+
+    outcome = hook.capture(commit=commit, tree=tree, receipt=receipt, archive_dir=tmp_path / "archive")
+
+    assert outcome.status == "captured"
+    assert outcome.vouched_at == FIXED.isoformat(timespec="seconds")
+    assert events == ["lock-enter", "capture", "lock-exit"]
+    assert lock_paths == [select_tests.gate_lock_path(repo)]
+
+    test_map, problems, path = select_tests.load_vouched_map(store, now=FIXED + timedelta(hours=1))
+    assert problems == [] and test_map is not None
+    assert str(path) == outcome.path
+    _write(repo / "docs" / "old.md", "old, revised\n")
+    result = _select(repo, test_map)
+    assert result.verdict == "selected"
+    assert [detail for detail in result.details if detail.startswith("neutral: ")] == [
+        "neutral: docs/old.md: open-tracking evidence shows no test opens it and no tracked .py file names it"
+    ]
+
+    stale, stale_problems, _path = select_tests.load_vouched_map(store, now=FIXED + timedelta(hours=50))
+    assert stale is None and any("more than 28 h" in problem for problem in stale_problems)
+    clock[0] = FIXED + timedelta(hours=30)
+    renewed = hook.revouch(
+        commit=commit,
+        receipt_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        vouched_from="r",
+    )
+    assert renewed.status == "revouched"
+    assert renewed.vouched_at == clock[0].isoformat(timespec="seconds")
+    later, later_problems, _path = select_tests.load_vouched_map(store, now=FIXED + timedelta(hours=50))
+    assert later_problems == [] and later is not None
+
+
+def test_default_map_hook_is_the_capture_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+
+    hook = nightly_gate.default_map_hook()
+
+    # nightly_gate loads the store module itself, under its own name: the class is that module's.
+    store_module = sys.modules[type(hook).__module__]
+    assert type(hook).__name__ == "CaptureHook"
+    assert isinstance(hook, store_module.CaptureHook)
+    assert Path(store_module.__file__).resolve() == (SCRIPTS / "testmap_store.py").resolve()
+    assert hook.outcome is nightly_gate.ns.MapOutcome
+    assert hook.repo_root == SCRIPTS.parent
+    assert hook.store == tmp_path / "local" / "ProbOS-gate" / "maps"
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+def test_a_capture_without_contexts_writes_no_map(hermetic_git: None, tmp_path: Path) -> None:
+    idle = {
+        "conftest.py": PLANTED_CONFTEST,
+        "src/probos/__init__.py": "",
+        "src/probos/alpha.py": "VALUE = 1\n",
+        "docs/c.md": "c\n",
+        "tests/test_idle.py": (
+            "from probos import alpha\n\n\ndef test_idle():\n    assert alpha.VALUE == 1\n"
+        ),
+    }
+    repo, _commit_id, _tree_id = _init_repo(tmp_path, idle)
+
+    destination, errors, output, _census = _planted_capture(repo, tmp_path, workers=1)
+
+    assert destination is None
+    assert len(errors) == 1 and "no test context" in errors[0]
+    assert not output.exists()
+
+
+# ---------------------------------------------------------------------------
+# The pass logs kept beside the census (S2b P-16)
+# ---------------------------------------------------------------------------
+
+
+def _numbered_lines(size: int) -> bytes:
+    """``size`` bytes of numbered lines, so a cut keeps lines that say where it fell."""
+    lines = b"".join(f"line {number:08d}\n".encode("ascii") for number in range(size // 14 + 1))
+    return lines[:size]
+
+
+class _Charges:
+    """A commit-charge stub: 40.0 on its first call and 95.0 on every later one."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self) -> float:
+        self.calls += 1
+        return 40.0 if self.calls == 1 else 95.0
+
+
+@pytest.mark.parametrize(
+    "size",
+    [
+        pytest.param(100, id="short"),
+        pytest.param(select_tests.PASS_LOG_KEPT_BYTES, id="exactly-the-bound"),
+        pytest.param(select_tests.PASS_LOG_KEPT_BYTES + 1000, id="long"),
+        pytest.param(None, id="missing"),
+    ],
+)
+def test_a_pass_log_is_kept_whole_or_cut_to_its_head_and_tail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], size: int | None
+) -> None:
+    log = tmp_path / "scratch" / "pass-1.log"
+    kept = tmp_path / "archive" / "night" / "census-pass-1.log"  # neither directory exists yet
+    data = b""
+    if size is not None:
+        data = _numbered_lines(size)
+        log.parent.mkdir()
+        log.write_bytes(data)
+
+    result = select_tests.keep_pass_log(log, kept)
+
+    if size is None:
+        assert result is None
+        assert not kept.exists()
+        assert str(log) in capsys.readouterr().err
+    else:
+        head, bound = select_tests.PASS_LOG_HEAD_BYTES, select_tests.PASS_LOG_KEPT_BYTES
+        if size <= bound:
+            expected = data
+        else:
+            expected = data[:head] + b"\n[... 1000 bytes omitted ...]\n" + data[-(bound - head) :]
+        assert result == kept.as_posix()
+        assert kept.read_bytes() == expected
+
+
+@pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")
+@pytest.mark.timeout(600)
+def test_a_stopped_pass_keeps_its_log(planted_repo: Path, tmp_path: Path) -> None:
+    output, census = tmp_path / "map.json", tmp_path / "census.json"
+
+    destination, errors = select_tests.capture_map(
+        repo_root=planted_repo,
+        targets=["tests"],
+        output=output,
+        census=census,
+        workers=1,
+        limits=select_tests.CaptureLimits(poll_seconds=0.2),
+        charge=_Charges(),
+    )
+
+    assert destination is None
+    assert len(errors) == 1
+    assert errors[0].startswith(select_tests.CAPTURE_STOPPED_PREFIX) and "commit charge" in errors[0]
+    log = tmp_path / "census-pass-1.log"
+    assert log.is_file()  # a pass stopped soon after it started may have printed nothing yet
+    figures = json.loads(census.read_text(encoding="utf-8"))
+    assert figures["passes"][0]["log"] == log.as_posix()
+    assert not output.exists()
+
+
+# ---------------------------------------------------------------------------
+# Spawn names (S2b P-17, D15)
+# ---------------------------------------------------------------------------
+
+#: Distinct sentinels standing for frames: the hook passes the frame object that raised the event.
+_FRAMES: dict[str | None, object] = {"A": object(), "A2": object(), "B": object(), None: None}
+_CREATE_PROCESS = "_winapi.CreateProcess"
+_POPEN = "subprocess.Popen"
+_GIT_POPEN = (None, "git status", None, None)
+_GARBLED = (None, "\x02", None)
+
+
+def _spawn_programs_in_a_new_thread(
+    steps: Sequence[tuple[str, tuple[object, ...], str | None]],
+) -> list[str | None]:
+    """What ``spawn_program`` returns for each step, all on one fresh thread: its state starts empty."""
+    found: list[str | None] = []
+
+    def run() -> None:
+        for event, arguments, frame in steps:
+            found.append(_capture_audit_under_test.spawn_program(event, arguments, _FRAMES[frame]))
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    return found
+
+
+@pytest.mark.parametrize(
+    ("threads", "expected"),
+    [
+        pytest.param(
+            [[(_POPEN, _GIT_POPEN, "A"), (_CREATE_PROCESS, _GARBLED, "A")]],
+            [[None, "git"]],
+            id="same-frame",
+        ),
+        pytest.param(
+            [[(_POPEN, _GIT_POPEN, "A"), (_CREATE_PROCESS, _GARBLED, "B"), (_CREATE_PROCESS, _GARBLED, "A")]],
+            [[None, "?", "?"]],
+            id="other-frame",
+        ),
+        pytest.param(
+            [[(_CREATE_PROCESS, ("C:\\x\\python.exe", "\x02", None), "B")]],
+            [["python"]],
+            id="application",
+        ),
+        pytest.param(
+            [
+                [
+                    (_POPEN, _GIT_POPEN, "A"),
+                    (_POPEN, (None, "python -c pass", None, None), "A2"),
+                    (_CREATE_PROCESS, _GARBLED, "A2"),
+                ]
+            ],
+            [[None, None, "python"]],
+            id="overwritten",
+        ),
+        pytest.param(
+            [[(_POPEN, _GIT_POPEN, "A")], [(_CREATE_PROCESS, _GARBLED, "A")]],
+            [[None], ["?"]],
+            id="other-thread",
+        ),
+        pytest.param(
+            [[(_POPEN, _GIT_POPEN, None), (_CREATE_PROCESS, _GARBLED, None)]],
+            [[None, "?"]],
+            id="no-caller",
+        ),
+    ],
+)
+def test_a_popen_name_is_taken_only_by_its_own_frame(
+    threads: list[list[tuple[str, tuple[object, ...], str | None]]],
+    expected: list[list[str | None]],
+) -> None:
+    assert [_spawn_programs_in_a_new_thread(steps) for steps in threads] == expected
+
+
+def _run_hooked(
+    tmp_path: Path, code_of: Callable[[Path], str]
+) -> tuple[Path, dict[str, list[dict[str, Any]]]]:
+    """``code_of(root)`` in a child under the capture's hook, as test 6 runs it (root ``tmp_path/repo`` holding
+    ``docs/a.md`` and ``docs/b.md``, records ``tmp_path/rec``, pass ``pass-1``): the records directory and each
+    process's records by token."""
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+    root = tmp_path / "repo"
+    (root / "docs").mkdir(parents=True)
+    for name in ("a.md", "b.md"):
+        (root / "docs" / name).write_bytes(b"x\n")
+    records = tmp_path / "rec"
+    records.mkdir()
+    environment = select_tests.capture_environment(
+        os.environ, hook_dir=hook_dir, records=records, repo_root=root, pass_name="pass-1"
+    )
+    _run_child(code_of(root.resolve()), environment, tmp_path)
+    return records, {path.stem: _read_records(path) for path in sorted(records.glob("*.jsonl"))}
+
+
+@WINDOWS_ONLY
+def test_a_multiprocessing_child_is_named_by_its_application(tmp_path: Path) -> None:
+    code = "\n".join(
+        [
+            "import multiprocessing, os, sys",
+            "if __name__ == '__main__':",
+            "    process = multiprocessing.get_context('spawn').Process(target=os.getpid)",
+            "    process.start()",
+            "    process.join()",
+            "    sys.exit(process.exitcode)",
+        ]
+    )
+
+    records, rows = _run_hooked(tmp_path, lambda root: code)
+
+    assert len(rows) == 2
+    (child,) = [token for token, entries in rows.items() if entries[0].get("p") == "pass-1"]
+    (grandchild,) = [token for token in rows if token != child]
+    # No subprocess.Popen precedes it: multiprocessing names the interpreter as the application.
+    assert [(row["e"], row["prog"]) for row in rows[child] if row["k"] == "spawn"] == [
+        ("_winapi.CreateProcess", "python")
+    ]
+    assert rows[grandchild][0]["k"] == "start" and rows[grandchild][0]["p"] == child
+    evidence = select_tests.read_audit_records(records, passes=["pass-1"], tracked=[], windows=True)
+    assert evidence.cover_children is True
+
+
+@WINDOWS_ONLY
+def test_os_open_os_system_and_os_spawn_are_recorded(tmp_path: Path) -> None:
+    """The evidence on this host for the arguments of three events whose C sources are not pinned."""
+
+    def code_of(root: Path) -> str:
+        return "; ".join(
+            [
+                "import os, shutil",
+                f"path = {str(root / 'docs' / 'b.md')!r}",
+                "os.environ['PROBOS_CAPTURE_CONTEXT'] = 'tests/test_x.py::test_y|run'",
+                "os.close(os.open(path, os.O_RDONLY))",
+                "os.system('exit 0')",
+                "os.spawnv(os.P_WAIT, shutil.which('git'), ['git', '--version'])",
+            ]
+        )
+
+    _records, rows = _run_hooked(tmp_path, code_of)
+
+    (child,) = rows
+    assert [(row["r"], row["f"]) for row in rows[child] if row["k"] == "open"] == [
+        ("tests/test_x.py", "docs/b.md")
+    ]
+    assert [(row["e"], row["prog"]) for row in rows[child] if row["k"] == "spawn"] == [
+        ("os.system", "cmd"),
+        ("os.spawn", "git"),
+    ]
