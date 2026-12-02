@@ -50,6 +50,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *The hearing listener is not changed.* `listener.py` retries the same way after a 2 x 2.0 s reap, about 4.5 s, also under the 9.6 s measured. Its `_release` is also called on the event loop (`listener.py:263`), so a longer wait there needs that call moved off the loop first. That is a change to the AD-1378 lane's module, which its open branch is editing, and no gate has failed on it. It is offered to that lane on #2006 and #1935.
 - *Reversal.* Revert the commit.
 
+### #1905 C2 -- BF-1008 residual findings F1 and F10: the CI lock guard and the discord-extra job (2026-12-02, #1905)
+
+- *Scope.* `.github/workflows/ci.yml`, `scripts/junit_require_all_ran.py`, `tests/test_bf1008_c2_ci_workflows.py`, `tests/test_bf1008_c2_junit_require_all_ran.py`, one comment in `tests/test_ci_shards.py`. Contract `prompts/bf-1008-c2-ci-lock-discord-ml-path.md`.
+- *F1, enforce by construction; guard the parsed YAML.* Batch A's five review rounds showed that inferring "this run syncs" from shell text is either too loose or too tight. `UV_LOCKED: "1"` in the workflow-level env makes every uv command locked however it is spelled (uv reads it as `--locked`). A locked `uv run` is wanted: it only checks that the lock is current. The guard reads the workflow env, every job and step env, every setup-uv step's `with` (exactly `version`, so neither a changed pin nor `uv-file` or `pyproject-file` chooses the uv), and the declared set of jobs that run setup-uv. Given up: a `run` line that overrides `UV_LOCKED` in shell; a runner-provided uv in an undeclared job without setup-uv (its version only); a `container.env`. No workflow uses `--frozen`, which uv treats as the opposite of `--locked`.
+- *F10, every adapter test must run.* pytest exits 0 on a skip, so a step reads the JUnit report and fails on any skip or an empty run. The job runs the five adapter files only, not a second shard.
+- *Reversal.* Revert the commit; no runtime code, config or persisted format changes.
+
 ### #1905 C1 -- BF-1008 residual findings F4, F7 and F11: Pillow's pixel reader, the M365 verification URI and the Discord install hint (2026-12-01, #1905)
 
 - *Scope.* `perception/supervisor.py` (`_ahash_jpeg_bytes`), `routers/auth_m365.py` (`authorize_m365_personal`), `channels/discord_adapter.py` (the import-failure hint) and their tests. Contract `prompts/bf-1008-c1-pillow-m365-discord-hint.md`.
