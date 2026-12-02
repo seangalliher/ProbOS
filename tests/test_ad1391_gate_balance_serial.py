@@ -136,6 +136,8 @@ SERIAL_FAULTS = {
     "unreadable-file": "serial pass: unreadable worker evidence gw0.json",
     "unexpected-worker": "serial pass evidence has unexpected workers: ['gw1.json']",
     "other-nodes": "executed by more than one worker",
+    # S3a2-R1 (AD-1391 S2a): valid serial evidence, no parallel evidence.
+    "missing-parallel": "missing ['gw0', 'gw1'], unexpected []",
 }
 
 
@@ -157,6 +159,10 @@ def test_a_counted_serial_worker_needs_its_evidence(
     elif case == "unexpected-worker":
         # Beside the real gw0.json; the wrapper's proof refuses this directory.
         _worker(serial_dir, "gw1", [])
+    elif case == "missing-parallel":
+        # The serial worker's own evidence is valid; the counted parallel
+        # workers have none, so the check names them missing.
+        shutil.rmtree(tmp_path / f"{STEM}.collection-workers")
     else:
         _worker(serial_dir, "gw0", ["tests/test_a.py::test_0"])
 

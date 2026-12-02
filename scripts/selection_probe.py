@@ -2,7 +2,7 @@
 
 For every first-parent ``Merge pull request #`` merge of a pinned tip since a
 date, the probe classifies the merge's own change (first parent to merge) in
-three columns and counts how many would run the full suite:
+four columns and counts how many would run the full suite:
 
 * ``ad1270f``: a frozen copy of the orchestrator's ``fallback_rate.py``
   "current path rules" (AD-1270f's patterns at ``53fb5cfd``). It reproduces
@@ -12,6 +12,9 @@ three columns and counts how many would run the full suite:
   names, a ``.py`` deleted or renamed inside ``tests/``, an added
   ``src/probos`` module and a changed ``tests/`` helper.
 * ``optimistic``: S1's map-independent rules only.
+* ``s2`` (AD-1391 S2a): the conservative column with rule 3 under S2's open
+  tracking with child processes (``children_covered``): a data path that only
+  code names is selectable, unless it is under ``tests/`` (rule 4).
 
 The S1 columns call the selector's own functions (``select_tests.py``, loaded
 by path from this directory), so the probe cannot drift from the rules it
@@ -21,16 +24,21 @@ import-time-only case needs a map.
 
 Read-only, git objects only: the probe imports only the standard library,
 never reads the working tree, and gives byte-identical output for the same
-objects and tip. A failed premise prints ``PREMISE FAILED: <reason>`` and exits
-2, and the decision gate is then not printed. The gate (70%) reads PROCEED when
-the conservative figure is at most 70%, STOP when the optimistic figure is
-above it, and INDETERMINATE otherwise.
+objects and tip. Git runs without the variables that point it at another
+repository (``REPOSITORY_VARIABLES``), so ``--repo`` decides what is read. A
+failed premise prints ``PREMISE FAILED: <reason>`` and exits 2, and no gate is
+then printed. The gate (70%) reads PROCEED when the conservative figure is at
+most 70%, STOP when the optimistic figure is above it, and INDETERMINATE
+otherwise. The S2 gate (pre-registered by the Architect's reading of
+2026-11-30) reads PROCEED when the ``s2`` figure is at most 70% and STOP
+otherwise; STOP means S2's capture is not built.
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -39,7 +47,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from types import ModuleType
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 
 def _load_selector() -> ModuleType:
@@ -121,6 +129,36 @@ MERGE_PREFIX = "Merge pull request #"
 SOURCE_PREFIX = "src/probos/"
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
+#: Variables that point git at another repository, object store, index or
+#: configuration: ``git rev-parse --local-env-vars`` on git 2.53.0, plus
+#: ``GIT_INTERNAL_SUPER_PREFIX``, which older gits list. An inherited one would
+#: override ``-C <repo>`` (AD-1391 S2a, finding (a) of the S1 reviews).
+REPOSITORY_VARIABLES: tuple[str, ...] = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+)
+
+
+def git_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """``environ`` without :data:`REPOSITORY_VARIABLES`, for the probe's git."""
+    return {
+        key: value for key, value in environ.items() if key not in REPOSITORY_VARIABLES
+    }
+
 
 class ProbeError(Exception):
     """A premise the run cannot go on without (1 or 6): no row can be trusted."""
@@ -152,6 +190,7 @@ class GitObjects:
                 input=stdin,
                 capture_output=True,
                 check=False,
+                env=git_environment(os.environ),
             )
         except OSError as exc:
             raise ProbeError(f"git cannot be run: {type(exc).__name__}") from exc
@@ -280,7 +319,7 @@ def name_index_at(
 
 
 # ---------------------------------------------------------------------------
-# The three columns
+# The four columns
 # ---------------------------------------------------------------------------
 
 
@@ -324,6 +363,7 @@ def s1_reasons(
     index: selector.NameIndex,
     *,
     optimistic: bool,
+    children: bool = False,
 ) -> tuple[str, ...]:
     """S1's reason ids for one merge, from the selector's own functions.
 
@@ -332,6 +372,8 @@ def s1_reasons(
     merge's name index. The conservative column counts every map-dependent
     unknown as full, the optimistic one none (module docstring). ``hub`` is
     the probe's own id for a hub pattern, not a selector rule id.
+    ``children`` reads rule 3 under open tracking with child processes (the
+    ``s2`` column, AD-1391 S2a).
     """
     reasons: set[str] = set()
     for entry in entries:
@@ -361,7 +403,9 @@ def s1_reasons(
     for path, (source, error) in sorted(sources.items()):
         reasons.update(rule for rule, _ in selector.code_findings(path, source, error))
     for path in selector.data_paths(paths):
-        rule = selector.classify_data_path(path, index, {}).rule
+        rule = selector.classify_data_path(
+            path, index, {}, children_covered=children
+        ).rule
         if optimistic and rule == "data-read-by-code":
             continue  # S2's open tracking relates it
         if rule:
@@ -376,6 +420,7 @@ class Row:
     ad1270f: tuple[str, ...]
     conservative: tuple[str, ...]
     optimistic: tuple[str, ...]
+    s2: tuple[str, ...]
 
 
 def measure_merge(
@@ -384,7 +429,7 @@ def measure_merge(
     measured: frozenset[str],
     cache: dict[str, selector.PathNames | None],
 ) -> Row:
-    """One merge's row: its first-parent diff, classified in three columns."""
+    """One merge's row: its first-parent diff, classified in four columns."""
     entries = selector.parse_name_status(
         git.text("diff", "--name-status", "-M", "-z", merge.parent, merge.sha)
     )
@@ -413,6 +458,7 @@ def measure_merge(
         ad1270f_reasons(entries, measured),
         s1_reasons(entries, sources, index, optimistic=False),
         s1_reasons(entries, sources, index, optimistic=True),
+        s1_reasons(entries, sources, index, optimistic=False, children=True),
     )
 
 
@@ -437,6 +483,12 @@ def decision(conservative_full: int, optimistic_full: int, merges: int) -> str:
     if 100 * optimistic_full > THRESHOLD_PERCENT * merges:
         return "STOP"
     return "INDETERMINATE"
+
+
+def s2_decision(full: int, merges: int) -> str:
+    """The pre-registered S2 gate (AD-1391 S2a), compared in integers: at or
+    below 70% of the merges full, S2's capture is built; above it, it is not."""
+    return "PROCEED" if 100 * full <= THRESHOLD_PERCENT * merges else "STOP"
 
 
 def _ids(reasons: tuple[str, ...]) -> str:
@@ -483,6 +535,7 @@ def report(
     full_ad1270f = sum(1 for row in rows if row.ad1270f)
     full_conservative = sum(1 for row in rows if row.conservative)
     full_optimistic = sum(1 for row in rows if row.optimistic)
+    full_s2 = sum(1 for row in rows if row.s2)
     lines = [
         f"selection-probe {selector.SELECTOR_VERSION} tip={tip} "
         f"since={since.isoformat()} merges={count}"
@@ -490,13 +543,14 @@ def report(
     lines.extend(
         f"{row.merge.sha} pr=#{row.merge.pr} files={row.files} "
         f"ad1270f={_ids(row.ad1270f)} conservative={_ids(row.conservative)} "
-        f"optimistic={_ids(row.optimistic)}"
+        f"optimistic={_ids(row.optimistic)} s2={_ids(row.s2)}"
         for row in rows
     )
     lines.append(f"unparsed .py files at tip: {unparsed}")
     lines.append(_reasons_line("ad1270f", [row.ad1270f for row in rows]))
     lines.append(_reasons_line("conservative", [row.conservative for row in rows]))
     lines.append(_reasons_line("optimistic", [row.optimistic for row in rows]))
+    lines.append(_reasons_line("s2", [row.s2 for row in rows]))
     lines.append(f"AD-1270f rules: full {full_ad1270f}/{count}")
     lines.append(
         f"S1 conservative (hubs full): full {full_conservative}/{count} "
@@ -505,6 +559,10 @@ def report(
     lines.append(
         f"S1 optimistic (hubs measured): full {full_optimistic}/{count} "
         f"({percent(full_optimistic, count)})"
+    )
+    lines.append(
+        f"S2 projection (open tracking with children): full {full_s2}/{count} "
+        f"({percent(full_s2, count)})"
     )
 
     failed: list[str] = []
@@ -531,6 +589,9 @@ def report(
     lines.append(
         f"DECISION-GATE threshold {THRESHOLD_PERCENT}%: "
         f"{decision(full_conservative, full_optimistic, count)}"
+    )
+    lines.append(
+        f"S2-GATE threshold {THRESHOLD_PERCENT}%: {s2_decision(full_s2, count)}"
     )
     return lines, 0
 
