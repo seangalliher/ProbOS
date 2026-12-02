@@ -16,7 +16,7 @@ the lesson carries one (A90, A124). It names the path of the take's record in th
 a close the Captain's End or an expiry held back while she played (A118). Both complete through the one skeleton
 ``_settle_beat``, which is handed the plan of its beat (A113). What a finished beat means for the record, and what a beat
 measures, is ``lesson_beats``'s, in pure functions. A verdict still pending is refreshed from its take record whenever a lesson
-record is rewritten (A62).
+record is rewritten (A62), except the write of a close's qualification, which carries the record just refreshed.
 
 ``<root>/<lesson_id>/lesson.json`` is the authority for every one of those, and it is read through the recording store; the
 Ship's Records entry is rendered from the same state and published after it, never before (D21). This module writes no
@@ -28,7 +28,9 @@ timelines.
 This service is the only emitter of ``lesson_changed`` and ``lesson_recordings_removed``, through the ``emit`` it is given,
 always from the event loop; the routes emit nothing, and an event is announced after the state it reports is written. A
 change of the open lesson is made whole or not at all: its ``lesson.json`` is written, the lesson is held in memory and the
-event follows as one unit that a cancelled caller cannot split. A beat that begins changes memory only (its ticket, the idle
+event follows as one unit that a cancelled caller cannot split. The skill hooks (``SkillHooks``) run last, in that same unit: she is
+given the skill when a lesson opens, a completed round is an exercise of it, and a close is graded, its qualification written into
+the record just written with no event (A140). A beat that begins changes memory only (its ticket, the idle
 clock, A88): nothing is written for it, so a restart closes the lesson as it does after a crash (D7, D18). The mute is the
 Captain's: the service reads it through ``HearingControl.muted`` and never changes it (D2, D20). Reconcile (D18) is the boot-time
 pass and must run before the first lesson starts. Nothing closes a lesson at shutdown, so there is no stop here.
@@ -165,6 +167,20 @@ class SpeechSignal(Protocol):
 
     @property
     def signal_seen(self) -> bool: ...
+
+
+class SkillHooks(Protocol):
+    """The violin skill's three moments in a lesson (``ViolinSkillChain``, built by the wiring), which the lesson service calls once a
+    change of the open lesson is written (A140): ``opened`` when the change opened the lesson, ``round_completed`` for each round it
+    completed and ``closed`` when it closed the lesson. Each takes a deep copy of the record as written. ``closed`` answers what the
+    closed record keeps as ``summary.qualification``, or ``None`` for nothing. A hook that raises is logged; it neither undoes the
+    change nor keeps the next hook from running."""
+
+    async def opened(self, record: Mapping[str, Any]) -> None: ...
+
+    async def round_completed(self, record: Mapping[str, Any]) -> None: ...
+
+    async def closed(self, record: Mapping[str, Any]) -> Mapping[str, Any] | None: ...
 
 
 @dataclass(frozen=True)
@@ -1792,14 +1808,66 @@ async def _mark_takes(practice_records: TakeRecordMarker, takes: Sequence[TakeMa
             )
 
 
+async def _run_hook(
+    lesson_id: str, name: str, hook: Callable[[dict[str, Any]], Awaitable[Any]], record: dict[str, Any]
+) -> Any:
+    """One skill hook, handed a deep copy of ``record`` of its own (so that it can change nothing the service holds), and what it
+    answers. A hook that fails is one ERROR naming the lesson and the hook, and answers ``None``: the move stands and the hooks
+    after it still run (A140 (d)). A cancellation is not a failure and passes through."""
+    try:
+        return await hook(copy.deepcopy(record))
+    except Exception:  # tier 2: a hook is never worth undoing or failing a written move, or the hooks that follow it
+        logger.error(
+            "AD-1378 S2: the %s skill hook of lesson %s failed after its change was written; the change stands and the hook is "
+            "not run again for it",
+            name,
+            lesson_id,
+            exc_info=True,
+        )
+        return None
+
+
+async def _after_commit_skills(
+    skills: SkillHooks,
+    before: Mapping[str, Any] | None,
+    record: dict[str, Any],
+    *,
+    recordings: RecordingStore,
+    writer: RecordWriter,
+    tz: tzinfo | None,
+) -> None:
+    """The skill hooks of a move that ``_LessonBeats._commit`` has written and held (A140 (d) to (g)). ``before`` is the open
+    lesson's record as it stood when the move began (``None`` with none open), and ``record`` is what the move wrote.
+
+    In this order: ``opened`` when the move opened the lesson (none was open); ``round_completed`` once for each round that
+    ``summary.rounds_completed`` gained over ``before``; and, when the move closed the lesson, ``closed``, whose answer, when it
+    is not ``None``, is written into ``summary.qualification`` by one more write of the record through ``_persist_lesson``, with
+    no event. That record is the one ``_commit`` has just refreshed, so the write refreshes nothing. A close that a retry's
+    completion applies is one move, so its exercise comes before its qualification. Each hook runs on its own (``_run_hook``):
+    one that fails does not keep the next from running; a rewrite that cannot be written is ``_persist_lesson``'s own ERROR. A
+    cancellation is not a failure and passes through, here and in every hook (``_commit`` says what it leaves)."""
+    lesson_id = record["lesson_id"]
+    if before is None and record["status"] == "open":
+        await _run_hook(lesson_id, "opened", skills.opened, record)
+    for _ in range(record["summary"]["rounds_completed"] - (0 if before is None else before["summary"]["rounds_completed"])):
+        await _run_hook(lesson_id, "round_completed", skills.round_completed, record)
+    if record["status"] == "closed":
+        qualification = await _run_hook(lesson_id, "closed", skills.closed, record)
+        if qualification is not None:
+            kept = copy.deepcopy(record)
+            kept["summary"] = {**kept["summary"], "qualification": qualification}
+            await _persist_lesson(recordings, writer, kept, tz=tz)
+
+
 class _LessonHistory:
     """The lessons that are written: list, progress, removal, reconcile and the start check's read half.
 
-    ``lock`` is the shared lock (the beats side holds it for every change of the open lesson): every read-modify-write of a
-    ``lesson.json`` takes it, and it is held for nothing else. Those are the marking of removed recordings and the restart
-    close; reconcile, the boot pass, reads the lessons without it and takes it again, and re-reads, for each lesson it closes,
-    and asks ``live_lesson_id`` (the beats side's open lesson, if any) under it: a lesson the beats side holds open is never
-    closed as a restart. A removal request has its own lock, ``_removal``, held from its listing of the store through its
+    ``lock`` is the shared lock (the beats side holds it for every change of the open lesson and for the skill hooks that follow
+    a written one): every read-modify-write of a ``lesson.json`` takes it, and this side holds it for nothing else. Those are the
+    marking of removed recordings and the restart close; reconcile, the boot pass, reads the lessons without it and takes it
+    again, and re-reads, for each lesson it closes, and asks ``live_lesson_id`` (the beats side's open lesson, if any) under it: a
+    lesson the beats side holds open is never closed as a restart. A removal request has its own lock, ``_removal``, held from its
+    listing of the store through its
     announcement and then through its marking (which takes the shared lock inside it, never the other way round): two
     overlapping requests cannot both announce one removal.
     """
@@ -2120,11 +2188,12 @@ class _LessonBeats:
 
     ``live`` is the open lesson in memory (``None`` when none is open): the other classes read it, and only this one sets it.
     Every change goes through ``_step``, which holds the shared ``lock`` for the write (and, for a completion, for its store work
-    first: the commit or the discard of its file, the measuring of its beat, the refresh reads and the take marks, A87) and for
-    nothing else: what it decides is decided on the lesson as it is when the lock is taken, and the write, the memory and the
-    event are one unit that runs to its end whatever cancels the caller (``_complete_despite_cancel``), so disk and memory never
-    part company. Nothing here is kept from the mute: it is read when it is needed (D20), and ``_Open.muted_seen`` only decides
-    what the record's ``pauses`` still lack. The lock is never held while the history is read, the thread is checked or a
+    first: the commit or the discard of its file, the measuring of its beat, the refresh reads and the take marks, A87), for the
+    skill hooks of a written move (``skills``) and for nothing else: what it decides is decided on the lesson as it is when the
+    lock is taken, and the write, the memory, the event and the hooks are one unit that runs to its end whatever cancels the
+    caller (``_complete_despite_cancel``; ``_commit`` says what a cancellation of the unit's own task leaves), so disk and memory
+    never part company. Nothing here is kept from the mute: it is read when it is needed (D20), and ``_Open.muted_seen`` only
+    decides what the record's ``pauses`` still lack. The lock is never held while the history is read, the thread is checked or a
     recording is reserved.
     """
 
@@ -2145,6 +2214,7 @@ class _LessonBeats:
         clock: Callable[[], float],
         tz: tzinfo | None,
         lock: asyncio.Lock,
+        skills: SkillHooks | None,
     ) -> None:
         self._history = history
         self._recordings = recordings
@@ -2161,6 +2231,7 @@ class _LessonBeats:
         self._built_at = clock()
         self._tz = tz
         self._lock = lock
+        self._skills = skills
         self.live: _Open | None = None
 
     async def start(
@@ -2549,12 +2620,16 @@ class _LessonBeats:
         """Write the move, hold it in memory and announce it (D1, D21): the removals the Captain made since the record was last
         written applied to it (A106: ``_with_removals``) and each verdict still pending refreshed from its take record (A62, A121:
         ``_refresh_verdicts``, never ``none`` while the lesson is live); the refreshed record is what is written, held and announced,
-        then ``lesson.json``, the entry, the memory, ``lesson_changed`` and last the take records those removals name. ``False`` when
-        ``lesson.json`` could not be written: nothing else happened. ``_step`` runs this to its end whatever cancels the caller.
-        If this task itself is cancelled while the records are read, nothing was written and memory is as it was; if it is
-        cancelled in the write, the store finishes the write it was in before it raises, so ``lesson.json`` is read back and memory
-        follows what it holds; the entry and the event may then be missing."""
+        then ``lesson.json``, the entry, the memory, ``lesson_changed``, the take records those removals name and, when ``skills``
+        is set, its hooks (``_after_commit_skills``), all under the lock. ``False`` when ``lesson.json`` could not be written: no
+        hook ran. ``_step`` runs this in a task of its own, to its end whatever cancels the caller; a cancellation of that task
+        itself stops it at the await it is in, and nothing retries it (A140 (d)). Only its initial write is read back: cancelled
+        while the records are read, nothing was written and memory is as it was; cancelled in the write, the store finishes the
+        write it was in before it raises, so ``lesson.json`` is read back and memory follows what it holds, and the entry and the
+        event may be missing. A cancellation in a later await (a take mark, a hook, the qualification rewrite) leaves the move
+        written, memory following it, and nothing after that await runs."""
         assert move.record is not None  # a change of memory only is not written
+        before = None if self.live is None else self.live.record
         record, marks = await _with_removals(self._recordings, move.record, tz=self._tz)
         await _refresh_verdicts(record, self._practice_records, restart=False)
         after = None if move.after is None else dataclasses.replace(move.after, record=record)
@@ -2573,6 +2648,10 @@ class _LessonBeats:
             self._emit(EventType.LESSON_CHANGED, lesson_changed_payload(record, paused=move.paused))
         if marks.changed:
             await _mark_takes(self._practice_records, marks.takes)
+        if self._skills is not None:
+            await _after_commit_skills(
+                self._skills, before, record, recordings=self._recordings, writer=self._writer, tz=self._tz
+            )
         return True
 
 
@@ -2586,8 +2665,9 @@ class LessonService:
     read for the mute and for nothing else (D2, D20), ``threads`` says whether an agent is in a conversation, ``callsigns`` names
     an agent type, ``config`` is ``LessonsConfig`` (``idle_minutes`` and ``max_minutes`` are read when a lesson is touched),
     ``stasis_s_at_boot`` is the stasis the vessel woke from (seconds), ``clock`` gives epoch seconds and ``tz`` is the zone
-    dates are local to (the machine's own when ``None``). One lock guards every change of the open lesson. Every public call
-    but ``reconcile`` (the boot pass) first closes a lesson that ran out.
+    dates are local to (the machine's own when ``None``). ``skills`` is the violin skill's three hooks (``SkillHooks``), called
+    once a change of the open lesson is written, and ``None`` runs none. One lock guards every change of the open lesson and the
+    hooks that follow it. Every public call but ``reconcile`` (the boot pass) first closes a lesson that ran out.
     """
 
     def __init__(
@@ -2606,6 +2686,7 @@ class LessonService:
         stasis_s_at_boot: float,
         clock: Callable[[], float] = time.time,
         tz: tzinfo | None = None,
+        skills: SkillHooks | None = None,
     ) -> None:
         self._lock = asyncio.Lock()
         self._history = _LessonHistory(
@@ -2634,6 +2715,7 @@ class LessonService:
             clock=clock,
             tz=tz,
             lock=self._lock,
+            skills=skills,
         )
 
     async def start(

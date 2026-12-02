@@ -369,9 +369,13 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
 
     Off unless ``config.lessons.enabled``; off or on, ``runtime.lessons`` and ``runtime.lesson_recordings`` exist, and they are
     ``None`` unless this answers ``True``. A part of the runtime that lessons need and the runtime lacks is one WARNING naming
-    it. The service's reconcile runs before either attribute is set. One that raises leaves lessons off for this boot; so does
-    one still running at ``LESSON_RECONCILE_S``, which is cancelled there, and the wiring returns once the call it was in has
-    ended (a recording-store call cannot be cancelled and runs to its end, so a call that hangs holds the boot).
+    it. The violin skill, its by-ear qualification and the test's mapping to the skill are registered, on every start (each is an
+    upsert), in the registry, harness and bridge the runtime has before the service is built; one that cannot be registered is
+    one WARNING and lessons still wire, and a part the runtime lacks is a DEBUG line, since lessons work without it. With the
+    skill service the runtime has, the service is given the chain of the skill (``ViolinSkillChain``) as ``skills=``; without
+    it, none. The service's reconcile runs before either attribute is set. One that raises leaves lessons off for this boot; so
+    does one still running at ``LESSON_RECONCILE_S``, which is cancelled there, and the wiring returns once the call it was in
+    has ended (a recording-store call cannot be cancelled and runs to its end, so a call that hangs holds the boot).
     A cancellation of the wiring closes the store and is raised again once that call has ended; a service that cannot be built
     closes the store and its error propagates. Starts neither the music host's worker nor the listener's.
     """
@@ -398,15 +402,56 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
 
     from probos.audio.recordings import FilesystemRecordingStore
     from probos.skills.violin.lesson import LessonService
+    from probos.skills.violin.qualification import NAME as BY_EAR_TEST, ViolinByEarQualification
+    from probos.skills.violin.skill import VIOLIN_BY_EAR, ViolinSkillChain
     from probos.tools.conversation_scope import in_conversation_thread
 
+    skill_parts = {
+        name: getattr(runtime, name, None)
+        for name in ("skill_registry", "skill_service", "qualification_harness", "qual_skill_bridge")
+    }
+    absent = [name for name, part in skill_parts.items() if part is None]
+    if absent:
+        logger.debug("AD-1378 S2: the runtime has no %s, so the violin skill is wired without what needs it", ", ".join(absent))
+    registered: list[str] = []
+    if skill_parts["skill_registry"] is not None:
+        try:
+            await skill_parts["skill_registry"].register_skill(VIOLIN_BY_EAR)
+            registered.append(f"skill {VIOLIN_BY_EAR.skill_id}")
+        except Exception:
+            logger.warning(
+                "AD-1378 S2: the %s skill could not be registered, so lessons are wired without it", VIOLIN_BY_EAR.skill_id, exc_info=True
+            )
+    if skill_parts["qualification_harness"] is not None and skill_parts["qual_skill_bridge"] is not None:
+        try:
+            skill_parts["qualification_harness"].register_test(ViolinByEarQualification())
+            skill_parts["qual_skill_bridge"].register_mapping(BY_EAR_TEST, VIOLIN_BY_EAR.skill_id)
+            registered.append(f"qualification {BY_EAR_TEST}")
+        except Exception:
+            logger.warning(
+                "AD-1378 S2: the %s qualification could not be registered, so lessons are wired without it", BY_EAR_TEST, exc_info=True
+            )
+    if registered:
+        logger.info("AD-1378 S2: registered for the violin skill: %s", ", ".join(registered))
+
+    timeline = lambda: None if (o := getattr(runtime, "ontology", None)) is None else o.get_vessel_identity().instance_id
+    # The chain gives her the skill, counts her rounds and grades a close (``skills=``). It needs the skill service; a harness or a
+    # bridge the runtime lacks only leaves a close ungraded. It reads the vessel's instance id as the service does.
+    skills = None
+    if skill_parts["skill_service"] is not None:
+        skills = ViolinSkillChain(
+            skills=skill_parts["skill_service"],
+            harness=skill_parts["qualification_harness"],
+            bridge=skill_parts["qual_skill_bridge"],
+            timeline=timeline,
+        )
     store = FilesystemRecordingStore(Path(runtime.data_dir) / cfg.recordings_dir)
     try:
         service = LessonService(
             recordings=store,
             practice_records=runtime.practice_records,
             writer=runtime.creative_output_writer,
-            timeline=lambda: None if (o := getattr(runtime, "ontology", None)) is None else o.get_vessel_identity().instance_id,
+            timeline=timeline,
             emit=runtime.emit_event,
             floor=runtime.audio_floor,
             hearing=runtime.hearing_control,
@@ -414,6 +459,7 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
             callsigns=runtime.callsign_registry,
             config=cfg,
             stasis_s_at_boot=float(getattr(runtime, "_stasis_duration", 0.0) or 0.0),
+            skills=skills,
         )
     except BaseException:
         store.close()

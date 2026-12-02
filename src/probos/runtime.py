@@ -1216,6 +1216,7 @@ class ProbOSRuntime:
         # --- Qualification Harness (AD-566a) ---
         self._qualification_store: Any = None
         self._qualification_harness: Any = None
+        self._qual_skill_bridge: Any = None  # AD-566f: set in start(); read through ``qual_skill_bridge``
         self._drift_scheduler: Any = None  # AD-566c
 
         # --- Skill Framework (AD-428) ---
@@ -2337,6 +2338,18 @@ class ProbOSRuntime:
     def emergence_metrics_engine(self) -> Any:
         """Public accessor for emergence metrics engine (AD-680). Read-only."""
         return self._emergence_metrics_engine
+
+    @property
+    def qualification_harness(self) -> Any:
+        """AD-1378 S2 L6a (P11, AD-680 style): the qualification harness (AD-566a), or ``None`` before ``start()`` or
+        when it did not start. Read-only."""
+        return self._qualification_harness
+
+    @property
+    def qual_skill_bridge(self) -> Any:
+        """AD-1378 S2 L6a (P11, AD-680 style): the qualification-to-skill bridge (AD-566f), or ``None`` before ``start()`` or
+        when there is no skill service or qualification store. Read-only."""
+        return self._qual_skill_bridge
 
     @property
     def attachment_store(self) -> Any:
