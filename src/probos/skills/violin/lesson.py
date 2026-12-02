@@ -2287,17 +2287,17 @@ class _LessonBeats:
     async def begin_beat(self, agent_id: str, thread_id: str, kind: BeatKind) -> BeatTicket | LessonRefusal | None:
         """Bind a tool call to a beat of the lesson open for ``agent_id`` (D12, A88): ``None`` when no lesson of hers is open (her
         tool runs unrecorded, as S0 and S1 do), a refusal (``lesson_elsewhere``, ``hearing_muted``, ``busy`` or ``out_of_turn``,
-        decided in that order) or the ticket, whose reservation is the recording the service now owns until it commits or
+        decided in that order, or ``lesson_not_saved`` when the recording, an expiry or a pause it settles could not be written)
+        or the ticket, whose reservation is the recording the service now owns until it commits or
         discards it. ``ValueError`` for a ``kind`` that is neither ``listen`` nor ``play``.
 
         An unlocked look decides only whether a recording is worth reserving (a muted agent reserves nothing, D20); then
         ``_step`` decides everything again under the lock (the lazy expiry first, the lesson, the mute, a ticket already out, the
         turn) and discards the reservation of a beat it refuses. An allowed beat changes memory only: its ticket takes the slot
         and the idle clock is reset, which is the one thing that makes a beat activity. A refusal settles the mute like any
-        call's (a first pause names ``begin_beat``) and never changes it. Another agent's call settles the mute it read and
-        answers ``None``: while a lesson of someone else is open it takes the lock to run the lazy expiry, reserves nothing and
-        writes at most that lesson's first-seen pause. From the reservation to the slot the call is one unit that a cancelled
-        caller cannot split (``_begin_beat``)."""
+        call's (a first pause names ``begin_beat``) and never changes it. Another agent's call settles the mute it read: while a
+        lesson of someone else is open it takes the lock to run the lazy expiry and reserves nothing. From the reservation to the
+        slot the call is one unit that a cancelled caller cannot split (``_begin_beat``)."""
         if kind not in ATTEMPTS:
             raise ValueError(f"a beat is a listen or a play, not {kind!r}")
         live = self.live
@@ -2672,8 +2672,8 @@ class LessonService:
 
     async def begin_beat(self, agent_id: str, thread_id: str, kind: BeatKind) -> BeatTicket | LessonRefusal | None:
         """Bind a tool call to a beat of the lesson open for ``agent_id`` (D12): ``None`` when no lesson of hers is open (the
-        tool runs as S0 and S1 do; another agent's call settles the mute it read of the lesson that is open and answers
-        ``None`` too), a ``LessonRefusal`` (``lesson_elsewhere``, ``hearing_muted``, ``busy``, ``out_of_turn``, or
+        tool runs as S0 and S1 do; another agent's call settles the mute it read of the lesson that is open), a
+        ``LessonRefusal`` (``lesson_elsewhere``, ``hearing_muted``, ``busy``, ``out_of_turn``, or
         ``lesson_not_saved`` when the recording, an expiry or a pause it settles could not be written) or a ``BeatTicket``. A
         muted agent reserves nothing. The beat is completed by ``complete_listen`` for a listen and by ``complete_play`` for a
         play, exactly once for the ticket."""
@@ -2723,7 +2723,7 @@ class LessonService:
 
     async def observe_muted(self, agent_id: str, thread_id: str) -> LessonFeedback | None:
         """The ``lesson`` block for a muted tool call (D20): ``None`` outside the lesson open for ``agent_id`` in this
-        conversation; otherwise the lesson is said to be paused and the pause is recorded once per mute."""
+        conversation."""
         return await self._beats.observe_muted(agent_id, thread_id)
 
     def offer_note(self, agent_id: str, thread_id: str) -> str | None:

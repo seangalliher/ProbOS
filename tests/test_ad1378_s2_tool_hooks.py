@@ -80,6 +80,8 @@ LOGGER = lesson_hook.logger.name
 # The attempt of the lesson: A4 then C5 (her second note a semitone above the B4 the Captain played), at 120 bpm.
 PLAY_REQUEST = _request_of("A4", "C5")
 SPEECH = {"utterance_id": "utterance-1", "agent_id": None, "expected_s": 30.0}  # her voice is sounding on the HXI
+# What the synth tool answers a play that is refused while a listen holds the floor. Written out here so that the tool's own constant is not its own oracle.
+LISTEN_RUNNING = "A listen is running, so nothing was played. Try again when it has finished."
 # What the play tool logs when it releases a cancelled caller while its finish is still running (the bound elapsed, or a second cancellation).
 RELEASED = "AD-1378: the caller of a cancelled lesson play was released while its finish was still running; the finish goes on"
 PROCESS = pytest.mark.process_timing(
@@ -552,6 +554,7 @@ class Case:
     fields: bool = True  # play: the take record carries the lesson's fields (the completion answered them)
     warned: str | None = None  # play: a WARNING the tool logs, so that the caller's release or the finish's loss is said
     told: str | None = None  # the status of the outcome the tool handed the completion (``None``: not pinned); a busy floor is told as ``busy``
+    message: str | None = None  # the result's ``message``, when the case pins it: what the agent is told of a play that did not sound
 
 
 async def _exactly_once(lab: Lab, outcome: Outcome, case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -576,6 +579,7 @@ async def _exactly_once(lab: Lab, outcome: Outcome, case: Case, monkeypatch: pyt
     else:
         output = outcome.result.output
         assert (output["status"], output.get("reason")) == case.says
+        assert case.message is None or output["message"] == case.message
         assert output.get("lesson") == (None if feedback is None else feedback.as_result())  # the block is the service's, or absent
     if lab.kind == "listen":
         assert watch.completions[0].floor is (watch.grants[0] if watch.grants else None)  # the grant of a hold that was entered, else none
@@ -915,7 +919,14 @@ PLAY_CASES: dict[str, Case] = {
         for status in PLAY_STATUSES
         if status != "played"
     },
-    "floor_busy": Case(_floor_busy, committed=False, says=("not_played", "busy"), take="discarded", told="busy"),
+    "floor_busy": Case(
+        _floor_busy,
+        committed=False,
+        says=("not_played", "busy"),
+        take="discarded",
+        told="busy",
+        message=LISTEN_RUNNING,  # its hold is a capture: a listen holds the floor, and she is told so
+    ),
     "open_take_fails": Case(_open_take_fails, committed=True, says=("played", None)),  # played and kept, with no take to close
     "client_raises": Case(_client_raises, committed=False, says=("not_played", "host_failed"), take="host_failed"),
     "host_could_not_write": Case(
@@ -1308,6 +1319,10 @@ async def test_the_floor_serialises_the_two_tools_outside_a_lesson(tmp_path: Pat
     assert floor.held == "capture"  # the listen's own hold is a capture
     played = await _within(play_rig.invoke(PLAY_REQUEST))
     assert (played.output["status"], played.output["reason"]) == ("not_played", "busy") and played.error is None
+    # a listen holds the floor: she is told that, not that a phrase is playing; and the sentence passes S0's check of what the agent is shown
+    assert played.output["message"] == LISTEN_RUNNING
+    lowered = played.output["message"].lower()
+    assert "violin" not in lowered and "you heard" not in lowered and "you hear it" not in lowered
     assert client.plays == [] and play_rig.records.names() == ["open_take", "discard_take"]  # nothing sounded, the take was dropped
     listener.hold.set()
     assert (await _within(listening)).output["status"] == "heard" and floor.held is None
@@ -1321,6 +1336,19 @@ async def test_the_floor_serialises_the_two_tools_outside_a_lesson(tmp_path: Pat
     assert (refused.output, refused.error) == (_not_listened("busy"), None) and len(listener.calls) == calls
     client.hold.set()
     assert (await _within(playing)).output["status"] == "played" and floor.held is None
+
+
+async def test_a_floor_held_for_a_play_tells_the_synth_another_phrase_is_playing(tmp_path: Path) -> None:
+    floor, client = AudioFloor(), Host()
+    play_rig = await SynthRig.build(_dir(tmp_path, "play"), client=client)
+    play_rig.runtime.audio_floor = floor  # a floor, and no lesson service
+
+    async with floor.hold("play", agent_id="the-other-tool"):  # another tool's play holds the floor
+        played = await _within(play_rig.invoke(PLAY_REQUEST))
+
+    assert (played.output["status"], played.output["reason"], played.error) == ("not_played", "busy", None)
+    assert played.output["message"] == synth_phrase_tool.MESSAGES["busy"]  # a phrase is playing, and she is told so
+    assert client.plays == [] and play_rig.records.names() == ["open_take", "discard_take"]  # nothing sounded, the take was dropped
 
 
 # --------------------------------------------------------------------------- #

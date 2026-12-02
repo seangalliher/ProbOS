@@ -75,6 +75,8 @@ _PERFORMER_FAILED = "The performer could not shape this phrase, so nothing was p
 _PLAYED_NOTE = "The phrase played through the Captain's interface. You did not hear it; ask the Captain how it sounded."
 _NOT_RECORDED = "This take was not recorded."
 _CANCELLED = "the caller was cancelled during the phrase"  # logged with a take closed as cancelled, never shown to the agent
+_LISTENING = "A listen is running, so nothing was played. Try again when it has finished."
+_FLOOR_HELD_FOR_CAPTURE = "the audio floor is held for a listen"  # PlayOutcome.detail when the floor's hold is a capture
 
 MESSAGES: Mapping[str, str] = MappingProxyType(
     {
@@ -408,7 +410,7 @@ async def _sounded(client: Any, floor: AudioFloor | None, call: _Call, **extra: 
         async with hold_floor(floor, "play", call.agent_id):
             return await client.play(call.phrase, call.performance, **extra)
     except FloorBusy as busy:
-        return PlayOutcome("busy", detail=str(busy))
+        return PlayOutcome("busy", detail=_FLOOR_HELD_FOR_CAPTURE if busy.held_kind == "capture" else str(busy))
     except Exception as exc:
         logger.exception("AD-1378: the music host client raised instead of answering; recorded as host_failed")
         return PlayOutcome("host_failed", detail=f"the music host client raised {type(exc).__name__}")
@@ -468,7 +470,7 @@ async def _settle(
     if status in _DISCARDED:
         if take is not None:
             records.discard_take(take)
-        return _not_played(status)
+        return _not_played(status, _LISTENING if status == "busy" and outcome.detail == _FLOOR_HELD_FOR_CAPTURE else None)
     if status not in _RECORDED:
         logger.error("AD-1378: the music host client answered a status it does not define (%.40r); answered host_failed", status)
         status = "host_failed"

@@ -110,19 +110,17 @@ class LessonPort(Protocol):
     (``None`` when ``open_take`` failed) and ``phrase`` is S0's ``Phrase`` she played.
 
     A tool completes the ticket it was handed exactly once, on every exit, and adds what it is answered to its result (the
-    ``lesson`` block, ``LessonFeedback.as_result``). Without a lesson open for her in the conversation, ``begin_beat`` and
-    ``observe_muted`` answer ``None`` and the tool runs as it did before lessons."""
+    ``lesson`` block, ``LessonFeedback.as_result``)."""
 
     async def begin_beat(self, agent_id: str, thread_id: str, kind: BeatKind) -> BeatTicket | LessonRefusal | None:
-        """Bind a tool call to a beat of the lesson open for ``agent_id`` in the conversation ``thread_id``: ``None`` when there
-        is none, a ``LessonRefusal`` or the ``BeatTicket`` whose reservation the tool writes its recording to."""
+        """Bind a tool call to a beat of the lesson open for ``agent_id`` in the conversation ``thread_id``: ``None``, a
+        ``LessonRefusal`` or the ``BeatTicket`` whose reservation the tool writes its recording to."""
 
     async def observe_muted(self, agent_id: str, thread_id: str) -> LessonFeedback | None:
-        """The ``lesson`` block of a muted call (the lesson is paused), or ``None`` outside the lesson open for her here."""
+        """The ``lesson`` block of a muted call, or ``None``."""
 
     def offer_note(self, agent_id: str, thread_id: str) -> str | None:
-        """The sentence her lesson tools are offered with while a lesson is open for her here (synchronous, no I/O), or
-        ``None``."""
+        """The sentence her lesson tools are offered with (synchronous, no I/O), or ``None``."""
 
     async def complete_listen(
         self, ticket: BeatTicket, *, outcome: Any, phrases: Any, result: Any, floor: Any = None
@@ -133,4 +131,4 @@ class LessonPort(Protocol):
         self, ticket: BeatTicket, *, take: Any, phrase: Any, outcome: Any
     ) -> tuple[TakeLessonFields | None, LessonFeedback]:
         """Complete the play ``ticket`` was handed out for, whatever became of it: the fields of the lesson for
-        ``close_take(lesson=)`` (``None`` with no take and for a stale ticket) and the ``lesson`` block."""
+        ``close_take(lesson=)`` and the ``lesson`` block."""
