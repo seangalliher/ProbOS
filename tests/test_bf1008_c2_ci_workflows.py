@@ -2,8 +2,10 @@
 
 F1. A workflow that runs uv sets ``UV_LOCKED: "1"`` in its workflow-level ``env``; uv reads it as ``--locked``, so
 every uv command there installs the committed lock however it is spelled. No job or step ``env`` sets a ``UV_``
-key. Every ``astral-sh/setup-uv`` step's ``with`` is exactly the uv that wrote uv.lock, and the jobs that run
-setup-uv are exactly ``UV_JOBS``, one step each. ``lock_problems`` reads parsed YAML only, never ``run`` text:
+key. Every ``astral-sh/setup-uv`` step's ``with`` is exactly the uv that wrote uv.lock, alone or with
+``enable-cache: false``, which chooses neither the uv nor the lock (ml-path.yml sets it: setup-uv caches by
+default, under one key for every uv job here). The jobs that run setup-uv are exactly ``UV_JOBS``, one step each.
+``lock_problems`` reads parsed YAML only, never ``run`` text:
 batch A's five review rounds (#1905, F1) showed shell-text inference to be too loose or too tight.
 Given up, stated: a ``run`` line that unsets or overrides ``UV_LOCKED`` in shell; a uv the runner image provides,
 in a job without setup-uv (its version only: ``UV_LOCKED`` still applies to it); a ``container.env``. The guard
@@ -35,6 +37,7 @@ UV_JOBS = frozenset({
     ("ci.yml", "python-tests-shard"),
     ("ci.yml", "ui-tests"),
     ("ci.yml", "discord-adapter-tests"),
+    ("ml-path.yml", "ml-path"),
 })
 SETUP_UV = "astral-sh/setup-uv"
 DISCORD_JOB = "discord-adapter-tests"
@@ -75,7 +78,8 @@ def lock_problems(workflows: Mapping[str, Any], uv_jobs: frozenset[tuple[str, st
 
     A workflow that holds a declared job or a setup-uv step sets ``env.UV_LOCKED`` to 1 (or true) and no other
     ``UV_`` key; no job or step ``env`` sets a ``UV_`` key; every declared job exists and has exactly one setup-uv
-    step; no other job has one; and every setup-uv step's ``with`` is exactly ``{version: pin}``.
+    step; no other job has one; and every setup-uv step's ``with`` is exactly ``{version: pin}``, alone or with
+    ``enable-cache: false`` (the label names only ``{version: pin}``).
     """
     problems: list[str] = []
     for name, workflow in sorted(workflows.items()):
@@ -96,10 +100,11 @@ def lock_problems(workflows: Mapping[str, Any], uv_jobs: frozenset[tuple[str, st
                 problems.append(f"{name}: jobs.{job_name} has {len(setup)} setup-uv steps")
             if job_name not in declared and setup:
                 problems.append(f"{name}: jobs.{job_name} runs setup-uv but is not declared")
+            # Exactly {version: pin}, or that plus enable-cache: false (ml-path.yml); the module docstring says why.
             problems += [
                 f"{name}: jobs.{job_name} setup-uv with is not {{version: {pin}}}"
                 for step in setup
-                if step.get("with") != {"version": pin}
+                if step.get("with") not in ({"version": pin}, {"version": pin, "enable-cache": False})
             ]
             problems += _env_problems(f"{name}: jobs.{job_name}", job)
             for index, step in enumerate(steps):
@@ -204,6 +209,7 @@ ACCEPT = [
         _BASE_TEXT,
         id="action-name-in-another-case",
     ),
+    pytest.param(_set("jobs", "build", "steps", 1, "with", "enable-cache", value=False), _BASE_TEXT, id="cache-off"),
 ]
 
 REJECT = [
@@ -230,6 +236,15 @@ REJECT = [
     pytest.param(
         _set("jobs", "build", "steps", 1, "with", "uv-file", value="uv.toml"), [_PIN_LABEL],
         id="version-chosen-by-file",
+    ),
+    pytest.param(_set("jobs", "build", "steps", 1, "with", "enable-cache", value=True), [_PIN_LABEL], id="cache-on"),
+    pytest.param(
+        _set(
+            "jobs", "build", "steps", 1, "with",
+            value={"version": UV_PIN, "enable-cache": False, "uv-file": "uv.toml"},
+        ),
+        [_PIN_LABEL],
+        id="cache-off-and-a-file",
     ),
     pytest.param(
         _delete("jobs", "build", "steps", 1), ["w.yml: jobs.build has 0 setup-uv steps"],
