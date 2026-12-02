@@ -1,6 +1,7 @@
 # AD-1391 P2a (#1968): the nightly bisect
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02. **Revised by:** the orchestrator, 2026-12-02 (one test assertion; see section 16).
+**Revised by:** claude-architect, 2026-12-02 (P2a campaign survivor)
 
 **File in the repository:** `prompts/ad-1391-p2a-nightly-bisect.md`. The second slice of batch **B4a** of AD-1391 (S2b, then **P2a**, under one gate: the Architect's ruling of 2026-12-02, consult-next). P2a is closure-list row 3's missing piece (#1968 comment 7293813809: "the nightly ... bisects"; the Tests: "the nightly bisect finds a planted failing commit"). S5 stays in B5.
 **Status:** ready to build after S2b is committed. **Owning issue:** #1968. Commit and PR text say `Refs #1968`, no `Closes` or `Fixes`. **Number:** none allocated (a slice of AD-1391; no new AD or BF is needed).
@@ -32,7 +33,7 @@ A red night blocks every merge (`scripts/nightly_status.py:536-538`, `--check-me
 | 2 | yes / no | bad / unclear |
 | 1 or 2 with no readable report; 3, 4, any other code; a timeout | n/a | unclear |
 
-A target is matched by the JUnit `(classname, name)` that pytest gives its node id (`junit_key`, the same steps as `_pytest/junitxml.py:447-455` and `:123-124`; a test pins it to that function). `--rootdir` keeps node ids relative to the worktree root when no ini file is found (the scratch test fails without it, row P2a-M46).
+A target is matched by the JUnit `(classname, name)` that pytest gives its node id (`junit_key`, the same steps as `_pytest/junitxml.py:447-455` and `:123-124`; a test pins it to that function). `--rootdir` keeps node ids relative to the worktree root when an ini file above the worktree would otherwise be the rootdir: pytest takes the directory of the nearest `pytest.ini`, `pyproject.toml`, `tox.ini` or `setup.cfg` at or above the files' common directory (`_pytest/config/findpaths.py:313-316`, `:181-199`), and only with none the common ancestor of the working directory and the files (`:326-330`), which is the worktree already. The scratch test plants a `pytest.ini` above its worktrees, so it fails without `--rootdir` (row P2a-M46).
 
 **Host safety.** Each run holds the gate lock (the one the lanes' wrappers and the nightly take: `gate_lock_path`, `nightly_gate.py:313-319`) and starts only when the wrapper's own census (`run_test_gate.running_pytest_processes`) finds no other pytest; otherwise it releases the lock, sleeps 60 s and looks again. The census runs again after the run, still under the lock: a *bad* answer from a run that another pytest overlapped is asked once more, and a second contested *bad* is *unclear*. An *unclear* answer is asked once more; a second one stands. The lock is held for one run at a time, never across the search, so a lane's gate waits at most one run. The runs are diagnostic, never gate evidence (the Gate workers standing order: "A rerun of selected tests outside the wrapper, serial or parallel, stays diagnostic"). The record keeps the TEMP volume (`run_test_gate.temp_volume`, BF-1006's `_volume_of`).
 
@@ -1968,7 +1969,8 @@ class FakeRunner:
     ``lock`` plants gate-lock entries (False: held), ``census`` the other-pytest lists (one per
     call), ``codes`` per-commit (exit code, failing node or None) runs, ``absent`` the target files
     missing at a commit, ``listed`` the registered worktrees, ``commons`` a git common directory per
-    working-directory name.
+    working-directory name. ``root`` is the main checkout (the default common directory's parent):
+    as real git does, ``worktree remove`` refuses it.
     """
 
     def __init__(
@@ -2036,6 +2038,8 @@ class FakeRunner:
         if args[:3] == ["worktree", "remove", "--force"]:
             path = Path(args[3])
             self._inside(path)
+            if path.resolve() == self.root:
+                raise RuntimeError(f"git worktree remove exited 128: '{path}' is a main working tree")
             if self.fail_remove:
                 raise RuntimeError("git worktree remove exited 128: planted")
             shutil.rmtree(path, ignore_errors=True)
@@ -2269,6 +2273,15 @@ def test_a_commit_without_any_target_file_answers_good_without_a_run(tmp_path: P
     "where", ["main-checkout", "nightly-worktree", "inside-common", "unregistered", "another-repository"]
 )
 def test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed(tmp_path: Path, where: str) -> None:
+    """Each case is refused by exactly one guard of ``open_bisect_worktree``, the one its id names.
+
+    As real git does, ``worktree list`` always names the main checkout (``tmp_path``, the common
+    directory's parent) and the nightly worktree, so neither is refused as unregistered:
+    main-checkout by the common directory's parent (P2a-M19), nightly-worktree by the nightly path
+    (M20), inside-common by the common directory (M48; the path does not exist), unregistered by
+    ``if not listed:`` (M21; it exists and is not listed), another-repository by the common
+    directory compare (M49; it exists and is listed).
+    """
     _ledger(tmp_path)
     paths = {
         "main-checkout": tmp_path, "nightly-worktree": tmp_path / "worktree",
@@ -2278,9 +2291,10 @@ def test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed(tmp_path:
     path = paths[where]
     if where in ("unregistered", "another-repository"):
         path.mkdir()
+    registered = [tmp_path, tmp_path / "worktree"]
     runner = FakeRunner(
         tmp_path,
-        listed=[path] if where == "another-repository" else [],
+        listed=[*registered, path] if where == "another-repository" else registered,
         commons={"other": tmp_path / "othercommon"},
     )
     record = ng.run_bisect(_options(tmp_path, bisect_worktree=path), runner)
@@ -2520,6 +2534,12 @@ is the tip. ``nightly_gate.py --stage bisect`` runs with the real ``SystemRunner
 pytest processes, the real gate lock in the scratch repository. Only the census of other pytest
 processes is replaced, because this test itself runs under pytest. Git reads two empty
 configuration files and no inherited ``GIT_`` variable, here and inside the runner.
+
+The repository has no pytest configuration of its own, and an empty ``pytest.ini`` sits in tmp_path,
+above every worktree. Without ``--rootdir`` pytest would take tmp_path as the rootdir (the nearest
+ini file at or above the files), the node ids would read ``nightly-bisect/tests/...``, no target
+would match and the red commit would answer good (row P2a-M46). With no ini file at all the rootdir
+is the bisect worktree anyway, so the planted file is what makes ``--rootdir`` observable here.
 """
 
 from __future__ import annotations
@@ -2603,6 +2623,7 @@ def _commit(repo: Path, message: str, files: dict[str, str]) -> str:
 
 def _scratch(tmp_path: Path, plant: str) -> tuple[Path, Path, str, str, str]:
     """The repository, its nightly worktree, the base, the planted commit and the tip."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8", newline="\n")
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "--quiet")
@@ -2724,9 +2745,9 @@ def test_a_leftover_bisect_worktree_is_replaced(tmp_path: Path) -> None:
 | `test_an_unclear_run_is_asked_once_more` (2) | unclear re-asked once | (control) |
 | `test_the_budget_ends_the_bisect_with_the_commits_in_doubt` | deadline, timeouts, narrowed suspects | M25, M26 |
 | `test_the_bisect_after_a_red_night_stops_inside_the_tasks_limit` | the deadline's two bounds | M30 |
-| `test_a_run_is_the_target_files_serially_under_the_wrappers_environment` | the command, the environment, the archive path, absent files not passed | M31, M32, M46 (in part) |
+| `test_a_run_is_the_target_files_serially_under_the_wrappers_environment` | the command, the environment, the archive path, absent files not passed | M31, M32, M46 |
 | `test_a_commit_without_any_target_file_answers_good_without_a_run` | no run where no target file exists | M29 |
-| `test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed` (5) | refusals before any change | M18-M21 |
+| `test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed` (5) | refusals before any change; each case refused by the one guard its id names (the fake lists the main checkout and the nightly worktree, as real git does) | M18 (every case), M19 `main-checkout`, M20 `nightly-worktree`, M48 `inside-common`, M21 `unregistered`, M49 `another-repository` |
 | `test_a_leftover_bisect_worktree_is_removed_before_the_new_one` | leftover removed first | M22 |
 | `test_the_bisect_worktree_is_removed_when_the_search_fails` | removal in `finally` | M45 |
 | `test_a_worktree_that_cannot_be_removed_is_named_in_the_record` | removal failure recorded, outcome kept | (control) |
@@ -2744,7 +2765,7 @@ def test_a_leftover_bisect_worktree_is_replaced(tmp_path: Path) -> None:
 | `test_the_system_runner_takes_the_wrappers_lock_and_census` | `GateLock`, census | (control) |
 | `test_the_documents_bisect_command_reaches_the_bisect_stage` | the document's command parses | M47 |
 
-`tests/test_ad1391_nightly_bisect_scratch.py` (3 functions, 4 collected): `test_the_nightly_bisect_finds_a_planted_failing_commit` (2: a merge that changes the source, a commit that adds a failing test; culprit named, six answers in order, the repository, its branch and the nightly worktree unchanged, the bisect worktree gone, no `refs/bisect`, no night status written), `test_a_failure_that_does_not_reproduce_names_no_culprit`, `test_a_leftover_bisect_worktree_is_replaced` (real `git worktree list --porcelain` parsing and `remove --force` with an untracked file). Kills M46.
+`tests/test_ad1391_nightly_bisect_scratch.py` (3 functions, 4 collected): `test_the_nightly_bisect_finds_a_planted_failing_commit` (2: a merge that changes the source, a commit that adds a failing test; culprit named, six answers in order, the repository, its branch and the nightly worktree unchanged, the bisect worktree gone, no `refs/bisect`, no night status written), `test_a_failure_that_does_not_reproduce_names_no_culprit`, `test_a_leftover_bisect_worktree_is_replaced` (real `git worktree list --porcelain` parsing and `remove --force` with an untracked file). `_scratch` plants an empty `pytest.ini` in `tmp_path`, above every worktree and with none inside the repository, so only `--rootdir` keeps the node ids at `tests/...`: kills M46 (both planted-commit cases and the leftover test: the red commit answers good, `not-reproduced`).
 
 **Focused command:**
 ```
@@ -2777,7 +2798,7 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | P2a-M16 | in `_run_stage`, `recorded[0].verdict == "red"` becomes `recorded[0].verdict != "red"` | the red-seam test, the not-red test |
 | P2a-M17 | in `_run_stage`, replace the `try:`/`except` around `bisect_after_red` with the bare call | the raises test |
 | P2a-M18 | in `run_bisect`, move `opened = True` above `open_bisect_worktree(runner, options, plan.bad)` | the refusal test (a `worktree remove` call) |
-| P2a-M19 | `or _same_path(path, common.parent)` becomes `or False` | refusal `main-checkout` |
+| P2a-M19 | `or _same_path(path, common.parent)` becomes `or False` | refusal `main-checkout` (listed, so `if not listed:` cannot refuse it; the fake's `worktree remove` of the main checkout fails as real git's does) |
 | P2a-M20 | `_same_path(path, worktree)` (first operand of the refusal) becomes `False` | refusal `nightly-worktree` |
 | P2a-M21 | `if not listed:` becomes `if False:` | refusal `unregistered` |
 | P2a-M22 | `if listed:` becomes `if False:` | the leftover test |
@@ -2804,8 +2825,12 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | P2a-M43 | `return _running_pytest_processes()` in `running_pytest_processes` becomes `return []` | the public-helpers test |
 | P2a-M44 | in `_step_problems`, `if not _is_seconds(step["seconds"]):` becomes `if False:` | invalid `step-seconds` |
 | P2a-M45 | in `run_bisect`'s `finally`, `if opened:` becomes `if False:` | the planted-culprit test (worktree gone), the search-fails test |
-| P2a-M46 | in `bisect_command`, delete `f"--rootdir={worktree}",` | the scratch planted-commit test (`ADD` case: node ids lose `tests/`, the red commit answers good), the command test |
+| P2a-M46 | in `bisect_command`, delete `f"--rootdir={worktree}",` | the command test; the scratch planted-commit test (both cases: the planted `tmp_path/pytest.ini` becomes the rootdir, node ids read `nightly-bisect/tests/...`, the red commit answers good) and the scratch leftover test |
 | P2a-M47 | the document: `nightly_gate.py --stage bisect` becomes `nightly_gate.py --stage run` | the document-command test |
+| P2a-M48 | `or path.resolve().is_relative_to(common)` becomes `or False` | refusal `inside-common` |
+| P2a-M49 | `if not _same_path(gate_lock_path(runner, path), lock):` becomes `if False:` | refusal `another-repository` |
+
+**Rows to rerun after the 2026-12-02 amendment** (T-1's refusal test and fake, T-2's `_scratch` changed): P2a-M0 (baseline), M18, M19, M20, M21, M48, M49 (the refusal test's rows), M46 (its scratch killers changed). The fake's new branch (removing the main checkout fails) is reached only when a mutant lets the main checkout through; no other test removes it, so every other row's named killer is unchanged and the campaign of record keeps its result, although the T-1 and T-2 file hashes change (record the new sha256 of both with the reruns).
 
 ## 8. Gate, live acceptance and completion
 
@@ -2876,7 +2901,7 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 
 1. R-1, S-1 to S-5, G-1 to G-9, D-1 to D-9, L-1, C-1 and C-2 each match once on S2b's commit; B-1, T-1 and T-2 create the three files; the ledger regenerates with `--check` exit 0.
 2. The focused command passes; the new files collect 116 and 4, the launcher file 21.
-3. P2a-M1 to M47 are killed as section 7 says (the campaign of record).
+3. P2a-M1 to M49 are killed as section 7 says (the campaign of record, with the amendment's reruns).
 4. Section 8's live acceptance passes, run by the orchestrator; B4a's gate is green.
 5. Section 10's properties hold.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -2907,6 +2932,7 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 | `addopts` holds the worker count | grep `pyproject.toml` | `:196` `addopts = "-n 16 --dist=loadfile"` |
 | the editable install is a path entry | read `D:/ProbOS/.venv/Lib/site-packages/__editable__.probos-0.1.0.pth` | line 1 `D:\ProbOS\src` |
 | pytest's exit codes | grep `d:/ProbOS/.venv/Lib/site-packages/_pytest/config/__init__.py` | `:107` OK 0, `:109` TESTS_FAILED 1, `:111` INTERRUPTED 2, `:113` INTERNAL_ERROR 3, `:115` USAGE_ERROR 4, `:117` NO_TESTS_COLLECTED 5; pytest 9.0.3 (`pytest-9.0.3.dist-info`) |
+| pytest's rootdir without `--rootdir` (2026-12-02 amendment) | read `d:/ProbOS/.venv/Lib/site-packages/_pytest/config/findpaths.py:158-202`, `:278-342` | `locate_config` walks `(argpath, *argpath.parents)` for `pytest.ini` etc. and returns the first one's directory; `pytest.ini` counts even when empty (`:75-76`); with none and no `setup.py`, `rootdir = get_common_ancestor(invocation_dir, [invocation_dir, ancestor])` (`:326-328`); `--rootdir` replaces it (`:331-332`). `_Prober` runs pytest with `cwd` the bisect worktree (contract `run_pytest(..., options.bisect_worktree, ...)`), so with no ini file the rootdir is already that worktree |
 | JUnit naming | read `_pytest/junitxml.py:116-124`, `:447-455`; `_pytest/nodes.py:52` | `mangle_test_address`; `classname` joined, `name` last; `SEP = "/"` |
 | a collection error is a JUnit `error` on the file's testcase | read `_pytest/junitxml.py:209-212`, `:623-629` | `append_collect_error` adds `error` "collection failure" |
 | the document's anchors | read `docs/development/nightly-gate.md:3`, `:9`, `:29`, `:96-106`, `:123`, `:142`, `:149`, `:160` | each block's text |
@@ -2950,4 +2976,5 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 
 - 2026-12-02: drafted (`claude-architect`, writable call). Not yet reviewed.
 - 2026-12-02: the orchestrator applied sections 5 and 9 with an independent oracle (31 edits, 3 new files, every SEARCH once; applied after S2b's 28 edits, all still once) and ran the two new test files with the existing nightly tests on that tree (300 passed, 1 failed). The one failure was this prompt's own `test_a_failure_that_does_not_reproduce_names_no_culprit`: it expected pytest's exit code 0 for the reproduce step, but the planted source change leaves `test_add` failing in the same file, so pytest exits 1 while the target `test_mul` passes (the run's log: "good (pytest exited 1, but no target failed)", which is the designed answer). The assertion now expects 1; no code of the slice changes.
+- 2026-12-02 (P2a campaign survivor; `claude-architect`, writable call). The orchestrator's three lanes ran 47 rows on `80b67610`: 46 killed, **M19 survived**, and M46's scratch killer did not kill. *M19:* confirmed from the code (`open_bisect_worktree`, section 5 G-block): the `main-checkout` case's `tmp_path` exists and the fake listed no worktree, so `if not listed:` refused it with or without the `common.parent` guard, and the same case hid M21. Real git always lists the main checkout first, so T-1's refusal test now lists `tmp_path` and the nightly worktree in every case, and the fake's `worktree remove` refuses the main checkout as real git does (so a mutant cannot make the fake delete the test's own directory). Each case is now refused by exactly one guard: `main-checkout` by `common.parent` (M19), `nightly-worktree` by the nightly path (M20), `inside-common` by the common directory (new row **M48**), `unregistered` by `if not listed:` (M21), `another-repository` by the common-directory compare (new row **M49**). No test function or case added: 45 functions, 116 collected; the scratch file stays 3 and 4. *M46:* chose **strengthen**, not correct. pytest 9.0.3's `determine_setup` (`findpaths.py:313-330`) takes the nearest ini file at or above the files and, with none, the common ancestor of the working directory and the files; the bisect runs pytest in the bisect worktree, so in the scratch repository (no ini file anywhere) the rootdir was the worktree with or without `--rootdir`, and the row's claim was false. `--rootdir` matters only when an ini file sits above the worktree; `_scratch` now plants an empty `tmp_path/pytest.ini`, real git and real pytest unchanged, so without `--rootdir` the node ids read `nightly-bisect/tests/...`, no target matches, and both planted-commit cases and the leftover test fail (`not-reproduced`). Section 2's sentence, section 6's table and paragraph, row M46 and section 13 now say so. Rerun: M0, M18, M19, M20, M21, M46, M48, M49 (section 7). Not verified by running (no tests in this call): the reruns' outcomes, and that the inner pytest under the planted `pytest.ini` gives the same node ids and answers as before (expected from `--rootdir`'s override at `findpaths.py:331-332`).
 
