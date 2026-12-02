@@ -1,6 +1,6 @@
-"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a, L4b2b3b1 and L4b2b3b2: who may remove a recording, what the floor, the recording store,
-the lesson service, the lesson port and the beats' pure module may import, and that the lesson port is the service's own signature (contract D9,
-A38, A94, A111, A129, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a
+"""AD-1378 S2 (#1935), L4b1, L4b2a, L4b2b1, L4b2b2, L4b2b3a, L4b2b3b1, L4b2b3b2 and L4c1: who may remove a recording, what the floor, the recording store,
+the lesson service, the lesson port, the beats' pure module and the tools' shared lesson hook may import, and that the lesson port is the service's own
+signature (contract D9, A38, A94, A111, A129, sections 8 and 15). Every use counts, nested and ``TYPE_CHECKING`` ones included: the scan reads the syntax tree, not what a
 run happens to load. A scan that finds nothing proves nothing, so each test first shows its scan finding the forms it must catch in a sample, and
 the real file it is about.
 """
@@ -141,6 +141,36 @@ def test_lesson_port_imports_no_skill() -> None:
     store = _imported((SRC / "audio" / "recordings.py").read_text(encoding="utf-8"))
     assert "asyncio" in store  # premise: it is the right file, and the scan reads it
     assert {name.split(".")[0] for name in store} <= stdlib  # so the port still reaches no skill, no router and no tool
+
+
+def test_lesson_hook_imports_only_the_floor_and_the_port() -> None:
+    """What the two tools share for their lesson hooks (L4c1) is read by tools that may not import ``probos.skills.violin`` or
+    ``probos.audio.expressive`` (S1's boundary), so it reaches the service through the port only, and the floor for its hold: nothing
+    of this repository but those two, and nothing outside the standard library."""
+    stdlib = set(sys.stdlib_module_names)
+    allowed = ("probos.audio.floor", "probos.tools.lesson_port")
+
+    def not_allowed(names: set[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name.split(".")[0] not in stdlib and not any(name == item or name.startswith(item + ".") for item in allowed)
+        }
+
+    sample = (
+        "import asyncio\nimport numpy\nfrom probos.audio.floor import AudioFloor\nfrom probos.tools.lesson_port import BeatTicket\n"
+        "from probos.skills.violin import lesson\nif TYPE_CHECKING:\n    from probos.audio.expressive import host_client\n"
+    )
+    assert not_allowed(_imported(sample)) == {
+        "numpy", "probos.skills.violin", "probos.skills.violin.lesson", "probos.audio.expressive", "probos.audio.expressive.host_client",
+    }  # premise: the rule lets the floor, the port and the standard library through and catches the rest, a type-only import too
+
+    path = SRC / "tools" / "lesson_hook.py"
+    assert path.is_file()
+    imported = _imported(path.read_text(encoding="utf-8"))
+    assert {"asyncio", "probos.audio.floor"} <= imported  # premise: it is the right file, and the scan reads it
+    assert not_allowed(imported) == set()
+    assert _under(imported, NO_SKILL_OR_ROUTER) == []
 
 
 def test_lesson_beats_imports_no_lesson_service_or_router_and_only_the_machine_and_s1s_types() -> None:

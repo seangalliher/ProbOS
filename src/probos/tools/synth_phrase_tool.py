@@ -9,6 +9,18 @@ said so and the render was not silent, and it never raises except ``CancelledErr
 a fault observer sees a fault. Its text is ``"<reason>: <sentence>"``, with the sentence the result's ``output`` carries, because the
 agentic loop shows the agent ``error`` alone when it is set (``swe_harness/tool_call.py``, ``_capture_conversion``): the agent is
 told what happened only if the sentence is in it. Every other reason leaves ``error`` unset, and the agent reads ``output``.
+
+AD-1378 S2 (L4c1): a call can be one beat of the Captain's lesson open for her in this conversation. ``runtime.lessons`` and
+``runtime.audio_floor`` are looked up on the runtime as each step needs them. After the performer has shaped the phrase, the lesson
+service, when one is wired, is asked for a ticket. The phrase sounds inside ``hold_floor``: the floor's ``play`` hold when a
+floor is wired, where a taken floor is ``busy``. With a ticket, the music host client is given the ticket's reservation as the
+destination to record to, and the service is asked to complete the ticket exactly once on every way out, before the take is
+settled (closed or discarded), because a take that is closed is closed with what the completion gives (``lesson=``). That
+completion and the settlement run as a task of their own: the caller waits for it, and a caller cancelled meanwhile waits at
+most ``CANCEL_CLOSE_S``, then raises its cancellation while the task goes on without it. The result gains a ``lesson`` block
+only when the service answers with one. With no service wired, the floor hold while the phrase sounds is the only change from
+before lessons. A fault's ``error`` stays S0's text inside a lesson, because the agentic loop shows the agent that text alone
+and the fault lane keys on it; a ``lesson`` block, when there is one, is in ``output`` for the record.
 """
 
 from __future__ import annotations
@@ -17,19 +29,27 @@ import asyncio
 import logging
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from probos.audio.expressive.host_client import HostDescription, HostRefusal, PlayOutcome
 from probos.audio.expressive.phrase import COUNT_IN_MAX, MAX_NOTE_BEATS, MAX_NOTES, TEMPO_MAX, TEMPO_MIN, Phrase, PhraseProblem
 from probos.audio.expressive.protocol import SILENT_DBFS
-from probos.skills.violin.intent import INTENT_CHOICES, INTENT_DEFAULTS, MAX_MARKS, NOTE_MARKS, read_take_request
+from probos.audio.floor import FloorBusy
+from probos.skills.violin.intent import INTENT_CHOICES, INTENT_DEFAULTS, MAX_MARKS, NOTE_MARKS, Interpretation, read_take_request
 from probos.skills.violin.performer import Performance, perform
 from probos.tools.conversation_scope import in_conversation_thread
+from probos.tools.lesson_hook import hold_floor, lesson_call
+from probos.tools.lesson_port import LessonRefusal
 from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from probos.audio.floor import AudioFloor
     from probos.skills.violin.practice_record import PracticeRecordService, Take
+    from probos.tools.lesson_port import BeatTicket, LessonFeedback, LessonPort
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +74,7 @@ _SMOKE = "The Captain can run scripts/musichost_smoke.py to check it."
 _PERFORMER_FAILED = "The performer could not shape this phrase, so nothing was played."
 _PLAYED_NOTE = "The phrase played through the Captain's interface. You did not hear it; ask the Captain how it sounded."
 _NOT_RECORDED = "This take was not recorded."
+_CANCELLED = "the caller was cancelled during the phrase"  # logged with a take closed as cancelled, never shown to the agent
 
 MESSAGES: Mapping[str, str] = MappingProxyType(
     {
@@ -106,6 +127,20 @@ def _not_played(reason: str, message: str | None = None) -> _Answer:
     sentence = MESSAGES[reason] if message is None else message
     output = {"status": "not_played", "reason": reason, "message": sentence}
     return output, f"{reason}: {sentence}" if reason in _FAULTS else None
+
+
+@dataclass(frozen=True)
+class _Call:
+    """What one invoke knows of the phrase it plays: who asked and where, and the phrase with its interpretation, its performance and the
+    host it is played on."""
+
+    agent_id: str
+    agent_type: str
+    thread_id: str
+    phrase: Phrase
+    interpretation: Interpretation
+    performance: Performance
+    hello: HostDescription
 
 
 def _input_schema() -> dict[str, Any]:
@@ -167,13 +202,13 @@ def _input_schema() -> dict[str, Any]:
 class SynthPhraseTool:
     """The AD-423a ``Tool`` protocol (duck-typed); ``invoke`` never raises except ``CancelledError``.
 
-    The host client, the practice record service and the thread store are read from the runtime on each call, so a take
-    reaches whatever startup wired.
+    The host client, the practice record service, the thread store, the lesson service and the audio floor are looked up on the
+    runtime by each call as it needs them, so a take reaches whatever startup wired.
     """
 
     def __init__(self, *, runtime: Any) -> None:
         self._runtime = runtime
-        self._closing: set[asyncio.Task[str | None]] = set()  # cancelled takes still being closed
+        self._closing: set[asyncio.Task[Any]] = set()  # takes of cancelled callers, and the finishes of lesson plays, still running
 
     @property
     def tool_id(self) -> str:
@@ -246,28 +281,91 @@ class SynthPhraseTool:
         except Exception:
             logger.exception("AD-1378: the performer failed on a phrase that validated; nothing is played")
             return _not_played("invalid_phrase", _PERFORMER_FAILED)
-        take: Take | None = None
+        lessons: LessonPort | None = getattr(runtime, "lessons", None)
+        floor: AudioFloor | None = getattr(runtime, "audio_floor", None)
+        ticket = None if lessons is None else await lessons.begin_beat(agent_id, thread_id, "play")
+        if isinstance(ticket, LessonRefusal):
+            return _not_played(ticket.code, ticket.message)
+        call = _Call(agent_id, agent_type, thread_id, phrase, interpretation, performance, hello)
+        if lessons is not None and ticket is not None:
+            return await self._lesson_play(lessons, ticket, records, client, floor, call)  # no await from the ticket to the ``try``
+        take = await _opened(records, call)
         try:
-            take = await records.open_take(agent_id, agent_type, thread_id, phrase, interpretation, performance, hello)
-        except Exception:
-            logger.exception(
-                "AD-1378: a take could not be opened for agent %s; the phrase is played and not recorded", agent_id[:12]
-            )
-        try:
-            outcome = await client.play(phrase, performance)
+            outcome = await _sounded(client, floor, call)
         except asyncio.CancelledError:
             await self._close_cancelled(records, take)
             raise
-        except Exception as exc:
-            logger.exception("AD-1378: the music host client raised instead of answering; recorded as host_failed")
-            outcome = PlayOutcome("host_failed", detail=f"the music host client raised {type(exc).__name__}")
         return await _settle(records, take, phrase, performance, hello, outcome)
+
+    async def _lesson_play(
+        self,
+        lessons: LessonPort,
+        ticket: BeatTicket,
+        records: PracticeRecordService,
+        client: Any,
+        floor: AudioFloor | None,
+        call: _Call,
+    ) -> _Answer:
+        """The phrase as one beat of the lesson: the take, then the sound inside ``hold_floor`` (the floor's ``play`` hold when a floor
+        is wired) with the ticket's reservation given to the client as the destination to record to, then ``_finish``. A play the
+        caller's cancellation cuts short is finished as ``cancelled``, which ``_finish`` then raises. Nothing awaits between the
+        ticket's issue and the ``try``."""
+        outcome = PlayOutcome("cancelled", detail=_CANCELLED)
+        take: Take | None = None
+        cancelled = False
+        try:
+            take = await _opened(records, call)
+            outcome = await _sounded(client, floor, call, record_to=ticket.reservation.path)
+        except asyncio.CancelledError:
+            cancelled = True
+        return await self._finish(lessons, ticket, records, take, call, outcome, cancelled)
+
+    async def _finish(
+        self,
+        lessons: LessonPort,
+        ticket: BeatTicket,
+        records: PracticeRecordService,
+        take: Take | None,
+        call: _Call,
+        outcome: PlayOutcome,
+        cancelled: bool,
+    ) -> _Answer:
+        """Complete the ticket and settle the take (``_tail``), as a task of its own that the caller's cancellation cannot reach: the
+        service raises a cancellation that reaches its completion and gives no fields back, and the take record would then lose what the
+        lesson says of it. The caller waits for it. A caller already cancelled, or cancelled during the wait, waits at most
+        ``CANCEL_CLOSE_S`` (a second cancellation cuts that short), is told by a WARNING when the task is still running, and then raises
+        its cancellation: the task goes on without it."""
+        tail = asyncio.create_task(_tail(lessons, ticket, records, take, call, outcome))
+        self._closing.add(tail)
+        tail.add_done_callback(self._closing.discard)
+        try:
+            if not cancelled:
+                await asyncio.wait({tail})
+        except asyncio.CancelledError:
+            cancelled = True
+        if cancelled:
+            try:
+                await asyncio.wait({tail}, timeout=CANCEL_CLOSE_S)
+            except asyncio.CancelledError:
+                pass  # a second cancellation: the caller is released at once
+            if not tail.done():
+                logger.warning(
+                    "AD-1378: the caller of a cancelled lesson play was released while its finish was still running; the finish goes on"
+                )
+            raise asyncio.CancelledError
+        if tail.cancelled():
+            logger.warning("AD-1378: the finish of a lesson play was cancelled before it ended; the take may not be recorded")
+            return _not_played("cancelled")
+        (output, error), feedback = tail.result()
+        if feedback is not None:
+            output["lesson"] = feedback.as_result()
+        return output, error
 
     async def _close_cancelled(self, records: PracticeRecordService, take: Take | None) -> None:
         """Close a take whose caller was cancelled as ``cancelled``, shielded from a second cancellation and bounded."""
         if take is None:
             return
-        closing = asyncio.create_task(_close(records, take, "cancelled", error="the caller was cancelled during the phrase"))
+        closing = asyncio.create_task(_close(records, take, "cancelled", error=_CANCELLED))
         self._closing.add(closing)
         closing.add_done_callback(self._closing.discard)
         try:
@@ -288,6 +386,34 @@ def _described_refusal(refusal: HostRefusal) -> _Answer:
     return _not_played("host_unavailable")
 
 
+async def _opened(records: PracticeRecordService, call: _Call) -> Take | None:
+    """The take for the phrase, or ``None`` when one could not be opened: the phrase is then played and not recorded. Raises only
+    ``CancelledError``."""
+    try:
+        return await records.open_take(
+            call.agent_id, call.agent_type, call.thread_id, call.phrase, call.interpretation, call.performance, call.hello
+        )
+    except Exception:
+        logger.exception(
+            "AD-1378: a take could not be opened for agent %s; the phrase is played and not recorded", call.agent_id[:12]
+        )
+        return None
+
+
+async def _sounded(client: Any, floor: AudioFloor | None, call: _Call, **extra: Path) -> PlayOutcome:
+    """The host's outcome for the phrase, played inside ``hold_floor`` (the floor's ``play`` hold when a floor is wired): a floor that
+    is held is ``busy`` and a client that raises is ``host_failed``. Raises only ``CancelledError``. ``extra`` is ``record_to``, which
+    only a lesson's play passes."""
+    try:
+        async with hold_floor(floor, "play", call.agent_id):
+            return await client.play(call.phrase, call.performance, **extra)
+    except FloorBusy as busy:
+        return PlayOutcome("busy", detail=str(busy))
+    except Exception as exc:
+        logger.exception("AD-1378: the music host client raised instead of answering; recorded as host_failed")
+        return PlayOutcome("host_failed", detail=f"the music host client raised {type(exc).__name__}")
+
+
 async def _close(records: PracticeRecordService, take: Take | None, outcome: str, **facts: Any) -> str | None:
     """The take's record path, or ``None`` when there is no take or its write failed. Raises only ``CancelledError``."""
     if take is None:
@@ -306,8 +432,10 @@ async def _settle(
     performance: Performance,
     hello: HostDescription,
     outcome: PlayOutcome,
+    extra: Mapping[str, Any] = MappingProxyType({}),
 ) -> _Answer:
-    """Step 9: the tool's answer for the host's outcome, and the take closed or discarded to match."""
+    """Step 9: the tool's answer for the host's outcome, and the take closed or discarded to match. ``extra`` is given to every close
+    (``lesson=``, for a lesson's take): without it ``close_take`` is called as it was before lessons."""
     status = outcome.status
     if status == "played":
         silent = outcome.peak_dbfs is not None and outcome.peak_dbfs < SILENT_DBFS
@@ -319,6 +447,7 @@ async def _settle(
             peak_dbfs=outcome.peak_dbfs,
             peak_scaled=outcome.peak_scaled,
             control_events=outcome.control_events,
+            **extra,
         )
         if silent:
             return _not_played("silent")
@@ -343,5 +472,17 @@ async def _settle(
     if status not in _RECORDED:
         logger.error("AD-1378: the music host client answered a status it does not define (%.40r); answered host_failed", status)
         status = "host_failed"
-    await _close(records, take, status, error=outcome.detail)
+    await _close(records, take, status, error=outcome.detail, **extra)
     return _not_played(status)
+
+
+async def _tail(
+    lessons: LessonPort, ticket: BeatTicket, records: PracticeRecordService, take: Take | None, call: _Call, outcome: PlayOutcome
+) -> tuple[_Answer, LessonFeedback | None]:
+    """What a lesson's play does once the sound is over: the lesson's completion first, because the take record holds the fields it
+    gives (``lesson=``, ``None`` when the service raised: the take is then settled as a take outside a lesson is), then S0's
+    settlement with them. It runs as a task of its own (``SynthPhraseTool._finish``). The answer is S0's and the service's block."""
+    got = await lesson_call(lessons.complete_play(ticket, take=take, phrase=call.phrase, outcome=outcome))
+    fields, feedback = got or (None, None)
+    answer = await _settle(records, take, call.phrase, call.performance, call.hello, outcome, extra={"lesson": fields})
+    return answer, feedback
