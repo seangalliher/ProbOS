@@ -433,8 +433,9 @@ CAPTURE_PASSES: tuple[str, str] = ("pass-1", "pass-2")
 #: above every bound, or unreadable, the capture is refused. Provisional: set
 #: from the quiet-window measurement (S2b section 10).
 CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((51.0, 12), (60.0, 8))
-#: AD-1391 S2b: stop rules, checked every ``CAPTURE_POLL_SECONDS`` while a pass
-#: runs. Provisional: set from the measurement (S2b section 10).
+#: AD-1391 S2b: stop rules, judged after each wait of up to
+#: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
+#: scratch walk (A7). Provisional: set from the measurement (S2b section 10).
 CAPTURE_TIMEOUT_SECONDS = 3600.0
 CAPTURE_MAX_SCRATCH_BYTES = 5_000_000_000
 CAPTURE_MAX_COMMIT_PERCENT = 92.0
@@ -2261,7 +2262,10 @@ def capture_audit_module() -> ModuleType:
 
 @dataclass(frozen=True)
 class CaptureLimits:
-    """AD-1391 S2b: the stop rules of one capture, checked every ``poll_seconds``."""
+    """AD-1391 S2b: the stop rules of one capture. A running pass is judged
+    after each wait of up to ``poll_seconds`` for it to exit, so two
+    judgements are that wait plus one judgement's own time apart (A7: a
+    judgement walks the scratch directory, ``directory_bytes``)."""
 
     timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS
     max_scratch_bytes: int = CAPTURE_MAX_SCRATCH_BYTES
@@ -2350,10 +2354,12 @@ def capture_workers(charge: float | None) -> int | None:
     return None
 
 
-#: AD-1391 S2b P-21a: the scratch walk calls its check again after every this
-#: many directory entries (files and directories alike), so a limit crossed
-#: during a long walk is judged within that many entries, however many files
-#: the directory holds.
+#: AD-1391 S2b P-21a, A7: the scratch walk calls its check once whenever its
+#: count of directory entries (files and directories alike) has reached the
+#: next multiple of this, so at most this many files are measured between two
+#: calls. The work it cannot interrupt between them (each directory's listing
+#: and the metadata reads on its subdirectories) is bounded in the docstring
+#: of ``directory_bytes``.
 SCRATCH_WALK_CHECK_ENTRIES = 1_000
 
 
@@ -2368,16 +2374,34 @@ def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple
     link to a file is counted as itself. Junctions are pruned, because
     ``os.walk`` descends them on 3.12 (its no-follow test is
     ``os.path.islink``, which a junction fails): a link or a junction to a
-    directory is neither followed nor counted. ``check`` is called each time
-    the count of entries (file names and directory names alike) reaches the
-    next multiple of ``SCRATCH_WALK_CHECK_ENTRIES``: after a directory's
-    subdirectories are counted, and in the loop over its files, before each
-    file is measured.
+    directory is neither followed nor counted. ``check`` is called once
+    whenever the count of entries (file names and directory names alike) has
+    reached the next multiple of ``SCRATCH_WALK_CHECK_ENTRIES`` (one call,
+    however many multiples the count passed): after a directory's
+    subdirectory names are counted, and in the loop over its files, before
+    each file is measured.
 
-    Two costs: the fresh ``lstat`` takes about 1.8 s per 30,000 files on this
-    host (measured 2026-12-02; the listing's cached sizes took about 0.03 s
-    but counted a removed file), and ``os.walk`` lists a whole directory
-    before it yields it, so one directory's listing is not interrupted."""
+    The bound (A7; CPython 3.12 ``Lib/os.py:346-432``). Between two calls the
+    walk measures at most ``SCRATCH_WALK_CHECK_ENTRIES`` files and counts at
+    most ``SCRATCH_WALK_CHECK_ENTRIES`` entries plus the subdirectory names of
+    one directory (the one whose count makes the second call). Besides those
+    it does work no call can interrupt, because ``os.walk`` does it between
+    two of its yields, or the prune does it before the call: ``os.walk``
+    lists each directory whole before it yields it (one ``DirEntry.is_dir()``
+    per entry, which follows a link); the prune tests each subdirectory name
+    for a junction (``os.path.isjunction``: one ``os.lstat`` on Windows);
+    when it resumes after a directory, ``os.walk`` tests each subdirectory
+    the prune kept for a link (``os.path.islink``) before it lists the next
+    directory, so the link tests of the directory being walked at a call
+    come after that call; and it skips a directory it cannot list after one
+    attempt (the open, or the listing up to its error) and goes straight on
+    to the next. So the work between two calls grows with the widths of the
+    directories reached and with the number of pending directories that
+    cannot be listed, not only with the count.
+
+    Cost: the fresh ``lstat`` takes about 1.8 s per 30,000 files on this host
+    (measured 2026-12-02 on one directory of 30,000 files; the listing's
+    cached sizes took about 0.03 s but counted a removed file)."""
     every = SCRATCH_WALK_CHECK_ENTRIES
     total = 0
     entries = 0
@@ -2551,12 +2575,12 @@ class _Watch:
         return ""
 
     def stop_reason(self) -> str:
-        # S2b P-18d, P-21b, P-25a: the deadline and the commit charge are
-        # judged before the scratch directory is walked and again after every
-        # ``SCRATCH_WALK_CHECK_ENTRIES`` entries of the walk, so a crossing
-        # during a walk is judged within that many entries, plus at most one
-        # directory's listing (``os.walk`` lists a directory whole before it
-        # yields it), however many files the directory holds. A walk stopped
+        # S2b P-18d, P-21b, P-25a, A7: the deadline and the commit charge are
+        # judged before the scratch directory is walked and again at each call
+        # ``directory_bytes`` makes, so a crossing during a walk is judged
+        # within at most ``SCRATCH_WALK_CHECK_ENTRIES`` file measurements plus
+        # the listings and metadata reads the walk cannot interrupt (the bound
+        # is stated in the docstring of ``directory_bytes``). A walk stopped
         # early still records the bytes it counted, a lower bound, as the peak.
         reason = self._time_or_charge()
         if reason:

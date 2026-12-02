@@ -1755,8 +1755,9 @@ def _spawn_programs_in_a_new_thread(
 
     thread = threading.Thread(target=run)
     thread.start()
-    thread.join(timeout=30)
-    assert not thread.is_alive()
+    # A7 (round-4 finding 1): no deadline of its own. A hang is stopped by the
+    # repository's pytest timeout (``timeout`` in pyproject.toml), never judged here.
+    thread.join()
     return found
 
 
@@ -2608,3 +2609,52 @@ def test_a_junction_in_the_scratch_is_not_followed(tmp_path: Path) -> None:
     finally:
         os.rmdir(link)
     assert (outside / "big").exists()
+
+
+@pytest.mark.parametrize("stops", [pytest.param(True, id="stopped"), pytest.param(False, id="continued")])
+def test_a_wide_directory_is_judged_before_os_walk_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stops: bool
+) -> None:
+    # A7 (round-4 finding 2): 2,501 empty subdirectories and no file. At an
+    # interval of 2,501 the count reaches the check only once every
+    # subdirectory name is counted.
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2_501)
+    wide = tmp_path / "wide"
+    for number in range(2_501):
+        (wide / f"d{number:04d}").mkdir(parents=True)
+    inside = os.path.normcase(str(wide))
+    listings: list[str] = []
+    link_tests: list[str] = []
+    original_scandir, original_islink = os.scandir, os.path.islink
+
+    def scandir(path: Any = ".") -> Any:
+        if os.path.normcase(os.fspath(path)).startswith(inside):
+            listings.append(os.fspath(path))
+        return original_scandir(path)
+
+    def islink(path: Any) -> bool:
+        if os.path.normcase(os.fspath(path)).startswith(inside):
+            link_tests.append(os.fspath(path))
+        return original_islink(path)
+
+    # os.walk calls the module's scandir and binds os.path.islink when it starts (Lib/os.py:349, :366).
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(os.path, "islink", islink)
+    seen: list[tuple[int, int]] = []
+
+    def check() -> str:
+        seen.append((len(listings), len(link_tests)))
+        return "stop" if stops else ""
+
+    result = select_tests.directory_bytes(wide, check)
+
+    # One call, after the one listing and before os.walk resumes: no link test, no second listing.
+    assert seen == [(1, 0)]
+    if stops:
+        assert result == (0, "stop")
+        assert (len(listings), len(link_tests)) == (1, 0)
+    else:
+        # The premise the stated bound rests on: once resumed, os.walk tests each
+        # subdirectory for a link and lists each, with no call between (Lib/os.py:425-432).
+        assert result == (0, "")
+        assert (len(listings), len(link_tests)) == (2_502, 2_501)
