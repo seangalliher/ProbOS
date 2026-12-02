@@ -6,6 +6,7 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (round-1 review repairs: stop rules, pass containment, checkout recheck, hook install, stated store premise, stale text; P-18a to P-20a, tests 46 to 50, rows M60 to M69)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (round-2 review repairs: interruptible scratch walk, after-analysis check inside the scratch, acknowledged hook registration, one read per stored file and write-once names, corrected S2b-R3; P-21a to P-24d, tests 51 to 58, rows M70 to M84)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (A5, test-only: the M3 campaign's three attribution findings; tests 4, 21, 46 and rows M4, M25, M61; no production block changed)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (A6, round-3 review repairs: the scratch walk back on `os.walk` with fresh sizes and pruned junctions, clocks held, `process_timing` markers, the sibling sweep; P-25a, P-25b, P-26a to P-26j, tests 59 to 61, rows M85 to M88)
 
 **File in the repository:** `prompts/ad-1391-s2b-capture-and-measurement.md`. Slice 1 of 2 of batch **B4a** of AD-1391 part 1 (the Architect's ruling of 2026-12-02, `consult-next`): S2b (this prompt), then P2a (its own prompt), then one unflagged broad gate `ad-1391-b4a`. S2b does not need the AD-1270f promotion (only S3b does: #1968 comment 7293813809 row 2; comment 7269153503 decision 7).
 **Status:** ready to build with **provisional constants**. It is **frozen** only after the quiet-window capture measurement (section 9) and the freeze amendment that sets the constants from it (section 10). **Owning issue:** #1968. Commit and PR text say `Refs #1968` and never hold `fix`, `close` or `resolve`, even inside another word (`fixture`, `prefix`, `closed`). **Number:** none allocated (a slice of AD-1391); no new AD or BF.
@@ -19,7 +20,7 @@
 - new: `scripts/_capture_audit.py` (N-1; then P-17a to P-17e, applied with the tests), `scripts/_capture_pytest_plugin.py` (N-2), `scripts/testmap_store.py` (N-3), `tests/test_ad1391_map_capture.py` (section 6)
 
 **Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`). The blocks are LF: match after normalising. ASCII only.
-**Estimated tests:** `tests/test_ad1391_map_capture.py` new, 58 functions after the round-2 repairs (about 155 collected; seven run a planted capture of a few seconds each, test 50 three times; tests 24, 26, 27, 40, 42, 46, 48, 50 and 51 carry `process_timing`); `tests/test_ad1270f_impact_selector.py` three tests rewritten (T-1, the capture test; T-2 and T-3, the neutral test; T-4, the rename test), none added; no other test file changes.
+**Estimated tests:** `tests/test_ad1391_map_capture.py` new, 61 functions after the round-3 repairs (164 collected: M4's 160, plus tests 59 to 61 and test 53's [directories]; seven run a planted capture of a few seconds each, test 50 three times; tests 6, 7, 24, 26, 27, 40, 42, 44 to 46, 48 to 52 carry `process_timing`); `tests/test_ad1270f_impact_selector.py` three tests rewritten (T-1, the capture test; T-2 and T-3, the neutral test; T-4, the rename test), none added; no other test file changes.
 
 ---
 
@@ -68,7 +69,7 @@ The S2 gate read **PROCEED** (comment 7334848330: probe column 51/79 = 64.6%, `1
 
 **D15. Naming a spawned program (P-17).** The audit argument the draft relied on is wrong on this interpreter: CPython 3.12.13 declares `_winapi.CreateProcess`'s `command_line` a `PyObject *` (`Modules/_winapi.c:1240`) and audits it with the `u` format (`:1255-1256`, `"uuu"`), so the event's second argument is not the command line (measured: `'\x02'` for every ordinary spawn, application name `None`); the application name and current directory are declared `const Py_UNICODE *` (`:1239`, `:1243`) and arrive correctly (measured: `shell=True` gives `C:\WINDOWS\system32\cmd.exe`). So the hook never reads `_winapi.CreateProcess`'s command line, on any version. It names a spawn, in this order: (1) for `_winapi.CreateProcess`, the name left by the `subprocess.Popen` event that **the same frame** raised just before on **the same thread** (`subprocess` raises it with the final executable and command line and passes those same values to `_winapi.CreateProcess`: `Lib/subprocess.py:1534`, `:1538`); (2) the event's application name when it is a string (`multiprocessing` passes the interpreter's path: `Lib/multiprocessing/popen_spawn_win32.py:59`, `:64`, `:75-77`); (3) for the other events, as before; (4) otherwise `?`, which expects one hooked child. `subprocess.Popen` is still not counted and writes no record: it leaves `(frame, name)` in thread-local state, which the next `_winapi.CreateProcess` of that thread always clears and uses only when its caller is that frame object; a `Popen` whose process never starts leaves a name no other caller can take (the frame object is held until the thread's next `Popen` or `_winapi.CreateProcess` event). **Safety:** a wrong name is unsafe only if it lands in `NON_PYTHON_PROGRAMS` for a spawn whose child is an unhooked Python; a name comes only from the arguments the spawn itself was given, so that needs the program to be misnamed by its own caller. **Rejected:** pairing a `Popen` name with the next `_winapi.CreateProcess` of the thread without the frame check (a failed `Popen`, e.g. an argument the C conversion refuses before the audit, would hand its name to a later direct caller such as `multiprocessing`); trusting the command line when it "looks usable" (a heuristic over memory contents; and no fixed version is verified); count-only without names (the flag could never be true on a suite that runs `git`, and the freeze could not set `NON_PYTHON_PROGRAMS` from the census).
 
-**D16. Stop rules read at every boundary (round-1 finding 1, P-18d, P-18e, P-18g).** `_Watch.stop_reason` judges the deadline and the commit charge before it walks the scratch directory and, since round 2 (P-21a, P-21b), again after every `SCRATCH_WALK_CHECK_ENTRIES` (1,000) entries of the walk, so a limit crossed during a walk is judged within 1,000 entries of it, however many files the directory holds (round 1's "the walk never delays either" was false: a crossing during the walk waited for its end; round-2 finding 1 measured 2.9 s past the deadline with 30,000 files). The walk takes each size from its `os.scandir` entry (the orchestrator measured on 2026-12-02, same 30,000 files, three repeats: 0.025 to 0.035 s against 1.69 to 1.89 s for the `os.walk` plus `Path.stat` walk it replaces, identical totals). **What the scratch holds:** the hook directory, one record file per hooked Python process, the plugin's collected-node files, the coverage data files and the pass logs; the tests' own temporary files are not in it (`capture_environment` sets no `TMP` or `TEMP`). Its file count at the end of a real pass is unmeasured (F9's `record_files` gives the record part); no bound here depends on it. **Rejected:** a walk-time budget (a new stop reason and a new constant for the freeze to set, where the in-walk check bounds the delay without either); a second thread that judges the deadline and the charge while the first walks (two threads that may each end the pass, for a delay the in-walk check already bounds). `run_capture_pass` reads the rules before it starts a pass (pass 2 is not started past the deadline), at every poll, and once more after the pass exits, so a pass that ends between two polls is judged and its end-of-pass scratch size is sampled (F4). `capture_map` reads them once more after its in-process analysis, inside the scratch directory's context and before its deletion (round 2, P-21c: round 1 read them after the context had ended, so the scratch rule walked a deleted directory and the charge was sampled during the teardown, which could discard a finished capture; the checkout recheck, which needs no scratch, follows the context): that analysis cannot be interrupted, so the bound there is "no map past a limit", not a kill. A pass judged after its exit is stopped even if it was green: the outcome is "a limit was seen crossed", whenever it was seen.
+**D16. Stop rules read at every boundary (round-1 finding 1, P-18d, P-18e, P-18g).** `_Watch.stop_reason` judges the deadline and the commit charge before it walks the scratch directory and, since round 2 (P-21a, P-21b), again after every `SCRATCH_WALK_CHECK_ENTRIES` (1,000) entries of the walk, so a limit crossed during a walk is judged within 1,000 entries of it, plus at most one directory's listing (round 3: `os.walk` lists a directory whole before it yields it), however many files the directory holds (round 1's "the walk never delays either" was false: a crossing during the walk waited for its end; round-2 finding 1 measured 2.9 s past the deadline with 30,000 files). **The walk itself (round 3, P-25a; round-3 findings 1 and 2 and the junction clarification).** Round 2's hand-written `os.scandir` walk with the listing's cached sizes is replaced, because it lost three things the stdlib walk had: a file removed after its directory was listed was still counted on Windows (finding 1: 123 bytes reported for a deleted file, which can stop a valid capture), and an error while a listing advances escaped (finding 2: `PermissionError` from `directory_bytes` where `os.walk` returned `[]`). `directory_bytes` is `os.walk` again (top down, `followlinks=False`), so a directory whose listing fails, at its start or part-way, is skipped as the stdlib skips it (CPython 3.12.13 `Lib/os.py:365-384`); each file's size is read fresh with `os.lstat`, so a removed file is skipped; and junctions are pruned in place with `os.path.isjunction`, because `os.walk` on 3.12 descends a junction (its no-follow test is `os.path.islink`, `Lib/os.py:431`, which a junction fails; measured by the orchestrator on 3.12.13 with a real junction). **The brief's "old-total parity" holds for ordinary files and directories only:** a link or a junction to a directory is neither followed nor counted, as P-21a decided (following one counts bytes outside the scratch directory, a false stop, and can loop); a link to a file is counted as itself. The check stays: every file name and directory name is counted, and `check` runs each time the count reaches the next multiple of `SCRATCH_WALK_CHECK_ENTRIES`, after a directory's subdirectories are counted and before each file is measured. **Cost** (the orchestrator's `probe-walk-cost-r4.py`, 2026-12-02, 30,000 files, three repeats, identical totals): 1.76 to 1.86 s per walk, against 0.02 to 0.03 s for cached `os.scandir` sizes and 2.2 to 3.0 s for M3's `os.walk` plus `Path.stat`; with a check every 1,000 entries the checks fall about 60 ms apart. One directory's listing is not interrupted (about 0.03 s per 30,000 entries). **Rejected:** keeping the cached sizes and correcting the removal claim (a removed file then stops a valid capture); a hand-written walk with its own iterator guard (it replaces what the stdlib already does, the source of all three round-3 findings). **What the scratch holds:** the hook directory, one record file per hooked Python process, the plugin's collected-node files, the coverage data files and the pass logs; the tests' own temporary files are not in it (`capture_environment` sets no `TMP` or `TEMP`). Its file count at the end of a real pass is unmeasured (F9's `record_files` gives the record part); no bound here depends on it. **Rejected:** a walk-time budget (a new stop reason and a new constant for the freeze to set, where the in-walk check bounds the delay without either); a second thread that judges the deadline and the charge while the first walks (two threads that may each end the pass, for a delay the in-walk check already bounds). `run_capture_pass` reads the rules before it starts a pass (pass 2 is not started past the deadline), at every poll, and once more after the pass exits, so a pass that ends between two polls is judged and its end-of-pass scratch size is sampled (F4). `capture_map` reads them once more after its in-process analysis, inside the scratch directory's context and before its deletion (round 2, P-21c: round 1 read them after the context had ended, so the scratch rule walked a deleted directory and the charge was sampled during the teardown, which could discard a finished capture; the checkout recheck, which needs no scratch, follows the context): that analysis cannot be interrupted, so the bound there is "no map past a limit", not a kill. A pass judged after its exit is stopped even if it was green: the outcome is "a limit was seen crossed", whenever it was seen.
 
 **D17. Every pass is contained from its start (round-1 finding 2, P-18c, P-18e).** A pass runs under the gate's own process supervisor (`scripts/_gate_process_supervisor.py`), which blocks on its stdin until `run_test_gate._ProcessTreeGuard` has put it in a Windows Job object with kill-on-close (POSIX: its own session), and only then starts the pass's command. Every return of `run_capture_pass`, green, red, stopped or raising, closes the guard (`end_pass_tree`): on Windows that kills every process still in the job, descendants of a root that has already exited included; on POSIX the supervisor ends its child's session when the child exits and when it is signalled. The supervisor runs on the base interpreter (`sys._base_executable`, as `multiprocessing` does: `Lib/multiprocessing/popen_spawn_win32.py:26`, `:63-64`), because the venv's `python.exe` on Windows is a launcher that starts the real interpreter as a child, which could exist before the job does; and with `-I`, so the capture's hook does not load in it: it writes no record and its child inherits the capture's environment unchanged, so the records keep their shape (the pass's root is still pytest; a hooked parent of a supervisor sees its one hooked child through the inherited token or, for a nested capture, the D6 chain). **Reused, not copied:** the guard and the supervisor are the gate's, reached through `_load_sibling("_select_tests_run_test_gate", "run_test_gate.py")`, which the CLI capture already uses for `GateLock` (`scripts/select_tests.py:3985` at `bbb5db30`); `run_test_gate.py` never loads `select_tests.py`, so there is no cycle and no new import. `_ProcessTreeGuard` is a private name of a sibling script, used as this file already uses `_PYTEST_CONFIG_OVERRIDES` (test 5 pins it): test 48 executes it, so a rename fails a test, never silently. **Ranked and rejected:** (b) a snapshot of descendants before the kill plus a liveness check after it: on Windows the orphans of an exited root are found only by a recorded parent PID (reusable), and a process started between the snapshot and the kill escapes; it can report a survivor, never prevent one; (c) a recorded limitation: a test that leaks a process would outlive the capture and the gate lock it released; (a2) a copy of `_WindowsJob` (about 90 lines of `ctypes`) in this file: duplication with no gain over loading the gate's; (a3) a public alias in `run_test_gate.py`: it would add the release-authority file to this batch for a name change.
 
@@ -109,13 +110,15 @@ The S2 gate read **PROCEED** (comment 7334848330: probe column 51/79 = 64.6%, `1
 
 **Round-2 repairs (2026-12-02).** The round-2 delta review (BLOCKED, five findings, each reproduced by the orchestrator on M3 `c96c654b`) is repaired by P-21a to P-21c, P-22a to P-22d, P-23a to P-23d and P-24a to P-24d (section 5, "Section 5R2") and tests 51 to 58 plus test 47's stub (section 6). The Builder applies them on M3 in that order, each SEARCH once at its turn, writes the tests, runs the focused command and the probe's byte check (section 8: `load_map` now parses through `parse_map`, so the probe's bytes are rechecked), and commits locally: `#1968 S2b: round-2 review repairs (Refs #1968)`. That commit is the new candidate: the orchestrator's oracle confirms the blobs; the measurement of record (step 4) runs on it (P-21 and P-23 are on the capture path, section 9 clauses (a) and (b); no capture had started); the rows section 7 names under "Rows and the round-2 repairs" are rerun on it with M70 to M84, and every other row of the M3 campaign carries; the delta goes to the Diff Reviewer as round 3.
 
+**Round-3 repairs (2026-12-02, A6).** The round-3 delta review (BLOCKED: three findings and one clarification, each reproduced by the orchestrator on M4 `40d7c803`) is repaired by P-25a and P-25b (`scripts/select_tests.py`) and P-26a to P-26j (`tests/test_ad1391_map_capture.py`) (section 5, "Section 5R3"); the brake of round three ruled **continue** with this scope. The Builder applies them on M4 in that order, each SEARCH once at its turn, runs the focused command (section 6), and commits locally: `#1968 S2b: round-3 review repairs (Refs #1968)`. The probe's byte check (section 8) is not affected (no selector-side change) and is not rerun. That commit (M5) is the new candidate: the orchestrator's oracle computes the blobs; the measurement of record is taken on it (P-25a is capture-path code, section 9 clause (b), and the new markers are clause (d); no capture had started, so nothing is repeated); the rows section 7 names under "A6" are rerun on it and every other row carries; the delta goes to the Diff Reviewer as round 4, the last round the brake allows.
+
 The commit subjects above are suggestions in the form this repository's text rules accept; the orchestrator writes the real messages. The freeze amendment (step 8) and the 2026-12-02 capture-environment amendment (section 17) are prompt-only commits; P-15a and P-15b reach the code only through step 2.
 
 ## 4. Builder: may and may not
 
 **May:** wrap long lines; adjust comments and docstrings, keeping every string a test asserts and every fact a comment states; order tests within the new file; split a long test into helpers.
 
-**Must:** apply P-15a, P-15b, P-16a to P-16d and P-17a to P-17e in the tests milestone (section 3 step 2), in the same commit as the new test file: tests 2, 5, 6, 8, 26, 27 and 41 to 45 assert what they add. Not in M1, not in a commit of their own. Apply P-18a to P-20a in the round-1 repair commit (section 3, "Round-1 repairs"), with tests 46 to 50, which assert what they add.
+**Must:** apply P-15a, P-15b, P-16a to P-16d and P-17a to P-17e in the tests milestone (section 3 step 2), in the same commit as the new test file: tests 2, 5, 6, 8, 26, 27 and 41 to 45 assert what they add. Not in M1, not in a commit of their own. Apply P-18a to P-20a in the round-1 repair commit (section 3, "Round-1 repairs"), with tests 46 to 50, which assert what they add. Apply P-25a to P-26j together in the round-3 repair commit (section 3, "Round-3 repairs"): tests 53 and 59 to 61 assert what P-25a adds. Marker lines (P-26a to P-26d, P-26f, P-26g) are applied as written, reason text included.
 
 **May not:**
 - edit any file outside the list above (in particular `scripts/run_test_gate.py`, `scripts/nightly_status.py`, `scripts/selection_probe.py`, any probe test, `pyproject.toml`, `uv.lock`);
@@ -3830,6 +3833,453 @@ REPLACE:
             "receipt_sha256": _sha256_bytes(receipt_data),
 ```
 
+### Section 5R3: round-3 review repairs (A6: P-25a, P-25b, P-26a to P-26j)
+
+Applied on M4 `40d7c80324dc3bc629e98f86c6940a12233ae937` (blobs: `scripts/select_tests.py` `fe3ba945605c492553635bc118cfd6494119f249`, `tests/test_ad1391_map_capture.py` `3ef4cb8deb5d7621d90fb095bb1b6d21dbcb4be9`), in this order, each SEARCH exactly once at its turn (LF blocks; match after normalising line endings). Every SEARCH was copied from the M4 files as checked out in the Architect's worktree at `40d7c803` (section 15, "Round-3 amendment"); P-25a's SEARCH is P-21a's REPLACE as applied. No REPLACE text matches a later SEARCH. The resulting blobs are the orchestrator's oracle's to compute. No block touches `scripts/_capture_audit.py`, `scripts/testmap_store.py`, a constant of section 10, the overhead sentence, section 9's procedure or a tracker block. Decisions: D16 (amended), section 2; the sibling sweep: section 16, item 19.
+
+**P-25a** (`scripts/select_tests.py`; `directory_bytes` back on `os.walk`, each size read fresh, junctions pruned, the check kept; round-3 findings 1 and 2 and the junction clarification)
+
+SEARCH:
+```
+def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple[int, str]:
+    """The bytes of every file under ``path`` and ``""``; or, when ``check``
+    returns a reason during the walk, the bytes counted so far and that reason.
+
+    AD-1391 S2b P-21a: one ``os.scandir`` per directory, each size taken from
+    its entry (``DirEntry.stat(follow_symlinks=False)``, which on Windows needs
+    no system call: the listing carries it), and ``check`` called after every
+    ``SCRATCH_WALK_CHECK_ENTRIES`` entries. A link or a junction is counted as
+    itself and never followed. A file or directory removed during the walk, or
+    one that cannot be listed, is skipped: it no longer takes space, or cannot
+    be measured."""
+    every = SCRATCH_WALK_CHECK_ENTRIES
+    total = 0
+    entries = 0
+    pending = [path]
+    while pending:
+        try:
+            listing = os.scandir(pending.pop())
+        except OSError:
+            continue
+        with listing:
+            for entry in listing:
+                entries += 1
+                if check is not None and entries % every == 0:
+                    reason = check()
+                    if reason:
+                        return total, reason
+                try:
+                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                        pending.append(Path(entry.path))
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    return total, ""
+```
+REPLACE:
+```
+def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple[int, str]:
+    """The bytes of every file under ``path`` and ``""``; or, when ``check``
+    returns a reason during the walk, the bytes counted so far and that reason.
+
+    AD-1391 S2b P-21a, P-25a: ``os.walk`` top down, without following links,
+    so a directory that cannot be listed, at its start or part-way, is skipped
+    as ``os.walk`` skips it. Each file's size is read fresh with ``os.lstat``:
+    a file removed during the walk is skipped (it no longer takes space), and a
+    link to a file is counted as itself. Junctions are pruned, because
+    ``os.walk`` descends them on 3.12 (its no-follow test is
+    ``os.path.islink``, which a junction fails): a link or a junction to a
+    directory is neither followed nor counted. ``check`` is called each time
+    the count of entries (file names and directory names alike) reaches the
+    next multiple of ``SCRATCH_WALK_CHECK_ENTRIES``: after a directory's
+    subdirectories are counted, and in the loop over its files, before each
+    file is measured.
+
+    Two costs: the fresh ``lstat`` takes about 1.8 s per 30,000 files on this
+    host (measured 2026-12-02; the listing's cached sizes took about 0.03 s
+    but counted a removed file), and ``os.walk`` lists a whole directory
+    before it yields it, so one directory's listing is not interrupted."""
+    every = SCRATCH_WALK_CHECK_ENTRIES
+    total = 0
+    entries = 0
+    due = every
+    for root, directories, files in os.walk(path, followlinks=False):
+        entries += len(directories)
+        directories[:] = [
+            name for name in directories if not os.path.isjunction(os.path.join(root, name))
+        ]
+        if check is not None and entries >= due:
+            due = (entries // every + 1) * every
+            reason = check()
+            if reason:
+                return total, reason
+        for name in files:
+            entries += 1
+            if check is not None and entries >= due:
+                due = (entries // every + 1) * every
+                reason = check()
+                if reason:
+                    return total, reason
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
+    return total, ""
+```
+
+**P-25b** (`scripts/select_tests.py`; `_Watch.stop_reason`'s comment states the listing bound; P-25a)
+
+SEARCH:
+```
+        # S2b P-18d, P-21b: the deadline and the commit charge are judged
+        # before the scratch directory is walked and again after every
+        # ``SCRATCH_WALK_CHECK_ENTRIES`` entries of the walk, so a crossing
+        # during a walk is judged within that many entries, however many files
+        # the directory holds. A walk stopped early still records the bytes it
+        # counted, a lower bound, as the peak.
+```
+REPLACE:
+```
+        # S2b P-18d, P-21b, P-25a: the deadline and the commit charge are
+        # judged before the scratch directory is walked and again after every
+        # ``SCRATCH_WALK_CHECK_ENTRIES`` entries of the walk, so a crossing
+        # during a walk is judged within that many entries, plus at most one
+        # directory's listing (``os.walk`` lists a directory whole before it
+        # yields it), however many files the directory holds. A walk stopped
+        # early still records the bytes it counted, a lower bound, as the peak.
+```
+
+**P-26a** (`tests/test_ad1391_map_capture.py`; test 6 marked: its child runs under `_run_child`'s 120 s timeout; round-3 finding 3)
+
+SEARCH:
+```
+def test_an_installed_hook_records_its_start_opens_and_spawns(tmp_path: Path) -> None:
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+def test_an_installed_hook_records_its_start_opens_and_spawns(tmp_path: Path) -> None:
+    hook_dir = tmp_path / "hook"
+    select_tests.write_capture_hook(hook_dir)
+```
+
+**P-26b** (test 7 marked; `_run_child`)
+
+SEARCH:
+```
+def test_a_nested_capture_reports_its_root_to_every_outer_records(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir, root = tmp_path / "hook", tmp_path / "repo"
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+def test_a_nested_capture_reports_its_root_to_every_outer_records(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir, root = tmp_path / "hook", tmp_path / "repo"
+```
+
+**P-26c** (test 44 marked; `_run_hooked`, which calls `_run_child`)
+
+SEARCH:
+```
+@WINDOWS_ONLY
+def test_a_multiprocessing_child_is_named_by_its_application(tmp_path: Path) -> None:
+    code = "\n".join(
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+@WINDOWS_ONLY
+def test_a_multiprocessing_child_is_named_by_its_application(tmp_path: Path) -> None:
+    code = "\n".join(
+```
+
+**P-26d** (test 45 marked; `_run_hooked`)
+
+SEARCH:
+```
+@WINDOWS_ONLY
+def test_os_open_os_system_and_os_spawn_are_recorded(tmp_path: Path) -> None:
+    """The evidence on this host for the arguments of three events whose C sources are not pinned."""
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+@WINDOWS_ONLY
+def test_os_open_os_system_and_os_spawn_are_recorded(tmp_path: Path) -> None:
+    """The evidence on this host for the arguments of three events whose C sources are not pinned."""
+```
+
+**P-26e** (test 47's clock held: the verdict is about the order of the rules, not the time; the reviewer's clock gap of 61 s would read `ran past` in [charge] and [calm])
+
+SEARCH:
+```
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + (-1.0 if expired else 60.0),
+        limits=select_tests.CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0),
+```
+REPLACE:
+```
+    watch = select_tests._Watch(
+        # A6: a deadline already past or never reached, so no clock gap can change the verdict.
+        deadline=float("-inf") if expired else float("inf"),
+        limits=select_tests.CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0),
+```
+
+**P-26f** (test 49 marked; its `subprocess.run(..., timeout=120)`)
+
+SEARCH:
+```
+def test_a_hook_that_cannot_install_ends_its_process(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir = tmp_path / "hook"
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+def test_a_hook_that_cannot_install_ends_its_process(tmp_path: Path) -> None:
+    audit = _capture_audit_under_test
+    hook_dir = tmp_path / "hook"
+```
+
+**P-26g** (test 52 marked; its `subprocess.run(..., timeout=120)`)
+
+SEARCH:
+```
+@pytest.mark.parametrize("refused", [pytest.param(True, id="refused"), pytest.param(False, id="accepted")])
+def test_a_refused_hook_registration_ends_its_process(tmp_path: Path, refused: bool) -> None:
+    audit = _capture_audit_under_test
+```
+REPLACE:
+```
+@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")
+@pytest.mark.parametrize("refused", [pytest.param(True, id="refused"), pytest.param(False, id="accepted")])
+def test_a_refused_hook_registration_ends_its_process(tmp_path: Path, refused: bool) -> None:
+    audit = _capture_audit_under_test
+```
+
+**P-26h** (test 53: the counts re-derived for P-25a's walk, unchanged at 3 and 1; a new case [directories] for the check after a directory's subdirectories)
+
+SEARCH:
+```
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param("complete", id="complete"),
+        pytest.param("stopped", id="stopped"),
+        pytest.param("no-check", id="no-check"),
+        pytest.param("missing", id="missing"),
+    ],
+)
+def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)
+    scratch = _scratch_tree(tmp_path / "scratch")
+    calls: list[int] = []
+
+    def check() -> str:
+        calls.append(1)
+        return "stop" if case == "stopped" else ""
+
+    if case == "complete":
+        assert select_tests.directory_bytes(scratch, check) == (15, "")
+        assert len(calls) == 3
+    elif case == "stopped":
+        size, reason = select_tests.directory_bytes(scratch, check)
+        assert reason == "stop"
+        assert size < 15
+        assert len(calls) == 1
+    elif case == "no-check":
+        assert select_tests.directory_bytes(scratch) == (15, "")
+    else:
+        assert select_tests.directory_bytes(tmp_path / "absent", check) == (0, "")
+        assert calls == []
+```
+REPLACE:
+```
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param("complete", id="complete"),
+        pytest.param("stopped", id="stopped"),
+        pytest.param("no-check", id="no-check"),
+        pytest.param("missing", id="missing"),
+        pytest.param("directories", id="directories"),
+    ],
+)
+def test_the_scratch_walk_counts_every_file_and_stops_on_its_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)
+    scratch = _scratch_tree(tmp_path / "scratch")
+    calls: list[int] = []
+
+    def check() -> str:
+        calls.append(1)
+        return "stop" if case == "stopped" else ""
+
+    # P-25a counts root's one directory name (1), its two files (2: a check, 3),
+    # sub's one directory name (4: a check), sub's two files (5, 6: a check) and
+    # deeper's file (7): three checks, the first before any file is measured.
+    if case == "complete":
+        assert select_tests.directory_bytes(scratch, check) == (15, "")
+        assert len(calls) == 3
+    elif case == "stopped":
+        size, reason = select_tests.directory_bytes(scratch, check)
+        assert reason == "stop"
+        assert size < 15
+        assert len(calls) == 1
+    elif case == "no-check":
+        assert select_tests.directory_bytes(scratch) == (15, "")
+    elif case == "directories":
+        # Three directory names and no file: only the check after a directory's
+        # subdirectories are counted reaches entry 2.
+        bare = tmp_path / "directories"
+        for name in ("d1", "d2", "d3"):
+            (bare / name).mkdir(parents=True)
+        assert select_tests.directory_bytes(bare, check) == (0, "")
+        assert len(calls) == 1
+    else:
+        assert select_tests.directory_bytes(tmp_path / "absent", check) == (0, "")
+        assert calls == []
+```
+
+**P-26i** (test 54's clock held: the verdict is about the charge and the walk; the reviewer's clock gap `[100, 161]` read `ran past`)
+
+SEARCH:
+```
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + 60.0,
+        limits=select_tests.CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0),
+```
+REPLACE:
+```
+    watch = select_tests._Watch(
+        # A6: the deadline is never reached, so no clock gap can change the verdict.
+        deadline=float("inf"),
+        limits=select_tests.CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0),
+```
+
+**P-26j** (tests 59 to 61 and the helper `_ListingThatFails`, after test 58)
+
+SEARCH:
+```
+def test_a_map_that_is_not_utf8_is_map_missing(tmp_path: Path) -> None:
+    path = tmp_path / "map.json"
+    path.write_bytes(b'{"contexts": {"\xff": []}}')
+
+    for loaded, errors in (select_tests.load_map(path), select_tests.parse_map(path.read_bytes(), path)):
+        # Before P-22a, ``load_map`` raised ``UnicodeDecodeError``.
+        assert loaded is None
+        assert len(errors) == 1 and "unreadable test map" in errors[0]
+```
+REPLACE:
+```
+def test_a_map_that_is_not_utf8_is_map_missing(tmp_path: Path) -> None:
+    path = tmp_path / "map.json"
+    path.write_bytes(b'{"contexts": {"\xff": []}}')
+
+    for loaded, errors in (select_tests.load_map(path), select_tests.parse_map(path.read_bytes(), path)):
+        # Before P-22a, ``load_map`` raised ``UnicodeDecodeError``.
+        assert loaded is None
+        assert len(errors) == 1 and "unreadable test map" in errors[0]
+
+
+def test_a_file_removed_during_the_scratch_walk_is_not_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 1)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    gone = scratch / "a-gone"
+    gone.write_bytes(b"x" * 123)
+    (scratch / "b-kept").write_bytes(b"xx")
+    calls: list[int] = []
+
+    def check() -> str:
+        # The first call comes after the listing named both files and before either is measured.
+        calls.append(1)
+        gone.unlink(missing_ok=True)
+        return ""
+
+    # Before P-25a, on Windows, the listing's cached size counted the removed file (125).
+    assert select_tests.directory_bytes(scratch, check) == (2, "")
+    assert len(calls) == 2
+    assert not gone.exists()
+
+
+class _ListingThatFails:
+    """An ``os.scandir`` listing whose ``fail_at``-th ``next`` raises ``PermissionError``."""
+
+    def __init__(self, listing: Any, fail_at: int) -> None:
+        self._listing = listing
+        self._fail_at = fail_at
+        self._count = 0
+
+    def __enter__(self) -> _ListingThatFails:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._listing.close()
+
+    def __iter__(self) -> _ListingThatFails:
+        return self
+
+    def __next__(self) -> Any:
+        self._count += 1
+        if self._count == self._fail_at:
+            raise PermissionError("listing became unreadable")
+        return next(self._listing)
+
+    def close(self) -> None:
+        self._listing.close()
+
+
+def test_a_directory_whose_listing_fails_is_skipped_as_os_walk_skips_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = _scratch_tree(tmp_path / "scratch")
+    original = os.scandir
+
+    def scandir(path: Any = ".") -> Any:
+        listing = original(path)
+        if os.path.basename(os.fspath(path)) == "sub":
+            return _ListingThatFails(listing, fail_at=2)
+        return listing
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    # The premise: os.walk (which calls the module's scandir) drops the whole of sub, c, d and deeper/e.
+    assert [os.path.basename(root) for root, _directories, _files in os.walk(scratch)] == ["scratch"]
+    # Before P-25a the error escaped from directory_bytes; now a and b remain.
+    assert select_tests.directory_bytes(scratch) == (3, "")
+
+
+@WINDOWS_ONLY
+def test_a_junction_in_the_scratch_is_not_followed(tmp_path: Path) -> None:
+    import _winapi
+
+    scratch = _scratch_tree(tmp_path / "scratch")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "big").write_bytes(b"x" * 100)
+    link = scratch / "link"
+    _winapi.CreateJunction(str(outside), str(link))
+    try:
+        # The premise: a junction, not a link, which os.walk(followlinks=False) descends on 3.12.
+        assert os.path.isjunction(link) and not os.path.islink(link)
+        assert str(link) in [root for root, _directories, _files in os.walk(scratch)]
+        assert select_tests.directory_bytes(scratch) == (15, "")
+    finally:
+        os.rmdir(link)
+    assert (outside / "big").exists()
+```
+
 ## 6. Tests (`tests/test_ad1391_map_capture.py`, new) and the focused command
 
 **Module setup.** Load `scripts/select_tests.py` as `select_tests` (as `tests/test_ad1270f_impact_selector.py:35-41` does), `scripts/_capture_audit.py` as `_capture_audit_under_test`, `scripts/_capture_pytest_plugin.py` as `_capture_plugin_under_test`, `scripts/testmap_store.py` as `_testmap_store_under_test`, `scripts/nightly_gate.py` as `nightly_gate` and `scripts/run_test_gate.py` as `_run_test_gate_under_test`, each by path, under `sys.modules` names of this file's own (`ad1391_s2b_*`) so another test module's registration is not overwritten. Never call `install()` in the pytest process. Every planted capture (26, 27, 40, 42) passes `limits=CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0)` (42: its own limits) and a charge stub (`lambda: 10.0`, 42: its own), and carries `@pytest.mark.timeout(600)`. Tests 24, 26, 27, 40 and 42 carry `@pytest.mark.process_timing(reason=...)` with the literal reasons given at each.
@@ -3905,7 +4355,7 @@ REPLACE:
 
 *Round-1 repairs (P-18 to P-19; D16 to D19). Tests 24 and 42 stay as written: since P-18e their `[scratch]` and `[charge]` cases, and test 42, stop at the check before launch (same reasons, same peaks; test 42's log exists and is empty), and 24's `[timeout]` case still stops a running child. Tests 46, 48 and 50 carry `@pytest.mark.process_timing(reason=...)` with the literal reasons given; 50 also `@pytest.mark.timeout(600)`.*
 46. `test_a_pass_is_judged_before_launch_and_after_exit` (params): [before-launch] `CaptureLimits(timeout_seconds=0.0, poll_seconds=0.2)`, charge `CALM`, command `[sys.executable, "-c", "pass"]`, and, set immediately before the call, `monkeypatch.setattr(select_tests.subprocess, "Popen", refuse)`, where `refuse(*args, **kwargs)` appends `args` to a list `launched` and raises `AssertionError("a pass was launched after its deadline")` -> `(None, reason)` with `ran past` in `reason`, and `launched == []` (the pass never started). (A5: replaces a marker file the child had to create; on M3 the 0.2 s poll killed a launched child before it wrote the marker in 1 of 6 mutant runs. With the spy no process starts in this case under the contract or any mutant, so the case cannot race. `run_test_gate.py`, loaded inside the call by `_load_sibling`, calls nothing at module level and uses `from __future__ import annotations`, so its `subprocess.Popen[...]` annotations are not evaluated under the spy.) [after-exit] `CaptureLimits(timeout_seconds=60.0, poll_seconds=30.0)`, a charge stub returning `CALM` on its first call and `95.0` on every later one, command `[sys.executable, "-c", "pass"]` -> `(None, reason)` with `commit charge` in `reason`, `watch.charge_peak == 95.0`, and the call returns in under 25 s (the pass ended before the first poll; only the check after its exit saw the charge). `environment=dict(os.environ)`, `log=tmp_path / "pass.log"`, scratch an empty `tmp_path / "scratch"`. Marked `process_timing(reason="a pass's child must start and exit inside one poll interval")`.
-47. `test_the_stop_rules_judge_time_and_charge_before_the_scratch_walk` (params, in-process): `monkeypatch.setattr(select_tests, "directory_bytes", walk)` where `walk(path, check=None)` counts its calls and returns `(0, "")` (round 2: the signature of P-21a; the stub's earlier `walk(path) -> 0` fails on P-21b's call); `_Watch(limits=CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0), scratch=tmp_path, ...)`. [deadline] `deadline=time.monotonic() - 1`, charge `CALM` -> reason holds `ran past`, 0 walks; [charge] deadline 60 s ahead, charge `92.0` -> `commit charge`, 0 walks, `charge_peak == 92.0`; [calm] deadline 60 s ahead, charge `CALM` -> `""`, 1 walk.
+47. `test_the_stop_rules_judge_time_and_charge_before_the_scratch_walk` (params, in-process): `monkeypatch.setattr(select_tests, "directory_bytes", walk)` where `walk(path, check=None)` counts its calls and returns `(0, "")` (round 2: the signature of P-21a; the stub's earlier `walk(path) -> 0` fails on P-21b's call); `_Watch(limits=CaptureLimits(max_scratch_bytes=10, max_commit_percent=92.0), scratch=tmp_path, ...)`. [deadline] `deadline=float("-inf")`, charge `CALM` -> reason holds `ran past`, 0 walks; [charge] `deadline=float("inf")`, charge `92.0` -> `commit charge`, 0 walks, `charge_peak == 92.0`; [calm] `deadline=float("inf")`, charge `CALM` -> `""`, 1 walk. (A6, P-26e: the deadlines were `time.monotonic() - 1` and 60 s ahead; a clock gap over 60 s between building the watch and judging it read `ran past` in [charge] and [calm]. The verdict is about the order of the rules, so the clock is held out of it.)
 48. `test_a_pass_ends_with_its_whole_tree` (params [exited], [stopped]; both platforms). `tmp_path` holds `holder.py`: it loads `scripts/run_test_gate.py` by path under the `sys.modules` name `ad1391_s2b_holder_gate` (registered before `exec_module`: the module defines dataclasses), enters `GateLock(Path(argv[2]))`, writes `argv[3]` (ready), then sleeps in 0.1 s steps until `argv[4]` (stop) exists or 120 s pass. `root.py`: starts `[sys.executable, holder.py, <scripts>/run_test_gate.py, lock, ready, stop]` with `subprocess.Popen` (stdin, stdout and stderr `DEVNULL`), never waits for it, waits up to 60 s for `ready`, then in [exited] exits 0 and in [stopped] sleeps 120 s. `run_capture_pass([sys.executable, root.py, ...], cwd=tmp_path, environment=dict(os.environ), log=..., watch=...)` with `CaptureLimits(timeout_seconds=60.0, poll_seconds=0.2)` and charge `CALM` [exited] -> `(0, "")`; charge `lambda: 95.0 if ready.exists() else CALM` [stopped] -> `(None, reason)` with `commit charge`. Then, in both: `ready` exists, and `_run_test_gate_under_test.GateLock(lock).__enter__()` succeeds within 10 s of the return (retried every 0.1 s on `RuntimeError`), so the holder, a descendant of the pass that outlived its root in [exited], is dead. `finally`: write `stop` (a holder that survived a broken build exits by itself within 0.1 s; the test kills nothing it did not start) and exit the lock if it was entered. Marked `process_timing(reason="a pass's descendants must be dead within 10 s of its end")`.
 49. `test_a_hook_that_cannot_install_ends_its_process` (both platforms): as test 6 (`write_capture_hook`, root `tmp/repo`, records `tmp/rec`, `capture_environment(os.environ, ..., pass_name="pass-1")`), then the environment's `PROBOS_CAPTURE_OUTER` list (`json.loads(env.get(OUTER, "[]"))`) gains `[str(tmp_path / "missing"), "missing-token"]` **at its end** (under a real capture, its own pair comes first and still receives this child's start, so the real capture stays balanced). The child `[sys.executable, "-c", "print('ran')"]` run with `subprocess.run(..., capture_output=True, text=True, timeout=120)` (not `_run_child`, which requires exit 0). Asserts: `returncode == _capture_audit_under_test.INSTALL_FAILED_EXIT`; `"ran"` not in stdout; stderr holds `the audit hook was not installed` and `FileNotFoundError`; `tmp/rec` holds exactly one file, whose records are `start` (`p == "pass-1"`) then `error` (`x` starts with `install: FileNotFoundError`); `read_audit_records(rec, passes=["pass-1"], tracked=[], windows=ON_WINDOWS)` has `data_readers is None`, `data_doubt == ()`, `cover_children is False` and `census["problem_count"] == 1`.
 50. `test_a_capture_is_judged_again_after_its_analysis` (params; `planted_repo`; `capture_map(repo_root=planted_repo, targets=["tests"], output=tmp/map.json, census=tmp/census.json, workers=1, limits=CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0), charge=...)`; each -> `(None, [message])`, no file at `output`, the census written with its `audit` key): [charge-after-analysis] `monkeypatch.setattr(select_tests, "read_audit_records", wrapper)`, where `wrapper` calls the original and then sets a flag, and charge `lambda: 95.0 if flag else CALM` -> `message` starts with `CAPTURE_STOPPED_PREFIX` and holds `after the analysis` and `commit charge`; [head-moved] a committed `tests/test_move.py` whose `test_move` runs `subprocess.run(["git", "-c", "user.name=planted", "-c", "user.email=planted@example.invalid", "commit", "--allow-empty", "-q", "-m", "moved"], check=True)` (cwd is the planted root; `hermetic_git`'s variables reach it through the capture's environment), charge `CALM` -> `message` holds `moved during the capture`; [tracked-edited] a committed `tests/test_edit.py` whose `test_edit` writes `"edited\n"` to `<root>/docs/a.md`, charge `CALM` -> `message` holds `changed during the capture` and `docs/a.md`. Marked as test 26.
@@ -3913,12 +4363,17 @@ REPLACE:
 *Round-2 repairs (P-21 to P-24; D16, D19, D21). New module helpers: `_scratch_tree(root: Path) -> Path` creates `root/a` (1 byte), `root/b` (2), `root/sub/c` (3), `root/sub/d` (4), `root/sub/deeper/e` (5): 15 bytes in 7 directory entries (5 files, 2 directories), and returns `root`; `_swap_on_second_read(monkeypatch, target: Path, replacement: Path) -> Callable[[], int]` keeps `original = pathlib.Path.open` and sets `pathlib.Path.open` (`monkeypatch.setattr`) to a wrapper that, for a mode holding `"r"`, counts the open per `os.path.normcase(os.path.abspath(self))`, and on the second such open of `target` first runs `os.replace(replacement, target)`, then delegates to `original(self, mode, *args, **kwargs)`; it returns a callable giving `target`'s count. Test 51 carries `@pytest.mark.process_timing(reason=...)` and `@pytest.mark.timeout(600)` as test 26.*
 51. `test_the_rules_after_the_analysis_are_read_before_the_scratch_is_deleted` (`planted_repo`): `monkeypatch.setattr(select_tests, "read_audit_records", wrapper)`, where `wrapper(*arguments, **keywords)` stores `Path(arguments[0])` (the records directory, inside the scratch) and returns the original's result; charge `lambda: 95.0 if seen and not seen[0].exists() else CALM` (it crosses only once the scratch directory is gone). `capture_map(repo_root=planted_repo, targets=["tests"], output=tmp/map.json, census=tmp/census.json, workers=1, limits=CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0), charge=charge)` -> `(output, [])`, `output` is a file, the census's `charge_peak == CALM` (no rule was read after the deletion). Marked `process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")`.
 52. `test_a_refused_hook_registration_ends_its_process` (params [refused], [accepted]; both platforms): as test 49's setup (`write_capture_hook`, root `tmp/repo`, records `tmp/rec`, `capture_environment(os.environ, ..., pass_name="pass-1")`, no outer pair added), the child `[sys.executable, "-S", "-c", code]` (`-S`: no `site`, so the generated `sitecustomize` does not run; `PYTHONPATH` still holds the hook directory) with `subprocess.run(..., capture_output=True, text=True, timeout=120)`, where `code` adds a first audit hook that raises `RuntimeError("refused by policy")` on the `sys.addaudithook` event in [refused] and returns `None` in [accepted], then `import <select_tests.CAPTURE_AUDIT_MODULE>`, calls its `install()` and prints `ran`. [refused]: `returncode == INSTALL_FAILED_EXIT`; `"ran"` not in stdout; stderr holds `the audit hook was not installed`; one record file, records `start` (`p == "pass-1"`) then `error` whose `x` starts with `install: RuntimeError` and holds `did not add the hook` (the acknowledgement fired, not the refusal itself: CPython suppressed it, D19); `read_audit_records(rec, passes=["pass-1"], tracked=[], windows=ON_WINDOWS)` has `data_readers is None` and `census["problem_count"] == 1`. [accepted]: `returncode == 0`; stdout holds `ran`; the one record file holds exactly one record, `start`. (Under a real capture the child's `install` still reports to the real capture's records through the chained `PROBOS_CAPTURE_OUTER` before the acknowledgement, so the real capture stays balanced in both cases.)
-53. `test_the_scratch_walk_counts_every_file_and_stops_on_its_check` (params, in-process; `monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)`; `scratch = _scratch_tree(tmp_path / "scratch")`; `check` counts its calls): [complete] `check` returns `""` -> `directory_bytes(scratch, check) == (15, "")` and 3 calls (7 entries // 2); [stopped] `check` returns `"stop"` -> reason `"stop"`, bytes below 15 and 1 call; [no-check] `directory_bytes(scratch) == (15, "")`; [missing] `directory_bytes(tmp_path / "absent", check) == (0, "")` and 0 calls.
-54. `test_a_limit_crossed_during_the_scratch_walk_is_judged_in_it` (params, in-process; `SCRATCH_WALK_CHECK_ENTRIES` monkeypatched to 2; `_Watch(deadline=time.monotonic() + 60.0, limits=CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0), scratch=_scratch_tree(tmp_path / "scratch"), charge=stub)`, where `stub` counts its calls): [during-walk] `stub` returns `CALM` on its first call and `95.0` after -> `stop_reason()` holds `commit charge`, 2 charge calls (before the walk, then at entry 2), `charge_peak == 95.0`, `scratch_peak < 15`; [calm] `stub` returns `CALM` -> `""`, 4 charge calls (1 + 3), `scratch_peak == 15`.
+53. `test_the_scratch_walk_counts_every_file_and_stops_on_its_check` (params, in-process; `monkeypatch.setattr(select_tests, "SCRATCH_WALK_CHECK_ENTRIES", 2)`; `scratch = _scratch_tree(tmp_path / "scratch")`; `check` counts its calls): [complete] `check` returns `""` -> `directory_bytes(scratch, check) == (15, "")` and 3 calls (7 entries // 2); [stopped] `check` returns `"stop"` -> reason `"stop"`, bytes below 15 and 1 call; [no-check] `directory_bytes(scratch) == (15, "")`; [missing] `directory_bytes(tmp_path / "absent", check) == (0, "")` and 0 calls; [directories] (A6, P-26h) a separate root `tmp_path / "directories"` holding only the empty directories `d1`, `d2`, `d3` -> `(0, "")` and 1 call (the three directory names reach entry 2 only through the check after a directory's subdirectories are counted). **Counts under P-25a** (`os.walk`, top down: root, `sub`, `deeper`): root's one directory name is entry 1, its two files entries 2 (a check, before either file is measured) and 3; `sub`'s one directory name is entry 4 (a check); its two files 5 and 6 (a check); `deeper`'s file 7. So [complete] still makes 3 calls and [stopped] 1, with 0 bytes counted before it.
+54. `test_a_limit_crossed_during_the_scratch_walk_is_judged_in_it` (params, in-process; `SCRATCH_WALK_CHECK_ENTRIES` monkeypatched to 2; `_Watch(deadline=float("inf"), limits=CaptureLimits(max_scratch_bytes=1_000_000, max_commit_percent=92.0), scratch=_scratch_tree(tmp_path / "scratch"), charge=stub)` (A6, P-26i: was `time.monotonic() + 60.0`; the reviewer's clock gap `[100, 161]` read `ran past` before the walk), where `stub` counts its calls): [during-walk] `stub` returns `CALM` on its first call and `95.0` after -> `stop_reason()` holds `commit charge`, 2 charge calls (before the walk, then at entry 2), `charge_peak == 95.0`, `scratch_peak < 15`; [calm] `stub` returns `CALM` -> `""`, 4 charge calls (1 + 3), `scratch_peak == 15`.
 55. `test_the_vouched_map_is_judged_and_parsed_from_one_read` (params): `published = _Published(tmp_path)`; [map-swapped] `replacement = _write_map(tmp_path / "swap.json", commit=COMMIT, tree=TREE, contexts={"tests.test_a.test_x": ["src/probos/alpha.py"]})`, target `published.map_path`; [receipt-swapped] `replacement = _write_receipt(tmp_path / "swap.json", commit=COMMIT, tree=TREE, pytest_exit_code=1)`, target `published.receipt`. `count = _swap_on_second_read(monkeypatch, target, replacement)`; `select_tests.load_vouched_map(published.store, now=FIXED)` -> errors `[]`, the map's `contexts == {}` (the published map's, not the replacement's), and `count() == 1`. (Before P-22: the map was hashed and then parsed from a second read, the swapped map was loaded under the first map's vouch; the receipt was hashed and then judged from a second read, the store was refused.)
 56. `test_a_stored_map_name_is_written_once` (params): `published = _Published(tmp_path)`, `before = _snapshot(published.store)`. [other-bytes] `publish(published.store, map_source=_write_map(tmp_path / "other.json", commit=COMMIT, tree=TREE, contexts={"tests.test_a.test_x": ["src/probos/alpha.py"]}), commit=COMMIT, tree=TREE, receipt=published.receipt, now=FIXED)` -> `ValueError` matching `already holds another map`, and `_snapshot(published.store) == before`. [same-bytes] the same call with `map_source=tmp_path / "source-map.json"` (the bytes already stored) -> returns `(published.map_path, published.vouched_at)` and `_snapshot(published.store) == before`.
 57. `test_publish_validates_stores_and_hashes_the_bytes_of_one_read` (params): `receipt = _write_receipt(tmp_path / "receipt.json", commit=COMMIT, tree=TREE)`, `source = _write_map(tmp_path / "source-map.json", commit=COMMIT, tree=TREE)`; [map-source-swapped] target `source`, replacement `_write_map(tmp_path / "swap.json", commit=OTHER_COMMIT, tree=OTHER_TREE)`; [receipt-swapped] target `receipt`, replacement `_write_receipt(tmp_path / "swap.json", commit=COMMIT, tree=TREE, pytest_exit_code=1)`. Read the target's bytes first (`expected = target.read_bytes()`, before the wrapper is set), then `count = _swap_on_second_read(...)`, then `stored, _ = publish(tmp_path / "store", map_source=source, commit=COMMIT, tree=TREE, receipt=receipt, now=FIXED)`. [map-source-swapped]: `stored.read_bytes() == expected` and the vouch's `map_sha256 == sha256(expected)`; [receipt-swapped]: the vouch's `receipt_sha256 == sha256(expected)`. Both: `count() == 1`.
 58. `test_a_map_that_is_not_utf8_is_map_missing`: `path.write_bytes(b'{"contexts": {"\xff": []}}')` -> `select_tests.load_map(path)` and `select_tests.parse_map(path.read_bytes(), path)` each return `None` and one message holding `unreadable test map` (before P-22a, `load_map` raised `UnicodeDecodeError`).
+
+*Round-3 repairs (A6: P-25a; round-3 findings 1 to 3; the code is P-26j, the markers P-26a to P-26g). **Markers:** every test that starts a child process under a real time bound carries `@pytest.mark.process_timing(reason="a child process must start and exit inside its 120 s timeout")`: tests 6 and 7 (`_run_child`, `timeout=120`), 44 and 45 (`_run_hooked`, which calls `_run_child`), 49 and 52 (`subprocess.run(..., timeout=120)`); with tests 24, 26, 27, 40, 42, 46, 48, 50 and 51 already marked, no unmarked test in the file starts a child under a time bound (section 16, item 19). **Clocks held:** tests 47 and 54 judge the order of the rules and the walk's checks, not time, so their deadlines are `float("inf")` (47[deadline]: `float("-inf")`). New helper `_ListingThatFails(listing, fail_at)`: an `os.scandir` listing (context manager and iterator, as `os.walk` uses it: `Lib/os.py:373-377`) whose `fail_at`-th `next` raises `PermissionError("listing became unreadable")`, closing the real listing on exit. Test 61 is W.*
+59. `test_a_file_removed_during_the_scratch_walk_is_not_counted` (in-process; `SCRATCH_WALK_CHECK_ENTRIES` monkeypatched to 1): `scratch` holds `a-gone` (123 bytes) and `b-kept` (2); `check` counts its calls, removes `a-gone` (`missing_ok`) and returns `""` -> `directory_bytes(scratch, check) == (2, "")`, 2 calls, `a-gone` absent. The first call comes after the listing named both files and before either is measured. Before P-25a, on Windows, the listing's cached size counted the removed file (125: the reviewer's R3-1 shape).
+60. `test_a_directory_whose_listing_fails_is_skipped_as_os_walk_skips_it` (in-process): `scratch = _scratch_tree(...)`; `monkeypatch.setattr(os, "scandir", scandir)`, where `scandir(path=".")` returns the real listing, wrapped in `_ListingThatFails(listing, fail_at=2)` when `os.path.basename(os.fspath(path)) == "sub"`. Premise: `[os.path.basename(root) for root, _, _ in os.walk(scratch)] == ["scratch"]` (the stdlib drops the whole of `sub`). Then `directory_bytes(scratch) == (3, "")` (`a` and `b`). Before P-25a the `PermissionError` escaped (the reviewer's R3-2 shape).
+61. `test_a_junction_in_the_scratch_is_not_followed` (W): `scratch = _scratch_tree(...)`; `outside = tmp_path / "outside"` holding `big` (100 bytes); `_winapi.CreateJunction(str(outside), str(scratch / "link"))` (CPython v3.12.13 `Modules/_winapi.c`: `src_path` the target, `dst_path` the new junction; no privilege needed, unlike a file symlink). Premises: `os.path.isjunction(link)` and not `os.path.islink(link)`; `str(link)` is among `os.walk(scratch)`'s roots (the stdlib descends it). Then `directory_bytes(scratch) == (15, "")`. `finally`: `os.rmdir(link)` (removes the junction, not its target); then `outside / "big"` still exists. M4 also gives 15 (P-21a did not follow junctions); this test guards P-25a's pruning (row M87).
 
 **Focused command** (Builder after each section and at the end; orchestrator once on the candidate):
 `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_map_capture.py tests/test_ad1270f_impact_selector.py tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_launcher.py tests/test_ad1391_nightly_status.py tests/test_ad1391_selection_probe.py tests/test_ad1270e1_config_facade.py -q -n 0`
@@ -4000,11 +4455,11 @@ Report the collected and passed counts and the skipped list (the W rows skip off
 | M67 | `checkout_change` skips the HEAD comparison | 50[head-moved] |
 | M68 | `checkout_change` skips the `git status` check | 50[tracked-edited] |
 | M69 | `capture_map` drops the stop check after the analysis | 50[charge-after-analysis] |
-| M70 | `directory_bytes` never calls `check` (the walk runs to its end) | 53[complete] (0 calls), 53[stopped] (reason `""`) |
+| M70 | `directory_bytes` never calls `check` (A6: both of P-25a's call sites removed; the walk runs to its end) | 53[complete] (0 calls), 53[stopped] (reason `""`), 53[directories] (0 calls) |
 | M71 | `stop_reason` walks without a check (`directory_bytes(self.scratch)`) | 54[during-walk] (one charge call, `""`), 54[calm] |
 | M72 | `stop_reason` drops the walk's reason (judges only the size) | 54[during-walk] (`""`) |
-| M73 | `directory_bytes` does not descend into subdirectories | 53[complete] (3 bytes, not 15) |
-| M74 | `directory_bytes` lets an `OSError` from `os.scandir` escape | 53[missing] |
+| M73 | `directory_bytes` does not descend into subdirectories (A6: `directories[:] = []` after the pruning) | 53[complete] (3 bytes, not 15; 1 call) |
+| M74 | `directory_bytes` lets a listing error escape (A6: `os.walk(path, followlinks=False, onerror=<a function that raises its argument>)`) | 53[missing] (`FileNotFoundError`), 60 (`PermissionError`) |
 | M75 | `capture_map` reads the rules after the analysis outside the scratch context (P-21c reverted) | 51 (stopped `after the analysis`) |
 | M76 | `install` skips the acknowledgement check (P-23c reverted) | 52[refused] (exit 0, `ran` printed) |
 | M77 | `_hook` does not answer `INSTALLED_EVENT` (P-23b reverted) | 52[accepted] (exit 86); 6 |
@@ -4015,6 +4470,10 @@ Report the collected and passed counts and the skipped list (the W rows skip off
 | M82 | `publish` stores through `_write_atomic` (a stored name overwritten; P-24b's use reverted) | 56[other-bytes] |
 | M83 | `_store_new` refuses an existing name whatever its bytes | 56[same-bytes] |
 | M84 | `parse_map` catches only `json.JSONDecodeError` | 58 |
+| M85 | P-25a reverted: `directory_bytes` is P-21a's text again (the hand-written `os.scandir` walk, the listing's cached sizes) | 60 (`PermissionError` escapes; both platforms); 59 (W: 125, the removed file counted) |
+| M86 | `directory_bytes` measures a directory's files before its file loop's checks (`sizes = {name: os.lstat(os.path.join(root, name)).st_size for name in files}` after the subdirectory check, the loop then adds `sizes[name]`) | 59 (125 on both platforms) |
+| M87 | `directory_bytes` without the junction pruning (the `directories[:] = [...]` statement removed) | 61 (W: 115, the junction's target counted) |
+| M88 | `directory_bytes` without the check after a directory's subdirectories are counted (only the file loop calls `check`) | 53[directories] (0 calls) |
 
 Rows that cannot be killed are a hard stop for the Architect with the mutant and the run.
 
@@ -4027,6 +4486,8 @@ Rows that cannot be killed are a hard stop for the Architect with the mutant and
 **Rows and the round-2 repairs (2026-12-02, fourth amendment).** M70 to M84 are rows like the others; the table has 87 rows (M1 to M84, plus M11b, M11c and M11d). Every row names only literal pins. They run on the round-2 repair commit (section 3, "Round-2 repairs"). Two choices have no row, because no test observes them except by timing: the `os.scandir` entry sizes in place of `os.walk` plus `Path.stat` (a speed choice; the bound on a walk's delay is the in-walk check, rows M70 to M72) and the junction test (no test creates a junction or a link: creating one needs privileges on Windows). **Rows of the running campaign (M3) to rerun on the round-2 repair commit**, because a block rewrites their anchor's text or region or their killer: M28 (the charge rule moved into `_Watch._time_or_charge`), M60 (`stop_reason` rewritten; test 47's stub changed), M69 (the after-analysis check moved into the scratch context), M36 and M37 (`load_vouched_map` and `vouch_problems` rewritten; M37's anchor is now in `vouched_map_bytes`), M57 (P-23b re-emits `_hook`'s filter line), M65 and M66 (P-23c re-emits `install`'s `except` line and adds a raise inside the `try`). Every other row of M1 to M69 carries: its anchor and its killer lie in text no round-2 block touches (M35's and M38's lines are unchanged and now sit in `parse_map` and `receipt_bytes_problems`; M39's lines follow P-22d's block; M40 to M43 are in functions no block edits). **Lane-relevant test change:** test 47's `walk` stub takes `(path, check=None)` and returns `(0, "")`; tests 51 to 58 and the helpers `_scratch_tree` and `_swap_on_second_read` are new. **Extensible:** a later test-only amendment for survivors of the running lanes appends its rows here, numbered from M85, without renumbering.
 
 **Rows and the A5 test repairs (2026-12-02, fifth amendment; test-only).** The M3 campaign killed all 72 rows; three named killers did not separate their rows as written. M4: re-attributed to 4[sibling-prefix], the id that failed on M3 (test 4 unchanged; its spec now names both ids). M25: test 21 repaired (a second, unparametrized context `TestK::test_y|setup`). M61: test 46[before-launch] repaired (a `subprocess.Popen` spy in place of the marker file, so the case starts no process and cannot race). No row is added or removed: the table still has 87 rows, the file 58 test functions, and no production block (P-1 to P-24d) changes. **Rows to rerun on the final candidate:** the round-2 list (M28, M36, M37, M57, M60, M65, M66, M69, M70 to M84), plus M4 (its named id changed), M24 and M25 (test 21 changed), M61 and M62 (test 46 changed). Every other M3 row carries.
+
+**Rows and the A6 repairs (2026-12-02, sixth amendment; round-3 repairs).** M70, M73 and M74 are rewritten for P-25a's walk (their mutants were stated on the hand-written `os.scandir` walk, which P-25a removes; M71 and M72 name no walk internals and stand as written). M85 to M88 are new, each reverting one P-25a repair: the whole of it (M85), the fresh size read before each file (M86), the junction pruning (M87), the check after a directory's subdirectories (M88). The table has 91 rows (M1 to M88, plus M11b, M11c and M11d). Every row names only literal pins. **Corrected:** the round-2 paragraph's "no test creates a junction or a link: creating one needs privileges on Windows" was wrong for junctions: `_winapi.CreateJunction` needs none (test 61; the orchestrator made one on `G:`); it is a file symlink that needs the privilege (Windows error 1314 in the round-3 review). So the pruning has a row (M87); `os.lstat` in place of `os.stat` for a link to a file still has none, because no test can create a file symlink on this host without that privilege. **Rows to rerun on M5** (the round-3 repair commit), one mutant at a time in fresh lanes, with base M5 and the sha256 of the seven files recorded: M60 (killer 47's deadlines changed), M70, M73 and M74 (anchor rewritten; killer 53 changed), M71 and M72 (killer 54's deadline changed), M85 to M88 (new). **Every other row carries:** its anchor lies in text no A6 block touches, and its killers' bodies are unchanged. P-26a to P-26d, P-26f and P-26g add only a `process_timing` marker to tests 6, 7, 44, 45, 49 and 52 (killers of M9 to M12, M57, M65, M66, M76 and M77); a marker changes no verdict under the focused command, which passes no `-m`, and the only plugin that reads it, `scripts/_gate_pytest_plugin.py`, is loaded by the gate alone (`scripts/run_test_gate.py:1250`; no `tests/conftest.py` names the marker).
 
 ## 8. The probe's byte check
 
@@ -4100,6 +4561,8 @@ The measured commit holds P-15, P-16 and P-17 (section 3 step 2), so none of the
 
 **Names after the round-2 repairs (2026-12-02; the procedure above is unchanged).** Clause (b)'s list also covers `directory_bytes`, `SCRATCH_WALK_CHECK_ENTRIES` and `_Watch._time_or_charge` (P-21a, P-21b: they run at every poll and give F3's and F4's samples); `parse_map`, `receipt_bytes_problems` and `vouched_map_bytes` are on the selector side (P-22), and `_store_new` and `publish` are off the `--capture-map` path (clause (c), P-24). P-21 and P-23 would each be a repeat, and P-21 changes samples the freeze reads (F3: the charge is now also read during long walks; F4: the check after the analysis now walks the live scratch directory, and a walk stopped early records a lower bound); no capture had started on M3, so the measurement of record is taken on the round-2 repair commit and these hunks trigger nothing there.
 
+**Names after the round-3 repairs (2026-12-02, A6; the procedure above is unchanged).** P-25a rewrites `directory_bytes` (clause (b): a repeat), and P-26a to P-26d, P-26f and P-26g add `process_timing` markers (clause (d): a repeat). No capture had started on M4, so the measurement of record is taken on the round-3 repair commit (M5) and these hunks trigger nothing there. **What the markers move:** the seven newly marked nodes (tests 6, 7, 44, 45, 49 and 52[refused], 52[accepted]) leave pass 1 (`-m "not process_timing"`) and run in pass 2. Pass 2's targets are the files of the nodes pass 1 deselected (`capture_map`: `marked_files`, `scripts/select_tests.py:3054-3063` at M4); `tests/test_ad1391_map_capture.py` is already among them (it held marked tests before A6), so pass 2 gains no file. F6, F7 and F10 do not change (the same nodes are collected and run, in the other pass); F1's split between the passes moves by those seven short child-process tests, and F1's total, F3 and F4 are measured on M5 in any case; no figure the freeze reads is restated. P-25a changes F4's samples only where a file vanishes during a walk (now skipped, not counted from a cached size) and F3's cadence slightly (each walk is longer by the fresh `lstat`, about 1.8 s per 30,000 files, still checked every 1,000 entries).
+
 **What each outcome means:**
 - **exit 0:** proceed to section 10.
 - **exit 3 at the time limit or the scratch limit:** S2b is not frozen. The Architect rules (scope options: fewer measured paths, a weekly instead of nightly capture, or a Captain decision if line 3 of the Done-when cannot be met); nothing is set from a partial run.
@@ -4141,7 +4604,7 @@ The consumer that must accept this change is the nightly run stage (`scripts/nig
 3. `data_readers_cover_children` can be true only under the conditions of D5; a process that skipped the hook cannot be balanced out by another process's extra child except through the documented surplus check.
 4. Nothing in the pytest process installs an audit hook; no test writes under `%LOCALAPPDATA%`; the launcher test's default hook refuses before capturing.
 5. The capture holds the gate lock for its whole run on both paths (CLI and hook) and always releases it, including when the capture raises.
-6. Every pass, green, red, stopped or raising, leaves no live process of its tree on Windows: the gate's supervisor is contained (Job object, kill-on-close) before it starts the pass's command, and every return closes the guard (D17; test 48). The stop rules cover both passes under one deadline and are read before each pass starts, at every poll, after each pass exits and after the analysis; the deadline and the charge are judged before the scratch walk and again after every `SCRATCH_WALK_CHECK_ENTRIES` entries of it, so no walk delays them by more than that many entries, and the check after the analysis runs before the scratch directory is deleted (D16; tests 24, 46, 47, 50, 51, 53, 54). POSIX: the supervisor's session handling, the gate's own (a process that leaves its session escapes, as under the gate).
+6. Every pass, green, red, stopped or raising, leaves no live process of its tree on Windows: the gate's supervisor is contained (Job object, kill-on-close) before it starts the pass's command, and every return closes the guard (D17; test 48). The stop rules cover both passes under one deadline and are read before each pass starts, at every poll, after each pass exits and after the analysis; the deadline and the charge are judged before the scratch walk and again after every `SCRATCH_WALK_CHECK_ENTRIES` entries of it, so no walk delays them by more than that many entries plus one directory's listing (`os.walk` lists a directory whole), and the check after the analysis runs before the scratch directory is deleted (D16; tests 24, 46, 47, 50, 51, 53, 54). The walk counts no file removed during it, skips a directory whose listing fails as `os.walk` does, and follows no link or junction (D16, round 3; tests 59 to 61). No test of the file that starts a child under a time bound runs unmarked, and no in-process test's verdict depends on elapsed time (section 16, item 19). POSIX: the supervisor's session handling, the gate's own (a process that leaves its session escapes, as under the gate).
 7. The selection probe's output is byte-identical (section 8), and `classify_data_path`'s defaults keep every existing caller's result.
 8. Every sentence about coverage.py, pytest-cov, pytest, xdist or CPython in code or comments states only the conclusion this repository depends on, with the pinned citation of section 15 (the replacement rule of the Architect's C2b ruling).
 9. Every capture pass imports `probos` from the checkout it measures: `capture_environment`'s `PYTHONPATH` is the hook directory, then `<repo_root>/src`, then the caller's entries, in that order (D13; tests 8 and 26). The planted repository's `conftest.py` does not put `src` on `sys.path` itself, so test 26 fails without it.
@@ -4165,11 +4628,11 @@ The canonical gate and its receipts (`scripts/run_test_gate.py`); `--select`'s u
 3. **S2a-C3 (named):** a changed data path absent at the map's base is never neutral, flag or no flag (test 30).
 4. **S2a-C4 (named, accepted as is):** glob naming keeps `fnmatch` semantics (`*` crosses `/`); it only names more. Nothing here narrows it (`select_tests.py` `PathNames`/`namers` unchanged).
 5. **S1c1-F4:** contexts are read by the recorded name (test 21).
-6. Two passes under `--cov-context=test`; maps are `MAP_VERSION` `"2"`; the stop rules and the workers rule hold (tests 22-25, 46, 47); each pass's whole tree ends with it (D17; test 48); each pass imports the checkout it runs in (D13; tests 8 and 26); a map is written only for an unmoved, clean checkout and within the limits after the analysis (D16, D18; test 50); a hook that cannot install ends its process (D19; test 49); a limit crossed during the scratch walk is judged within `SCRATCH_WALK_CHECK_ENTRIES` entries and the check after the analysis runs before the scratch is deleted (D16; tests 51, 53, 54); a hook registration refused without an exception ends its process (D19; test 52).
+6. Two passes under `--cov-context=test`; maps are `MAP_VERSION` `"2"`; the stop rules and the workers rule hold (tests 22-25, 46, 47); each pass's whole tree ends with it (D17; test 48); each pass imports the checkout it runs in (D13; tests 8 and 26); a map is written only for an unmoved, clean checkout and within the limits after the analysis (D16, D18; test 50); a hook that cannot install ends its process (D19; test 49); a limit crossed during the scratch walk is judged within `SCRATCH_WALK_CHECK_ENTRIES` entries plus one directory's listing and the check after the analysis runs before the scratch is deleted (D16; tests 51, 53, 54); the walk counts no removed file, skips a directory whose listing fails and follows no junction (D16, round 3; tests 59 to 61); a hook registration refused without an exception ends its process (D19; test 52).
 7. Maps are stored at `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch bound to a green full receipt; `--select` refuses an unvouched, changed, mismatched or older-than-28-h map (tests 34-38); every file is judged and used from one read, a stored name is written once, and a map that is not UTF-8 is `map-missing` (D21; tests 55-58).
 8. `default_map_hook()` returns the capture hook; a green night captures, a re-vouch night renews, and neither ever changes a verdict (tests 37-39 and the nightly suites).
 9. The quiet-window measurement is recorded on #1968, its carry line to the reviewed candidate is recorded (section 9), and the freeze amendment sets every constant of section 10 from it before the B4a gate.
-10. Section 5's 42 edits applied, each SEARCH once at its turn: 29 in M1 (P-1 to P-14d, N-1 to N-3, G-1 to G-3, D-1, D-2, T-1 to T-4), 11 in the tests milestone (P-15a, P-15b, P-16a to P-16d, P-17a to P-17e), R-1 and R-2 in section 3 step 9. After the tests milestone `scripts/select_tests.py` is `dba51b2ce27f13c21837b82c4a2a1a66477b44e8` and `docs/development/nightly-gate.md` is `f6b8f4b0eb27f2dd1b549f93dca9cdbc56c3ef36` (the orchestrator's oracle), and `scripts/_capture_audit.py` is the oracle's value after P-17e. **Round-1 amendment:** 11 more edits in the round-1 repair commit (P-18a to P-18g, P-19a to P-19c, P-20a), 53 in all; after them `scripts/select_tests.py`, `scripts/_capture_audit.py` and `scripts/testmap_store.py` are the oracle's values on `bbb5db30` plus those blocks. **Round-2 amendment:** 15 more edits in the round-2 repair commit (P-21a to P-21c, P-22a to P-22d, P-23a to P-23d, P-24a to P-24d), 68 in all; after them the three files are the oracle's values on M3 `c96c654b` plus those blocks. The new test file has 58 functions; focused command green with no skips on this host; mutation campaign of record complete (all 87 rows killed, with any rows a survivor amendment appends); probe byte-identical; `gen_ad_ledger.py --check` exit 0.
+10. Section 5's 42 edits applied, each SEARCH once at its turn: 29 in M1 (P-1 to P-14d, N-1 to N-3, G-1 to G-3, D-1, D-2, T-1 to T-4), 11 in the tests milestone (P-15a, P-15b, P-16a to P-16d, P-17a to P-17e), R-1 and R-2 in section 3 step 9. After the tests milestone `scripts/select_tests.py` is `dba51b2ce27f13c21837b82c4a2a1a66477b44e8` and `docs/development/nightly-gate.md` is `f6b8f4b0eb27f2dd1b549f93dca9cdbc56c3ef36` (the orchestrator's oracle), and `scripts/_capture_audit.py` is the oracle's value after P-17e. **Round-1 amendment:** 11 more edits in the round-1 repair commit (P-18a to P-18g, P-19a to P-19c, P-20a), 53 in all; after them `scripts/select_tests.py`, `scripts/_capture_audit.py` and `scripts/testmap_store.py` are the oracle's values on `bbb5db30` plus those blocks. **Round-2 amendment:** 15 more edits in the round-2 repair commit (P-21a to P-21c, P-22a to P-22d, P-23a to P-23d, P-24a to P-24d), 68 in all; after them the three files are the oracle's values on M3 `c96c654b` plus those blocks. **Round-3 amendment (A6):** 12 more edits in the round-3 repair commit (P-25a and P-25b in `scripts/select_tests.py`, P-26a to P-26j in `tests/test_ad1391_map_capture.py`), 80 in all; after them those two files are the oracle's values on M4 `40d7c803` plus those blocks. The new test file has 61 functions (164 collected); focused command green with no skips on this host; mutation campaign of record complete (all 91 rows killed, with any rows a survivor amendment appends); probe byte-identical; `gen_ad_ledger.py --check` exit 0.
 11. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 15. Verified Against Codebase (2026-12-02, base `6b30f771`)
@@ -4443,6 +4906,85 @@ FOUND: testmap_store.py:125, :130, :173, :215, :254; select_tests.py:3175, :3192
 HOLDS: yes
 ```
 
+### Verified Against Codebase: round-3 amendment (2026-12-02, at M4 `40d7c803`)
+
+Read in the Architect's worktree at `40d7c80324dc3bc629e98f86c6940a12233ae937` (detached, clean, per the orchestrator's request); every SEARCH of Section 5R3 was copied from these reads.
+
+```
+scripts/select_tests.py:2353-2357  SCRATCH_WALK_CHECK_ENTRIES = 1_000 (unchanged by A6)
+scripts/select_tests.py:2360-2394  directory_bytes: P-21a's hand-written os.scandir walk, entry.stat(follow_symlinks=False), `for entry in listing` outside any try (P-25a)
+scripts/select_tests.py:2516-2524  _Watch fields: deadline: float, limits, scratch, charge, charge_peak, scratch_peak
+scripts/select_tests.py:2532  `if time.monotonic() >= self.deadline:` (a float("inf") deadline is never reached; float("-inf") always)
+scripts/select_tests.py:2541-2560  stop_reason: comment :2542-2547 (P-25b), directory_bytes(self.scratch, self._time_or_charge) at :2551
+scripts/select_tests.py:2626-2637  collected_nodes: records.glob + read_text, no except
+scripts/select_tests.py:2660-2666  read_audit_records: records.glob("*.jsonl"); (OSError, UnicodeDecodeError) -> problem
+scripts/select_tests.py:2741-2765  void = bool(problems); data_readers None only when void
+scripts/select_tests.py:2872-2893  keep_pass_log: seek(0, SEEK_END) on the open handle, except OSError -> None
+scripts/select_tests.py:3054-3063  _, marked = collected_nodes(records); marked_files = sorted(file of each marked node); pass 2 targets them with -m process_timing
+scripts/select_tests.py:3126  figures["map_bytes"] = destination.stat().st_size
+scripts/testmap_store.py:99-123  _store_new: open("xb"); FileExistsError -> read_bytes and compare
+scripts/testmap_store.py:131-142  prune: store.iterdir(), is_file(), unlink(missing_ok=True); no except
+scripts/testmap_store.py:156-191  publish: one read each; _write_vouch at :177; prune at :191 (after the vouch)
+scripts/_capture_audit.py:182-184  _write: os.write(_fd, ...); :215-219 an exception writes an error record or propagates
+scripts/run_test_gate.py:1250  "scripts._gate_pytest_plugin" (the gate loads the plugin that reads process_timing)
+pyproject.toml:196  addopts = "-n 16 --dist=loadfile" (no -m, no gate plugin)
+pyproject.toml:201  the process_timing marker's definition ("a real child process that must start ... inside a wall-clock bound")
+tests/test_ad1391_map_capture.py:30-31  ON_WINDOWS; WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, ...)
+tests/test_ad1391_map_capture.py:20, :24  Callable, Sequence; Any (used by _ListingThatFails)
+tests/test_ad1391_map_capture.py:156-163, :172-176  hermetic_git and _git: subprocess.run without a timeout
+tests/test_ad1391_map_capture.py:335-347  _run_child: subprocess.run(..., timeout=120) at :344
+tests/test_ad1391_map_capture.py:550-552, :608-610  tests 6 and 7 (no marker); _run_child calls :575, :621
+tests/test_ad1391_map_capture.py:1809-1827  _run_hooked: _run_child at :1826
+tests/test_ad1391_map_capture.py:1830-1832, :1857-1859  tests 44 and 45 (@WINDOWS_ONLY, no marker)
+tests/test_ad1391_map_capture.py:1968-2007  test 47: deadline=time.monotonic() + (-1.0 if expired else 60.0) at :1994
+tests/test_ad1391_map_capture.py:2095-2097, :2120  test 49 (no marker), timeout=120
+tests/test_ad1391_map_capture.py:2214-2221  _scratch_tree: 15 bytes, 7 entries
+tests/test_ad1391_map_capture.py:2278-2280, :2306  test 52 (parametrize, no marker), timeout=120
+tests/test_ad1391_map_capture.py:2329-2361  test 53 (four cases; SCRATCH_WALK_CHECK_ENTRIES 2; 3 calls, 1 call)
+tests/test_ad1391_map_capture.py:2364-2397  test 54: deadline=time.monotonic() + 60.0 at :2382; 2 and 4 charge calls
+tests/test_ad1391_map_capture.py:2493-2500  test 58, the file's last test
+CPython 3.12.13 (d:/ProbOS/.venv/pyvenv.cfg home = uv cpython-3.12-windows-x86_64-none) Lib/os.py:346  sys.audit("os.walk", ...); :365-370 scandir(top) OSError -> skip; :372-384 next() OSError -> cont = True, the directory skipped; :373 `with scandir_it:`; :425-432 top-down descent unless islink(new_path)
+CPython 3.12.13 Lib/ntpath.py:284, :292  isjunction (both branches defined)
+```
+
+External: [CPython v3.12.13 `Modules/_winapi.c`](https://raw.githubusercontent.com/python/cpython/v3.12.13/Modules/_winapi.c), `_winapi.CreateJunction(src_path, dst_path, /)`: `src_path` is the target (its full path becomes the substitute name), `dst_path` the new junction (`CreateDirectoryW(dst_path, NULL)`, then the reparse point); audit event `_winapi.CreateJunction` (quoted by phrase; no line number). The orchestrator's measurements (`probe-walk-cost-r4.py`; the junction on `G:`; the reviewer's R3-1 to R3-3 probes re-run) are cited as reported in the request, not rerun here.
+
+Not verified in this call: the blobs after P-25a to P-26j (the orchestrator's oracle); any test (none was run); the NTFS listing order that makes M85 on test 59 deterministic (`a-gone` before `b-kept`; the round-3 reviewer's probe showed the cached size with the deleted entry first); `os.lstat`'s `st_size` for a junction (P-25a never reads it: a junction is in `directories`, not `files`).
+
+### Absence Verified: round-3 amendment (2026-12-02, at M4)
+
+```
+CLAIM: directory_bytes has one production caller and two test users
+RUN:   Grep "directory_bytes|isjunction|_winapi" over scripts/select_tests.py and tests/test_ad1{270f_impact_selector,391_map_capture}.py
+FOUND: select_tests.py:2360 (def), :2551 (stop_reason); tests :1992 (test 47's monkeypatch), :2350-:2360 (test 53); no isjunction, no CreateJunction
+HOLDS: yes
+
+CLAIM: no other file names the map-capture test file, so no marker census or flake-record entry pins its process_timing set
+RUN:   Grep "test_ad1391_map_capture" over the repository, prompts excluded
+FOUND: tests/test_ad1391_map_capture.py, scripts/select_tests.py:327 (the selector's self-patterns)
+HOLDS: yes (gate_flake_record.py:149's class-B check reads the flake record, which does not name the file)
+
+CLAIM: nothing outside the gate reads the process_timing marker at run time
+RUN:   Grep "process_timing" over pyproject.toml, scripts/*.py, tests/conftest.py
+FOUND: pyproject.toml:201 (definition); _gate_pytest_plugin.py:24; select_tests.py:428 (the capture's -m); run_test_gate.py (the serial pass); gate_flake_record.py:149; nothing in tests/conftest.py
+HOLDS: yes
+
+CLAIM: the only in-process tests whose deadlines come from the real clock are 47 and 54, apart from marked tests
+RUN:   Grep "monotonic|datetime\.now|time\.time\(|perf_counter" tests/test_ad1391_map_capture.py
+FOUND: :1019, :1024, :1032 (test 24, marked); :1936, :1952, :1961 (test 46, marked); :1994 (test 47); :2023, :2024, :2040, :2041 (planted scripts of test 48); :2060, :2079, :2085 (test 48, marked); :2382 (test 54); no datetime.now, time.time or perf_counter
+HOLDS: yes
+
+CLAIM: every test that starts a child process is listed in item 19 (c)
+RUN:   Grep "subprocess\.run\(|Popen\(|_run_child\(|capture_map\(|run_capture_pass\(|select_tests\.main\(" tests/test_ad1391_map_capture.py
+FOUND: :156, :173 (fixtures, no timeout); :336 (_run_child); :358 (planted-capture helper, marked callers); :575, :621, :1826 (_run_child callers); :1025 (24), :1041 (25: refuses before any pass), :1119 (28: lock held, no pass), :1712 (42), :1953 (46), :2034 (planted text), :2064 (48), :2112 (49), :2144 (planted text), :2189 (50), :2262 (51), :2298 (52)
+HOLDS: yes
+
+CLAIM: the slice adds no other hand-written walk or listing in scripts/
+RUN:   git diff 374c7d61 40d7c803 -- scripts | grep -n -E "^\+.*(scandir|os\.walk|iterdir|glob\(|\.stat\(|lstat|getsize|read_bytes|read_text|\.open\(|os\.open|os\.replace|exists\(|is_file|is_dir|unlink|rmtree|TemporaryDirectory|_sha256|readlines|copyfile|copy2|shutil\.)"
+FOUND: diff lines 240, 251 (_capture_audit os.open), 614, 832-859 (directory_bytes), 870-871 (copyfile), 1083, 1120-1121, 1149-1152, 1232, 1374, 1562, 1718, 1750, 1794-1846, 2089-2147, 2163-2192, 2272: each a row of item 19 (a) or covered by D21
+HOLDS: yes: one walk (directory_bytes), one listing of the store (prune), two record-directory globs
+```
+
 ## 16. Prior art and blind spots
 
 **Internal.** The S2a contract's PEP 578 note (section 16 there) is absorbed as D3/D5. `docs/research/` holds no study of coverage-based selection or file-access tracing (searched by name for `select`, `coverage`, `testmon`: none); decision 5 and the AD-1270f contract (`prompts/ad-1270f-impact-selector-shadow.md`) are the internal design sources.
@@ -4469,12 +5011,46 @@ HOLDS: yes
     - `open` from `io.open`/`FileIO`: the path object itself (`"Osi"`, pinned `fileio.c:366`).
     - **Not verified against source** (the C file, `Modules/posixmodule.c`, is not in the pinned inputs): `os.system`, `os.spawn`, `os.exec`, `os.startfile`, `os.posix_spawn`, and the `open` event of `os.open`. Test 45 measures `os.open`, `os.system` and `os.spawn` on this host; `os.exec` (replaces the process), `os.startfile` (starts a file's associated program) and `os.posix_spawn` (not on Windows) are not measured. Their failure direction: a wrong spawn name lands outside `NON_PYTHON_PROGRAMS` unless it spells a listed name exactly, so it expects a Python child (flag false: safe); a wrong `open` path is not recognised as the repository's and is lost, the S2b-R2 class (a path can look unopened). Considered, deferred: pinning `posixmodule.c` at the tag; the repository's own code reaches these only through `subprocess` (`tests/test_bf892_spawn_env_guard.py` refuses the direct launch calls under `src/`).
 12. **A `Popen` whose process never starts** (a C argument conversion refuses before `_winapi.CreateProcess`'s audit) leaves its `(frame, name)` in the thread's state until that thread's next `Popen` or `_winapi.CreateProcess` event; the frame object is kept alive that long. The name cannot be taken by any other caller (D15). Accepted: the retained frame is a failed `Popen`'s, which owns no started process.
-13. **`process_timing` on the planted captures** (Builder reading 12). Tests 24, 26, 27, 40 and 42 run real child processes under wall-clock bounds (30 s; 450 s) inside a suite the capture itself runs at 12 workers under coverage: that is the marker's definition (`pyproject.toml:201`). They carry it. Cost: in every capture and every gate run with `--serial-process-timing` these five run in the serial pass instead of the parallel one (about 30 s of serial time; the planted captures take 3 to 5 s each when the host is quiet); a per-change gate without the flag and the focused command run them in place.
-14. **The analysis is bounded by outcome, not by time** (round-1 finding 1). `contexts_from_coverage` and `read_audit_records` run in the capture's own process and cannot be killed by it; a capture past a limit after them writes no map (D16), but their run time is not cut short. The scratch walk is O(files) per poll; since round 2 it is interrupted by the deadline and charge checks after every 1,000 entries (D16), so its length delays no stop by more than that. Accepted.
+13. **`process_timing` on the planted captures** (Builder reading 12). Tests 24, 26, 27, 40 and 42 run real child processes under wall-clock bounds (30 s; 450 s) inside a suite the capture itself runs at 12 workers under coverage: that is the marker's definition (`pyproject.toml:201`). They carry it. Cost: in every capture and every gate run with `--serial-process-timing` these five run in the serial pass instead of the parallel one (about 30 s of serial time; the planted captures take 3 to 5 s each when the host is quiet); a per-change gate without the flag and the focused command run them in place. Since rounds 1 to 3 tests 46, 48, 50 and 51 (round 1 and 2 repairs) and 6, 7, 44, 45, 49 and 52 (A6: each starts a child under a 120 s `subprocess.run` timeout) carry it too; A6's six add seven nodes, each one short child process, to the serial pass and to the capture's pass 2 (section 9, "Names after the round-3 repairs").
+14. **The analysis is bounded by outcome, not by time** (round-1 finding 1). `contexts_from_coverage` and `read_audit_records` run in the capture's own process and cannot be killed by it; a capture past a limit after them writes no map (D16), but their run time is not cut short. The scratch walk is O(files) per poll; since round 2 it is interrupted by the deadline and charge checks after every 1,000 entries (D16), so its length delays no stop by more than that plus one directory's listing (round 3: `os.walk` lists a directory whole, about 0.03 s per 30,000 entries); since round 3 each file costs one fresh `lstat` (about 1.8 s per 30,000 files, checks about 60 ms apart). Accepted.
 15. **POSIX containment is the gate's** (round-1 finding 2). A pass's process that starts its own session escapes the supervisor's session kill, as under the gate; the capture runs on Windows (D5's flag is false elsewhere). Accepted. **The gate's own supervisor** is started with `sys.executable`, so under the venv a launcher's child could start before the gate's job is assigned: the race D17 closes for the capture. It is the gate's (`scripts/run_test_gate.py`, outside this slice's files): reported to the orchestrator for the follow-up checklist, not repaired here.
 16. **S2b-R3 (recorded, not repaired; round-1 finding 3).** `publish` and `revouch` rely on one writer at a time (D20). Reach: a second nightly running at the same moment (another `--state-root`, or another clone's nightly on the same host); none is configured. Worst case (corrected in round 2; round 1's "naming a map still stored" was false, shown by execution in round-2 finding 5): a re-vouch that checked the vouch before a concurrent publish replaced it writes the older vouch back; if that publish pruned the map the older vouch names, selection refuses the store (fail-broad) until the next publish; a second publish of one stored name in one second is refused (D21). No interleaving yields a usable map other than the one the vouch names (D21: one read per file). Re-check when: a new caller of `publish` or `revouch` appears, a reader of the store other than `load_vouched_map` appears, `MAPS_KEPT` falls below 2, or a second scheduled nightly or a second clone's launcher is set up on the host.
 18. **Round-2 sibling sweep (each defect class over `git diff 374c7d61..c96c654b -- scripts tests docs`).** (i) Blocking between two stop checks: the walk (repaired, D16); `commit_charge_percent` is one `GetPerformanceInfo` call; `collected_nodes` and `keep_pass_log` run between passes, when no pass process runs and the next pass's pre-launch check follows; `end_pass_tree` runs after the stop is decided (a bounded wait, at most 60 s); the in-process analysis is blind spot 14. (ii) A check after the context it depends on: the after-analysis rules (repaired, D16); `run_capture_pass`'s after-exit check and `end_pass_tree` are inside `log.open`; the CLI prints only after `GateLock.__exit__`; `CaptureHook.capture`'s binding checks run inside the gate lock (`publish`), its pre-lock checks are early refusals that `publish` repeats inside; its summary `load_map(stored)` after the lock is diagnostic text read by no check (a pruned name reads "captured and vouched"). (iii) A registration assumed not refusable: `sys.addaudithook` (repaired, D19); the `sitecustomize` import (holds through D5, see D19); `_WindowsJob` raises on each failed Win32 call (`scripts/run_test_gate.py:368`, `:380`, `:385`) and the supervisor starts nothing until released; the plugin's `-p` load fails the pass red if refused, and a plugin whose hooks never run leaves contexts empty (`no test context`, no map) and opens in doubt. (iv) A file read twice between verification and use: the reader's map and receipt, `publish`'s map and receipt (repaired, D21); a stored name rewritten (repaired, D21); `read_vouch` reads the vouch once; `revouch` writes back the dict it read; `collected_nodes` reads the private records directory twice by design (after pass 1 for the marked files, after pass 2 for the census), not a check and its use; the nightly hashes the receipt for `revouch` and `vouched_map_bytes` reads it once more, so a change between them is refused, not used.
 17. **S2b-R4 (recorded, not repaired; round-1 finding 4's residue).** `checkout_change` (D18) sees a HEAD move or a tracked edit that lasts to the end of the passes, not one undone before it. Reach: a person or tool that moves the capture's checkout and restores it while the gate lock is held (the nightly's launcher prepares the checkout before the run stage, under `launch.lock`). Re-check when: anything is added that runs `git checkout`, `git switch` or `git reset` in the nightly's checkout during the run stage.
+19. **Round-3 sibling sweep (A6; what A6 must sweep).** Over `git diff 374c7d61 40d7c803 -- scripts` (every added line naming a file-system operation: `scandir`, `os.walk`, `iterdir`, `glob(`, `.stat(`, `lstat`, `read_bytes`, `read_text`, `.open(`, `os.open`, `os.replace`, `exists(`, `is_file`, `is_dir`, `unlink`, `TemporaryDirectory`, `copyfile`, `_sha256`) and over every test of `tests/test_ad1391_map_capture.py` (new in S2b: `git ls-tree 374c7d61` has no entry for it). Three classes; one row per operation or test.
+
+    **(a) Operations the slice does by hand that M3 or main left to the stdlib, or that have no predecessor.**
+
+    | Operation, where | Stands for | Vanished entry | Listing or iterator error | Link or junction | Decoding | Partial read | Ruling |
+    |---|---|---|---|---|---|---|---|
+    | scratch walk, `directory_bytes` | M3's `os.walk` plus `Path.stat` | fresh `os.lstat`: skipped (test 59) | `os.walk`'s own skip (test 60) | junction pruned (test 61); a link to a directory not descended (`os.walk`'s `islink`, `Lib/os.py:431`); a link to a file counted as itself | `str` names from `os.walk`: none | n/a | **repaired** (P-25a) |
+    | record files, `read_audit_records` (`records.glob("*.jsonl")`, `read_bytes().decode("ascii")`) | no predecessor | an unreadable file is a problem: evidence void (safe) | a records directory that cannot be listed yields no file: no `start`, roots 0, flag false; readers then rest on rule 3's code-naming fallback, as for any unhooked process (D5) | the directory is the capture's own, in its scratch | `UnicodeDecodeError` caught: void | a partial last line is not a record: void (test 10) | holds |
+    | collected-node files, `collected_nodes` (`records.glob("collected-*.txt")`, `read_text`) | main's collect-only run (`_collect_nodes`) | an `OSError` escapes `capture_map`: no map (CLI exit nonzero after the lock's `finally`; the nightly reports `error`, verdict unchanged) | as for the record files | private | a decode error escapes: no map | the writers have exited (`end_pass_tree` runs before it) | holds (fails closed; no ordinary reach) |
+    | pass-log copy, `keep_pass_log` (head and tail copy) | a whole copy (`shutil.copyfile`) | `OSError`: `None`, stderr (test 41[missing]) | n/a | the capture's own file | bytes | size from `seek(0, SEEK_END)` on the open handle; the pass's tree has ended, so nothing writes | holds |
+    | hook-file copies, `write_capture_hook` | `shutil.copyfile` (stdlib, used) | n/a | n/a | n/a | n/a | n/a | holds |
+    | map size, `capture_map` (`destination.stat().st_size`) | no predecessor | read just after this process wrote the file; read by F5 only | n/a | n/a | n/a | n/a | holds |
+    | store listing, `prune` (`store.iterdir()`, `is_file()`, `unlink(missing_ok=True)`) | no predecessor | `is_file()` false or `missing_ok`: skipped | an `OSError` from the listing, or an `unlink` refused (Windows: a reader holding that map open), escapes `publish` after the vouch is written: the hook reports `error` while the new map is stored and vouched | `is_file()` follows a link; `unlink` removes the link, never its target | names only | n/a | holds, **recorded**: a less accurate status, never a wrong map. Reach: a reader holding the fourth-newest map open (only `--map PATH` reads an unvouched map; the vouched map and the two next newest are kept) or a store that cannot be listed |
+    | stored-name write, `_store_new` | `_write_atomic`'s `os.replace` (P-24b) | exclusive create; an existing name read fresh and compared | n/a | an existing link is an existing name: compared by its bytes | bytes | `read_bytes` in full | holds |
+    | vouch, map and receipt reads (`read_vouch`, `vouched_map_bytes`, `publish`) | M3's two reads (P-22, P-24) | `OSError`: a refusal (`map-missing`, `ValueError`) | n/a | the path as given; the bytes hashed are the bytes used | `parse_map` maps a decode error to `map-missing` (test 58) | one `read_bytes` each | holds (D21; cleared by the round-3 review) |
+    | record writes, `_capture_audit._write` (one `os.write` per record) | no predecessor | n/a | n/a | n/a | ASCII JSON | a failed write raises into the audited call (the test fails, the capture is red); a short write leaves a partial line: void (blind spot 4) | holds |
+
+    **(b) Cached or earlier-read metadata where the old code read fresh** (sizes, existence, hashes, identities between a check and its use). The walk's sizes: **repaired** (P-25a; round-3 finding 1). The rest hold: `_Watch` reads the clock and the charge afresh at every check; `capture_workers` reads the charge once to choose the workers, and every poll reads it again; `head`, `head_tree` and `tracked` are read before the passes and rechecked after the analysis by `checkout_change` (HEAD, tree, and `git status --untracked-files=no`, which also lists a staged addition), except a change made and undone (S2b-R4); `keep_pass_log` takes its size from the open handle it reads; `prune` lists the names it removes and tolerates one already gone; the map's and the receipt's hashes are of the bytes used (D21); the nightly's receipt hash is compared with the vouch when `revouch` runs and the receipt is read once more by the reader, so a change between them is refused, never used (item 18 (iv)).
+
+    **(c) Tests whose verdict depends on elapsed wall time, or that start a child under a time bound.**
+
+    | Test (line at M4) | Time bound | Ruling |
+    |---|---|---|
+    | 47 (`:1976`) | deadline 60 s ahead (`:1994`) for a verdict about the order of the rules | **repaired**: clock held (P-26e) |
+    | 54 (`:2371`) | deadline 60 s ahead (`:2382`) for a verdict about the charge and the walk | **repaired**: clock held (P-26i; the reviewer's R3-3) |
+    | 6 (`:550`), 7 (`:608`) | `_run_child`'s `timeout=120` (`:344`; calls `:575`, `:621`) | **repaired**: marked (P-26a, P-26b) |
+    | 44 (`:1831`), 45 (`:1858`) | `_run_hooked` (`:1826`) calls `_run_child` (calls `:1843`, `:1873`) | **repaired**: marked (P-26c, P-26d) |
+    | 49 (`:2095`), 52 (`:2279`) | `subprocess.run(..., timeout=120)` (`:2120`, `:2306`) | **repaired**: marked (P-26f, P-26g; the reviewer's R3-3 for 52) |
+    | 24, 26, 27, 40, 42, 46, 48, 50, 51 | 30 s, 450 s, 25 s, 10 s bounds (`:1032`, `:1961`, `:2079`, the planted captures' limits, test 42's `thread.join(timeout=30)` at `:1756`) | holds: already marked |
+    | `hermetic_git` (`:156`), `_git` (`:173`) and their callers | no timeout: a hang is pytest-timeout's to stop, never a verdict on time | holds: not a time bound |
+    | `_HOLDER`, `_HOLDER_ROOT` (`:2023`, `:2040`), `test_move` (`:2144`) | inside planted script text, run only by marked tests 48 and 50 | holds |
+    | 25, 28, 34 to 39 and every other in-process test | none: injected clocks (`FIXED`, `clock=`) or no clock | holds |
+
+    **Considered and not repaired here:** a pass whose root wrote no `start` keeps `data_readers` (test 16 pins `data_readers == {}` with the flag false): that is D5's design, where a false flag sends every path code names to `data-read-by-code` (S2a), not a sibling of a round-3 finding.
 
 ## 17. Review history
 
@@ -4486,3 +5062,4 @@ HOLDS: yes
 - 2026-12-02: Revised by: `claude-architect` (round-1 review repairs); prompt-only, on the tests commit `bbb5db30`, after the round-1 Diff Reviewer (gpt-6.1-sol) returned BLOCKED with six findings verified by reading only (the measurement was waiting), each re-verified by the orchestrator and again here (section 15, "Round-1 amendment"). **Rulings:** finding 1 (stop rules; P2, ordinary, regression): repaired (D16; P-18d, P-18e, P-18g; tests 46, 47, 50). Finding 2 (teardown; P2, ordinary, regression): repaired by option (a), the gate's own supervisor and `_ProcessTreeGuard` loaded through the existing `_load_sibling`, ranked above (b) a descendant snapshot plus liveness check (racy, reports without preventing) and (c) a recorded limitation (a leaked test process outlives the released gate lock) (D17; P-18c, P-18e; test 48). Finding 3 (store writers; P2 as filed): the defect as stated is rejected: it needs two writers at once, and the only supported writer runs under `nightly.lock` (`publish` also under the gate lock); its worst case with `MAPS_KEPT` at least 2 is a still-valid older vouch, and a missing map is refused (fail-broad), so no property of section 12 breaks. The unstated premise is repaired as text (D20; P-20a) and recorded as S2b-R3 with its re-check trigger. Finding 4 (no identity recheck; P2, pre-existing in the CLI, carried into vouching): repaired by the end recheck (D18; P-18f, P-18g; test 50); the make-and-undo residue is S2b-R4. Finding 5 (hook install fails open; P2, injected-only, regression): repaired, as every regression is (D19; P-19a to P-19c; test 49). Finding 6 (stale text; P3): repaired (P-18a, P-18b). Counts now: 53 edits (29 + 11 + 11 + 2), 50 test functions, 72 mutation rows. **Measurement:** P-18c to P-18g and P-19 are on the capture path (section 9 clauses (a) and (b)), so the measurement of record moves to the round-1 repair commit; the stopped run on `bbb5db30` had not begun a capture. Not verified in this call: the blobs after P-18 to P-20 (the orchestrator's oracle), the venv launcher's child process on this host (the Builder's witness), and no test was run.
 - 2026-12-02: Revised by: `claude-architect` (round-2 review repairs); prompt-only, on M3 `c96c654b`, after the round-2 delta review (gpt-6.1-sol) returned BLOCKED with five findings, each verified by execution and reproduced by the orchestrator on M3 (it also measured the walk's cost and CPython's silent refusal). **Design check:** holds. The three repeated mechanisms (the stop loop, the install guard, the store binding) shared one cause, a guarantee inferred from the absence of an error (a walk assumed short, a registration assumed made because nothing was raised, a file assumed unchanged between two reads); each repair now verifies by effect (the walk runs the same checks inside it, the hook must answer an event, the bytes used are the bytes checked). No finding traces to a contract choice that another design would avoid. **Rulings:** finding 1 (P2, ordinary): repaired, in-walk checks every 1,000 entries plus `os.scandir` entry sizes (D16; P-21a, P-21b; tests 53, 54; test 47's stub); a walk-time budget and a second supervising thread rejected. Finding 2 (P2, ordinary, regression of P-18g): repaired, the after-analysis check moves inside the scratch context, the checkout recheck stays after it (D16; P-21c; test 51). Finding 3 (P2, injected-only, contradicts P-19c's guarantee): repaired by a hook-observed acknowledgement through the existing exit-86 path; `start` stays first (D19; P-23a to P-23d; test 52). Finding 4 (P2, injected-only, contradicts property 2): repaired, one read per file between check and use on both the reader and `publish`, and write-once stored names (D21; P-22a to P-22d, P-24b to P-24d; tests 55 to 57); `parse_map` also maps non-UTF-8 bytes to `map-missing`, where `load_map` raised (test 58). Finding 5 (P3, regression of P-20a's text): repaired as text, the true worst case (a restored vouch can name a pruned map: selection refuses) in the docstring, D20, property 14 and S2b-R3; retention is not a guarantee, so nothing is serialized (P-24a). **Sibling sweep** over the S2b diff, four classes: blind spot 18 (siblings repaired: `publish`'s two double reads and the stored-name overwrite; everything else holds, with the reason). Counts now: 68 edits (29 + 11 + 11 + 15 + 2), 58 test functions, 87 mutation rows. **Campaign:** rows M28, M36, M37, M57, M60, M65, M66 and M69 rerun on the round-2 repair commit with M70 to M84; every other M3 row carries (section 7). **Measurement:** P-21 and P-23 are on the capture path and P-21 changes F3's and F4's samples; no capture had started, so the measurement of record moves to the round-2 repair commit (section 9). Not verified in this call: the blobs after P-21 to P-24 (the orchestrator's oracle); no test was run.
 - 2026-12-02: Revised by: `claude-architect` (A5, test-only), on M3 `c96c654b`, after the M3 campaign (72 of 72 S2b rows KILLED; P2a 17 of 17) reported three killer findings, each in a test. **Rulings:** M4 (the named `4[outside]` passes under the mutant: its path is shorter than `root + os.sep`, so the slice is empty): re-attributed to `4[sibling-prefix]`, which failed deterministically on M3 (`'sibling/docs/a.md' == None`); test 4's spec now names both ids as built. M25 (test 21 passed under the mutant: `[1]` makes the `[` cut remove the phase suffix): repaired, test 21 gains the unparametrized context `tests/test_a.py::TestK::test_y|setup` (under the mutant its key reads `...test_y|setup`); a repair rather than re-attribution to 26, because 26 is a 450 s planted capture and a cheap in-process test should own a pure function's row. M61 (`46[before-launch]` killed 5 of 6: the 0.2 s poll can kill the launched child before it writes the marker): repaired, a `subprocess.Popen` spy that must record zero calls (no process starts in the case, so it cannot race under #1967's watch); `46[after-exit]` also kills it (the charge stub's first `CALM` reaches the after-exit check) and is now listed. Sections 6 (tests 4, 21, 46) and 7 (M4, M25, M61, the A5 paragraph) changed; no production block, expected blob, test number or row count changed. Rerun: section 7, "A5". Evidence read here: `scripts/select_tests.py:579-595` (`context_for_node`, the `[` cut), `:2744-2749` (the call M25 mutates), `:2537-2541` (check before `subprocess.Popen`), `:2222-2234` (`_load_sibling`); `scripts/_capture_audit.py:152-169` (`relative_path`); `scripts/run_test_gate.py:4` (`from __future__ import annotations`; every `Popen` use is in a function or annotation); `tests/test_ad1391_map_capture.py:501-503` (both ids), `:904-919` (test 21), `:1894-1950` (test 46). No test was run.
+- 2026-12-02: Revised by: `claude-architect` (A6, round-3 review repairs), on M4 `40d7c803`, after the round-3 delta review (gpt-6.1-sol) returned BLOCKED (three findings and one clarification, each re-run by the orchestrator with its premise asserted) and the round-three brake ruled **continue** (`Design: holds`; recorded on #1968, comment 7360174166). **Rulings:** finding 1 (P3, ordinary, regression: a removed file counted from the listing's cached size): repaired, each size read fresh with `os.lstat` (P-25a; test 59; rows M85, M86). Finding 2 (P3, injected-only, regression: a listing error escaped): repaired by going back to `os.walk`, whose own handling skips the directory (P-25a; test 60; rows M74, M85). Finding 3 (P3, ordinary scheduler dependence): repaired, tests 47 and 54 hold their clocks (P-26e, P-26i) and every test that starts a child under a 120 s bound is marked `process_timing` (P-26a to P-26d, P-26f, P-26g). The clarification (junction parity): the brief's old-total parity holds for ordinary files and directories; links and junctions follow P-21a (not followed), and P-25a prunes junctions because `os.walk` on 3.12 descends them (test 61; row M87). The check after each directory's subdirectories gains a case and a row (53[directories]; M88). M70, M73 and M74 rewritten for the new walk. **Sibling sweep** (section 16, item 19): three classes (hand-done operations, cached or earlier-read metadata, time-bound tests); repaired are the walk, the two clocks and the six unmarked tests; everything else holds with its reason, and `prune`'s post-vouch `OSError` is recorded (a less accurate status, never a wrong map). Text corrected: D16, property 6, blind spots 13 and 14, criteria 6 and 10, section 7's round-2 claim that a junction needs privileges. Counts now: 80 edits (68 + 12), 61 test functions (164 collected), 91 mutation rows. **Campaign:** rows M60, M70 to M74 and M85 to M88 rerun on M5; every other row carries (section 7, "A6"). **Measurement:** P-25a (clause (b)) and the markers (clause (d)) are repeats, but no capture has started, so the measurement of record is taken on M5 (section 9, "Names after the round-3 repairs"). Not verified in this call: the blobs after P-25a to P-26j; no test was run.
