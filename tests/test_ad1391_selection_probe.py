@@ -1,7 +1,7 @@
 """AD-1391 S1b2 (#1968): the selection probe, on planted merges.
 
 A synthetic repository holds 14 planted ``Merge pull request`` merges, one per
-situation the probe's three columns must tell apart, and three commits the
+situation the probe's four columns must tell apart, and three commits the
 listing must exclude: a direct commit on main, a ``Merge branch`` merge and a
 pull request merged one second before ``--since``. The first planted merge is
 committed at exactly ``--since``. Commits are built with plumbing
@@ -213,27 +213,54 @@ CHANGES: list[dict[str, str | None]] = [
     {"scripts/tool.py": "TOOL = 2\n"},  # 14: a script
 ]
 
-#: (files, ad1270f, conservative, optimistic) per planted merge, in order.
-EXPECTED: tuple[tuple[int, str, str, str], ...] = (
-    (1, "selectable", "selectable", "selectable"),
-    (1, "selectable", "process-code,unknown-module", "process-code"),
-    (1, "selectable", "storage-code,unknown-module", "storage-code"),
-    (1, "selectable", "dynamic-import,unknown-module", "dynamic-import"),
-    (1, "unknown-module", "blast-radius", "blast-radius"),
-    (1, "blast-radius", "hub", "selectable"),
-    (1, "unknown-module", "selectable", "selectable"),
-    (1, "unknown-module", "data-read-by-code", "selectable"),
-    (1, "unknown-module", "selectable", "selectable"),
-    (2, "unknown-module", "data-unmapped,unknown-module", "data-unmapped"),
+#: (files, ad1270f, conservative, optimistic, s2) per planted merge, in order.
+#: s2 (AD-1391 S2a) is the conservative column, except merge 8: only code
+#: names data/settings.json, and open tracking with children clears that.
+EXPECTED: tuple[tuple[int, str, str, str, str], ...] = (
+    (1, "selectable", "selectable", "selectable", "selectable"),
+    (
+        1,
+        "selectable",
+        "process-code,unknown-module",
+        "process-code",
+        "process-code,unknown-module",
+    ),
+    (
+        1,
+        "selectable",
+        "storage-code,unknown-module",
+        "storage-code",
+        "storage-code,unknown-module",
+    ),
+    (
+        1,
+        "selectable",
+        "dynamic-import,unknown-module",
+        "dynamic-import",
+        "dynamic-import,unknown-module",
+    ),
+    (1, "unknown-module", "blast-radius", "blast-radius", "blast-radius"),
+    (1, "blast-radius", "hub", "selectable", "hub"),
+    (1, "unknown-module", "selectable", "selectable", "selectable"),
+    (1, "unknown-module", "data-read-by-code", "selectable", "selectable"),
+    (1, "unknown-module", "selectable", "selectable", "selectable"),
+    (
+        2,
+        "unknown-module",
+        "data-unmapped,unknown-module",
+        "data-unmapped",
+        "data-unmapped,unknown-module",
+    ),
     (
         1,
         "selector-self-change,unknown-module",
         "selector-self-change,unknown-module",
         "selector-self-change,unknown-module",
+        "selector-self-change,unknown-module",
     ),
-    (1, "change-deleted", "change-deleted", "selectable"),
-    (1, "change-deleted,unknown-module", "selectable", "selectable"),
-    (1, "unknown-module", "unknown-module", "unknown-module"),
+    (1, "change-deleted", "change-deleted", "selectable", "change-deleted"),
+    (1, "change-deleted,unknown-module", "selectable", "selectable", "selectable"),
+    (1, "unknown-module", "unknown-module", "unknown-module", "unknown-module"),
 )
 
 SUMMARY: tuple[str, ...] = (
@@ -245,9 +272,13 @@ SUMMARY: tuple[str, ...] = (
     "selector-self-change=1 storage-code=1 unknown-module=6",
     "reasons optimistic: blast-radius=1 data-unmapped=1 dynamic-import=1 "
     "process-code=1 selector-self-change=1 storage-code=1 unknown-module=2",
+    "reasons s2: blast-radius=1 change-deleted=1 data-unmapped=1 "
+    "dynamic-import=1 hub=1 process-code=1 selector-self-change=1 "
+    "storage-code=1 unknown-module=6",
     "AD-1270f rules: full 10/14",
     "S1 conservative (hubs full): full 10/14 (71.4%)",
     "S1 optimistic (hubs measured): full 7/14 (50.0%)",
+    "S2 projection (open tracking with children): full 9/14 (64.3%)",
 )
 
 
@@ -285,8 +316,8 @@ def test_the_probe_reads_every_planted_merge_exactly(
     assert len(merges) == len(EXPECTED) == 14
     rows = [
         f"{sha} pr=#{100 + number} files={files} ad1270f={ad1270f} "
-        f"conservative={conservative} optimistic={optimistic}"
-        for number, (sha, (files, ad1270f, conservative, optimistic)) in enumerate(
+        f"conservative={conservative} optimistic={optimistic} s2={s2}"
+        for number, (sha, (files, ad1270f, conservative, optimistic, s2)) in enumerate(
             zip(merges, EXPECTED), start=1
         )
     ]
@@ -296,6 +327,7 @@ def test_the_probe_reads_every_planted_merge_exactly(
         *rows,
         *SUMMARY,
         "DECISION-GATE threshold 70%: INDETERMINATE",
+        "S2-GATE threshold 70%: PROCEED",
     ]
     assert planted_run == (("\n".join(expected) + "\n").encode("ascii"), 0)
 
@@ -346,11 +378,11 @@ def test_too_few_merges_fails_premise_two(
     lines = _lines(output)
     assert code == 2
     assert lines[-3:] == [
-        "S1 optimistic (hubs measured): full 7/14 (50.0%)",
+        "S2 projection (open tracking with children): full 9/14 (64.3%)",
         "PREMISE FAILED: 14 merges since 2026-11-10, fewer than --min-merges 15",
         "",
     ]
-    assert not any(line.startswith("DECISION-GATE") for line in lines)
+    assert not any(line.startswith(("DECISION-GATE", "S2-GATE")) for line in lines)
 
 
 def test_a_wrong_ad1270f_figure_fails_premise_three(
@@ -404,10 +436,11 @@ def test_premises_four_and_five_fail_in_order(probe: ModuleType, tmp_path: Path)
     tip, _ = _build(repo, {"scripts/tool.py": "TOOL = 1\n"}, [{"scripts/tool.py": "TOOL = 2\n"}])
     output, code = probe.run(_argv(repo, tip, expect="1/1", min_merges=1))
     assert code == 2
-    assert _lines(output)[-6:] == [
+    assert _lines(output)[-7:] == [
         "AD-1270f rules: full 1/1",
         "S1 conservative (hubs full): full 1/1 (100.0%)",
         "S1 optimistic (hubs measured): full 1/1 (100.0%)",
+        "S2 projection (open tracking with children): full 1/1 (100.0%)",
         "PREMISE FAILED: no merge's conservative reasons hold process-code, "
         "storage-code, data-read-by-code or data-unmapped",
         "PREMISE FAILED: no merge is selectable under the optimistic figure",
@@ -435,17 +468,20 @@ def test_premise_five_reads_the_optimistic_column(probe: ModuleType, tmp_path: P
         f"selection-probe {probe.selector.SELECTOR_VERSION} tip={tip} "
         "since=2026-11-10 merges=2",
         f"{merges[0]} pr=#101 files=1 ad1270f=unknown-module "
-        "conservative=data-read-by-code optimistic=selectable",
+        "conservative=data-read-by-code optimistic=selectable s2=selectable",
         f"{merges[1]} pr=#102 files=1 ad1270f=unknown-module "
-        "conservative=unknown-module optimistic=unknown-module",
+        "conservative=unknown-module optimistic=unknown-module s2=unknown-module",
         "unparsed .py files at tip: 0",
         "reasons ad1270f: unknown-module=2",
         "reasons conservative: data-read-by-code=1 unknown-module=1",
         "reasons optimistic: unknown-module=1",
+        "reasons s2: unknown-module=1",
         "AD-1270f rules: full 2/2",
         "S1 conservative (hubs full): full 2/2 (100.0%)",
         "S1 optimistic (hubs measured): full 1/2 (50.0%)",
+        "S2 projection (open tracking with children): full 1/2 (50.0%)",
         "DECISION-GATE threshold 70%: INDETERMINATE",
+        "S2-GATE threshold 70%: PROCEED",
     ]
     assert probe.run(_argv(repo, tip, expect="2/2", min_merges=2)) == (
         ("\n".join(expected) + "\n").encode("ascii"),
@@ -477,3 +513,111 @@ def test_the_selector_treats_the_probe_and_its_tests_as_itself(
 ) -> None:
     patterns = probe.selector.SELECTOR_SELF_PATTERNS
     assert probe.selector.matches_any(path, patterns) == path
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 S2a (#1968): the S2 gate and the four recorded probe findings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("full", "merges", "reading"),
+    [
+        (7, 10, "PROCEED"),  # exactly 70% is at or below the line
+        (8, 10, "STOP"),
+        (55, 79, "PROCEED"),  # the pinned window: 69.6%
+        (56, 79, "STOP"),  # 70.9%
+        (0, 1, "PROCEED"),
+    ],
+)
+def test_the_s2_gate_compares_integers(
+    probe: ModuleType, full: int, merges: int, reading: str
+) -> None:
+    assert probe.s2_decision(full, merges) == reading
+
+
+def test_repository_variables_cover_every_one_git_lists(
+    probe: ModuleType, planted: tuple[Path, str, list[str]]
+) -> None:
+    # Finding (a): a subset, so a git that lists fewer (or the older
+    # GIT_INTERNAL_SUPER_PREFIX) passes, and one that adds a variable fails.
+    listed = _git(planted[0], "rev-parse", "--local-env-vars").split()
+    assert listed, "premise: git lists its repository-local variables"
+    assert set(listed) <= set(probe.REPOSITORY_VARIABLES)
+
+
+def test_git_environment_drops_only_the_repository_variables(probe: ModuleType) -> None:
+    environ = {name: "x" for name in probe.REPOSITORY_VARIABLES}
+    environ.update(PATH="p", GIT_CONFIG_GLOBAL="g", GIT_CONFIG_SYSTEM="s")
+    assert probe.git_environment(environ) == {
+        "PATH": "p",
+        "GIT_CONFIG_GLOBAL": "g",
+        "GIT_CONFIG_SYSTEM": "s",
+    }
+
+
+@pytest.mark.parametrize(
+    ("variable", "target"),
+    [
+        ("GIT_DIR", ".git"),
+        ("GIT_COMMON_DIR", ".git"),
+        ("GIT_OBJECT_DIRECTORY", ".git/objects"),
+    ],
+)
+def test_an_inherited_repository_variable_does_not_redirect_the_probe(
+    probe: ModuleType,
+    planted: tuple[Path, str, list[str]],
+    planted_run: tuple[bytes, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    target: str,
+) -> None:
+    # Finding (a): without the probe's own environment, git -C <repo> reads
+    # the other repository and the tip is not a commit there.
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "--object-format=sha1")
+    repo, tip, _ = planted
+    monkeypatch.setenv(variable, str(other / target))
+    assert probe.run(_argv(repo, tip)) == planted_run
+
+
+def test_git_reads_no_configuration_file_but_the_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding (c): the marker test shows the two files are read; this shows
+    # nothing else is (Git for Windows before 2.24.0 also read
+    # %PROGRAMDATA%\Git\config). The ceiling keeps git out of any repository
+    # above tmp_path, so no local configuration is listed.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    listing = _git(tmp_path, "config", "--list", "--show-origin", "-z")
+    origins = [item for item in listing.split("\0")[0::2] if item]
+    assert origins, "premise: the module's files hold settings"
+    assert all(origin.startswith(("file:", "command line:")) for origin in origins)
+    files = {
+        Path(origin[len("file:") :]).resolve()
+        for origin in origins
+        if origin.startswith("file:")
+    }
+    assert files == {
+        Path(os.environ["GIT_CONFIG_GLOBAL"]).resolve(),
+        Path(os.environ["GIT_CONFIG_SYSTEM"]).resolve(),
+    }
+
+
+def test_the_module_configuration_is_undone_after_the_module(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Finding (d): the fixture's teardown restores the environment it found,
+    # a GIT_ variable it removed included.
+    monkeypatch.setenv("GIT_PROBOS_SENTINEL", "outer")
+    before = dict(os.environ)
+    fixture = hostile_git_configuration.__wrapped__(tmp_path_factory)
+    next(fixture)
+    inside = dict(os.environ)
+    assert "GIT_PROBOS_SENTINEL" not in inside
+    assert inside["GIT_CONFIG_GLOBAL"] != before["GIT_CONFIG_GLOBAL"]
+    with pytest.raises(StopIteration):
+        next(fixture)
+    assert dict(os.environ) == before

@@ -89,8 +89,9 @@ What this does NOT catch
     have recorded as a clean ``selected`` verdict. AD-1391 S1b (#1968)
     replaces the widening for non-``.py`` paths with rule 3
     (:func:`classify_data_path`): the test files that open or name the path
-    are selected; a path only code names fails broad (``data-read-by-code``);
-    a path nothing names fails broad (``data-unmapped``) unless the map's
+    are selected; a path only code names fails broad (``data-read-by-code``)
+    unless that evidence covered Python child processes (AD-1391 S2a); a path
+    nothing names fails broad (``data-unmapped``) unless the map's
     open-tracking evidence shows nothing opens it, and then it is neutral,
     recorded in ``details``.
 7.  **The 1.74x coverage multiplier is a 466-node subset figure**, not a
@@ -178,7 +179,9 @@ SCHEMA_VERSION = 1
 #: map. A map captured by a different selector cannot be trusted to mean the
 #: same thing, so a mismatch fires ``map-schema`` rather than being tolerated.
 #: ``ad-1391.1``: the change set is the change's own diff (AD-1391 S1a, #1968).
-SELECTOR_VERSION = "ad-1391.1"
+#: ``ad-1391.2``: a glob names exactly the paths it matches, and rule 3 reads
+#: the map's ``data_readers_cover_children`` flag (AD-1391 S2a).
+SELECTOR_VERSION = "ad-1391.2"
 
 #: Bumped when the capture procedure changes (coverage configuration, context
 #: mode, measured roots).
@@ -351,8 +354,8 @@ _MEASURED_SOURCE_PREFIX = "src/probos/"
 #: Rule 3 (AD-1391 S1b): a string literal longer than this, or with a newline,
 #: is prose, never a repository path.
 _LITERAL_MAX_LENGTH = 260
-#: A literal holding any of these is a glob; the directory before the first
-#: one names every path under it.
+#: A literal holding any of these, with a ``/`` before the first, is a glob: it
+#: names exactly the paths ``fnmatch.fnmatchcase`` matches (AD-1391 S2a).
 _GLOB_CHARACTERS = "*?["
 #: A directory literal names the paths under it only from two segments up.
 #: ``"docs"`` or ``"tests"`` alone appears in hundreds of files as a path
@@ -779,7 +782,8 @@ class PathNames:
     """The string literals of one ``.py`` file that can name a path."""
 
     literals: frozenset[str]
-    glob_dirs: frozenset[str]
+    #: AD-1391 S2a: each glob literal whole (a wildcard with a ``/`` before it).
+    globs: frozenset[str]
 
 
 def path_names(source: str) -> PathNames | None:
@@ -787,16 +791,18 @@ def path_names(source: str) -> PathNames | None:
 
     AST only: a name in a comment is never seen, and a docstring or a message
     never equals a path, because a literal names a path only as a whole. A
-    glob such as ``prompts/*.md`` also yields the directory before its first
-    wildcard. ``None`` when ``source`` cannot be parsed: the caller treats the
-    file as code that may name anything.
+    glob such as ``prompts/ad-*.md``, with a ``/`` before its first wildcard,
+    is also kept whole in ``globs``: it names exactly the paths
+    ``fnmatch.fnmatchcase`` matches (AD-1391 S2a). ``None`` when ``source``
+    cannot be parsed: the caller treats the file as code that may name
+    anything.
     """
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
     literals: set[str] = set()
-    glob_dirs: set[str] = set()
+    globs: set[str] = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
             continue
@@ -812,8 +818,8 @@ def path_names(source: str) -> PathNames | None:
             default=-1,
         )
         if cut >= 0 and "/" in value[:cut]:
-            glob_dirs.add(value[:cut].rsplit("/", 1)[0])
-    return PathNames(frozenset(literals), frozenset(glob_dirs))
+            globs.add(value)
+    return PathNames(frozenset(literals), frozenset(globs))
 
 
 @dataclass(frozen=True)
@@ -831,8 +837,8 @@ class NameIndex:
 
     def namers(self, path: str) -> tuple[str, ...]:
         """Files with a literal naming ``path``: the exact path, a directory
-        prefix of at least two segments, a glob's directory, or a distinctive
-        basename."""
+        prefix of at least two segments, a glob that matches it
+        (``fnmatch.fnmatchcase``; AD-1391 S2a), or a distinctive basename."""
         parts = path.split("/")
         candidates = {path}
         candidates.update(
@@ -847,7 +853,7 @@ class NameIndex:
             if names is not None
             and (
                 names.literals & candidates
-                or any(path.startswith(f"{folder}/") for folder in names.glob_dirs)
+                or any(fnmatch.fnmatchcase(path, glob) for glob in names.globs)
             )
         ]
         return tuple(sorted(found))
@@ -912,15 +918,21 @@ def classify_data_path(
     path: str,
     index: NameIndex | None,
     data_readers: dict[str, tuple[str, ...]] | None,
+    *,
+    children_covered: bool = False,
 ) -> DataDisposition:
     """Rules 3 and 4 of AD-1391 (#1968) for one changed non-``.py`` path.
 
     1. Test files open it (``data_readers``) or name it: select them.
     2. Otherwise non-test code names it, or a ``.py`` file that cannot be
-       parsed might: ``data-read-by-code``.
+       parsed might: ``data-read-by-code``, unless ``children_covered`` and
+       ``data_readers`` is present (AD-1391 S2a): the open tracking then
+       covered Python child processes and saw no test open the path, so code
+       that names it is no evidence that a test reads it.
     3. Otherwise it is under ``tests/`` (rule 4), or the map has no
        open-tracking evidence (every v1 map): ``data-unmapped``.
-    4. Otherwise neutral: the evidence shows nothing opens or names it.
+    4. Otherwise neutral: the evidence shows nothing opens it, and the
+       detail names the first file of code that names it, if any.
     """
     if index is None:
         return DataDisposition(
@@ -940,7 +952,7 @@ def classify_data_path(
     code = sorted(
         {*(name for name in namers if not is_test_file(name)), *index.unreadable()}
     )
-    if code:
+    if code and not (children_covered and data_readers is not None):
         return DataDisposition(
             path,
             "data-read-by-code",
@@ -959,6 +971,14 @@ def classify_data_path(
             "data-unmapped",
             f"{path}: no test file names it and the map has no open-tracking "
             "evidence",
+        )
+    if code:
+        return DataDisposition(
+            path,
+            "",
+            f"{path}: open tracking with child processes shows no test opens "
+            f"it; non-test code names it, first={code[0]}",
+            neutral=True,
         )
     return DataDisposition(
         path,
@@ -1046,6 +1066,12 @@ class TestMap:
     #: no path can be neutral. S2's audit hook fills it; ``MAP_VERSION`` stays
     #: ``"1"`` because the field is optional.
     data_readers: dict[str, tuple[str, ...]] | None = None
+    #: AD-1391 S2a: true only when that open tracking also covered every Python
+    #: child process of the capture (map key ``data_readers_cover_children``,
+    #: JSON ``true`` exactly, beside readable ``data_readers``). Then a path that
+    #: only non-test code names, and no test opened, is neutral instead of
+    #: ``data-read-by-code``. S2b's capture sets it.
+    data_readers_cover_children: bool = False
 
     def files_to_contexts(self) -> dict[str, tuple[str, ...]]:
         reverse: dict[str, list[str]] = {}
@@ -1089,6 +1115,12 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             )
             for name, files in readers_raw.items()
         }
+    # AD-1391 S2a: the coverage flag counts only as JSON ``true`` beside
+    # readable evidence; anything else is no coverage.
+    cover_children = (
+        data_readers is not None
+        and payload.get("data_readers_cover_children") is True
+    )
     return (
         TestMap(
             schema_version=payload.get("schema_version"),
@@ -1106,6 +1138,7 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             if isinstance(uncontexted, list)
             else (),
             data_readers=data_readers,
+            data_readers_cover_children=cover_children,
         ),
         [],
     )
@@ -1422,7 +1455,12 @@ def select(
     if pending:
         names = build_name_index(repo_root)
         for path in pending:
-            disposition = classify_data_path(path, names, test_map.data_readers)
+            disposition = classify_data_path(
+                path,
+                names,
+                test_map.data_readers,
+                children_covered=test_map.data_readers_cover_children,
+            )
             if disposition.rule:
                 reasons.add(disposition.rule)
                 details.append(f"{disposition.rule}: {disposition.detail}")

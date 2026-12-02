@@ -885,6 +885,79 @@ def test_a_python_file_that_cannot_be_parsed_may_name_any_path(
     ) in result.details
 
 
+def test_open_tracking_with_children_makes_a_path_only_code_names_neutral(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    """AD-1391 S2a, decision 2: with the coverage flag, a path only non-test
+    code names, and no test opened, is neutral, recorded with the naming code
+    first. Without the flag the same path stays data-read-by-code."""
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    covered = _select(
+        selector,
+        repo,
+        _map(selector, repo, head, data_readers={}, data_readers_cover_children=True),
+    )
+    assert covered.verdict == "selected"
+    assert covered.reasons == ()
+    assert [d for d in covered.details if d.startswith("neutral: ")] == [
+        "neutral: data/catalog.json: open tracking with child processes shows no "
+        "test opens it; non-test code names it, first=src/probos/loader.py"
+    ]
+    uncovered = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    assert uncovered.verdict == "fail-broad"
+    assert uncovered.reasons == ("data-read-by-code",)
+
+
+def test_open_tracking_with_children_still_selects_the_openers(
+    selector: ModuleType, tmp_path: Path
+) -> None:
+    repo, head = _make_data_repo(tmp_path, test_names_it=False)
+    (repo / "data" / "catalog.json").write_text('{"catalog": 2}\n', encoding="utf-8")
+    readers = {"data/catalog.json": ("tests/test_alpha.py",)}
+    result = _select(
+        selector,
+        repo,
+        _map(
+            selector, repo, head, data_readers=readers, data_readers_cover_children=True
+        ),
+    )
+    assert result.verdict == "selected"
+    assert result.nodes == FULL_NODES
+
+
+@pytest.mark.parametrize(
+    ("path", "readers", "covered", "rule"),
+    [
+        pytest.param("data/catalog.json", None, True, "data-read-by-code", id="flag-without-evidence"),
+        pytest.param("data/catalog.json", {}, False, "data-read-by-code", id="evidence-without-flag"),
+        pytest.param("tests/fixtures/sample.json", {}, True, "data-unmapped", id="under-tests"),
+        pytest.param("data/catalog.json", {}, True, "", id="covered"),
+    ],
+)
+def test_rule_3_clears_code_naming_only_under_open_tracking_with_children(
+    selector: ModuleType,
+    path: str,
+    readers: dict[str, tuple[str, ...]] | None,
+    covered: bool,
+    rule: str,
+) -> None:
+    reader = "src/probos/loader.py"
+    index = selector.name_index(
+        (path, reader), {reader: selector.path_names(f'P = "{path}"\n')}
+    )
+    disposition = selector.classify_data_path(
+        path, index, readers, children_covered=covered
+    )
+    assert disposition.rule == rule
+    assert disposition.neutral is (rule == "")
+
+
+#: Finding (b): the naming rule's 260-character bound, on the normalised literal.
+LONG_260 = "data/" + "x" * 251 + ".txt"
+LONG_261 = "data/" + "x" * 252 + ".txt"
+
+
 @pytest.mark.parametrize(
     ("source", "path", "others", "named"),
     [
@@ -969,6 +1042,33 @@ def test_a_python_file_that_cannot_be_parsed_may_name_any_path(
             False,
             id="trailing-newline",
         ),
+        # AD-1391 S2a: a glob with a "/" before its first wildcard names
+        # exactly the paths fnmatch matches (the probe reading, decision 1).
+        pytest.param(
+            'GLOB = "prompts/ad-*.md"\n', "prompts/ad-1.md", (), True, id="exact-glob-match"
+        ),
+        pytest.param(
+            'GLOB = "prompts/ad-*.md"\n', "prompts/bf-1.md", (), False, id="exact-glob-miss"
+        ),
+        pytest.param(
+            'LABEL = "prompts/ad-*.md filenames"\n',
+            "prompts/ad-1.md",
+            (),
+            False,
+            id="label-names-nothing",
+        ),
+        pytest.param(
+            'GLOB = "data/v?.json"\n', "data/v1.json", (), True, id="question-mark-match"
+        ),
+        pytest.param(
+            'GLOB = "data/v?.json"\n', "data/v10.json", (), False, id="question-mark-miss"
+        ),
+        # Finding (b): 260 names, a padded 260 (267 raw) names, 261 does not.
+        pytest.param(f'P = "{LONG_260}"\n', LONG_260, (), True, id="length-260"),
+        pytest.param(
+            f'P = "  ./{LONG_260}/  "\n', LONG_260, (), True, id="length-260-padded"
+        ),
+        pytest.param(f'P = "{LONG_261}"\n', LONG_261, (), False, id="length-261"),
     ],
 )
 def test_the_name_index_matches_as_rule_3_defines(
@@ -992,6 +1092,30 @@ def test_path_names_reads_nothing_from_an_unparseable_file(
     assert selector.path_names("X = 1\n") == selector.PathNames(
         frozenset(), frozenset()
     )
+
+
+def test_path_names_keeps_a_glob_whole(selector: ModuleType) -> None:
+    names = selector.path_names(
+        'A = "prompts/ad-*.md"\nB = "*.md"\nC = "docs/guide.md"\n'
+    )
+    assert names.globs == frozenset({"prompts/ad-*.md"})
+    assert names.literals == frozenset({"prompts/ad-*.md", "*.md", "docs/guide.md"})
+
+
+def test_the_ad_ceiling_label_names_no_prompt(selector: ModuleType) -> None:
+    """AD-1391 S2a: the label "prompts/ad-*.md filenames" in the live
+    scripts/ad_ceiling.py named every prompt under the directory reduction
+    (72 of the probe's 73 conservative fall-backs). It names none now."""
+    reader = "scripts/ad_ceiling.py"
+    source = (REPO_ROOT / reader).read_text(encoding="utf-8")
+    prompts = ("prompts/ad-1391-s1-selector-v2-rules.md", "prompts/bf-1.md")
+    index = selector.name_index((*prompts, reader), {reader: selector.path_names(source)})
+    assert [index.namers(path) for path in prompts] == [(), ()]
+
+
+def test_the_selector_version_names_the_s2a_semantics(selector: ModuleType) -> None:
+    # A map from before exact globs and the coverage flag fires map-schema.
+    assert selector.SELECTOR_VERSION == "ad-1391.2"
 
 
 @pytest.mark.parametrize(
@@ -1022,6 +1146,32 @@ def test_load_map_reads_open_tracking_evidence(
     test_map, errors = selector.load_map(path)
     assert errors == []
     assert test_map.data_readers == expected
+
+
+@pytest.mark.parametrize(
+    ("readers", "flag", "expected"),
+    [
+        pytest.param({"docs/guide.md": []}, True, True, id="true-with-evidence"),
+        pytest.param(None, True, False, id="true-without-evidence"),
+        pytest.param({}, "yes", False, id="not-a-boolean"),
+        pytest.param({}, 1, False, id="one-is-not-true"),
+        pytest.param({}, None, False, id="absent"),
+    ],
+)
+def test_load_map_reads_the_child_coverage_flag(
+    selector: ModuleType, tmp_path: Path, readers: object, flag: object, expected: bool
+) -> None:
+    """AD-1391 S2a: only JSON true beside readable evidence is coverage."""
+    payload: dict[str, object] = {"contexts": {}}
+    if readers is not None:
+        payload["data_readers"] = readers
+    if flag is not None:
+        payload["data_readers_cover_children"] = flag
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    test_map, errors = selector.load_map(path)
+    assert errors == []
+    assert test_map.data_readers_cover_children is expected
 
 
 @pytest.mark.parametrize(
