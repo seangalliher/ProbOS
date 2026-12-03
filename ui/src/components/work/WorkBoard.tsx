@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, DragEvent } from 'react';
 import { useStore } from '../../store/useStore';
+import { navigate } from '../../navigation/navigate';
 import type { WorkItemView, WorkItemTemplateView, ValueProvenanceView } from '../../store/types';
 import {
   WORK_ITEM_BUCKETS, WORK_ITEM_BUCKET_CAPS, bucketKey, isScaffoldWorkItem, useWorkItemInterest,
@@ -245,7 +246,6 @@ export default function WorkBoard() {
   const assignWorkItem = useStore(s => s.assignWorkItem);
   const createFromTemplate = useStore(s => s.createFromTemplate);
   const fetchWorkTemplates = useStore(s => s.fetchWorkTemplates);
-  const openGroupChatThread = useStore(s => s.openGroupChatThread);
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<ColKey | null>(null);
@@ -861,7 +861,7 @@ export default function WorkBoard() {
                 <button type="button" style={originLink}
                   onClick={() => {
                     setDetailItemId(null); setDetailOwnedView(null); setOwnershipError(''); setOwnershipActions([]);
-                    openGroupChatThread(detailConversation.hostId, detailConversation.threadId);
+                    navigate({ kind: 'room', hostId: detailConversation.hostId, threadId: detailConversation.threadId });
                   }}>
                   Open conversation
                 </button>

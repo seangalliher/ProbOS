@@ -3,13 +3,15 @@
  * command palette (IntentSurface) and the forthcoming voice command of stations
  * (AD-946a) both consume this. Single source of truth = buildBridgeStations. */
 import type { CommandStation } from './stations';
+import type { Agent } from '../../store/types';
+import type { DestinationRef } from '../../navigation/destinations';
 
-/** A flat, runnable launch derived from the station registry. */
+/** A flat, runnable launch. */
 export interface PaletteCommand {
-  id: string;        // stable: the action.id, or `${stationId}:expand` for an onExpand launch
+  id: string;        // stable: the action.id, `${stationId}:expand` for an onExpand launch, or `crew-room:${agentId}` for a crew room
   label: string;     // what the Captain reads / what Enter runs
   station: string;   // the station title (grouping + the front of the match haystack)
-  run: () => void;   // the registry invoke (action.onInvoke or station.onExpand)
+  run: () => void;
 }
 
 /** Flatten the registry: a station contributes its discrete ACTIONS when it has
@@ -30,6 +32,32 @@ export function buildPaletteCommands(stations: CommandStation[]): PaletteCommand
         run: st.onExpand,
       });
     }
+  }
+  return out;
+}
+
+/** AD-1308: every crew member as a palette entry (`>` plus a callsign), for the
+ *  caller to list after the station launches. Pure: the caller binds `open`
+ *  (navigate). Sorted by callsign, then id; one entry per callsign, the first in
+ *  that order kept (the @-picker also lists each callsign once). */
+export function buildCrewPaletteCommands(
+  agents: Iterable<Agent>,
+  open: (ref: DestinationRef) => unknown,
+): PaletteCommand[] {
+  const crew = Array.from(agents)
+    .filter((a) => a.isCrew && a.callsign)
+    .sort((a, b) => a.callsign.localeCompare(b.callsign) || a.id.localeCompare(b.id));
+  const seen = new Set<string>();
+  const out: PaletteCommand[] = [];
+  for (const a of crew) {
+    if (seen.has(a.callsign)) continue;
+    seen.add(a.callsign);
+    out.push({
+      id: `crew-room:${a.id}`,
+      label: a.callsign,
+      station: 'Crew',
+      run: () => { open({ kind: 'crew', agentId: a.id }); },
+    });
   }
   return out;
 }

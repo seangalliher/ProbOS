@@ -21,6 +21,7 @@
 import { useEffect, useState, useRef, useCallback, type ReactElement } from 'react';
 import { liveReadFence } from '../../store/liveReadFence';
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
+import { navigate } from '../../navigation/navigate';
 import type { Agent } from '../../store/types';
 import { AgentAvatarBadge } from '../AgentAvatarBadge';
 import { UserPlus, Close } from '../icons/Glyphs';
@@ -82,9 +83,6 @@ export default function ChatsPanel(): ReactElement | null {
   const open = useStore((s) => s.chatsOpen);
   const close = useStore((s) => s.closeChats);
   const agents = useStore((s) => s.agents);
-  // AD-937: open a chat row via the group override so a group never clobbers
-  // the host's single threadIdByAgent 1:1 slot (the 1:1 stays reachable).
-  const openGroupChatThread = useStore((s) => s.openGroupChatThread);
   // AD-938: hydrate the opened thread into chatThreads so GroupChatHeader /
   // MeetingView / the meetingActive selector (all read chatThreads.get(id))
   // resolve, and the thread-keyed transcript can load on open.
@@ -375,7 +373,7 @@ export default function ChatsPanel(): ReactElement | null {
     // AD-938: hydrate the thread first so its header/participants/meeting flag
     // resolve and ProfileChatTab can load the real transcript for this thread.
     setChatThread(fresh);
-    openGroupChatThread(host, fresh.id);
+    navigate({ kind: 'room', hostId: host, threadId: fresh.id });
     close();
   }
 

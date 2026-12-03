@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useStore } from './store/useStore';
 import { applyDeepLinkView } from './deepLinkView';
+import { applyCrewDeepLink } from './navigation/destinations';
 import { CognitiveCanvas } from './components/CognitiveCanvas';
 import { FullKanban } from './components/bridge/FullKanban';
 import { FullSystem } from './components/bridge/FullSystem';
@@ -92,6 +93,10 @@ export default function App() {
   useEffect(() => {
     applyDeepLinkView(window.location.hash, { store: useStore, settings: useSettingsStore });
   }, []);
+
+  /* AD-1308 S1: `#view=crew&agent=<id>` opens that crew member's room once the roster has arrived
+   * (S1-D3). The legacy `#view=` reader above ignores `crew`. The effect returns the reader's cleanup. */
+  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);
 
   /* AD-733c-7-5: arm/disarm the browser-side Silero VAD loop in sync
    * with the snapshot toggle. Solo-Captain deployments (default

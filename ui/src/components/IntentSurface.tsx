@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import { useStore } from '../store/useStore';
+import { navigate } from '../navigation/navigate';
 import type { SelfModProposal, BuildProposal, BuildFailureReport, ArchitectProposalView, Agent, ChatAttachment } from '../store/types';
 import { speakResponse, stripMarkdownForSpeech } from '../audio/voice';
 import { startListening, stopListening, isSpeechRecognitionSupported } from '../audio/speechInput';
@@ -24,7 +25,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { BridgePanel } from './BridgePanel';
 import { BridgeLauncher } from './bridge/BridgeLauncher';
 import { buildBridgeStations, useOperationsWorkItemCount } from './bridge/stations';
-import { buildPaletteCommands, matchPaletteCommands, type PaletteCommand } from './bridge/paletteCommands';
+import { buildPaletteCommands, buildCrewPaletteCommands, matchPaletteCommands, type PaletteCommand } from './bridge/paletteCommands';
 import { CommandPalette } from './CommandPalette';
 import { ViewSwitcher } from './ViewSwitcher';
 import { deriveBridgeState } from './glass/ContextRibbon';
@@ -137,12 +138,16 @@ export function IntentSurface() {
   const wardRoomUnread = useStore((s) => s.wardRoomUnread);
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const totalUnread = Object.values(wardRoomUnread ?? {}).reduce((sum, n) => sum + n, 0);
-    return buildPaletteCommands(buildBridgeStations({
-      dmChannelCount: (wardRoomDmChannels ?? []).length,
-      workItemCount,
-      totalUnread,
-    }));
-  }, [wardRoomDmChannels, workItemCount, wardRoomUnread]);
+    return [
+      ...buildPaletteCommands(buildBridgeStations({
+        dmChannelCount: (wardRoomDmChannels ?? []).length,
+        workItemCount,
+        totalUnread,
+      })),
+      // AD-1308 S1: crew destinations after every station command (S1-D4), so existing indices hold.
+      ...buildCrewPaletteCommands(agentsMap.values(), navigate),
+    ];
+  }, [wardRoomDmChannels, workItemCount, wardRoomUnread, agentsMap]);
 
   /* ── consume pending char from global keydown ── */
   useEffect(() => {
