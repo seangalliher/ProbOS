@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1202 slice 1b -- Toggle, Field and pending; the Bridge exemplar complete (2026-12-03, #1142)
+
+- *Scope.* `ui/src/components/ui/{Toggle,Field}.tsx` (new), `Button.tsx` (`pending`), `tokens.ts` (one label colour), the seven `bridge/*` bodies, the converted-areas guard (with the F5 comment repair of 1a) and the stations spec `ui/e2e/ad1202-bridge-stations.spec.ts`. UI only. Contract `prompts/ad-1202-s1b-the-bridge-stations.md` (D-numbers below are its own).
+- *D17.* On/off settings are switches (`role="switch"`, `aria-checked`) named by their visible label; the name is required by type.
+- *D18.* One labelled-field primitive, the stacked `Field`; rows whose label sits beside the control keep their layout and use `useField`.
+- *D19.* An in-flight action stays focusable (`aria-disabled`, `aria-busy`) instead of native `disabled`: `pending` stays on Shutdown, DM Search, the notification Open, Pre-clear and Undo (Retry has it but unmounts on activation, F41), and native `disabled` is kept where a test reads it.
+- *D20.* Shutdown confirms in place: the first activation arms, the second posts, and Escape takes back an armed confirm without closing the Bridge; blur disarms at once, `pending` covers the request, and the request is byte-identical. The reason's label is "Reason (optional)", inside a group named Shutdown, because six pins find the button by the text `/SHUTDOWN/i`.
+- *D21.* The voice picker is a native select over the browser's voices, for browser speech, and the volume is a native range, both always visible in the Engineering station's Environment; no server voice list is called, and per-agent server voices are chosen in the profile (AD-738f S2 D9), not here.
+- *Toggle clears aria-pressed at run time.* The props type omits it, but a type cannot stop a hyphenated JSX attribute, so `Toggle` sets `aria-pressed` to undefined after the spread.
+- *The browser proves names with the browser's computation.* The first version of browser test 4 scanned DOM text, which counts `aria-hidden` text that the accessible-name computation drops; the test now asserts `toHaveAccessibleName` for every control and keeps the scan only for the report, the named-control list and the placeholder-only restriction (Playwright's computation accepts a placeholder).
+- *Escape's two guards back each other up.* The armed Shutdown calls `preventDefault` and `stopPropagation`, and the Bridge's bubbling handler reads `defaultPrevented`, so removing either one alone leaves the Bridge open: the browser campaign removed `preventDefault` and the Bridge stayed open in Chromium, and the jsdom campaign removed `stopPropagation` with the same result. Only the jsdom case 6.4-3, which reads `defaultPrevented` itself, fails when `preventDefault` alone is removed (follow-up F57(e)).
+
 ### AD-1308 slice 1 -- destinations are identities, opened through existing initializers (2026-12-03, #1363)
 
 - *Scope.* `ui/src/navigation/{destinations,navigate}.ts` (new); the eight opener call sites (both orbs, the roster, New chat in two places, Chats, the Work Board and the Bridge notification card); the command palette; the `App.tsx` deep link; `AgentProfilePanel`'s focus lifecycle and heading; and the isolated spec pair `playwright.ad1308.config.ts` and `vite.ad1308.config.ts` with `e2e/ad1308-crew-room.spec.ts`. Contract `prompts/ad-1308-s1-the-crew-room-first-destination.md` (S1-D numbers below are its own).

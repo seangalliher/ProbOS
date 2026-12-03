@@ -5,6 +5,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — amended for AD-738f S2 D9 (the Bridge voice select stays the browser-voice picker; S2 does not replace its source) and S2 D8 (`getServerPiperVoices` renamed `getServerVoiceCatalogue`). Changes listed in section 25a.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — refreshed against AD-1202 1a as merged (`54505c33`) and AD-1308 slice 1 (`570c7446`): anchors, M0 checks 1 and 3, the slice 1 guard as a pin. Changes listed in section 25b.
+**Amended by:** the HXI-lane orchestrator and a Builder (GitHub Copilot, Claude Sonnet 5.5), 2026-12-03 — after the build and its reviews: the mutation record (section 14), the audit evidence (section 15) and corrections to statements the build showed to be wrong or incomplete (sections 13, 18, 22, D19, D20, 6.4-8, 6.7 and section 5). Changes listed in section 25c.
 
 | | |
 |---|---|
@@ -66,8 +67,8 @@ Numbering continues 1a's D1 to D16.
 |---|---|---|
 | D17 | **`Toggle` contract** (4.2): a `Button` with `role="switch"` and `aria-checked`; `checked` plus `onCheckedChange(next)`; a name is **required by type**, from `aria-labelledby` (a `useField` spread) or `aria-label`, never both; no `aria-pressed`. Native Enter and Space toggle. | APG switch: role `switch`, `aria-checked`, Space (Enter optional), a label that does not change with state. The Environment rows have a stable visible label to point at. |
 | D18 | **`Field` contract** (4.3): stacked, in DOM order label, control, description, error. A render prop hands the control `{ id, aria-labelledby, aria-describedby?, aria-invalid?, data-hxi-focus }`; the label is a real `<label htmlFor>` with the `useField` id. Rows whose label sits beside the control keep their layout and use `useField` directly. | One labelled-field primitive (#1142 item 2) without moving any inline row. The real `<label>` gives click-to-focus on the stacked fields. |
-| D19 | **`Button` `pending`** (4.1): `aria-disabled="true"`, `aria-busy="true"`, `cursor: wait`; stays focusable and in the Tab order; activation (click, Enter, Space) does not call `onClick` and is `preventDefault`ed. `disabled` stays native and wins. Consumers: Shutdown, DM Search, notification Open, Retry, Pre-clear, Undo. **Not** used where a pin reads native `disabled`: Refresh service status (`FullSystem.test.tsx:248`), Previous/Next faults (`BridgeFaults.test.tsx:309,313`). | #1142 acceptance line 2 ("disabled/pending"). A native-disabled button that holds focus drops it to `body`; `pending` keeps it. React Aria's `isPending` makes the same choice ("remain focusable, but are otherwise disabled"). |
-| D20 | **Shutdown flow**: first activation arms (CONFIRM), second posts. While armed, Escape on the button disarms and is `preventDefault`ed and stopped, so the Bridge stays open (1a's lifecycle ignores a handled Escape, `overlay.ts` `onKeyDown`); unarmed, Escape is not handled there and closes the Bridge as today. Blur disarms at once (the 200 ms timer goes). `pending` while the POST is in flight. The request (URL, method, header, body `{ reason }`) is byte-identical. The reason is a stacked `Field` labelled **"Reason (optional)"** inside `role="group" aria-label="Shutdown"`. No `useOverlayLifecycle`: nothing opens or closes. | The label must not contain "shutdown": five pins find the button with `findByText(/SHUTDOWN/i)` (`stations.test.tsx:147,162,183`, `WorkStateReconciliation.issue1375.test.tsx:785,913`), and a second text match would make them throw. The group carries the context through an attribute, which `getByText` does not read. |
+| D19 | **`Button` `pending`** (4.1): `aria-disabled="true"`, `aria-busy="true"`, `cursor: wait`; stays focusable and in the Tab order; activation (click, Enter, Space) does not call `onClick` and is `preventDefault`ed. `disabled` stays native and wins. Consumers: Shutdown, DM Search, notification Open, Retry, Pre-clear, Undo. Retry has it too but unmounts on activation, so it never shows it (F41). **Not** used where a pin reads native `disabled`: Refresh service status (`FullSystem.test.tsx:248`), Previous/Next faults (`BridgeFaults.test.tsx:309,313`). | #1142 acceptance line 2 ("disabled/pending"). A native-disabled button that holds focus drops it to `body`; `pending` keeps it. React Aria's `isPending` makes the same choice ("remain focusable, but are otherwise disabled"). |
+| D20 | **Shutdown flow**: first activation arms (CONFIRM), second posts. While armed, Escape on the button disarms and is `preventDefault`ed and stopped, so the Bridge stays open (1a's lifecycle ignores a handled Escape, `overlay.ts` `onKeyDown`); unarmed, Escape is not handled there and closes the Bridge as today. Blur disarms at once (the 200 ms timer goes). `pending` while the POST is in flight. The request (URL, method, header, body `{ reason }`) is byte-identical. The reason is a stacked `Field` labelled **"Reason (optional)"** inside `role="group" aria-label="Shutdown"`. No `useOverlayLifecycle`: nothing opens or closes. | The label must not contain "shutdown": six pins find the button with `findByText(/SHUTDOWN/i)` (`stations.test.tsx:147,162,183`, `WorkStateReconciliation.issue1375.test.tsx:785,913`, `ApprovalsInBridge.test.tsx:199`), and a second text match would make them throw. The group carries the context through an attribute, which `getByText` does not read. |
 | D21 | **D4 as built**: both controls live in the Engineering station's Environment body, always visible, each under its switch. Volume: `Field` "Ambient volume", a native range, `aria-valuetext` "NN%", the percentage shown beside it. Voice: `Field` "Voice", description "Used for browser speech.", a native `<select>` of the browser voices (`getAvailableVoices`), refreshed on `speechSynthesis` `voiceschanged`; the current choice from `getCurrentVoiceName()`; choosing calls `setPreferredVoiceName(name)` and, when voice output is on, `speakResponse('Voice selected')` as today. No voices: the select is disabled with one option "No browser voices". **The data source is not changed**: no server voice list is called (`getServerPiperVoices`, renamed `getServerVoiceCatalogue` by AD-738f S2 D8). The select stays the browser-voice picker after AD-738f S2: S2's per-agent server-voice picker is the profile's (`ProfileInfoTab.tsx`) and does not touch this select or its options (S2 D9). | The preferred name feeds the browser speech path only (`voice.ts:1184-1186`), so the description says that and no more. A server voice id (Piper or Kokoro) here would match no browser voice and break the browser fallback (S2 D9). |
 | D22 | **Guard additions**: the seven files appended; `Toggle` and `Field` join the import list the vacuous check accepts; a `controlFree` kind for `BridgeKanban.tsx` (no primitive import required; any raw control fails; no allowlist entry may name it); six allowlist entries, one per named native field, matched by a snippet that sits **on the token's line** (`{...reasonControl}`, `{...volumeControl}`, `{...voiceControl}`, `{...dmRank.controlProps}`, `{...playRank.controlProps}`, `{...search.controlProps}`); an entry that matches zero tokens (1a's stale rule) or **more than one** token fails. | `BridgeKanban` has no control, so 1a's "imports a primitive" rule would fail it vacuously; it still must stay control-free. One-token matching stops an entry from silently admitting a later second raw field. |
 | D23 | **No new open/close surface.** The voice popup is removed, not migrated; 1b adds no `useOverlayLifecycle` consumer. | The native select's popup is the browser's. |
@@ -272,6 +273,7 @@ Imports: `Button`, `IconButton`, `Field` from `../ui/...`, `size` from `../ui/to
 - After the voice row: `Field label="Voice" description="Used for browser speech." style={{ marginBottom: 8 }}` holding `<select {...voiceControl}` (one line) with style `FIELD_SELECT_STYLE`:
   - `const [voices, setVoices] = useState(() => getAvailableVoices());` and `const [voiceName, setVoiceName] = useState(() => getCurrentVoiceName());`
   - An effect: when `'speechSynthesis' in window`, add a `voiceschanged` listener on `window.speechSynthesis` that sets both from `getAvailableVoices()` and `getCurrentVoiceName()`; remove it on unmount.
+  - Before 1b, `getAvailableVoices()` ran only after a right-click had opened the picker (`showVoicePicker` was false at start); it now runs at mount, so every suite that opens Engineering calls it. `voice.ts:1249-1250` returns `[]` when `speechSynthesis` is absent, so the call is guarded in jsdom.
   - Options (one `useMemo`, commented exactly `// The browser's voice for browser speech (findPreferredVoice). Server voices (Piper, Kokoro) are chosen per crew member in the profile (AD-738f S2 D9).`, the wording AD-738f S2's section 9.6 writes, so 9.6 finds nothing to change): each voice `{ value: v.name, label: v.name.replace(/ - English.*$/, '') + (v.name.includes('Online (Natural)') ? ' (natural)' : v.name.includes('Online') ? ' (online)' : '') }`; when `voiceName` is not among them and is not `'Default'`, it is prepended as `{ value: voiceName, label: voiceName }`.
   - No voices: `disabled` select with one option `No browser voices` (value `''`).
   - `onChange`: `setPreferredVoiceName(value); setVoiceName(value); if (voiceEnabled) speakResponse('Voice selected');`
@@ -353,7 +355,7 @@ Harness: `<BridgePanel open onClose={onClose} />` with a `transport` stub shaped
 5. `Refresh service status and the thread lock are icon buttons with centred glyphs` (names, `title`s, inline `text-align: center`, Refresh `width/height: 28px`; the lock's PATCH unchanged).
 6. `Communications: both rank selects and the search box are named by their visible labels; Search is pending while a search runs and keeps focus` (a second click sends no second archive read).
 7. `Faults: the row is a disclosure that names its evidence only while it is rendered; Refresh is an icon button; Previous and Next keep native disabled`.
-8. `every M2 control is a shared primitive and every M2 field is named` (each `button` in the System, Communications and Faults bodies and the footer: `type="button"`, `data-hxi-focus`, inline `min-width`/`min-height` `24px`; each `input`/`select`: non-empty accessible name, `data-hxi-focus`, inline `min-height: 24px`).
+8. `every M2 control is a shared primitive and every M2 field is named` (each `button` in the System, Communications and Faults bodies and the footer (the `BridgeShutdown` group, mounted at `BridgePanel.tsx:562`): `type="button"`, `data-hxi-focus`, inline `min-width`/`min-height` `24px`; each `input`/`select`: non-empty accessible name, `data-hxi-focus`, inline `min-height: 24px`).
 
 ### 6.5 `ui/src/components/bridge/__tests__/BridgeEnvironmentFeed.ad1202.test.tsx` (new, 9)
 Harness: `BridgeEnvironment` alone for 1-4 (mocks as `BridgeEnvironment.test.tsx:6-22`, copied as that file stands at `HEAD`: its server-list mock key is `getServerPiperVoices` before AD-738f S2 Part B and `getServerVoiceCatalogue` after); `<BridgePanel open />` with seeded `agentTasks` (one `requires_action`, `working`) and `notifications` (one `action_required` with a pre-clear `action_url` and a `suggested_action`, id `'a'.repeat(64)`) for 5-9.
@@ -381,7 +383,7 @@ Harness: `BridgeEnvironment` alone for 1-4 (mocks as `BridgeEnvironment.test.tsx
 | same `:101-106` | no emoji | holds: option suffixes are text |
 | `bridge/FullSystem.test.tsx:246-248,266,302,325` | `getByRole('button', { name: 'Refresh service status' })`, `toBeDisabled()` | holds: `aria-label` from `label`; native `disabled` kept (D19) |
 | `bridge/__tests__/BridgeFaults.test.tsx:22-23,73,309,313` | row by summary name; `Refresh fault reports`; `Faults (1)` parent; `toBeDisabled` | holds: names unchanged; native `disabled` kept |
-| `bridge/__tests__/stations.test.tsx:147,162,183`, `__tests__/WorkStateReconciliation.issue1375.test.tsx:785,913` | `findByText(/SHUTDOWN/i)` must find exactly one element | holds: the label is "Reason (optional)" and the group name is an attribute (D20) |
+| `bridge/__tests__/stations.test.tsx:147,162,183`, `__tests__/WorkStateReconciliation.issue1375.test.tsx:785,913`, `approvals/__tests__/ApprovalsInBridge.test.tsx:199` | `findByText(/SHUTDOWN/i)` must find exactly one element | holds: the label is "Reason (optional)" and the group name is an attribute (D20) |
 | `WorkStateReconciliation.issue1375.test.tsx:813-826,1214-1220` | Kanban testids and groups; `Open room context: …`, one `status` | holds: Kanban untouched; name and status unchanged |
 | `bridge/__tests__/BridgeNotifications.test.tsx` (whole), `.preClear.test.tsx:76,150,186`, `.issue1414.test.tsx` | names, testids, one `status`, `toBeEnabled`, click propagation, `?raw` emoji (`:11,112`) | holds: no `disabled` is asserted on the pending controls; `toBeEnabled` passes (pending sets no `disabled`); handlers byte-identical. Since AD-1308 slice 1 these suites are also the proof of the notification's `navigate({ kind: 'room' })` path (`navigationPaths.ad1308.test.tsx:4-5`), so they pass unedited |
 | `navigation/__tests__/singleEntry.guard.ad1308.test.ts:9-12,34-50` (AD-1308 slice 1) | every non-test `src` file by `?raw`, the seven Bridge files and the new primitives included; fails on `.openAgentProfile`, `.openGroupChatThread` or a bare call outside `useStore.ts` and `destinations.ts`; its premise lists `bridge/BridgeNotifications.tsx` (`:41`) | holds: 1b adds no reader or caller and moves no file; runs in M3's gate |
@@ -495,6 +497,8 @@ Commands from `ui/` in the **build worktree** only, Node 22.23.5, Vitest with `-
 | **M4** guard, comments, browser | Changed: `components/ui/__tests__/convertedAreas.guard.test.ts`, `ui/playwright.ad1202.config.ts` (one line), `components/BridgePanel.tsx`, `components/approvals/__tests__/ApprovalsKeyboard.bf724.test.tsx`, `components/__tests__/StationRowsKeyboard.bf725.test.tsx` (comments only). New: `ui/e2e/ad1202-bridge-stations.spec.ts`. | `npx vitest run src/components/ui/__tests__/convertedAreas.guard.test.ts src/components/approvals/__tests__/ApprovalsKeyboard.bf724.test.tsx src/components/__tests__/StationRowsKeyboard.bf725.test.tsx src/__tests__/App.bf710.test.tsx --maxWorkers=2` (5 min); `npx playwright test -c playwright.ad1202.config.ts` (workers 1; 20 min; 1a's 15 runs plus 15); `npx playwright test -c playwright.ad1207.config.ts` (15 min); `npx playwright test -c playwright.issue1369.config.ts` (15 min); then `npm run build` once (10 min) | green; escapes and browser errors empty; the build writes only the worktree's `ui/dist` | 140 calls |
 | **M5** mutations, audit, trackers | Changed: `PROGRESS.md`, `DECISIONS.md`; the ledger pair via `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, then `--check`. | section 14 against the M4 tree; section 15 | every mutant killed or explained; every audit row evidenced | 90 calls |
 
+M4 was built and reviewed in two parts: M4a (the guard, the config line and the F5 comments) and M4b (the browser spec), committed separately.
+
 **M0 checks (from the repository root; any failure stops the build):**
 1. `<1a>` is `54505c33` (PR #2036's merge; `git log --grep "#1142"` finds only 1a's branch commits, not the merge): `git merge-base --is-ancestor 54505c33 HEAD` succeeds. `git log --oneline --merges --grep "pull request #2038" -n 1` names AD-1308 slice 1's merge (`<s1>`; for a squash merge, the commit whose subject ends `(#2038)`). No `<s1>`: stop (1b is verified against slice 1's tree).
 2. `git diff --stat be749176 <1a> -- ui/src/components/bridge/BridgeSystem.tsx ui/src/components/bridge/BridgeCommunications.tsx ui/src/components/bridge/BridgeEnvironment.tsx ui/src/components/bridge/BridgeCards.tsx ui/src/components/bridge/BridgeNotifications.tsx ui/src/components/bridge/BridgeFaults.tsx ui/src/components/bridge/BridgeKanban.tsx ui/src/audio/voice.ts ui/src/audio/soundEngine.ts ui/src/__tests__/BridgeEnvironment.test.tsx ui/src/components/bridge/FullSystem.test.tsx ui/e2e/_helpers.ts ui/package.json ui/package-lock.json` is **empty**.
@@ -520,7 +524,7 @@ Record the base tree and each file's sha256. A later candidate whose files match
 | 6 | `Field.tsx` | drop `htmlFor` and `aria-labelledby` | 6.3-1, 6.3-2, 6.4-1, spec 4 |
 | 7 | `Field.tsx` | drop `aria-describedby` | 6.3-3, 6.5-3 |
 | 8 | `Field.tsx` | label rendered after the control | 6.3-5 |
-| 9 | `BridgeSystem.tsx` | Escape while armed not `preventDefault`ed | 6.4-3, spec 2 |
+| 9 | `BridgeSystem.tsx` | Escape while armed not `preventDefault`ed | 6.4-3 |
 | 10 | `BridgeSystem.tsx` | Escape handled while unarmed | 6.4-3 |
 | 11 | `BridgeSystem.tsx` | blur no longer disarms | 6.4-2 |
 | 12 | `BridgeSystem.tsx` | `pending={false}` | 6.4-4, spec 2 |
@@ -540,22 +544,74 @@ Record the base tree and each file's sha256. A later candidate whose files match
 | 26 | guard | one-token rule skipped | 6.6-3 |
 | 27 | `tokens.ts` | `label: '#8888a1'` | `tokens.test.ts` set test |
 
+Notes. Row 9: browser test 2 does not kill it, so its cell now names 6.4-3 only. `BridgeSystem.tsx` calls `event.stopPropagation()` as well as `event.preventDefault()` on the armed Escape, and the Bridge's `onKeyDown` is a bubbling React handler, so with `preventDefault` removed the key still never reaches it and the Bridge stays open in Chromium; the converse mutant (`stopPropagation` removed, `preventDefault` kept) is equivalent for the mirror reason, because the Bridge reads `defaultPrevented`. Only case 6.4-3, which reads `defaultPrevented` itself, tells the two apart. Row 6 in the browser: the first whole-file run was killed by the runner's wall (the mutant makes tests 2 and 3 wait out their 60 s timeouts in every project) and was not counted; the row was re-run on test 4 alone and fails there, at the accessible-name assertion, in all three projects. The build-time campaigns (each milestone's own rows plus extras; 122 mutant runs in all) left six survivors besides row 9, all recorded: the `Field` label's `fontSize` is pinned by no case (three runs of one mutant; follow-up F57(b)); a `div` around the `Toggle`'s button changes no case (F57(a)); `stopPropagation` removed from the armed Escape (the equivalent above); and Retry never pending, which cannot be observed because Retry unmounts on activation (F41).
+
+**Campaign of record (2026-12-03).** Run on the final tree of slice 1b, in clean exports with a copied install: the Vitest rows on `refs/review/hxi1b-m4b-r1` and the browser rows on `refs/review/hxi1b-m4b-r2`. The two differ only in the browser spec (r2 is the reviewed spec of M4b's commit `9a207193`, root tree `52501fdc4e818809cfc8bebf28c06734a8b593bf`, parent `4a04bdf3`); the product files and unit tests of both are byte-equal to those of the M4a commit `4a04bdf3`. Every row is one or two exact-string edits applied to the export, run through the capped runner, and restored and hash-verified afterwards (0 restore failures). The Vitest rows ran with `--maxWorkers=1`: the M1 rows over `src/components/ui` plus the two new Bridge test files, the others over the file or files that carry the named cases. The browser rows ran `npx playwright test -c playwright.ad1202.config.ts --workers=1` on the spec, in all three projects (390, 768 and 1440 px; row 6 on test 4 alone, because its mutant makes tests 2 and 3 wait out their 60 s timeouts in every project and a whole-file run hit the runner's 300 s wall). A row is killed when the named command fails; a run killed by a limit is never counted.
+
+| # | Mutant (contract row) | Vitest killers | Browser killers (3 projects each) |
+|---|---|---|---|
+| 1 | `Button.tsx`: `pending` still calls `onClick` | 6.1-2, 6.1-3, 6.4-4, 6.4-6, 6.5-7, 6.5-8 | spec 2 |
+| 2 | `Button.tsx`: `pending` renders native `disabled` | 6.1-1, 6.4-4, 6.4-6, 6.5-7, 6.5-8 | n/a |
+| 3 | `Button.tsx`: no `aria-busy` when pending | 6.1-1, 6.1-4, 6.4-4, 6.4-6, 6.5-7, 6.5-8 | spec 2, spec 5 |
+| 4 | `Toggle.tsx`: `aria-pressed` instead of `role="switch"` and `aria-checked` | 6.2-1 to 6.2-8, 6.5-1 to 6.5-3, 6.5-9 | spec 1, spec 3 |
+| 5 | `Toggle.tsx`: `onCheckedChange(checked)` | 6.2-2, 6.5-1, 6.5-3 | n/a |
+| 6 | `Field.tsx`: drop `htmlFor` and `aria-labelledby` | 6.3-1 to 6.3-4, 6.3-7, 6.4-1, 6.4-4, 6.4-8, 6.5-2 to 6.5-4, 6.5-9 | spec 4 |
+| 7 | `Field.tsx`: drop `aria-describedby` | 6.3-3, 6.3-6, 6.5-3 | n/a |
+| 8 | `Field.tsx`: label rendered after the control | 6.3-5 | n/a |
+| 9 | `BridgeSystem.tsx`: Escape while armed not `preventDefault`ed | 6.4-3 | SURVIVED: no test fails (see the notes) |
+| 10 | `BridgeSystem.tsx`: Escape handled while unarmed | 6.4-3 | n/a |
+| 11 | `BridgeSystem.tsx`: blur no longer disarms | 6.4-2 | n/a |
+| 12 | `BridgeSystem.tsx`: `pending={false}` | 6.4-4 | spec 2 |
+| 13 | `BridgeSystem.tsx`: body without `reason` | 6.4-4 | spec 2 |
+| 14 | `BridgeSystem.tsx`: the reason label says "Shutdown reason" | 6.4-1, 6.4-4, the `SHUTDOWN` pins in `stations.test.tsx` and `WorkStateReconciliation.issue1375.test.tsx` | n/a |
+| 15 | `BridgeCommunications.tsx`: drop `dmRank.controlProps` | 6.4-6, 6.4-8 | spec 1, spec 4 |
+| 16 | `BridgeFaults.tsx`: row `controls` omitted | 6.4-7 | n/a |
+| 17 | `BridgeEnvironment.tsx`: volume back behind a `showVolume` flag | 6.5-2, 6.5-9 | spec 1, spec 3, spec 4 |
+| 18 | `BridgeEnvironment.tsx`: `voiceschanged` listener not removed | 6.5-4 | n/a |
+| 19 | `BridgeEnvironment.tsx`: `speakResponse` called with voice output off | 6.5-3 | n/a |
+| 20 | `BridgeCards.tsx`: Approve without `textAlign: 'center'` | 6.5-6 | spec 1 |
+| 21 | `BridgeCards.tsx`: body without `id={bodyId}` | 6.5-5 | n/a |
+| 22 | `BridgeNotifications.tsx`: Open uses `disabled={loading}` | 6.5-7 | n/a |
+| 23 | `BridgeNotifications.tsx`: `CARD_SECONDARY` without `fontSize` | 6.5-6 | spec 1 |
+| 24 | `BridgeNotifications.tsx`: the Open control wrapped in a `div` | 6.5-7, 1a's `BridgeShell.ad1202.test.tsx` #1373 source check | spec 5 |
+| 25 | guard: `controlFree` check skipped | 6.6-2 | n/a |
+| 26 | guard: one-token rule skipped | 6.6-3 | n/a |
+| 27 | `tokens.ts`: `label: '#8888a1'` | the `tokens.test.ts` set test | n/a |
+
+Result: 27 contract rows, 27 killed by at least one Vitest case, and in every row the Vitest cases that section 14 names failed. 12 of those rows were also run in the browser: 11 killed, 1 survived. Every one of the 27 rows is killed by at least one named test.
+
+SHA-256 of each mutated file at the final tree:
+
+| File | sha256 |
+|---|---|
+| `ui/src/components/bridge/BridgeCards.tsx` | `a5c01e2fbefc4625e69ba4489f4689c2be54b9847c259bf154d33633bd994e6a` |
+| `ui/src/components/bridge/BridgeCommunications.tsx` | `068ec2a429345a101e9145bf640d16cc8f8817b065cd683cd396d80302530e93` |
+| `ui/src/components/bridge/BridgeEnvironment.tsx` | `a9cec2993942b0fc2db93076c687dfe5ff193eb9a37fa01c17042f7cb1c9b759` |
+| `ui/src/components/bridge/BridgeFaults.tsx` | `453b13268588aa3b1aa8c49a638f7794f69a83ce93259165233c375a0ed7ce65` |
+| `ui/src/components/bridge/BridgeNotifications.tsx` | `80f71214d44480bb0cfa0e28fcc340f77845fa3d6383f126d107c59e22914e88` |
+| `ui/src/components/bridge/BridgeSystem.tsx` | `7c3425717b515fc633c1a277036b995977aa49beb5086a532ff5c93593d6482f` |
+| `ui/src/components/ui/Button.tsx` | `d3401c0b2be111f0d205515c0cf0bb43e84b982dc3cdc3ea264af70e1289437f` |
+| `ui/src/components/ui/Field.tsx` | `f2ba1a32c2670c9a7407093a44b65763626f52b9f0ce93a7de4af2ba7005f76a` |
+| `ui/src/components/ui/Toggle.tsx` | `23f0c94234ebad8b62d5f5ccd591bec8e2be4871c94208903803f9a02ce5feaf` |
+| `ui/src/components/ui/__tests__/convertedAreas.guard.test.ts` | `8f38a792ed4c57e551c0cb4f0c77e92dee67428a1c6e5d7e287d6449188266c4` |
+| `ui/src/components/ui/tokens.ts` | `e9a1439bce4f25327e1fe8f85865d6ddbc13112abbf216ee048efdb3abd68062` |
+
 ---
 
 ## 15. Section audit (the Builder fills the evidence column)
 
 | Section | Delivered by | Proven by |
 |---|---|---|
-| 1 primitives | M1 | 6.1-6.3, `tsc -b`, tokens test |
-| 2 System | M2 | 6.4-1..5, 6.4-8, spec 2 |
-| 3 Communications | M2 | 6.4-6, 6.4-8, spec 4 |
-| 4 Faults | M2 | 6.4-7, `BridgeFaults.test.tsx`, `fault-visibility.spec.ts` |
-| 5 Environment | M3 | 6.5-1..4, `BridgeEnvironment.test.tsx`, spec 3 |
-| 6 Cards | M3 | 6.5-5, 6.5-6, `BuildQueueApprove.bf937.test.tsx` |
-| 7 Notifications | M3 | 6.5-7, 6.5-8, the three notification suites, 1a 6.7-11/12, spec 5 |
-| 8 guard | M4 | 6.6 |
-| 9 F5 comments | M4 | bf724, bf725, bf710 unchanged |
-| 10 browser | M4 | three Playwright runs, escapes empty |
+| 1 primitives | M1 | 6.1 (6 cases added to `Button.test.tsx`), 6.2 (8, `Toggle.test.tsx`), 6.3 (7, `Field.test.tsx`), the tokens set test (D25), `tsc -b` clean; mutation rows 1 to 8 and 27 |
+| 2 System | M2 | 6.4-1 to 6.4-5 and 6.4-8, browser test 2 (Shutdown); the six `SHUTDOWN` pins unchanged; mutation rows 9 to 14 |
+| 3 Communications | M2 | 6.4-6, 6.4-8, browser test 4 (the field-name scan); mutation row 15 |
+| 4 Faults | M2 | 6.4-7, `BridgeFaults.test.tsx`, `fault-visibility.spec.ts` (the ad1207 config: 4 passed); mutation row 16 |
+| 5 Environment | M3 | 6.5-1 to 6.5-4, `BridgeEnvironment.test.tsx`, browser test 3; mutation rows 17 to 19 |
+| 6 Cards | M3 | 6.5-5, 6.5-6, `BuildQueueApprove.bf937.test.tsx`, browser test 1; mutation rows 20 and 21 |
+| 7 Notifications | M3 | 6.5-7, 6.5-8, the three notification suites, 1a's 6.7-11 and 6.7-12, browser test 5; mutation rows 22 to 24 |
+| 8 guard | M4a | 6.6 (3 cases; 43 in the file); mutation rows 25 and 26 |
+| 9 F5 comments | M4a | `ApprovalsKeyboard.bf724`, `StationRowsKeyboard.bf725` and `App.bf710` pass with their assertions unchanged (comment-only edits; 80 passed with the guard) |
+| 10 browser | M4b | `npx playwright test -c playwright.ad1202.config.ts`: 30 passed (1a's 15 plus 15); the unchanged `ad1207` (4 passed) and `issue1369` (70 passed, 1 failed: the base's known `conversation-viewport.spec.ts:72`, follow-up F35a); escapes, sockets and browser errors empty after every test; `npm run build` exit 0 |
 
 ---
 
@@ -604,14 +660,14 @@ The ledger pair is regenerated by `scripts/gen_ad_ledger.py`, then `--check`. `d
 1. Each milestone's `npx vitest run … --maxWorkers=2` is green and `npx tsc -b` is clean.
 2. No existing assertion changes; the only existing-test edits are the `tokens.test.ts` constant (D25) and Section 9's comments.
 3. `npx playwright test -c playwright.ad1202.config.ts` passes both specs in all three projects; `escapedHttp`, `escapedSockets`, `browserErrors` empty.
-4. `-c playwright.ad1207.config.ts` and `-c playwright.issue1369.config.ts` pass unchanged.
+4. `-c playwright.ad1207.config.ts` passes (4) and `-c playwright.issue1369.config.ts` passes unchanged but for the base's one known failure: 70 passed, 1 failed, `conversation-viewport.spec.ts:72` (follow-up F35a; AD-1308 slice 1's record shows the same result at the base).
 5. Every 1b control is at least 24x24 CSS px; text-bearing `Button`s compute JetBrains Mono; the four overrides compute `text-align: center`.
 6. No `button`, `input`, `select`, `textarea` or switch in the open, fully expanded Bridge is unnamed or placeholder-only.
 7. Shutdown: one activation arms, Escape disarms and the Bridge stays open, a confirmed request is sent once with the typed reason, and the button is busy and focused while it runs.
 8. `BridgeNotifications.tsx:1-239` is byte-identical to `570c7446` (slice 1's change included); its three suites and 1a's 6.7-11/12 pass; spec 5 passes.
 9. The guard passes on the nine converted files with exactly six allowlist entries and fails its three self-tests' synthetic inputs.
 10. `npm run build` in the build worktree writes only that worktree's `ui/dist`.
-11. Every mutant in section 14 fails a named test, or its survival is explained.
+11. Every mutant in section 14 fails a named test, or its survival is explained. Row 9's survival in the browser is explained in section 14's notes.
 12. `scripts/gen_ad_ledger.py --check` passes.
 13. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -672,6 +728,8 @@ The ledger pair is regenerated by `scripts/gen_ad_ledger.py`, then `--check`. `d
 | F41 | Focus falls to `body` when a card control replaces itself: Pre-clear becomes Undo, Retry unmounts on activation, Mark read unmounts after the ack | `BridgeNotifications.tsx:298-340,346-355` | AD-1202 later slice |
 | F42 | The notification Open control holds block `div`s inside a button; left as is to keep the #1373 card stable | `BridgeNotifications.tsx:262-291` | with F41 |
 | F43 | Enter in the DM search box starts a second search while one runs (the button is pending; the box is not) | `BridgeCommunications.tsx:100` | AD-1202 later slice |
+| F57 | Seven test-pin gaps and nits found in review and by the campaigns: (a) no case pins `Toggle`'s "no wrapper" (a `div` around the button passes); (b) no case pins `FIELD_LABEL_STYLE` (`fontSize` 10 to 11 survives three runs); (c) no guard case needs a `Field`-only import; (d) the guard's scan-set pin names the seven `BRIDGE_FILES`, not all nine `CONVERTED` keys; (e) browser test 2 does not pin `preventDefault` on the armed Escape (`stopPropagation` already keeps the Bridge open; 6.4-3 kills it); (f) the `tokens.test.ts:24` comment cites pre-1b lines (`BridgeEnvironment.tsx:67`, `BridgeCommunications.tsx:41`; the section-label style that carries the colour is now at `BridgeEnvironment.tsx:83` and `BridgeCommunications.tsx:49`); (g) the comment at `ad1202-bridge-stations.spec.ts:525` narrates the next statements | the campaign rows r29, x23, p57b, r17 and b09; the M1, M4a and M4b review reports; `Toggle.test.tsx`, `Field.test.tsx`, `convertedAreas.guard.test.ts`, `ad1202-bridge-stations.spec.ts` | AD-1202 later slice |
+| F58 | The default `ui/playwright.config.ts` (`testDir ./e2e`, no `testMatch` or `testIgnore`) collects every isolated spec, and each fails in its setup there (`installIssue1369Isolation` wants an explicit `127.0.0.1` port). Pre-existing; no workflow runs it | `ui/playwright.config.ts`; `ui/e2e/_helpers.ts:125-128`; `ad1202-bridge-shell.spec.ts:159-161`; `ad1308-crew-room.spec.ts:137-141` | whoever next edits the config or adds an isolated spec |
 
 ---
 
@@ -895,6 +953,20 @@ CLAIM (new) no slice 1 test touches a 1b control: Grep "SHUTDOWN|Shutdown|Refres
 CLAIM (new) no production file in 1b's scope names the room initializers: Grep "openAgentProfile|openGroupChatThread|navigate\(" in ui/src/components/bridge, ui/src/components/ui, BridgePanel.tsx
   BridgeNotifications.tsx:195 navigate( only; BridgeNotifications.test.tsx:236-237 (a test; the guard excludes tests)   HOLDS
 ```
+
+### 25c. Amendments after the build and its reviews (2026-12-03)
+
+1. D19 and 6.5: Retry's `pending` can never show: `handleOpen` runs `setLoading(true); setMessage(null)` (`BridgeNotifications.tsx`), so Retry unmounts on activation (F41). 6.5 has no Retry case; the campaign extra "Retry is never pending" is an unreachable-path equivalent.
+2. D20 and 6.7: six pins, not five, find the Shutdown button with `findByText(/SHUTDOWN/i)`; `ApprovalsInBridge.test.tsx:199` was missing from the list. `stations.test.tsx:162` uses `getByText`; the other five use `findByText`.
+3. 6.4-8: "the footer" is the `BridgeShutdown` group mounted by `BridgePanel.tsx`, not a separate element.
+4. Section 5: the Voice select calls `getAvailableVoices()` at mount; before 1b it ran only after a right-click had opened the picker. It is guarded by `voice.ts` returning `[]` without `speechSynthesis`.
+5. Section 14 row 9: browser test 2 does not kill it (`stopPropagation` keeps the Bridge open); the cell names 6.4-3 only.
+6. Section 18 item 4: the issue1369 config is 70 passed, 1 failed, the base's known failure (F35a); the ad1207 config is 4 passed.
+7. Section 13: M4 was built as M4a and M4b.
+8. D25: the `tokens.test.ts:24` comment cites pre-1b lines (F57(f)).
+9. Section 9, test 4: "a non-empty accessible name" is asserted with Playwright's own computation (`toHaveAccessibleName`), after review showed that the first version's DOM-text scan also counted `aria-hidden` text; the scan stays for the report, the named-control list and the placeholder-only restriction, because Playwright's computation accepts a placeholder.
+10. 4.2: `Toggle` clears a caller's `aria-pressed` at runtime, because omitting it from the props type cannot stop a hyphenated JSX attribute.
+11. Follow-ups F57 and F58 are in section 22.
 
 ---
 
