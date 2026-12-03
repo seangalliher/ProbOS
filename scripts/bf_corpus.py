@@ -38,8 +38,9 @@ serially under the mutant (the nightly bisect's command), and the tree is
 restored. A case is ``hit-selected`` (the selection's files hold every expected
 node that failed), ``hit-fallback`` (the selector failed broad), ``miss`` (a
 selected run leaves out a failing expected node's file), ``oracle-lost`` (no
-expected node fails under the mutant at B), ``unappliable`` (an edit's search
-text is not in B exactly once) or ``error`` (the tool could not measure it).
+expected node fails under the mutant at B), ``unappliable`` (an edit's file is
+not in B or not UTF-8 text, or its search text is not in it exactly once) or
+``error`` (the tool could not measure it, a mutant it could not write included).
 
 The verdict is FAIL with any miss; else INSUFFICIENT with any error, with a
 problem the run recorded (a case's restore or the scratch's removal that
@@ -74,12 +75,16 @@ Usage::
     python scripts/bf_corpus.py --score --collection PATH [--map-store DIR | --map PATH]
 
 Exit codes: 0 pass or a clean check; 1 fail (a miss, or a check or
-declaration problem); 2 refused (a premise failed); 3 insufficient; 4 busy (the
-gate lock is held or another pytest runs). Nothing here writes GitHub state;
-only ``--declare`` writes a tracked file, and only a draft that is not pinned
-and fills every quota. Every other write goes to a new or empty log directory
-and a report path where nothing exists (``output_problems``), and every path a
-run hands to git or pytest is absolute (``path_problems``).
+declaration problem); 2 refused (a premise failed); 3 insufficient, or a run
+whose report could not be written (it is then printed whole on stdout); 4 busy
+(the gate lock is held or another pytest runs). Nothing here writes GitHub
+state; only ``--declare`` writes a tracked file (``write_manifest``), and only a
+draft that is not pinned and fills every quota. Every other write goes to a new
+or empty log directory and to a report created exclusively, and
+``output_problems`` checks them as one set, with the scratch, the checkout and
+the inputs, before any write. Every path a run hands to git or pytest is
+absolute (``path_problems``), and every manifest string is one its consumer can
+take (``manifest_problems``).
 """
 
 from __future__ import annotations
@@ -246,6 +251,11 @@ def render_manifest(payload: Any) -> str:
     return json.dumps(payload, sort_keys=True, ensure_ascii=True, indent=2) + "\n"
 
 
+def write_manifest(path: Path, payload: Any) -> None:
+    """``--declare``'s one tracked write: the declared form replaces the draft, LF on every host."""
+    path.write_text(render_manifest(payload), encoding="utf-8", newline="\n")
+
+
 def read_manifest_file(path: Path) -> tuple[Any, list[str]]:
     """The file's JSON, or why not. ``ValueError`` covers bad UTF-8, bad JSON and an
     integer past Python's digit limit; nesting past the recursion limit is
@@ -383,15 +393,63 @@ def _entry_problems(
     return kind if kind in CLASSES else None
 
 
+#: The manifest's source texts: an edit's search and replace texts and the row's
+#: quoted mutant. They reach a file as UTF-8, so they may hold any text UTF-8
+#: encodes. Every other string, key or value, is a name the tool hands to git,
+#: the file system, pytest or the console, so it is printable ASCII: a NUL ends a
+#: path at the file system and in a process's arguments.
+_FREE_TEXT_KEYS = frozenset({"search", "replace", "mutant"})
+_PRINTABLE = re.compile(r"[ -~]*")
+
+
+def _pointer_token(text: str) -> str:
+    """``text`` as a JSON pointer token (RFC 6901), escaped to ASCII for the console."""
+    return json.dumps(text.replace("~", "~0").replace("/", "~1"))[1:-1]
+
+
+def _encodes(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate, which a JSON escape can give
+        return False
+    return True
+
+
+def _string_problems(payload: Any) -> list[str]:
+    """Each string in ``payload``, key or value, that its consumer cannot take,
+    named by its JSON pointer. Iterative: a parsed payload nests as deep as the
+    parser allowed."""
+    problems: list[str] = []
+    pending: list[tuple[str, Any, bool]] = [("", payload, False)]
+    while pending:
+        pointer, value, free = pending.pop()
+        if isinstance(value, dict):
+            for key, item in value.items():
+                where = f"{pointer}/{_pointer_token(key)}"
+                if not _PRINTABLE.fullmatch(key):
+                    problems.append(f"{where}: a key must be printable ASCII")
+                pending.append((where, item, key in _FREE_TEXT_KEYS))
+        elif isinstance(value, list):
+            pending.extend((f"{pointer}/{index}", item, free) for index, item in enumerate(value))
+        elif isinstance(value, str) and not (_encodes(value) if free else _PRINTABLE.fullmatch(value)):
+            rule = "text UTF-8 can encode" if free else "printable ASCII"
+            problems.append(f"{pointer or '/'}: the string must be {rule}")
+    return sorted(problems)
+
+
 def manifest_problems(payload: Any) -> list[str]:
     """Every way ``payload`` is not a well-formed manifest; empty when it is.
 
     A draft holds candidate entries. A declared manifest adds its base, each
     eligible entry's class and witness, and the walk's outcome and id, which
-    must be what ``walk`` gives.
+    must be what ``walk`` gives. Every manifest that is read, scored or
+    declared passes here, so its strings are checked here first.
     """
     if not isinstance(payload, dict):
         return ["the manifest is not a JSON object"]
+    strings = _string_problems(payload)
+    if strings:
+        return strings
     problems: list[str] = []
     # JSON gives true where 1 is meant and a list or object where a string is: each
     # type is tested before its value, and before a lookup that hashes it.
@@ -548,8 +606,12 @@ def case_class(
 
 def apply_mutant(root: Path, edits: Sequence[Edit]) -> dict[str, bytes] | None:
     """Apply ``edits`` under ``root``; the original bytes of each file, or None
-    when an edit does not apply (nothing is then written). A file keeps CRLF
-    line endings when it had them."""
+    when an edit does not apply: its file is not there or not UTF-8 text, or its
+    search text is not in it exactly once (nothing is then written). A file
+    keeps CRLF line endings when it had them. Any other ``OSError`` propagates;
+    when a write fails, every file this call began to write is put back first,
+    the failing one included, so the caller records an ``error``, not an edit
+    that does not apply."""
     originals: dict[str, bytes] = {}
     texts: dict[str, str] = {}
     for edit in edits:
@@ -557,28 +619,37 @@ def apply_mutant(root: Path, edits: Sequence[Edit]) -> dict[str, bytes] | None:
             try:
                 data = (root / edit.path).read_bytes()
                 texts[edit.path] = data.decode("utf-8").replace("\r\n", "\n")
-            except (OSError, UnicodeDecodeError):
+            except (FileNotFoundError, UnicodeDecodeError):
                 return None
             originals[edit.path] = data
         changed = apply_edit_text(texts[edit.path], edit)
         if changed is None:
             return None
         texts[edit.path] = changed
-    written: dict[str, bytes] = {}
+    begun: dict[str, bytes] = {}
     try:
         for path, text in texts.items():
             body = text.replace("\n", "\r\n") if b"\r\n" in originals[path] else text
+            begun[path] = originals[path]  # before the write: a write that fails may leave part of it
             (root / path).write_bytes(body.encode("utf-8"))
-            written[path] = originals[path]
     except OSError:
-        restore_mutant(root, written)
-        return None
+        restore_mutant(root, begun)
+        raise
     return originals
 
 
 def restore_mutant(root: Path, originals: Mapping[str, bytes]) -> None:
+    """Write each file's original bytes back. Every file is attempted; the
+    first ``OSError`` is raised after the rest, so one failure leaves no other
+    file mutated."""
+    failure: OSError | None = None
     for path, data in originals.items():
-        (root / path).write_bytes(data)
+        try:
+            (root / path).write_bytes(data)
+        except OSError as exc:
+            failure = failure or exc
+    if failure is not None:
+        raise failure
 
 
 # ---------------------------------------------------------------------------
@@ -947,10 +1018,18 @@ def _score_case(
     full_nodes: Sequence[str],
 ) -> tuple[dict[str, Any], str]:
     """One case's record, and why the run must stop ("" to go on)."""
-    originals = apply_mutant(inputs.scratch, edits_of(entry))
+    try:
+        originals = apply_mutant(inputs.scratch, edits_of(entry))
+    except OSError as exc:
+        # apply_mutant put back what it began to write; the scratch's status decides whether the run goes on.
+        return _case_record(
+            entry, "error", detail=f"the mutant could not be written: {type(exc).__name__}: {exc}"
+        ), restore_and_check(runner, inputs.scratch, {})
     if originals is None:
         return _case_record(
-            entry, "unappliable", detail=f"an edit's search text is not in {base} exactly once"
+            entry, "unappliable",
+            detail=f"an edit does not apply at {base}: its file is not there or not UTF-8, "
+            "or its search text is not in it exactly once",
         ), ""
     record: dict[str, Any]
     stop = ""
@@ -1204,7 +1283,12 @@ def declare(
                     runner, scratch=scratch, python=python, nodes=nodes, log_dir=log_dir,
                     stem=f"e{number:02d}-without",
                 )
-                originals = apply_mutant(scratch, edits_of(entry))
+                try:
+                    originals = apply_mutant(scratch, edits_of(entry))
+                except OSError as exc:
+                    # apply_mutant put back what it began to write; scratch_at removes the scratch.
+                    report["problems"].append(f"{where}: the mutant could not be written: {exc}")
+                    break
                 if originals is None:
                     report["problems"].append(f"{where}: the edits do not apply in the scratch worktree")
                     continue
@@ -1273,7 +1357,7 @@ def declare(
     report["manifest_sha256"] = manifest_sha256(declared)
     report["result"] = "declared" if write else "witnessed"
     if write:
-        path.write_text(render_manifest(declared), encoding="utf-8", newline="\n")
+        write_manifest(path, declared)
     return EXIT_PASS, report
 
 
@@ -1290,9 +1374,31 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+def _write_json(path: Path, payload: Mapping[str, Any]) -> str:
+    """Create the report and write it; "" or why not. The file is created
+    exclusively: ``output_problems`` refused every path the run itself fills,
+    and this refuses one that anything else filled since."""
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "x", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    except OSError as exc:
+        return f"the report {path} could not be written: {exc}"
+    return ""
+
+
+def _emit_report(path: Path, report: dict[str, Any], code: int) -> tuple[int, bool]:
+    """Write the report: the exit code and whether the report is on disk. One
+    that cannot be written is printed whole on stdout, so a finished measurement
+    is never lost, and a pass becomes exit 3: a run whose report is not on disk
+    cannot be cited (the scoring run posts the file's sha256)."""
+    problem = _write_json(path, report)
+    if not problem:
+        return code, True
+    report["problems"].append(f"report: {problem}; the report follows on stdout")
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return (EXIT_INSUFFICIENT if code == EXIT_PASS else code), False
 
 
 def _cli_path(value: str) -> Path:
@@ -1301,20 +1407,70 @@ def _cli_path(value: str) -> Path:
     return Path(os.path.abspath(value))
 
 
-def output_problems(log_dir: Path, report: Path) -> list[str]:
-    """Why a run may not write its logs and its report: both must be absolute,
-    the log directory (the JUnit and log files go there) new or empty, and
-    nothing (file, link or directory) at the report's path. Nothing that exists
-    is overwritten, in this checkout or another."""
+def _within(inner: Path, outer: Path) -> bool:
+    """``inner`` is ``outer`` or lies inside it, links resolved (``OSError`` or
+    ``RuntimeError`` when a path cannot be resolved)."""
+    return inner.resolve().is_relative_to(outer.resolve())
+
+
+def output_problems(
+    log_dir: Path,
+    report: Path,
+    *,
+    scratch: Path,
+    checkout: Path,
+    inputs: Mapping[str, Path | None],
+) -> list[str]:
+    """Why a run may not write its logs and its report, checked as one set
+    before the lock, the scratch or any write, so a refusal writes nothing.
+
+    Both are absolute. The log directory is new or empty: the run writes its
+    ``<stem>.junit.xml`` and ``<stem>.log`` files there. Nothing (file, link or
+    directory) is at the report's path. The report is not the log directory or
+    above it, and inside it only as a ``.json`` file directly in it (the
+    default, a name the run never generates). Neither output overlaps the
+    scratch worktree, which the run creates and removes, or lies inside an input
+    (``inputs``: the interpreter, the collection, the map, the map store). No
+    input and not the checkout lies inside the scratch, which the claim of a
+    leftover removes. Links are resolved. ``_write_json`` creates the report
+    exclusively, for what this cannot see.
+    """
     problems = [
         f"{name} {path} is not an absolute path"
         for name, path in (("the log directory", log_dir), ("the report", report))
         if not path.is_absolute()
     ]
-    if os.path.lexists(log_dir) and not (log_dir.is_dir() and not any(log_dir.iterdir())):
-        problems.append(f"the log directory {log_dir} exists and is not empty; give a new one")
-    if os.path.lexists(report):
-        problems.append(f"the report {report} exists; give a new path")
+    if problems:
+        return problems
+    try:
+        if os.path.lexists(log_dir) and not (log_dir.is_dir() and not any(log_dir.iterdir())):
+            problems.append(f"the log directory {log_dir} exists and is not empty; give a new one")
+        if os.path.lexists(report):
+            problems.append(f"the report {report} exists; give a new path")
+        if _within(log_dir, report):
+            problems.append(f"the report {report} is the log directory or above it")
+        elif _within(report, log_dir) and not (
+            report.suffix == ".json" and report.resolve().parent == log_dir.resolve()
+        ):
+            problems.append(
+                f"the report {report} is inside the log directory but is not a .json file directly in it; "
+                "the run's .junit.xml and .log files go there"
+            )
+        for name, path in (("the log directory", log_dir), ("the report", report)):
+            if _within(path, scratch) or _within(scratch, path):
+                problems.append(f"{name} {path} overlaps the scratch worktree {scratch}")
+            problems.extend(
+                f"{name} {path} is inside the {other} {source}"
+                for other, source in inputs.items()
+                if source is not None and _within(path, source)
+            )
+        problems.extend(
+            f"the {other} {source} is inside the scratch worktree {scratch}, which the run removes"
+            for other, source in {"checkout": checkout, **inputs}.items()
+            if source is not None and _within(source, scratch)
+        )
+    except (OSError, RuntimeError) as exc:
+        problems.append(f"the outputs could not be checked: {exc}")
     return problems
 
 
@@ -1394,8 +1550,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     report_path = (
         (_cli_path(args.json) if args.json else log_dir / "score.json") if args.score else log_dir / f"{mode}.json"
     )
-    # Checked before the lock, the scratch or any write: a refusal writes nothing.
-    output_errors = output_problems(log_dir, report_path)
+    inputs: dict[str, Path | None] = {"python": python}
+    if args.score:
+        inputs["collection"] = _cli_path(args.collection)
+        inputs["map"] = _cli_path(args.map) if args.map else None
+        inputs["map store"] = None if args.map else (
+            _cli_path(args.map_store) if args.map_store else selector.default_map_store(os.environ)
+        )
+    # Checked as one set before the lock, the scratch or any write: a refusal writes nothing.
+    output_errors = output_problems(log_dir, report_path, scratch=scratch, checkout=repo_root, inputs=inputs)
     if output_errors:
         for problem in output_errors:
             print(f"  - {problem}", file=sys.stderr)
@@ -1412,7 +1575,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runner=runner,
             write=args.declare,
         )
-        _write_json(report_path, report)
+        code, _ = _emit_report(report_path, report, code)
         for problem in report["problems"]:
             print(f"  - {problem}", file=sys.stderr)
         walked = report.get("walk")
@@ -1424,11 +1587,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.map:
-            map_path: Path | None = _cli_path(args.map)
+            map_path: Path | None = inputs["map"]
             test_map, map_errors = selector.load_map(map_path)
             source = "explicit"
         else:
-            store = _cli_path(args.map_store) if args.map_store else selector.default_map_store(os.environ)
+            store = inputs["map store"]
             if store is None:
                 print("no map store: LOCALAPPDATA is not set; pass --map-store", file=sys.stderr)
                 return EXIT_REFUSED
@@ -1450,22 +1613,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             test_map=test_map,
             map_source=source,
             map_path=map_path,
-            collection=_cli_path(args.collection),
+            collection=inputs["collection"],
             log_dir=log_dir,
             version=version,
             pins=PINNED_MANIFESTS,
         ),
         runner,
     )
-    target = report_path
-    _write_json(target, report)
+    code, written = _emit_report(report_path, report, code)
     for problem in report["problems"]:
         print(f"  - {problem}", file=sys.stderr)
     for case in report["cases"]:
         print(f"{case['id']} {case['bf']} {case['class']} {case['outcome']}")
-    if "closing_line" in report:
-        print(report["closing_line"])
-    print(f"report={target.as_posix()}")
+    if written:  # the closing line only with its report on disk: the scoring run posts the file's sha256
+        if "closing_line" in report:
+            print(report["closing_line"])
+        print(f"report={report_path.as_posix()}")
     return code
 
 

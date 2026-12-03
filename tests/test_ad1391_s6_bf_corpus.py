@@ -710,7 +710,22 @@ def test_score_is_busy_while_the_gate_lock_is_held(tmp_path: Path) -> None:
     assert code == bf.EXIT_BUSY and "the gate lock is held" in report["problems"][0]
 
 
-def test_declare_witnesses_walks_and_writes_the_declared_manifest(tmp_path: Path) -> None:
+def _record_manifest_writes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Record each call of ``declare``'s one tracked write, which still writes."""
+    writes: list[Path] = []
+    real = bf.write_manifest
+
+    def write_manifest(path: Path, payload: Any) -> None:
+        writes.append(path)
+        real(path, payload)
+
+    monkeypatch.setattr(bf, "write_manifest", write_manifest)
+    return writes
+
+
+def test_declare_witnesses_walks_and_writes_the_declared_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo, first = _plant(tmp_path)
     path = repo / bf.MANIFEST_PATHS["v1"]
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,11 +733,13 @@ def test_declare_witnesses_walks_and_writes_the_declared_manifest(tmp_path: Path
         bf.render_manifest(_draft(first, [(ADD, [N_ADD]), (TOOL, [N_LIMIT])], _quotas(src_body=1, tooling=1))),
         encoding="utf-8",
     )
+    writes = _record_manifest_writes(monkeypatch)
     code, report = bf.declare(
         repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
         log_dir=tmp_path / "logs", runner=QuietRunner(), write=True, quotas=_quotas(src_body=1, tooling=1),
     )
     assert code == bf.EXIT_PASS, report["problems"]
+    assert writes == [path]  # the one tracked write goes through write_manifest
     written = json.loads(path.read_text(encoding="utf-8"))
     assert (written["status"], written["declared_base"]) == ("declared", first)
     assert [(e["id"], e["class"], e["witness"]["failed"]) for e in written["entries"]] == [
@@ -733,22 +750,25 @@ def test_declare_witnesses_walks_and_writes_the_declared_manifest(tmp_path: Path
     assert not (tmp_path / "repo-corpus").exists()
 
 
-def test_declare_refuses_a_witness_that_does_not_hold_and_writes_nothing(tmp_path: Path) -> None:
+def test_declare_refuses_a_witness_that_does_not_hold_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     red = "from probos.calc import add\n\n\ndef test_red():\n    assert add(2, 2) == 5\n"
     repo, first = _plant(tmp_path, {"tests/test_red.py": red})
     path = repo / bf.MANIFEST_PATHS["v1"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        bf.render_manifest(_draft(first, [(ADD, ["tests/test_red.py::test_red"])], _quotas(src_body=1))),
-        encoding="utf-8",
+    # Bytes: LF on every host, so the comparison below does not rest on a line ending.
+    path.write_bytes(
+        bf.render_manifest(_draft(first, [(ADD, ["tests/test_red.py::test_red"])], _quotas(src_body=1))).encode("ascii")
     )
     before = path.read_bytes()
+    writes = _record_manifest_writes(monkeypatch)
     code, report = bf.declare(
         repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
         log_dir=tmp_path / "logs", runner=QuietRunner(), write=True, quotas=_quotas(src_body=1),
     )
     assert code == bf.EXIT_FAIL
-    assert path.read_bytes() == before
+    assert (writes, path.read_bytes()) == ([], before)
     assert any("without the mutant" in problem for problem in report["problems"]), report["problems"]
 
 
@@ -893,21 +913,23 @@ def test_main_hands_absolute_paths_to_the_run(tmp_path: Path, monkeypatch: pytes
     ],
 )
 def test_declare_writes_only_a_manifest_its_check_accepts(
-    tmp_path: Path, case: str, code: int, message: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, code: int, message: str | None
 ) -> None:
     repo, first = _plant(tmp_path)
     draft_quotas = _quotas(src_body=1) if case == "other-quotas" else _quotas(src_body=1, tooling=1)
     path = repo / bf.MANIFEST_PATHS["v1"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(bf.render_manifest(_draft(first, [(ADD, [N_ADD])], draft_quotas)), encoding="utf-8")
+    # Bytes: LF on every host, so the comparison below does not rest on a line ending.
+    path.write_bytes(bf.render_manifest(_draft(first, [(ADD, [N_ADD])], draft_quotas)).encode("ascii"))
     before = path.read_bytes()
+    writes = _record_manifest_writes(monkeypatch)
     got, report = bf.declare(
         repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
         log_dir=tmp_path / "logs", runner=QuietRunner(), write=case != "witness-short",
         quotas=bf.QUOTAS if case == "other-quotas" else draft_quotas,
     )
     assert got == code, report["problems"]
-    assert path.read_bytes() == before
+    assert (writes, path.read_bytes()) == ([], before)
     if message is None:
         assert report["result"] == "witnessed"
     else:
@@ -920,17 +942,34 @@ def test_declare_writes_only_a_manifest_its_check_accepts(
     [
         ("fresh", None),
         ("empty-log-dir", None),
+        ("default-report", None),
         ("log-dir-not-empty", "exists and is not empty"),
         ("log-dir-is-a-file", "exists and is not empty"),
         ("report-exists", "exists; give a new path"),
         ("relative", "is not an absolute path"),
+        ("report-is-the-log-dir", "is the log directory or above it"),
+        ("report-above-the-log-dir", "is the log directory or above it"),
+        ("report-a-generated-name", "is not a .json file directly in it"),
+        ("report-below-the-log-dir", "is not a .json file directly in it"),
+        ("report-in-the-scratch", "overlaps the scratch worktree"),
+        ("log-dir-in-the-scratch", "overlaps the scratch worktree"),
+        ("scratch-in-the-log-dir", "overlaps the scratch worktree"),
+        ("report-in-an-input", "is inside the map store"),
+        ("input-in-the-scratch", "is inside the scratch worktree"),
+        ("checkout-in-the-scratch", "the checkout"),
     ],
 )
 def test_output_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, message: str | None) -> None:
     monkeypatch.chdir(tmp_path)
     log_dir, report = tmp_path / "logs", tmp_path / "score.json"
+    scratch, checkout = tmp_path / "x-corpus", tmp_path / "repo"
+    inputs: dict[str, Path | None] = {
+        "python": Path(sys.executable), "collection": tmp_path / "c.json", "map": None, "map store": tmp_path / "maps",
+    }
     if case == "empty-log-dir":
         log_dir.mkdir()
+    elif case == "default-report":
+        report = log_dir / "score.json"
     elif case == "log-dir-not-empty":
         log_dir.mkdir()
         (log_dir / "e01-with.junit.xml").write_text("", encoding="utf-8")
@@ -940,16 +979,47 @@ def test_output_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: 
         report.write_text("tracked\n", encoding="utf-8")
     elif case == "relative":
         log_dir = Path("logs")
-    problems = bf.output_problems(log_dir, report)
+    elif case == "report-is-the-log-dir":
+        report = log_dir
+    elif case == "report-above-the-log-dir":
+        log_dir, report = tmp_path / "out" / "logs", tmp_path / "out"
+    elif case == "report-a-generated-name":
+        report = log_dir / "C01-with.junit.xml"
+    elif case == "report-below-the-log-dir":
+        report = log_dir / "C01-with.log" / "score.json"
+    elif case == "report-in-the-scratch":
+        report = scratch / "score.json"
+    elif case == "log-dir-in-the-scratch":
+        log_dir = scratch / "logs"
+    elif case == "scratch-in-the-log-dir":
+        scratch = log_dir / "x-corpus"
+    elif case == "report-in-an-input":
+        report = tmp_path / "maps" / "score.json"
+    elif case == "input-in-the-scratch":
+        inputs["collection"] = scratch / "c.json"
+    elif case == "checkout-in-the-scratch":
+        checkout = scratch / "repo"
+    problems = bf.output_problems(log_dir, report, scratch=scratch, checkout=checkout, inputs=inputs)
     if message is None:
         assert problems == []
     else:
         assert any(message in problem for problem in problems), problems
 
 
-def test_main_refuses_an_existing_report_and_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "case", ["report-exists", "report-is-the-log-dir", "report-in-the-scratch", "collection-in-the-scratch"]
+)
+def test_main_refuses_an_output_it_cannot_keep_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
     tracked = tmp_path / "tool.py"
     tracked.write_text("LIMIT = 3\n", encoding="utf-8")
+    logs, scratch = tmp_path / "logs", tmp_path / "x-corpus"
+    report = {
+        "report-exists": tracked, "report-is-the-log-dir": logs,
+        "report-in-the-scratch": scratch / "score.json", "collection-in-the-scratch": tmp_path / "score.json",
+    }[case]
+    collection = scratch / "c.json" if case == "collection-in-the-scratch" else tmp_path / "c.json"
     calls: list[Any] = []
 
     def score(inputs: Any, runner: Any) -> tuple[int, dict[str, Any]]:
@@ -959,12 +1029,12 @@ def test_main_refuses_an_existing_report_and_writes_nothing(tmp_path: Path, monk
     monkeypatch.setattr(bf.selector, "load_map", lambda path: (_PlantedMap(), []))
     monkeypatch.setattr(bf, "score", score)
     code = bf.main([
-        "--score", "--collection", str(tmp_path / "c.json"), "--map", str(tmp_path / "m.json"),
-        "--log-dir", str(tmp_path / "logs"), "--json", str(tracked),
+        "--score", "--collection", str(collection), "--map", str(tmp_path / "m.json"),
+        "--scratch", str(scratch), "--log-dir", str(logs), "--json", str(report),
     ])
     assert (code, calls) == (bf.EXIT_REFUSED, [])
     assert tracked.read_text(encoding="utf-8") == "LIMIT = 3\n"
-    assert not (tmp_path / "logs").exists()
+    assert not logs.exists() and not scratch.exists()
 
 
 @pytest.mark.parametrize(
@@ -1015,10 +1085,14 @@ def test_a_restore_or_removal_failure_bars_pass(tmp_path: Path, fault: str, mess
 
 @pytest.mark.parametrize("text", ["[" * 100_000, "1" * 5_000], ids=["deep", "long-int"])
 def test_read_manifest_file_reports_json_python_cannot_hold(tmp_path: Path, text: str) -> None:
-    assert 0 < sys.get_int_max_str_digits() < 5_000  # long-int's premise: the digit limit is on
-    path = tmp_path / "manifest.json"
-    path.write_text(text, encoding="ascii")
-    payload, problems = bf.read_manifest_file(path)
+    limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4_300)  # CPython's default, whatever the host set: long-int's premise
+    try:
+        path = tmp_path / "manifest.json"
+        path.write_text(text, encoding="ascii")
+        payload, problems = bf.read_manifest_file(path)
+    finally:
+        sys.set_int_max_str_digits(limit)
     assert payload is None and "unreadable manifest" in problems[0]
 
 
@@ -1058,3 +1132,192 @@ def test_main_refuses_what_git_or_the_map_cannot_give(tmp_path: Path, case: str)
     else:
         argv = ["--candidates", "--at", "0" * 40 if case == "candidates-missing" else "config"]
     assert bf.main(argv) == bf.EXIT_REFUSED
+
+
+# ---------------------------------------------------------------------------
+# Amendment 3: the outputs as one set, manifest strings, mutant writes that fail
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["witness", "score"])
+def test_main_keeps_a_report_it_cannot_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: str
+) -> None:
+    report_path = tmp_path / "logs" / f"{mode}.json"
+    planted = b"another writer's file\n"
+    closing = "corpus=v1 planted verdict=PASS"
+
+    def plant() -> None:
+        assert not os.path.lexists(report_path)  # the premise: output_problems saw nothing there
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_bytes(planted)
+
+    def declare(repo_root: Path, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        plant()
+        return bf.EXIT_PASS, {
+            "problems": [], "result": "witnessed", "manifest_sha256": "0" * 64, "declared_base": BASE40,
+        }
+
+    def score(inputs: Any, runner: Any) -> tuple[int, dict[str, Any]]:
+        plant()
+        return bf.EXIT_PASS, {"problems": [], "cases": [], "closing_line": closing}
+
+    monkeypatch.setattr(bf, "declare", declare)
+    monkeypatch.setattr(bf, "score", score)
+    monkeypatch.setattr(bf.selector, "load_map", lambda path: (_PlantedMap(), []))
+    common = ["--scratch", str(tmp_path / "x-corpus"), "--log-dir", str(tmp_path / "logs")]
+    if mode == "witness":
+        argv = ["--witness", *common]
+    else:
+        argv = ["--score", "--collection", str(tmp_path / "c.json"), "--map", str(tmp_path / "m.json"), *common]
+    assert bf.main(argv) == bf.EXIT_INSUFFICIENT
+    assert report_path.read_bytes() == planted
+    shown = json.loads(capsys.readouterr().out)  # stdout holds the report and nothing else
+    assert "could not be written" in shown["problems"][-1]
+    assert shown.get("closing_line") == (closing if mode == "score" else None)
+
+
+def _unrepresentable(change: str) -> dict[str, Any]:
+    payload = _valid()
+    entries = payload["entries"]
+    if change == "nul-in-a-path":
+        entries[1]["edits"][0]["path"] = "src/probos/ca\x00lc.py"
+    elif change == "non-ascii-contract":
+        entries[1]["contract"] = "prompts/bf-3" + chr(0xE9) + ".md"
+    elif change == "surrogate-in-a-replacement":
+        entries[1]["edits"][0]["replace"] = "return a " + chr(0xD800) + " b"
+    elif change == "unprintable-key":
+        entries[0][chr(1)] = "x"
+    elif change == "nul-in-a-node":
+        entries[1]["expected_nodes"] = [N_ADD + "\x00"]
+    elif change == "free-text-keeps-unicode":
+        entries[1]["mutant"] = "planted " + chr(0x2192) + " a - b"
+        entries[1]["edits"][0]["replace"] = "return a - b\t# " + chr(0x2192) + "\n"
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ("nul-in-a-path", "/entries/1/edits/0/path: the string must be printable ASCII"),
+        ("non-ascii-contract", "/entries/1/contract: the string must be printable ASCII"),
+        ("surrogate-in-a-replacement", "/entries/1/edits/0/replace: the string must be text UTF-8 can encode"),
+        ("unprintable-key", "/entries/0/" + "\\" + "u0001: a key must be printable ASCII"),
+        ("nul-in-a-node", "/entries/1/expected_nodes/0: the string must be printable ASCII"),
+        ("free-text-keeps-unicode", None),
+    ],
+)
+def test_manifest_problems_refuse_strings_their_consumers_cannot_take(change: str, problem: str | None) -> None:
+    assert bf.manifest_problems(_unrepresentable(change)) == ([] if problem is None else [problem])
+
+
+def test_declare_refuses_an_unrepresentable_path_before_git_or_the_scratch(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    nul = [{"path": "src/probos/ca\x00lc.py", "search": "return a + b", "replace": "return a - b"}]
+    path = repo / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bf.render_manifest(_draft(first, [(nul, [N_ADD])], _quotas(src_body=1))).encode("ascii"))
+    assert "\x00" in json.loads(path.read_bytes())["entries"][0]["edits"][0]["path"]  # the premise
+    code, report = bf.declare(
+        repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=False, quotas=_quotas(src_body=1),
+    )
+    assert (code, report["problems"]) == (
+        bf.EXIT_FAIL, ["/entries/0/edits/0/path: the string must be printable ASCII"]
+    )
+    assert not (tmp_path / "logs").exists() and not (tmp_path / "repo-corpus").exists()
+
+
+def _failing_writes(monkeypatch: pytest.MonkeyPatch, fail: dict[str, set[int]]) -> dict[str, int]:
+    """``Path.write_bytes`` fails the listed calls (1-based, per file name): a failing call writes
+    half its bytes, then raises. Returns the calls per name, so a test can assert each fault fired."""
+    calls: dict[str, int] = {}
+    real = Path.write_bytes
+
+    def write_bytes(self: Path, data: bytes) -> int:
+        calls[self.name] = calls.get(self.name, 0) + 1
+        if calls[self.name] in fail.get(self.name, set()):
+            real(self, data[: len(data) // 2])
+            raise OSError(f"planted: write {calls[self.name]} of {self.name} failed")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    return calls
+
+
+@pytest.mark.parametrize("fail", [{"b.py": {1}}, {"b.py": {1}, "a.py": {2}}], ids=["write", "restore"])
+def test_apply_mutant_puts_back_every_file_it_began_to_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: dict[str, set[int]]
+) -> None:
+    a, b = b"a = 1\r\n", b"b = 1\n" + b"#\n" * 64
+    (tmp_path / "a.py").write_bytes(a)
+    (tmp_path / "b.py").write_bytes(b)
+    calls = _failing_writes(monkeypatch, fail)
+    with pytest.raises(OSError, match="planted"):
+        bf.apply_mutant(tmp_path, [bf.Edit("a.py", "a = 1", "a = 2"), bf.Edit("b.py", "b = 1", "b = 2")])
+    assert calls == {"a.py": 2, "b.py": 2}  # each file written, then put back (or tried)
+    assert (tmp_path / "b.py").read_bytes() == b
+    if "a.py" not in fail:
+        assert (tmp_path / "a.py").read_bytes() == a
+
+
+@pytest.mark.parametrize("case", ["missing", "not-utf8", "unreadable"])
+def test_apply_mutant_tells_an_edit_that_does_not_apply_from_a_file_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    (tmp_path / "a.py").write_bytes(b"a = 1\n")
+    edits = [bf.Edit("a.py", "a = 1", "a = 2"), bf.Edit("b.py", "b = 1", "b = 2")]
+    if case == "not-utf8":
+        (tmp_path / "b.py").write_bytes(b"b = 1\n\xff\n")
+    elif case == "unreadable":
+        (tmp_path / "b.py").write_bytes(b"b = 1\n")
+        real = Path.read_bytes
+
+        def read_bytes(self: Path) -> bytes:
+            if self.name == "b.py":
+                raise PermissionError("planted: b.py cannot be read")
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    if case == "unreadable":
+        with pytest.raises(PermissionError, match="planted"):
+            bf.apply_mutant(tmp_path, edits)
+    else:
+        assert bf.apply_mutant(tmp_path, edits) is None
+    assert (tmp_path / "a.py").read_bytes() == b"a = 1\n"  # nothing is written before every file is read
+
+
+@pytest.mark.parametrize(
+    ("mode", "fail"),
+    [("score", {"calc.py": {1}}), ("score", {"calc.py": {1, 2}}), ("declare", {"calc.py": {1}})],
+    ids=["score-write", "score-write-and-restore", "declare-write"],
+)
+def test_a_mutant_write_that_fails_is_an_error_and_its_restore_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, fail: dict[str, set[int]]
+) -> None:
+    if mode == "declare":
+        repo, first = _plant(tmp_path)
+        path = repo / bf.MANIFEST_PATHS["v1"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bf.render_manifest(_draft(first, [(ADD, [N_ADD])], _quotas(src_body=1))).encode("ascii"))
+        before = path.read_bytes()
+        writes = _record_manifest_writes(monkeypatch)
+        calls = _failing_writes(monkeypatch, fail)
+        code, report = bf.declare(
+            repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+            log_dir=tmp_path / "logs", runner=QuietRunner(), write=True, quotas=_quotas(src_body=1),
+        )
+        assert calls["calc.py"] == 2  # the fault fired: the failed write, then the restore
+        assert code == bf.EXIT_FAIL
+        assert any("the mutant could not be written" in problem for problem in report["problems"]), report["problems"]
+        assert (writes, path.read_bytes()) == ([], before)
+        assert not (tmp_path / "repo-corpus").exists()
+        return
+    calls = _failing_writes(monkeypatch, fail)
+    code, report, _ = _scored(tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+    assert calls["calc.py"] == 2  # the fault fired: the failed write, then the restore
+    assert [case["outcome"] for case in report["cases"]] == ["error"]
+    assert "the mutant could not be written" in report["cases"][0]["detail"]
+    assert (code, report["summary"]["verdict"]) == (bf.EXIT_INSUFFICIENT, "INSUFFICIENT")
+    restore = [problem for problem in report["problems"] if problem.startswith("restore:")]
+    assert len(restore) == (1 if len(fail["calc.py"]) == 2 else 0), report["problems"]
