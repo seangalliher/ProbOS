@@ -3772,10 +3772,28 @@ def test_the_gate_wrapper_reaches_the_selector_only_through_its_select_plan() ->
             isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
         )
 
-    imported = [
-        alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
-    ] + [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
-    assert [name for name in imported if "select_tests" in name] == []
+    def selector_imports(module: ast.AST) -> list[str]:
+        """The names in ``module``'s imports that hold ``select_tests``: a module path or an imported name."""
+        found: list[str] = []
+        for node in ast.walk(module):
+            if isinstance(node, ast.Import):
+                found += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                found += [node.module or ""] + [alias.name for alias in node.names]
+        return [name for name in found if "select_tests" in name]
+
+    planted = {
+        "import select_tests": True,
+        "import scripts.select_tests as selector": True,
+        "from scripts import select_tests": True,
+        "from . import select_tests": True,
+        "from scripts.select_tests import select": True,
+        "from scripts import (run_test_gate, select_tests as selector)": True,
+        "from scripts import run_test_gate": False,
+    }
+    seen = {source: bool(selector_imports(ast.parse(source))) for source in planted}
+    assert seen == planted, "premise: the import check sees every import form that names the selector, and no other"
+    assert selector_imports(tree) == []
     named = owners(
         lambda node: isinstance(node, ast.Constant)
         and isinstance(node.value, str)

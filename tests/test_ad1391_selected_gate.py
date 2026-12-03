@@ -674,6 +674,14 @@ def test_the_run_targets_are_tests_or_one_argument_file(gate: ModuleType, tmp_pa
     assert gate._run_targets(selected, targets) == (f"@{targets.resolve()}",)
     assert fallback.manifest_keys() == {"selection_fallback": {"a": 1}}
     assert selected.manifest_keys() == {"selection": {"b": 2}}
+    # Amendment 3 (RV1-F1): pytest reads an @ argument file from 8.2 on (pytest 8.2.0, #11871), so both dev
+    # declarations require it; an environment the floor allowed would otherwise refuse the selected run (exit 4).
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = [*pyproject["project"]["optional-dependencies"]["dev"], *pyproject["dependency-groups"]["dev"]]
+    floors = [item for item in declared if isinstance(item, str) and item.split(">=")[0].strip() == "pytest"]
+    assert floors == ["pytest>=8.2", "pytest>=8.2"]
 
 
 def test_the_manifest_extra_never_replaces_a_gate_result_field(gate: ModuleType, tmp_path: Path) -> None:
