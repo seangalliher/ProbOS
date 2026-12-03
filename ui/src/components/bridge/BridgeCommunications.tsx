@@ -1,5 +1,9 @@
 import { useStore } from '../../store/useStore';
 import { useEffect, useState } from 'react';
+import { Button } from '../ui/Button';
+import { FIELD_SELECT_STYLE } from '../ui/Field';
+import { size } from '../ui/tokens';
+import { useField } from '../ui/useField';
 
 /** AD-485: Communications admin panel in Bridge System area */
 export function BridgeCommunications() {
@@ -12,6 +16,10 @@ export function BridgeCommunications() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [searching, setSearching] = useState(false);
+
+  const dmRank = useField({ hasDescription: false, hasError: false });
+  const playRank = useField({ hasDescription: false, hasError: false });
+  const search = useField({ hasDescription: false, hasError: false });
 
   useEffect(() => { refreshSettings(); refreshDms(); }, [refreshSettings, refreshDms]);
 
@@ -48,15 +56,11 @@ export function BridgeCommunications() {
       <div style={sectionStyle}>
         <span style={labelStyle}>DM Settings</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to DM:</span>
-          <select
+          <span id={dmRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to DM:</span>
+          <select {...dmRank.controlProps} data-hxi-focus=""
             value={settings.dm_min_rank}
             onChange={e => updateSettings({ dm_min_rank: e.target.value })}
-            style={{
-              background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: 4, padding: '3px 8px', color: '#e0dcd4', fontSize: 11,
-              fontFamily: "'JetBrains Mono', monospace",
-            }}
+            style={{ ...FIELD_SELECT_STYLE }}
           >
             <option value="ensign">Ensign (all crew)</option>
             <option value="lieutenant">Lieutenant</option>
@@ -70,15 +74,11 @@ export function BridgeCommunications() {
       <div style={sectionStyle}>
         <span style={labelStyle}>Recreation Settings</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to play:</span>
-          <select
+          <span id={playRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to play:</span>
+          <select {...playRank.controlProps} data-hxi-focus=""
             value={settings.recreation_min_rank}
             onChange={e => updateSettings({ recreation_min_rank: e.target.value })}
-            style={{
-              background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: 4, padding: '3px 8px', color: '#e0dcd4', fontSize: 11,
-              fontFamily: "'JetBrains Mono', monospace",
-            }}
+            style={{ ...FIELD_SELECT_STYLE }}
           >
             <option value="ensign">Ensign (all crew)</option>
             <option value="lieutenant">Lieutenant</option>
@@ -90,9 +90,9 @@ export function BridgeCommunications() {
 
       {/* Message History Search */}
       <div style={sectionStyle}>
-        <span style={labelStyle}>Message History Search</span>
+        <span id={search.labelId} style={labelStyle}>Message History Search</span>
         <div style={{ display: 'flex', gap: 6 }}>
-          <input
+          <input {...search.controlProps} data-hxi-focus=""
             type="text"
             placeholder="Search DM messages..."
             value={searchQuery}
@@ -103,11 +103,12 @@ export function BridgeCommunications() {
               border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4,
               padding: '4px 8px', color: '#e0dcd4', fontSize: 11,
               fontFamily: "'JetBrains Mono', monospace",
+              minHeight: size.minTarget,
             }}
           />
-          <button
+          <Button
             onClick={handleSearch}
-            disabled={searching}
+            pending={searching}
             style={{
               background: 'rgba(240,176,96,0.15)', border: '1px solid rgba(240,176,96,0.3)',
               borderRadius: 4, padding: '4px 10px', color: '#f0b060', fontSize: 10,
@@ -115,7 +116,7 @@ export function BridgeCommunications() {
             }}
           >
             {searching ? '...' : 'Search'}
-          </button>
+          </Button>
         </div>
         {searchResults.length > 0 && (
           <div style={{ marginTop: 8, maxHeight: 200, overflowY: 'auto' }}>
