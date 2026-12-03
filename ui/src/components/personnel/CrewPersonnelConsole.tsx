@@ -23,6 +23,7 @@ import SkillCoverage from './SkillCoverage';
 import ToolCertifications from './ToolCertifications';
 import RolePicker from './RolePicker';
 import ClinicalPanel from '../clinical/ClinicalPanel';
+import { closedSurfaceProps } from '../ui/overlay';
 
 type ConsoleView = 'roster' | 'skills' | 'tools' | 'roles' | 'clinical';
 
@@ -223,7 +224,7 @@ export default function CrewPersonnelConsole() {
   const selected = roster.find(e => e.agent_id === selectedId) || null;
 
   return (
-    <div data-testid="personnel-console" data-mode={displayMode} style={containerStyle}>
+    <div data-testid="personnel-console" data-mode={displayMode} style={containerStyle} {...closedSurfaceProps(open)}>
       {/* Header (drag handle in floating mode) */}
       <div
         onMouseDown={onHeaderMouseDown}

@@ -426,6 +426,7 @@ export default function PerceptionLivePanel() {
                     </span>
                   <select
                     data-testid={`perception-camera-binding-select-${agentId}`}
+                    aria-label={`Camera for ${agentId}`}
                     value={deviceId ?? ''}
                     onChange={(e) => { void bindAgent(agentId, e.target.value); }}
                     style={{

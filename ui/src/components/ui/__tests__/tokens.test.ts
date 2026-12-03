@@ -34,11 +34,14 @@ describe('AD-1202 1a design tokens', () => {
     expect(new Set(ordered).size).toBe(ordered.length);
   });
 
-  it("station accents equal STATION_META's", () => {
+  it('station accents keep the colours STATION_META had before 1a, and STATION_META reads them', () => {
+    expect(color.station).toEqual({
+      communications: '#b080d0', personnel: '#50b0a0', science: '#5090d0',
+      operations: '#d0a030', engineering: '#70a0d0', command: '#f0b060',
+    });
     for (const id of STATION_ORDER) {
-      expect(color.station[id]).toBe(STATION_META[id].accent);
+      expect(STATION_META[id].accent).toBe(color.station[id]);
     }
-    expect(Object.keys(color.station).sort()).toEqual([...STATION_ORDER].sort());
   });
 
   it('every colour is a value already in the tree', () => {

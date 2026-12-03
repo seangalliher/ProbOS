@@ -209,3 +209,24 @@ describe('AD-944 BridgePanel renders the migrated toolbar launches as station ro
     expect(document.body.textContent || '').not.toMatch(EMOJI);
   });
 });
+
+describe('AD-1202 1a: Communications Expand (UX-13)', () => {
+  const realOpenWardRoom = useStore.getState().openWardRoom;
+
+  afterEach(() => {
+    useStore.setState({ openWardRoom: realOpenWardRoom, wardRoomView: 'channels' });
+  });
+
+  it('AD-1202 1a: Communications Expand runs openWardRoom and resets the view to channels', () => {
+    const openWardRoom = vi.fn();
+    useStore.setState({ openWardRoom, wardRoomView: 'dms' });
+    const comms = buildBridgeStations({ dmChannelCount: 0, workItemCount: 0, totalUnread: 0 })
+      .find(s => s.id === 'communications')!;
+
+    comms.onExpand!();
+
+    expect(openWardRoom).toHaveBeenCalledTimes(1);
+    expect(openWardRoom).toHaveBeenCalledWith();
+    expect(useStore.getState().wardRoomView).toBe('channels');
+  });
+});

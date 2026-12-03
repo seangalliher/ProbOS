@@ -4,6 +4,7 @@ import { WardRoomThreadList } from './WardRoomThreadList';
 import { WardRoomThreadDetail } from './WardRoomThreadDetail';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { ArrowRight, ArrowLeft, Close, Dock, Undock, Maximize, Restore } from '../icons/Glyphs';
+import { closedSurfaceProps } from '../ui/overlay';
 
 /** AD-485/BF-054/BF-080: DM Activity Log — chronological feed with navigation */
 function DmActivityLog() {
@@ -261,7 +262,7 @@ export function WardRoomPanel() {
   }
 
   return (
-    <div data-testid="wardroom-panel" data-mode={displayMode} style={containerStyle}>
+    <div data-testid="wardroom-panel" data-mode={displayMode} style={containerStyle} {...closedSurfaceProps(open)}>
       {/* Header (drag handle in floating mode) */}
       <div
         onMouseDown={onHeaderMouseDown}
