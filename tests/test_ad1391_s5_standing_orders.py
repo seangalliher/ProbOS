@@ -61,6 +61,10 @@ RULES: tuple[tuple[str, str], ...] = (
     ("stop-median", "the median selected gate takes longer than 10 minutes"),
     ("stop-reported", "report the stop to the Captain"),
     ("target", "the fall-back rate should be 50% or less"),
+    (
+        "week-one-start",
+        "Week one starts with the first broad gate run with `--select` after the status line reads `in effect from ...`",
+    ),
 )
 
 # The texts that said the nightly "is to pass" --serial-process-timing: (file, the phrase now, how often).
