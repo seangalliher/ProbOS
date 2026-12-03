@@ -171,7 +171,11 @@ describe('#1373 Bridge pointer controls', () => {
       await user.click(toggle);
       expect(useStore.getState().bridgeOpen).toBe(true);
       expect(getComputedStyle(toggle).opacity).toBe('0');
-      const header = screen.getByText('Bridge', { selector: 'span' });
+      // AD-1202 1a (D5): the launcher leaves the Tab order but stays a named control.
+      expect(toggle).toHaveAttribute('tabindex', '-1');
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      // AD-1202 1a (D10): the heading is now an <h2> and the open-focus target.
+      const header = screen.getByRole('heading', { name: 'Bridge' });
       const panel = header.parentElement!.parentElement!;
       expect(getComputedStyle(panel).pointerEvents).toBe('auto');
       expect(Number(getComputedStyle(panel).zIndex))
@@ -183,6 +187,11 @@ describe('#1373 Bridge pointer controls', () => {
       await user.click(close);
       expect(useStore.getState().bridgeOpen).toBe(false);
       expect(getComputedStyle(panel).pointerEvents).toBe('none');
+      // AD-1202 1a: the closed panel is inert and hidden from assistive technology, and focus returned.
+      expect(panel).toHaveAttribute('inert');
+      expect(panel).toHaveAttribute('aria-hidden', 'true');
+      expect(toggle).toHaveFocus();
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(useStore.getState().activeProfileThreadId).toBe(beforeClose.activeProfileThreadId);
       expect(useStore.getState().notificationNavigation).toBe(beforeClose.notificationNavigation);
       expect((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(

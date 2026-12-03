@@ -1,8 +1,3 @@
-const FOCUS_RING_CSS = `
-[data-hxi-focus]:focus{outline:none}
-[data-hxi-focus]:focus-visible{outline:1px solid #f0b060;outline-offset:-1px}
-`;
-
-export function HxiApprovalFocus(): React.JSX.Element {
-  return <style>{FOCUS_RING_CSS}</style>;
-}
+/* AD-1202 1a: the ring moved, byte for byte, to the shared control layer. This
+ * name stays so its consumers keep their imports. */
+export { FocusRingStyle as HxiApprovalFocus } from '../ui/FocusRingStyle';

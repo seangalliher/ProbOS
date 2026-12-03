@@ -133,7 +133,10 @@ describe('AD-1207 actual Bridge fault consumer', () => {
     transport(() => { calls += 1; return new Promise<Response>(accept => { release = accept; }); });
     const view = mount(false);
     expect(calls).toBe(0);
-    expect(screen.getByRole('status', { name: 'Fault reports status' })).toHaveTextContent('Not requested');
+    // AD-1202 1a (D5, 4.7): a closed Bridge is inert and aria-hidden by design, so role queries skip it. This
+    // test reads the panel's DOM state, not what assistive technology is offered, so it passes `hidden: true`.
+    // The meaning is unchanged: never opened means no fetch and "Not requested".
+    expect(screen.getByRole('status', { name: 'Fault reports status', hidden: true })).toHaveTextContent('Not requested');
     expect(screen.queryByText('No activity')).toBeNull();
     view.rerender(<BridgePanel open onClose={() => {}} />);
     await waitFor(() => expect(calls).toBe(1));
