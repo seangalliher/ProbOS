@@ -201,6 +201,9 @@ if DEFECT == "no-run":
     del receipt["run"]
 elif DEFECT == "other-volume":
     receipt["run"]["temp_volume"] = "Z:"
+elif DEFECT == "selected":
+    del receipt["schema_version"]
+    receipt["receipt_kind"] = "selected"
 receipt_path.write_text(json.dumps(receipt, sort_keys=True))
 """
 
@@ -2324,6 +2327,8 @@ _BF1006_REFUSALS = {
     "lost-worker": "lost a worker",
     "no-run": "TEMP volume",
     "other-volume": "TEMP volume",
+    # AD-1391 S3b (#1968): a selected receipt is refused by name, before its missing schema_version is read.
+    "selected": "selected-subset receipt",
 }
 
 
@@ -2332,7 +2337,8 @@ _BF1006_REFUSALS = {
 def test_wave_orchestrator_verify_refuses_a_receipt_with_a_lost_worker_or_no_temp_volume(
     tmp_path: Path, defect: str
 ) -> None:
-    """BF-1006 (#1870): the receipt validator checks the new fields; seeing them written is not enough."""
+    """BF-1006 (#1870): the receipt validator checks the new fields; seeing them written is not enough. AD-1391 S3b
+    (#1968) adds the selected receipt, which the validator refuses by name."""
     repo = tmp_path / f"orchestrator-{defect}"
     scripts = repo / "scripts"
     prompts = repo / "prompts"

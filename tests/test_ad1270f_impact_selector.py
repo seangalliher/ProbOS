@@ -3731,10 +3731,93 @@ def test_shadow_dry_run_writes_nothing(selector: ModuleType, tmp_path: Path) -> 
     assert not (tmp_path / "shadow").exists()
 
 
-def test_the_selector_is_absent_from_the_gate_wrapper() -> None:
-    """No path by which selection authorizes release, and no preflight phase."""
-    gate = (REPO_ROOT / "scripts" / "run_test_gate.py").read_text(encoding="utf-8")
-    assert "select_tests" not in gate
+def test_the_gate_wrapper_reaches_the_selector_only_through_its_select_plan() -> None:
+    """No path by which selection authorizes release, and no preflight phase.
+
+    Until AD-1391 S3b (#1968) this test asserted that ``select_tests`` was absent from the wrapper's text. S3b's
+    ``--select`` loads the selector by path, so the absence ended. What still holds is pinned here on the wrapper's
+    syntax tree (comments are not in it; docstrings are skipped): no import names the selector; only
+    ``_load_selector`` (the file it loads) and ``_parse_args`` (the ``--select`` help) hold its name in a string;
+    only ``_plan_selection`` calls ``_load_selector``; and ``main`` calls ``_plan_selection`` once, inside
+    ``if args.select:``, so neither a preflight phase nor a run without ``--select`` reaches it. The release half is
+    behaviour, pinned in tests/test_ad1391_selected_gate.py: a selected run never writes the full receipt (T2) and a
+    run without ``--select`` never loads the selector (T6). The preflight list is pinned exactly by
+    tests/test_run_test_gate.py::test_preflight_contains_import_origin_generated_and_compile_checks.
+    """
+    import ast
+    from collections.abc import Callable
+
+    tree = ast.parse((REPO_ROOT / "scripts" / "run_test_gate.py").read_text(encoding="utf-8"))
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+        and isinstance(node.body[0].value.value, str)
+    }
+
+    def owners(matches: Callable[[ast.AST], bool]) -> set[str]:
+        """The top-level statements holding a matching node: a def's or class's name, else ``<module>``."""
+        return {
+            getattr(top, "name", "<module>")
+            for top in tree.body
+            for node in ast.walk(top)
+            if matches(node)
+        }
+
+    def calls(name: str) -> Callable[[ast.AST], bool]:
+        return lambda node: (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name
+        )
+
+    def selector_imports(module: ast.AST) -> list[str]:
+        """The names in ``module``'s imports that hold ``select_tests``: a module path or an imported name."""
+        found: list[str] = []
+        for node in ast.walk(module):
+            if isinstance(node, ast.Import):
+                found += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                found += [node.module or ""] + [alias.name for alias in node.names]
+        return [name for name in found if "select_tests" in name]
+
+    planted = {
+        "import select_tests": True,
+        "import scripts.select_tests as selector": True,
+        "from scripts import select_tests": True,
+        "from . import select_tests": True,
+        "from scripts.select_tests import select": True,
+        "from scripts import (run_test_gate, select_tests as selector)": True,
+        "from scripts import run_test_gate": False,
+    }
+    seen = {source: bool(selector_imports(ast.parse(source))) for source in planted}
+    assert seen == planted, "premise: the import check sees every import form that names the selector, and no other"
+    assert selector_imports(tree) == []
+    named = owners(
+        lambda node: isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and "select_tests" in node.value
+        and id(node) not in docstrings
+    )
+    assert named == {"_load_selector", "_parse_args"}
+    assert owners(calls("_load_selector")) == {"_plan_selection"}
+    assert owners(calls("_plan_selection")) == {"main"}
+
+    main = next(top for top in tree.body if isinstance(top, ast.FunctionDef) and top.name == "main")
+    under_select = {
+        id(node)
+        for branch in ast.walk(main)
+        if isinstance(branch, ast.If)
+        and isinstance(branch.test, ast.Attribute)
+        and branch.test.attr == "select"
+        and isinstance(branch.test.value, ast.Name)
+        and branch.test.value.id == "args"
+        for statement in branch.body
+        for node in ast.walk(statement)
+    }
+    plans = [node for node in ast.walk(main) if calls("_plan_selection")(node)]
+    assert len(plans) == 1 and id(plans[0]) in under_select
 
 
 def test_no_runtime_module_imports_the_selector() -> None:
