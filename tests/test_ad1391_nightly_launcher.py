@@ -413,7 +413,8 @@ def test_the_documents_powershell_blocks_can_be_pasted() -> None:
     answers git from pytest's exit code."""
     text = DOC.read_text(encoding="utf-8")
     blocks = re.findall(r"^(?:```|~~~)powershell\n(.*?)^(?:```|~~~)$", text, re.M | re.S)
-    assert len(blocks) == 11, len(blocks)
+    # AD-1391 P2a (#1968): the twelfth block runs the automated bisect by hand.
+    assert len(blocks) == 12, len(blocks)
     for block in blocks:
         assert not re.search(r"<[A-Za-z][^>\n]*>", block), block
     joined = "\n".join(blocks)
