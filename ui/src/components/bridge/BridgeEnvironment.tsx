@@ -7,11 +7,14 @@
  * IntentSurface.tsx (AD-705) — this toggle only flips wakeWordEnabled. Stroke-SVG
  * glyphs only, no emoji (HXI Principle #3). */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useId, useMemo } from 'react';
 import { useStore } from '../../store/useStore';
 import { soundEngine } from '../../audio/soundEngine';
-import { Sparkle, StatusPending } from '../icons/Glyphs';
 import { getAvailableVoices, setPreferredVoiceName, getCurrentVoiceName, speakResponse } from '../../audio/voice';
+import { Field, FIELD_SELECT_STYLE } from '../ui/Field';
+import { size } from '../ui/tokens';
+import { Toggle } from '../ui/Toggle';
+import { useField } from '../ui/useField';
 
 export function BridgeEnvironment() {
   const showLegend = useStore((s) => s.showLegend);
@@ -24,28 +27,41 @@ export function BridgeEnvironment() {
   const wakeWordEnabled = useStore((s) => s.wakeWordEnabled);
   const setWakeWordEnabled = useStore((s) => s.setWakeWordEnabled);
 
-  const [showVolume, setShowVolume] = useState(false);
   const [volume, setVolume] = useState(soundEngine.volume);
-  const [showVoicePicker, setShowVoicePicker] = useState(false);
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const voicePickerRef = useRef<HTMLDivElement>(null);
+  const [voices, setVoices] = useState(() => getAvailableVoices());
+  const [voiceName, setVoiceName] = useState(() => getCurrentVoiceName());
+
+  const envLabelId = useId();
+  const sound = useField({ hasDescription: false, hasError: false });
+  const voiceOut = useField({ hasDescription: false, hasError: false });
+  const wake = useField({ hasDescription: false, hasError: false });
+  const legend = useField({ hasDescription: false, hasError: false });
 
   useEffect(() => {
-    if (showVoicePicker) {
-      setAvailableVoices(getAvailableVoices());
-    }
-  }, [showVoicePicker]);
-
-  useEffect(() => {
-    if (!showVoicePicker) return;
-    const handler = (e: MouseEvent) => {
-      if (voicePickerRef.current && !voicePickerRef.current.contains(e.target as Node)) {
-        setShowVoicePicker(false);
-      }
+    if (!('speechSynthesis' in window)) return;
+    const refresh = () => {
+      setVoices(getAvailableVoices());
+      setVoiceName(getCurrentVoiceName());
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [showVoicePicker]);
+    window.speechSynthesis.addEventListener('voiceschanged', refresh);
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', refresh);
+  }, []);
+
+  const noVoices = voices.length === 0;
+  // The browser's voice for browser speech (findPreferredVoice). Server voices (Piper, Kokoro) are chosen per crew member in the profile (AD-738f S2 D9).
+  const voiceOptions = useMemo(() => {
+    if (noVoices) return [{ value: '', label: 'No browser voices' }];
+    const options = voices.map((v) => ({
+      value: v.name,
+      label: v.name.replace(/ - English.*$/, '')
+        + (v.name.includes('Online (Natural)') ? ' (natural)' : v.name.includes('Online') ? ' (online)' : ''),
+    }));
+    if (voiceName !== 'Default' && !options.some((o) => o.value === voiceName)) {
+      options.unshift({ value: voiceName, label: voiceName });
+    }
+    return options;
+  }, [noVoices, voices, voiceName]);
+  const pct = Math.round(volume * 100);
 
   const btnStyle = (active: boolean) => ({
     background: active ? 'rgba(240, 176, 96, 0.15)' : 'rgba(128, 128, 160, 0.1)',
@@ -78,15 +94,16 @@ export function BridgeEnvironment() {
 
   return (
     <div style={{ padding: '8px 0' }}>
-      <span style={labelStyle}>Environment</span>
-      <div style={sectionStyle}>
+      <span id={envLabelId} style={labelStyle}>Environment</span>
+      <div role="group" aria-labelledby={envLabelId} style={sectionStyle}>
         {/* Sound toggle */}
         <div style={rowStyle}>
-          <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
-            onContextMenu={(e) => { e.preventDefault(); setShowVolume(!showVolume); }}
+          <Toggle
+            {...sound.controlProps}
+            checked={soundEnabled}
+            onCheckedChange={setSoundEnabled}
             style={btnStyle(soundEnabled)}
-            title={soundEnabled ? 'Mute ambient sounds (right-click: volume)' : 'Enable ambient sounds'}
+            title={soundEnabled ? 'Mute ambient sounds' : 'Enable ambient sounds'}
           >
             {soundEnabled ? (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#ffcc66" strokeWidth="2" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 4px #ffcc66) drop-shadow(0 0 8px rgba(255, 204, 102, 0.5))' }}>
@@ -100,107 +117,80 @@ export function BridgeEnvironment() {
                 <path d="M14 5l-5 6" />
               </svg>
             )}
-          </button>
-          <span style={rowLabelStyle}>Ambient sound</span>
+          </Toggle>
+          <span id={sound.labelId} style={rowLabelStyle}>Ambient sound</span>
         </div>
 
-        {/* Volume slider (shown on right-click of sound button) */}
-        {showVolume && (
-          <input
-            type="range"
-            min="0" max="1" step="0.05"
-            value={volume}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              setVolume(v);
-              soundEngine.setVolume(v);
-            }}
-            style={{
-              width: 60, height: 4, cursor: 'pointer',
-              accentColor: '#f0b060',
-              marginBottom: 8,
-            }}
-            title={`Volume: ${Math.round(volume * 100)}%`}
-          />
-        )}
+        <Field label="Ambient volume" style={{ marginBottom: 8 }}>
+          {(volumeControl) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input {...volumeControl} type="range"
+                min="0" max="1" step="0.05"
+                value={volume}
+                aria-valuetext={`${pct}%`}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  setVolume(v);
+                  soundEngine.setVolume(v);
+                }}
+                style={{
+                  flex: 1, maxWidth: 240, height: size.minTarget, minHeight: size.minTarget,
+                  margin: 0, cursor: 'pointer', accentColor: '#f0b060',
+                }}
+              />
+              <span aria-hidden="true" style={rowLabelStyle}>{pct}%</span>
+            </div>
+          )}
+        </Field>
 
         {/* Voice output toggle */}
         <div style={rowStyle}>
-          <button
-            onClick={() => setVoiceEnabled(!voiceEnabled)}
-            onContextMenu={(e) => { e.preventDefault(); setShowVoicePicker(!showVoicePicker); }}
+          <Toggle
+            {...voiceOut.controlProps}
+            checked={voiceEnabled}
+            onCheckedChange={setVoiceEnabled}
             style={btnStyle(voiceEnabled)}
-            title={voiceEnabled ? 'Disable voice (right-click: choose voice)' : 'Enable voice output'}
+            title={voiceEnabled ? 'Disable voice' : 'Enable voice output'}
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke={voiceEnabled ? '#ffcc66' : '#8888aa'} strokeWidth="2" strokeLinecap="round" style={{ filter: voiceEnabled ? 'drop-shadow(0 0 4px #ffcc66) drop-shadow(0 0 8px rgba(255, 204, 102, 0.5))' : 'drop-shadow(0 0 2px rgba(136, 136, 170, 0.3))' }}>
               <line x1="4" y1="5" x2="4" y2="11" />
               <line x1="8" y1="3" x2="8" y2="13" />
               <line x1="12" y1="6" x2="12" y2="10" />
             </svg>
-          </button>
-          <span style={rowLabelStyle}>Voice output</span>
+          </Toggle>
+          <span id={voiceOut.labelId} style={rowLabelStyle}>Voice output</span>
         </div>
 
-        {/* Voice-picker dropdown (shown on right-click of voice button) —
-            AD-945: re-anchored inline (relative) under the voice row, was
-            position:absolute bottom:40 right:60 on the old status bar. */}
-        {showVoicePicker && (
-          <div ref={voicePickerRef} style={{
-            position: 'relative',
-            background: 'rgba(10, 10, 18, 0.92)',
-            backdropFilter: 'blur(12px)',
-            border: '1px solid rgba(240, 176, 96, 0.2)',
-            borderRadius: 8,
-            padding: '8px 0',
-            maxHeight: 200,
-            overflowY: 'auto',
-            zIndex: 30,
-            minWidth: 250,
-            marginBottom: 8,
-          }}>
-            <div style={{
-              padding: '4px 12px 8px',
-              fontSize: 11,
-              color: '#888',
-              borderBottom: '1px solid rgba(240, 176, 96, 0.1)',
-            }}>
-              Choose voice
-            </div>
-            {availableVoices.map((voice) => (
-              <div
-                key={voice.name}
-                onClick={() => {
-                  setPreferredVoiceName(voice.name);
-                  setShowVoicePicker(false);
-                  if (voiceEnabled) {
-                    speakResponse('Voice selected');
-                  }
-                }}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  color: voice.name === getCurrentVoiceName() ? '#f0b060' : '#c8d0e0',
-                  background: voice.name === getCurrentVoiceName() ? 'rgba(240, 176, 96, 0.08)' : 'transparent',
-                  fontFamily: "'Inter', sans-serif",
-                }}
-                onMouseEnter={(e) => { (e.target as HTMLElement).style.background = 'rgba(240, 176, 96, 0.15)'; }}
-                onMouseLeave={(e) => { (e.target as HTMLElement).style.background = voice.name === getCurrentVoiceName() ? 'rgba(240, 176, 96, 0.08)' : 'transparent'; }}
-              >
-                {voice.name.replace(/ - English.*$/, '')}
-                {voice.name.includes('Online (Natural)') && <>{' '}<Sparkle size={10} /></>}
-                {voice.name.includes('Online') && !voice.name.includes('Natural') && <>{' '}<StatusPending size={10} /></>}
-              </div>
-            ))}
-          </div>
-        )}
+        <Field label="Voice" description="Used for browser speech." style={{ marginBottom: 8 }}>
+          {(voiceControl) => (
+            <select {...voiceControl}
+              value={noVoices ? '' : voiceName}
+              disabled={noVoices}
+              onChange={(e) => {
+                const name = e.target.value;
+                setPreferredVoiceName(name);
+                setVoiceName(name);
+                if (voiceEnabled) {
+                  speakResponse('Voice selected');
+                }
+              }}
+              style={FIELD_SELECT_STYLE}
+            >
+              {voiceOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          )}
+        </Field>
 
         {/* AD-705: wake-word loop toggle. Default OFF — Captain explicitly
             opts in. Stroke-only inline SVG; no emoji (HXI Principle #3). */}
         <div style={rowStyle}>
-          <button
+          <Toggle
+            {...wake.controlProps}
             data-testid="wake-word-toggle"
-            onClick={() => setWakeWordEnabled(!wakeWordEnabled)}
+            checked={wakeWordEnabled}
+            onCheckedChange={setWakeWordEnabled}
             style={btnStyle(wakeWordEnabled)}
             title={wakeWordEnabled ? 'Disable wake-word listening' : 'Enable wake-word listening ("Computer\u2026")'}
           >
@@ -223,14 +213,16 @@ export function BridgeEnvironment() {
               <path d="M4 8 a4 4 0 0 1 8 0" />
               <path d="M2 8 a6 6 0 0 1 12 0" strokeOpacity="0.6" />
             </svg>
-          </button>
-          <span style={rowLabelStyle}>Wake-word</span>
+          </Toggle>
+          <span id={wake.labelId} style={rowLabelStyle}>Wake-word</span>
         </div>
 
         {/* Legend toggle */}
         <div style={{ ...rowStyle, marginBottom: 0 }}>
-          <button
-            onClick={() => setShowLegend(!showLegend)}
+          <Toggle
+            {...legend.controlProps}
+            checked={showLegend}
+            onCheckedChange={setShowLegend}
             style={btnStyle(showLegend)}
             title="Toggle visual legend"
           >
@@ -238,8 +230,8 @@ export function BridgeEnvironment() {
               <circle cx="8" cy="8" r="5" stroke={showLegend ? '#ffcc66' : '#8888aa'} />
               <circle cx="8" cy="8" r="1.5" fill={showLegend ? '#ffcc66' : '#8888aa'} />
             </svg>
-          </button>
-          <span style={rowLabelStyle}>Visual legend</span>
+          </Toggle>
+          <span id={legend.labelId} style={rowLabelStyle}>Visual legend</span>
         </div>
       </div>
     </div>
