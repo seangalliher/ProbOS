@@ -120,8 +120,7 @@ def test_no_reset_target_is_in_the_lesson_namespace() -> None:
         for tier in probos_main.RESET_TIERS.values()
         for name in (*tier.get("dirs", []), *tier.get("files", []))
     }
-    targets.add(probos_main._NATURE_DIR)
-    targets.update({"skill-nature"})  # the L6b nature directory, not in the reset code yet
+    targets.update(probos_main._NATURE_DIRS)
     assert {"checkpoints", "semantic", "ship-records", "scout_reports", "procedures", "events.db", "skills.db"} <= targets  # the premise: dirs and files are enumerated
 
     for name in sorted(targets):

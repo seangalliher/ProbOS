@@ -60,6 +60,7 @@ from probos.config import load_config
 from probos.execution.command_env import trusted_command_env
 from probos.runtime import ProbOSRuntime
 from probos.experience.shell import ProbOSShell
+from probos.skills.nature import SKILL_NATURE_DIR
 
 if TYPE_CHECKING:
     import httpx
@@ -2943,7 +2944,11 @@ def _find_chromadb_uuid_dirs(data_dir: Path) -> list[Path]:
 
 
 #: AD-1341 S6: the data directory's nature, which only --clean-slate clears (the procedure store, ``runtime.py``).
+#: AD-1378 S2b L6b1: and the proven-skill ledger's directory (``probos.skills.nature``); no reset tier names either.
 _NATURE_DIR = "procedures"
+_NATURE_DIRS = (_NATURE_DIR, SKILL_NATURE_DIR)
+#: What each nature directory holds, as ``_nature_dir_problem`` says it when it refuses a node that is not that directory.
+_NATURE_NOUNS = {_NATURE_DIR: "the procedure store's", SKILL_NATURE_DIR: "the proven-skill ledger's"}
 
 
 def _nature_rows(table: Table, data_dir: Path, clean_slate: bool) -> None:
@@ -2954,11 +2959,22 @@ def _nature_rows(table: Table, data_dir: Path, clean_slate: bool) -> None:
             f"  • {_NATURE_DIR}/", "Cognitive JIT procedures, their challengers and index",
             _get_file_size(data_dir / _NATURE_DIR),
         )
+        table.add_row(  # AD-1378 S2b L6b1: the Captain reads that a successor will not inherit the proven skills
+            f"  • {SKILL_NATURE_DIR}/", "Proven skills (the nature ledger): a successor will not inherit them",
+            _get_file_size(data_dir / SKILL_NATURE_DIR),
+        )
 
 
 def _nature_preserved(clean_slate: bool) -> list[tuple[str, str, str]]:
     """AD-1341 S6: nature kept (without ``--clean-slate``) and the skill catalog, which no reset touches."""
-    kept = [] if clean_slate else [(f"{_NATURE_DIR}/", "Cognitive JIT procedures: nature, kept by design", "")]
+    kept = [] if clean_slate else [
+        (f"{_NATURE_DIR}/", "Cognitive JIT procedures: nature, kept by design", ""),
+        (  # AD-1378 S2b L6b1: kept without --clean-slate, which is the only thing that clears it
+            f"{SKILL_NATURE_DIR}/",
+            "Proven skills: nature, kept by design; a successor re-learns her proven level on her first pass",
+            "",
+        ),
+    ]
     return [*kept, ("config/skills/", "Skill catalog: part of the installation, never cleared", "")]
 
 
@@ -3365,9 +3381,9 @@ def _cmd_reset(args: argparse.Namespace) -> int:
     preserved.append("archives/")
     console.print(f"\n  Preserved: {', '.join(preserved)}")
     if clean_slate:  # AD-1341 S6
-        console.print("  Nature cleared (--clean-slate): procedures/ (Cognitive JIT procedures)")
+        console.print("  Nature cleared (--clean-slate): procedures/ (Cognitive JIT procedures), skill-nature/ (proven skills)")
     else:
-        console.print("  Nature kept: procedures/ (Cognitive JIT procedures)")
+        console.print("  Nature kept: procedures/ (Cognitive JIT procedures), skill-nature/ (proven skills)")
     console.print("  The skill catalog (config/skills) is part of the installation; no reset touches it.")
 
     if archive_path:
@@ -3463,8 +3479,8 @@ def _archive_reset_overlap(
             targets += [repo_path / sub for sub in _RESET_SUBDIRS]
         if "ontology_instance_id" in specials:
             targets.append(data_dir / "ontology" / "instance_id")
-    if clean_slate:  # AD-1341 S6 A2: --clean-slate deletes the procedure store's directory too (C-F1)
-        targets.append(data_dir / _NATURE_DIR)
+    if clean_slate:  # AD-1341 S6 A2: --clean-slate deletes the nature directories too (C-F1); AD-1378 S2b L6b1: both of them
+        targets += [data_dir / name for name in _NATURE_DIRS]
     for target in targets:
         resolved = os.path.normcase(str(target.resolve()))
         within = resolved.rstrip(os.sep) + os.sep
@@ -4197,14 +4213,14 @@ def _clear_nature(config: SystemConfig, tier: int, data_dir: Path, console: Cons
     """AD-1341 S6: ``--clean-slate``. Record the clearance in the Ship's Archive, then delete nature; True when done.
 
     Nature here is the procedure store's directory (``procedures/``: ``procedures.db``, the AD-1326 challenger ledger
-    and the procedures' semantic index). The marker is written first, so nature is never deleted unrecorded. A link,
-    a junction or a file at that name is refused, never followed. A deletion that fails part-way is reported; the
+    and the procedures' semantic index) and, AD-1378 S2b L6b1, the proven-skill ledger's (``skill-nature/``: its
+    ``ledger.jsonl``), in that order. The marker is written first, so nature is never deleted unrecorded. A link,
+    a junction or a file at either name is refused, never followed. A deletion that fails part-way is reported; the
     reset refuses before its tier loop, and the same command finishes it. The skill catalog (``config/skills``), the
     Captain's grants, the Ship's Archive and its snapshots are never touched.
     """
     from rich.markup import escape
 
-    procedures = data_dir / _NATURE_DIR
     problem = _nature_dir_problem(data_dir)  # AD-1341 S6 A2: asked again where it deletes
     if problem:
         console.print(f"[red]✗[/red] {escape(problem)}")
@@ -4217,16 +4233,23 @@ def _clear_nature(config: SystemConfig, tier: int, data_dir: Path, console: Cons
             f"{escape(type(exc).__name__)}: {escape(str(exc))}"
         )
         return False
+    removed: list[str] = []
     try:
-        if procedures.exists():
-            shutil.rmtree(procedures, onerror=_force_remove_readonly)
+        for name in _NATURE_DIRS:  # AD-1378 S2b L6b1: the procedure store first, then the proven-skill ledger
+            directory = data_dir / name
+            if directory.exists():
+                shutil.rmtree(directory, onerror=_force_remove_readonly)
+                removed.append(name)
     except OSError as exc:
         console.print(
             f"[red]✗[/red] The clean slate is recorded but did not finish: {escape(type(exc).__name__)}: "
             f"{escape(str(exc))}. Run the same command again."
         )
         return False  # AD-1341 S6: the deletion is recorded and unfinished; the reset refuses before its tier loop
-    console.print(f"  Nature cleared (--clean-slate): {_NATURE_DIR}/ held {count} procedure(s); recorded in the Ship's Archive.")
+    cleared_skills = f"; {SKILL_NATURE_DIR}/ cleared" if SKILL_NATURE_DIR in removed else ""
+    console.print(
+        f"  Nature cleared (--clean-slate): {_NATURE_DIR}/ held {count} procedure(s){cleared_skills}; recorded in the Ship's Archive."
+    )
     return True
 
 
@@ -4242,7 +4265,7 @@ async def _record_nature_clearance(config: SystemConfig, data_dir: Path, tier: i
             "AD-1341 S6: the procedure store could not be counted before the clean slate", exc_info=True,
         )
         count = -1
-    cleared = (f"{_NATURE_DIR}/",) if (data_dir / _NATURE_DIR).exists() else ()
+    cleared = tuple(f"{name}/" for name in _NATURE_DIRS if (data_dir / name).exists())
     ledger = await _open_ledger(config)
     try:
         await ledger.record_nature_clearance(NatureClearanceRecord(
@@ -4254,9 +4277,10 @@ async def _record_nature_clearance(config: SystemConfig, data_dir: Path, tier: i
 
 
 def _nature_dir_problem(data_dir: Path) -> str:
-    """AD-1341 S6 A2: why ``--clean-slate`` must not clear ``{data_dir}/procedures``, or ``""`` when it may.
+    """AD-1341 S6 A2: why ``--clean-slate`` must not clear ``{data_dir}/procedures`` or, AD-1378 S2b L6b1,
+    ``{data_dir}/skill-nature``, or ``""`` when it may; the first problem found, in that order, is the answer.
 
-    One ``lstat``, never followed: a link or junction there (it may lead out of the data directory), anything but a
+    One ``lstat`` each, never followed: a link or junction there (it may lead out of the data directory), anything but a
     directory, or a name that cannot be inspected refuses. Nothing there is fine: nothing to clear. The preflight asks
     before the promotion reads the store through it (B-F3, C-F2); ``_clear_nature`` asks again where it deletes.
     """
@@ -4264,17 +4288,18 @@ def _nature_dir_problem(data_dir: Path) -> str:
 
     from probos.knowledge.records_snapshot import is_link_status, lstat_or_none
 
-    procedures = data_dir / _NATURE_DIR
-    try:
-        status = lstat_or_none(procedures)
-    except OSError as exc:
-        return f"{procedures} cannot be inspected ({exc}); --clean-slate clears nothing it cannot see."
-    if status is None:
-        return ""
-    if is_link_status(status):  # AD-1341 S6: never followed out of the data directory
-        return f"{procedures} is a link; --clean-slate clears only the data directory's own."
-    if not stat.S_ISDIR(status.st_mode):  # AD-1341 S6 A2: a file at that name is refused too
-        return f"{procedures} is not the procedure store's directory; nothing was cleared."
+    for name in _NATURE_DIRS:
+        directory = data_dir / name
+        try:
+            status = lstat_or_none(directory)
+        except OSError as exc:
+            return f"{directory} cannot be inspected ({exc}); --clean-slate clears nothing it cannot see."
+        if status is None:
+            continue
+        if is_link_status(status):  # AD-1341 S6: never followed out of the data directory
+            return f"{directory} is a link; --clean-slate clears only the data directory's own."
+        if not stat.S_ISDIR(status.st_mode):  # AD-1341 S6 A2: a file at that name is refused too
+            return f"{directory} is not {_NATURE_NOUNS[name]} directory; nothing was cleared."
     return ""
 
 
@@ -4623,7 +4648,8 @@ def main() -> None:
     )
     reset_parser.add_argument(
         "--clean-slate", action="store_true",
-        help="AD-1341 S6: with tier 2 or 3, also clear nature (the Cognitive JIT procedure store), recorded first",
+        help="AD-1341 S6: with tier 2 or 3, also clear nature (the Cognitive JIT procedure store and the proven-skill ledger), "
+             "recorded first",
     )
 
     # --- probos archive (AD-1341 S1, S3): the Captain's erasure, review and veto ---
