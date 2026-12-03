@@ -436,7 +436,7 @@ CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((51.0, 12), (60.0, 8
 #: AD-1391 S2b: stop rules, judged after each wait of up to
 #: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
 #: scratch walk (A7). Provisional: set from the measurement (S2b section 10).
-CAPTURE_TIMEOUT_SECONDS = 3600.0
+CAPTURE_TIMEOUT_SECONDS = 4500.0
 CAPTURE_MAX_SCRATCH_BYTES = 5_000_000_000
 CAPTURE_MAX_COMMIT_PERCENT = 92.0
 CAPTURE_POLL_SECONDS = 10.0

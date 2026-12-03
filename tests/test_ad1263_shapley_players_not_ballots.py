@@ -16,6 +16,7 @@ which path ran, its key set, and ``sum <= 1.0``.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from typing import Any
 
@@ -231,7 +232,7 @@ class TestGameSizeIsThePlayerCount:
         assert sum(sv.values()) <= 1.0 + 1e-9
 
     @pytest.mark.process_timing(
-        reason="BF-850: the exact Shapley path must finish within its 0.5 s budget, 25 ballots per player"
+        reason="BF-850: the exact Shapley path must finish within its budget (0.5 s, 2.0 s under a tracer), 25 ballots per player"
     )
     def test_the_exact_path_stays_inside_the_bf850_budget_under_ballot_multiplicity(
         self, monkeypatch,
@@ -248,6 +249,13 @@ class TestGameSizeIsThePlayerCount:
             for i in range(MAX_EXACT_SHAPLEY)
             for _ in range(25)
         ]
+        # AD-1391 S2b: under coverage (the test-map capture) this path took
+        # 0.516 s serially in S2b's measurement run 2, so a traced run gets 2.0 s.
+        traced = (
+            sys.gettrace() is not None
+            or sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID) is not None
+        )
+        budget = 2.0 if traced else 0.5
 
         start = time.monotonic()
         sv = shapley.compute_shapley_values(votes, THRESHOLD)
@@ -255,7 +263,10 @@ class TestGameSizeIsThePlayerCount:
 
         assert took == ["exact"], "premise: the exact path is what is being timed"
         assert len(sv) == MAX_EXACT_SHAPLEY
-        assert elapsed < 0.5, f"exact path took {elapsed:.2f}s with 25 ballots per player"
+        assert elapsed < budget, (
+            f"exact path took {elapsed:.2f}s with 25 ballots per player"
+            f" (budget {budget} s, tracer active: {traced})"
+        )
 
 
 class TestGrandCoalitionAgreesWithTheVote:
