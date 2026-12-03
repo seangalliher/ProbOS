@@ -1,6 +1,6 @@
 /* Bridge Panel — unified command console (AD-325) */
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import { useStore, type PendingApproval } from '../store/useStore';
 import { ChevronDown, ChevronRight, Expand, Close } from './icons/Glyphs';
 import { TaskCard } from './bridge/BridgeCards';
@@ -15,45 +15,15 @@ import { ApprovalRefreshGlyph } from './skill/SkillRequestPanel';
 import type { ApprovalQueue } from '../store/types';
 import { acquireApprovalPolling } from '../store/approvalPolling';
 import { HxiApprovalFocus } from './approvals/HxiApprovalFocus';
+import { Button } from './ui/Button';
+import { Disclosure } from './ui/Disclosure';
+import { IconButton } from './ui/IconButton';
+import { closedSurfaceProps, useOverlayLifecycle } from './ui/overlay';
+import { color, motion, z } from './ui/tokens';
+import { BRIDGE_LAUNCHER_ID, BRIDGE_PANEL_ID } from './bridge/BridgeLauncher';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 /* Bridge also holds a shared lease so standalone hosts retain both queues. */
-
-/* ── BF-724: UA-chrome neutraliser for the semantic controls ──
- *
- * The collapsible header, its expand affordance and the approval row were
- * clickable `div`/`span`s: no tab stop, no key handler, no role. The only route
- * to a pending approval could not be operated from a keyboard. They are now
- * real `<button>`s — but a `<button>` arrives with UA chrome a `<div>` never
- * had: a `buttonface` background, an outset border, `1px 6px` padding, centred
- * text, and its OWN font (buttons do not inherit `font-family`, so the panel's
- * JetBrains Mono would silently become Arial inside every converted control).
- *
- * Resetting it here keeps the rendered output identical to the divs these
- * replaced. This change is semantics and focus, never appearance — the amber /
- * blue / violet trust spectrum and the stroke-SVG glyphs are untouched (HXI #3).
- *
- * `outline` is deliberately NOT set inline: an inline declaration outranks the
- * stylesheet, which would make the amber focus ring below unreachable. */
-const BARE_BUTTON: React.CSSProperties = {
-  appearance: 'none',
-  WebkitAppearance: 'none',
-  background: 'none',
-  border: 'none',
-  borderRadius: 0,
-  margin: 0,
-  padding: 0,
-  fontFamily: 'inherit',
-  fontSize: 'inherit',
-  fontWeight: 'inherit',
-  fontStyle: 'inherit',
-  lineHeight: 'inherit',
-  color: 'inherit',
-  textAlign: 'left',
-  // A `display:flex` button must not inherit the UA's centring behaviour; the
-  // divs these replaced laid their children out from the start edge.
-  alignItems: 'stretch',
-  justifyContent: 'flex-start',
-};
 
 /* ── Collapsible Section ── */
 function BridgeSection({
@@ -70,10 +40,14 @@ function BridgeSection({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const color = accentColor || '#888';
+  const bodyId = useId();
+  /* AD-1202 1a: reduced motion drops the pulse and keeps the 2px edge at full
+   * colour, so an alerting section still looks different without moving. */
+  const reducedMotion = usePrefersReducedMotion();
 
   return (
     <div>
-      {alerting && (
+      {alerting && !reducedMotion && (
         <style>{`@keyframes bridgeApprovalAttention{0%,100%{border-left-color:rgba(240,176,96,0.35)}50%{border-left-color:rgba(240,176,96,1)}}`}</style>
       )}
       <div
@@ -98,7 +72,7 @@ function BridgeSection({
           borderLeft: stationId
             ? `2px solid ${color}`
             : alerting ? `2px solid ${color}` : undefined,
-          animation: alerting
+          animation: alerting && !reducedMotion
             ? 'bridgeApprovalAttention 2s ease-in-out infinite'
             : undefined,
         }}
@@ -109,13 +83,11 @@ function BridgeSection({
             keeps the whole row up to the expand affordance clickable, exactly
             as the div it replaced. Its accessible name is the visible label
             (WCAG 2.5.3), so no aria-label competes with it. */}
-        <button
-          type="button"
-          data-hxi-focus=""
-          aria-expanded={open}
-          onClick={() => setOpen(o => !o)}
+        <Disclosure
+          expanded={open}
+          onToggle={() => setOpen(o => !o)}
+          controls={bodyId}
           style={{
-            ...BARE_BUTTON,
             flex: 1,
             minWidth: 0,
             display: 'flex',
@@ -132,18 +104,15 @@ function BridgeSection({
           }}>
             {title} ({count})
           </span>
-        </button>
+        </Disclosure>
         {onExpand && (
-          <button
-            type="button"
-            data-hxi-focus=""
+          <IconButton
             onClick={onExpand}
             /* Glyph-only, so content gives it no accessible name. `title` alone
                would leave it to the UA's last-resort fallback; the label is
                explicit and section-scoped, and the title stays as the tooltip. */
-            aria-label={`Expand ${title} to full view`}
+            label={`Expand ${title} to full view`}
             style={{
-              ...BARE_BUTTON,
               marginLeft: 'auto', fontSize: 10, color: '#666',
               cursor: 'pointer', padding: '8px 4px',
               display: 'flex', alignItems: 'center',
@@ -151,10 +120,10 @@ function BridgeSection({
             title="Expand to full view"
           >
             <Expand size={10} />
-          </button>
+          </IconButton>
         )}
       </div>
-      {open && <div style={{ padding: '4px 8px 8px' }}>{children}</div>}
+      {open && <div id={bodyId} style={{ padding: '4px 8px 8px' }}>{children}</div>}
     </div>
   );
 }
@@ -170,7 +139,7 @@ function StationActionRow({ action, accent }: { action: StationAction; accent: s
    * the approvals section was unreachable without a mouse. BF-724 made the
    * approvals route operable and left this; it is the same defect, wider.
    *
-   * `BARE_BUTTON` strips what the UA adds and a div never had. `boxSizing` is
+   * `Button` strips what the UA adds and a div never had. `boxSizing` is
    * explicit because this app has no global border-box: `width:100%` plus the
    * 6px side padding would otherwise render 12px wider than the div it
    * replaces. The accessible name is built from the label rather than left to
@@ -178,14 +147,11 @@ function StationActionRow({ action, accent }: { action: StationAction; accent: s
   const countLabel =
     typeof action.count === 'number' && action.count > 0 ? ` (${action.count})` : '';
   return (
-    <button
-      type="button"
+    <Button
       data-testid={action.id}
-      data-hxi-focus=""
       aria-label={`Open ${action.label}${countLabel}`}
       onClick={action.onInvoke}
       style={{
-        ...BARE_BUTTON,
         display: 'flex',
         alignItems: 'center',
         gap: 6,
@@ -211,7 +177,7 @@ function StationActionRow({ action, accent }: { action: StationAction; accent: s
           borderRadius: 8, padding: '1px 6px', fontSize: 9, fontWeight: 700,
         }}>{action.count}</span>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -233,9 +199,7 @@ function ApprovalRow({ approval, onOpen }: { approval: PendingApproval; onOpen: 
   const ask = (approval.target || '').trim();
   const label = ask || approval.agent_id || 'unknown request';
   return (
-    <button
-      type="button"
-      data-hxi-focus=""
+    <Button
       data-testid="bridge-approval-row"
       data-queue={approval.queue}
       onClick={onOpen}
@@ -245,7 +209,6 @@ function ApprovalRow({ approval, onOpen }: { approval: PendingApproval; onOpen: 
          distinguishable by name alone. */
       aria-label={`Open approval request: ${label}`}
       style={{
-        ...BARE_BUTTON,
         display: 'flex',
         flexDirection: 'column' as const,
         gap: 2,
@@ -289,7 +252,7 @@ function ApprovalRow({ approval, onOpen }: { approval: PendingApproval; onOpen: 
       {approval.awaiting_fulfilment && (
         <span style={{ fontSize: 10, color: '#f0b060' }}>Approved - awaiting fulfilment</span>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -307,6 +270,10 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
   const refreshApprovals = useStore(s => s.refreshPendingApprovals);
   const approvalResources = useStore(s => s.approvalResources);
   const wasOpen = useRef(open);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+  const reducedMotion = usePrefersReducedMotion();
   const approvalsKnown = Object.values(approvalResources).every(resource => resource.status === 'ready' || resource.status === 'empty');
   const approvalsEmpty = Object.values(approvalResources).every(resource => resource.status === 'empty');
   const totalUnread = Object.values(wardRoomUnread ?? {}).reduce((sum, n) => sum + n, 0);
@@ -325,6 +292,14 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
       && !['ready', 'empty'].includes(state.approvalResources[queue].status));
     if (queues.length) void refreshApprovals({ queues });
   }, [open, refreshApprovals]);
+
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose,
+    containerRef: panelRef,
+    initialFocusRef: headingRef,
+    fallbackFocus: () => document.getElementById(BRIDGE_LAUNCHER_ID),
+  });
 
   // ATTENTION: requires_action tasks + action_required notifications
   const attentionTasks = (agentTasks ?? []).filter(
@@ -363,23 +338,32 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
   const allUnread = (notifications ?? []).filter(n => !n.acknowledged).length;
 
   return (
-    <div style={{
-      position: 'fixed',
-      top: 0, right: 0, bottom: 0,
-      width: 380,
-      maxWidth: '100vw',
-      background: 'rgba(10, 10, 18, 0.92)',
-      backdropFilter: 'blur(16px)',
-      WebkitBackdropFilter: 'blur(16px)',
-      borderLeft: '1px solid rgba(240, 176, 96, 0.15)',
-      zIndex: 26,
-      transform: open ? 'translateX(0)' : 'translateX(100%)',
-      transition: 'transform 0.25s ease-out',
-      display: 'flex',
-      flexDirection: 'column',
-      fontFamily: "'JetBrains Mono', monospace",
-      pointerEvents: open ? 'auto' : 'none',
-    }}>
+    <div
+      ref={panelRef}
+      id={BRIDGE_PANEL_ID}
+      data-testid="bridge-panel"
+      role="region"
+      aria-labelledby={headingId}
+      onKeyDown={lifecycle.onKeyDown}
+      {...closedSurfaceProps(open)}
+      style={{
+        position: 'fixed',
+        top: 0, right: 0, bottom: 0,
+        width: 380,
+        maxWidth: '100vw',
+        background: 'rgba(10, 10, 18, 0.92)',
+        backdropFilter: 'blur(16px)',
+        WebkitBackdropFilter: 'blur(16px)',
+        borderLeft: '1px solid rgba(240, 176, 96, 0.15)',
+        zIndex: z.bridge,
+        transform: open ? 'translateX(0)' : 'translateX(100%)',
+        transition: reducedMotion ? 'none' : motion.panelSlide,
+        display: 'flex',
+        flexDirection: 'column',
+        fontFamily: "'JetBrains Mono', monospace",
+        pointerEvents: open ? 'auto' : 'none',
+      }}
+    >
       {/* BF-724: one focus-ring rule for every control this panel made
           keyboard-reachable. Mounted here rather than per-section so it is
           declared once for the whole panel. */}
@@ -392,38 +376,43 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
         padding: '12px 12px 10px',
         borderBottom: '1px solid rgba(255,255,255,0.08)',
       }}>
-        <span style={{
-          fontSize: 11, fontWeight: 700, letterSpacing: 2,
-          textTransform: 'uppercase' as const, color: '#f0b060',
-        }}>
+        {/* AD-1202 1a: a real heading, and the panel's open-focus target. */}
+        <h2
+          ref={headingRef}
+          id={headingId}
+          tabIndex={-1}
+          data-hxi-focus=""
+          style={{
+            margin: 0, fontSize: 11, fontWeight: 700, letterSpacing: 2,
+            textTransform: 'uppercase' as const, color: color.amber,
+          }}
+        >
           Bridge
-        </span>
+        </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {allUnread > 0 && (
-            <button
+            <Button
               onClick={handleAckAll}
               style={{
-                background: 'none', border: 'none', color: '#888',
-                fontSize: 9, cursor: 'pointer', padding: 0,
+                color: '#888',
+                fontSize: 9, cursor: 'pointer',
                 textDecoration: 'underline',
               }}
             >
               Mark all read
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            aria-label="Close Bridge"
-            data-hxi-focus=""
+          <IconButton
+            label="Close Bridge"
             onClick={onClose}
             style={{
-              background: 'none', border: 'none', color: '#888',
+              color: '#888',
               fontSize: 16, cursor: 'pointer', padding: '0 4px',
-              lineHeight: 1,
+              lineHeight: 1, textAlign: 'center',
             }}
           >
             <Close size={14} />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -452,11 +441,14 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
             onExpand={() => useStore.setState({ approvalsCenterOpen: true })}
           >
             <ApprovalQueueStatus />
-            <button type="button" aria-label="Refresh approval queues" title="Refresh approval queues" data-hxi-focus=""
+            <IconButton
+              label="Refresh approval queues"
+              title="Refresh approval queues"
               onClick={() => { void refreshApprovals(); }}
-              style={{ ...BARE_BUTTON, color: '#f0b060', cursor: 'pointer' }}>
+              style={{ color: '#f0b060', cursor: 'pointer' }}
+            >
               <ApprovalRefreshGlyph />
-            </button>
+            </IconButton>
             {pendingApprovals.map(a => (
               <ApprovalRow
                 key={`${a.queue}:${a.id}`}
