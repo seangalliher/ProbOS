@@ -1382,9 +1382,12 @@ def _stamp() -> str:
 def _say(line: str) -> None:
     """Print ``line`` on stdout, a character the stream's encoding lacks written
     as an escape instead of raised (``nightly_status._say``): a command-line path
-    may hold any character, and a redirected stream on Windows is cp1252. Every
-    stdout line goes through here; stderr escapes already (``backslashreplace``)."""
-    encoding = sys.stdout.encoding or "utf-8"
+    may hold any character, and a redirected stream on Windows is cp1252. A writer
+    with no ``encoding`` attribute (an in-process caller's) is taken as UTF-8.
+    Every line a mode writes to stdout goes through here; argparse's own ``--help``
+    text is the one exception, written by argparse. Stderr escapes already
+    (``backslashreplace``)."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     print(line.encode(encoding, "backslashreplace").decode(encoding))
 
 

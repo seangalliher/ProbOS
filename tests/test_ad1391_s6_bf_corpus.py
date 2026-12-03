@@ -1343,6 +1343,7 @@ def test_a_mutant_write_that_fails_is_an_error_and_its_restore_is_checked(
 
 
 def test_every_stdout_line_goes_through_say() -> None:
+    # The census covers the tool's own writers; argparse writes its --help itself.
     tree = ast.parse((REPO_ROOT / "scripts" / "bf_corpus.py").read_text(encoding="utf-8"))
     prints = [
         node for node in ast.walk(tree)
@@ -1388,6 +1389,23 @@ def test_main_prints_a_report_path_the_console_cannot_encode(
     assert (code, report.is_file()) == (bf.EXIT_PASS, True)
     escaped = ("report=" + report.as_posix()).encode("cp1252", "backslashreplace").decode("cp1252")
     assert shown == [closing, escaped]
+
+    class WriteOnly:  # an in-process caller's writer: no ``encoding`` attribute
+        def __init__(self) -> None:
+            self.text = ""
+
+        def write(self, text: str) -> int:
+            self.text += text
+            return len(text)
+
+        def flush(self) -> None:
+            return None
+
+    only = WriteOnly()
+    assert not hasattr(only, "encoding"), "the premise: this writer has no encoding attribute"
+    monkeypatch.setattr(sys, "stdout", only)
+    bf._say("path \u2192")
+    assert only.text == "path \u2192\n"
 
 
 @pytest.mark.parametrize("mode", ["declare", "score"])
