@@ -2,12 +2,13 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02. **Revised by:** the orchestrator, 2026-12-02 (one test assertion; see section 16).
 **Revised by:** claude-architect, 2026-12-02 (P2a campaign survivor)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (amendment A2: the round-1 review's five findings; section 5, Section 8)
 
 **File in the repository:** `prompts/ad-1391-p2a-nightly-bisect.md`. The second slice of batch **B4a** of AD-1391 (S2b, then **P2a**, under one gate: the Architect's ruling of 2026-12-02, consult-next). P2a is closure-list row 3's missing piece (#1968 comment 7293813809: "the nightly ... bisects"; the Tests: "the nightly bisect finds a planted failing commit"). S5 stays in B5.
 **Status:** ready to build after S2b is committed. **Owning issue:** #1968. Commit and PR text say `Refs #1968`, no `Closes` or `Fixes`. **Number:** none allocated (a slice of AD-1391; no new AD or BF is needed).
 **Design this builds:** the design answer's decisions 2, 6 and 7 (#1968 comment 7269153503: "the automated bisect and the week report are part 2"; "P2a bisect" is its own slice; an escape is "a red night whose failing nodes were not in the culprit's selection", so P2b needs a named culprit), and the manual bisect of S4c (`docs/development/nightly-gate.md:104-160`), which this slice automates and keeps as the fall-back.
 **Base:** `origin/main` `6b30f771c9f0f73b2c056ce3fa791ed83b01539f` plus S2b's commit (S2b's prompt is not drafted at this base; section 3 says how the two meet). Files: `scripts/nightly_bisect.py` (new), `scripts/nightly_gate.py`, `scripts/nightly_status.py`, `scripts/run_test_gate.py`, `docs/development/nightly-gate.md`, `tests/test_ad1391_nightly_bisect.py` (new), `tests/test_ad1391_nightly_bisect_scratch.py` (new), `tests/test_ad1391_nightly_launcher.py` (one line), `PROGRESS.md`, `DECISIONS.md`, and the AD ledger pair (regenerated).
-**Estimated tests:** `tests/test_ad1391_nightly_bisect.py` 45 functions, **116 collected**; `tests/test_ad1391_nightly_bisect_scratch.py` 3 functions, **4 collected**; the launcher file still 21.
+**Estimated tests:** `tests/test_ad1391_nightly_bisect.py` 47 functions, **122 collected** (45 and 116 before amendment A2); `tests/test_ad1391_nightly_bisect_scratch.py` 3 functions, **4 collected**; the launcher file still 21.
 **Line endings:** LF in new files; ASCII only. Existing files may be checked out with CRLF (this worktree's `docs/development/nightly-gate.md` is): every SEARCH matches after normalising line endings, and an edited file keeps the line endings it had.
 
 ---
@@ -22,7 +23,7 @@ A red night blocks every merge (`scripts/nightly_status.py:536-538`, `--check-me
 
 **Inputs, from the nightly ledger** (`nightly_bisect.choose_range`, pure). The red row is the named one or the newest red row; *bad* is its commit; *good* is the commit of the newest green row before it in ledger order (a green or re-vouched night: either names a commit that passed the full gate). The targets are its failed nodes that are not flake-listed; the files are their `tests/**.py` paths. Refusals, recorded with no run: no red row or no green row before it, or the same commit (`no-range`); no failed node or no test file (`no-targets`); every failed node flake-listed (`flake-listed`, the red procedure's step 1). Then git: the candidates are `git rev-list --first-parent --reverse good..bad`, accepted only when the line ends at *bad* and its first commit's first parent is *good* (otherwise `no-range`).
 
-**Where it runs.** Its own worktree beside the nightly's: `bisect_worktree_for(worktree)`, `D:\ProbOS-worktrees\nightly-bisect` (the manual bisect keeps `D:\ProbOS-worktrees\bisect`). `open_bisect_worktree` refuses (`BisectRefused`, an `error` record) the main checkout (the git common directory's parent), the nightly worktree, any path inside the common directory, a directory that is not one of the repository's worktrees, and one whose common directory differs. A leftover registered one is removed with `git worktree remove --force` first. Then `git worktree add --detach <path> <red commit>`; each question is `git checkout --quiet --detach --force <commit>` there. The worktree is removed in a `finally` once it was created, and **never** when it was refused. Git words: `rev-parse`, `rev-list`, `worktree list|add|remove`, `checkout` (bisect worktree only), `ls-tree`; `SystemRunner.git` still refuses `push`, `remote`, `credential`, `config`. Nothing touches `D:\ProbOS`'s files, the nightly worktree, GitHub or `%LOCALAPPDATA%\ProbOS\data`.
+**Where it runs.** Its own worktree beside the nightly's: `bisect_worktree_for(worktree)`, `D:\ProbOS-worktrees\nightly-bisect` (the manual bisect keeps `D:\ProbOS-worktrees\bisect`). `claim_bisect_worktree` (amendment A2; `open_bisect_worktree` before it) refuses (`BisectRefused`, an `error` record) the main checkout (the git common directory's parent), the nightly worktree, any path inside the common directory, a directory that is not one of the repository's worktrees, and one whose common directory differs. A leftover registered one is removed with `git worktree remove --force` first; whether it belongs to this repository is asked from the nightly worktree (`git --git-dir=<path>/.git rev-parse --git-common-dir`: git reads a `.git` file named this way as the worktree's own, [setup.c `setup_explicit_git_dir` at v2.53.0](https://github.com/git/git/blob/v2.53.0/setup.c), "gitfile = (char*)read_gitfile(gitdirenv);"), so no git command runs in a leftover (amendment A2). `claim_bisect_worktree` makes every refusal check and removes the leftover; then `open_bisect_worktree` runs `git worktree add --detach <path> <red commit>`; each question is `git checkout --quiet --detach --force <commit>` there. Once every refusal check has passed the path is the bisect's own, before the add: a failed add may leave the worktree registered (git keeps a worktree whose post-checkout hook failed and still returns the failure: [builtin/worktree.c at v2.53.0.windows.1](https://github.com/git-for-windows/git/blob/v2.53.0.windows.1/builtin/worktree.c), "Hook failure does not warrant worktree deletion"). The `finally` then removes it whenever `git worktree list` names it, and **never** a refused path or one git does not list. Git words: `rev-parse` (once with `--git-dir`), `rev-list`, `worktree list|add|remove`, `checkout` (bisect worktree only), `ls-tree`; `SystemRunner.git` still refuses `push`, `remote`, `credential`, `config`. Nothing touches `D:\ProbOS`'s files, the nightly worktree, GitHub or `%LOCALAPPDATA%\ProbOS\data`.
 
 **One answer** (`_Prober`, I/O; `nightly_bisect.classify_run`, pure). At a commit, the target files that exist there (`git ls-tree --name-only <commit> -- <files>`; none: *good* with no run, because a test that does not exist cannot fail) run as `python -m pytest <files> -q --rootdir=<bisect worktree> --junitxml=<archive>/NN-<sha12>.junit.xml -o <each of the wrapper's PYTEST_CONFIG_OVERRIDES>`. `-o addopts=` clears `-n 16 --dist=loadfile` (`pyproject.toml:196`), so the run is serial, as the manual bisect's `-n 0`. The environment is the wrapper's own (`run_test_gate.subprocess_env`: the bisect worktree's `src` first on `PYTHONPATH`, which wins over the venv's editable `D:\ProbOS\src` path entry, pytest's control variables removed), with `PROBOS_PYTHON` set to the interpreter that runs pytest, not the task's `pythonw.exe`. The verdict:
 
@@ -33,11 +34,13 @@ A red night blocks every merge (`scripts/nightly_status.py:536-538`, `--check-me
 | 2 | yes / no | bad / unclear |
 | 1 or 2 with no readable report; 3, 4, any other code; a timeout | n/a | unclear |
 
+Exits 0 and 5 answer from the exit code alone: no test failed, or none was collected, so the report is not read (the Architect's ruling of 2026-12-02 on round 1's finding 4: the table stands; the docstring and property (e) are narrowed to it). The report is read only to tell which tests failed under 1 and 2, and those without a readable report are unclear.
+
 A target is matched by the JUnit `(classname, name)` that pytest gives its node id (`junit_key`, the same steps as `_pytest/junitxml.py:447-455` and `:123-124`; a test pins it to that function). `--rootdir` keeps node ids relative to the worktree root when an ini file above the worktree would otherwise be the rootdir: pytest takes the directory of the nearest `pytest.ini`, `pyproject.toml`, `tox.ini` or `setup.cfg` at or above the files' common directory (`_pytest/config/findpaths.py:313-316`, `:181-199`), and only with none the common ancestor of the working directory and the files (`:326-330`), which is the worktree already. The scratch test plants a `pytest.ini` above its worktrees, so it fails without `--rootdir` (row P2a-M46).
 
 **Host safety.** Each run holds the gate lock (the one the lanes' wrappers and the nightly take: `gate_lock_path`, `nightly_gate.py:313-319`) and starts only when the wrapper's own census (`run_test_gate.running_pytest_processes`) finds no other pytest; otherwise it releases the lock, sleeps 60 s and looks again. The census runs again after the run, still under the lock: a *bad* answer from a run that another pytest overlapped is asked once more, and a second contested *bad* is *unclear*. An *unclear* answer is asked once more; a second one stands. The lock is held for one run at a time, never across the search, so a lane's gate waits at most one run. The runs are diagnostic, never gate evidence (the Gate workers standing order: "A rerun of selected tests outside the wrapper, serial or parallel, stays diagnostic"). The record keeps the TEMP volume (`run_test_gate.temp_volume`, BF-1006's `_volume_of`).
 
-**Time budget.** The deadline is the earlier of 2 h after the bisect begins (`BISECT_BUDGET`) and 5 h 30 min after the night began (`NIGHT_LIMIT`, half an hour inside the 6-hour `-ExecutionTimeLimit` the task is registered with, `nightly-gate.md:59`). No run starts with less than 60 s left; a run's timeout is `min(1200 s, time left)`, and a run past it is ended with its process tree (`run_test_gate.terminate_process_tree`). Past the deadline the answer is `stopped`, and the record is `out-of-budget` with the commits still in doubt.
+**Time budget.** The deadline is the earlier of 2 h after the bisect begins (`BISECT_BUDGET`) and 5 h 30 min after the night began (`NIGHT_LIMIT`, half an hour inside the 6-hour `-ExecutionTimeLimit` the task is registered with, `nightly-gate.md:59`). No run starts with less than 60 s left, and a bisect waiting for the lock or the census stops at that floor without taking the lock; the time left is read again after the lock and the census (the census took 1.2 s on the Captain's host, round 1), and a run's timeout is `min(1200 s, time left)` at that reading (amendment A2); a run past it is ended with its process tree (`run_test_gate.terminate_process_tree`). Git, the worktree's removal and the record's write come after the last run and are outside this bound. Past the deadline the answer is `stopped`, and the record is `out-of-budget` with the commits still in doubt.
 
 **The search** (`nightly_bisect.search`, pure, over an injected probe). The red commit first (`reproduce`: good means `not-reproduced`, a failure that does not reproduce serially, the red procedure's flake path); the green commit next (`baseline`: bad means `good-fails`, nothing between the nights caused it); then a binary search over the candidates, skipping a commit that gives no answer for its nearest unskipped neighbour (all skipped: `inconclusive`); then the culprit and the commit before it once more (`confirm`). A confirmation that contradicts is `unstable` (the culprit is a flake; none is named); one with no answer is `inconclusive`. Only when both repeat is the outcome `culprit`.
 
@@ -46,7 +49,7 @@ A target is matched by the JUnit `(classname, name)` that pytest gives its node 
 **Concurrency.** `bisect.lock` beside the record: two bisects never run at once (exit 4 for the second). The scheduled launcher holds `launch.lock` across its child (`nightly_gate.py:818-838`), so a `--now` night is refused while the bisect runs; the red procedure waits for the record first anyway.
 
 **Decisions taken here (in the envelope; none widens authority or weakens a control):**
-1. **Its own search, not `git bisect`.** `git bisect run` counts any exit code from 1 to 127 except 125 as bad ([git-bisect](https://git-scm.com/docs/git-bisect)), so pytest's usage or internal error would answer "bad", and it keeps state in the repository. A pure function over the first-parent line is testable without git.
+1. **Its own search, not `git bisect`.** `git bisect run` counts any exit code from 1 to 127 except 125 as bad ([git-bisect at v2.53.0](https://github.com/git/git/blob/v2.53.0/Documentation/git-bisect.adoc): "exit with a code between 1 and 127 (inclusive), except 125, if the current source code is bad/new"), so pytest's usage or internal error would answer "bad", and it keeps state in the repository. A pure function over the first-parent line is testable without git.
 2. **Files, judged by the targets.** Running the node ids fails with a usage error wherever a test was added after the green night; running the files and reading the targets from JUnit does not.
 3. **No worker-count retry.** The manual bisect's "run at the red night's worker count" (`nightly-gate.md:160`) stays manual: an xdist run would need the wrapper's tree guard, and a failure that only full-suite load shows does not reproduce on a few files either. `not-reproduced` sends the night to the flake path, which is where such a failure belongs.
 4. **2 h budget.** About 3 + log2(n) runs of a few files; 2 h covers a contested host without holding the night past the task limit.
@@ -63,7 +66,7 @@ A target is matched by the JUnit `(classname, name)` that pytest gives its node 
 | Step | Who | What |
 |---|---|---|
 | 1 | Builder | On S2b's commit, check that every SEARCH block below matches exactly once **before applying any** (S2b changes `default_map_hook`'s body, which no P2a block names). A block that does not match once is a hard stop for the Architect. |
-| 2 | Builder | Apply R-1 (`run_test_gate.py`), S-1 to S-5 (`nightly_status.py`), create B-1 (`nightly_bisect.py`), apply G-1 to G-9 (`nightly_gate.py`), D-1 to D-9 (the document), L-1 (the launcher test); create T-1 and T-2. |
+| 2 | Builder | Apply R-1 (`run_test_gate.py`), S-1 to S-5 (`nightly_status.py`), create B-1 (`nightly_bisect.py`), apply G-1 to G-9 (`nightly_gate.py`), D-1 to D-9 (the document), L-1 (the launcher test); create T-1 and T-2. Then amendment A2 (section 5, Section 8), in order: A2-B1, A2-G1 to A2-G4, A2-D1, A2-D2, A2-T1 to A2-T9. On the round-1 candidate (`59ebbac6`) only the A2 blocks are applied; each matches once there, and once after everything before it on S2b's commit. |
 | 3 | Builder | Run the focused command (section 6). |
 | 4 | Builder | Run the mutation campaign (section 7). |
 | 5 | Builder | Apply C-1 and C-2, regenerate the AD ledger pair (section 9), `git diff --cached --stat`, commit with explicit paths: `AD-1391 P2a: the nightly bisect (Refs #1968)`. |
@@ -1499,6 +1502,8 @@ REPLACE:
 **4. One step.** Paste this block, read git's answer, and paste it again until git names the first bad commit ([git-bisect](https://git-scm.com/docs/git-bisect)):
 ```
 
+D-7 stays as built; amendment A2's A2-D2 replaces its floating link with the one pinned at git's v2.53.0 tag (round 1, finding 5).
+
 **D-8** (line 149: the pytest paraphrase deleted)
 
 SEARCH:
@@ -2713,9 +2718,506 @@ def test_a_leftover_bisect_worktree_is_replaced(tmp_path: Path) -> None:
     assert not leftover.exists()
 ```
 
+### Section 8 (amendment A2, 2026-12-02): the round-1 repairs
+
+Applied after everything above, in this order. Each SEARCH is P2a's own text (none is text S2b writes) and occurs once in the round-1 candidate (`59ebbac6`); the blocks above stay as built. Findings: 1, the budget read before the lock and the census (A2-G2, A2-D1, A2-T6, A2-T9); 2, no cleanup after a failed `worktree add` (A2-G1, A2-G3, A2-G4, A2-T4, A2-T5, A2-T9); 3, the identity query ran in the leftover (A2-G1, A2-T3, A2-T7); 4, the docstring contradicted the table (A2-B1); 5, the floating citation (A2-D2).
+
+**A2-B1** (`scripts/nightly_bisect.py`, `classify_run`'s docstring: finding 4; the table stands)
+
+SEARCH:
+```
+    0 (all passed) and 5 (nothing collected) are good. 1 (tests failed) and 2 (interrupted, which
+    a collection error gives) are bad when the report shows a target, or its file, failed; 1
+    without one is good (another test in those files failed) and 2 without one is unclear. Any
+    other code, a timeout (None) or a missing or unreadable report is unclear: a host fault never
+    answers.
+```
+REPLACE:
+```
+    0 (all passed) and 5 (nothing collected) are good from the exit code alone: no test failed,
+    so the report is not read. 1 (tests failed) and 2 (interrupted, which a collection error
+    gives) are bad when the report shows a target, or its file, failed; 1 without one is good
+    (another test in those files failed) and 2 without one is unclear; 1 or 2 with a missing or
+    unreadable report is unclear. Any other code or a timeout (None) is unclear: a host fault
+    never answers.
+```
+
+**A2-G1** (`scripts/nightly_gate.py`: the refusals and the leftover's removal become `claim_bisect_worktree`, its identity query runs in the nightly worktree through `--git-dir`, the add is `open_bisect_worktree` alone, and the removal removes only what git lists: findings 2 and 3)
+
+SEARCH:
+```
+def open_bisect_worktree(runner: NightlyRunner, options: BisectOptions, commit: str) -> None:
+    """Create the bisect worktree detached at ``commit``, removing a leftover one first.
+
+    ``BisectRefused`` before any change: the main checkout (the git common directory's parent),
+    the nightly worktree, a path inside the git common directory, a directory that is not one of
+    the repository's worktrees, or a worktree of another repository.
+    """
+    path, worktree = options.bisect_worktree, options.worktree
+    lock = gate_lock_path(runner, worktree)
+    common = lock.parent
+    if (
+        _same_path(path, worktree)
+        or _same_path(path, common.parent)
+        or path.resolve().is_relative_to(common)
+    ):
+        raise BisectRefused(f"the bisect may not use {path}")
+    listed = _registered(runner.git(worktree, ["worktree", "list", "--porcelain"]), path)
+    if path.exists():
+        if not listed:
+            raise BisectRefused(f"{path} exists but is not a worktree of this repository")
+        if not _same_path(gate_lock_path(runner, path), lock):
+            raise BisectRefused(f"{path} is a checkout of another repository")
+    if listed:
+        runner.git(worktree, ["worktree", "remove", "--force", str(path)])
+    runner.git(worktree, ["worktree", "add", "--detach", str(path), commit])
+
+
+def close_bisect_worktree(runner: NightlyRunner, options: BisectOptions) -> str:
+    """Remove the bisect worktree: "" or why not (the next bisect removes a leftover one first)."""
+    try:
+        runner.git(
+            options.worktree, ["worktree", "remove", "--force", str(options.bisect_worktree)]
+        )
+    except (RuntimeError, OSError) as exc:  # log-and-degrade: recorded in the bisect's error
+        LOG.warning("the bisect worktree was not removed: %s", exc)
+        return f"the bisect worktree was not removed: {exc}"
+    return ""
+```
+REPLACE:
+```
+def _checkout_common_dir(runner: NightlyRunner, cwd: Path, checkout: Path) -> Path:
+    """``checkout``'s git common directory, asked from ``cwd`` through ``checkout``'s ``.git``
+    entry (git resolves a ``.git`` file given as ``--git-dir``), so no git command runs inside
+    ``checkout``."""
+    raw = runner.git(
+        cwd, [f"--git-dir={checkout / '.git'}", "rev-parse", "--git-common-dir"]
+    ).strip()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = cwd / path
+    return path.resolve()
+
+
+def claim_bisect_worktree(runner: NightlyRunner, options: BisectOptions) -> None:
+    """Check that the bisect may use its worktree path, and remove a leftover bisect worktree.
+
+    ``BisectRefused`` before any change: the main checkout (the git common directory's parent),
+    the nightly worktree, a path inside the git common directory, a directory that is not one of
+    the repository's worktrees, or a worktree of another repository. Every git command runs in
+    the nightly worktree.
+    """
+    path, worktree = options.bisect_worktree, options.worktree
+    lock = gate_lock_path(runner, worktree)
+    common = lock.parent
+    if (
+        _same_path(path, worktree)
+        or _same_path(path, common.parent)
+        or path.resolve().is_relative_to(common)
+    ):
+        raise BisectRefused(f"the bisect may not use {path}")
+    listed = _registered(runner.git(worktree, ["worktree", "list", "--porcelain"]), path)
+    if path.exists():
+        if not listed:
+            raise BisectRefused(f"{path} exists but is not a worktree of this repository")
+        if not _same_path(_checkout_common_dir(runner, worktree, path), common):
+            raise BisectRefused(f"{path} is a checkout of another repository")
+    if listed:
+        runner.git(worktree, ["worktree", "remove", "--force", str(path)])
+
+
+def open_bisect_worktree(runner: NightlyRunner, options: BisectOptions, commit: str) -> None:
+    """Create the bisect worktree detached at ``commit``, after ``claim_bisect_worktree``.
+
+    A failed add may still leave the worktree registered (git keeps one whose post-checkout hook
+    failed), so the caller owns the path from before this call (``close_bisect_worktree``).
+    """
+    runner.git(
+        options.worktree, ["worktree", "add", "--detach", str(options.bisect_worktree), commit]
+    )
+
+
+def close_bisect_worktree(runner: NightlyRunner, options: BisectOptions) -> str:
+    """Remove the bisect worktree if git lists it: "" or why not (the next bisect removes a
+    leftover one first). A path git does not list is never removed."""
+    path = options.bisect_worktree
+    try:
+        if not _registered(
+            runner.git(options.worktree, ["worktree", "list", "--porcelain"]), path
+        ):
+            return ""
+        runner.git(options.worktree, ["worktree", "remove", "--force", str(path)])
+    except (RuntimeError, OSError) as exc:  # log-and-degrade: recorded in the bisect's error
+        LOG.warning("the bisect worktree was not removed: %s", exc)
+        return f"the bisect worktree was not removed: {exc}"
+    return ""
+```
+
+**A2-G2** (`nightly_gate.py`, `_Prober._attempt`: the time left is read again after the lock and the census; finding 1)
+
+SEARCH:
+```
+                else:
+                    others = runner.pytest_processes()
+                    if not others:
+                        return self._run(commit, present, min(BISECT_RUN_TIMEOUT, remaining))
+                    LOG.info("the bisect waits: another pytest is running: %s", others[0][:200])
+```
+REPLACE:
+```
+                else:
+                    others = runner.pytest_processes()
+                    if not others:
+                        # The lock and the census take time (the census took 1.2 s on the
+                        # Captain's host): the floor and the timeout use the time left after both.
+                        left = (self.options.deadline - runner.now()).total_seconds()
+                        if left < BISECT_MIN_RUN_SECONDS:
+                            return (
+                                nb.Answer("stopped", detail="the bisect's time budget ran out"),
+                                False,
+                            )
+                        return self._run(commit, present, min(BISECT_RUN_TIMEOUT, left))
+                    LOG.info("the bisect waits: another pytest is running: %s", others[0][:200])
+```
+
+**A2-G3** (`nightly_gate.py`, `run_bisect`'s docstring)
+
+SEARCH:
+```
+    """One bisect's record. A fault is an ``error`` bisect, never a missing one. The bisect worktree
+    is removed on every path after it was created, and never when it was refused."""
+```
+REPLACE:
+```
+    """One bisect's record. A fault is an ``error`` bisect, never a missing one. Once every refusal
+    check has passed, the bisect worktree is removed on every path whenever git lists it, also
+    after a failed ``worktree add`` that created it; a refused path is never removed."""
+```
+
+**A2-G4** (`nightly_gate.py`, `run_bisect`: ownership starts after the refusals and before the add; finding 2)
+
+SEARCH:
+```
+            else:
+                open_bisect_worktree(runner, options, plan.bad)
+                opened = True
+                result = nb.search(
+```
+REPLACE:
+```
+            else:
+                claim_bisect_worktree(runner, options)
+                # Every refusal passed: the path is the bisect's own from here, before the add,
+                # because a failed add may leave the worktree registered.
+                opened = True
+                open_bisect_worktree(runner, options, plan.bad)
+                result = nb.search(
+```
+
+**A2-D1** (`docs/development/nightly-gate.md`, the red procedure's step 2: finding 1's document half)
+
+SEARCH:
+```
+2. Otherwise read the bisect lines the status command prints under the red night (*The automated bisect*, below). Until the bisect has recorded they read `none recorded for this night yet`; it ends at most 2 hours after the night is recorded, and the launcher refuses a `--now` night (exit 4) while it runs.
+```
+REPLACE:
+```
+2. Otherwise read the bisect lines the status command prints under the red night (*The automated bisect*, below). Until the bisect has recorded they read `none recorded for this night yet`; its last run is stopped at the latest 2 hours after the night is recorded (removing its worktree and writing its record follow), and the launcher refuses a `--now` night (exit 4) while it runs.
+```
+
+**A2-D2** (`docs/development/nightly-gate.md`, the manual bisect's block 4: the citation pinned; finding 5)
+
+SEARCH:
+```
+**4. One step.** Paste this block, read git's answer, and paste it again until git names the first bad commit ([git-bisect](https://git-scm.com/docs/git-bisect)):
+```
+REPLACE:
+```
+**4. One step.** Paste this block, read git's answer, and paste it again until git names the first bad commit ([git-bisect, git 2.53.0](https://github.com/git/git/blob/v2.53.0/Documentation/git-bisect.adoc)):
+```
+
+**A2-T1** (`tests/test_ad1391_nightly_bisect.py`, `FakeRunner`'s docstring)
+
+SEARCH:
+```
+    working-directory name. ``root`` is the main checkout (the default common directory's parent):
+    as real git does, ``worktree remove`` refuses it.
+    """
+```
+REPLACE:
+```
+    working-directory name, or per checkout name when asked with ``--git-dir=<checkout>/.git``.
+    ``root`` is the main checkout (the default common directory's parent): as real git does,
+    ``worktree remove`` refuses it and any path the fake does not list. ``census_seconds`` is the
+    time each census takes; ``fail_add`` plants a failing ``worktree add``: ``"before"`` it
+    creates anything, or ``"after"`` it created and registered the worktree (as git does when a
+    post-checkout hook fails).
+    """
+```
+
+**A2-T2** (`FakeRunner.__init__`: two parameters)
+
+SEARCH:
+```
+        fail_remove: bool = False,
+        run_seconds: float = 30.0,
+    ) -> None:
+```
+REPLACE:
+```
+        fail_remove: bool = False,
+        run_seconds: float = 30.0,
+        census_seconds: float = 0.0,
+        fail_add: str | None = None,
+    ) -> None:
+```
+
+**A2-T3** (`FakeRunner.__init__`'s assignments and `git`'s `--git-dir` identity query)
+
+SEARCH:
+```
+        self.fail_remove = fail_remove
+        self.run_seconds = run_seconds
+```
+REPLACE:
+```
+        self.fail_remove = fail_remove
+        self.run_seconds = run_seconds
+        self.census_seconds = census_seconds
+        self.fail_add = fail_add
+```
+
+SEARCH:
+```
+        self.calls.append(("git", Path(cwd).name, *args))
+        if args == ["rev-parse", "--git-common-dir"]:
+```
+REPLACE:
+```
+        self.calls.append(("git", Path(cwd).name, *args))
+        if args[0].startswith("--git-dir="):
+            assert args[1:] == ["rev-parse", "--git-common-dir"], args
+            checkout = Path(args[0][len("--git-dir="):]).parent
+            self._inside(checkout)
+            return f"{self.commons.get(checkout.name, self.root / 'common')}\n"
+        if args == ["rev-parse", "--git-common-dir"]:
+```
+
+**A2-T4** (`FakeRunner.git`: a failing `worktree add`)
+
+SEARCH:
+```
+        if args[:3] == ["worktree", "add", "--detach"]:
+            path = Path(args[3])
+            self._inside(path)
+            path.mkdir(parents=True, exist_ok=True)
+            self.listed.append(path)
+            return ""
+```
+REPLACE:
+```
+        if args[:3] == ["worktree", "add", "--detach"]:
+            path = Path(args[3])
+            self._inside(path)
+            if self.fail_add == "before":
+                raise RuntimeError("git worktree add exited 128: planted")
+            path.mkdir(parents=True, exist_ok=True)
+            self.listed.append(path)
+            if self.fail_add == "after":
+                raise RuntimeError("git worktree add exited 1: planted post-checkout hook")
+            return ""
+```
+
+**A2-T5** (`FakeRunner.git`: as real git does, `worktree remove` refuses a path it does not list)
+
+SEARCH:
+```
+            if path.resolve() == self.root:
+                raise RuntimeError(f"git worktree remove exited 128: '{path}' is a main working tree")
+            if self.fail_remove:
+```
+REPLACE:
+```
+            if path.resolve() == self.root:
+                raise RuntimeError(f"git worktree remove exited 128: '{path}' is a main working tree")
+            if not any(entry.resolve() == path.resolve() for entry in self.listed):
+                raise RuntimeError(f"git worktree remove exited 128: '{path}' is not a working tree")
+            if self.fail_remove:
+```
+
+**A2-T6** (`FakeRunner.pytest_processes`: the census takes time)
+
+SEARCH:
+```
+    def pytest_processes(self) -> list[str]:
+        self.calls.append(("census", self.holding))
+        return self.census.pop(0) if self.census else []
+```
+REPLACE:
+```
+    def pytest_processes(self) -> list[str]:
+        self.calls.append(("census", self.holding))
+        self.clock += timedelta(seconds=self.census_seconds)
+        return self.census.pop(0) if self.census else []
+```
+
+**A2-T7** (the working-directory test, fresh and leftover: finding 3; kills P2a-M52)
+
+SEARCH:
+```
+def test_the_bisect_runs_only_its_git_commands_and_only_in_its_two_worktrees(tmp_path: Path) -> None:
+    _ledger(tmp_path)
+    runner = FakeRunner(tmp_path)
+    ng.run_bisect(_options(tmp_path), runner)
+    allowed = {"rev-parse", "rev-list", "worktree list", "worktree add", "worktree remove", "checkout", "ls-tree"}
+    for call in runner.calls:
+        if call[0] != "git":
+            continue
+        cwd, args = call[1], call[2:]
+        word = " ".join(args[:2]) if args[0] == "worktree" else args[0]
+        assert word in allowed, args
+        assert cwd == ("worktree-bisect" if args[0] in ("checkout", "ls-tree") else "worktree"), call
+        if args[0] == "worktree" and args[1] == "remove":
+            assert args[3] == str(tmp_path / "worktree-bisect")
+```
+REPLACE:
+```
+@pytest.mark.parametrize("leftover", [False, True], ids=["fresh", "leftover"])
+def test_the_bisect_runs_only_its_git_commands_and_only_in_its_two_worktrees(
+    tmp_path: Path, leftover: bool
+) -> None:
+    """Every git command but ``checkout`` and ``ls-tree`` runs in the nightly worktree, also a
+    leftover's identity query, which names the leftover with ``--git-dir`` (P2a-M52)."""
+    _ledger(tmp_path)
+    bisect = tmp_path / "worktree-bisect"
+    if leftover:
+        bisect.mkdir()
+    runner = FakeRunner(tmp_path, listed=[bisect] if leftover else [])
+    record = ng.run_bisect(_options(tmp_path), runner)
+    assert record.outcome == "culprit"
+    allowed = {"rev-parse", "rev-list", "worktree list", "worktree add", "worktree remove", "checkout", "ls-tree"}
+    identity = [f"--git-dir={bisect / '.git'}", "rev-parse", "--git-common-dir"]
+    asked = 0
+    for call in runner.calls:
+        if call[0] != "git":
+            continue
+        cwd, args = call[1], list(call[2:])
+        if args[0].startswith("--git-dir="):
+            assert (cwd, args) == ("worktree", identity), call
+            asked += 1
+            continue
+        word = " ".join(args[:2]) if args[0] == "worktree" else args[0]
+        assert word in allowed, args
+        assert cwd == ("worktree-bisect" if args[0] in ("checkout", "ls-tree") else "worktree"), call
+        if args[0] == "worktree" and args[1] == "remove":
+            assert args[3] == str(bisect)
+    assert asked == int(leftover)
+```
+
+**A2-T8** (the refusal test's docstring names the function that now holds the guards)
+
+SEARCH:
+```
+    """Each case is refused by exactly one guard of ``open_bisect_worktree``, the one its id names.
+```
+REPLACE:
+```
+    """Each case is refused by exactly one guard of ``claim_bisect_worktree``, the one its id names.
+```
+
+**A2-T9** (two new tests: the budget read again, findings 1, and a failed add, finding 2)
+
+SEARCH:
+```
+    assert [run[3] for run in _runs(runner)] == [ng.BISECT_RUN_TIMEOUT, ng.BISECT_RUN_TIMEOUT, 600.0]
+    assert (record.outcome, record.culprit, record.suspects) == ("out-of-budget", None, LINE[:4])
+    assert record.steps[-1]["verdict"] == "stopped"
+```
+REPLACE:
+```
+    assert [run[3] for run in _runs(runner)] == [ng.BISECT_RUN_TIMEOUT, ng.BISECT_RUN_TIMEOUT, 600.0]
+    assert (record.outcome, record.culprit, record.suspects) == ("out-of-budget", None, LINE[:4])
+    assert record.steps[-1]["verdict"] == "stopped"
+
+
+@pytest.mark.parametrize(
+    ("seconds_left", "lock", "waits", "first_timeout"),
+    [
+        pytest.param(700, [], [("lock",), ("census", True)], [695.0], id="run-shortened"),
+        pytest.param(62, [], [("lock",), ("census", True)], [], id="no-run-left"),
+        pytest.param(
+            120,
+            [False, False, False],
+            [("lock-held",), ("sleep", ng.POLL_SECONDS, False), ("lock-held",), ("sleep", ng.POLL_SECONDS, False)],
+            [],
+            id="waits-past-the-deadline",
+        ),
+    ],
+)
+def test_the_budget_is_read_again_after_the_lock_and_the_census(
+    tmp_path: Path,
+    seconds_left: int,
+    lock: list[bool],
+    waits: list[tuple[Any, ...]],
+    first_timeout: list[float],
+) -> None:
+    """The census takes 5 s here: the floor and the run's timeout use the time left after the lock
+    and the census (P2a-M50, M51), and a bisect waiting for the lock stops at the floor without
+    taking it (M25)."""
+    _ledger(tmp_path)
+    runner = FakeRunner(tmp_path, lock=lock, census_seconds=5.0)
+    deadline = (START + timedelta(seconds=seconds_left)).astimezone(timezone.utc)
+    record = ng.run_bisect(_options(tmp_path, deadline=deadline), runner)
+    end = next((index for index, call in enumerate(runner.calls) if call[0] == "pytest"), len(runner.calls))
+    assert [call for call in runner.calls[:end] if call[0] in ("lock-held", "lock", "census", "sleep")] == waits
+    assert [run[3] for run in _runs(runner)][:1] == first_timeout
+    if not first_timeout:
+        assert (record.outcome, record.suspects) == ("out-of-budget", LINE)
+        assert record.steps[-1]["verdict"] == "stopped"
+```
+
+SEARCH:
+```
+    assert record.outcome == "error" and record.error == "RuntimeError: planted"
+    assert runner.calls[-1][2:4] == ("worktree", "remove") and not (tmp_path / "worktree-bisect").exists()
+    assert ns.validate_bisect(record.payload()) == []
+```
+REPLACE:
+```
+    assert record.outcome == "error" and record.error == "RuntimeError: planted"
+    assert runner.calls[-1][2:4] == ("worktree", "remove") and not (tmp_path / "worktree-bisect").exists()
+    assert ns.validate_bisect(record.payload()) == []
+
+
+@pytest.mark.parametrize(
+    ("fail_add", "removes"),
+    [
+        pytest.param("after", 1, id="hook-failed-after-creating"),
+        pytest.param("before", 0, id="nothing-created"),
+    ],
+)
+def test_a_failed_worktree_add_is_removed_only_when_git_lists_it(
+    tmp_path: Path, fail_add: str, removes: int
+) -> None:
+    """Git keeps a worktree whose post-checkout hook failed and still fails the add: the bisect
+    owns the path once its refusals passed, so it removes what git lists (P2a-M53) and nothing git
+    does not list (M54)."""
+    _ledger(tmp_path)
+    runner = FakeRunner(tmp_path, fail_add=fail_add)
+    record = ng.run_bisect(_options(tmp_path), runner)
+    assert record.outcome == "error" and record.error.startswith("RuntimeError: git worktree add exited")
+    assert "not removed" not in record.error and _runs(runner) == []
+    removed = [call for call in runner.calls if call[0] == "git" and call[2:4] == ("worktree", "remove")]
+    assert len(removed) == removes
+    assert not (tmp_path / "worktree-bisect").exists() and runner.listed == []
+    assert ns.validate_bisect(record.payload()) == []
+```
+
+After A2: T-1 has 47 functions and collects 122 (116, plus one for the working-directory test's second case, three and two for the new tests); T-2 is unchanged (3 functions, 4 collected), and its `test_a_leftover_bisect_worktree_is_replaced` now runs the `--git-dir` identity query against real git (a wrong reading of git's answer refuses the leftover as another repository, and the test fails).
+
 ## 6. Tests (named) and the focused command
 
-`tests/test_ad1391_nightly_bisect.py` (45 functions, 116 collected):
+`tests/test_ad1391_nightly_bisect.py` (47 functions, 122 collected after amendment A2):
 
 | Test | Property | Kills |
 |---|---|---|
@@ -2738,18 +3240,20 @@ def test_a_leftover_bisect_worktree_is_replaced(tmp_path: Path) -> None:
 | `test_a_red_night_without_a_readable_bisect_still_reports` | none recorded; unreadable ledger degrades | M42 |
 | `test_a_green_night_prints_no_bisect_line` | only under red | M41 |
 | `test_the_bisect_names_the_planted_culprit_and_leaves_no_worktree` | the I/O path end to end; worktree at the red commit, removed | M45 |
-| `test_the_bisect_runs_only_its_git_commands_and_only_in_its_two_worktrees` | git words and working directories | (control) |
+| `test_the_bisect_runs_only_its_git_commands_and_only_in_its_two_worktrees` (2: `fresh`, `leftover`) | git words and working directories; a leftover's identity query runs in the nightly worktree with `--git-dir` | M52 (`leftover`) |
 | `test_each_run_holds_the_gate_lock_after_an_empty_census_and_waits_without_it` | lock, census, sleep without the lock | M23, M24 |
 | `test_a_bad_answer_beside_another_pytest_is_asked_again` | contested bad re-asked | M27, M37 |
 | `test_two_contested_bad_answers_are_no_answer` | second contested bad is unclear | M28 |
 | `test_an_unclear_run_is_asked_once_more` (2) | unclear re-asked once | (control) |
-| `test_the_budget_ends_the_bisect_with_the_commits_in_doubt` | deadline, timeouts, narrowed suspects | M25, M26 |
+| `test_the_budget_ends_the_bisect_with_the_commits_in_doubt` | deadline, timeouts, narrowed suspects | M26 |
+| `test_the_budget_is_read_again_after_the_lock_and_the_census` (3, A2) | the floor and the timeout use the time left after the lock and a 5 s census; a waiting bisect stops at the floor without taking the lock | M51 (`run-shortened`; M26 too), M50 (`no-run-left`), M25 (`waits-past-the-deadline`) |
 | `test_the_bisect_after_a_red_night_stops_inside_the_tasks_limit` | the deadline's two bounds | M30 |
 | `test_a_run_is_the_target_files_serially_under_the_wrappers_environment` | the command, the environment, the archive path, absent files not passed | M31, M32, M46 |
 | `test_a_commit_without_any_target_file_answers_good_without_a_run` | no run where no target file exists | M29 |
-| `test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed` (5) | refusals before any change; each case refused by the one guard its id names (the fake lists the main checkout and the nightly worktree, as real git does) | M18 (every case), M19 `main-checkout`, M20 `nightly-worktree`, M48 `inside-common`, M21 `unregistered`, M49 `another-repository` |
+| `test_a_bisect_worktree_it_may_not_use_is_refused_and_never_removed` (5) | refusals before any change; each case refused by the one guard its id names (the fake lists the main checkout and the nightly worktree, as real git does) | M18 (`main-checkout`, `nightly-worktree`, `another-repository`: the listed paths; after A2 the removal skips a path git does not list, so `inside-common` and `unregistered` no longer see M18), M19 `main-checkout`, M20 `nightly-worktree`, M48 `inside-common`, M21 `unregistered`, M49 `another-repository` |
 | `test_a_leftover_bisect_worktree_is_removed_before_the_new_one` | leftover removed first | M22 |
 | `test_the_bisect_worktree_is_removed_when_the_search_fails` | removal in `finally` | M45 |
+| `test_a_failed_worktree_add_is_removed_only_when_git_lists_it` (2, A2) | a failed add that left the worktree registered is removed; one that left nothing is not touched and adds no removal error | M53 (`hook-failed-after-creating`), M54 (`nothing-created`), M45 |
 | `test_a_worktree_that_cannot_be_removed_is_named_in_the_record` | removal failure recorded, outcome kept | (control) |
 | `test_a_bisect_with_nothing_to_search_runs_nothing` (5) | refusals run nothing | M33 |
 | `test_a_recorded_red_night_starts_its_bisect_after_the_record` | the seam: red recorded, then bisected | M16 |
@@ -2765,13 +3269,13 @@ def test_a_leftover_bisect_worktree_is_replaced(tmp_path: Path) -> None:
 | `test_the_system_runner_takes_the_wrappers_lock_and_census` | `GateLock`, census | (control) |
 | `test_the_documents_bisect_command_reaches_the_bisect_stage` | the document's command parses | M47 |
 
-`tests/test_ad1391_nightly_bisect_scratch.py` (3 functions, 4 collected): `test_the_nightly_bisect_finds_a_planted_failing_commit` (2: a merge that changes the source, a commit that adds a failing test; culprit named, six answers in order, the repository, its branch and the nightly worktree unchanged, the bisect worktree gone, no `refs/bisect`, no night status written), `test_a_failure_that_does_not_reproduce_names_no_culprit`, `test_a_leftover_bisect_worktree_is_replaced` (real `git worktree list --porcelain` parsing and `remove --force` with an untracked file). `_scratch` plants an empty `pytest.ini` in `tmp_path`, above every worktree and with none inside the repository, so only `--rootdir` keeps the node ids at `tests/...`: kills M46 (both planted-commit cases and the leftover test: the red commit answers good, `not-reproduced`).
+`tests/test_ad1391_nightly_bisect_scratch.py` (3 functions, 4 collected): `test_the_nightly_bisect_finds_a_planted_failing_commit` (2: a merge that changes the source, a commit that adds a failing test; culprit named, six answers in order, the repository, its branch and the nightly worktree unchanged, the bisect worktree gone, no `refs/bisect`, no night status written), `test_a_failure_that_does_not_reproduce_names_no_culprit`, `test_a_leftover_bisect_worktree_is_replaced` (real `git worktree list --porcelain` parsing, the leftover's identity query through `git --git-dir=<leftover>/.git rev-parse --git-common-dir` after amendment A2, and `remove --force` with an untracked file). `_scratch` plants an empty `pytest.ini` in `tmp_path`, above every worktree and with none inside the repository, so only `--rootdir` keeps the node ids at `tests/...`: kills M46 (both planted-commit cases and the leftover test: the red commit answers good, `not-reproduced`).
 
 **Focused command:**
 ```
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1391_nightly_bisect.py tests/test_ad1391_nightly_bisect_scratch.py tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_launcher.py tests/test_ad1391_nightly_status.py tests/test_run_test_gate.py -q -n 0 -p no:randomly
 ```
-Expected: all pass; 116 and 4 collected in the two new files, 21 in the launcher file. The existing files' counts do not change.
+Expected: all pass; 122 and 4 collected in the two new files (116 and 4 before amendment A2), 21 in the launcher file. The existing files' counts do not change.
 
 ## 7. Mutation rows
 
@@ -2797,15 +3301,15 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | P2a-M15 | `skipped.add(index)` becomes `low = index` | the skip test |
 | P2a-M16 | in `_run_stage`, `recorded[0].verdict == "red"` becomes `recorded[0].verdict != "red"` | the red-seam test, the not-red test |
 | P2a-M17 | in `_run_stage`, replace the `try:`/`except` around `bisect_after_red` with the bare call | the raises test |
-| P2a-M18 | in `run_bisect`, move `opened = True` above `open_bisect_worktree(runner, options, plan.bad)` | the refusal test (a `worktree remove` call) |
+| P2a-M18 | in `run_bisect`, move `opened = True` above `claim_bisect_worktree(runner, options)` (amendment A2; before it, above `open_bisect_worktree(...)`) | the refusal test's listed cases `main-checkout`, `nightly-worktree`, `another-repository` (a `worktree remove` call) |
 | P2a-M19 | `or _same_path(path, common.parent)` becomes `or False` | refusal `main-checkout` (listed, so `if not listed:` cannot refuse it; the fake's `worktree remove` of the main checkout fails as real git's does) |
 | P2a-M20 | `_same_path(path, worktree)` (first operand of the refusal) becomes `False` | refusal `nightly-worktree` |
 | P2a-M21 | `if not listed:` becomes `if False:` | refusal `unregistered` |
 | P2a-M22 | `if listed:` becomes `if False:` | the leftover test |
 | P2a-M23 | `if not others:` becomes `if True:` | the lock/census test |
 | P2a-M24 | indent the final `runner.sleep(POLL_SECONDS)` of `_attempt` into the `with` block | the lock/census test (a sleep holding the lock) |
-| P2a-M25 | `if remaining < BISECT_MIN_RUN_SECONDS:` becomes `if False:` | the budget test |
-| P2a-M26 | `min(BISECT_RUN_TIMEOUT, remaining)` becomes `BISECT_RUN_TIMEOUT` | the budget test |
+| P2a-M25 | `if remaining < BISECT_MIN_RUN_SECONDS:` (the loop's first check, before the lock) becomes `if False:` | after A2: the budget-again test `waits-past-the-deadline` (the check under the lock catches it otherwise, so the older budget test no longer kills it) |
+| P2a-M26 | `min(BISECT_RUN_TIMEOUT, left)` becomes `BISECT_RUN_TIMEOUT` (before A2: `min(BISECT_RUN_TIMEOUT, remaining)`) | the budget test |
 | P2a-M27 | in `__call__`, delete ` or (answer.verdict == "bad" and contested)` | the asked-again test |
 | P2a-M28 | delete the `if answer.verdict == "bad" and contested:` block after the second attempt | the two-contested test |
 | P2a-M29 | `if not present:` becomes `if False:` | the no-target-file test |
@@ -2828,9 +3332,16 @@ Not run by the Architect. Mutate in place (keep a `.mutbak`), run the first two 
 | P2a-M46 | in `bisect_command`, delete `f"--rootdir={worktree}",` | the command test; the scratch planted-commit test (both cases: the planted `tmp_path/pytest.ini` becomes the rootdir, node ids read `nightly-bisect/tests/...`, the red commit answers good) and the scratch leftover test |
 | P2a-M47 | the document: `nightly_gate.py --stage bisect` becomes `nightly_gate.py --stage run` | the document-command test |
 | P2a-M48 | `or path.resolve().is_relative_to(common)` becomes `or False` | refusal `inside-common` |
-| P2a-M49 | `if not _same_path(gate_lock_path(runner, path), lock):` becomes `if False:` | refusal `another-repository` |
+| P2a-M49 | `if not _same_path(_checkout_common_dir(runner, worktree, path), common):` becomes `if False:` (before A2: `if not _same_path(gate_lock_path(runner, path), lock):`) | refusal `another-repository` |
+| P2a-M50 | in `_attempt`, `if left < BISECT_MIN_RUN_SECONDS:` becomes `if False:` | the budget-again test `no-run-left` (a run would start with 57 s left) |
+| P2a-M51 | `min(BISECT_RUN_TIMEOUT, left)` becomes `min(BISECT_RUN_TIMEOUT, remaining)` (the value read before the lock and the census) | the budget-again test `run-shortened` (700, not 695) |
+| P2a-M52 | in `claim_bisect_worktree`, `_checkout_common_dir(runner, worktree, path)` becomes `gate_lock_path(runner, path).parent` (the query in the leftover, as before A2) | the working-directory test `leftover` |
+| P2a-M53 | in `run_bisect`, move `opened = True` below `open_bisect_worktree(runner, options, plan.bad)` (the order before A2) | the failed-add test `hook-failed-after-creating` (the worktree stays) |
+| P2a-M54 | in `close_bisect_worktree`, `if not _registered(` becomes `if False and not _registered(` | the failed-add test `nothing-created` (a removal of an unlisted path, and its error in the record) |
 
 **Rows to rerun after the 2026-12-02 amendment** (T-1's refusal test and fake, T-2's `_scratch` changed): P2a-M0 (baseline), M18, M19, M20, M21, M48, M49 (the refusal test's rows), M46 (its scratch killers changed). The fake's new branch (removing the main checkout fails) is reached only when a mutant lets the main checkout through; no other test removes it, so every other row's named killer is unchanged and the campaign of record keeps its result, although the T-1 and T-2 file hashes change (record the new sha256 of both with the reruns).
+
+**Rows to run after amendment A2** (on the A2 candidate; record the sha256 of every file A2 changes: `nightly_bisect.py`, `nightly_gate.py`, the document, T-1): P2a-M0 (baseline), the new rows M50 to M54, and the rows whose code or killer changed: M18 (new anchor, three killer cases), M19, M20, M21, M22, M48, M49 (their guards moved into `claim_bisect_worktree`, and the fake's `--git-dir` and unlisted-removal branches are new), M23, M24, M25, M26 (the `_attempt` block changed; M25's killer moved), M45 (the removal now lists first). A2-B1 changes only a docstring of `nightly_bisect.py`, so M1 to M15 keep their result; M16, M17, M27 to M44, M46 and M47 touch no changed code or killer and keep theirs. The document's hash changes only in two sentences M47 does not read.
 
 ## 8. Gate, live acceptance and completion
 
@@ -2871,8 +3382,8 @@ REPLACE:
 ```
 - *P2a: the bisect runs after the red night is recorded, never before.* The merge freeze takes effect the moment the night is red; the bisect only names what to revert. A fault in it is an `error` bisect or a log line, never a change to the night's record or exit code.
 - *P2a: one answer is the failing files, serially, outside the wrapper.* A full gate per step would take about 42 minutes each; the files' run is diagnostic, never gate evidence. It takes the gate lock for each run and starts only while no other pytest runs, so it never shares the host with a gate or a lane's tests; a failing answer from a run that another pytest overlapped is asked again.
-- *P2a: no culprit without a repeat.* The culprit and the merge before it are asked a second time; an answer that does not repeat is `unstable`. A host fault (a pytest exit other than 0, 1, 2 and 5, a timeout, a missing report) is never an answer, and a commit without one is skipped. A failure that does not reproduce serially at the red commit, or that fails at the green commit too, names no culprit and goes to the flake path.
-- *P2a: its own search, not `git bisect`.* `git bisect run` counts any exit code from 1 to 127 except 125 as bad ([git-bisect](https://git-scm.com/docs/git-bisect)), so a pytest usage or internal error would answer "bad", and it keeps state in the repository. The search is a pure function over main's first-parent line with an injected probe; the record is its own ledger, because ledger lines are never rewritten and the night is recorded first.
+- *P2a: no culprit without a repeat.* The culprit and the merge before it are asked a second time; an answer that does not repeat is `unstable`. A host fault (a pytest exit other than 0, 1, 2 and 5, a timeout, or exit 1 or 2 without a readable report) is never an answer, and a commit without one is skipped. A failure that does not reproduce serially at the red commit, or that fails at the green commit too, names no culprit and goes to the flake path.
+- *P2a: its own search, not `git bisect`.* `git bisect run` counts any exit code from 1 to 127 except 125 as bad ([git-bisect at v2.53.0](https://github.com/git/git/blob/v2.53.0/Documentation/git-bisect.adoc)), so a pytest usage or internal error would answer "bad", and it keeps state in the repository. The search is a pure function over main's first-parent line with an injected probe; the record is its own ledger, because ledger lines are never rewritten and the night is recorded first.
 - *Shadow-only.* No gate, receipt or standing order reads the selector. The AD-1270f promotion stays the Captain's decision.
 ```
 
@@ -2880,11 +3391,11 @@ REPLACE:
 
 ## 10. Diff Reviewer: properties to verify
 
-- **(a) No push, no foreign tree.** The bisect's git commands are exactly section 2's; `checkout` and `ls-tree` run only in the bisect worktree, every other command in the nightly worktree; `SystemRunner.git` still refuses the four words. `worktree remove --force` names only the bisect path, runs only after every refusal check passed (leftover) or after the worktree was created (`finally`), never for a refused path.
+- **(a) No push, no foreign tree.** The bisect's git commands are exactly section 2's; `checkout` and `ls-tree` run only in the bisect worktree, every other command in the nightly worktree, including a leftover's identity query (`--git-dir=<bisect worktree>/.git rev-parse --git-common-dir`); `SystemRunner.git` still refuses the four words. `worktree remove --force` names only the bisect path and runs only after every refusal check passed: for a leftover, or in the `finally` when `git worktree list` names the path (also after a failed `worktree add` that created it); never for a refused path or a path git does not list.
 - **(b) The night first.** `_run_stage` records the night under `nightly.lock` before any bisect call; only a recorded `red` verdict starts one; the stage's exit code is the record's, whatever the bisect does.
 - **(c) Host safety.** Every `run_pytest` call happens inside the gate lock, after an empty census; every sleep happens outside it; the census runs again under the lock after the run; a contested bad and an unclear answer are each asked once more, and a second contested bad is unclear.
-- **(d) Budget.** No run starts with less than `BISECT_MIN_RUN_SECONDS` before the deadline; each timeout is at most the time left; after a red night the deadline is at most `NIGHT_LIMIT` after the night's start.
-- **(e) Answers.** `classify_run` matches section 2's table; a timeout, a crash code, a missing or unreadable report never answers good or bad; a target is matched by pytest's own JUnit mangling.
+- **(d) Budget.** No run starts with less than `BISECT_MIN_RUN_SECONDS` before the deadline, read after the gate lock is taken and the census has run; each timeout is at most the time left at that reading; a bisect waiting for the lock or the census stops at the floor without taking the lock; the document claims no bound for git, the worktree's removal or the record's write after the last run; after a red night the deadline is at most `NIGHT_LIMIT` after the night's start.
+- **(e) Answers.** `classify_run` matches section 2's table, and its docstring says the same; a timeout or a crash code never answers good or bad, and neither does exit 1 or 2 with a missing or unreadable report (exits 0 and 5 answer good from the exit code alone, without the report); a target is matched by pytest's own JUnit mangling.
 - **(f) Records.** `BisectRecord` validates whole on append and on read; both ledgers share one append and one read path and stay append-only; `NightlyStatus`, `validate_status` and `--check-merge`'s exit codes are unchanged; the report prints the newest bisect of that red night only, and an unreadable bisect ledger never changes the exit code.
 - **(g) Wrapper.** R-1 adds names that delegate to the private ones and changes no behaviour of `run_test_gate.py`.
 - **(h) Hermetic tests.** T-1 writes only under `tmp_path` and runs no real git, pytest or sleep; T-2 runs real git with empty configuration files and no inherited `GIT_` variable, and real pytest only on the scratch repository; neither reads `LOCALAPPDATA`.
@@ -2899,9 +3410,9 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 
 ## 12. Acceptance criteria
 
-1. R-1, S-1 to S-5, G-1 to G-9, D-1 to D-9, L-1, C-1 and C-2 each match once on S2b's commit; B-1, T-1 and T-2 create the three files; the ledger regenerates with `--check` exit 0.
-2. The focused command passes; the new files collect 116 and 4, the launcher file 21.
-3. P2a-M1 to M49 are killed as section 7 says (the campaign of record, with the amendment's reruns).
+1. R-1, S-1 to S-5, G-1 to G-9, D-1 to D-9, L-1, C-1 and C-2 each match once on S2b's commit; B-1, T-1 and T-2 create the three files; amendment A2's blocks (A2-B1, A2-G1 to A2-G4, A2-D1, A2-D2, A2-T1 to A2-T9) each match once after them, and once on the round-1 candidate `59ebbac6`; the ledger regenerates with `--check` exit 0.
+2. The focused command passes; the new files collect 122 and 4, the launcher file 21.
+3. P2a-M1 to M54 are killed as section 7 says (the campaign of record, with the reruns after the first amendment and the rows to run after A2).
 4. Section 8's live acceptance passes, run by the orchestrator; B4a's gate is green.
 5. Section 10's properties hold.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -2941,6 +3452,27 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 | tracker anchors | read `PROGRESS.md:37-48`; grep `DECISIONS.md` | AD-1391's entry ends with S1c1's bullet (`:48`); `- *Shadow-only.* ...` once (`:124`) |
 | design and closure text | `gh issue view 1968 --comments` | decisions 2, 6, 7 (comment 7269153503); closure row 3 and "P2a is required" (comment 7293813809); the B4a order (the 2026-12-02 "Needs the Captain" comment) |
 
+**Amendment A2 (2026-12-02, at the round-1 candidate `59ebbac64fabb4b0c1a27c99730990f0b3315610`, read in the read-only review worktree that holds exactly it).**
+
+| Claim | Command | Hit |
+|---|---|---|
+| finding 1: `remaining` is read before the lock and the census and passed as the timeout | read `scripts/nightly_gate.py:1029-1043` | `remaining = (self.options.deadline - runner.now()).total_seconds()` (`:1030`), `runner.gate_lock(...)` (`:1035`), `runner.pytest_processes()` (`:1039`), `min(BISECT_RUN_TIMEOUT, remaining)` (`:1041`); A2-G2's SEARCH is `:1038-1042` |
+| finding 1: the document's claim | read `docs/development/nightly-gate.md:105` | "it ends at most 2 hours after the night is recorded" (A2-D1's SEARCH) |
+| finding 2: ownership starts after the add | read `nightly_gate.py:1108`, `:1127-1130`, `:1146-1150` | `opened = False`; `open_bisect_worktree(runner, options, plan.bad)` then `opened = True`; `finally: if opened: removal = close_bisect_worktree(...)` |
+| finding 2: git keeps a worktree whose post-checkout hook failed, and fails | WebFetch `https://raw.githubusercontent.com/git-for-windows/git/v2.53.0.windows.1/builtin/worktree.c` (`add_worktree`) | `is_junk = 0;` before `ret = run_hooks_opt(the_repository, "post-checkout", &opt);`, then `return ret;`; comment "Hook failure does not warrant worktree deletion" (line numbers from the fetch are approximate; the reviewer cites `:561-597`) |
+| finding 2: `SystemRunner.git` raises on a nonzero exit | read `nightly_gate.py:229-247` | `if completed.returncode != 0: raise RuntimeError(...)` |
+| finding 3: the identity query ran in the leftover | read `nightly_gate.py:392-398`, `:918` | `gate_lock_path` runs `rev-parse --git-common-dir` with `cwd` its argument; `:918` passes `path` |
+| finding 3: git resolves a `.git` file given as `--git-dir` | WebFetch `https://raw.githubusercontent.com/git/git/v2.53.0/setup.c` (`setup_explicit_git_dir`) | `gitfile = (char*)read_gitfile(gitdirenv);` then `gitdirenv = gitfile;`; the real-git witness is T-2's leftover test |
+| finding 3: the cwd test covers a fresh path only | read `tests/test_ad1391_nightly_bisect.py:603-616` | `runner = FakeRunner(tmp_path)` (no leftover); A2-T7's SEARCH |
+| finding 4: the docstring against the table | read `scripts/nightly_bisect.py:153-160`; tests `:154-156` | "a missing or unreadable report is unclear" (`:156`); `if exit_code in (EXIT_OK, EXIT_NO_TESTS): return "good"` (`:159-160`); params `passed` `(0, None)` and `nothing-collected` `(5, None)` good |
+| finding 5: the floating link and its pin | read `nightly-gate.md:177`; WebFetch `https://raw.githubusercontent.com/git/git/v2.53.0/Documentation/git-bisect.adoc` | `([git-bisect](https://git-scm.com/docs/git-bisect))`; "exit with a code between 1 and 127 (inclusive), except 125, if the current source code is bad/new." |
+| the fake's anchors (A2-T1 to A2-T6) | read `tests/test_ad1391_nightly_bisect.py:424-561` | docstring `:430-432`; parameters `:446-448`; assignments `:458-459`; `git` `:476-477`, add `:490-495`, remove `:499-501`; census `:530-532` |
+| A2-T8, A2-T9 anchors | read `tests/test_ad1391_nightly_bisect.py:671-673`, `:734`, `:786-788` | the budget test's last three lines; the refusal docstring; the search-fails test's last three lines |
+| the constants the new tests rely on | grep `^(POLL_SECONDS\|BISECT_MIN_RUN_SECONDS\|BISECT_RUN_TIMEOUT)` `nightly_gate.py` | `:96` 60.0; `:129` 60.0; `:128` 1200.0 |
+| a stopped reproduce answer is `out-of-budget` over every candidate | read `scripts/nightly_bisect.py:255-256` | `if first.verdict == "stopped": return end("out-of-budget", candidates, first.detail)` |
+| `LINE` is a list of eight; `START`; `timedelta`, `timezone`, `Any` imported in T-1 | read `tests/test_ad1391_nightly_bisect.py:23`, `:26`, `:52`, `:57` | present |
+| `_Refusing` raises on entry | read `tests/test_ad1391_nightly_bisect.py:414-418` | `raise RuntimeError("Another run_test_gate.py invocation owns X (pid=7)")` |
+
 ## 14. Absence Verified (2026-12-02)
 
 | Claim | Run | Found | Holds |
@@ -2951,6 +3483,8 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 | S2b's prompt is not drafted | Glob `prompts/ad-1391-s*.md` | s1, s1b, s1b2, s1c1, s2a, s3a, s3a2, s4, s4b, s4b1, s4c | yes: no `s2b` |
 | the nightly reads no bisect ledger today | Grep `bisect` in `scripts/` (above) | none | yes |
 | `pytest-randomly` is not installed (the command adds no `-p no:randomly`) | Glob `pytest_randomly*/**` in `D:/ProbOS/.venv/Lib/site-packages` | none | yes (the venv on this host; CI installs from `pyproject.toml`, unchecked) |
+| A2: nothing but `run_bisect` calls `open_bisect_worktree` or `close_bisect_worktree`, and no name `claim_bisect_worktree` or `_checkout_common_dir` exists (candidate `59ebbac6`) | Grep `open_bisect_worktree\|close_bisect_worktree\|claim_bisect_worktree\|_checkout_common_dir` in `scripts/`, `tests/`, `docs/` of the review worktree | `nightly_gate.py:898`, `:925` (definitions), `:1128`, `:1148` (`run_bisect`); `tests/test_ad1391_nightly_bisect.py:734` (a docstring, A2-T8) | yes |
+| A2: no test or script pins the two document sentences A2 edits | Grep `git-scm\|ends at most 2 hours` in `tests/`, `scripts/`, `docs/` of the review worktree | `docs/development/nightly-gate.md:105`, `:177` only | yes |
 
 ## 15. Prior Art and Blind Spots
 
@@ -2958,7 +3492,7 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 
 **External (bounded: two searches, two fetches).**
 - *Flake-aware culprit finding* (Henderson et al., ICST 2023, [Google Research](https://research.google/pubs/flake-aware-culprit-finding/); abstract only): bisection without flakiness handling names wrong culprits; they use Bayesian noisy binary search. **Adapted:** the confirmation of the culprit and its parent; **rejected:** the Bayesian search (built for thousands of breakages; one red night a day needs one repeat).
-- *git-bisect* ([docs](https://git-scm.com/docs/git-bisect)): `run` counts 1 to 127 except 125 as bad. **Rejected** as the driver (decision 1); kept for the manual bisect.
+- *git-bisect* ([documentation at v2.53.0](https://github.com/git/git/blob/v2.53.0/Documentation/git-bisect.adoc)): `run` counts 1 to 127 except 125 as bad. **Rejected** as the driver (decision 1); kept for the manual bisect.
 - *V8 flake bisect* ([v8.dev](https://v8.dev/docs/flake-bisect)), considered, deferred: repeating a test many times per commit to bisect a flake rate is P2b's or a later item's question, not this slice's.
 
 **Blind spots (named; none is a regression, the nightly and the manual bisect stay the backstop).**
@@ -2971,10 +3505,12 @@ The nightly record and its schema, `classify_manifest`, the re-vouch, the launch
 7. A test that depends on the date or the host fails at the green commit too: `good-fails`, correctly no culprit.
 8. A failure caused by two merges together is named at the later one (the first bad commit).
 9. `candidates_between` reads any git failure of `rev-parse <first>^1` as `no-range`.
+10. A directory left at the bisect path that git does not list (A2: the removal skips it) is never removed by the bisect; the next bisect refuses it as `unregistered`, and the Captain removes it by hand.
 
 ## 16. Review history (append-only)
 
 - 2026-12-02: drafted (`claude-architect`, writable call). Not yet reviewed.
 - 2026-12-02: the orchestrator applied sections 5 and 9 with an independent oracle (31 edits, 3 new files, every SEARCH once; applied after S2b's 28 edits, all still once) and ran the two new test files with the existing nightly tests on that tree (300 passed, 1 failed). The one failure was this prompt's own `test_a_failure_that_does_not_reproduce_names_no_culprit`: it expected pytest's exit code 0 for the reproduce step, but the planted source change leaves `test_add` failing in the same file, so pytest exits 1 while the target `test_mul` passes (the run's log: "good (pytest exited 1, but no target failed)", which is the designed answer). The assertion now expects 1; no code of the slice changes.
 - 2026-12-02 (P2a campaign survivor; `claude-architect`, writable call). The orchestrator's three lanes ran 47 rows on `80b67610`: 46 killed, **M19 survived**, and M46's scratch killer did not kill. *M19:* confirmed from the code (`open_bisect_worktree`, section 5 G-block): the `main-checkout` case's `tmp_path` exists and the fake listed no worktree, so `if not listed:` refused it with or without the `common.parent` guard, and the same case hid M21. Real git always lists the main checkout first, so T-1's refusal test now lists `tmp_path` and the nightly worktree in every case, and the fake's `worktree remove` refuses the main checkout as real git does (so a mutant cannot make the fake delete the test's own directory). Each case is now refused by exactly one guard: `main-checkout` by `common.parent` (M19), `nightly-worktree` by the nightly path (M20), `inside-common` by the common directory (new row **M48**), `unregistered` by `if not listed:` (M21), `another-repository` by the common-directory compare (new row **M49**). No test function or case added: 45 functions, 116 collected; the scratch file stays 3 and 4. *M46:* chose **strengthen**, not correct. pytest 9.0.3's `determine_setup` (`findpaths.py:313-330`) takes the nearest ini file at or above the files and, with none, the common ancestor of the working directory and the files; the bisect runs pytest in the bisect worktree, so in the scratch repository (no ini file anywhere) the rootdir was the worktree with or without `--rootdir`, and the row's claim was false. `--rootdir` matters only when an ini file sits above the worktree; `_scratch` now plants an empty `tmp_path/pytest.ini`, real git and real pytest unchanged, so without `--rootdir` the node ids read `nightly-bisect/tests/...`, no target matches, and both planted-commit cases and the leftover test fail (`not-reproduced`). Section 2's sentence, section 6's table and paragraph, row M46 and section 13 now say so. Rerun: M0, M18, M19, M20, M21, M46, M48, M49 (section 7). Not verified by running (no tests in this call): the reruns' outcomes, and that the inner pytest under the planted `pytest.ini` gives the same node ids and answers as before (expected from `--rootdir`'s override at `findpaths.py:331-332`).
+- 2026-12-02 (amendment A2, round-1 triage; `claude-architect`, writable call). The round-1 Diff Reviewer (gpt-6.1-sol) returned BLOCKED on `59ebbac6` with five findings, none a regression; it ran nothing. Rulings: (1) P2, ordinary reach: **repaired** (A2-G2 reads the time left again after the lock and the census and applies the floor there; A2-D1 drops the document's "ends at most 2 hours" for the bound that holds; new rows M50, M51; M25's killer moved to the new `waits-past-the-deadline` case). (2) P2, injected-only (a failing post-checkout hook; none on this host): **repaired** rather than recorded, because the contract's own docstring and property (a) claimed the cleanup and the repair is local: A2-G1 splits the refusals and the leftover's removal (`claim_bisect_worktree`) from the add (`open_bisect_worktree`), A2-G4 marks the path owned between them, and the removal now removes only what `git worktree list` names, so a path git does not list is never removed (new rows M53, M54; M18's killers narrow to the three listed refusal cases). (3) P3, ordinary: **repaired** in the code, not by narrowing property (a): the identity query names the leftover with `--git-dir=<path>/.git` from the nightly worktree (A2-G1, row M52; T-2's leftover test is the real-git witness). (4) P3, a contradiction in the contract: **design ruling, the table stands**: exits 0 and 5 answer from the exit code alone, because pytest's code already says no test failed; the docstring (A2-B1), section 2, property (e) and C-2 now say the report requirement applies to exits 1 and 2; no code, test or row changes. (5) P3, ordinary: **repaired**: the git-bisect citation is pinned at git's v2.53.0 tag in section 2's decision 1, C-2, section 15 and, through A2-D2, the document (D-7 stays as built). Tests: T-1 47 functions, 122 collected; T-2 unchanged. Rows to run: section 7's A2 paragraph. Nothing recorded on #1968 (no finding deferred). Not verified by running (no tests in this call): every A2 block's match on `59ebbac6` (checked by reading the lines named in section 13's A2 table), the new tests' outcomes, the mutation rows, and real git's output form for `--git-dir=<gitfile> rev-parse --git-common-dir` (relative or absolute: the code accepts both; the reviewer's read-only probe saw it work).
 
