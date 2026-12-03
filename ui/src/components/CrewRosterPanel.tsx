@@ -7,6 +7,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '../store/useStore';
+import { navigate } from '../navigation/navigate';
 import type { CrewManifestEntry, PresenceState } from '../store/types';
 import { PresenceDot } from './presence/PresenceDot';
 
@@ -46,7 +47,6 @@ export default function CrewRosterPanel() {
   const open = useStore(s => s.crewManifestOpen);
   const manifest = useStore(s => s.crewManifest);
   const close = useStore(s => s.closeCrewManifest);
-  const openProfile = useStore(s => s.openAgentProfile);
   // AD-930: ambient presence map, polled every 10s while the roster is open.
   const presence = useStore(s => s.presence);
   const fetchPresence = useStore(s => s.fetchPresence);
@@ -203,7 +203,7 @@ export default function CrewRosterPanel() {
                 entry={entry}
                 presenceState={presence[entry.agentId] ?? 'offline'}
                 onClickProfile={() => {
-                  if (entry.agentId) openProfile(entry.agentId);
+                  if (entry.agentId) navigate({ kind: 'crew', agentId: entry.agentId });
                 }}
               />
             ))}

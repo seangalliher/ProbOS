@@ -22,7 +22,8 @@ For current state (latest AD/BF, test counts, what's next) read `PROGRESS.md` an
 4. **Commit locally** — each slice or issue separately, after the pre-commit deletion check (`git diff --cached --stat`; stop on any unexpected file with more than 200 deletions). Never `git add -A`.
 5. **Broad gate, once** for the issue or batch (slices of one AD, or up to three coupled issues: **Batched execution**, `.github/agents/orchestrator.agent.md`): `scripts/run_test_gate.py --label <issue-or-wave> --receipt logs/gates/<issue-or-wave>.receipt.json`. Always pass `--receipt`: without it the gate writes no receipt and the run does not count as evidence. Merge the base branch into the work *before* this step, not after — a base that moves after the gate invalidates it. It refuses an index that differs from `HEAD`, which is why step 4 comes first. The main session runs it, not the Builder. A change after the gate invalidates it — rerun.
    Its worker count: **Gate workers** in `.github/agents/orchestrator.agent.md`.
-6. **Push and verify closure** only after a green gate: one PR for the batch, then every issue or parent checklist it closes.
+   Whether it adds `--select`, and what a selected run's receipt may advance: **Selected gate status** and **Selected gate** in the same file (AD-1391); until that line reads in effect, the gate is the full one above.
+6. **Push and verify closure** only after a green gate: one PR for the batch, then every issue or parent checklist it closes. A merge into main waits on `scripts/nightly_status.py --check-merge` (**Nightly merge freeze** in `.github/agents/orchestrator.agent.md`).
 
 If the Builder hits a hard stop, hand its report to the Architect for triage; relay any question that needs the Captain. (This is the all-Claude workflow; under the split workflow below, the Copilot orchestrator calls the Architect itself.)
 
