@@ -5,6 +5,13 @@ archive (AD-1341 S6's helpers, imported). Three things are injected because the 
 (what a reader sees when the sync is asked for, and a gate that holds one worker inside its call), a spy on ``shutil.rmtree`` that reads the
 archive at the moment a nature directory goes, and a marker or a deletion that fails. A link at the directory needs a junction (Windows) or
 a symlink (POSIX); a host that cannot make one skips that case.
+
+L6b2 (from ``# L6b2`` on): a complete by-ear pass writes a proven-skill row, a successor is commissioned from the ledger at boot and her
+first complete pass restores the proven level. Real components again: L6a's skill registry, skill service, qualification store, harness and
+bridge (``tests/test_ad1378_s2b_skill.py``'s ``start_parts``), the real chain over the real ledger, ``_wire_lessons``, the real tier-2 reset
+and ``--clean-slate``, and, over the lesson service, S2a's ``world`` and the whole vessel of the end-to-end test. A closed lesson is handed to
+the chain as a plain dict (the writer's input domain). What stands in: a fault in one part (a ledger that fails at one call, a restore that
+raises, a gate that holds a step so that a cancellation can be sent), and the agent registry and ontology that the wiring reads.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from probos.config import ArchiveConfig, KnowledgeConfig, SystemConfig
 from probos.knowledge import records_snapshot
 from probos.knowledge.archive_ledger import ArchiveLedger
 from probos.knowledge.nature_description import PROCEDURES_DB
+from probos.skill_framework import ProficiencyLevel
 from probos.skills import nature
 from probos.skills.nature import (
     FORMAT,
@@ -47,6 +55,12 @@ from probos.skills.nature import (
     SkillNatureLedger,
     new_row_id,
 )
+from probos.skills.violin.lesson import LessonService
+from probos.skills.violin.qualification import NAME, ViolinByEarQualification
+from probos.skills.violin.skill import VIOLIN_BY_EAR, ViolinSkillChain, commission_from_nature
+from probos.startup import finalize as finalize_module
+from probos.startup import shutdown as shutdown_module
+from probos.substrate.registry import AgentRegistry
 from tests.posix_stat import _posix_stat
 from tests.test_ad1341_s6_clean_slate import (  # noqa: F401  (``_no_real_data_directory`` is an autouse fixture)
     _SHIP,
@@ -62,6 +76,63 @@ from tests.test_ad1341_s6_clean_slate import (  # noqa: F401  (``_no_real_data_d
     _reset,
     _rows,
     _tree,
+)
+from tests.test_ad1378_s0_synth_tool import workers  # noqa: F401  (``workers`` is a fixture)
+from tests.test_ad1378_s1_e2e import _spawns  # noqa: F401  (an autouse fixture)
+from tests.test_ad1378_s2_e2e import (  # noqa: F401  (``lesson_vessel`` and ``_every_worker_exits`` are fixtures)
+    CAPTAIN,
+    TIMING,
+    LessonLLM,
+    _action,
+    _every_worker_exits,
+    _lesson,
+    lesson_vessel,
+    round_steps,
+)
+from tests.test_ad1378_s2_e2e import TIMELINE as E2E_TIMELINE
+from tests.test_ad1378_s2_e2e import _start as _route_start
+from tests.test_ad1378_s2_lesson_service import (  # noqa: F401  (``world`` is a fixture)
+    AGENT as WORLD_AGENT,
+    EARLIER_TIMELINE as WORLD_EARLIER,
+    TIMELINE as WORLD_TIMELINE,
+    World,
+    _a_take,
+    _completed,
+    _finish,
+    _heard,
+    _hosted,
+    _play_ticket,
+    _read_lesson,
+    _start,
+    _ticket,
+    world,
+)
+from tests.test_ad1378_s2b_skill import (  # noqa: F401  (``wired`` is a fixture)
+    ANSWER_KEYS,
+    AGENT,
+    ENDED_AT,
+    OTHER_AGENT,
+    SENTINEL,
+    SKILL_LOG,
+    TIMELINE,
+    WIRING,
+    Gate,
+    Parts,
+    RaisingBridge,
+    RaisingHarness,
+    RaisingTest,
+    Rig,
+    Spy,
+    _runtime_of,
+    a_lesson,
+    cancelled_while_held,
+    level_of,
+    lesson_with_rounds,
+    skill_record,
+    start_parts,
+    stop_parts,
+    whole_profile,
+    wired,
 )
 from tests.test_reset_integration import _run_reset
 
@@ -1102,3 +1173,988 @@ def test_the_clean_slate_help_names_the_proven_skill_ledger(monkeypatch: pytest.
     flag_help = out.split(anchor, 1)[1]
     assert "the Cognitive JIT procedure store" in flag_help
     assert "the proven-skill ledger" in flag_help
+
+
+# --------------------------------------------------------------------------- #
+# L6b2: a complete by-ear pass writes nature; a successor is commissioned from it and her first pass restores it (D23, P19)
+# --------------------------------------------------------------------------- #
+# Real components on ``tmp_path``: the skill registry, skill service, qualification store, harness and bridge (L6a's ``start_parts``), the
+# real ledger, the real chain, ``_wire_lessons``, the real tier-2 and ``--clean-slate`` resets and, over the lesson service, the S2a ``world``.
+# A closed lesson is handed to the chain as a plain dict (``a_lesson``): the input domain of the writer.
+SUCCESSOR_TIMELINE = "vessel-instance-successor"
+
+
+def _lesson_id(number: int) -> str:
+    return f"lesson-20261202T12{number:02d}00Z-{number:08x}"
+
+
+def _record(number: int, *, timeline: str = TIMELINE, agent: str = AGENT, specs: tuple[str, ...] = ("ok", "ok", "ok"), **fields: Any) -> dict[str, Any]:
+    """A closed lesson as the lesson service hands it over, with the callsign and agent type a nature row is built from."""
+    return a_lesson(
+        list(specs), lesson_id=_lesson_id(number), timeline_id=timeline, agent_id=agent, agent_type="counselor", callsign="Ezri", **fields
+    )
+
+
+async def _parts_with(path: Path, **parts: Any) -> Parts:
+    """The registrations ``_wire_lessons`` makes, over a fresh ``skills.db`` and qualification store in ``path``; ``harness_cls``,
+    ``bridge_cls`` and ``test`` replace a part."""
+    test = parts.pop("test", None)
+    path.mkdir(parents=True, exist_ok=True)
+    made = await start_parts(path, **parts)
+    await made.registry.register_skill(VIOLIN_BY_EAR)
+    made.harness.register_test(ViolinByEarQualification() if test is None else test)
+    made.bridge.register_mapping(NAME, SKILL)
+    return made
+
+
+class _Started:
+    def __init__(self, root: Path) -> None:
+        self.root, self.running = root, []
+
+    async def __call__(self, name: str = "parts", **parts: Any) -> Parts:
+        made = await _parts_with(self.root / name, **parts)
+        self.running.append(made)
+        return made
+
+    async def stop(self, made: Parts) -> None:
+        self.running.remove(made)
+        await stop_parts(made)
+
+
+@pytest.fixture
+async def started(tmp_path: Path) -> Any:
+    """``await started("name")``: parts over a fresh ``skills.db`` in ``tmp_path / name``, stopped at the end (``started.stop`` earlier)."""
+    holder = _Started(tmp_path)
+    yield holder
+    for made in list(holder.running):
+        await stop_parts(made)
+
+
+def _ledger(data_dir: Path) -> SkillNatureLedger:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return SkillNatureLedger(data_dir / SKILL_NATURE_DIR / LEDGER_FILE)
+
+
+def _chain(made: Parts, ledger: SkillNatureLedger | None, timeline: str = TIMELINE) -> ViolinSkillChain:
+    return made.chain(nature=ledger, timeline=lambda: timeline)
+
+
+async def _closing(chain: ViolinSkillChain, number: int, **record: Any) -> dict[str, Any]:
+    """The lesson opens (a no-op once she holds the skill) and closes passed: the answer the lesson record keeps."""
+    lesson = _record(number, **record)
+    await chain.opened(lesson)
+    answer = await chain.closed(lesson)
+    assert answer is not None
+    return answer
+
+
+def _slot_row(
+    row_id: str,
+    slot: str,
+    *,
+    level: int = 4,
+    timeline: str = "timeline-a",
+    agent_type: str = "counselor",
+    model: Any = None,
+    proven: dict[str, Any] | None = None,
+    **changes: Any,
+) -> NatureRow:
+    """A valid row for ``slot`` proven at ``level`` in ``timeline``; ``proven`` replaces keys of its ``proven`` mapping (the defaults are
+    ``_row``'s, which a lesson of ``_record`` happens to share in part)."""
+    held = {**_row(row_id).proven, "agent_id": slot, "timeline_id": timeline, **(proven or {})}
+    return _row(row_id, slot_id=slot, agent_type=agent_type, proficiency=level, model=model, proven=held, **changes)
+
+
+def _loud(caplog: pytest.LogCaptureFixture, logger: str = SKILL_LOG) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == logger and r.levelno >= logging.WARNING]
+
+
+async def _history(made: Parts, agent: str = AGENT) -> list[tuple[Any, ...]]:
+    held = await skill_record(made.skills, agent)
+    assert held is not None
+    return [(entry["level"], entry["source"], entry["notes"]) for entry in held.assessment_history]
+
+
+async def _booted(made: Parts, tmp_path: Path, *, timeline: Any = SUCCESSOR_TIMELINE, agents: dict[str, str] | None = None) -> SimpleNamespace:
+    """The runtime ``_wire_lessons`` reads (L6a's ``_runtime_of``, data directory ``tmp_path / "data"``) with a vessel on ``timeline`` (its
+    instance id read raises when ``timeline`` is an exception) and, when ``agents`` is given, an agent registry that holds those agents
+    (slot to agent type)."""
+    runtime = _runtime_of(made, tmp_path)
+
+    def identity() -> SimpleNamespace:
+        if isinstance(timeline, Exception):
+            raise timeline
+        return SimpleNamespace(instance_id=timeline)
+
+    runtime.ontology = SimpleNamespace(get_vessel_identity=identity)
+    if agents is not None:
+        runtime.registry = AgentRegistry()
+        for slot, agent_type in agents.items():
+            await runtime.registry.register(SimpleNamespace(id=slot, agent_type=agent_type, pool=agent_type, capabilities=[]))
+    return runtime
+
+
+async def _predecessor(made: Parts, ledger: SkillNatureLedger, *, passes: int = 3, timeline: str = TIMELINE, agent: str = AGENT) -> NatureRow:
+    """``passes`` passed lessons in ``timeline`` (each is one level, from FOLLOW): the last row, proven at ``passes + 1``."""
+    chain = _chain(made, ledger, timeline)
+    for number in range(1, passes + 1):
+        await _closing(chain, number, timeline=timeline, agent=agent)
+    return (await ledger.rows())[-1]
+
+
+# --- the writer ------------------------------------------------------------------------------------------------------------------ #
+@pytest.mark.parametrize("case", ["failed", "inconclusive", "not_run", "bridge_raised", "no_record", "passed"])
+async def test_row_written_only_on_a_complete_pass(case: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture) -> None:
+    faults = {"inconclusive": {"test": RaisingTest()}, "not_run": {"harness_cls": RaisingHarness}, "bridge_raised": {"bridge_cls": RaisingBridge}}
+    made = await started(**faults.get(case, {}))
+    ledger = _ledger(tmp_path / "data")
+    chain, record = _chain(made, ledger), _record(1, specs=("ok", "ok", "bad") if case == "failed" else ("ok", "ok", "ok"))
+    if case != "no_record":
+        await chain.opened(record)
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        answer = await chain.closed(record)
+
+    assert answer is not None and set(answer) == ANSWER_KEYS  # the answer gains no key
+    expected = {  # (passed, error, level_after): the case is what it says
+        "failed": (False, None, 1), "inconclusive": (False, "not_graded", 1), "not_run": (False, "not_run", 1),
+        "bridge_raised": (True, "skill_not_updated", 1), "no_record": (True, None, None), "passed": (True, None, 2),
+    }
+    assert (answer["passed"], answer["error"], answer["level_after"]) == expected[case]
+    path = tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE
+    loud = [r.getMessage() for r in _loud(caplog)]
+    if case != "passed":
+        assert not path.parent.exists()  # no row, and not even the directory
+        assert len(loud) == (1 if case in ("inconclusive", "not_run", "bridge_raised") else 0)  # the fault's own ERROR; nothing of the ledger
+        return
+    assert loud == []
+    [row] = await ledger.rows()
+    written = path.read_bytes()
+    assert written.count(b"\n") == 1 and set(json.loads(written)) == {
+        "format", "v", "row_id", "kind", "skill_id", "agent_type", "slot_id", "proficiency", "proven", "model", "supersedes",
+    }
+    assert ROW_ID_RE.fullmatch(row.row_id)
+    assert (row.kind, row.skill_id, row.agent_type, row.slot_id, row.proficiency, row.model, row.supersedes) == (
+        "proven", SKILL, "counselor", AGENT, 2, None, None,
+    )
+    assert row.proven == {
+        "agent_id": AGENT, "callsign": "Ezri", "timeline_id": TIMELINE, "qualification": NAME, "score": 1.0, "lesson_id": _lesson_id(1),
+        "take_ids": ["take-1", "take-2", "take-3"], "at": ENDED_AT,
+    }
+    assert row.proven["take_ids"] == answer["take_ids"] and row.proven["lesson_id"] == answer["lesson_id"]
+
+
+async def test_second_pass_in_the_same_timeline_writes_proven_superseding_the_first(tmp_path: Path, started: Any) -> None:
+    made = await started()
+    ledger = _ledger(tmp_path / "data")
+    chain = _chain(made, ledger)
+
+    answers = [await _closing(chain, 1), await _closing(chain, 2, agent=OTHER_AGENT), await _closing(chain, 3), await _closing(chain, 4)]
+
+    assert [(a["level_before"], a["level_after"]) for a in answers] == [(1, 2), (1, 2), (2, 3), (3, 4)]
+    first, other, second, third = await ledger.rows()
+    assert [(r.slot_id, r.kind, r.proficiency) for r in (first, other, second, third)] == [
+        (AGENT, "proven", 2), (OTHER_AGENT, "proven", 2), (AGENT, "proven", 3), (AGENT, "proven", 4),
+    ]
+    assert (first.supersedes, other.supersedes) == (None, None)  # the other slot's first pass is its own lineage's first
+    assert (second.supersedes, third.supersedes) == (first.row_id, second.row_id)  # this slot's latest row, not the file's last
+    assert {first.row_id, other.row_id, second.row_id, third.row_id} == {r.row_id for r in await ledger.rows()} and len({first.row_id, other.row_id, second.row_id, third.row_id}) == 4
+    assert await _history(made) == [(2, "qualification", f"Qualification test '{NAME}' score=1.00"), (3, "qualification", f"Qualification test '{NAME}' score=1.00"), (4, "qualification", f"Qualification test '{NAME}' score=1.00")]
+
+
+# --- the reader, the successor and her first pass ------------------------------------------------------------------------------- #
+async def test_successor_is_commissioned_at_follow(tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, wired: Any) -> None:
+    data = tmp_path / "data"
+    first = await started("data")  # her skills.db is in the data directory the reset clears
+    ledger = _ledger(data)
+    proven = await _predecessor(first, ledger)  # three passes: proven at ENABLE
+    await started.stop(first)
+    assert proven.proficiency == 4
+    written = (data / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes()
+    assert (data / "skills.db").is_file()  # premise: there is a skills.db for the reset to clear
+
+    _run_reset(data, tmp_path)  # the real tier-2 reset: a new ship, a new crew
+
+    assert not (data / "skills.db").exists() and (data / "qualification_results.db").is_file()  # premise: it cleared what its tier names
+    assert (data / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes() == written  # and nature is kept
+    second = await started("data")
+    assert await level_of(second.skills) is None  # premise: she holds nothing at this boot
+    runtime = await _booted(second, tmp_path, agents={AGENT: "counselor"})
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True
+    shutdown_module._close_lessons(runtime)
+
+    held = await skill_record(second.skills)
+    assert held is not None and (held.proficiency, held.acquisition_source, held.exercise_count, held.assessment_history) == (
+        ProficiencyLevel.FOLLOW, "commissioning", 0, [],
+    )  # at FOLLOW, never at the row's level, and the source names nothing
+    [said] = [r.getMessage() for r in caplog.records if r.name == SKILL_LOG and r.levelno == logging.INFO]
+    for part in ("Ezri", AGENT, "FOLLOW", proven.row_id, "level 4", "restored by her first passed by-ear qualification"):
+        assert part in said, said
+    assert _loud(caplog) == []
+
+    await second.skills.record_exercise(AGENT, SKILL)  # her record has moved on; a restart on the timeline she is in commissions nothing more
+    moved = await whole_profile(second.skills)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True
+    wired(runtime)
+    assert await whole_profile(second.skills) == moved and [r for r in caplog.records if r.name == SKILL_LOG and r.levelno >= logging.INFO] == []
+
+
+async def test_successor_first_pass_restores_proven_level_and_supersedes(tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture) -> None:
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    last = await _predecessor(pred, ledger)  # rows at 2, 3 and 4: the restore is to the last, not the first
+    assert last.proficiency == 4 and last.proven["timeline_id"] == TIMELINE
+    assert await commission_from_nature(
+        nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor"
+    ) == (AGENT,)
+    assert await level_of(succ.skills) == 1  # premise: FOLLOW
+    chain = _chain(succ, ledger, SUCCESSOR_TIMELINE)
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        answer = await chain.closed(_record(10, timeline=SUCCESSOR_TIMELINE))
+
+    assert answer is not None and set(answer) == ANSWER_KEYS
+    assert (answer["passed"], answer["level_before"], answer["level_after"], answer["error"]) == (True, 1, 4, None)  # the restored level
+    held = await skill_record(succ.skills)
+    assert held is not None and held.proficiency is ProficiencyLevel.ENABLE and held.acquisition_source == "commissioning"
+    assert await _history(succ) == [  # the bridge's one level, then the restore: each as a qualification, naming no inheritance
+        (2, "qualification", f"Qualification test '{NAME}' score=1.00"), (4, "qualification", f"Qualification test '{NAME}' passed"),
+    ]
+    *_, before, restored = await ledger.rows()
+    assert before == last
+    assert (restored.kind, restored.proficiency, restored.supersedes, restored.model) == ("requalified", 4, last.row_id, None)
+    assert (restored.slot_id, restored.agent_type, restored.proven["timeline_id"], restored.proven["lesson_id"]) == (
+        AGENT, "counselor", SUCCESSOR_TIMELINE, _lesson_id(10),
+    )
+    assert _loud(caplog) == []
+
+    second = await chain.closed(_record(11, timeline=SUCCESSOR_TIMELINE))  # her second pass is an ordinary one
+    assert second is not None and (second["level_before"], second["level_after"]) == (4, 5)
+    final = (await ledger.rows())[-1]
+    assert (final.kind, final.proficiency, final.supersedes) == ("proven", 5, restored.row_id)
+    assert len(await _history(succ)) == 3  # one more entry: the bridge's; nothing was restored
+
+
+@pytest.mark.parametrize("follows", ["other_timeline", "same_timeline"])
+async def test_the_row_is_written_from_her_own_pass_and_none_of_it_from_the_row_it_follows(
+    follows: str, tmp_path: Path, started: Any
+) -> None:
+    """The row she follows is seeded to differ from her own pass in every field her row is built from (the other tests' predecessor and
+    successor lessons share their take ids, their time and their score, so a field copied from the wrong row would not show there).
+    Another timeline is an inherited level: a ``requalified`` row and her level restored. The same timeline is an ordinary pass: a
+    ``proven`` row."""
+    inherited = follows == "other_timeline"
+    ledger, succ = _ledger(tmp_path / "data"), await started("succ")
+    seeded = _slot_row(
+        _ID_1,
+        AGENT,
+        level=5,
+        timeline="timeline-old" if inherited else SUCCESSOR_TIMELINE,
+        agent_type="security_officer",
+        model={"provider": "anthropic", "name": "claude-x"},
+        kind="proven" if inherited else "requalified",
+        proven={
+            "callsign": "Worf",
+            "qualification": "violin_by_ear_twinkle_0",
+            "score": 0.9,
+            "lesson_id": "lesson-20250101T000000Z-0badc0de",
+            "take_ids": ["old-1", "old-2", "old-3"],
+            "at": "2025-01-01T00:00:00+00:00",
+        },
+    )
+    await ledger.append(seeded)
+    record, chain = _record(10, timeline=SUCCESSOR_TIMELINE), _chain(succ, ledger, SUCCESSOR_TIMELINE)
+    assert await commission_from_nature(
+        nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "security_officer"
+    ) == ((AGENT,) if inherited else ())
+    await chain.opened(record)  # by mentoring when the same timeline commissioned no one: she is at FOLLOW either way
+
+    answer = await chain.closed(record)
+
+    assert answer is not None and (answer["passed"], answer["level_before"], answer["level_after"], answer["error"]) == (
+        True, 1, 5 if inherited else 2, None,
+    )
+    kind = "requalified" if inherited else "proven"
+    expected = {  # everything her row's ``proven`` holds, from her own lesson and answer
+        "agent_id": AGENT, "callsign": record["callsign"], "timeline_id": answer["timeline_id"], "qualification": NAME,
+        "score": answer["score"], "lesson_id": answer["lesson_id"], "take_ids": answer["take_ids"], "at": answer["at"],
+    }
+    # premise: the seeded row differs from her pass in every field, bar the slot and, for the same timeline, the timeline
+    assert {key for key, value in expected.items() if seeded.proven[key] == value} == {"agent_id"} | (set() if inherited else {"timeline_id"})
+    assert seeded.agent_type != record["agent_type"] and seeded.kind != kind and seeded.model is not None
+    assert (seeded.proficiency != answer["level_after"]) == (not inherited)  # her level is the restored one, or the bridge's own
+
+    first, written = await ledger.rows()
+    assert first == seeded  # the ledger only grew
+    assert ROW_ID_RE.fullmatch(written.row_id) and written.row_id != seeded.row_id
+    assert (written.kind, written.skill_id, written.agent_type, written.slot_id, written.proficiency, written.model, written.supersedes) == (
+        kind, SKILL, record["agent_type"], AGENT, answer["level_after"], None, seeded.row_id,
+    )
+    assert written.proven == expected
+
+
+@pytest.mark.parametrize("seen, level_after", [(1, 3), (2, 3), (3, 4), (4, 5)], ids=["below", "equal", "above", "far_above"])
+async def test_successor_who_outgrew_keeps_her_level(seen: int, level_after: int, tmp_path: Path, started: Any) -> None:
+    """The row proved level 3. A successor at ``seen`` is moved one level by the bridge: restored to 3 only when that leaves her below it."""
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    last = await _predecessor(pred, ledger, passes=2)
+    assert last.proficiency == 3
+    await commission_from_nature(nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor")
+    if seen > 1:
+        await succ.skills.update_proficiency(AGENT, SKILL, ProficiencyLevel(seen), source="mentoring", notes="seeded")
+    answer = await _closing(_chain(succ, ledger, SUCCESSOR_TIMELINE), 10, timeline=SUCCESSOR_TIMELINE)
+
+    assert (answer["level_before"], answer["level_after"], answer["error"]) == (seen, level_after, None)
+    assert await level_of(succ.skills) == level_after
+    restores = [entry for entry in await _history(succ) if entry[2].endswith(" passed")]
+    assert len(restores) == (1 if seen == 1 else 0)  # equal and above: no update beyond the bridge's own
+    row = (await ledger.rows())[-1]
+    assert (row.kind, row.proficiency, row.supersedes) == ("requalified", level_after, last.row_id)  # inherited either way: it supersedes the row
+
+
+async def test_null_model_requalifies(tmp_path: Path, started: Any) -> None:
+    ledger = _ledger(tmp_path / "data")
+    made = await started()
+    model = {"provider": "anthropic", "name": "claude-x"}
+    await ledger.append(_slot_row(_ID_1, AGENT, level=5, model=model))  # a row that names the model she ran on
+
+    assert await commission_from_nature(
+        nature=ledger, skills=made.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor"
+    ) == (AGENT,)
+
+    assert await level_of(made.skills) == 1  # no model is read, so a model is no reason to keep the level: FOLLOW
+    answer = await _closing(_chain(made, ledger, SUCCESSOR_TIMELINE), 10, timeline=SUCCESSOR_TIMELINE)
+    assert (answer["level_before"], answer["level_after"]) == (1, 5)  # and her first pass restores it
+    seeded, written = await ledger.rows()
+    assert seeded.model == model and (written.kind, written.proficiency, written.supersedes, written.model) == ("requalified", 5, seeded.row_id, None)
+
+
+async def test_same_timeline_never_inherits(tmp_path: Path, started: Any) -> None:
+    ledger = _ledger(tmp_path / "data")
+    pred, fresh, control = await started("pred"), await started("fresh"), await started("control")
+    last = await _predecessor(pred, ledger, passes=2)  # proven at 3 in TIMELINE
+    assert last.proficiency == 3
+
+    # her skills.db is cleared but the vessel is the same one: nothing is commissioned
+    assert await commission_from_nature(nature=ledger, skills=fresh.skills, timeline_id=TIMELINE, agent_type_of=lambda slot: "counselor") == ()
+    assert await level_of(fresh.skills) is None
+    # premise: it is the timeline alone that keeps her out: on another one the same call commissions a fresh set of parts
+    assert await commission_from_nature(
+        nature=ledger, skills=control.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor"
+    ) == (AGENT,)
+
+    answer = await _closing(_chain(fresh, ledger), 10)  # her lesson on that timeline: the skill by mentoring, then a pass
+    assert (answer["level_before"], answer["level_after"], answer["error"]) == (1, 2, None)  # no restore to 3
+    assert await _history(fresh) == [(2, "qualification", f"Qualification test '{NAME}' score=1.00")]
+    row = (await ledger.rows())[-1]
+    assert (row.kind, row.proficiency, row.supersedes) == ("proven", 2, last.row_id)  # a proven row that supersedes the row of its own timeline
+
+
+async def test_existing_record_never_overwritten(
+    tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = _ledger(tmp_path / "data")
+    await ledger.append(_slot_row(_ID_1, AGENT, level=5))
+    kept, empty = await started("kept"), await started("empty")
+    await kept.skills.acquire_skill(AGENT, SKILL, source="mentoring", proficiency=ProficiencyLevel.ASSIST)
+    for _ in range(3):
+        await kept.skills.record_exercise(AGENT, SKILL)
+    await kept.skills.update_proficiency(AGENT, SKILL, ProficiencyLevel.APPLY, source="qualification", notes="an earlier pass")
+    before = await whole_profile(kept.skills)
+    held = await skill_record(kept.skills)
+    assert held is not None and (held.proficiency, held.exercise_count, held.acquisition_source) == (ProficiencyLevel.APPLY, 3, "mentoring")  # premise
+
+    assert await commission_from_nature(nature=ledger, skills=kept.skills, timeline_id="timeline-b", agent_type_of=lambda slot: "counselor") == ()
+
+    assert await whole_profile(kept.skills) == before  # level, count, source and history, all kept: ``acquire_skill`` would have reset them
+    await kept.skills.suspend_skill(AGENT, SKILL, True)  # a suspended record is a record too
+    suspended = await whole_profile(kept.skills)
+    assert await commission_from_nature(nature=ledger, skills=kept.skills, timeline_id="timeline-b", agent_type_of=lambda slot: "counselor") == ()
+    assert await whole_profile(kept.skills) == suspended
+
+    asked: list[Any] = []
+
+    async def unreadable(agent_id: str) -> Any:
+        asked.append(("get_profile", agent_id))
+        raise RuntimeError(SENTINEL)
+
+    real_acquire = empty.skills.acquire_skill
+
+    async def noting_acquire(*args: Any, **kwargs: Any) -> Any:
+        asked.append(("acquire_skill", args))
+        return await real_acquire(*args, **kwargs)
+
+    monkeypatch.setattr(empty.skills, "get_profile", unreadable)
+    monkeypatch.setattr(empty.skills, "acquire_skill", noting_acquire)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        assert await commission_from_nature(nature=ledger, skills=empty.skills, timeline_id="timeline-b", agent_type_of=lambda slot: "counselor") == ()
+
+    assert asked == [("get_profile", AGENT)]  # her profile was asked for, and with it unread nothing was acquired blind
+    [warning] = _loud(caplog)
+    assert warning.levelno == logging.WARNING and AGENT in warning.getMessage() and SENTINEL not in warning.getMessage()
+    monkeypatch.undo()
+    assert await whole_profile(empty.skills) == []  # and she holds nothing
+
+
+@pytest.mark.parametrize("registry", ["none", "unknown_slot", "other_type", "right_type"])
+async def test_commission_needs_the_live_agent_of_the_rows_type(registry: str, tmp_path: Path, started: Any, wired: Any) -> None:
+    ledger = _ledger(tmp_path / "data")
+    await ledger.append(_slot_row(_ID_1, AGENT))  # a counselor's row
+    made = await started()
+    agents = {"none": None, "unknown_slot": {OTHER_AGENT: "counselor"}, "other_type": {AGENT: "security_officer"}, "right_type": {AGENT: "counselor"}}
+    runtime = await _booted(made, tmp_path, agents=agents[registry])
+    assert (getattr(runtime, "registry", None) is None) == (registry == "none")  # premise: the runtime has the registry it should
+
+    assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True
+    wired(runtime)
+
+    held = await skill_record(made.skills)
+    if registry == "right_type":
+        assert held is not None and held.proficiency is ProficiencyLevel.FOLLOW and held.acquisition_source == "commissioning"
+    else:
+        assert held is None  # nothing is commissioned for a slot with no live agent of the row's type
+
+
+@pytest.mark.parametrize("fails", ["agent_type_of", "get_profile", "acquire_skill"])
+async def test_one_slots_failure_does_not_keep_the_next_slot_from_being_commissioned(
+    fails: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = "agent-a-0001", "agent-b-0002"
+    ledger = _ledger(tmp_path / "data")
+    await ledger.append(_slot_row(_ID_2, second))  # the file's order is not the slot order
+    await ledger.append(_slot_row(_ID_1, first))
+    made = await started()
+    types = lambda slot: "counselor"  # noqa: E731
+    if fails == "agent_type_of":
+        def types(slot: str) -> str:
+            if slot == first:
+                raise RuntimeError(SENTINEL)
+            return "counselor"
+    else:
+        real = getattr(made.skills, fails)
+
+        async def failing(slot: str, *args: Any, **kwargs: Any) -> Any:
+            if slot == first:
+                raise RuntimeError(SENTINEL)
+            return await real(slot, *args, **kwargs)
+
+        monkeypatch.setattr(made.skills, fails, failing)
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        done = await commission_from_nature(nature=ledger, skills=made.skills, timeline_id="timeline-b", agent_type_of=types)
+
+    assert done == (second,)  # the first slot failed; the second is commissioned all the same
+    monkeypatch.undo()
+    assert await level_of(made.skills, second) == 1 and await skill_record(made.skills, first) is None
+    [warning] = _loud(caplog)
+    assert warning.levelno == logging.WARNING and first in warning.getMessage() and second not in warning.getMessage()
+    assert SENTINEL not in warning.getMessage()
+    assert [r.getMessage() for r in caplog.records if r.name == SKILL_LOG and r.levelno == logging.INFO and second in r.getMessage()]  # and says so
+
+
+async def test_slots_are_commissioned_in_slot_order_whatever_the_files_order(tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture) -> None:
+    slots = ["agent-b-0002", "agent-c-0003", "agent-a-0001"]  # appended in this order: the file's order is not the slot order
+    ledger = _ledger(tmp_path / "data")
+    for number, slot in enumerate(slots, start=1):
+        await ledger.append(_slot_row(f"nat-20261201T10000{number}Z-0000000{number}", slot, level=number + 1))
+    made = await started()
+
+    with caplog.at_level(logging.INFO, logger=SKILL_LOG):
+        done = await commission_from_nature(nature=ledger, skills=made.skills, timeline_id="timeline-b", agent_type_of=lambda slot: "counselor")
+
+    assert done == tuple(sorted(slots))
+    said = [r.getMessage() for r in caplog.records if r.name == SKILL_LOG and r.levelno == logging.INFO]
+    assert [next(slot for slot in sorted(slots) if slot in line) for line in said] == sorted(slots)  # and one line each, in that order
+    assert [await level_of(made.skills, slot) for slot in sorted(slots)] == [1, 1, 1]
+
+
+async def test_a_wiring_cancelled_in_the_commissioning_has_built_no_store(
+    tmp_path: Path, started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from probos.audio import recordings as recordings_module
+    from probos.skills.violin import skill as skill_module
+
+    built: list[Any] = []
+
+    class _Counting(recordings_module.FilesystemRecordingStore):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            built.append(args)
+            super().__init__(*args, **kwargs)
+
+    async def cancelled(**kwargs: Any) -> Any:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(recordings_module, "FilesystemRecordingStore", _Counting)
+    monkeypatch.setattr(skill_module, "commission_from_nature", cancelled)
+    runtime = await _booted(await started(), tmp_path)
+
+    with pytest.raises(asyncio.CancelledError):
+        await finalize_module._wire_lessons(runtime=runtime, config=runtime.config)
+
+    assert built == [] and runtime.lessons is None and runtime.lesson_recordings is None  # the commissioning comes before the store, so none is left to close
+
+
+# --- what she can read ------------------------------------------------------------------------------------------------------------ #
+def _readable(*things: Any) -> str:
+    return "\n".join(json.dumps(thing, default=repr, sort_keys=True) for thing in things).lower()
+
+
+async def _noted_round(world: World, notes: list[Any]) -> None:
+    """One whole round as ``played_round`` plays it, keeping what each of its four moves told the tool that made it."""
+    for _ in range(2):
+        ticket = await _ticket(world.service)
+        notes.append(await _completed(world.service, ticket, _heard(ticket, "slurred")))
+        ticket = await _play_ticket(world.service)
+        made = await _a_take(world, "A4", "B4")
+        notes.append((await _finish(world.service, ticket, made, _hosted(ticket)))[1])
+
+
+def _with_nature(world: World, made: Parts, ledger: SkillNatureLedger) -> Rig:
+    """The world's service rebuilt over the real chain with the ledger (``rigged`` takes no chain keywords), as the wiring gives it."""
+    spy = Spy(made.chain(timeline=world.timeline, nature=ledger), world.order)
+    world.parts["skills"] = spy
+    world.service = LessonService(**world.parts)
+    return Rig(world, made, spy, [])
+
+
+async def _passed(rig: Rig, *, seed: int | None = None) -> str:
+    """Three right attempts in three rounds, her level set to ``seed`` first when given, then the Captain's End: the lesson's id."""
+    lesson_id = await lesson_with_rounds(rig.world, "ok", "ok", "ok")
+    if seed is not None:
+        await rig.parts.skills.update_proficiency(WORLD_AGENT, SKILL, ProficiencyLevel(seed), source="mentoring", notes="seeded")
+    ended = await rig.world.service.end(lesson_id)
+    assert isinstance(ended, dict) and ended["status"] == "closed"
+    return lesson_id
+
+
+async def test_inherited_level_not_announced_to_agent(world: World, tmp_path: Path, started: Any) -> None:
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    last = await _predecessor(pred, ledger, timeline=WORLD_EARLIER, agent=WORLD_AGENT)
+    assert last.proficiency == 4
+    assert await commission_from_nature(
+        nature=ledger, skills=succ.skills, timeline_id=WORLD_TIMELINE, agent_type_of=lambda slot: "counselor"
+    ) == (WORLD_AGENT,)
+    world.timeline.value = WORLD_TIMELINE
+    rig = _with_nature(world, succ, ledger)
+    notes: list[Any] = []
+
+    answer = await _start(world, retention_check=False)
+    lesson_id = answer["lesson_id"]
+    for _ in range(3):
+        await _noted_round(world, notes)
+    ended = await world.service.end(lesson_id)
+
+    record = _read_lesson(world, lesson_id)
+    assert record["summary"]["qualification"]["level_after"] == 4 and await level_of(succ.skills, WORLD_AGENT) == 4  # premise: it was restored
+    *_, restored = await ledger.rows()
+    assert (restored.kind, restored.supersedes) == ("requalified", last.row_id)
+    held = await skill_record(succ.skills, WORLD_AGENT)
+    assert held is not None and held.acquisition_source == "commissioning"
+    assert {entry["source"] for entry in held.assessment_history} == {"qualification"}  # her record says qualification and commissioning only
+    entries = list(world.records.entries.values())
+    seen = _readable(answer, ended, record, entries, notes, await whole_profile(succ.skills, WORLD_AGENT))
+    assert WORLD_TIMELINE.lower() in seen and "commissioning" in seen and len(notes) == 12 and entries  # premise: the places were read
+    ids = [row.row_id for row in await ledger.rows()]
+    for word in ("nature", "inherit", "requalif", "predecessor", WORLD_EARLIER, *ids):
+        assert word.lower() not in seen, word
+
+
+async def test_after_a_clean_slate_nothing_is_inherited(
+    world: World, tmp_path: Path, started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``tmp_path`` is the data directory: ``world``'s recording store is in it as ``lessons.recordings_dir`` puts it, and so are
+    ``skills.db``, the qualification store and the ledger."""
+    ledger = _ledger(tmp_path)
+    pred = await started(".")
+    world.timeline.value = WORLD_EARLIER
+    earlier = await _passed(_with_nature(world, pred, ledger), seed=3)  # through the real service: proven at 4
+    [proven] = await ledger.rows()
+    assert proven.proficiency == 4 and (tmp_path / SKILL_NATURE_DIR / LEDGER_FILE).is_file()
+    await started.stop(pred)
+    (tmp_path / "ontology").mkdir()
+    (tmp_path / "ontology" / "instance_id").write_text(f"{_SHIP}\n", encoding="utf-8")
+
+    assert await asyncio.to_thread(_reset, monkeypatch, _config(tmp_path), tmp_path, clean_slate=True) == 0  # the real clean slate (it runs its own loop)
+
+    assert not (tmp_path / SKILL_NATURE_DIR).exists() and not (tmp_path / "skills.db").exists()  # premise: it cleared nature and skills.db
+    assert _read_lesson(world, earlier)["summary"]["qualification"]["passed"] is True  # lesson.json still holds the pass
+    succ = await started(".")  # a new skills.db over the qualification store that survived
+    stored = await succ.store.get_latest(WORLD_AGENT, NAME)
+    assert stored is not None and stored.passed and stored.details["lesson_id"] == earlier  # which still holds it too
+    world.timeline.value = WORLD_TIMELINE
+
+    assert await commission_from_nature(
+        nature=_ledger(tmp_path), skills=succ.skills, timeline_id=WORLD_TIMELINE, agent_type_of=lambda slot: "counselor"
+    ) == ()
+    assert await level_of(succ.skills, WORLD_AGENT) is None
+    later = await _passed(_with_nature(world, succ, _ledger(tmp_path)))
+
+    qualification = _read_lesson(world, later)["summary"]["qualification"]
+    assert (qualification["level_before"], qualification["level_after"], qualification["error"]) == (1, 2, None)  # FOLLOW to ASSIST: no restore
+    assert await level_of(succ.skills, WORLD_AGENT) == 2
+    [fresh] = await _ledger(tmp_path).rows()
+    assert (fresh.kind, fresh.proficiency, fresh.supersedes, fresh.proven["lesson_id"]) == ("proven", 2, None, later)
+
+
+# --- degrading, and each step on its own --------------------------------------------------------------------------------------- #
+async def test_an_unreadable_ledger_degrades(
+    tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, wired: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # at wiring: the ledger's directory is a file, so the ledger cannot be read
+    booting = await started("booting")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / SKILL_NATURE_DIR).write_bytes(b"not a directory")
+    with pytest.raises(OSError):  # premise
+        await SkillNatureLedger(tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).rows()
+    runtime = await _booted(booting, tmp_path, agents={AGENT: "counselor"})
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True  # lessons still wire
+    wired(runtime)
+    [warning] = _loud(caplog)
+    assert warning.levelno == logging.WARNING and "could not be read" in warning.getMessage() and warning.exc_info is not None
+    assert isinstance(runtime.lessons._beats._skills, ViolinSkillChain) and await whole_profile(booting.skills) == []  # nothing commissioned
+    assert [r for r in caplog.records if r.name == WIRING and r.levelno >= logging.WARNING] == []
+
+    # at ``latest``: one read fails and the next ones succeed (a flaky ledger is not an absent one)
+    ledger = _ledger(tmp_path / "latest")
+    pred, succ = await started("pred"), await started("succ")
+    last = await _predecessor(pred, ledger)
+    rows_before = await ledger.rows()
+
+    class _Flaky(SkillNatureLedger):
+        fails = 1
+
+        async def latest(self, *, slot_id: str, skill_id: str) -> NatureRow | None:
+            if self.fails:
+                self.fails -= 1
+                raise OSError(SENTINEL)
+            return await super().latest(slot_id=slot_id, skill_id=skill_id)
+
+    await commission_from_nature(nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor")
+    chain = _chain(succ, _Flaky(tmp_path / "latest" / SKILL_NATURE_DIR / LEDGER_FILE), SUCCESSOR_TIMELINE)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        answer = await chain.closed(_record(10, timeline=SUCCESSOR_TIMELINE))
+    assert answer is not None and (answer["passed"], answer["level_after"], answer["error"]) == (True, 2, None)  # her summary stands: the bridge's level
+    [warning] = _loud(caplog)
+    assert warning.levelno == logging.WARNING and _lesson_id(10) in warning.getMessage() and SENTINEL not in warning.getMessage()
+    assert await ledger.rows() == rows_before and await level_of(succ.skills) == 2  # no row and no restore
+    caplog.clear()
+    again = await chain.closed(_record(11, timeline=SUCCESSOR_TIMELINE))  # the next pass reads the ledger and restores
+    assert again is not None and (again["level_before"], again["level_after"], again["error"]) == (2, 4, None) and _loud(caplog) == []
+    *_, restored = await ledger.rows()
+    assert (restored.kind, restored.proficiency, restored.supersedes) == ("requalified", 4, last.row_id)
+
+    # at ``append``: the sync that follows the write fails
+    def _no_sync(descriptor: int) -> None:
+        raise OSError(SENTINEL)
+
+    monkeypatch.setattr(nature.os, "fsync", _no_sync)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        third = await chain.closed(_record(12, timeline=SUCCESSOR_TIMELINE))
+    monkeypatch.undo()
+    assert third is not None and (third["level_before"], third["level_after"], third["error"]) == (4, 5, None) and await level_of(succ.skills) == 5
+    [error] = _loud(caplog)
+    assert error.levelno == logging.ERROR and _lesson_id(12) in error.getMessage() and AGENT in error.getMessage()
+    assert SENTINEL not in error.getMessage()
+
+
+@pytest.mark.parametrize("how", ["raises", "none"])
+async def test_a_failed_restore_writes_no_row_and_says_so(
+    how: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    await _predecessor(pred, ledger)
+    await commission_from_nature(nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor")
+    restores: list[Any] = []
+    real = succ.skills.update_proficiency
+
+    async def update(*args: Any, **kwargs: Any) -> Any:
+        if str(kwargs.get("notes", "")).endswith(" passed"):  # the restore's call; the bridge's own is the real one
+            restores.append(args)
+            if how == "raises":
+                raise RuntimeError(SENTINEL)
+            return None
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(succ.skills, "update_proficiency", update)
+    written = (tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes()
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        answer = await _chain(succ, ledger, SUCCESSOR_TIMELINE).closed(_record(10, timeline=SUCCESSOR_TIMELINE))  # never raises
+
+    assert len(restores) == 1 and restores[0][:2] == (AGENT, SKILL)  # premise: the restore was tried, once, for her
+    assert answer is not None and (answer["passed"], answer["level_before"], answer["level_after"], answer["error"]) == (
+        True, 1, 2, "skill_not_updated",
+    )  # the bridge's advancement stands, and the answer says her level was not updated
+    assert (tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes() == written  # no row
+    assert await level_of(succ.skills) == 2
+    [error] = _loud(caplog)
+    assert error.levelno == logging.ERROR and _lesson_id(10) in error.getMessage() and "skill_not_updated" in error.getMessage()
+    assert SENTINEL not in error.getMessage()
+
+
+@pytest.mark.parametrize("how", ["os_error", "refused_row", "missing_keys"])
+async def test_a_ledger_that_cannot_append_still_returns_the_summary_and_the_advancement(
+    how: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _CannotAppend(SkillNatureLedger):
+        async def append(self, row: NatureRow) -> None:
+            raise OSError(SENTINEL)
+
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    last = await _predecessor(pred, ledger)
+    await commission_from_nature(nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor")
+    record = _record(10, timeline=SUCCESSOR_TIMELINE)
+    if how == "refused_row":
+        record["callsign"] = ""  # a row the ledger will not accept: the real ledger's ValueError, with nothing written
+    if how == "missing_keys":
+        del record["callsign"], record["agent_type"]  # a record that never held what the row is built from
+    chain = _chain(succ, _CannotAppend(tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE) if how == "os_error" else ledger, SUCCESSOR_TIMELINE)
+    written = (tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes()
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        answer = await chain.closed(record)
+
+    assert answer is not None and set(answer) == ANSWER_KEYS
+    assert (answer["passed"], answer["level_before"], answer["level_after"], answer["error"]) == (True, 1, 4, None)  # the bridge's level and the restore
+    assert await level_of(succ.skills) == 4  # and she holds it
+    assert (tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes() == written and (await ledger.rows())[-1] == last  # no row
+    [error] = _loud(caplog)
+    assert error.levelno == logging.ERROR and _lesson_id(10) in error.getMessage() and AGENT in error.getMessage()
+    assert SENTINEL not in error.getMessage()
+
+
+async def test_the_writer_reads_the_snapshot_closed_made(tmp_path: Path, started: Any) -> None:
+    class _TwoFaced(dict):
+        """The first ``items()`` (the one read a snapshot makes of a ``dict``) is the record; every read after it says another callsign and type."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.reads: list[str] = []
+
+        def _face(self, key: str, value: Any) -> Any:
+            return "SECOND-READ" if key in ("callsign", "agent_type") else value
+
+        def items(self) -> Any:
+            self.reads.append("items")
+            return list(super().items()) if self.reads.count("items") == 1 else [(k, self._face(k, v)) for k, v in super().items()]
+
+        def get(self, key: str, default: Any = None) -> Any:
+            self.reads.append(f"get:{key}")
+            return self._face(key, super().get(key, default))
+
+        def __getitem__(self, key: str) -> Any:
+            self.reads.append(f"item:{key}")
+            return self._face(key, super().__getitem__(key))
+
+    made = await started()
+    ledger = _ledger(tmp_path / "data")
+    chain, record = _chain(made, ledger), _TwoFaced(_record(1))
+    await chain.opened(_record(1))
+
+    answer = await chain.closed(record)
+
+    assert answer is not None and answer["passed"] is True
+    assert record.reads == ["items"]  # one read of the record, and the snapshot is all that was read after it
+    [row] = await ledger.rows()
+    assert (row.agent_type, row.proven["callsign"]) == ("counselor", "Ezri")  # what ``closed`` snapshotted, not what a later read says
+    assert b"SECOND-READ" not in (tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).read_bytes()
+
+
+@pytest.mark.parametrize("at", ["latest", "restore", "append"])
+async def test_a_cancelled_close_passes_the_cancellation_through_each_ledger_step(
+    at: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = _ledger(tmp_path / "data")
+    pred, succ = await started("pred"), await started("succ")
+    await _predecessor(pred, ledger)
+    await commission_from_nature(nature=ledger, skills=succ.skills, timeline_id=SUCCESSOR_TIMELINE, agent_type_of=lambda slot: "counselor")
+    gate, real = Gate(), succ.skills.update_proficiency
+    if at == "restore":
+        held = gate.holding(real)
+
+        async def update(*args: Any, **kwargs: Any) -> Any:
+            return await (held if str(kwargs.get("notes", "")).endswith(" passed") else real)(*args, **kwargs)
+
+        monkeypatch.setattr(succ.skills, "update_proficiency", update)
+    else:
+        monkeypatch.setattr(ledger, at, gate.holding(getattr(ledger, at)))
+    before = await SkillNatureLedger(tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).rows()
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        await cancelled_while_held(gate, _chain(succ, ledger, SUCCESSOR_TIMELINE).closed(_record(10, timeline=SUCCESSOR_TIMELINE)))
+
+    assert _loud(caplog) == []  # a cancellation is no fault
+    assert await SkillNatureLedger(tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE).rows() == before  # and no row
+    assert await level_of(succ.skills) == (4 if at == "append" else 2)  # what each step had done when it was cancelled
+
+
+@pytest.mark.parametrize("at", ["rows", "get_profile", "acquire_skill"])
+async def test_a_cancelled_commissioning_passes_the_cancellation_through_each_step(
+    at: str, tmp_path: Path, started: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = _ledger(tmp_path / "data")
+    await ledger.append(_slot_row(_ID_1, AGENT))
+    made = await started()
+    gate, target = Gate(), ledger if at == "rows" else made.skills
+    monkeypatch.setattr(target, at, gate.holding(getattr(target, at)))
+
+    with caplog.at_level(logging.DEBUG, logger=SKILL_LOG):
+        await cancelled_while_held(
+            gate, commission_from_nature(nature=ledger, skills=made.skills, timeline_id="timeline-b", agent_type_of=lambda slot: "counselor")
+        )
+
+    assert _loud(caplog) == []
+    monkeypatch.undo()
+    assert await whole_profile(made.skills) == []  # and nothing was acquired
+
+
+# --- the wiring ------------------------------------------------------------------------------------------------------------------- #
+@pytest.mark.parametrize("how", ["all_parts", "service_only", "no_service"])
+async def test_wiring_gives_the_chain_the_ledger_only_with_the_skill_service(
+    how: str, tmp_path: Path, started: Any, wired: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[Path] = []
+    reads: list[str] = []
+
+    class _Watched(SkillNatureLedger):
+        """The real ledger, which notes each construction and each read (a construction touches no file and says nothing)."""
+
+        def __init__(self, path: Path) -> None:
+            built.append(path)
+            super().__init__(path)
+
+        async def rows(self, *, skill_id: str | None = None) -> list[NatureRow]:
+            reads.append("rows")
+            return await super().rows(skill_id=skill_id)
+
+        async def latest(self, *, slot_id: str, skill_id: str) -> NatureRow | None:
+            reads.append("latest")
+            return await super().latest(slot_id=slot_id, skill_id=skill_id)
+
+    monkeypatch.setattr(nature, "SkillNatureLedger", _Watched)  # ``_wire_lessons`` imports the class when it runs
+    made = await started()
+    runtime = await _booted(made, tmp_path)  # a vessel with a timeline: the commissioning reads the ledger when there is a ledger
+    if how == "service_only":
+        del runtime.skill_registry, runtime.qualification_harness, runtime.qual_skill_bridge
+    if how == "no_service":
+        del runtime.skill_service
+
+    with caplog.at_level(logging.DEBUG):
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True
+    wired(runtime)
+
+    chain = runtime.lessons._beats._skills
+    ledger_path = tmp_path / "data" / SKILL_NATURE_DIR / LEDGER_FILE
+    assert not ledger_path.parent.exists()  # the wiring writes nothing of the ledger's, and a read creates nothing
+    if how == "no_service":
+        assert chain is None and built == [] and reads == []  # no ledger is built and none is read
+        assert [r for r in caplog.records if r.name in (SKILL_LOG, nature.logger.name)] == []  # and nothing is said of one
+        loud = [r.getMessage() for r in caplog.records if r.name == WIRING and r.levelno >= logging.INFO]
+        assert len(loud) == 2 and "registered for the violin skill" in loud[0] and "allowlisted for lessons" in loud[1]  # L6a's and S2a's lines only
+    else:
+        assert built == [ledger_path] and reads == ["rows"]  # one ledger, read once at the boot: the commissioning
+        assert isinstance(chain, ViolinSkillChain) and isinstance(chain._nature, _Watched) and chain._nature._path == ledger_path
+
+
+@pytest.mark.parametrize("timeline", [RuntimeError(SENTINEL), "unknown", ""], ids=["raises", "unknown", "empty"])
+async def test_a_vessel_with_no_readable_timeline_commissions_nobody(
+    timeline: Any, tmp_path: Path, started: Any, wired: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    ledger = _ledger(tmp_path / "data")
+    await ledger.append(_slot_row(_ID_1, AGENT))
+    made = await started()
+    runtime = await _booted(made, tmp_path, timeline=timeline, agents={AGENT: "counselor"})
+
+    with caplog.at_level(logging.DEBUG):
+        assert await finalize_module._wire_lessons(runtime=runtime, config=runtime.config) is True  # lessons wire all the same
+    wired(runtime)
+
+    assert await level_of(made.skills) is None and isinstance(runtime.lessons._beats._skills, ViolinSkillChain)
+    warnings = [r for r in caplog.records if r.name == WIRING and r.levelno == logging.WARNING]
+    if isinstance(timeline, Exception):
+        [warning] = warnings
+        assert "instance id could not be read" in warning.getMessage() and warning.exc_info is not None and SENTINEL not in warning.getMessage()
+    else:
+        assert warnings == []
+        assert [r for r in caplog.records if r.name == SKILL_LOG and r.levelno == logging.DEBUG and "no timeline" in r.getMessage()]  # the reader's say
+
+
+# --- the whole vessel ------------------------------------------------------------------------------------------------------------- #
+@TIMING
+async def test_e2e_restart_across_timelines(lesson_vessel: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    vessel = await lesson_vessel()
+    data = vessel.data_dir
+    data.mkdir(exist_ok=True)
+    first, second = await _parts_with(data), None  # her skills.db is in the data directory, which the reset clears
+    try:
+        runtime = vessel.runtime
+        runtime.skill_registry, runtime.skill_service = first.registry, first.skills
+        runtime.qualification_harness, runtime.qual_skill_bridge = first.harness, first.bridge
+        await vessel.restart()  # the boot on the first timeline: the chain is given the ledger
+        assert isinstance(vessel.runtime.lessons._beats._skills, ViolinSkillChain) and vessel.runtime.lessons._beats._skills._nature is not None
+
+        lesson_id = (await _route_start(vessel))["lesson_id"]
+        agent = _lesson(vessel, lesson_id)["agent_id"]
+        await first.skills.update_proficiency(agent, SKILL, ProficiencyLevel.APPLY, source="mentoring", notes="seeded")  # the pass is to ENABLE
+        llm = LessonLLM(*round_steps(0), *round_steps(0), *round_steps(0))
+        for _ in range(3):
+            for words in CAPTAIN:
+                await vessel.chat(llm, words)
+        assert (await _action(vessel, lesson_id, "end"))["status"] == "closed"
+        [proven] = await _ledger(data).rows()
+        assert (proven.kind, proven.proficiency, proven.slot_id, proven.agent_type) == ("proven", 4, agent, "counselor")
+        assert (proven.proven["timeline_id"], proven.proven["lesson_id"]) == (E2E_TIMELINE, lesson_id)
+
+        # a new ship, a new crew: the real tier-2 reset clears skills.db and the vessel is on another timeline at its next boot
+        await stop_parts(first)
+        first = None
+        _run_reset(data, tmp_path)
+        assert not (data / "skills.db").exists() and (data / SKILL_NATURE_DIR / LEDGER_FILE).is_file()  # premise
+        vessel.ontology.instance_id = "5c1d7e90-0000-4000-8000-0000000000b2"
+        second = await _parts_with(data)
+        runtime = vessel.runtime
+        runtime.skill_registry, runtime.skill_service = second.registry, second.skills
+        runtime.qualification_harness, runtime.qual_skill_bridge = second.harness, second.bridge
+        with caplog.at_level(logging.INFO, logger=SKILL_LOG):
+            await vessel.restart()
+
+        held = await skill_record(second.skills, agent)
+        assert held is not None and (held.proficiency, held.acquisition_source, held.exercise_count) == (ProficiencyLevel.FOLLOW, "commissioning", 0)
+        assert [r for r in caplog.records if r.name == SKILL_LOG and r.levelno == logging.INFO and proven.row_id in r.getMessage()]  # the Captain's line
+
+        answer = await _route_start(vessel)  # her first lesson on the new timeline
+        later = answer["lesson_id"]
+        llm = LessonLLM(*round_steps(0), *round_steps(0), *round_steps(0))
+        for _ in range(3):
+            for words in CAPTAIN:
+                await vessel.chat(llm, words)
+        assert (await _action(vessel, later, "end"))["status"] == "closed"
+
+        held = await skill_record(second.skills, agent)
+        assert held is not None and held.proficiency is ProficiencyLevel.ENABLE  # restored by her first pass
+        record = _lesson(vessel, later)
+        assert record["summary"]["qualification"]["level_after"] == 4 and record["summary"]["qualification"]["error"] is None
+        *_, restored = await _ledger(data).rows()
+        assert (restored.kind, restored.proficiency, restored.supersedes) == ("requalified", 4, proven.row_id)
+        assert restored.proven["timeline_id"] == "5c1d7e90-0000-4000-8000-0000000000b2"
+        entry = next(path for path in (vessel.records_root / "creative" / "Ezri").glob("music-lesson-*.md") if later[len("lesson-"):] in path.name)
+        tools = [(call.result.output, call.result.error) for call in vessel.registry.calls]
+        seen = _readable(answer, record, entry.read_text(encoding="utf-8"), tools, await whole_profile(second.skills, agent))
+        assert tools and "commissioning" in seen  # premise: the places were read
+        for word in ("nature", "inherit", "requalif", "predecessor", proven.row_id):
+            assert word.lower() not in seen, word
+    finally:
+        for made in (first, second):
+            if made is not None:
+                await stop_parts(made)
+

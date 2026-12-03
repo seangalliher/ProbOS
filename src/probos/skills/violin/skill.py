@@ -4,6 +4,10 @@
 given the skill if she holds none (``opened``), each completed round is an exercise of it (``round_completed``), and at the close the
 lesson is graded through the harness and the bridge moves her level (``closed``). Each call is total: a part that fails is logged
 and the call goes on or ends without raising; only a cancellation passes through.
+
+L6b2 (D23, P19): given the skill nature ledger (``probos.skills.nature``), ``closed`` also writes a complete by-ear pass to it, and when
+the slot's latest row is of another timeline it restores the level that row proved. ``commission_from_nature`` is the one reader: at boot
+it gives each successor the skill at FOLLOW, and her first complete pass restores the level. Nature comes only from that ledger.
 """
 
 from __future__ import annotations
@@ -11,16 +15,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from probos.skill_framework import AgentSkillService, ProficiencyLevel, SkillCategory, SkillDefinition
+from probos.skills.nature import NatureRow, new_row_id
 from probos.skills.violin.lesson import normalise_timeline
 from probos.skills.violin.qualification import NAME, LessonAtClose, grade
 
 if TYPE_CHECKING:
     from probos.cognitive.qual_skill_bridge import QualificationSkillBridge
     from probos.cognitive.qualification import QualificationHarness
+    from probos.skills.nature import SkillNatureLedger
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +53,8 @@ class ViolinSkillChain:
 
     ``harness`` and ``bridge`` may be ``None``: ``opened`` and ``round_completed`` still keep her record, and ``closed`` grades
     nothing. ``timeline`` returns the vessel's instance id (``"unknown"``, empty and a failing read are no timeline). Each method
-    takes a lesson record, which it does not change.
+    takes a lesson record, which it does not change. ``nature`` is the skill nature ledger: ``None`` leaves ``closed`` as it was without
+    one, and a ledger makes ``closed`` write what a complete pass proved and restore an inherited level (``closed`` says when).
     """
 
     def __init__(
@@ -56,11 +64,13 @@ class ViolinSkillChain:
         harness: QualificationHarness | None,
         bridge: QualificationSkillBridge | None,
         timeline: Callable[[], str | None],
+        nature: SkillNatureLedger | None = None,
     ) -> None:
         self._skills = skills
         self._harness = harness
         self._bridge = bridge
         self._timeline = timeline
+        self._nature = nature
         self._acquiring = asyncio.Lock()
 
     async def opened(self, record: Mapping[str, Any]) -> None:
@@ -125,6 +135,12 @@ class ViolinSkillChain:
         ``timeline_id``, ``at`` and ``error``: ``None``, or one fixed code: ``not_run`` (the harness raised: no score),
         ``skill_not_updated`` (the bridge raised) or ``not_graded`` (the test measured nothing). The bridge is asked once whenever
         the harness answered, and moves her at most one level.
+
+        With a nature ledger, a complete pass (the harness passed, ``error`` is ``None`` and ``level_after`` is a level) is then written
+        to it (``_record_proven``). The answer's ``level_after`` is then the level she holds once an inherited level has been restored
+        (when it was, more than the one level the bridge moves), ``error`` is ``skill_not_updated`` when that restore failed, and the
+        answer gains no key. Anything else reads and writes no ledger. The ledger's failures are logged there and never undo a move
+        or an advancement.
         """
         try:
             snapshot = _snapshot(record)
@@ -171,7 +187,7 @@ class ViolinSkillChain:
                 logger.error("AD-1378 S2: lesson %s: the qualification measured nothing (%s)", log_name, error)
         details = result.details if result is not None else None
         take_ids = details.get("take_ids") if isinstance(details, Mapping) else None
-        return {
+        summary = {
             "name": NAME,
             "passed": False if result is None else result.passed,
             "score": None if result is None else result.score,
@@ -183,6 +199,9 @@ class ViolinSkillChain:
             "at": snapshot.get("ended_at"),
             "error": error,
         }
+        if self._nature is not None:
+            await _record_proven(self._nature, self._skills, snapshot=snapshot, agent_id=agent_id, summary=summary, log_name=log_name)
+        return summary
 
     def _current_timeline(self) -> str | None:
         try:
@@ -199,6 +218,137 @@ class ViolinSkillChain:
             logger.warning("AD-1378 S2: lesson %s: her %s level could not be read", log_name, VIOLIN_BY_EAR.skill_id, exc_info=True)
             return None
         return next((item.proficiency.value for item in profile.all_skills if item.skill_id == VIOLIN_BY_EAR.skill_id), None)
+
+
+async def _record_proven(
+    nature: SkillNatureLedger,
+    skills: AgentSkillService,
+    *,
+    snapshot: Mapping[str, Any],
+    agent_id: str,
+    summary: dict[str, Any],
+    log_name: str,
+) -> None:
+    """The nature ledger's one writer (D23): what a complete by-ear pass proved, after the bridge was asked.
+
+    ``summary`` is the answer ``_closed`` built from ``snapshot``, the plain copy ``closed`` made of the record, and it is changed in place:
+    ``level_after`` when an inherited level is restored, ``error`` when that restore fails. ``_closed`` calls this for every answer it
+    builds when the chain holds a ledger; only a complete pass goes on (``passed`` is ``True``, ``error`` is ``None``, ``level_after`` is a
+    level), and for anything else nothing is read or written. ``prev`` is the slot's latest row; one of another timeline is inherited, and
+    when it proved a level above ``level_after`` one ``update_proficiency`` restores it (the bridge moves one level and cannot). The row is
+    ``requalified`` when inherited, else ``proven``, and supersedes ``prev``. Each step fails alone: a ledger that cannot be read means no
+    restore and no row (one WARNING); a restore that raises or finds no record means ``skill_not_updated`` and no row (one ERROR); a row
+    that cannot be written is one ERROR and the level she holds stands. A cancellation passes through every step.
+    """
+    level_after = summary["level_after"]
+    if summary["passed"] is not True or summary["error"] is not None or not isinstance(level_after, int):
+        return
+    skill_id = VIOLIN_BY_EAR.skill_id
+    try:
+        prev = await nature.latest(slot_id=agent_id, skill_id=skill_id)
+    except Exception:
+        logger.warning(
+            "AD-1378 S2b: lesson %s: the skill nature ledger could not be read, so nothing was restored or written", log_name, exc_info=True
+        )
+        return
+    inherited = None if prev is None or prev.proven["timeline_id"] == summary["timeline_id"] else prev
+    if inherited is not None and inherited.proficiency > level_after:
+        try:
+            restored = await skills.update_proficiency(
+                agent_id, skill_id, ProficiencyLevel(inherited.proficiency), source="qualification", notes=f"Qualification test '{NAME}' passed"
+            )
+            if restored is None:
+                raise LookupError(f"the agent holds no {skill_id} record")
+        except Exception:
+            summary["error"] = SKILL_NOT_UPDATED
+            logger.error("AD-1378 S2b: lesson %s: her level could not be restored (%s)", log_name, SKILL_NOT_UPDATED, exc_info=True)
+            return
+        level_after = summary["level_after"] = inherited.proficiency
+    try:  # the row is built inside it: a record that lacks what the row is read from is this one ERROR, not a lost summary
+        await nature.append(
+            NatureRow(
+                row_id=new_row_id(time.time()),
+                kind="proven" if inherited is None else "requalified",
+                skill_id=skill_id,
+                agent_type=snapshot["agent_type"],
+                slot_id=agent_id,
+                proficiency=level_after,
+                proven={
+                    "agent_id": agent_id,
+                    "callsign": snapshot["callsign"],
+                    "timeline_id": summary["timeline_id"],
+                    "qualification": NAME,
+                    "score": summary["score"],
+                    "lesson_id": summary["lesson_id"],
+                    "take_ids": list(summary["take_ids"]),
+                    "at": summary["at"],
+                },
+                model=None,
+                supersedes=None if prev is None else prev.row_id,
+            )
+        )
+    except Exception:
+        logger.error(
+            "AD-1378 S2b: lesson %s: the proven %s skill of slot %s could not be written to the nature ledger; the level she holds stands",
+            log_name,
+            skill_id,
+            agent_id,
+            exc_info=True,
+        )
+
+
+async def commission_from_nature(
+    *,
+    nature: SkillNatureLedger,
+    skills: AgentSkillService,
+    timeline_id: str | None,
+    agent_type_of: Callable[[str], str | None],
+) -> tuple[str, ...]:
+    """The nature ledger's one reader (D23): at boot, give each successor the skill at FOLLOW. The slot ids it commissioned, in order.
+
+    For each slot's latest ``violin_by_ear`` row, in slot order, the slot is skipped when the row is of ``timeline_id`` (the same timeline
+    never inherits), when the live agent of the slot is not of the row's ``agent_type`` (``agent_type_of`` answers ``None`` for none),
+    when her profile cannot be read (nothing is acquired blind) and when she already holds a ``violin_by_ear`` record, which
+    ``acquire_skill`` would reset. Otherwise ``acquire_skill`` gives her the skill at FOLLOW with the source ``"commissioning"``, which
+    names no row, and one INFO line says what the ledger holds for the Captain: her first passed by-ear qualification restores it
+    (``_record_proven``). With no timeline, or a ledger that cannot be read (one WARNING), nothing is commissioned. Total: a failing step is
+    logged and skipped, one slot's failure never keeps the next from being commissioned, and a cancellation passes through.
+    """
+    skill_id = VIOLIN_BY_EAR.skill_id
+    if timeline_id is None:
+        logger.debug("AD-1378 S2b: the vessel has no timeline, so no successor is commissioned from the skill nature ledger")
+        return ()
+    try:
+        rows = await nature.rows(skill_id=skill_id)
+    except Exception:
+        logger.warning("AD-1378 S2b: the skill nature ledger could not be read, so no successor is commissioned from it", exc_info=True)
+        return ()
+    latest = {row.slot_id: row for row in rows}  # in file order, so the last row of a slot is the one kept
+    commissioned: list[str] = []
+    for slot in sorted(latest):
+        row = latest[slot]
+        try:
+            if row.proven["timeline_id"] == timeline_id or agent_type_of(slot) != row.agent_type:
+                continue
+            profile = await skills.get_profile(slot)
+            if any(item.skill_id == skill_id for item in profile.all_skills):
+                continue
+            await skills.acquire_skill(slot, skill_id, source="commissioning", proficiency=ProficiencyLevel.FOLLOW)
+        except Exception:
+            logger.warning("AD-1378 S2b: slot %s could not be commissioned from the skill nature ledger", slot, exc_info=True)
+            continue
+        commissioned.append(slot)
+        logger.info(
+            "AD-1378 S2b: %s (%s): the %s skill is commissioned at FOLLOW; nature row %s holds level %d (%s), restored by her first "
+            "passed by-ear qualification",
+            row.proven["callsign"],
+            slot,
+            skill_id,
+            row.row_id,
+            row.proficiency,
+            ProficiencyLevel(row.proficiency).name,
+        )
+    return tuple(commissioned)
 
 
 def _snapshot(record: object) -> dict[str, Any]:

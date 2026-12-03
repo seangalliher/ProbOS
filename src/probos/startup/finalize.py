@@ -373,7 +373,11 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
     upsert), in the registry, harness and bridge the runtime has before the service is built; one that cannot be registered is
     one WARNING and lessons still wire, and a part the runtime lacks is a DEBUG line, since lessons work without it. With the
     skill service the runtime has, the service is given the chain of the skill (``ViolinSkillChain``) as ``skills=``; without
-    it, none. The service's reconcile runs before either attribute is set. One that raises leaves lessons off for this boot; so
+    it, none. With it too, the skill nature ledger (``<data_dir>/skill-nature/ledger.jsonl``) is read once, before the recording
+    store is built, and ``commission_from_nature`` gives the skill at FOLLOW to each slot whose latest proven row is of another
+    timeline, that has a live agent of the row's type and holds no record of the skill yet (every failure of it is logged and
+    skipped, and a cancellation passes through); the chain is given the ledger to write what a complete pass proves.
+    The service's reconcile runs before either attribute is set. One that raises leaves lessons off for this boot; so
     does one still running at ``LESSON_RECONCILE_S``, which is cancelled there, and the wiring returns once the call it was in
     has ended (a recording-store call cannot be cancelled and runs to its end, so a call that hangs holds the boot).
     A cancellation of the wiring closes the store and is raised again once that call has ended; a service that cannot be built
@@ -401,9 +405,10 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
     from pathlib import Path
 
     from probos.audio.recordings import FilesystemRecordingStore
-    from probos.skills.violin.lesson import LessonService
+    from probos.skills.nature import LEDGER_FILE, SKILL_NATURE_DIR, SkillNatureLedger
+    from probos.skills.violin.lesson import LessonService, normalise_timeline
     from probos.skills.violin.qualification import NAME as BY_EAR_TEST, ViolinByEarQualification
-    from probos.skills.violin.skill import VIOLIN_BY_EAR, ViolinSkillChain
+    from probos.skills.violin.skill import VIOLIN_BY_EAR, ViolinSkillChain, commission_from_nature
     from probos.tools.conversation_scope import in_conversation_thread
 
     skill_parts = {
@@ -436,14 +441,30 @@ async def _wire_lessons(*, runtime: Any, config: "SystemConfig") -> bool:
 
     timeline = lambda: None if (o := getattr(runtime, "ontology", None)) is None else o.get_vessel_identity().instance_id
     # The chain gives her the skill, counts her rounds and grades a close (``skills=``). It needs the skill service; a harness or a
-    # bridge the runtime lacks only leaves a close ungraded. It reads the vessel's instance id as the service does.
+    # bridge the runtime lacks only leaves a close ungraded. It reads the vessel's instance id as the service does. With it, the nature
+    # ledger commissions each successor before the store is built (a cancellation here has nothing to close) and the chain writes to it.
     skills = None
     if skill_parts["skill_service"] is not None:
+        nature = SkillNatureLedger(Path(runtime.data_dir) / SKILL_NATURE_DIR / LEDGER_FILE)
+        try:
+            current = normalise_timeline(timeline())
+        except Exception:
+            current = None
+            logger.warning(
+                "AD-1378 S2b: the vessel's instance id could not be read, so no successor is commissioned from the skill nature ledger",
+                exc_info=True,
+            )
+        registry = getattr(runtime, "registry", None)
+        agent_type_of = lambda slot: None if registry is None or (agent := registry.get(slot)) is None else agent.agent_type
+        await commission_from_nature(
+            nature=nature, skills=skill_parts["skill_service"], timeline_id=current, agent_type_of=agent_type_of
+        )
         skills = ViolinSkillChain(
             skills=skill_parts["skill_service"],
             harness=skill_parts["qualification_harness"],
             bridge=skill_parts["qual_skill_bridge"],
             timeline=timeline,
+            nature=nature,
         )
     store = FilesystemRecordingStore(Path(runtime.data_dir) / cfg.recordings_dir)
     try:
