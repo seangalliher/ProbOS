@@ -15,9 +15,11 @@ import { useStore } from '../store/useStore';
 import { modeGrading } from '../canvas/scene';
 import type { Agent } from '../store/types';
 import { useFleetAvatarTelemetry } from '../avatars/useFleetAvatarTelemetry';
+import { crewRefForInstance } from '../navigation/destinations';
+import { navigate } from '../navigation/navigate';
 
-// Raycaster helper — resolve instanceId to agent (Fix 10)
-function AgentRaycastLayer() {
+// Raycaster helper — resolve instanceId to agent (Fix 10). Exported for the AD-1308 S1 path test.
+export function AgentRaycastLayer() {
   const agents = useStore((s) => s.agents);
   const agentListRef = useRef<Agent[]>([]);
 
@@ -37,9 +39,10 @@ function AgentRaycastLayer() {
   }, []);
 
   const handleClick = useCallback((e: ThreeEvent<MouseEvent>) => {
-    if (e.instanceId !== undefined && e.instanceId < agentListRef.current.length) {
-      const agent = agentListRef.current[e.instanceId];
-      useStore.getState().openAgentProfile(agent.id);
+    // AD-1308 S1: the instance index becomes an identity here, once; the destination never sees an index.
+    const ref = crewRefForInstance(agentListRef.current, e.instanceId);
+    if (ref) {
+      navigate(ref);
     } else {
       // Click on empty space — close profile if open
       const store = useStore.getState();

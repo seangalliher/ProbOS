@@ -7,15 +7,17 @@
  * `existingParticipantIds` so picked agents drop out of the list. On confirm
  * the flow BRANCHES ON SELECTION COUNT (AD-931 Decision C) to avoid minting a
  * duplicate/divergent 1:1 thread:
- *   - 1 agent  -> `openAgentProfile(id)` (NO `createThread`; the server-side
+ *   - 1 agent  -> `navigate({ kind: 'crew', agentId })` (NO `createThread`; the server-side
  *                 `get_or_create_default_for_agent` owns the 1:1 default thread).
- *   - 2+ agents -> `createThread({ title, participants })` then open the host
+ *   - 2+ agents -> `createThread({ title, participants })` then
+ *                 `navigate({ kind: 'room', hostId, threadId })` on the host
  *                 (first selected crew), verbatim AD-919 host pattern.
  *
  * Per HXI Design Principle #3: inline SVG glyphs only, amber `#f0b060`, no emoji.
  */
 import { useState, type ReactElement } from 'react';
 import { useStore } from '../../store/useStore';
+import { navigate } from '../../navigation/navigate';
 import { AddParticipantPopover } from '../profile/AddParticipantPopover';
 import { Close } from '../icons/Glyphs';
 import { createThread } from '../sidebar/threadApi';
@@ -23,10 +25,6 @@ import { COLOR_ACTIVE, COLOR_INACTIVE } from './chatFilters';
 
 export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => void; seedParticipantId?: string }): ReactElement {
   const agents = useStore((s) => s.agents);
-  const openAgentProfile = useStore((s) => s.openAgentProfile);
-  // AD-937: open a created group via the override (does NOT bind it into the
-  // host's single threadIdByAgent 1:1 slot) so the host's 1:1 stays reachable.
-  const openGroupChatThread = useStore((s) => s.openGroupChatThread);
   // AD-938: hydrate the created group into chatThreads so its header /
   // participants / meeting toggle show immediately and its transcript loads.
   const setChatThread = useStore((s) => s.setChatThread);
@@ -46,7 +44,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
 
     // 1 agent -> open the existing 1:1 default thread (NO createThread).
     if (selected.length === 1) {
-      openAgentProfile(selected[0]);
+      navigate({ kind: 'crew', agentId: selected[0] });
       closeChats();
       onClose();
       return;
@@ -62,7 +60,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
     setChatThread(thread);
     // AD-937: open the NEW group via the override so it does NOT clobber the
     // host's threadIdByAgent 1:1 slot — the original 1:1 stays reachable.
-    openGroupChatThread(selected[0], thread.id);
+    navigate({ kind: 'room', hostId: selected[0], threadId: thread.id });
     closeChats();
     onClose();
   }

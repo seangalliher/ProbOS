@@ -4,6 +4,7 @@ import { useRef, useMemo, useEffect, useState, useCallback } from 'react';
 import { useFrame, useThree, ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useStore } from '../store/useStore';
+import { navigate } from '../navigation/navigate';
 import { poolTintBlend, confidenceToIntensity, agentNodeSize } from './scene';
 import { AgentVRM, _pickCloseAgents } from './agentVRM';
 import type { Agent } from '../store/types';
@@ -422,7 +423,6 @@ export function AgentNodes({ onPointerMove, onPointerOut, onClick, vrmConfig }: 
           ? cfg.vrmScale(agent)
           : agentNodeSize(agent.tier, agent.confidence);
         const setHovered = useStore.getState().setHoveredAgent;
-        const openProfile = useStore.getState().openAgentProfile;
         return (
           <AgentVRM
             key={`vrm-${agent.id}`}
@@ -433,7 +433,7 @@ export function AgentNodes({ onPointerMove, onPointerOut, onClick, vrmConfig }: 
             onLoadError={onVrmLoadError}
             onPointerOver={() => setHovered?.(agent, { x: 0, y: 0 })}
             onPointerOut={() => setHovered?.(null, { x: 0, y: 0 })}
-            onClick={() => openProfile?.(agent.id)}
+            onClick={() => navigate({ kind: 'crew', agentId: agent.id })}
           />
         );
       })}

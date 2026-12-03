@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 
 import type { NotificationView } from '../../store/types';
 import { useStore } from '../../store/useStore';
+import { navigate } from '../../navigation/navigate';
 import { fetchNotificationContext } from '../sidebar/threadApi';
 import { hostAgentId } from '../chats/chatFilters';
 import { DEPT_COLORS } from './BridgeCards';
@@ -191,7 +192,7 @@ export function NotificationCard({ notification }: { notification: NotificationV
       return;
     }
     current.setChatThread(thread);
-    current.openGroupChatThread(hostId, thread.id);
+    navigate({ kind: 'room', hostId, threadId: thread.id });
     current.setNotificationNavigation({
       requestId, generation,
       destination: {
