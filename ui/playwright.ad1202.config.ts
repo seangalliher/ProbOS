@@ -8,7 +8,7 @@ const origin = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'ad1202-bridge-shell.spec.ts',
+  testMatch: /ad1202-bridge-(shell|stations)\.spec\.ts/,
   fullyParallel: false,
   workers: 1,
   retries: 0,

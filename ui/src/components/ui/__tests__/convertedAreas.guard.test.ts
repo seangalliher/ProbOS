@@ -1,45 +1,68 @@
 /**
- * AD-1202 1a: the areas converted to the shared controls stay converted.
+ * AD-1202 1a and 1b: the areas converted to the shared controls stay converted.
  *
- * BridgePanel.tsx and bridge/BridgeLauncher.tsx draw every control through
- * Button, IconButton and Disclosure, which carry the 24 px target, the shared
- * reset and the focus ring. A hand-rolled `<button>`, a form field, a
- * `role="button"` or an `onClick` on a non-interactive element would bring the
- * old target size, ring and keyboard gap back without failing anything else,
- * so the source of each converted file is scanned for them. It is a
- * source-level guard in the idiom of `App.bf710.test.tsx`: the files are
- * imported with `?raw`.
- *
- * Three ways this guard could pass while protecting nothing are closed here:
- * an allowlist entry that no longer matches anything (a stale exclusion), a
- * converted file that no longer imports a shared control (a vacuous scan),
- * and a scanner that flags nothing (checked on synthetic sources below).
- * 1b appends the seven bridge/* files to CONVERTED and, only where a native
- * control must stay, an entry with its reason to ALLOWLIST.
+ * Ways this guard could pass while protecting nothing are closed here: an
+ * allowlist entry that no longer matches anything (a stale exclusion), an entry
+ * that matches more than one token (it would admit a later second raw field),
+ * a converted file that no longer imports a shared control (a vacuous scan), a
+ * control-free file given an exemption, and a scanner that flags nothing
+ * (checked on synthetic sources below). A native field that must stay gets an
+ * entry with its reason in ALLOWLIST; its snippet sits on the token's own line.
  */
 import { describe, it, expect } from 'vitest';
 
 import bridgePanelSource from '../../BridgePanel.tsx?raw';
 import bridgeLauncherSource from '../../bridge/BridgeLauncher.tsx?raw';
+import bridgeSystemSource from '../../bridge/BridgeSystem.tsx?raw';
+import bridgeCommunicationsSource from '../../bridge/BridgeCommunications.tsx?raw';
+import bridgeFaultsSource from '../../bridge/BridgeFaults.tsx?raw';
+import bridgeEnvironmentSource from '../../bridge/BridgeEnvironment.tsx?raw';
+import bridgeCardsSource from '../../bridge/BridgeCards.tsx?raw';
+import bridgeNotificationsSource from '../../bridge/BridgeNotifications.tsx?raw';
+import bridgeKanbanSource from '../../bridge/BridgeKanban.tsx?raw';
 
 /** A reviewed exception: a hand-rolled control that may stay, and why. */
 interface AllowEntry { file: string; snippet: string; reason: string }
 interface Violation { file: string; rule: string; context: string }
 
-/** Starts empty: nothing in the converted files is exempt. */
-const ALLOWLIST: readonly AllowEntry[] = [];
+const NATIVE_FIELD = 'native field named by its visible label through Field/useField (AD-1202 1b D18/D26); Input/Select primitives are F36';
+
+/** One entry per named native field, each matching exactly one token. */
+const ALLOWLIST: readonly AllowEntry[] = [
+  { file: 'bridge/BridgeSystem.tsx', snippet: '{...reasonControl}', reason: NATIVE_FIELD },
+  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...dmRank.controlProps}', reason: NATIVE_FIELD },
+  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...playRank.controlProps}', reason: NATIVE_FIELD },
+  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...search.controlProps}', reason: NATIVE_FIELD },
+  { file: 'bridge/BridgeEnvironment.tsx', snippet: '{...volumeControl}', reason: NATIVE_FIELD },
+  { file: 'bridge/BridgeEnvironment.tsx', snippet: '{...voiceControl}', reason: NATIVE_FIELD },
+];
+
+/** The seven Bridge files 1b converted, keyed by path under src/components. */
+const BRIDGE_FILES: Readonly<Record<string, string>> = {
+  'bridge/BridgeSystem.tsx': bridgeSystemSource,
+  'bridge/BridgeCommunications.tsx': bridgeCommunicationsSource,
+  'bridge/BridgeFaults.tsx': bridgeFaultsSource,
+  'bridge/BridgeEnvironment.tsx': bridgeEnvironmentSource,
+  'bridge/BridgeCards.tsx': bridgeCardsSource,
+  'bridge/BridgeNotifications.tsx': bridgeNotificationsSource,
+  'bridge/BridgeKanban.tsx': bridgeKanbanSource,
+};
 
 /** The converted files, keyed by path under src/components. */
 const CONVERTED: Readonly<Record<string, string>> = {
   'BridgePanel.tsx': bridgePanelSource,
   'bridge/BridgeLauncher.tsx': bridgeLauncherSource,
+  ...BRIDGE_FILES,
 };
+
+/** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. */
+const CONTROL_FREE: ReadonlySet<string> = new Set(['bridge/BridgeKanban.tsx']);
 
 const FORM_TAGS = ['button', 'input', 'select', 'textarea'];
 const PASSIVE_TAGS = ['div', 'span', 'li', 'tr', 'td', 'section', 'article', 'header', 'p', 'img', 'svg', 'g'];
 const TAG_OPENER = new RegExp(`<(${[...FORM_TAGS, ...PASSIVE_TAGS].join('|')})\\b`, 'g');
 const ROLE_BUTTON = /role=["']button/g;
-const SHARED_CONTROL_IMPORT = /from\s+['"]\.{1,2}\/ui\/(?:Button|IconButton|Disclosure)['"]/;
+const SHARED_CONTROL_IMPORT = /from\s+['"]\.{1,2}\/ui\/(?:Button|IconButton|Disclosure|Toggle|Field)['"]/;
 
 /** The `>` that closes the opening tag starting at `start`, skipping any `>` inside an attribute string, a `{...}` expression (an arrow's `=>`) or a comment. */
 function closingBracket(source: string, start: number): number {
@@ -98,11 +121,20 @@ function matches(entry: AllowEntry, violation: Violation): boolean {
   return entry.file === violation.file && entry.snippet.length > 0 && violation.context.includes(entry.snippet);
 }
 
-function judge(sources: Readonly<Record<string, string>>, allowlist: readonly AllowEntry[]) {
+function judge(
+  sources: Readonly<Record<string, string>>,
+  allowlist: readonly AllowEntry[],
+  controlFree: ReadonlySet<string> = CONTROL_FREE,
+) {
   const found = Object.entries(sources).flatMap(([file, source]) => scanSource(file, source));
+  // A control-free file takes no exemption, so an entry that names one matches nothing and is stale.
+  const tokensOf = (entry: AllowEntry): Violation[] =>
+    found.filter(violation => !controlFree.has(violation.file) && matches(entry, violation));
   return {
-    violations: found.filter(violation => !allowlist.some(entry => matches(entry, violation))),
-    stale: allowlist.filter(entry => !found.some(violation => matches(entry, violation))),
+    violations: found.filter(violation => !allowlist.some(entry => tokensOf(entry).includes(violation))),
+    stale: allowlist.filter(entry => tokensOf(entry).length === 0),
+    // An entry names one token: one that names two would also admit a later second raw field.
+    ambiguous: allowlist.filter(entry => tokensOf(entry).length > 1),
   };
 }
 
@@ -119,7 +151,7 @@ describe('AD-1202 1a: the converted areas use the shared controls', () => {
     expect(judge(CONVERTED, ALLOWLIST).stale).toEqual([]);
   });
 
-  it.each(Object.keys(CONVERTED))('%s still imports a shared control, so the scan is not of an abandoned file', file => {
+  it.each(Object.keys(CONVERTED).filter(file => !CONTROL_FREE.has(file)))('%s still imports a shared control, so the scan is not of an abandoned file', file => {
     expect(importsSharedControl(CONVERTED[file])).toBe(true);
   });
 });
@@ -201,5 +233,43 @@ describe('AD-1202 1a: the guard itself', () => {
     expect(importsSharedControl("import { color } from './ui/tokens';")).toBe(false);
     expect(importsSharedControl("import { Button } from './elsewhere/Button';")).toBe(false);
     expect(importsSharedControl('export const x = 1;')).toBe(false);
+  });
+});
+
+describe('AD-1202 1b: the Bridge stations stay on the shared controls', () => {
+  it('the seven Bridge files scan clean with exactly six field entries', () => {
+    // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
+    expect(Object.keys(BRIDGE_FILES).sort()).toEqual([
+      'bridge/BridgeCards.tsx', 'bridge/BridgeCommunications.tsx', 'bridge/BridgeEnvironment.tsx',
+      'bridge/BridgeFaults.tsx', 'bridge/BridgeKanban.tsx', 'bridge/BridgeNotifications.tsx', 'bridge/BridgeSystem.tsx',
+    ]);
+    expect(ALLOWLIST).toHaveLength(6);
+    expect(ALLOWLIST.every(entry => entry.file in BRIDGE_FILES && !CONTROL_FREE.has(entry.file))).toBe(true);
+    // Neither stale nor ambiguous: every entry matches one token, so the six fields were found.
+    expect(judge(CONVERTED, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
+  });
+
+  it('self-test: a raw control in a controlFree file fails', () => {
+    const sources = { 'k.tsx': '<div>\n  <input {...field} />\n</div>' };
+    const entry: AllowEntry = { file: 'k.tsx', snippet: '{...field}', reason: 'an entry for a native field' };
+
+    // Premise: outside the kind the same entry exempts the control, so only the kind can fail it below.
+    expect(judge(sources, [entry], new Set()).violations).toEqual([]);
+
+    const verdict = judge(sources, [entry], new Set(['k.tsx']));
+    expect(verdict.violations.map(violation => violation.rule)).toEqual(['<input>']);
+    expect(verdict.stale).toEqual([entry]);
+  });
+
+  it('self-test: an allowlist entry that matches two tokens fails', () => {
+    const sources = { 'x.tsx': '<input {...a} />\n<input {...a} placeholder="Later" />' };
+    const entry: AllowEntry = { file: 'x.tsx', snippet: '{...a}', reason: 'one field' };
+
+    const verdict = judge(sources, [entry]);
+
+    expect(verdict.ambiguous).toEqual([entry]);
+    // Each token is exempt and the entry is live: only the one-token rule tells the second from the first.
+    expect(verdict.violations).toEqual([]);
+    expect(verdict.stale).toEqual([]);
   });
 });
