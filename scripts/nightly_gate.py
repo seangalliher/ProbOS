@@ -12,7 +12,8 @@ night through ``scripts/nightly_status.py``:
   because the lock was held or another pytest was running is busy, and polling goes on. A night
   with no admitted run before the deadline is ``skipped``.
 * A green night archives the receipt, manifest, JUnit report and collection artefact under
-  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (``NoMapHook`` until AD-1391 S2).
+  ``<state root>/<YYYY-MM-DD>/`` and calls the map hook (AD-1391 S2b's capture,
+  ``scripts/testmap_store.py``).
 * The record is appended to the ledger, then written to ``status.json``, while ``nightly.lock`` is
   held, so two nightlies never write the record at once.
 
@@ -22,6 +23,14 @@ AD-1391 S4c: the default stage, ``launch``, comes first. Holding ``launch.lock``
 changes or is not the repository's), and re-runs this script from the worktree with
 ``--stage run``, so every night runs main's own copy of the nightly. A refusal is recorded as an
 error night.
+
+AD-1391 P2a: after a red night is recorded, the run stage runs its bisect (``run_bisect``). In its
+own worktree beside the nightly's, created at the red commit and removed at the end, it asks
+commits on main's first-parent line between the last green night and the red one whether the red
+night's failing tests fail there, running their files serially, one run at a time under the gate
+lock while no other pytest runs, and appends what it found to ``bisect-ledger.jsonl``
+(``nightly_status.py``). The search itself is ``nightly_bisect.py``; ``--stage bisect`` runs one by
+hand. The bisect never changes the night's record or the stage's exit code.
 
 The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
 ``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
@@ -73,6 +82,8 @@ def _load(name: str, path: Path) -> ModuleType:
 
 
 ns = _load("_nightly_gate_status", _SCRIPTS / "nightly_status.py")
+#: AD-1391 P2a: the bisect's search, pure functions.
+nb = _load("_nightly_gate_bisect", _SCRIPTS / "nightly_bisect.py")
 
 
 def _gate_module() -> ModuleType:
@@ -108,6 +119,18 @@ EXIT_RECORD_FAILED = 6
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+#: AD-1391 P2a: the bisect starts no run after the earlier of ``BISECT_BUDGET`` after it begins and
+#: ``NIGHT_LIMIT`` after its night began (inside the ExecutionTimeLimit the task
+#: is registered with, docs/development/nightly-gate.md). A run is ended at ``BISECT_RUN_TIMEOUT``
+#: or at that deadline, and none starts with less than ``BISECT_MIN_RUN_SECONDS`` left.
+BISECT_BUDGET = timedelta(hours=2)
+NIGHT_LIMIT = timedelta(hours=5, minutes=30)
+BISECT_RUN_TIMEOUT = 1200.0
+BISECT_MIN_RUN_SECONDS = 60.0
+#: The bisect's own lock beside the record (two bisects never run at once), and the console file
+#: in each bisect's archive directory.
+BISECT_LOCK_NAME = "bisect.lock"
+BISECT_LOG_NAME = "bisect.log"
 
 
 class NightlyRunner(Protocol):
@@ -140,6 +163,21 @@ class NightlyRunner(Protocol):
         """Wait."""
         ...
 
+    def gate_lock(self, lock_path: Path) -> contextlib.AbstractContextManager[Any]:
+        """AD-1391 P2a: the gate lock, held for a ``with`` block; ``RuntimeError`` on entry when held."""
+        ...
+
+    def pytest_processes(self) -> list[str]:
+        """AD-1391 P2a: the other pytest processes on the host (the wrapper's admission census)."""
+        ...
+
+    def run_pytest(
+        self, argv: Sequence[str], cwd: Path, env: Mapping[str, str], log: Path, timeout: float
+    ) -> int | None:
+        """AD-1391 P2a: run ``argv`` in ``cwd`` with ``env``, output appended to ``log``: its exit
+        code, or None when it ran past ``timeout`` seconds (its process tree is then ended)."""
+        ...
+
 
 class MapHook(Protocol):
     """What the nightly does with the test map; AD-1391 S2 supplies the capture."""
@@ -154,7 +192,7 @@ class MapHook(Protocol):
 
 
 class NoMapHook:
-    """Until AD-1391 S2 builds the capture: every night records ``not-built``."""
+    """A hook that captures nothing: every night records ``not-built`` (tests)."""
 
     def capture(self, *, commit: str, tree: str | None, receipt: Path, archive_dir: Path) -> Any:
         return ns.NOT_BUILT
@@ -164,8 +202,18 @@ class NoMapHook:
 
 
 def default_map_hook() -> MapHook:
-    """The hook the nightly calls. AD-1391 S2 replaces this body, and nothing else."""
-    return NoMapHook()
+    """The hook the nightly calls: AD-1391 S2b's capture (``scripts/testmap_store.py``).
+
+    It captures in this script's own checkout, which the launcher put on the night's commit,
+    and refuses any other commit. Its outcomes are this module's ``MapOutcome`` class.
+    """
+    store = _load("_nightly_gate_map_store", _SCRIPTS / "testmap_store.py")
+    return store.CaptureHook(
+        repo_root=_SCRIPTS.parent,
+        store=store.default_store(os.environ),
+        outcome=ns.MapOutcome,
+        lock_factory=_gate_module().GateLock,
+    )
 
 
 def refuse_unsafe_git(args: Sequence[str]) -> None:
@@ -239,6 +287,37 @@ class SystemRunner:
 
     def sleep(self, seconds: float) -> None:
         time.sleep(seconds)
+
+    def gate_lock(self, lock_path: Path) -> contextlib.AbstractContextManager[Any]:
+        return _gate_module().GateLock(lock_path)
+
+    def pytest_processes(self) -> list[str]:
+        return _gate_module().running_pytest_processes()
+
+    def run_pytest(
+        self, argv: Sequence[str], cwd: Path, env: Mapping[str, str], log: Path, timeout: float
+    ) -> int | None:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        group: dict[str, Any] = {}
+        if os.name == "nt":
+            group["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW
+        else:
+            group["start_new_session"] = True
+        with log.open("ab") as handle:
+            process = subprocess.Popen(
+                list(argv),
+                cwd=cwd,
+                env=dict(env),
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                **group,
+            )
+            try:
+                return process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _gate_module().terminate_process_tree(process)
+                return None
 
 
 def default_python(executable: str) -> Path:
@@ -739,8 +818,442 @@ def _record_under_lock(state_root: Path, night: Callable[[], ns.NightlyStatus]) 
 
 
 def _run_stage(options: NightOptions, runner: NightlyRunner, hook: MapHook) -> int:
-    """The run stage: one night, recorded under ``nightly.lock``."""
-    return _record_under_lock(options.state_root, lambda: run_night(options, runner, hook))
+    """The run stage: one night, recorded under ``nightly.lock``; then, after a recorded red night,
+    its bisect (AD-1391 P2a), which never changes the exit code: the night is recorded already."""
+    recorded: list[ns.NightlyStatus] = []
+
+    def night() -> ns.NightlyStatus:
+        status = run_night(options, runner, hook)
+        recorded.append(status)
+        return status
+
+    code = _record_under_lock(options.state_root, night)
+    if code == EXIT_RECORDED and recorded and recorded[0].verdict == "red":
+        try:
+            bisect_after_red(options, runner, recorded[0])
+        except Exception:  # log-and-degrade: the red night is recorded and blocks merges already
+            LOG.exception("the bisect after night %s failed", recorded[0].run_id)
+    return code
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 P2a: the bisect
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BisectOptions:
+    """One bisect's inputs.
+
+    ``worktree`` is a worktree of the repository where git runs (the nightly's);
+    ``bisect_worktree`` is created at the red commit, checked out at each commit asked and
+    removed; ``deadline`` (UTC) is when the bisect stops starting runs. ``good``, ``bad`` and
+    ``nodeids`` are a manual run's explicit inputs; otherwise the ledger's red night decides.
+    """
+
+    state_root: Path
+    worktree: Path
+    bisect_worktree: Path
+    python: Path
+    trigger: str
+    deadline: datetime
+    red_run_id: str | None = None
+    good: str | None = None
+    bad: str | None = None
+    nodeids: tuple[str, ...] = ()
+
+
+class BisectRefused(RuntimeError):
+    """A bisect worktree path the bisect may not use; recorded as an ``error`` bisect."""
+
+
+def bisect_worktree_for(worktree: Path) -> Path:
+    """The bisect's worktree beside ``worktree``: ``D:\\ProbOS-worktrees\\nightly-bisect``."""
+    return worktree.with_name(f"{worktree.name}-bisect")
+
+
+def bisect_command(python: Path, worktree: Path, files: Sequence[str], junit: Path) -> list[str]:
+    """One run of the target files: serial (``addopts`` cleared, so no ``-n``), the wrapper's
+    collection settings, node ids relative to ``worktree``, and the JUnit report it is read from."""
+    command = [
+        str(python), "-m", "pytest", *files, "-q", f"--rootdir={worktree}", f"--junitxml={junit}",
+    ]
+    for override in _gate_module().PYTEST_CONFIG_OVERRIDES:
+        command += ["-o", override]
+    return command
+
+
+def bisect_environment(worktree: Path, python: Path) -> dict[str, str]:
+    """The wrapper's environment for ``worktree`` (its ``src`` first on ``PYTHONPATH``, pytest's
+    control variables removed), with ``PROBOS_PYTHON`` the interpreter that runs pytest."""
+    env = _gate_module().subprocess_env(worktree)
+    env["PROBOS_PYTHON"] = str(python)
+    return env
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    return os.path.normcase(str(left.resolve())) == os.path.normcase(str(right.resolve()))
+
+
+def _checkout_common_dir(runner: NightlyRunner, cwd: Path, checkout: Path) -> Path:
+    """``checkout``'s git common directory, asked from ``cwd`` through ``checkout``'s ``.git``
+    entry (git resolves a ``.git`` file given as ``--git-dir``), so no git command runs inside
+    ``checkout``."""
+    raw = runner.git(
+        cwd, [f"--git-dir={checkout / '.git'}", "rev-parse", "--git-common-dir"]
+    ).strip()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = cwd / path
+    return path.resolve()
+
+
+def claim_bisect_worktree(runner: NightlyRunner, options: BisectOptions) -> None:
+    """Check that the bisect may use its worktree path, and remove a leftover bisect worktree.
+
+    ``BisectRefused`` before any change: the main checkout (the git common directory's parent),
+    the nightly worktree, a path inside the git common directory, a directory that is not one of
+    the repository's worktrees, or a worktree of another repository. Every git command runs in
+    the nightly worktree.
+    """
+    path, worktree = options.bisect_worktree, options.worktree
+    lock = gate_lock_path(runner, worktree)
+    common = lock.parent
+    if (
+        _same_path(path, worktree)
+        or _same_path(path, common.parent)
+        or path.resolve().is_relative_to(common)
+    ):
+        raise BisectRefused(f"the bisect may not use {path}")
+    listed = _registered(runner.git(worktree, ["worktree", "list", "--porcelain"]), path)
+    if path.exists():
+        if not listed:
+            raise BisectRefused(f"{path} exists but is not a worktree of this repository")
+        if not _same_path(_checkout_common_dir(runner, worktree, path), common):
+            raise BisectRefused(f"{path} is a checkout of another repository")
+    if listed:
+        runner.git(worktree, ["worktree", "remove", "--force", str(path)])
+
+
+def open_bisect_worktree(runner: NightlyRunner, options: BisectOptions, commit: str) -> None:
+    """Create the bisect worktree detached at ``commit``, after ``claim_bisect_worktree``.
+
+    A failed add may still leave the worktree registered (git keeps one whose post-checkout hook
+    failed), so the caller owns the path from before this call (``close_bisect_worktree``).
+    """
+    runner.git(
+        options.worktree, ["worktree", "add", "--detach", str(options.bisect_worktree), commit]
+    )
+
+
+def close_bisect_worktree(runner: NightlyRunner, options: BisectOptions) -> str:
+    """Remove the bisect worktree if git lists it: "" or why not (the next bisect removes a
+    leftover one first). A path git does not list is never removed."""
+    path = options.bisect_worktree
+    try:
+        if not _registered(
+            runner.git(options.worktree, ["worktree", "list", "--porcelain"]), path
+        ):
+            return ""
+        runner.git(options.worktree, ["worktree", "remove", "--force", str(path)])
+    except (RuntimeError, OSError) as exc:  # log-and-degrade: recorded in the bisect's error
+        LOG.warning("the bisect worktree was not removed: %s", exc)
+        return f"the bisect worktree was not removed: {exc}"
+    return ""
+
+
+def _commit(runner: NightlyRunner, worktree: Path, name: str | None) -> str:
+    """``name`` as a full commit id; ``ValueError`` for a missing or option-like name."""
+    if not name or name.startswith("-"):
+        raise ValueError(f"not a commit name: {name!r}")
+    resolved = runner.git(
+        worktree, ["rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"]
+    ).strip()
+    if not _OBJECT_ID.fullmatch(resolved):
+        raise ValueError(f"not a commit: {name!r}")
+    return resolved
+
+
+def bisect_plan(options: BisectOptions, runner: NightlyRunner) -> Any:
+    """The bisect to run (``nightly_bisect.Plan``) or why none runs (``Refusal``): from a manual
+    run's explicit inputs, or from the nightly ledger's red night."""
+    if options.good is not None or options.bad is not None or options.nodeids:
+        good = _commit(runner, options.worktree, options.good)
+        bad = _commit(runner, options.worktree, options.bad)
+        if good == bad:
+            return nb.Refusal(
+                "no-range", "the good and bad commits are the same", good=good, bad=bad,
+                targets=tuple(options.nodeids),
+            )
+        return nb.Plan(None, good, bad, tuple(options.nodeids))
+    rows, unreadable = ns.read_ledger(options.state_root / ns.LEDGER_NAME)
+    if unreadable:
+        LOG.warning("the ledger has %d unreadable line(s); they are skipped", unreadable)
+    return nb.choose_range(rows, options.red_run_id)
+
+
+def candidates_between(
+    runner: NightlyRunner, worktree: Path, good: str, bad: str
+) -> list[str] | None:
+    """Main's first-parent commits after ``good`` up to ``bad``, oldest first; None unless the line
+    ends at ``bad`` and its first commit's first parent is ``good``."""
+    line = runner.git(
+        worktree, ["rev-list", "--first-parent", "--reverse", f"{good}..{bad}"]
+    ).split()
+    if not line or line[-1] != bad:
+        return None
+    try:
+        parent = runner.git(worktree, ["rev-parse", "--verify", f"{line[0]}^1"]).strip()
+    except RuntimeError:  # a root commit has no first parent: good is not on the line
+        return None
+    return line if parent == good else None
+
+
+class _Prober:
+    """Answers ``nightly_bisect.search``'s question for one commit: does a target fail there?
+
+    It checks the commit out in the bisect worktree and runs the target files present there,
+    holding the gate lock and only while no other pytest runs, within the deadline. An unclear
+    answer is asked once more, and so is a bad one from a run another pytest overlapped; a second
+    contested bad is unclear. A host fault never answers.
+    """
+
+    def __init__(
+        self,
+        runner: NightlyRunner,
+        options: BisectOptions,
+        archive: Path,
+        files: Sequence[str],
+        targets: Sequence[str],
+    ) -> None:
+        self.runner = runner
+        self.options = options
+        self.archive = archive
+        self.files = list(files)
+        self.targets = tuple(targets)
+        self.lock_path = gate_lock_path(runner, options.worktree)
+        self.runs = 0
+
+    def __call__(self, commit: str, phase: str) -> Any:
+        answer, contested = self._attempt(commit)
+        if answer.verdict == "unclear" or (answer.verdict == "bad" and contested):
+            LOG.info("bisect %s %s: %s; asking again", phase, commit[:12], answer.detail)
+            answer, contested = self._attempt(commit)
+            if answer.verdict == "bad" and contested:
+                answer = nb.Answer(
+                    "unclear", answer.exit_code, answer.seconds, answer.failed,
+                    "another pytest ran beside both runs that failed",
+                )
+        LOG.info("bisect %s %s: %s (%s)", phase, commit[:12], answer.verdict, answer.detail)
+        return answer
+
+    def _attempt(self, commit: str) -> tuple[Any, bool]:
+        runner, path = self.runner, self.options.bisect_worktree
+        runner.git(path, ["checkout", "--quiet", "--detach", "--force", commit])
+        listed = set(runner.git(path, ["ls-tree", "--name-only", commit, "--", *self.files]).splitlines())
+        present = [name for name in self.files if name in listed]
+        if not present:
+            return nb.Answer("good", detail="no target file exists at this commit"), False
+        while True:
+            remaining = (self.options.deadline - runner.now()).total_seconds()
+            if remaining < BISECT_MIN_RUN_SECONDS:
+                return nb.Answer("stopped", detail="the bisect's time budget ran out"), False
+            with contextlib.ExitStack() as stack:
+                try:
+                    stack.enter_context(runner.gate_lock(self.lock_path))
+                except RuntimeError as exc:
+                    LOG.info("the bisect waits for the gate lock: %s", exc)
+                else:
+                    others = runner.pytest_processes()
+                    if not others:
+                        # The lock and the census take time (the census took 1.2 s on the
+                        # Captain's host): the floor and the timeout use the time left after both.
+                        left = (self.options.deadline - runner.now()).total_seconds()
+                        if left < BISECT_MIN_RUN_SECONDS:
+                            return (
+                                nb.Answer("stopped", detail="the bisect's time budget ran out"),
+                                False,
+                            )
+                        return self._run(commit, present, min(BISECT_RUN_TIMEOUT, left))
+                    LOG.info("the bisect waits: another pytest is running: %s", others[0][:200])
+            runner.sleep(POLL_SECONDS)
+
+    def _run(self, commit: str, present: Sequence[str], timeout: float) -> tuple[Any, bool]:
+        runner, options = self.runner, self.options
+        self.runs += 1
+        junit = self.archive / f"{self.runs:02d}-{commit[:12]}.junit.xml"
+        started = runner.now()
+        code = runner.run_pytest(
+            bisect_command(options.python, options.bisect_worktree, present, junit),
+            options.bisect_worktree,
+            bisect_environment(options.bisect_worktree, options.python),
+            self.archive / BISECT_LOG_NAME,
+            timeout,
+        )
+        seconds = _seconds(started, runner.now())
+        contested = bool(runner.pytest_processes())
+        report = junit.read_bytes() if junit.is_file() else None
+        verdict, failed, detail = nb.classify_run(code, report, self.targets)
+        return nb.Answer(verdict, code, seconds, failed, detail), contested
+
+
+def _step_payload(step: Any) -> dict[str, Any]:
+    answer = step.answer
+    return {
+        "commit": step.commit,
+        "phase": step.phase,
+        "verdict": answer.verdict,
+        "exit_code": answer.exit_code,
+        "seconds": answer.seconds,
+        "failed": list(answer.failed),
+        "detail": answer.detail,
+    }
+
+
+def _temp_volume() -> str | None:
+    try:
+        return _gate_module().temp_volume()
+    except OSError:  # log-and-degrade: the volume is a note in the record, not its evidence
+        LOG.exception("the TEMP volume could not be read")
+        return None
+
+
+def run_bisect(options: BisectOptions, runner: NightlyRunner) -> ns.BisectRecord:
+    """One bisect's record. A fault is an ``error`` bisect, never a missing one. Once every refusal
+    check has passed, the bisect worktree is removed on every path whenever git lists it, also
+    after a failed ``worktree add`` that created it; a refused path is never removed."""
+    started = runner.now()
+    bisect_id = started.strftime("%Y%m%d-%H%M%S")
+    archive = options.state_root / started.strftime("%Y-%m-%d") / f"bisect-{bisect_id}"
+    values: dict[str, Any] = {
+        "bisect_id": bisect_id,
+        "trigger": options.trigger,
+        "red_run_id": options.red_run_id,
+        "outcome": "error",
+        "good": None,
+        "bad": None,
+        "culprit": None,
+        "suspects": [],
+        "targets": [],
+        "files": [],
+        "steps": [],
+        "started_at": started.isoformat(),
+        "detail": "",
+        "temp_volume": _temp_volume(),
+        "error": "",
+    }
+    opened = False
+    try:
+        plan = bisect_plan(options, runner)
+        values.update(
+            red_run_id=plan.red_run_id, good=plan.good, bad=plan.bad, targets=list(plan.targets)
+        )
+        if isinstance(plan, nb.Refusal):
+            values.update(outcome=plan.outcome, detail=plan.detail)
+        else:
+            files = nb.target_files(plan.targets)
+            values["files"] = files
+            line = candidates_between(runner, options.worktree, plan.good, plan.bad)
+            if not files:
+                values.update(outcome="no-targets", detail="no failed node is in a tests/ .py file")
+            elif line is None:
+                values.update(
+                    outcome="no-range",
+                    detail="the green night's commit is not on the red commit's first-parent line",
+                )
+            else:
+                claim_bisect_worktree(runner, options)
+                # Every refusal passed: the path is the bisect's own from here, before the add,
+                # because a failed add may leave the worktree registered.
+                opened = True
+                open_bisect_worktree(runner, options, plan.bad)
+                result = nb.search(
+                    plan.good, line, _Prober(runner, options, archive, files, plan.targets)
+                )
+                values.update(
+                    outcome=result.outcome,
+                    culprit=result.culprit,
+                    suspects=list(result.suspects),
+                    steps=[_step_payload(step) for step in result.steps],
+                    detail=result.detail,
+                )
+    except Exception as exc:  # log-and-degrade: a fault is an error bisect, never a missing one
+        LOG.exception("bisect %s failed", bisect_id)
+        values.update(
+            outcome="error", culprit=None, suspects=[], steps=[],
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    finally:
+        if opened:
+            removal = close_bisect_worktree(runner, options)
+            if removal:
+                values["error"] = f"{values['error']}; {removal}" if values["error"] else removal
+    values["finished_at"] = runner.now().isoformat()
+    return ns.BisectRecord(**values)
+
+
+def _bisect_under_lock(state_root: Path, bisect: Callable[[], ns.BisectRecord]) -> int:
+    """Run a bisect and append its record while holding ``bisect.lock``: the exit code."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(_gate_module().GateLock(state_root / BISECT_LOCK_NAME))
+        except RuntimeError as exc:
+            LOG.warning("another bisect holds %s: %s", BISECT_LOCK_NAME, exc)
+            return EXIT_ALREADY_RUNNING
+        try:
+            record = bisect()
+            ns.append_bisect(state_root / ns.BISECT_LEDGER_NAME, record)
+        except Exception:  # propagate, at the top: logged with its traceback, exit 6
+            LOG.exception("the bisect could not be recorded")
+            return EXIT_RECORD_FAILED
+    LOG.info("bisect %s: %s %s", record.bisect_id, record.outcome, record.culprit or "")
+    return EXIT_RECORDED
+
+
+def bisect_after_red(options: NightOptions, runner: NightlyRunner, status: ns.NightlyStatus) -> int:
+    """The bisect a recorded red night starts: its exit code, which the run stage only logs."""
+    night_started = datetime.fromisoformat(status.started_at)
+    deadline = min(runner.now() + BISECT_BUDGET, night_started + NIGHT_LIMIT)
+    bisect = BisectOptions(
+        state_root=options.state_root,
+        worktree=options.worktree,
+        bisect_worktree=bisect_worktree_for(options.worktree),
+        python=options.python,
+        trigger="red-night",
+        deadline=deadline.astimezone(timezone.utc),
+        red_run_id=status.run_id,
+    )
+    code = _bisect_under_lock(options.state_root, lambda: run_bisect(bisect, runner))
+    if code != EXIT_RECORDED:
+        LOG.warning("the bisect after night %s exited %d", status.run_id, code)
+    return code
+
+
+def _bisect_arguments(args: argparse.Namespace) -> bool:
+    """Whether any of ``--stage bisect``'s own options was given."""
+    return any(
+        value is not None for value in (args.good, args.bad, args.nodeid, args.bisect_worktree)
+    )
+
+
+def _bisect_stage(options: NightOptions, args: argparse.Namespace, runner: NightlyRunner) -> int:
+    """``--stage bisect``: one bisect by hand, of the newest red night or of explicit inputs."""
+    explicit = (args.good, args.bad, args.nodeid)
+    if any(explicit) and not all(explicit):
+        LOG.error("--good, --bad and --nodeid go together")
+        return EXIT_USAGE
+    bisect = BisectOptions(
+        state_root=options.state_root,
+        worktree=options.worktree,
+        bisect_worktree=args.bisect_worktree or bisect_worktree_for(options.worktree),
+        python=options.python,
+        trigger="manual",
+        deadline=(runner.now() + BISECT_BUDGET).astimezone(timezone.utc),
+        good=args.good,
+        bad=args.bad,
+        nodeids=tuple(args.nodeid or ()),
+    )
+    return _bisect_under_lock(options.state_root, lambda: run_bisect(bisect, runner))
 
 
 class LaunchRefused(RuntimeError):
@@ -873,9 +1386,12 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="AD-1391: the nightly full gate")
     parser.add_argument(
         "--stage",
-        choices=("launch", "run"),
+        choices=("launch", "run", "bisect"),
         default="launch",
-        help="launch: update the nightly worktree, then run its copy; run: one night in this worktree",
+        help=(
+            "launch: update the nightly worktree, then run its copy; run: one night in this "
+            "worktree; bisect: one bisect of the newest red night, or of --good, --bad, --nodeid"
+        ),
     )
     parser.add_argument(
         "--repo",
@@ -896,6 +1412,16 @@ def _parser() -> argparse.ArgumentParser:
         "--workers",
         type=_workers_argument,
         help="passed to the wrapper as --workers (default: none passed, so the wrapper's default)",
+    )
+    parser.add_argument(
+        "--bisect-worktree",
+        type=_path_argument,
+        help="--stage bisect: its worktree (default: the --worktree path with -bisect added)",
+    )
+    parser.add_argument("--good", help="--stage bisect: a commit the targets pass at")
+    parser.add_argument("--bad", help="--stage bisect: a later commit they fail at")
+    parser.add_argument(
+        "--nodeid", action="append", help="--stage bisect: a failing test's node id (repeatable)"
     )
     when = parser.add_mutually_exclusive_group()
     when.add_argument(
@@ -944,6 +1470,11 @@ def main(
             workers=args.workers,
         )
         active = runner or SystemRunner()
+        if args.stage != "bisect" and _bisect_arguments(args):
+            LOG.error("--good, --bad, --nodeid and --bisect-worktree belong to --stage bisect")
+            return EXIT_USAGE
+        if args.stage == "bisect":
+            return _bisect_stage(options, args, active)
         if args.stage == "run":
             return _run_stage(options, active, hook or default_map_hook())
         return _launch_stage(options, args.repo, active)

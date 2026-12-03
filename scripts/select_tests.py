@@ -110,7 +110,8 @@ Writes nothing in ``--select``, ``--check`` and ``--gate-balance``. ``--shadow``
 writes exactly two artifacts of its own -- the bulky record under the ignored
 ``logs/gates/shadow/`` and one appended line in the tracked ledger -- and never
 edits source, tests, or configuration. ``--capture-map`` runs an instrumented
-suite out of band and writes only its map; it is never invoked by
+suite out of band and writes its map, and with ``--census`` its census and each
+pass's kept log beside that (AD-1391 S2b); it is never invoked by
 ``run_test_gate.py`` and must never be, because coverage instrumentation
 measured **1.74x** on a 466-node subset, which extrapolates to roughly +11
 minutes on release authority.
@@ -125,15 +126,18 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
@@ -185,7 +189,9 @@ SELECTOR_VERSION = "ad-1391.2"
 
 #: Bumped when the capture procedure changes (coverage configuration, context
 #: mode, measured roots).
-MAP_VERSION = "1"
+#: ``2``: two passes under pytest-cov's ``--cov-context=test``, coverage read by
+#: the recorded file name, and the audit hook's open tracking (AD-1391 S2b).
+MAP_VERSION = "2"
 
 LEDGER_SCHEMA_VERSION = 1
 SERIES_NAME = "selector-shadow-v1"
@@ -313,6 +319,12 @@ SELECTOR_SELF_PATTERNS: tuple[str, ...] = (
     "tests/test_ad1391_selection_probe.py",
     "docs/development/test-selection-shadow-ledger.jsonl",
     "logs/gates/testmap-*.json",
+    # AD-1391 S2b: the capture's audit hook and plugin, the host store and
+    # their tests decide what a map means.
+    "scripts/_capture_audit.py",
+    "scripts/_capture_pytest_plugin.py",
+    "scripts/testmap_store.py",
+    "tests/test_ad1391_map_capture.py",
 )
 
 #: Canonical dynamic-import callees, compared after alias canonicalisation.
@@ -400,6 +412,68 @@ _GRAPH_LOADERS: dict[str, str] = {
 #: AD-1391 S1c1: the modules that hold a loader, through which an assignment
 #: may reach one (``module = importlib`` then ``module.import_module``).
 _GRAPH_LOADER_HOSTS: frozenset[str] = frozenset({"importlib", "builtins"})
+
+#: AD-1391 S2b (#1968): the capture's pytest overrides, the canonical gate's
+#: (``run_test_gate._PYTEST_CONFIG_OVERRIDES``; a test pins the two equal), so
+#: the capture collects the gate's node set.
+CAPTURE_PYTEST_OVERRIDES: tuple[str, ...] = (
+    "addopts=",
+    "python_files=test_*.py *_test.py",
+    "python_classes=Test*",
+    "python_functions=test_*",
+    "norecursedirs=",
+    "junit_family=legacy",
+)
+#: AD-1391 S2b: the marker of the gate's serial pass; the capture's pass 2.
+CAPTURE_SERIAL_MARKER = "process_timing"
+#: AD-1391 S2b: the two passes, also the token each pass's root inherits.
+CAPTURE_PASSES: tuple[str, str] = ("pass-1", "pass-2")
+#: AD-1391 S2b: workers of pass 1 by the commit charge before the capture
+#: (percent of the commit limit): the first bound it is at or below decides;
+#: above every bound, or unreadable, the capture is refused. Frozen from the
+#: measurement (S2b section 10, A14): the largest rise of the charge measured
+#: at 8 workers was 31.013 points, and floor(90 - 31.013) = 58.
+CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((58.0, 8),)
+#: AD-1391 S2b: stop rules, judged after each wait of up to
+#: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
+#: scratch walk (A7). Frozen from the measurement (S2b section 10, A14): the
+#: capture of record took 3,628.1 s, and the largest scratch peak measured was
+#: 187,328,180 bytes.
+CAPTURE_TIMEOUT_SECONDS = 4500.0
+CAPTURE_MAX_SCRATCH_BYTES = 400_000_000
+CAPTURE_MAX_COMMIT_PERCENT = 92.0
+CAPTURE_POLL_SECONDS = 10.0
+#: AD-1391 S2b: a larger map is not stored. Frozen from the measurement (S2b
+#: section 10, A14): twice the 26,341,910-byte map of record, rounded up to 1 MiB.
+MAP_MAX_BYTES = 53_477_376
+#: AD-1391 S2b: programs a captured process may start that are not Python, so
+#: no child record is expected for them. A program not listed, including an
+#: unknown one (``?``), must be matched by exactly one hooked child, or the map
+#: does not claim child coverage. Frozen from the measurement's census of
+#: spawned programs (S2b section 10, A14); shells and script runtimes (``cmd``,
+#: ``powershell``, ``pwsh``, ``node``) stay out, because they can start Python.
+NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"attrib", "git", "hostname", "rg", "taskkill"})
+#: AD-1391 S2b: messages that start with these mean the capture refused to start
+#: (the nightly records ``refused``) or a stop rule ended it (CLI exit 3).
+CAPTURE_REFUSED_PREFIX = "capture refused: "
+CAPTURE_STOPPED_PREFIX = "capture stopped: "
+EXIT_CAPTURE_STOPPED = 3
+EXIT_LOCK_HELD = 4
+#: AD-1391 S2b: the wrapper's gate lock, in the git common directory
+#: (``nightly_gate.GATE_LOCK_NAME``; a test pins the two equal).
+GATE_LOCK_NAME = "probos-test-gate.lock"
+#: AD-1391 S2b: the host store of vouched maps (``LOCALAPPDATA`` joined with
+#: these), outside both repositories and the vessel's data.
+MAP_STORE_PARTS: tuple[str, str] = ("ProbOS-gate", "maps")
+VOUCH_NAME = "current.json"
+VOUCH_SCHEMA_VERSION = 1
+#: AD-1391 S2b: a vouched map is usable this long after its last vouch
+#: (design decision 5, comment 7269153503).
+MAP_FRESH_FOR = timedelta(hours=28)
+#: AD-1391 S2b: stored map names, capture time first so name order is time order.
+STORED_MAP_NAME = re.compile(r"testmap-\d{8}T\d{6}Z-[0-9a-f]{12}\.json")
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_SHA256_TEXT = re.compile(r"[0-9a-f]{64}")
 
 
 # ---------------------------------------------------------------------------
@@ -959,6 +1033,8 @@ def classify_data_path(
     data_readers: dict[str, tuple[str, ...]] | None,
     *,
     children_covered: bool = False,
+    doubted: bool = False,
+    at_base: bool = True,
 ) -> DataDisposition:
     """Rules 3 and 4 of AD-1391 (#1968) for one changed non-``.py`` path.
 
@@ -972,10 +1048,22 @@ def classify_data_path(
        open-tracking evidence (every v1 map): ``data-unmapped``.
     4. Otherwise neutral: the evidence shows nothing opens it, and the
        detail names the first file of code that names it, if any.
+
+    AD-1391 S2b: ``doubted`` (the capture saw the path opened outside any
+    test's setup or call, S2a-C2) is ``data-unmapped`` before every other
+    rule; ``at_base`` false (the path is not in the map's base commit, S2a-C3)
+    is ``data-unmapped`` wherever the result would be neutral.
     """
     if index is None:
         return DataDisposition(
             path, "data-unmapped", f"{path}: the name index could not be built"
+        )
+    if doubted:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: the capture saw it opened outside any test's setup or call "
+            "(collection, a wider fixture, a teardown or no test)",
         )
     readers = data_readers.get(path, ()) if data_readers is not None else ()
     namers = index.namers(path)
@@ -1010,6 +1098,13 @@ def classify_data_path(
             "data-unmapped",
             f"{path}: no test file names it and the map has no open-tracking "
             "evidence",
+        )
+    if not at_base:
+        return DataDisposition(
+            path,
+            "data-unmapped",
+            f"{path}: absent at the map's base, so its open tracking cannot show "
+            "that no test opens it",
         )
     if code:
         return DataDisposition(
@@ -1486,9 +1581,9 @@ class TestMap:
     measured_files: tuple[str, ...]
     uncontexted_tests: tuple[str, ...]
     #: AD-1391 S1b (#1968): data path -> the test files that opened it during
-    #: the capture. ``None`` (every v1 map) means no open-tracking evidence, so
-    #: no path can be neutral. S2's audit hook fills it; ``MAP_VERSION`` stays
-    #: ``"1"`` because the field is optional.
+    #: the capture. ``None`` means no open-tracking evidence, so no path can be
+    #: neutral. S2b's audit hook fills it; ``MAP_VERSION`` became ``"2"`` with
+    #: that capture (S2b D8), and a map of another version fires ``map-schema``.
     data_readers: dict[str, tuple[str, ...]] | None = None
     #: AD-1391 S2a: true only when that open tracking also covered every Python
     #: child process of the capture (map key ``data_readers_cover_children``,
@@ -1496,6 +1591,9 @@ class TestMap:
     #: only non-test code names, and no test opened, is neutral instead of
     #: ``data-read-by-code``. S2b's capture sets it.
     data_readers_cover_children: bool = False
+    #: AD-1391 S2b: data paths the capture saw opened outside any test's setup
+    #: or call (map key ``data_doubt``); rule 3 sends each to ``data-unmapped``.
+    data_doubt: tuple[str, ...] = ()
 
     def files_to_contexts(self) -> dict[str, tuple[str, ...]]:
         reverse: dict[str, list[str]] = {}
@@ -1508,8 +1606,21 @@ class TestMap:
 def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
     """Parse a map file. Any failure is a ``map-missing`` input, never a crash."""
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = path.read_bytes()
+    except OSError as exc:
+        return None, [f"{path.as_posix()}: unreadable test map: {exc}"]
+    return parse_map(data, path)
+
+
+def parse_map(data: bytes, path: Path) -> tuple[TestMap | None, list[str]]:
+    """Parse a map's bytes, read from ``path`` (named in the messages).
+
+    AD-1391 S2b P-22a (D21): a caller that has checked the bytes against a
+    digest parses those same bytes, never the file again. Any failure, bytes
+    that are not UTF-8 included, is a ``map-missing`` input, never a crash."""
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return None, [f"{path.as_posix()}: unreadable test map: {exc}"]
     if not isinstance(payload, dict):
         return None, [f"{path.as_posix()}: test map is not a JSON object"]
@@ -1539,6 +1650,14 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             )
             for name, files in readers_raw.items()
         }
+    # AD-1391 S2b: doubt is a list of strings or absent (none). Anything else
+    # voids the open-tracking evidence, so no path can be neutral.
+    doubt_raw = payload.get("data_doubt", [])
+    data_doubt: tuple[str, ...] = ()
+    if isinstance(doubt_raw, list) and all(isinstance(name, str) for name in doubt_raw):
+        data_doubt = tuple(sorted(name.replace("\\", "/") for name in doubt_raw))
+    else:
+        data_readers = None
     # AD-1391 S2a: the coverage flag counts only as JSON ``true`` beside
     # readable evidence; anything else is no coverage.
     cover_children = (
@@ -1563,6 +1682,7 @@ def load_map(path: Path) -> tuple[TestMap | None, list[str]]:
             else (),
             data_readers=data_readers,
             data_readers_cover_children=cover_children,
+            data_doubt=data_doubt,
         ),
         [],
     )
@@ -1749,6 +1869,13 @@ def stale_map_paths(
     return found, ""
 
 
+def present_at(repo_root: Path, commit: str, path: str) -> bool:
+    """Whether ``path`` is in ``commit`` (AD-1391 S2a-C3). Any failure reads as
+    absent, so the map's open tracking cannot clear the path."""
+    completed = _git(repo_root, "cat-file", "-e", f"{commit}:{path}")
+    return completed is not None and completed.returncode == 0
+
+
 def select(
     *,
     repo_root: Path,
@@ -1885,6 +2012,9 @@ def select(
                 names,
                 test_map.data_readers,
                 children_covered=test_map.data_readers_cover_children,
+                doubted=path in test_map.data_doubt,
+                at_base=test_map.data_readers is None
+                or present_at(repo_root, test_map.base_commit, path),
             )
             if disposition.rule:
                 reasons.add(disposition.rule)
@@ -2093,180 +2223,1129 @@ def select(
 # ---------------------------------------------------------------------------
 
 
-def _pytest_base_command() -> list[str]:
-    """Shared pytest flags. ``-o addopts=`` is mandatory: ``pyproject.toml``
-    sets ``addopts = "-n 16 --dist=loadfile"``, and inheriting it spawns sixteen
-    xdist workers per invocation."""
-    return [
+#: AD-1391 S2b: the two files the capture copies into its scratch directory,
+#: and the module names they take there (``sitecustomize`` imports the hook by
+#: the first; ``-p`` names the plugin by the second).
+_CAPTURE_AUDIT_SOURCE = Path(__file__).resolve().with_name("_capture_audit.py")
+_CAPTURE_PLUGIN_SOURCE = Path(__file__).resolve().with_name("_capture_pytest_plugin.py")
+CAPTURE_AUDIT_MODULE = "_probos_capture_audit"
+CAPTURE_PLUGIN_MODULE = "_probos_capture_plugin"
+#: AD-1391 S2b: environment a capture never passes on: hidden pytest options,
+#: an outer pytest's or xdist's identity, and coverage's own child measurement.
+_CAPTURE_DROPPED_VARIABLES = frozenset(
+    {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_CURRENT_TEST", "COVERAGE_PROCESS_START"}
+)
+_CAPTURE_DROPPED_PREFIXES = ("PYTEST_XDIST_", "COV_CORE_")
+
+
+def _load_sibling(name: str, filename: str) -> ModuleType:
+    """A script beside this one, loaded by path under ``name`` (as
+    :func:`_load_gate_timing` does), reused when already loaded from there."""
+    path = Path(__file__).resolve().with_name(filename)
+    cached = sys.modules.get(name)
+    cached_file = getattr(cached, "__file__", None)
+    if cached is not None and cached_file and Path(cached_file).resolve() == path:
+        return cached
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"{filename} cannot be loaded: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def capture_audit_module() -> ModuleType:
+    """``scripts/_capture_audit.py``, for its variable names. Loading it installs
+    nothing: only its ``install()`` does."""
+    return _load_sibling("_capture_audit", "_capture_audit.py")
+
+
+@dataclass(frozen=True)
+class CaptureLimits:
+    """AD-1391 S2b: the stop rules of one capture. A running pass is judged
+    after each wait of up to ``poll_seconds`` for it to exit, so two
+    judgements are that wait plus one judgement's own time apart (A7: a
+    judgement walks the scratch directory, ``directory_bytes``)."""
+
+    timeout_seconds: float = CAPTURE_TIMEOUT_SECONDS
+    max_scratch_bytes: int = CAPTURE_MAX_SCRATCH_BYTES
+    max_commit_percent: float = CAPTURE_MAX_COMMIT_PERCENT
+    poll_seconds: float = CAPTURE_POLL_SECONDS
+
+
+@dataclass(frozen=True)
+class AuditEvidence:
+    """AD-1391 S2b: what the audit hook's records show (:func:`read_audit_records`).
+
+    ``data_readers`` is ``None`` and ``data_doubt`` empty when any record is
+    unreadable or reports a hook failure: then there is no open-tracking evidence.
+    """
+
+    data_readers: dict[str, tuple[str, ...]] | None
+    data_doubt: tuple[str, ...]
+    cover_children: bool
+    collected: tuple[str, ...]
+    deselected: tuple[str, ...]
+    census: dict[str, Any]
+
+
+def head_identity(repo_root: Path) -> tuple[str | None, str | None]:
+    """HEAD's commit and tree in ``repo_root``; ``None`` for what git cannot resolve."""
+    return (
+        _git_text(repo_root, "rev-parse", "HEAD"),
+        _git_text(repo_root, "rev-parse", "HEAD^{tree}"),
+    )
+
+
+def gate_lock_path(repo_root: Path) -> Path | None:
+    """The wrapper's gate lock, ``<git common dir>/probos-test-gate.lock``, or
+    ``None`` when git cannot name the common directory."""
+    raw = _git_text(repo_root, "rev-parse", "--git-common-dir")
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = repo_root / path
+    return path.resolve() / GATE_LOCK_NAME
+
+
+def commit_charge_percent() -> float | None:
+    """The host's commit charge as a percent of its commit limit, or ``None``
+    off Windows or when Windows does not answer (``GetPerformanceInfo``)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _PerformanceInformation(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("CommitTotal", ctypes.c_size_t),
+            ("CommitLimit", ctypes.c_size_t),
+            ("CommitPeak", ctypes.c_size_t),
+            ("PhysicalTotal", ctypes.c_size_t),
+            ("PhysicalAvailable", ctypes.c_size_t),
+            ("SystemCache", ctypes.c_size_t),
+            ("KernelTotal", ctypes.c_size_t),
+            ("KernelPaged", ctypes.c_size_t),
+            ("KernelNonpaged", ctypes.c_size_t),
+            ("PageSize", ctypes.c_size_t),
+            ("HandleCount", wintypes.DWORD),
+            ("ProcessCount", wintypes.DWORD),
+            ("ThreadCount", wintypes.DWORD),
+        ]
+
+    info = _PerformanceInformation()
+    info.cb = ctypes.sizeof(info)
+    if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
+        return None
+    if not info.CommitLimit:
+        return None
+    return 100.0 * info.CommitTotal / info.CommitLimit
+
+
+def capture_workers(charge: float | None) -> int | None:
+    """Workers for pass 1 at commit charge ``charge``; ``None`` refuses."""
+    if charge is None:
+        return None
+    for bound, workers in CAPTURE_WORKERS_BY_CHARGE:
+        if charge <= bound:
+            return workers
+    return None
+
+
+#: AD-1391 S2b P-21a, A7: the scratch walk calls its check once whenever its
+#: count of directory entries (files and directories alike) has reached the
+#: next multiple of this, so at most this many files are measured between two
+#: calls. The work it cannot interrupt between them (each directory's listing
+#: and the metadata reads on its subdirectories) is bounded in the docstring
+#: of ``directory_bytes``.
+SCRATCH_WALK_CHECK_ENTRIES = 1_000
+
+
+def directory_bytes(path: Path, check: Callable[[], str] | None = None) -> tuple[int, str]:
+    """The bytes of every file under ``path`` and ``""``; or, when ``check``
+    returns a reason during the walk, the bytes counted so far and that reason.
+
+    AD-1391 S2b P-21a, P-25a: ``os.walk`` top down, without following links,
+    so a directory that cannot be listed, at its start or part-way, is skipped
+    as ``os.walk`` skips it. Each file's size is read fresh with ``os.lstat``:
+    a file removed during the walk is skipped (it no longer takes space), and a
+    link to a file is counted as itself. Junctions are pruned, because
+    ``os.walk`` descends them on 3.12 (its no-follow test is
+    ``os.path.islink``, which a junction fails): a link or a junction to a
+    directory is neither followed nor counted. ``check`` is called once
+    whenever the count of entries (file names and directory names alike) has
+    reached the next multiple of ``SCRATCH_WALK_CHECK_ENTRIES`` (one call,
+    however many multiples the count passed): after a directory's
+    subdirectory names are counted, and in the loop over its files, before
+    each file is measured.
+
+    The bound (A7; CPython 3.12 ``Lib/os.py:346-432``). Between two calls the
+    walk measures at most ``SCRATCH_WALK_CHECK_ENTRIES`` files and counts at
+    most ``SCRATCH_WALK_CHECK_ENTRIES`` entries plus the subdirectory names of
+    one directory (the one whose count makes the second call). Besides those
+    it does work no call can interrupt, because ``os.walk`` does it between
+    two of its yields, or the prune does it before the call: ``os.walk``
+    lists each directory whole before it yields it (one ``DirEntry.is_dir()``
+    per entry, which follows a link); the prune tests each subdirectory name
+    for a junction (``os.path.isjunction``: one ``os.lstat`` on Windows);
+    when it resumes after a directory, ``os.walk`` tests each subdirectory
+    the prune kept for a link (``os.path.islink``) before it lists the next
+    directory, so the link tests of the directory being walked at a call
+    come after that call; and it skips a directory it cannot list after one
+    attempt (the open, or the listing up to its error) and goes straight on
+    to the next. So the work between two calls grows with the widths of the
+    directories reached and with the number of pending directories that
+    cannot be listed, not only with the count.
+
+    Cost: the fresh ``lstat`` takes about 1.8 s per 30,000 files on this host
+    (measured 2026-12-02 on one directory of 30,000 files; the listing's
+    cached sizes took about 0.03 s but counted a removed file)."""
+    every = SCRATCH_WALK_CHECK_ENTRIES
+    total = 0
+    entries = 0
+    due = every
+    for root, directories, files in os.walk(path, followlinks=False):
+        entries += len(directories)
+        directories[:] = [
+            name for name in directories if not os.path.isjunction(os.path.join(root, name))
+        ]
+        if check is not None and entries >= due:
+            due = (entries // every + 1) * every
+            reason = check()
+            if reason:
+                return total, reason
+        for name in files:
+            entries += 1
+            if check is not None and entries >= due:
+                due = (entries // every + 1) * every
+                reason = check()
+                if reason:
+                    return total, reason
+            try:
+                total += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                continue
+    return total, ""
+
+
+def write_capture_hook(directory: Path) -> None:
+    """The scratch directory every captured Python process finds first on
+    ``PYTHONPATH``: ``sitecustomize.py`` and copies of the hook and the plugin."""
+    audit = capture_audit_module()
+    directory.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(_CAPTURE_AUDIT_SOURCE, directory / f"{CAPTURE_AUDIT_MODULE}.py")
+    shutil.copyfile(_CAPTURE_PLUGIN_SOURCE, directory / f"{CAPTURE_PLUGIN_MODULE}.py")
+    (directory / "sitecustomize.py").write_text(
+        '"""AD-1391 S2b: written by scripts/select_tests.py --capture-map."""\n'
+        "import os\n"
+        f"if os.environ.get({audit.RECORDS_VARIABLE!r}):\n"
+        f"    import {CAPTURE_AUDIT_MODULE}\n"
+        f"    {CAPTURE_AUDIT_MODULE}.install()\n",
+        encoding="utf-8",
+    )
+
+
+def capture_environment(
+    base: Mapping[str, str],
+    *,
+    hook_dir: Path,
+    records: Path,
+    repo_root: Path,
+    pass_name: str,
+) -> dict[str, str]:
+    """The environment of one pass's root process.
+
+    An outer capture's records directory and token, when ``base`` holds them,
+    are passed on so the inner root reports itself to the outer capture too
+    (S2b D6): a test that runs a capture does not read as an unhooked child.
+
+    ``PYTHONPATH`` is the hook directory, then ``<repo_root>/src``, then the
+    caller's own entries, as the gate's pytest environment puts the checkout's
+    ``src`` on it (``run_test_gate._pytest_subprocess_env``): the passes import
+    the checkout they measure, not the one the shared venv's editable install
+    names (S2b D13).
+    """
+    audit = capture_audit_module()
+    environment = {
+        name: value
+        for name, value in base.items()
+        if name not in _CAPTURE_DROPPED_VARIABLES
+        and not name.startswith(_CAPTURE_DROPPED_PREFIXES)
+    }
+    try:
+        outers = json.loads(base.get(audit.OUTER_VARIABLE, "") or "[]")
+    except json.JSONDecodeError:
+        outers = []
+    if not isinstance(outers, list):
+        outers = []
+    outer_records = base.get(audit.RECORDS_VARIABLE, "")
+    outer_token = base.get(audit.TOKEN_VARIABLE, "")
+    if outer_records and outer_token:
+        outers.append([outer_records, outer_token])
+    if outers:
+        environment[audit.OUTER_VARIABLE] = json.dumps(outers)
+    existing = environment.get("PYTHONPATH", "")
+    entries = [str(hook_dir), str((repo_root / "src").resolve())]
+    environment["PYTHONPATH"] = os.pathsep.join(entries + ([existing] if existing else []))
+    environment[audit.RECORDS_VARIABLE] = str(records)
+    environment[audit.ROOT_VARIABLE] = str(repo_root.resolve())
+    environment[audit.TOKEN_VARIABLE] = pass_name
+    environment.pop(audit.CONTEXT_VARIABLE, None)
+    return environment
+
+
+def capture_command(
+    *, targets: Sequence[str], rc_file: Path, workers: int | None, marker: str
+) -> list[str]:
+    """One capture pass. ``workers`` ``None`` runs it in one process (pass 2).
+    ``-o addopts=`` is mandatory: ``pyproject.toml`` sets ``-n 16``."""
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        *targets,
         "-q",
-        "-n",
-        "0",
         "-p",
         "no:randomly",
         "-p",
         "no:cacheprovider",
-        "-o",
-        "addopts=",
+        "-p",
+        CAPTURE_PLUGIN_MODULE,
+        "-m",
+        marker,
+        f"--cov={_MEASURED_SOURCE_PREFIX.rstrip('/')}",
+        f"--cov-config={rc_file}",
+        "--cov-context=test",
+        "--cov-report=",
     ]
+    command += ["-n", "0"] if workers is None else ["-n", str(workers), "--dist=loadfile"]
+    for override in CAPTURE_PYTEST_OVERRIDES:
+        command += ["-o", override]
+    return command
 
 
-def _collect_nodes(repo_root: Path, targets: Sequence[str]) -> tuple[str, ...]:
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "--collect-only",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            "-o",
-            "addopts=",
-            *targets,
-        ],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+def end_pass_tree(process: subprocess.Popen[Any], guard: Any | None) -> None:
+    """End every process of a pass and reap its root, on every return (S2b P-18c).
+
+    ``guard`` is the gate's ``_ProcessTreeGuard``, built before the root (the
+    gate's supervisor) was released to start the pass. On Windows closing it
+    closes a Job object that kills every process still in it, the pass's
+    descendants included, whether or not the root has already exited. On POSIX
+    it signals the supervisor's session (SIGTERM, SIGKILL after 5 s); the
+    supervisor ends its child's session on that signal and whenever its child
+    exits. ``guard`` ``None`` means the root was never released and started
+    nothing, so killing the root is enough."""
+    if guard is not None:
+        guard.close()
+    elif process.poll() is None:
+        process.kill()
+    try:
+        process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=30)
+
+
+@dataclass
+class _Watch:
+    """The stop rules of one capture and the peaks they saw."""
+
+    deadline: float
+    limits: CaptureLimits
+    scratch: Path
+    charge: Callable[[], float | None]
+    charge_peak: float | None = None
+    scratch_peak: int = 0
+
+    def _time_or_charge(self) -> str:
+        """The deadline's or the commit charge's reason to stop, or ``""``; the
+        charge read is kept as a peak (S2b P-21b)."""
+        charge = self.charge()
+        if charge is not None:
+            self.charge_peak = max(self.charge_peak or 0.0, charge)
+        if time.monotonic() >= self.deadline:
+            return f"the capture ran past {self.limits.timeout_seconds:.0f} s"
+        if charge is not None and charge >= self.limits.max_commit_percent:
+            return (
+                f"the commit charge reached {charge:.1f}% of the limit, at or over "
+                f"{self.limits.max_commit_percent:.1f}%"
+            )
+        return ""
+
+    def stop_reason(self) -> str:
+        # S2b P-18d, P-21b, P-25a, A7: the deadline and the commit charge are
+        # judged before the scratch directory is walked and again at each call
+        # ``directory_bytes`` makes, so a crossing during a walk is judged
+        # within at most ``SCRATCH_WALK_CHECK_ENTRIES`` file measurements plus
+        # the listings and metadata reads the walk cannot interrupt (the bound
+        # is stated in the docstring of ``directory_bytes``). A walk stopped
+        # early still records the bytes it counted, a lower bound, as the peak.
+        reason = self._time_or_charge()
+        if reason:
+            return reason
+        size, reason = directory_bytes(self.scratch, self._time_or_charge)
+        self.scratch_peak = max(self.scratch_peak, size)
+        if reason:
+            return reason
+        if size > self.limits.max_scratch_bytes:
+            return (
+                f"the scratch directory holds {size} bytes, over "
+                f"{self.limits.max_scratch_bytes}"
+            )
+        return ""
+
+
+def run_capture_pass(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    environment: Mapping[str, str],
+    log: Path,
+    watch: _Watch,
+) -> tuple[int | None, str]:
+    """Run one pass under the stop rules: its exit code and ``""``, or ``None``
+    and the rule that stopped it.
+
+    AD-1391 S2b P-18e: the rules are read before the pass starts, at every poll
+    and once more after it exits, so a pass that ends between two polls is
+    judged too. The pass runs under the gate's process supervisor
+    (``scripts/_gate_process_supervisor.py``), which waits until
+    ``run_test_gate._ProcessTreeGuard`` has contained it (on Windows, a Job
+    object) before it starts the command, so every process of the pass is
+    contained from its start. The supervisor runs on the base interpreter
+    (``sys._base_executable``, as ``multiprocessing`` does on Windows), so no
+    venv launcher starts a process before the containment, and with ``-I``, so
+    the capture's hook does not load in it and it writes no record (its child
+    inherits the capture's environment unchanged). Every return, a green one
+    included, ends the pass's whole tree (:func:`end_pass_tree`)."""
+    gate = _load_sibling("_select_tests_run_test_gate", "run_test_gate.py")
+    supervisor = Path(__file__).resolve().with_name("_gate_process_supervisor.py")
+    interpreter = getattr(sys, "_base_executable", "") or sys.executable
+    extra: dict[str, Any] = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
     )
-    nodes = [
-        line.strip()
-        for line in (completed.stdout or "").splitlines()
-        if "::" in line and not line.startswith(" ")
-    ]
-    return tuple(sorted(set(nodes)))
+    with log.open("w", encoding="utf-8") as output:
+        reason = watch.stop_reason()
+        if reason:
+            return None, reason
+        process = subprocess.Popen(
+            [interpreter, "-I", str(supervisor), "--parent-pid", str(os.getpid()), "--", *command],
+            cwd=cwd,
+            env=dict(environment),
+            stdin=subprocess.PIPE,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            encoding="ascii",
+            **extra,
+        )
+        guard: Any | None = None
+        try:
+            guard = gate._ProcessTreeGuard(process)
+            guard.release()
+            while True:
+                try:
+                    code = process.wait(timeout=watch.limits.poll_seconds)
+                except subprocess.TimeoutExpired:
+                    reason = watch.stop_reason()
+                    if reason:
+                        return None, reason
+                    continue
+                reason = watch.stop_reason()
+                return (None, reason) if reason else (code, "")
+        finally:
+            end_pass_tree(process, guard)
+
+
+def collected_nodes(records: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Node ids the capture's processes collected, and those deselected and
+    never collected (the plugin's ``collected-*.txt``: ``+`` and ``-`` lines)."""
+    collected: set[str] = set()
+    deselected: set[str] = set()
+    for path in sorted(records.glob("collected-*.txt")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("+"):
+                collected.add(line[1:])
+            elif line.startswith("-"):
+                deselected.add(line[1:])
+    return tuple(sorted(collected)), tuple(sorted(deselected - collected))
+
+
+def read_audit_records(
+    records: Path, *, passes: Sequence[str], tracked: Iterable[str], windows: bool
+) -> AuditEvidence:
+    """The open tracking and the child coverage the hook's records show.
+
+    Each ``<token>.jsonl`` is one process. Its first record is ``start``
+    (``p``: the token it inherited); a line that is not a record of that
+    process, a late ``start`` or an ``error`` record voids the evidence. The
+    flag needs Windows, no void, one root per pass, every process's children
+    equal to its spawns of programs outside ``NON_PYTHON_PROGRAMS``, and no
+    unknown parent (S2a-C1). An open resolves to a tracked data path exactly,
+    or on Windows case-insensitively; a case-insensitive name that matches
+    several is doubt for each. Reader ``""`` is doubt (S2a-C2).
+    """
+    starts: dict[str, str] = {}
+    expected: dict[str, int] = {}
+    programs: dict[str, int] = {}
+    opens: list[tuple[str, str]] = []
+    problems: list[str] = []
+    empty = 0
+    for path in sorted(records.glob("*.jsonl")):
+        token = path.stem
+        try:
+            lines = path.read_bytes().decode("ascii").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            problems.append(f"{path.name}: unreadable: {exc}")
+            continue
+        if not lines:
+            # The process died between creating its file and its first write,
+            # before its hook was added: it recorded nothing and opened nothing.
+            empty += 1
+            continue
+        for number, line in enumerate(lines, 1):
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                record = None
+            if not isinstance(record, dict) or record.get("t") != token:
+                problems.append(f"{path.name}:{number}: not a record of this process")
+                continue
+            kind = record.get("k")
+            if number == 1:
+                if kind == "start" and isinstance(record.get("p"), str):
+                    starts[token] = record["p"]
+                else:
+                    problems.append(f"{path.name}:1: the first record is not a start")
+            elif kind == "open" and isinstance(record.get("r"), str) and isinstance(
+                record.get("f"), str
+            ):
+                opens.append((record["r"], record["f"]))
+            elif kind == "spawn" and isinstance(record.get("prog"), str):
+                program = record["prog"]
+                programs[program] = programs.get(program, 0) + 1
+                if program not in NON_PYTHON_PROGRAMS:
+                    expected[token] = expected.get(token, 0) + 1
+            elif kind == "error":
+                problems.append(f"{path.name}:{number}: the audit hook failed: {record.get('x')!r}")
+            else:
+                problems.append(f"{path.name}:{number}: an unexpected record")
+    children: dict[str, int] = {}
+    for parent in starts.values():
+        children[parent] = children.get(parent, 0) + 1
+    deficits = sorted(t for t in starts if children.get(t, 0) < expected.get(t, 0))
+    surpluses = sorted(t for t in starts if children.get(t, 0) > expected.get(t, 0))
+    roots = {name: children.get(name, 0) for name in passes}
+    orphans = sorted(p for p in children if p not in starts and p not in passes)
+    cover = (
+        windows
+        and not problems
+        and all(count == 1 for count in roots.values())
+        and not deficits
+        and not surpluses
+        and not orphans
+    )
+    data = set(data_paths(tracked))
+    folded: dict[str, list[str]] = {}
+    if windows:
+        for name in data:
+            folded.setdefault(name.casefold(), []).append(name)
+    readers: dict[str, set[str]] = {}
+    doubt: set[str] = set()
+    unresolved = ambiguous = 0
+    for reader, relative in opens:
+        if relative in data:
+            names = [relative]
+        elif windows:
+            names = folded.get(relative.casefold(), [])
+        else:
+            names = []
+        if not names:
+            unresolved += 1
+            continue
+        if len(names) > 1:
+            ambiguous += 1
+            doubt.update(names)
+            continue
+        if reader:
+            readers.setdefault(names[0], set()).add(reader)
+        else:
+            doubt.add(names[0])
+    collected, deselected = collected_nodes(records)
+    void = bool(problems)
+    census = {
+        "record_files": len(list(records.glob("*.jsonl"))),
+        "empty_record_files": empty,
+        "starts": len(starts),
+        "opens": len(opens),
+        "unresolved_opens": unresolved,
+        "ambiguous_opens": ambiguous,
+        "spawns": sum(programs.values()),
+        "programs": dict(sorted(programs.items())),
+        "roots": roots,
+        "deficit_tokens": len(deficits),
+        "surplus_tokens": len(surpluses),
+        "orphan_parents": len(orphans),
+        "problem_count": len(problems),
+        "problems": problems[:20],
+        "cover_children": cover,
+        "collected": len(collected),
+        "deselected_never_run": len(deselected),
+    }
+    return AuditEvidence(
+        data_readers=None
+        if void
+        else {path: tuple(sorted(found)) for path, found in sorted(readers.items())},
+        data_doubt=() if void else tuple(sorted(doubt)),
+        cover_children=cover,
+        collected=collected,
+        deselected=deselected,
+        census=census,
+    )
+
+
+def contexts_from_coverage(
+    data_file: Path, repo_root: Path
+) -> tuple[dict[str, set[str]], set[str]]:
+    """A pass's contexts (dotted test names) and its measured ``src/probos`` files.
+
+    Coverage is asked by the file name it recorded; only the name written into
+    the map is normalised (AD-1391 S1c1-F4: on Windows the recorded name holds
+    ``\\``, and coverage finds a name by exact key). A context is
+    ``<node id>|<phase>`` (``--cov-context=test``); the empty context, import
+    time, names no test and is dropped.
+    """
+    import coverage
+
+    data = coverage.CoverageData(basename=str(data_file))
+    data.read()
+    root = repo_root.resolve()
+    contexts: dict[str, set[str]] = {}
+    measured: set[str] = set()
+    for raw in data.measured_files():
+        name = raw.replace("\\", "/")
+        if Path(raw).is_absolute():
+            try:
+                name = Path(raw).resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue
+        if not name.startswith(_MEASURED_SOURCE_PREFIX):
+            continue
+        measured.add(name)
+        for found in (data.contexts_by_lineno(raw) or {}).values():
+            for context in found:
+                node, separator, _phase = context.rpartition("|")
+                dotted = context_for_node(node) if separator else None
+                if dotted is not None:
+                    contexts.setdefault(dotted, set()).add(name)
+    return contexts, measured
+
+
+def _capture_pass(
+    name: str,
+    *,
+    targets: Sequence[str],
+    workers: int | None,
+    marker: str,
+    scratch: Path,
+    hook_dir: Path,
+    records: Path,
+    repo_root: Path,
+    watch: _Watch,
+) -> dict[str, Any]:
+    """Run one pass; its figures, with its coverage data file under ``data_file``."""
+    data_file = scratch / f"{name}.coverage"
+    rc_file = scratch / f"{name}.coveragerc"
+    rc_file.write_text(
+        "[run]\n"
+        "branch = False\n"
+        "relative_files = True\n"
+        f"data_file = {data_file.as_posix()}\n",
+        encoding="utf-8",
+    )
+    begun = time.monotonic()
+    code, stopped = run_capture_pass(
+        capture_command(targets=targets, rc_file=rc_file, workers=workers, marker=marker),
+        cwd=repo_root,
+        environment=capture_environment(
+            os.environ, hook_dir=hook_dir, records=records, repo_root=repo_root, pass_name=name
+        ),
+        log=scratch / f"{name}.log",
+        watch=watch,
+    )
+    return {
+        "name": name,
+        "workers": workers,
+        "targets": len(targets),
+        "exit_code": code,
+        "stopped": stopped,
+        "seconds": round(time.monotonic() - begun, 1),
+        "data_file": data_file.as_posix(),
+    }
+
+
+def _pass_problem(figures: Mapping[str, Any]) -> str:
+    if figures["stopped"]:
+        return f"{CAPTURE_STOPPED_PREFIX}{figures['name']}: {figures['stopped']}"
+    if figures["exit_code"] != 0:
+        return (
+            f"instrumented run exited {figures['exit_code']} in {figures['name']}; "
+            "a map captured from a red tree is not usable"
+        )
+    return ""
+
+
+#: AD-1391 S2b P-16: a pass's log is kept beside the census, whole up to this
+#: many bytes; a longer log keeps its first ``PASS_LOG_HEAD_BYTES`` and its last
+#: bytes up to the bound, where pytest's short test summary names every failed
+#: node. Diagnostic only: no figure is read from it.
+PASS_LOG_KEPT_BYTES = 262_144
+PASS_LOG_HEAD_BYTES = 16_384
+
+
+def keep_pass_log(log: Path, kept: Path) -> str | None:
+    """Copy ``log`` to ``kept``, cut to ``PASS_LOG_KEPT_BYTES``: the kept path,
+    or ``None`` when it could not be kept (an ``OSError``, reported on stderr;
+    the capture's outcome never depends on it)."""
+    try:
+        with log.open("rb") as source:
+            size = source.seek(0, os.SEEK_END)
+            source.seek(0)
+            if size <= PASS_LOG_KEPT_BYTES:
+                body = source.read()
+            else:
+                head = source.read(PASS_LOG_HEAD_BYTES)
+                tail_bytes = PASS_LOG_KEPT_BYTES - PASS_LOG_HEAD_BYTES
+                source.seek(size - tail_bytes)
+                omitted = size - PASS_LOG_KEPT_BYTES
+                body = head + f"\n[... {omitted} bytes omitted ...]\n".encode("ascii") + source.read()
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(body)
+    except OSError as exc:
+        print(f"select_tests: the pass log {log} was not kept at {kept}: {exc}", file=sys.stderr)
+        return None
+    return kept.as_posix()
+
+
+def checkout_change(repo_root: Path, *, head: str, tree: str) -> str:
+    """Why ``repo_root`` is no longer the checkout a capture began on, or ``""``.
+
+    AD-1391 S2b P-18f: a map declares ``head`` as its base, and every staleness
+    rule trusts that, so a capture after which HEAD has moved, or a tracked file
+    differs from HEAD, writes no map. A change made and undone while the
+    capture ran is not seen (S2b-R4)."""
+    now_head, now_tree = head_identity(repo_root)
+    if (now_head, now_tree) != (head, tree):
+        return (
+            f"the checkout moved during the capture: HEAD was {head[:12]} and is now "
+            f"{(now_head or 'unresolvable')[:12]}; a map would declare the wrong base"
+        )
+    dirty = _git(repo_root, "status", "--porcelain=v1", "--untracked-files=no")
+    if dirty is None or dirty.returncode != 0:
+        return "the checkout could not be rechecked after the capture: git could not report worktree status"
+    if dirty.stdout.strip():
+        first = dirty.stdout.strip().splitlines()[0].strip()
+        return (
+            f"the checkout changed during the capture: git status reports {first!r}; "
+            "a map would describe content no commit holds"
+        )
+    return ""
 
 
 def capture_map(
-    *, repo_root: Path, targets: Sequence[str], output: Path | None
+    *,
+    repo_root: Path,
+    targets: Sequence[str],
+    output: Path | None,
+    census: Path | None = None,
+    workers: int | None = None,
+    limits: CaptureLimits | None = None,
+    charge: Callable[[], float | None] = commit_charge_percent,
 ) -> tuple[Path | None, list[str]]:
-    """Run the instrumented suite out of band and write a map.
+    """Run the instrumented suite out of band, in two passes, and write a map.
 
     **Never invoked by ``run_test_gate.py``.** Coverage instrumentation measured
     1.74x on a 466-node subset, which extrapolates to roughly +11 minutes on
     release authority; putting an acceleration tool on the critical path of the
     frozen gate is the exact boundary AD-1270f draws.
 
-    ``tests`` must be inside the coverage ``source``: ``dynamic_context =
-    test_function`` only labels a context when the *measured* frame is a test
-    function, so restricting ``source`` to ``src/probos`` yields zero contexts.
-    Measured on this tree -- 0 contexts with ``source = src/probos``, 202 with
-    ``source = src/probos,tests``.
+    AD-1391 S2b (#1968): pass 1 runs every test not marked ``process_timing``
+    on ``workers`` xdist workers (without a count, :func:`capture_workers` reads
+    the commit charge); pass 2 runs the marked tests in one process, as the
+    gate's serial pass does. Both run under ``--cov-context=test`` with the
+    audit hook in every Python process that keeps the capture's environment,
+    and under the stop rules of ``limits``. ``census``, when given, receives
+    the capture's figures on every outcome (S2b section 9), and each pass that
+    ran leaves its log beside it as ``<census stem>-<pass>.log``, cut by
+    :func:`keep_pass_log` (S2b P-16): a red or stopped pass names its nodes.
     """
-    try:
-        import coverage
-    except ImportError:
-        return None, ["coverage is not installed; cannot capture a test map"]
+    limits = limits or CaptureLimits()
+    started = time.monotonic()
+    figures: dict[str, Any] = {"started_at": _utc_now(), "targets": list(targets)}
+    watches: list[_Watch] = []
 
-    head = _git_text(repo_root, "rev-parse", "HEAD")
-    head_tree = _git_text(repo_root, "rev-parse", "HEAD^{tree}")
+    def finish(destination: Path | None, errors: list[str]) -> tuple[Path | None, list[str]]:
+        figures["seconds_total"] = round(time.monotonic() - started, 1)
+        if watches:
+            figures["charge_peak"] = watches[0].charge_peak
+            figures["scratch_peak_bytes"] = watches[0].scratch_peak
+        figures["errors"] = list(errors)
+        figures["map"] = None if destination is None else destination.as_posix()
+        if census is not None:
+            census.parent.mkdir(parents=True, exist_ok=True)
+            census.write_text(json.dumps(figures, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return destination, errors
+
+    try:
+        import coverage  # noqa: F401
+    except ImportError:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}coverage is not installed"])
+    head, head_tree = head_identity(repo_root)
     if head is None or head_tree is None:
-        return None, ["git could not resolve HEAD; refusing to capture an unbound map"]
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not resolve HEAD"])
     # The map is measured against the working tree but declares HEAD as its
     # base, and every staleness rule trusts that binding. Capturing on a dirty
     # tree would produce a map that passes validation while describing content
     # no commit contains -- undetectable afterwards, so it is refused here.
     dirty = _git(repo_root, "status", "--porcelain=v1", "--untracked-files=no")
     if dirty is None or dirty.returncode != 0:
-        return None, ["git could not report worktree status; refusing to capture"]
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not report worktree status"])
     if dirty.stdout.strip():
-        return None, [
-            "refusing to capture a map on a dirty tree: the map would declare "
-            f"base_commit {head[:12]} while measuring uncommitted content. "
-            "Capture at a known-green commit."
-        ]
-
-    errors: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="probos-testmap-") as scratch:
-        scratch_dir = Path(scratch)
-        data_file = scratch_dir / "cov.data"
-        rc_file = scratch_dir / "coveragerc"
-        rc_file.write_text(
-            "[run]\n"
-            "branch = False\n"
-            "source = src/probos,tests\n"
-            "relative_files = True\n"
-            f"data_file = {data_file.as_posix()}\n"
-            "dynamic_context = test_function\n",
-            encoding="utf-8",
-        )
-        completed = subprocess.run(
+        return finish(
+            None,
             [
-                sys.executable,
-                "-m",
-                "coverage",
-                "run",
-                f"--rcfile={rc_file}",
-                "-m",
-                "pytest",
-                *targets,
-                *_pytest_base_command(),
+                f"{CAPTURE_REFUSED_PREFIX}a map captured on a dirty tree would declare "
+                f"base_commit {head[:12]} while measuring uncommitted content. "
+                "Capture at a known-green commit."
             ],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
         )
-        if completed.returncode != 0:
-            errors.append(
-                "instrumented run exited "
-                f"{completed.returncode}; a map captured from a red tree is not usable"
-            )
-            return None, errors
-
-        data = coverage.CoverageData(basename=str(data_file))
-        data.read()
-        measured = sorted(
-            name.replace("\\", "/")
-            for name in data.measured_files()
-            if name.replace("\\", "/").startswith(_MEASURED_SOURCE_PREFIX)
+    tracked = tracked_files(repo_root)
+    if tracked is None:
+        return finish(None, [f"{CAPTURE_REFUSED_PREFIX}git could not list the tracked files"])
+    before = charge()
+    chosen = workers if workers is not None else capture_workers(before)
+    figures.update(commit=head, tree=head_tree, charge_before=before, workers=chosen)
+    if chosen is None:
+        return finish(
+            None,
+            [
+                f"{CAPTURE_REFUSED_PREFIX}the commit charge before the capture is "
+                f"{'unreadable' if before is None else f'{before:.1f}%'}, above every "
+                "bound of CAPTURE_WORKERS_BY_CHARGE"
+            ],
         )
-        contexts: dict[str, list[str]] = {}
-        for name in measured:
-            for found in data.contexts_by_lineno(name).values():
-                for context in found:
-                    if context:
-                        contexts.setdefault(context, []).append(name)
-        payload_contexts = {
-            context: sorted(set(files)) for context, files in contexts.items()
+    with tempfile.TemporaryDirectory(
+        prefix="probos-testmap-", ignore_cleanup_errors=True
+    ) as scratch:
+        scratch_dir = Path(scratch)
+        hook_dir = scratch_dir / "hook"
+        records = scratch_dir / "records"
+        records.mkdir()
+        write_capture_hook(hook_dir)
+        watch = _Watch(
+            deadline=started + limits.timeout_seconds,
+            limits=limits,
+            scratch=scratch_dir,
+            charge=charge,
+        )
+        watches.append(watch)
+        shared = {
+            "scratch": scratch_dir,
+            "hook_dir": hook_dir,
+            "records": records,
+            "repo_root": repo_root,
+            "watch": watch,
         }
+        def kept(item: dict[str, Any]) -> dict[str, Any]:
+            # S2b P-16: the log ``_capture_pass`` wrote to ``<scratch>/<name>.log``
+            # is copied beside the census on every outcome, before the scratch
+            # directory is deleted; after the pass's figures are taken.
+            item["log"] = (
+                None
+                if census is None
+                else keep_pass_log(
+                    scratch_dir / f"{item['name']}.log",
+                    census.with_name(f"{census.stem}-{item['name']}.log"),
+                )
+            )
+            return item
 
-    collected = _collect_nodes(repo_root, targets)
-    covered_contexts = set(payload_contexts)
-    uncontexted = sorted(
-        node
-        for node in collected
-        if (context_for_node(node) or "") not in covered_contexts
-    )
-
-    destination = output or (
-        _DEFAULT_ARTIFACT_DIR / f"testmap-{head_tree[:12]}.json"
-    )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(
-        json.dumps(
-            {
-                "schema_version": SCHEMA_VERSION,
-                "selector_version": SELECTOR_VERSION,
-                "map_version": MAP_VERSION,
-                "base_commit": head,
-                "base_tree": head_tree,
-                "targets": list(targets),
-                "measured_files": measured,
-                "contexts": payload_contexts,
-                "uncontexted_tests": uncontexted,
-            },
-            indent=2,
-            sort_keys=True,
+        passes = [
+            kept(
+                _capture_pass(
+                    CAPTURE_PASSES[0],
+                    targets=list(targets),
+                    workers=chosen,
+                    marker=f"not {CAPTURE_SERIAL_MARKER}",
+                    **shared,
+                )
+            )
+        ]
+        figures["passes"] = passes
+        problem = _pass_problem(passes[-1])
+        if problem:
+            return finish(None, [problem])
+        _, marked = collected_nodes(records)
+        marked_files = sorted({node.split("::", 1)[0] for node in marked})
+        if marked_files:
+            passes.append(
+                kept(
+                    _capture_pass(
+                        CAPTURE_PASSES[1],
+                        targets=marked_files,
+                        workers=None,
+                        marker=CAPTURE_SERIAL_MARKER,
+                        **shared,
+                    )
+                )
+            )
+            problem = _pass_problem(passes[-1])
+            if problem:
+                return finish(None, [problem])
+        contexts: dict[str, set[str]] = {}
+        measured: set[str] = set()
+        for item in passes:
+            found, names = contexts_from_coverage(Path(item["data_file"]), repo_root)
+            measured |= names
+            for context, files in found.items():
+                contexts.setdefault(context, set()).update(files)
+        evidence = read_audit_records(
+            records,
+            passes=[item["name"] for item in passes],
+            tracked=tracked,
+            windows=sys.platform == "win32",
         )
-        + "\n",
-        encoding="utf-8",
+        figures["audit"] = evidence.census
+        # S2b P-18g, P-21c: the stop rules hold through the analysis too (it
+        # runs in this process and cannot be interrupted, so a capture past a
+        # limit here writes no map). They are judged here, right after the
+        # analysis and before the scratch directory is deleted, so the scratch
+        # rule walks the directory the passes filled and no rule is read
+        # during its deletion.
+        late = watch.stop_reason()
+        if late:
+            return finish(None, [f"{CAPTURE_STOPPED_PREFIX}after the analysis: {late}"])
+    # The checkout must still be the one the passes measured; this needs no
+    # scratch directory.
+    moved = checkout_change(repo_root, head=head, tree=head_tree)
+    if moved:
+        return finish(None, [moved])
+    if not evidence.collected:
+        return finish(None, ["the capture collected no test node"])
+    if not contexts:
+        return finish(None, ["the capture recorded no test context: no test ran a measured line"])
+    uncontexted = sorted(
+        node for node in evidence.collected if (context_for_node(node) or "") not in contexts
     )
-    return destination, errors
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "selector_version": SELECTOR_VERSION,
+        "map_version": MAP_VERSION,
+        "base_commit": head,
+        "base_tree": head_tree,
+        "targets": list(targets),
+        "measured_files": sorted(measured),
+        "contexts": {context: sorted(files) for context, files in sorted(contexts.items())},
+        "uncontexted_tests": uncontexted,
+        "data_doubt": list(evidence.data_doubt),
+        "data_readers_cover_children": evidence.cover_children,
+    }
+    if evidence.data_readers is not None:
+        payload["data_readers"] = {
+            path: list(files) for path, files in evidence.data_readers.items()
+        }
+    destination = output or (_DEFAULT_ARTIFACT_DIR / f"testmap-{head_tree[:12]}.json")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    figures["map_bytes"] = destination.stat().st_size
+    figures["counts"] = {
+        "contexts": len(contexts),
+        "measured_files": len(measured),
+        "collected": len(evidence.collected),
+        "uncontexted_tests": len(uncontexted),
+        "data_readers_paths": len(evidence.data_readers or {}),
+        "data_reader_pairs": sum(len(files) for files in (evidence.data_readers or {}).values()),
+        "data_doubt_paths": len(evidence.data_doubt),
+    }
+    return finish(destination, [])
+
+
+# ---------------------------------------------------------------------------
+# The host store, read through its vouch (AD-1391 S2b)
+# ---------------------------------------------------------------------------
+
+
+def default_map_store(environ: Mapping[str, str]) -> Path | None:
+    """``%LOCALAPPDATA%/ProbOS-gate/maps``; ``None`` when ``LOCALAPPDATA`` is unset."""
+    local = environ.get("LOCALAPPDATA")
+    return Path(local).joinpath(*MAP_STORE_PARTS) if local else None
+
+
+def _is_zero(value: object) -> bool:
+    return type(value) is int and value == 0
+
+
+def receipt_problems(receipt: Path, *, commit: str, tree: str) -> list[str]:
+    """Why ``receipt`` is not a green full-gate receipt of ``commit`` and ``tree``
+    (``run_test_gate._write_success_receipt``'s schema 1); ``[]`` when it is."""
+    try:
+        data = receipt.read_bytes()
+    except OSError as exc:
+        return [f"{receipt}: unreadable receipt: {exc}"]
+    return receipt_bytes_problems(data, receipt=receipt, commit=commit, tree=tree)
+
+
+def receipt_bytes_problems(data: bytes, *, receipt: Path, commit: str, tree: str) -> list[str]:
+    """:func:`receipt_problems` for bytes already read from ``receipt`` (S2b
+    P-22b, D21): a caller that hashes a receipt judges the same bytes."""
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"{receipt}: unreadable receipt: {exc}"]
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return [f"{receipt}: not a schema-1 full-gate receipt"]
+    status = payload.get("status")
+    identity = payload.get("tree")
+    if not isinstance(status, dict) or not isinstance(identity, dict):
+        return [f"{receipt}: the receipt has no status or tree block"]
+    problems: list[str] = []
+    if not (_is_zero(status.get("wrapper_exit_code")) and _is_zero(status.get("pytest_exit_code"))):
+        problems.append(f"{receipt}: the receipt is not green")
+    if status.get("preflight_only") is not False:
+        problems.append(f"{receipt}: the receipt is preflight-only")
+    if identity.get("head") != commit:
+        problems.append(f"{receipt}: the receipt is for commit {identity.get('head')!r}, not {commit}")
+    if identity.get("head_tree") != tree:
+        problems.append(f"{receipt}: the receipt is for tree {identity.get('head_tree')!r}, not {tree}")
+    return problems
+
+
+def _is_moment(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+#: The vouch's fields and what each must be.
+_VOUCH_FIELDS: dict[str, Callable[[object], bool]] = {
+    "schema_version": lambda value: type(value) is int and value == VOUCH_SCHEMA_VERSION,
+    "map": lambda value: isinstance(value, str) and bool(STORED_MAP_NAME.fullmatch(value)),
+    "map_sha256": lambda value: isinstance(value, str) and bool(_SHA256_TEXT.fullmatch(value)),
+    "commit": lambda value: isinstance(value, str) and bool(_OBJECT_ID.fullmatch(value)),
+    "tree": lambda value: isinstance(value, str) and bool(_OBJECT_ID.fullmatch(value)),
+    "receipt": lambda value: isinstance(value, str) and Path(value).is_absolute(),
+    "receipt_sha256": lambda value: isinstance(value, str) and bool(_SHA256_TEXT.fullmatch(value)),
+    "captured_at": _is_moment,
+    "vouched_at": _is_moment,
+}
+
+
+def read_vouch(store: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    """The store's vouch and every field that is missing or invalid."""
+    path = store / VOUCH_NAME
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, [f"{path}: no readable vouch: {exc}"]
+    if not isinstance(payload, dict):
+        return None, [f"{path}: the vouch is not a JSON object"]
+    problems = [
+        f"{path}: {name} is missing or invalid"
+        for name, valid in _VOUCH_FIELDS.items()
+        if not valid(payload.get(name))
+    ]
+    return payload, problems
+
+
+def vouched_map_bytes(store: Path, vouch: Mapping[str, Any]) -> tuple[bytes | None, list[str]]:
+    """The vouched map's bytes, and why they or the vouched receipt no longer
+    match the vouch, or the receipt is no longer a green receipt of the
+    vouched commit and tree; the bytes are ``None`` when the map cannot be read.
+
+    AD-1391 S2b P-22c (D21): each file is read once. The map's digest is taken
+    from the bytes returned, which the caller parses; the receipt's digest and
+    its verdict are taken from one read too. So the bytes used are the bytes
+    checked, whatever replaces either file meanwhile."""
+    problems: list[str] = []
+    map_path = store / vouch["map"]
+    map_data: bytes | None = None
+    try:
+        map_data = map_path.read_bytes()
+    except OSError as exc:
+        problems.append(f"{map_path}: unreadable map: {exc}")
+    else:
+        if _sha256(map_data) != vouch["map_sha256"]:
+            problems.append(f"{map_path}: the map is not the vouched one")
+    receipt = Path(vouch["receipt"])
+    try:
+        receipt_data = receipt.read_bytes()
+    except OSError as exc:
+        problems.append(f"{receipt}: unreadable receipt: {exc}")
+    else:
+        if _sha256(receipt_data) != vouch["receipt_sha256"]:
+            problems.append(f"{receipt}: the receipt is not the vouched one")
+        problems.extend(
+            receipt_bytes_problems(
+                receipt_data, receipt=receipt, commit=vouch["commit"], tree=vouch["tree"]
+            )
+        )
+    return map_data, problems
+
+
+def vouch_problems(store: Path, vouch: Mapping[str, Any]) -> list[str]:
+    """Whether the vouched map and receipt are still the bytes the vouch names,
+    and the receipt still a green receipt of the vouched commit and tree."""
+    return vouched_map_bytes(store, vouch)[1]
+
+
+def load_vouched_map(
+    store: Path, *, now: datetime
+) -> tuple[TestMap | None, list[str], Path | None]:
+    """The store's vouched map, with the problems that refuse it and its path.
+
+    Every binding is checked again: the map's and the receipt's bytes, the
+    receipt's verdict and identity, the map's own base, and the vouch's age:
+    a vouch older than ``MAP_FRESH_FOR``, or later than ``now``, is refused.
+    """
+    vouch, problems = read_vouch(store)
+    if vouch is None or problems:
+        return None, problems, None
+    map_path = store / vouch["map"]
+    # S2b P-22d (D21): the map is read once; its digest is checked and the
+    # same bytes are parsed, so a file replaced after the check is never read.
+    map_data, problems = vouched_map_bytes(store, vouch)
+    vouched_at = datetime.fromisoformat(vouch["vouched_at"])
+    age = now - vouched_at
+    if age < timedelta(0):
+        problems.append(f"{map_path}: vouched at {vouch['vouched_at']}, after now")
+    elif age > MAP_FRESH_FOR:
+        problems.append(
+            f"{map_path}: last vouched at {vouch['vouched_at']}, more than "
+            f"{MAP_FRESH_FOR.total_seconds() / 3600:g} h ago"
+        )
+    if problems or map_data is None:
+        return None, problems, map_path
+    test_map, errors = parse_map(map_data, map_path)
+    if test_map is None:
+        return None, errors, map_path
+    if (test_map.base_commit, test_map.base_tree) != (vouch["commit"], vouch["tree"]):
+        return (
+            None,
+            [f"{map_path}: the map's base {test_map.base_commit} is not the vouched commit {vouch['commit']}"],
+            map_path,
+        )
+    return test_map, [], map_path
 
 
 # ---------------------------------------------------------------------------
@@ -2941,11 +4020,9 @@ def _critical_path_line(busy: dict[str, Any] | None) -> str:
 def _resolve_inputs(
     args: argparse.Namespace, repo_root: Path
 ) -> tuple[Path | None, Path | None]:
-    map_path = (
-        Path(args.map)
-        if args.map
-        else latest_artifact(_DEFAULT_ARTIFACT_DIR, "testmap-*.json")
-    )
+    # AD-1391 S2b: without --map the map comes from the host store, through
+    # its vouch (main); a newest file under logs/gates is no longer evidence.
+    map_path = Path(args.map) if args.map else None
     collection_path = (
         Path(args.collection)
         if args.collection
@@ -3025,6 +4102,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--output", metavar="PATH", help="--capture-map destination")
     parser.add_argument(
+        "--census", metavar="PATH", help="--capture-map: write the capture's figures here"
+    )
+    parser.add_argument(
+        "--capture-workers",
+        type=int,
+        metavar="N",
+        help="--capture-map: pass-1 workers (default: by the commit charge)",
+    )
+    parser.add_argument(
+        "--map-store",
+        metavar="PATH",
+        help="vouched map store for --select (default %%LOCALAPPDATA%%/ProbOS-gate/maps)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="with --shadow, compute everything and write nothing",
@@ -3084,13 +4175,35 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.capture_map:
         targets = args.target or ["tests"]
-        destination, errors = capture_map(
-            repo_root=repo_root, targets=targets, output=Path(args.output) if args.output else None
+        lock_path = gate_lock_path(repo_root)
+        if lock_path is None:
+            print("  - git could not name the gate lock; refusing to capture", file=sys.stderr)
+            return 1
+        # AD-1391 S2b: a capture is a full instrumented run; it holds the gate
+        # lock so no gate starts beside it.
+        gate_lock = _load_sibling("_select_tests_run_test_gate", "run_test_gate.py").GateLock(
+            lock_path
         )
+        try:
+            gate_lock.__enter__()
+        except RuntimeError as exc:
+            print(f"  - the gate lock is held: {exc}", file=sys.stderr)
+            return EXIT_LOCK_HELD
+        try:
+            destination, errors = capture_map(
+                repo_root=repo_root,
+                targets=targets,
+                output=Path(args.output) if args.output else None,
+                census=Path(args.census) if args.census else None,
+                workers=args.capture_workers,
+            )
+        finally:
+            gate_lock.__exit__(None, None, None)
         for problem in errors:
             print(f"  - {problem}", file=sys.stderr)
         if destination is None:
-            return 1
+            stopped = bool(errors) and errors[0].startswith(CAPTURE_STOPPED_PREFIX)
+            return EXIT_CAPTURE_STOPPED if stopped else 1
         print(f"wrote {_relative_posix(destination, repo_root)}")
         return 0
 
@@ -3110,10 +4223,16 @@ def main(argv: list[str] | None = None) -> int:
 
     test_map: TestMap | None = None
     map_errors: list[str] = []
-    if map_path is None:
-        map_errors = ["no test map found; run --capture-map at a known-green commit"]
-    else:
+    if map_path is not None:
         test_map, map_errors = load_map(map_path)
+    else:
+        store = Path(args.map_store) if args.map_store else default_map_store(os.environ)
+        if store is None:
+            map_errors = ["no test map: LOCALAPPDATA is not set; pass --map-store or --map"]
+        else:
+            test_map, map_errors, map_path = load_vouched_map(
+                store, now=datetime.now(timezone.utc)
+            )
 
     result = select(
         repo_root=repo_root,

@@ -2364,6 +2364,33 @@ def _execute_phase(
     return exit_code
 
 
+# AD-1391 P2a (#1968): the nightly bisect runs the failing test files outside the wrapper, under the
+# wrapper's own rules. These public names stand over the private ones, so a test that patches a
+# private name governs both, and no caller reaches a private name across the module boundary.
+PYTEST_CONFIG_OVERRIDES: tuple[str, ...] = _PYTEST_CONFIG_OVERRIDES
+
+
+def subprocess_env(repo_root: Path) -> dict[str, str]:
+    """The environment the wrapper gives a command in ``repo_root``: its ``src`` on ``PYTHONPATH``,
+    pytest's control variables and ``PYTHONHOME`` removed, bytecode and the user site off."""
+    return _subprocess_env(repo_root)
+
+
+def running_pytest_processes() -> list[str]:
+    """The admission check's census: every pytest process on the host but this one."""
+    return _running_pytest_processes()
+
+
+def temp_volume() -> str:
+    """BF-1006: the volume of the TEMP directory a child process inherits."""
+    return _volume_of(tempfile.gettempdir())
+
+
+def terminate_process_tree(process: subprocess.Popen[Any]) -> None:
+    """End ``process`` and every descendant, as the wrapper ends its own commands."""
+    _terminate_process_tree(process)
+
+
 def _parse_args(arguments: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--label", default="gate")

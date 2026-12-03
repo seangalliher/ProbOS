@@ -655,7 +655,9 @@ def test_no_changed_path_reads_as_neutral_without_evidence(
     map's open-tracking evidence shows nothing opens, and that no tracked
     ``.py`` file names, is neutral. It appears in ``details`` as ``neutral:``,
     never silently, and only with that evidence: without it the same path is
-    ``data-unmapped``.
+    ``data-unmapped``. AD-1391 S2b (S2a-C3): only for a path present at the
+    map's base; a path added after it is ``data-unmapped`` even with that
+    evidence, because the capture could not have seen a test open it.
     """
     repo, head = _make_repo(tmp_path)
     (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
@@ -673,13 +675,15 @@ def test_no_changed_path_reads_as_neutral_without_evidence(
     assert not any("src/probos/alpha.py resolved" in d for d in result.details)
     assert result.nodes == result.full_nodes
 
-    # The one recorded exception (AD-1391 S1b).
-    _git(repo, "checkout", "--", "src/probos/movable.py")
-    (repo / "notes").mkdir()
-    (repo / "notes" / "plan.txt").write_text("plan\n", encoding="utf-8")
-    _git(repo, "add", "notes/plan.txt")
+    # The one recorded exception (AD-1391 S1b). AD-1391 S2b (S2a-C3): the path
+    # is in the map's base (main gained it before the capture), and the change
+    # edits it.
+    _git(repo, "checkout", "--", "src/probos/alpha.py", "src/probos/movable.py")
+    planned = _advance_main(repo, "notes/plan.txt", "plan\n")
+    (repo / "src" / "probos" / "alpha.py").write_text("VALUE = 40\n", encoding="utf-8")
+    (repo / "notes" / "plan.txt").write_text("plan, revised\n", encoding="utf-8")
     with_evidence = _select(
-        selector, repo, _map(selector, repo, head, data_readers={})
+        selector, repo, _map(selector, repo, planned, data_readers={})
     )
     assert with_evidence.changed_paths == ("notes/plan.txt", "src/probos/alpha.py")
     assert with_evidence.verdict == "selected"
@@ -687,9 +691,30 @@ def test_no_changed_path_reads_as_neutral_without_evidence(
         "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
         "and no tracked .py file names it"
     ]
-    without_evidence = _select(selector, repo, _map(selector, repo, head))
+    without_evidence = _select(selector, repo, _map(selector, repo, planned))
     assert without_evidence.verdict == "fail-broad"
     assert without_evidence.reasons == ("data-unmapped",)
+
+    # AD-1391 S2b (S2a-C3): a path added after the map's base is never
+    # neutral, even with the evidence; the path present at the base still is.
+    (repo / "notes" / "fresh.txt").write_text("fresh\n", encoding="utf-8")
+    _git(repo, "add", "notes/fresh.txt")
+    added = _select(selector, repo, _map(selector, repo, planned, data_readers={}))
+    assert added.changed_paths == (
+        "notes/fresh.txt",
+        "notes/plan.txt",
+        "src/probos/alpha.py",
+    )
+    assert added.verdict == "fail-broad"
+    assert added.reasons == ("data-unmapped",)
+    assert [d for d in added.details if d.startswith("data-unmapped: ")] == [
+        "data-unmapped: notes/fresh.txt: absent at the map's base, so its open "
+        "tracking cannot show that no test opens it"
+    ]
+    assert [d for d in added.details if d.startswith("neutral: ")] == [
+        "neutral: notes/plan.txt: open-tracking evidence shows no test opens it "
+        "and no tracked .py file names it"
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -857,11 +882,24 @@ def test_a_renamed_data_file_goes_through_rule_3_on_both_sides(
     selector: ModuleType, tmp_path: Path
 ) -> None:
     """The test names the old path and nothing names the new one: with
-    open-tracking evidence the new side is neutral, never ``change-renamed``."""
-    repo, head = _make_data_repo(tmp_path, test_names_it=True)
+    open-tracking evidence the new side is neutral, never ``change-renamed``.
+
+    AD-1391 S2b (S2a-C3): the new side is neutral only when it is in the
+    map's base. The map is captured while main holds ``data/catalog-v2.json``;
+    main then removes it, and the change renames the catalog onto it. Against
+    a map captured after the removal the same rename fails broad with
+    ``data-unmapped``, still never ``change-renamed``."""
+    repo, _ = _make_data_repo(tmp_path, test_names_it=True)
+    captured = _advance_main(repo, "data/catalog-v2.json", '{"catalog": 0}\n')
+    (repo / "data" / "catalog-v2.json").unlink()
+    _git(repo, "add", "-A")
+    removed = _commit(repo, "main removes the old v2 catalog")
+    _git(repo, "update-ref", "refs/remotes/origin/main", removed)
     _git(repo, "mv", "data/catalog.json", "data/catalog-v2.json")
     _commit(repo, "rename the catalog")
-    result = _select(selector, repo, _map(selector, repo, head, data_readers={}))
+    result = _select(
+        selector, repo, _map(selector, repo, captured, data_readers={})
+    )
     assert [
         (entry.status, entry.old_path, entry.path) for entry in result.changed
     ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
@@ -871,6 +909,19 @@ def test_a_renamed_data_file_goes_through_rule_3_on_both_sides(
         "neutral: data/catalog-v2.json: open-tracking evidence shows no test "
         "opens it and no tracked .py file names it"
     ) in result.details
+
+    # AD-1391 S2b (S2a-C3): absent at the map's base, the new side is
+    # data-unmapped; the rename still goes through rule 3.
+    absent = _select(selector, repo, _map(selector, repo, removed, data_readers={}))
+    assert [
+        (entry.status, entry.old_path, entry.path) for entry in absent.changed
+    ] == [("R", "data/catalog.json", "data/catalog-v2.json")]
+    assert absent.verdict == "fail-broad"
+    assert absent.reasons == ("data-unmapped",)
+    assert (
+        "data-unmapped: data/catalog-v2.json: absent at the map's base, so its "
+        "open tracking cannot show that no test opens it"
+    ) in absent.details
 
 
 def test_a_python_file_renamed_to_data_still_fires_change_renamed(
@@ -3758,14 +3809,18 @@ def test_capture_map_accepts_a_clean_tree_far_enough_to_run(
     """The dirty-tree guard is a real gate, not a permanent refusal."""
     repo, _ = _make_repo(tmp_path)
     destination, errors = selector.capture_map(
-        repo_root=repo, targets=["tests"], output=tmp_path / "map.json"
+        repo_root=repo, targets=["tests"], output=tmp_path / "map.json", workers=1
     )
     assert not any("dirty tree" in problem for problem in errors), errors
     if destination is None:
-        # The synthetic repo has no probos package, so the instrumented run
-        # itself may fail -- that is a different refusal, and it is the one
-        # that proves the guard let the clean tree through.
-        assert any("instrumented run exited" in problem for problem in errors), errors
+        # AD-1391 S2b: the synthetic repo's tests run no line under
+        # src/probos, so the capture runs and then refuses for lack of
+        # contexts (or its run fails) -- a later refusal, which proves the
+        # guard let the clean tree through.
+        assert any(
+            "instrumented run exited" in problem or "no test context" in problem
+            for problem in errors
+        ), errors
 
 
 def test_selected_nodes_are_sorted_and_deterministic(benign) -> None:
