@@ -700,7 +700,7 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 | 1 | `destinations.ts` | `crew` skips the known-agent check | 6.1-2, 6.1-22, 6.4-6, spec 3 |
 | 2 | `destinations.ts` | `room` calls `openAgentProfile(hostId)` (drops the thread) | 6.1-4, `WorkStateReconciliation.issue1375:214`, `ChatsPanel.test.tsx` |
 | 3 | `destinations.ts` | `parseCrewDeepLink` accepts an empty or padded id | 6.1-14, 6.1-15 |
-| 4 | `destinations.ts` | the deep link decides on the first notification of any kind (not the first non-empty roster) | 6.1-21, spec 2 |
+| 4 | `destinations.ts` | the deep link decides on the first notification of any kind (not the first non-empty roster) | 6.1-21 |
 | 5 | `destinations.ts` | the deep link never unsubscribes | 6.1-23 |
 | 6 | `destinations.ts` | the cleanup does not cancel a pending microtask | 6.1-24 |
 | 7 | `destinations.ts` | `crewRefForInstance` accepts `instanceId === length` | 6.1-9 |
@@ -721,7 +721,41 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 | 22 | `NewChatModal.tsx` | 1-agent path calls `navigate({kind:'room', hostId: id, threadId: ''})` | 6.4-7 |
 | 23 | `IntentSurface.tsx` | the palette memo's dependency list drops the roster (`agentsMap`) | 6.7-4 |
 
-Notes from the M3 campaign. Row 4: 6.4-4 does not discriminate it, because the real snapshot's first notification already carries the roster; 6.1-21 kills it. Row 22: `NewChatModal.test.tsx:96` does not catch it (it asserts the agent opened, not the thread); 6.4-7 does.
+Notes from the M3 campaign. Row 4: 6.4-4 does not discriminate it, because the real snapshot's first notification already carries the roster; 6.1-21 kills it. Row 22: `NewChatModal.test.tsx:96` does not catch it (it asserts the agent opened, not the thread); 6.4-7 does. Row 4 is not killed by spec 2 either: see the campaign of record below.
+
+**Campaign of record (2026-12-03).** Run on the M4 tree, in clean exports with a copied install: the Vitest rows on `refs/review/hxi1308-m4-r1` and the browser rows on `refs/review/hxi1308-m4-r2`. The two differ only in the browser spec (r2 adds its warm-up); r2's root tree `64310d38f6a87d10973696c35694d5d4b6e4054d` is the root tree of commit `6fe42d82`, and the product files of both are byte-equal to those of M3 (`33efb788`, root tree `6a1c16fb6fc40ba399b8bdc128397a0a56337fb0`). Every row is one or two exact-string edits applied to the export, run through the capped runner, and restored and hash-verified afterwards (0 restore failures). The Vitest rows ran with `--maxWorkers=2` over the named files; the browser rows ran `npx playwright test -c playwright.ad1308.config.ts --workers=1` on the named test of the spec, in all three viewports. A row is killed when the named command fails.
+
+| # | Mutant (contract row) | Vitest killers | Browser killers (3 viewports each) |
+|---|---|---|---|
+| 1 | `crew` skips the known-agent check | 6.1-2, 6.1-3, 6.1-22, 6.1-23, 6.4-6 | spec 3 |
+| 2 | `room` opens the host's profile and drops the thread | 6.1-4, 6.1-5, 6.1-6, and the New chat, Chats and Work Board suites (the AD-937 override and Work Board reconciliation cases) | n/a |
+| 3 | `parseCrewDeepLink` accepts an empty id (3a) or a padded id (3b) | 6.1-14 and 6.1-19 (3a), 6.1-15 (3b) | n/a |
+| 4 | the deep link decides on the first notification of any kind | 6.1-21 only | spec 2 does NOT kill it (see below) |
+| 5 | the deep link never unsubscribes after deciding | 6.1-21, 6.1-22 | n/a |
+| 6 | the cleanup does not cancel a pending microtask | 6.1-24 | n/a |
+| 7 | `crewRefForInstance` accepts `instanceId === length` | 6.1-9, 6.4-2 | n/a |
+| 8 | the palette includes non-crew agents | 6.2-1 | n/a |
+| 9 | crew entries before the stations | 6.7-1, 6.7-2, 6.7-4 | n/a |
+| 10 | the lifecycle is never open | 6.3-1, 6.3-2, 6.3-4 to 6.3-9, 6.4-3, 6.5-2 | spec 1 |
+| 11 | the initial focus target is always the heading | 6.3-1, 6.3-4 to 6.3-9, 6.4-1, 6.4-3 | spec 1 |
+| 12 | the target effect is declared after the lifecycle call (killed: the order matters, because 1a's hook reads `initialFocusRef` inside its own layout effect, `overlay.ts:99`) | 6.3-1, 6.3-2, 6.3-4 to 6.3-9, 6.4-3, 6.5-2 | n/a |
+| 13 | `h2` without `tabIndex` (both branches) | 6.3-2, 6.3-4, 6.5-2 | n/a |
+| 14 | `closeOnEscape` left at its default (true) | 6.3-7 | spec 4 |
+| 15 | `navigate` after the navigation record | the `BridgeNotifications` suites (the room-open, delivery and retry cases) | n/a |
+| 16 | the click handler's empty-space branch no longer closes | 6.4-2 | n/a |
+| 17 | the guard's property pattern never matches | 6.6-2 | n/a |
+| 18 | the VRM orb goes back to the direct initializer | 6.6-1, 6.6-4 | n/a |
+| 19 | the chat tab ignores `composerInputRef` | 6.4-1, 6.4-3 | spec 1 |
+| 20 | `navigate` returns `opened` without opening | 6.4-1, 6.4-2, 6.4-3, 6.4-5, 6.4-6, 6.4-7 | spec 1 |
+| 21 | the `App.tsx` deep-link effect is dropped | none (Vitest cannot see App's effect) | spec 2 |
+| 22 | New chat with one agent opens an empty thread of the host | 6.4-7 only | n/a |
+| 23 | the palette memo's dependency list drops the roster | 6.7-4 | n/a |
+
+Result: 24 Vitest rows (3 split in two), 23 killed and 1 survived (row 21, killed by spec 2); 8 browser rows, 7 killed and 1 survived (row 4). Every one of the 23 contract rows is killed by at least one named test.
+
+Notes. Row 4: spec 2 does not kill it. Two further browser rows show what spec 2 does reach: disabling the open of the branch taken when the roster is already present leaves spec 2 green, and disabling the open of the waiting branch makes spec 2 fail in all three viewports, so test 2 reaches the link through the waiting branch. The row survives the browser test, probably because in the isolated boot the first store notification the link sees already carries the roster (the cause was not isolated); the unit case 6.1-21 is the pin for "the first non-empty roster, not the first notification". Row 22: `NewChatModal.test.tsx:96` asserts the agent opened, not the thread, so only 6.4-7 sees it.
+
+A real-browser probe for the empty-canvas finding (F53), not part of the spec: with the room open, a real mouse click on a point where the canvas is the topmost element (the canvas received `pointerup`) leaves the room open and `activeProfileAgent` unchanged in all three viewports; the same probe with `onPointerMissed={() => useStore.getState().closeAgentProfile()}` added to the `Canvas` fails in all three, because the room closes. So the click handler's empty-space branch is not reached by a real click, and wiring `Canvas.onPointerMissed` would make an empty-canvas click close the room.
 
 ---
 
@@ -729,13 +763,13 @@ Notes from the M3 campaign. Row 4: 6.4-4 does not discriminate it, because the r
 
 | Section | Delivered by | Proven by |
 |---|---|---|
-| 1 core | M1 | 6.1, 6.2, `tsc -b` |
-| 2 room lifecycle | M2 | 6.3, 6.5, spec 1 and 4 |
-| 3 migrations (8 rows of 5.3) | M3 | 6.4, 6.6, the existing pins of 5.3 unchanged |
-| 3 palette | M3 | 6.2, 6.7, spec 1 |
-| 3 deep link | M3 | 6.1-19..24, 6.4-4, spec 2, 3 and 5 |
-| 3 guard | M3 | 6.6 |
-| 9 browser | M4 | four Playwright runs, escapes and errors empty |
+| 1 core | M1 | 6.1 (24 cases, `destinations.ad1308.test.ts`), 6.2 (6 cases added to `paletteCommands.test.ts`), `tsc -b` clean; mutation rows 1 to 8 |
+| 2 room lifecycle | M2 | 6.3 (10 cases) and 6.5 (2 cases); browser tests 1 and 4 (6 runs in three viewports); mutation rows 10 to 14 and 19 |
+| 3 migrations (8 rows of 5.3) | M3 | 6.4 (7 cases through the real components) and 6.6 (4 cases); the existing pins of 5.3 pass unchanged (the M3 gates: 29 files and 403 tests, 65 and 863, 23 and 166); the unchanged issue-1369 spec's 8 canvas-picking cases click a real orb on this code; mutation rows 2, 15, 16, 18, 20 and 22 |
+| 3 palette | M3 | 6.2, 6.7 (4 cases), browser test 1; mutation rows 8, 9 and 23 |
+| 3 deep link | M3 | 6.1-19 to 6.1-24, 6.4-4, browser tests 2, 3 and 5; mutation rows 3 to 6 and 21 |
+| 3 guard | M3 | 6.6 (4 cases); mutation rows 17 and 18 |
+| 9 browser | M4 | `npx playwright test -c playwright.ad1308.config.ts`: 15 of 15 on the first run in three fresh paths and on warm runs; the unchanged `ad1202` (15), `ad1207` (4) and `issue1369` (70 passed, 1 failed: the known baseline `conversation-viewport.spec.ts:72`, follow-up F35a) specs; escapes, sockets and browser errors empty after every test; `npm run build` exit 0 |
 
 ---
 
