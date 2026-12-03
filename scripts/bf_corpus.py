@@ -442,8 +442,9 @@ def manifest_problems(payload: Any) -> list[str]:
 
     A draft holds candidate entries. A declared manifest adds its base, each
     eligible entry's class and witness, and the walk's outcome and id, which
-    must be what ``walk`` gives. Every manifest that is read, scored or
-    declared passes here, so its strings are checked here first.
+    must be what ``walk`` gives. Every manifest that is checked, scored or
+    declared passes here, so its strings are checked here first. ``--hash``
+    prints the hash of the file it reads and judges nothing; ``--check`` judges.
     """
     if not isinstance(payload, dict):
         return ["the manifest is not a JSON object"]
@@ -1134,7 +1135,9 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
         "sha256": hashlib.sha256(inputs.collection.read_bytes()).hexdigest(),
         "node_count": len(full_nodes),
     }
-    inputs.log_dir.mkdir(parents=True, exist_ok=True)
+    problem = _make_log_dir(inputs.log_dir)
+    if problem:
+        return refused(problem)
     outcomes: list[str] = []
     try:
         with scratch_at(
@@ -1261,7 +1264,9 @@ def declare(
         )
     if report["problems"]:
         return EXIT_FAIL, report
-    log_dir.mkdir(parents=True, exist_ok=True)
+    problem = _make_log_dir(log_dir)
+    if problem:
+        return refused(problem)
     witnesses: dict[int, Witness] = {}
     try:
         with scratch_at(
@@ -1374,6 +1379,26 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
+def _say(line: str) -> None:
+    """Print ``line`` on stdout, a character the stream's encoding lacks written
+    as an escape instead of raised (``nightly_status._say``): a command-line path
+    may hold any character, and a redirected stream on Windows is cp1252. Every
+    stdout line goes through here; stderr escapes already (``backslashreplace``)."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(line.encode(encoding, "backslashreplace").decode(encoding))
+
+
+def _make_log_dir(log_dir: Path) -> str:
+    """Create the log directory: "" or why not. ``output_problems`` refused one
+    beneath a file; this refuses what it cannot see (a permission, a file put
+    there since)."""
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"the log directory {log_dir} could not be created: {exc}"
+    return ""
+
+
 def _write_json(path: Path, payload: Mapping[str, Any]) -> str:
     """Create the report and write it; "" or why not. The file is created
     exclusively: ``output_problems`` refused every path the run itself fills,
@@ -1397,7 +1422,7 @@ def _emit_report(path: Path, report: dict[str, Any], code: int) -> tuple[int, bo
     if not problem:
         return code, True
     report["problems"].append(f"report: {problem}; the report follows on stdout")
-    print(json.dumps(report, indent=2, sort_keys=True))
+    _say(json.dumps(report, indent=2, sort_keys=True))
     return (EXIT_INSUFFICIENT if code == EXIT_PASS else code), False
 
 
@@ -1411,6 +1436,15 @@ def _within(inner: Path, outer: Path) -> bool:
     """``inner`` is ``outer`` or lies inside it, links resolved (``OSError`` or
     ``RuntimeError`` when a path cannot be resolved)."""
     return inner.resolve().is_relative_to(outer.resolve())
+
+
+def _not_a_directory_above(path: Path) -> Path | None:
+    """The nearest existing ancestor of ``path`` when it is not a directory
+    (links followed), so nothing can be created at ``path``; None otherwise."""
+    for ancestor in path.parents:
+        if os.path.lexists(ancestor):
+            return None if ancestor.is_dir() else ancestor
+    return None
 
 
 def output_problems(
@@ -1430,10 +1464,14 @@ def output_problems(
     above it, and inside it only as a ``.json`` file directly in it (the
     default, a name the run never generates). Neither output overlaps the
     scratch worktree, which the run creates and removes, or lies inside an input
-    (``inputs``: the interpreter, the collection, the map, the map store). No
-    input and not the checkout lies inside the scratch, which the claim of a
-    leftover removes. Links are resolved. ``_write_json`` creates the report
-    exclusively, for what this cannot see.
+    (``inputs``, every other path the mode reads or writes: the interpreter; the
+    manifest for ``--witness`` and ``--declare``; the collection, the map and the
+    map store for ``--score``). No input and not the checkout lies inside the
+    scratch, which the claim of a leftover removes. The nearest existing ancestor
+    of the log directory, the report and the scratch is a directory. Links are
+    resolved. ``_write_json`` creates the report exclusively, and
+    ``_make_log_dir`` refuses a log directory it cannot create, for what this
+    cannot see.
     """
     problems = [
         f"{name} {path} is not an absolute path"
@@ -1447,6 +1485,11 @@ def output_problems(
             problems.append(f"the log directory {log_dir} exists and is not empty; give a new one")
         if os.path.lexists(report):
             problems.append(f"the report {report} exists; give a new path")
+        destinations = (("the log directory", log_dir), ("the report", report), ("the scratch worktree", scratch))
+        for name, path in destinations:
+            blocker = _not_a_directory_above(path)
+            if blocker is not None:
+                problems.append(f"{name} {path} is beneath {blocker}, which is not a directory")
         if _within(log_dir, report):
             problems.append(f"the report {report} is the log directory or above it")
         elif _within(report, log_dir) and not (
@@ -1522,7 +1565,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return EXIT_REFUSED
-        print(manifest_sha256(payload))
+        _say(manifest_sha256(payload))
         return EXIT_PASS
 
     if args.candidates:
@@ -1533,7 +1576,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"git could not list the candidates: {exc}", file=sys.stderr)
             return EXIT_REFUSED
         for path in listed:
-            print(path)
+            _say(path)
         return EXIT_PASS
 
     if args.check:
@@ -1544,13 +1587,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  - {problem}", file=sys.stderr)
         if problems:
             return EXIT_FAIL
-        print(f"check passed: {MANIFEST_PATHS[version]}" + (" (history too)" if args.history else ""))
+        _say(f"check passed: {MANIFEST_PATHS[version]}" + (" (history too)" if args.history else ""))
         return EXIT_PASS
 
     report_path = (
         (_cli_path(args.json) if args.json else log_dir / "score.json") if args.score else log_dir / f"{mode}.json"
     )
+    # Every path the mode reads or writes besides its outputs and the scratch (output_problems' inputs).
     inputs: dict[str, Path | None] = {"python": python}
+    if args.witness or args.declare:
+        # Read before the claim of a leftover scratch; --declare writes it after the scratch is removed.
+        inputs["manifest"] = repo_root / MANIFEST_PATHS[version]
     if args.score:
         inputs["collection"] = _cli_path(args.collection)
         inputs["map"] = _cli_path(args.map) if args.map else None
@@ -1580,9 +1627,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  - {problem}", file=sys.stderr)
         walked = report.get("walk")
         if walked:
-            print(f"walk: {walked['accepted']}/{walked['total']} accepted, stop={walked['stop']}")
+            _say(f"walk: {walked['accepted']}/{walked['total']} accepted, stop={walked['stop']}")
         if code == EXIT_PASS:
-            print(f"{report['result']} {version} sha256={report['manifest_sha256']} base={report['declared_base']}")
+            _say(f"{report['result']} {version} sha256={report['manifest_sha256']} base={report['declared_base']}")
         return code
 
     try:
@@ -1624,11 +1671,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     for problem in report["problems"]:
         print(f"  - {problem}", file=sys.stderr)
     for case in report["cases"]:
-        print(f"{case['id']} {case['bf']} {case['class']} {case['outcome']}")
+        _say(f"{case['id']} {case['bf']} {case['class']} {case['outcome']}")
     if written:  # the closing line only with its report on disk: the scoring run posts the file's sha256
         if "closing_line" in report:
-            print(report["closing_line"])
-        print(f"report={report_path.as_posix()}")
+            _say(report["closing_line"])
+        _say(f"report={report_path.as_posix()}")
     return code
 
 

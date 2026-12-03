@@ -11,7 +11,9 @@ The two live tests read the committed manifest; they are xfail until M3 declares
 
 from __future__ import annotations
 
+import ast
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -957,6 +959,9 @@ def test_declare_writes_only_a_manifest_its_check_accepts(
         ("report-in-an-input", "is inside the map store"),
         ("input-in-the-scratch", "is inside the scratch worktree"),
         ("checkout-in-the-scratch", "the checkout"),
+        ("log-dir-beneath-a-file", "which is not a directory"),
+        ("report-beneath-a-file", "which is not a directory"),
+        ("scratch-beneath-a-file", "which is not a directory"),
     ],
 )
 def test_output_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, message: str | None) -> None:
@@ -999,6 +1004,15 @@ def test_output_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: 
         inputs["collection"] = scratch / "c.json"
     elif case == "checkout-in-the-scratch":
         checkout = scratch / "repo"
+    elif case == "log-dir-beneath-a-file":
+        log_dir = tmp_path / "blocker" / "a" / "logs"  # two levels down: the nearest existing ancestor decides
+    elif case == "report-beneath-a-file":
+        report = tmp_path / "blocker" / "score.json"
+    elif case == "scratch-beneath-a-file":
+        scratch = tmp_path / "blocker" / "x-corpus"
+    if case.endswith("-beneath-a-file"):
+        (tmp_path / "blocker").write_text("", encoding="utf-8")
+        assert (tmp_path / "blocker").is_file()  # the premise: a file stands where a directory must be
     problems = bf.output_problems(log_dir, report, scratch=scratch, checkout=checkout, inputs=inputs)
     if message is None:
         assert problems == []
@@ -1321,3 +1335,116 @@ def test_a_mutant_write_that_fails_is_an_error_and_its_restore_is_checked(
     assert (code, report["summary"]["verdict"]) == (bf.EXIT_INSUFFICIENT, "INSUFFICIENT")
     restore = [problem for problem in report["problems"] if problem.startswith("restore:")]
     assert len(restore) == (1 if len(fail["calc.py"]) == 2 else 0), report["problems"]
+
+
+# ---------------------------------------------------------------------------
+# Amendment 4: the console, the destinations' ancestors, the paths each mode reads
+# ---------------------------------------------------------------------------
+
+
+def test_every_stdout_line_goes_through_say() -> None:
+    tree = ast.parse((REPO_ROOT / "scripts" / "bf_corpus.py").read_text(encoding="utf-8"))
+    prints = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
+    ]
+    assert len(prints) >= 10, "the premise: the census sees the tool's print calls"
+    say = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_say"]
+    assert len(say) == 1, "one function writes stdout"
+    inside = {id(node) for node in ast.walk(say[0])}
+    to_stdout = [
+        node.lineno for node in prints
+        if id(node) not in inside
+        and not any(word.arg == "file" and ast.unparse(word.value) == "sys.stderr" for word in node.keywords)
+    ]
+    stdout_uses = [
+        node.lineno for node in ast.walk(tree)
+        if id(node) not in inside and isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdout"
+    ]
+    assert (to_stdout, stdout_uses) == ([], [])
+
+
+def test_main_prints_a_report_path_the_console_cannot_encode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(UnicodeEncodeError):  # the premise: a cp1252 stream cannot take the path
+        io.TextIOWrapper(io.BytesIO(), encoding="cp1252").write("\u2192")
+    report = tmp_path / "score\u2192.json"
+    closing = "corpus=v1 planted verdict=PASS"
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+
+    def score(inputs: Any, runner: Any) -> tuple[int, dict[str, Any]]:
+        return bf.EXIT_PASS, {"problems": [], "cases": [], "closing_line": closing}
+
+    monkeypatch.setattr(bf, "score", score)
+    monkeypatch.setattr(bf.selector, "load_map", lambda path: (_PlantedMap(), []))
+    monkeypatch.setattr(sys, "stdout", stream)
+    code = bf.main([
+        "--score", "--collection", str(tmp_path / "c.json"), "--map", str(tmp_path / "m.json"),
+        "--scratch", str(tmp_path / "x-corpus"), "--log-dir", str(tmp_path / "logs"), "--json", str(report),
+    ])
+    stream.flush()
+    shown = stream.buffer.getvalue().decode("cp1252").splitlines()
+    assert (code, report.is_file()) == (bf.EXIT_PASS, True)
+    escaped = ("report=" + report.as_posix()).encode("cp1252", "backslashreplace").decode("cp1252")
+    assert shown == [closing, escaped]
+
+
+@pytest.mark.parametrize("mode", ["declare", "score"])
+def test_a_log_directory_that_cannot_be_created_is_a_refusal(tmp_path: Path, mode: str) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("", encoding="utf-8")
+    log_dir = blocker / "logs"
+    with pytest.raises(OSError):  # the premise: nothing can be created beneath a file
+        log_dir.mkdir(parents=True, exist_ok=True)
+    repo, first = _plant(tmp_path)
+    if mode == "declare":
+        path = repo / bf.MANIFEST_PATHS["v1"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bf.render_manifest(_draft(first, [(ADD, [N_ADD])], _quotas(src_body=1))).encode("ascii"))
+        code, report = bf.declare(
+            repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+            log_dir=log_dir, runner=QuietRunner(), write=False, quotas=_quotas(src_body=1),
+        )
+    else:
+        payload = _declared(first, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+        base = _with_manifest(repo, payload)
+        planted = _inputs(tmp_path, repo, _map(repo, base), {"v1": bf.manifest_sha256(payload)})
+        code, report = bf.score(bf.ScoreInputs(**{**vars(planted), "log_dir": log_dir}), QuietRunner())
+    assert code == bf.EXIT_REFUSED, report["problems"]
+    assert any("could not be created" in problem for problem in report["problems"]), report["problems"]
+    assert not (tmp_path / "repo-corpus").exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "names"),
+    [
+        ("witness", {"python", "manifest"}),
+        ("declare", {"python", "manifest"}),
+        ("score", {"python", "collection", "map", "map store"}),
+    ],
+)
+def test_main_checks_every_path_the_mode_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, names: set[str]
+) -> None:
+    seen: dict[str, Path | None] = {}
+
+    def output_problems(log_dir: Path, report: Path, **kwargs: Any) -> list[str]:
+        seen.update(kwargs["inputs"])
+        return ["planted"]
+
+    def ran(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("main ran past the refusal")
+
+    monkeypatch.setattr(bf, "output_problems", output_problems)
+    monkeypatch.setattr(bf, "declare", ran)
+    monkeypatch.setattr(bf, "score", ran)
+    monkeypatch.setattr(bf.selector, "load_map", ran)
+    argv = [f"--{mode}", "--log-dir", str(tmp_path / "logs")]
+    if mode == "score":
+        argv += ["--collection", str(tmp_path / "c.json"), "--map", str(tmp_path / "m.json")]
+    assert bf.main(argv) == bf.EXIT_REFUSED
+    assert seen, "the premise: main handed its paths to output_problems"
+    assert set(seen) == names
+    if mode != "score":
+        assert seen["manifest"] == REPO_ROOT / bf.MANIFEST_PATHS["v1"]
