@@ -269,7 +269,9 @@ def load_run(path: Path) -> Run | None:
     if not isinstance(payload, dict):
         raise ValueError("not a JSON object")
     tree = payload.get("tested_tree")
-    if tree is None or payload.get("preflight_only") is not False or payload.get("selection"):
+    # AD-1391 S3b (#1968): a selected run's manifest carries "selection" and never counts, whatever the key holds
+    # (fail-closed). A --select run that fell back to the full suite carries "selection_fallback" instead and counts.
+    if tree is None or payload.get("preflight_only") is not False or "selection" in payload:
         return None
     if not isinstance(tree, str) or not _OBJECT_ID.match(tree):
         raise ValueError("tested_tree is not a tree id")

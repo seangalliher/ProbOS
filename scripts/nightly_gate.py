@@ -1012,10 +1012,11 @@ def candidates_between(
 class _Prober:
     """Answers ``nightly_bisect.search``'s question for one commit: does a target fail there?
 
-    It checks the commit out in the bisect worktree and runs the target files present there,
-    holding the gate lock and only while no other pytest runs, within the deadline. An unclear
-    answer is asked once more, and so is a bad one from a run another pytest overlapped; a second
-    contested bad is unclear. A host fault never answers.
+    It checks the commit out in the bisect worktree and runs the target files present there. A
+    run starts only while it holds the gate lock and no other pytest process runs (another may
+    start during it), and is stopped after BISECT_RUN_TIMEOUT or at the deadline, whichever comes
+    first. An unclear answer is asked once more, and so is a bad one when another pytest is
+    running as the run ends; a second such bad is unclear. A host fault never answers.
     """
 
     def __init__(

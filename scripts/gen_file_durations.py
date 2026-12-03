@@ -112,6 +112,9 @@ def collected_node_ids(collection: Path) -> list[str]:
     version = payload.get("schema_version") if isinstance(payload, dict) else None
     if isinstance(version, bool) or version != 1:
         raise DurationRefusal(f"collection artifact is not schema_version 1: {collection}")
+    if "selection" in payload:
+        # AD-1391 S3b (#1968): a selected gate's artefact names a subset; the durations need the full suite's.
+        raise DurationRefusal(f"collection artifact is a selected gate's, not the full suite's: {collection}")
     nodes = payload.get("collected_nodeids")
     if not isinstance(nodes, list) or not nodes or not all(isinstance(n, str) for n in nodes):
         raise DurationRefusal(f"collection artifact has no collected_nodeids: {collection}")

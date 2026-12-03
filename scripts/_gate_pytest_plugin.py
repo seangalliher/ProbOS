@@ -300,6 +300,41 @@ def _write_beside(collection_dir: Path, suffix: str, build: Callable[[], str | N
         return
 
 
+# AD-1391 S3b (#1968): the census of a --select gate. Under --collect-only xdist does not start (its plugin returns
+# early when collectonly is set), so this process alone collects. When PROBOS_GATE_CENSUS_PATH names a file, the
+# session's end writes the collected node ids and files there, atomically. The hook tests the variable first, so a
+# session that asked for no census reads no option. A fault (an Exception) leaves no file, which the wrapper reads
+# as no census and answers with the full suite; a KeyboardInterrupt propagates.
+_CENSUS_ENV = "PROBOS_GATE_CENSUS_PATH"
+
+
+def _write_census(exitstatus: int) -> None:
+    """Write the census the wrapper asked for, or nothing."""
+    target = os.environ.get(_CENSUS_ENV)
+    if not target:
+        return
+    try:
+        body = json.dumps(
+            {
+                "schema_version": 1,
+                "exitstatus": int(exitstatus),
+                "collected_nodeids": list(_COLLECTION_NODES),
+                "collected_files": list(_COLLECTION_FILES),
+            },
+            indent=2,
+            sort_keys=True,
+        ) + "\n"
+        path = Path(target)
+        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(body, encoding="utf-8")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except Exception:
+        return
+
+
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     terminal = report.when == "call" or (
         report.when in {"setup", "teardown"} and (report.failed or report.skipped)
@@ -314,6 +349,8 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     _guarded(_note_event, "session_finish")
     worker_input = getattr(session.config, "workerinput", None)
+    if os.environ.get(_CENSUS_ENV) and not isinstance(worker_input, dict) and session.config.getoption("collectonly"):
+        _write_census(exitstatus)
     output_dir = os.environ.get("PROBOS_GATE_COLLECTION_DIR")
     if not output_dir:
         return

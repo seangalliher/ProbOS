@@ -187,7 +187,7 @@ Python dependencies are declared in [`pyproject.toml`](https://github.com/seanga
 
 Optional extras: `dev`, `discord`, `slack`, `copilot`, `browser`, `discovery`, `crew-tools`. A tool may only advertise a library that is a declared dependency of the package shipping it.
 
-Dev: pytest >=8.0, pytest-asyncio >=0.23, pytest-xdist, pytest-timeout, pytest-cov; Vitest for `ui/` and `desktop/`.
+Dev: pytest >=8.2, pytest-asyncio >=0.23, pytest-xdist, pytest-timeout, pytest-cov; Vitest for `ui/` and `desktop/`.
 
 ## Windows Development
 
