@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, type SetStateAction, type RefObject } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useId, type SetStateAction, type RefObject } from 'react';
 import { useStore } from '../../store/useStore';
 import { useLessonsStore } from '../../store/useLessonsStore';
 import { ProfileChatTab } from './ProfileChatTab';
@@ -19,6 +19,8 @@ import { isWorkspaceRoom } from '../workspace/isWorkspaceRoom';
 import { profileSampleTime, useProfileResource, validProfile } from '../../hooks/useProfileResource';
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type { AvatarDSLDict } from '../../store/types';
+import { useOverlayLifecycle } from '../ui/overlay';
+import { z } from '../ui/tokens';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
 
@@ -363,6 +365,25 @@ export function AgentProfilePanel() {
     if (agentId && lessonsCrew) void useLessonsStore.getState().load();
   }, [agentId, lessonsCrew, connected, liveGeneration, liveRepairEpoch]);
 
+  // AD-1308 S1: the crew room's open/close focus lifecycle (AD-1202 1a overlay hook).
+  const roomRef = useRef<HTMLDivElement | null>(null);
+  const roomHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const roomHeadingId = useId();
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const roomFocusTargetRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const composer = composerInputRef.current;
+    roomFocusTargetRef.current = composer && composer.isConnected && !composer.disabled
+      ? composer : roomHeadingRef.current;
+  });
+  const roomLifecycle = useOverlayLifecycle({
+    open: Boolean(agentId && agent),
+    onClose: () => useStore.getState().closeAgentProfile(),
+    containerRef: roomRef,
+    initialFocusRef: roomFocusTargetRef,
+    closeOnEscape: false,   // S1-D6 / F18: in-room menus close on document-level Escape listeners
+  });
+
   if (!agentId || !agent) return null;
 
   const callsign = profileData?.callsign || agent.callsign || '';
@@ -396,6 +417,10 @@ export function AgentProfilePanel() {
 
   return (
     <div
+      ref={roomRef}
+      role="region"
+      aria-labelledby={roomHeadingId}
+      onKeyDown={roomLifecycle.onKeyDown}
       style={{
         position: 'fixed',
         left,
@@ -408,7 +433,7 @@ export function AgentProfilePanel() {
         WebkitBackdropFilter: 'blur(16px)',
         border: '1px solid rgba(240, 176, 96, 0.2)',
         borderRadius: 12,
-        zIndex: 27,
+        zIndex: z.room,
         display: 'flex',
         flexDirection: 'column',
         fontFamily: "'JetBrains Mono', monospace",
@@ -443,14 +468,20 @@ export function AgentProfilePanel() {
             // AD-965: the room's own identity — the group title, not the host
             // agent. The participant cluster + rename live in GroupChatHeader
             // (inside the chat tab below).
-            <span data-testid="group-surface-title" style={{ fontWeight: 600, fontSize: 14 }}>
+            <h2
+              ref={roomHeadingRef} id={roomHeadingId} tabIndex={-1} data-hxi-focus=""
+              data-testid="group-surface-title" style={{ margin: 0, fontWeight: 600, fontSize: 14 }}
+            >
               {groupTitle}
-            </span>
+            </h2>
           ) : (
             <>
-              <span style={{ fontWeight: 600, fontSize: 14 }}>
+              <h2
+                ref={roomHeadingRef} id={roomHeadingId} tabIndex={-1} data-hxi-focus=""
+                style={{ margin: 0, fontWeight: 600, fontSize: 14 }}
+              >
                 {displayName}
-              </span>
+              </h2>
               {callsign && agent.displayName && (
                 <span style={{ color: '#8888a0', fontSize: 12 }}>
                   ({agent.displayName})
@@ -753,7 +784,7 @@ export function AgentProfilePanel() {
                 [ProfileChatTab | ArtifactDrawer] row. The drawer is
                 self-contained (thread artifacts, collapsible rail). */}
             <div style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              <ProfileChatTab agentId={agentId} onArtifactOpen={handleArtifactOpen} composerRef={setComposerEl} />
+              <ProfileChatTab agentId={agentId} onArtifactOpen={handleArtifactOpen} composerRef={setComposerEl} composerInputRef={composerInputRef} />
             </div>
             {!isWorkspaceFilesRoom && <ArtifactDrawer
               threadId={artifactThreadId ?? null}
