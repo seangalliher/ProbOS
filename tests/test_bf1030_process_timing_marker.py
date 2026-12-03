@@ -2,7 +2,7 @@
 
 ``@pytest.mark.process_timing(reason="...")`` marks a test whose verdict depends on the host's scheduler: a real
 child process that must start, or work that must finish, inside a wall-clock bound. scripts/run_test_gate.py, called
-with --serial-process-timing (the AD-1391 nightly is to pass it), runs the marked tests in a serial pass after its
+with --serial-process-timing (the AD-1391 nightly passes it), runs the marked tests in a serial pass after its
 parallel run, on one worker (AD-1391 S3a, #1968); a per-change gate without the flag runs them in its parallel run.
 A mark without a reason, with an empty
 or computed one, or with a positional argument says nothing about what it waits on, so this guard refuses it.

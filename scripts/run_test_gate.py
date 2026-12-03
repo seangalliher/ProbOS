@@ -114,7 +114,7 @@ _DURATION_BUDGET_ERROR_LIMIT = 500
 # .github/agents/orchestrator.agent.md governs any other count.
 DEFAULT_WORKERS = 12
 # AD-1391 S3a (#1968): a test marked process_timing (BF-1030) has a verdict the host's scheduler decides. Called
-# with --serial-process-timing (off by default; the AD-1391 nightly is to pass it), the full gate deselects those
+# with --serial-process-timing (off by default; the AD-1391 nightly passes it), the full gate deselects those
 # tests from its parallel run and runs them afterwards on one worker, with the host otherwise idle. Without the flag
 # they run in the parallel run, as before. scripts/_gate_pytest_plugin.py names the same marker, and pyproject.toml
 # registers it.
@@ -2762,7 +2762,7 @@ def _parse_args(arguments: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "AD-1391 S3a: deselect the process_timing tests from the parallel run and run them "
-            "afterwards on one worker (off by default; the AD-1391 nightly is to pass it)"
+            "afterwards on one worker (off by default; the AD-1391 nightly passes it)"
         ),
     )
     parser.add_argument(

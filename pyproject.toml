@@ -198,5 +198,5 @@ markers = [
     "live_llm: tests requiring live LLM backends (Ollama/Copilot proxy)",
     "slow: tests with real wall-clock waits (deselect with -m 'not slow')",
     "heavy_fixture: tests with expensive setup that should run isolated (BF #466)",
-    "process_timing(reason): the verdict depends on the host's scheduler: a real child process that must start, or work that must finish, inside a wall-clock bound; reason names the bound (BF-1030, #1967). scripts/run_test_gate.py --serial-process-timing runs these in a serial pass after its parallel run, on one worker (AD-1391 S3a, #1968; the AD-1391 nightly is to pass the flag); a per-change gate without the flag runs them in its parallel run, and CI shards run them in place",
+    "process_timing(reason): the verdict depends on the host's scheduler: a real child process that must start, or work that must finish, inside a wall-clock bound; reason names the bound (BF-1030, #1967). scripts/run_test_gate.py --serial-process-timing runs these in a serial pass after its parallel run, on one worker (AD-1391 S3a, #1968; the AD-1391 nightly passes the flag); a per-change gate without the flag runs them in its parallel run, and CI shards run them in place",
 ]

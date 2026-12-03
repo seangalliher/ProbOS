@@ -97,7 +97,7 @@ This is the same launcher with `trigger = now`; pass the same `--workers` as the
 
 ## The red procedure
 
-AD-1391 S5 makes this a standing order; until it merges, it is this page's guidance, and the merge rules in the standing orders are unchanged.
+The standing order is **Nightly merge freeze** in `.github/agents/orchestrator.agent.md` (**Gate, Batch and Push**, AD-1391 S5): every merge into main runs `--check-merge` first, the main lane follows the steps below, and a culprit is reverted by default with a BF filed. This page holds the steps.
 
 A red night means pytest reported failures on main. While the last night is red, only a revert of the culprit, or a fix gated full, may merge.
 
@@ -115,9 +115,9 @@ After the run stage records a red night, it bisects (AD-1391 P2a). The red night
 
 1. **Inputs, from the ledger.** The red night's commit is *bad*; the commit of the newest green night before it is *good*; the targets are the red night's failed nodes that are not flake-listed, and the files that hold them.
 2. **Where.** Its own worktree, `D:\ProbOS-worktrees\nightly-bisect`, created detached at the red commit, checked out at each commit it asks and removed at the end (a leftover one is removed first). It never runs in `D:\ProbOS` or in the nightly worktree, and never pushes.
-3. **One answer.** At a commit it runs the target files that exist there, serially, with `python -m pytest`, the gate's collection settings and `PYTHONPATH` set to the bisect worktree's `src`, holding the gate lock and only while no other pytest process runs (otherwise it waits 60 seconds and looks again). A target that fails, or whose file does not collect, answers *bad*; a run in which none fails answers *good*, and so does a commit where no target file exists yet; a timeout, a crash or any other pytest exit is no answer. No answer is asked once more, then the commit is skipped; a *bad* answer from a run that another pytest overlapped is asked once more too. These runs are diagnostic, never gate evidence.
+3. **One answer.** At a commit it runs the target files that exist there, serially, with `python -m pytest`, the gate's collection settings and `PYTHONPATH` set to the bisect worktree's `src`. It starts a run only while it holds the gate lock and no other pytest process is running (otherwise it waits 60 seconds and looks again); another pytest may still start during the run. A target that fails, or whose file does not collect, answers *bad*; a run that passes, collects nothing or fails only other tests answers *good*, and so does a commit where no target file exists yet; anything else is no answer (a timeout, a crash, a missing report, an interruption in which no target failed, any other pytest exit). A commit that gave no answer is asked once more, and so is one that answered *bad* while another pytest was running as its run ended; a second such *bad* is no answer. The binary search skips a commit still without an answer; at the red commit, the green commit or a confirmation, no answer ends the bisect as `inconclusive`. These runs are diagnostic, never gate evidence.
 4. **The search.** The red commit first (does the failure reproduce serially?), the green commit next (does it pass there?), then a binary search over main's first-parent merges between them, then the culprit and the merge before it once more each.
-5. **Time.** It starts no run later than 2 hours after it began or 5 h 30 min after the night began, which keeps a scheduled night inside the task's limit (step 3 of *Registering the task*); one run is stopped after 20 minutes.
+5. **Time.** It starts no run with less than a minute left before its deadline: 2 hours after it began or 5 h 30 min after the night began, whichever comes first, which keeps a scheduled night inside the task's limit (step 3 of *Registering the task*). One run is stopped after 20 minutes, or at the deadline when that comes first.
 6. **The record.** One line per bisect in `bisect-ledger.jsonl`; the status command prints the newest one under the red night, with what to do next.
 
 | Outcome | Means | Next (the red procedure) |

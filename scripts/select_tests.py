@@ -6,12 +6,14 @@ small issue caps throughput, but filename-only selection cannot see fixtures,
 dynamic imports, indirect consumers or seam contracts, so it buys speed with
 false confidence.
 
-This script is an **acceleration tool with no release authority whatsoever.**
-It never shortens, replaces, gates, or reorders the canonical full run; it has
-no preflight phase; it does not touch the frozen gate's collected node set.
+This script is an **acceleration tool with no release authority of its own.**
 Only a validated success receipt from ``scripts/run_test_gate.py`` is release
-authority. ``--select`` output is advisory and no workflow may consume it as
-evidence.
+authority, and this script has no preflight phase. The CLI's ``--select`` output
+is advisory and no workflow may consume it as evidence. The gate itself calls
+``select`` only under ``run_test_gate.py --select`` (AD-1391 S3b): every
+fail-broad verdict runs the full suite there, and a selected run's receipt,
+``<name>.selected.receipt.json``, authorizes only the push it was gated for and
+is never full-suite evidence. Without ``--select`` the gate never reads it.
 
 Promotion condition (write it here so it cannot be quietly dropped)
 ------------------------------------------------------------------
@@ -22,9 +24,13 @@ The selector may stop being shadow-only when **all** hold:
    misses; and
 3. a Captain-ratified decision records the change.
 
-**None of those are met.** The 20-run series cannot complete in one session --
-it needs 20 distinct eligible source-changing tree fingerprints recorded after
-the declared cutoff. This slice ships the enrollment header and the machinery.
+The Captain ratified the promotion on 2026-12-02 (#1968 comment 7354070651),
+which meets condition 3. Nightly runs and PR CI replace condition 1: its series
+is NOT complete and is not claimed. Condition 2 is kept as an acceptance test,
+AD-1391 S6, NOT built when AD-1391 S5 merged. The selected gate is in effect
+only while the ``Selected gate status`` line in
+``.github/agents/orchestrator.agent.md`` says so, and that line needs #1967
+closed and condition 2 met (AD-1391 S5).
 Any text describing the series, the BF corpus, the p95 leaf-feedback figure, or
 the "zero misses" acceptance as complete is false.
 
