@@ -3,6 +3,7 @@
 **One line.** Add one destination contract (`DestinationRef`, `openDestination`) that opens a crew room by identity through the existing store initializers. Route every production opener through it: both orb paths, the roster, New chat, Chats, the Work Board and the Bridge notification card. Add crew destinations to the command palette and a `#view=crew&agent=<id>` deep link. Give the room AD-1202's focus lifecycle: focus moves in on open and returns to the opener on close.
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — the M3 review corrections: the empty-canvas premise (F53), the risk, 6.7-4 and mutation rows 4, 22 and 23, and the M4 findings (section 7 orb coverage, section 9 roster title and fixtures).
 
 | | |
 |---|---|
@@ -11,7 +12,7 @@
 | Verified against | `origin/main` = `HEAD` = `b4e3e196db78e53abbb07233a68c34218100e87e` (2026-12-02). Every anchor of the 2026-11-28 outline (`prompts/_hxi_verify_answer.md`, section "AD-1308 slice 1") was re-run at this SHA: drift table in section 25. |
 | Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, from GitHub issue titles, 1655 issues not truncated; next free AD-1420). AD-1308 exists. No BF is filed by this slice. |
 | Depends on | AD-1202 slice 1a, as delivered: `ui/src/components/ui/overlay.ts` (`useOverlayLifecycle`), `ui/src/components/ui/tokens.ts` (`z.room`), and the focus-ring CSS mounted globally by `BridgePanel` (1a sections 4.2, 4.7, 16). The React, jsdom and Playwright versions are those 1a pins. |
-| Estimated tests | **56 new Vitest cases** in 6 new files, plus 6 additions to one existing file (`paletteCommands.test.ts`). **0 changed assertions** in existing tests. **1 new isolated Playwright spec**: 5 tests x 3 viewports. |
+| Estimated tests | **57 new Vitest cases** in 6 new files, plus 6 additions to one existing file (`paletteCommands.test.ts`). **0 changed assertions** in existing tests. **1 new isolated Playwright spec**: 5 tests x 3 viewports. |
 | Scope | UI only. No backend contract, no new dependency, no new store or store field, no CSS file, no `localStorage` key. |
 
 ---
@@ -294,7 +295,7 @@ REPLACE
     } else {
 ```
 
-The empty-space branch (`:43-49`, `closeAgentProfile` when a profile is open) is unchanged.
+The handler's empty-space branch (`:43-49`, `closeAgentProfile` when a profile is open) is unchanged. The real canvas never delivers an empty-space click to it: `@react-three/fiber` 9.5.0 reports a click that hits nothing through `Canvas.onPointerMissed` (`dist/events-5a94e5eb.esm.js:823-830`), which nothing in `ui/src` sets. So a click on empty canvas does not close the room, before or after this slice (follow-up F53 on #2034; whether it should is the Captain's decision).
 
 ```text
 // canvas/agents.tsx
@@ -511,7 +512,7 @@ Harness: real `AgentProfilePanel`. Mock the heavy tabs as `ProfileLessonsTab.tes
 Harness: the **real** `ProfileChatTab`, `AgentProfilePanel`, `IntentSurface`, `CrewRosterPanel` and `NewChatModal`. `vi.mock('../../canvas/agents', ...)` captures `AgentNodes`' `onClick`, and `AgentRaycastLayer` is rendered directly. Seed the store as `AgentProfilePanel.test.tsx:52-66`, with crew `alpha` (callsign `Alpha`) and `beta`. Stub `fetch` as there. Each path asserts the same end state, `{activeProfileAgent: 'alpha', activeProfileThreadId: null}`, and that the room heading reads `Alpha`.
 
 1. `orb: the instanced layer's click opens alpha's room; the real composer is focused`.
-2. `orb on empty space closes an open room (unchanged)`.
+2. `orb handler: a click with no instance, or one past the last, closes an open room (unchanged)`. It proves the handler's branch only; the real canvas never calls it for empty space (section 5, F53).
 3. `palette: '>alpha' then Enter opens alpha's room, focus moves to the real composer, and Close profile (keyboard) returns focus to the intent input`. No `/api/chat` call.
 4. `deep link: applyCrewDeepLink('#view=crew&agent=alpha') before the roster, then a real state_snapshot through useStore.getState().handleEvent (the frame shape of ProfileLessonsTab.test.tsx:66-74), opens alpha's room once`.
 5. `roster: clicking alpha's row opens the room`.
@@ -534,12 +535,13 @@ Source: `import.meta.glob('/src/**/*.{ts,tsx}', { query: '?raw', import: 'defaul
 3. `self-test: the detector ignores the names inside comments`.
 4. `the VRM orb's click is wired to navigate` (`canvas/agents.tsx?raw` contains `onClick={() => navigate({ kind: 'crew', agentId: agent.id })}`). Record inline why a `?raw` pin is acceptable here: the line is the wiring contract, and three.js cannot render in jsdom.
 
-### 6.7 `ui/src/__tests__/IntentSurface.crewPalette.ad1308.test.tsx` (3)
+### 6.7 `ui/src/__tests__/IntentSurface.crewPalette.ad1308.test.tsx` (4)
 
 Harness: `IntentSurface.commandPalette.test.tsx:12-67`, plus agents in the store.
 1. `with crew present, '>personnel' ArrowDown Enter still runs the Personnel launch` (station indices unchanged).
 2. `'>' lists every station command first, then the crew entries`.
 3. `with no crew, the palette has exactly the station commands`.
+4. `crew that arrive after the surface mounted appear in the open palette (the boot order)`. In production the roster arrives after `IntentSurface` mounts; cases 1 to 3 seed it before. Seed no crew, mount, open the palette with `>`, check the station commands only; add crew through the store inside `act`; then check the full list: stations first, then `Alpha`, `Beta`, and no non-crew agent.
 
 ### 6.8 Pin changes
 
@@ -555,7 +557,7 @@ Harness: `IntentSurface.commandPalette.test.tsx:12-67`, plus agents in the store
 | Focus moves in and returns | yes, logically (6.3, 6.4) | real focus and the real composer, with `preventScroll` (spec 1) |
 | `inert` and focus fix-up | not needed: the room renders `null` when closed | — |
 | The focus ring on the heading | no (no CSS) | report-only screenshot |
-| The orb click on WebGL instances | handler only (6.4-1) | not driven: there is no identity seam into WebGL picking. The Captain's live check (section 20) covers it. |
+| The orb click on WebGL instances | handler only (6.4-1) | the instanced-mesh orb is driven by the unchanged issue-1369 spec: `canvas picking: fine\|touch <w>x<h> real pixels and selected identity` (`conversation-viewport.spec.ts:1271`, 8 runs at 390, 768, 1440 and 1920) finds the orb by pixel analysis, clicks it with the real mouse or touch and asserts `activeProfileAgent` `alpha` and the open room; all 8 passed on the M3 code (M4 gate, 2026-12-03). The VRM orb (`canvas/agents.tsx`) is not driven (avatars are off in the isolated run); the Captain's live check (section 20) covers it. No spec clicks empty canvas (F53). |
 
 ---
 
@@ -578,9 +580,13 @@ The Vite config keeps `proxy: {}`, `strictPort: true` and `host: '127.0.0.1'`. T
 **Setup for every test.** `installIssue1369Isolation(context, { baseURL, agents, generation, assetPaths, fixtures })` (`e2e/_helpers.ts:122-274`):
 - agents: one crew member, `alpha` (callsign `Alpha`, `isCrew: true`), and one utility agent;
 - `assetPaths` as in `conversation-viewport.spec.ts:44-57`;
-- fixtures modelled on `viewportFixtures` (`conversation-viewport.spec.ts:718-766`) for alpha's 1:1 thread;
-- `GET /api/hearing/state` answered `{ "agents": [], "input": null }` (1a D14: the hearing block then renders nothing);
-- `GET /api/ontology/crew-manifest` for test 5.
+- exactly these fixtures (measured in the M4 build, 2026-12-03; no thread, message or artifact fixture: in no run did the room read one):
+  - `GET /api/config/avatars-enabled` answered `{ "enabled": false }`;
+  - alpha's profile from the existing `ui/e2e/fixtures/issue1370-telemetry.json` (its `profile` key) and `GET /api/agent/alpha/chat/history` answered `{ "memories": [] }`;
+  - `GET /api/hearing/state` answered `{ "agents": [], "input": null }` (1a D14: the hearing block then renders nothing);
+  - `GET /api/recreation/active` answered `{ "game": null }` (a denied read puts a Tic-Tac-Toe error panel over the room);
+  - `GET /api/ontology/crew-manifest` for test 5.
+- Because no thread is served, the room shows its honest degraded status ("Thread association unverified..."). That is expected and asserted nowhere.
 
 Add any further key by reading `evidence.deniedHttp` from a first run. Never widen a key to a prefix. A denied read that throws an unhandled rejection shows up as a `browserErrors` entry; give it an exact fixture.
 
@@ -610,7 +616,7 @@ expect(isolation.browserErrors).toEqual([]);
    - Press Escape in the composer: the region is still visible.
 5. **`the legacy #view=agents link still opens the roster`.**
    - Open `/#desktop&view=agents`.
-   - The roster panel is visible (its `CREW ROSTER` heading or its close button) and no crew room opened.
+   - The roster panel is visible: its title text `SHIP'S COMPLEMENT` (`CrewRosterPanel.tsx:140`; its close control is a role-less `x` element, not a button, so do not query it by role) and its `Alpha` row (from `GET /api/ontology/crew-manifest`) are shown, and no crew room opened.
 
 Screenshots: one of the open room per project, saved under `test-results/ad1308/`. They are not committed and not asserted.
 
@@ -641,7 +647,7 @@ Screenshots: one of the open room per project, saved under `test-results/ad1308/
 - The room's tabs, the Lessons UI (`profile/ProfileLessonsTab.tsx`, `profile/lessons/*`), `HearingStatus` and the hearing and lessons stores.
 - The room's controls: Close, Minimize, the tab bar and the Lessons controls keep their elements and sizes (F13, F17).
 - `CompactApp`, `MobileShell` and `ThreadSidebar` (`setActiveThread` paths; slice 3).
-- Orbs, connections, canvas, department colours and positions. The empty-space click still closes the room.
+- Orbs, connections, canvas, department colours and positions. The click handler's empty-space branch is unchanged; the real canvas never delivers an empty-space click to it (section 5, F53).
 - Persisted keys (S1-D5). No `hashchange` listener. No URL rewrite when the room closes (F20).
 - `WorkspacePanel` (1a D7). No new dependency, CSS file, backend call or store slice.
 
@@ -694,7 +700,7 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 | 1 | `destinations.ts` | `crew` skips the known-agent check | 6.1-2, 6.1-22, 6.4-6, spec 3 |
 | 2 | `destinations.ts` | `room` calls `openAgentProfile(hostId)` (drops the thread) | 6.1-4, `WorkStateReconciliation.issue1375:214`, `ChatsPanel.test.tsx` |
 | 3 | `destinations.ts` | `parseCrewDeepLink` accepts an empty or padded id | 6.1-14, 6.1-15 |
-| 4 | `destinations.ts` | the deep link decides on the first notification of any kind (not the first non-empty roster) | 6.1-21, 6.4-4, spec 2 |
+| 4 | `destinations.ts` | the deep link decides on the first notification of any kind (not the first non-empty roster) | 6.1-21, spec 2 |
 | 5 | `destinations.ts` | the deep link never unsubscribes | 6.1-23 |
 | 6 | `destinations.ts` | the cleanup does not cancel a pending microtask | 6.1-24 |
 | 7 | `destinations.ts` | `crewRefForInstance` accepts `instanceId === length` | 6.1-9 |
@@ -706,13 +712,16 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 | 13 | `AgentProfilePanel.tsx` | `h2` without `tabIndex={-1}` | 6.3-2 |
 | 14 | `AgentProfilePanel.tsx` | `closeOnEscape` left at its default (true) | 6.3-7, spec 4 |
 | 15 | `BridgeNotifications.tsx` | move `navigate(...)` after `setNotificationNavigation(...)` | `BridgeNotifications.test.tsx` (navigation record expected), `ProfileChatTab.crewSession.test.tsx:317-321` |
-| 16 | `CognitiveCanvas.tsx` | empty-space click no longer closes | 6.4-2 |
+| 16 | `CognitiveCanvas.tsx` | the click handler's empty-space branch no longer closes | 6.4-2 |
 | 17 | `singleEntry.guard` | the property pattern never matches | 6.6-2 |
 | 18 | `canvas/agents.tsx` | restore `openProfile?.(agent.id)` | 6.6-1, 6.6-4 |
 | 19 | `ProfileChatTab.tsx` | ignore `composerInputRef` | 6.4-1, 6.4-3, spec 1 (the heading gets focus, not the composer) |
 | 20 | `navigate.ts` | return `'opened'` without calling `openDestination` | 6.4-1, 6.4-3, 6.4-5, spec 1 |
 | 21 | `App.tsx` | drop the deep-link effect | spec 2 |
-| 22 | `NewChatModal.tsx` | 1-agent path calls `navigate({kind:'room', hostId: id, threadId: ''})` | `NewChatModal.test.tsx:96`, 6.4-7 |
+| 22 | `NewChatModal.tsx` | 1-agent path calls `navigate({kind:'room', hostId: id, threadId: ''})` | 6.4-7 |
+| 23 | `IntentSurface.tsx` | the palette memo's dependency list drops the roster (`agentsMap`) | 6.7-4 |
+
+Notes from the M3 campaign. Row 4: 6.4-4 does not discriminate it, because the real snapshot's first notification already carries the roster; 6.1-21 kills it. Row 22: `NewChatModal.test.tsx:96` does not catch it (it asserts the agent opened, not the thread); 6.4-7 does.
 
 ---
 
@@ -903,6 +912,7 @@ Date used for the overdue checks: **2026-12-02**.
 | R3 | `conversation-viewport.spec.ts` (isolated, `issue1369`) relies on focus staying where it was when a desktop room opens | It runs in M4. A failure is a real finding: stop and return. Do not weaken it. |
 | R4 | `crew-session-live-refresh.spec.ts` (default config, live proxy) cannot run safely here | Checked statically: it focuses the session band after the room opens (`ProfileChatTab.tsx:1049-1064`, a passive effect after the lifecycle's layout effect). The orchestrator's broad gate decides whether it runs there. |
 | R5 | Screen readers and touch were not tested | Stated as not claimed in PROGRESS. |
+| R6 | A click on empty canvas does not close an open room on the real canvas: nothing in `ui/src` sets `Canvas.onPointerMissed` (a pre-existing gap the contract had assumed away) | Follow-up F53 on #2034. The Captain decides whether to wire `onPointerMissed`. Slice 2's host should read F53 first. |
 
 ---
 
@@ -969,6 +979,10 @@ rg -n "" ui/src/__tests__/AgentProfilePanel.ad1074a.test.tsx    :14 ProfileChatT
 rg -n "" ui/src/__tests__/IntentSurface.commandPalette.test.tsx :95-106 index-1 '>personnel'
 rg -n "" ui/src/components/perception/HearingStatus.tsx:28-43,183   corners, stack offset, z 999
 gh issue view 1363                                              OPEN; slice 1 text quoted in section 23
+rg -n "PointerMissed" ui/node_modules/@react-three/fiber/dist/events-5a94e5eb.esm.js   (2026-12-03, fiber 9.5.0)
+  :823-830 a click with no hits calls pointerMissed, then Canvas.onPointerMissed; rg -n onPointerMissed ui/src (non-test): empty
+rg -n "canvas picking" ui/e2e/conversation-viewport.spec.ts   (2026-12-03)
+  :1271 the 8 canvas-picking cases (instanced-mesh orb, real pixels); all 8 passed on the M3 code in the M4 gate (2026-12-03)
 ```
 
 ### Absence Verified (2026-12-02)
