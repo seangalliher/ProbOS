@@ -11,6 +11,10 @@ night. This module owns what it records, and nothing else:
   fsync, then ``os.replace``), so a reader sees the old record or the new one, never a part.
   ``append_ledger`` appends the same record as one line of ``nightly-ledger.jsonl``.
 * ``read_status``, ``read_ledger``, ``last_green`` and ``validate_status`` read them back.
+* AD-1391 P2a: ``BisectRecord`` is the bisect that follows a red night, one line per bisect in
+  ``bisect-ledger.jsonl`` beside the ledger (``append_bisect``, ``read_bisects``,
+  ``validate_bisect``). Under a red night the command line also prints its newest bisect
+  (``bisect_lines``); that never changes the exit code.
 * The command line prints the latest record. With ``--check-merge`` it exits 3 when the last
   night is red. Green, skipped, error and a missing record do not block (exit 0); a record
   that cannot be read or is invalid exits 2.
@@ -382,7 +386,11 @@ def write_status(
 
 def append_ledger(path: Path, status: NightlyStatus) -> None:
     """Append ``status`` as one line of the ledger, fsynced. Lines are never rewritten."""
-    payload = _checked_payload(status)
+    _append_line(path, _checked_payload(status))
+
+
+def _append_line(path: Path, payload: Mapping[str, Any]) -> None:
+    """Append ``payload`` as one JSON line, fsynced (both ledgers). Lines are never rewritten."""
     line = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
@@ -418,6 +426,14 @@ def read_status(path: Path) -> tuple[dict[str, Any] | None, list[str]]:
 
 def read_ledger(path: Path) -> tuple[list[dict[str, Any]], int]:
     """The valid rows in file order, and how many non-blank lines are not valid rows."""
+    return _read_rows(path, validate_status)
+
+
+def _read_rows(
+    path: Path, validate: Callable[[object], list[str]]
+) -> tuple[list[dict[str, Any]], int]:
+    """A JSON-lines ledger's rows that ``validate`` passes, in file order, and how many non-blank
+    lines it does not pass (both ledgers)."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
@@ -432,7 +448,7 @@ def read_ledger(path: Path) -> tuple[list[dict[str, Any]], int]:
         except (ValueError, RecursionError):
             bad += 1
             continue
-        if validate_status(row):
+        if validate(row):
             bad += 1
             continue
         rows.append(row)
@@ -445,6 +461,220 @@ def last_green(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
         if row.get("verdict") == "green":
             return row
     return None
+
+
+# ---------------------------------------------------------------------------
+# AD-1391 P2a (#1968): the bisect record
+# ---------------------------------------------------------------------------
+
+#: One line per bisect, beside the nightly ledger. ``nightly_gate.py`` appends it after a red night
+#: (or a manual ``--stage bisect``); the command line prints the newest one of a red night.
+BISECT_LEDGER_NAME = "bisect-ledger.jsonl"
+BISECT_SCHEMA_VERSION = 1
+BISECT_TRIGGERS: tuple[str, ...] = ("red-night", "manual")
+#: ``nightly_bisect.py``'s OUTCOMES, PHASES and VERDICTS; a test pins the three pairs equal.
+BISECT_OUTCOMES: tuple[str, ...] = (
+    "culprit",
+    "not-reproduced",
+    "good-fails",
+    "unstable",
+    "inconclusive",
+    "out-of-budget",
+    "no-range",
+    "no-targets",
+    "flake-listed",
+    "error",
+)
+BISECT_PHASES: tuple[str, ...] = ("reproduce", "baseline", "search", "confirm")
+BISECT_VERDICTS: tuple[str, ...] = ("good", "bad", "unclear", "stopped")
+BISECT_STEP_FIELDS: tuple[str, ...] = (
+    "commit", "phase", "verdict", "exit_code", "seconds", "failed", "detail"
+)
+#: What each outcome asks of whoever reads the red night (the red procedure,
+#: docs/development/nightly-gate.md).
+BISECT_NEXT: dict[str, str] = {
+    "culprit": "revert that merge by pull request, then run --now nights until one is green",
+    "not-reproduced": "the failing tests passed serially at the red commit: run one --now night",
+    "good-fails": (
+        "they fail at the green night's commit too, so no merge between the nights caused it: "
+        "run one --now night"
+    ),
+    "unstable": "an answer did not repeat (a flake): run one --now night",
+    "flake-listed": "every failed node is flake-listed: run one --now night",
+    "inconclusive": "commits gave no answer: the manual bisect over the suspects",
+    "out-of-budget": "the time ran out: the manual bisect over the suspects",
+    "no-range": "nothing to search between the nights: the manual bisect",
+    "no-targets": "the red night names no failed test file: read its wrapper log, then the manual bisect",
+    "error": "the bisect failed (nightly-gate.log): the manual bisect",
+}
+
+
+@dataclass(frozen=True)
+class BisectRecord:
+    """One bisect: which red night it answers, what it asked and what it found.
+
+    ``culprit`` is named only when ``outcome`` is ``culprit``; ``suspects`` are the commits still in
+    doubt otherwise. ``steps`` holds one object per answer (``BISECT_STEP_FIELDS``). ``detail`` says
+    why the outcome; ``error`` holds a fault, or a bisect worktree that was not removed.
+    """
+
+    bisect_id: str
+    trigger: str
+    red_run_id: str | None
+    outcome: str
+    good: str | None
+    bad: str | None
+    culprit: str | None
+    suspects: list[str]
+    targets: list[str]
+    files: list[str]
+    steps: list[dict[str, Any]]
+    started_at: str
+    finished_at: str
+    detail: str
+    temp_volume: str | None
+    error: str
+    schema_version: int = BISECT_SCHEMA_VERSION
+
+    def payload(self) -> dict[str, Any]:
+        """The record as JSON-ready data."""
+        return asdict(self)
+
+
+BISECT_FIELDS: tuple[str, ...] = tuple(field.name for field in fields(BisectRecord))
+
+
+def _is_strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _step_problems(step: object) -> list[str]:
+    """Every rule one step breaks."""
+    if not (isinstance(step, dict) and set(step) == set(BISECT_STEP_FIELDS)):
+        return [f"not an object of {', '.join(BISECT_STEP_FIELDS)}"]
+    problems: list[str] = []
+    if not _is_object_id(step["commit"]):
+        problems.append("commit is not an object id")
+    if step["phase"] not in BISECT_PHASES:
+        problems.append(f"phase {step['phase']!r} is not one of {', '.join(BISECT_PHASES)}")
+    if step["verdict"] not in BISECT_VERDICTS:
+        problems.append(f"verdict {step['verdict']!r} is not one of {', '.join(BISECT_VERDICTS)}")
+    if step["exit_code"] is not None and type(step["exit_code"]) is not int:
+        problems.append("exit_code is not an exit code")
+    if not _is_seconds(step["seconds"]):
+        problems.append("seconds is not a number of seconds")
+    if not _is_strings(step["failed"]):
+        problems.append("failed is not a list of node ids")
+    if not isinstance(step["detail"], str):
+        problems.append("detail is not a string")
+    return problems
+
+
+def validate_bisect(payload: object) -> list[str]:
+    """Every rule a bisect record breaks, one line each; [] when it is valid.
+
+    As ``validate_status``: a record that lacks a field is refused on that alone, and every field
+    must hold its type.
+    """
+    if not isinstance(payload, dict):
+        return ["the bisect record is not a JSON object"]
+    missing = [name for name in BISECT_FIELDS if name not in payload]
+    if missing:
+        return [f"the bisect record lacks {', '.join(missing)}"]
+    problems: list[str] = []
+    schema = payload["schema_version"]
+    if type(schema) is not int or schema != BISECT_SCHEMA_VERSION:
+        problems.append(f"schema_version is not {BISECT_SCHEMA_VERSION}")
+    bisect_id = payload["bisect_id"]
+    if not (isinstance(bisect_id, str) and _RUN_ID.fullmatch(bisect_id)):
+        problems.append("bisect_id is not YYYYMMDD-HHMMSS")
+    trigger = payload["trigger"]
+    if trigger not in BISECT_TRIGGERS:
+        problems.append(f"trigger {trigger!r} is not one of {', '.join(BISECT_TRIGGERS)}")
+    red = payload["red_run_id"]
+    if red is not None and not (isinstance(red, str) and _RUN_ID.fullmatch(red)):
+        problems.append("red_run_id is not a run id")
+    elif red is None and trigger == "red-night":
+        problems.append("a red-night bisect names no red night")
+    outcome = payload["outcome"]
+    if outcome not in BISECT_OUTCOMES:
+        problems.append(f"outcome {outcome!r} is not one of {', '.join(BISECT_OUTCOMES)}")
+    for name in ("good", "bad", "culprit"):
+        if payload[name] is not None and not _is_object_id(payload[name]):
+            problems.append(f"{name} is not an object id")
+    if (outcome == "culprit") != _is_object_id(payload["culprit"]):
+        problems.append("culprit is named exactly when the outcome is culprit")
+    for name in ("suspects", "targets", "files"):
+        if not _is_strings(payload[name]):
+            problems.append(f"{name} is not a list of strings")
+    if _is_strings(payload["suspects"]) and not all(map(_is_object_id, payload["suspects"])):
+        problems.append("suspects are not object ids")
+    for name in ("started_at", "finished_at"):
+        if _parse_time(payload[name]) is None:
+            problems.append(f"{name} is not an ISO 8601 time with a zone")
+    for name in ("detail", "error"):
+        if not isinstance(payload[name], str):
+            problems.append(f"{name} is not a string")
+    volume = payload["temp_volume"]
+    if volume is not None and not isinstance(volume, str):
+        problems.append("temp_volume is not a string")
+    steps = payload["steps"]
+    if not isinstance(steps, list):
+        problems.append("steps is not a list")
+    else:
+        for index, step in enumerate(steps):
+            problems.extend(f"step {index}: {problem}" for problem in _step_problems(step))
+    return problems
+
+
+def append_bisect(path: Path, record: BisectRecord) -> None:
+    """Append ``record`` as one line of the bisect ledger, fsynced; an invalid record is refused."""
+    payload = record.payload()
+    problems = validate_bisect(payload)
+    if problems:
+        raise ValueError("refusing an invalid bisect record: " + "; ".join(problems))
+    _append_line(path, payload)
+
+
+def read_bisects(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """The bisect ledger's valid rows in file order, and how many non-blank lines are not."""
+    return _read_rows(path, validate_bisect)
+
+
+def bisect_lines(rows: Sequence[Mapping[str, Any]], run_id: str) -> list[str]:
+    """The red-night report's lines for the red night ``run_id``: its newest bisect."""
+    row = next((row for row in reversed(rows) if row.get("red_run_id") == run_id), None)
+    if row is None:
+        return [
+            "  bisect: none recorded for this night yet "
+            "(it runs after the night is recorded; see nightly-gate.log)"
+        ]
+    outcome = row["outcome"]
+    head = f"  bisect {row['bisect_id']}: {outcome}"
+    if outcome == "culprit":
+        head += f" {row['culprit']}"
+    lines = [
+        f"{head} ({len(row['steps'])} answers)",
+        f"  next: {BISECT_NEXT[outcome]} (the red procedure, docs/development/nightly-gate.md)",
+    ]
+    suspects = row["suspects"]
+    if outcome != "culprit" and suspects:
+        lines.append(f"  suspects: {len(suspects)}")
+        lines.extend(f"  SUSPECT {commit}" for commit in suspects[:_LISTED_NODES])
+        if len(suspects) > _LISTED_NODES:
+            lines.append(f"  ... and {len(suspects) - _LISTED_NODES} more")
+    if row["error"]:
+        lines.append(f"  bisect error: {row['error']}")
+    return lines
+
+
+def _bisect_report(root: Path, run_id: str) -> list[str]:
+    """A red night's bisect lines; an unreadable bisect ledger is reported, never fatal."""
+    try:
+        rows, _unreadable = read_bisects(root / BISECT_LEDGER_NAME)
+    except OSError as exc:  # log-and-degrade: the merge check reads status.json, not this ledger
+        return [f"  bisect: the bisect ledger is unreadable: {exc}"]
+    return bisect_lines(rows, run_id)
 
 
 def default_state_root(environ: Mapping[str, str]) -> Path | None:
@@ -533,6 +763,9 @@ def main(
         return EXIT_OK
     for line in describe(payload, now=now or datetime.now(timezone.utc)):
         _say(line)
+    if payload["verdict"] == "red":
+        for line in _bisect_report(root, payload["run_id"]):
+            _say(line)
     if args.check_merge and payload["verdict"] == "red":
         _say("check-merge: BLOCKED (the last nightly is red)")
         return EXIT_RED

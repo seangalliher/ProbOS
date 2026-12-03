@@ -40,6 +40,7 @@ def _load(name: str, path: Path) -> ModuleType:
 
 ng = _load("ad1391_nightly_launcher_gate", SCRIPT)
 ns = ng.ns
+selector = _load("ad1391_nightly_launcher_selector", REPO_ROOT / "scripts" / "select_tests.py")
 
 COMMIT = "a" * 40
 TREE = "b" * 40
@@ -397,13 +398,14 @@ def test_the_document_registers_what_the_launcher_accepts() -> None:
         "-StartWhenAvailable",
         "-WakeToRun",
         "-MultipleInstances IgnoreNew",
-        "-ExecutionTimeLimit (New-TimeSpan -Hours 6)",
+        "-ExecutionTimeLimit (New-TimeSpan -Hours 8)",
         "-LogonType Interactive",
         "-RunLevel Limited",
         f"git -C {PureWindowsPath(str(ng.DEFAULT_REPO))} worktree add --detach {worktree} origin/main",
     ):
         assert setting in text, setting
-    assert ng.MAX_WAIT + timedelta(hours=1, minutes=45) < timedelta(hours=6), "the time limit outlasts the longest night, at 3 workers too"
+    longest = ng.MAX_WAIT + timedelta(hours=1, minutes=45) + timedelta(seconds=selector.CAPTURE_TIMEOUT_SECONDS)
+    assert longest < timedelta(hours=8), "the time limit outlasts the longest night: the wait, a 3-worker gate and the map's capture"
 
 
 def test_the_documents_powershell_blocks_can_be_pasted() -> None:
@@ -411,7 +413,8 @@ def test_the_documents_powershell_blocks_can_be_pasted() -> None:
     answers git from pytest's exit code."""
     text = DOC.read_text(encoding="utf-8")
     blocks = re.findall(r"^(?:```|~~~)powershell\n(.*?)^(?:```|~~~)$", text, re.M | re.S)
-    assert len(blocks) == 11, len(blocks)
+    # AD-1391 P2a (#1968): the twelfth block runs the automated bisect by hand.
+    assert len(blocks) == 12, len(blocks)
     for block in blocks:
         assert not re.search(r"<[A-Za-z][^>\n]*>", block), block
     joined = "\n".join(blocks)
