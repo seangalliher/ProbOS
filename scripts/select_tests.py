@@ -1807,6 +1807,9 @@ def load_collection(path: Path) -> tuple[tuple[str, ...], list[str]]:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return (), [f"{path.as_posix()}: unreadable collection artifact: {exc}"]
+    if isinstance(payload, dict) and "selection" in payload:
+        # AD-1391 S3b (#1968): a selected gate's artefact lists only its selection, never the full node set.
+        return (), [f"{path.as_posix()}: a selected gate's collection artifact is not the full node set"]
     nodes = payload.get("collected_nodeids") if isinstance(payload, dict) else None
     if not isinstance(nodes, list) or not all(isinstance(node, str) for node in nodes):
         return (), [f"{path.as_posix()}: collection artifact has no collected_nodeids"]

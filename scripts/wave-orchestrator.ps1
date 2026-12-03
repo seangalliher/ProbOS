@@ -188,6 +188,11 @@ function Test-GitTreeIdentity {
     } catch {
       throw "Canonical gate success receipt is invalid JSON: $($_.Exception.Message)"
     }
+    # AD-1391 S3b (#1968): a selected-subset receipt (receipt_kind, no schema_version) is never full-suite
+    # evidence; it is refused by name before the schema check.
+    if ($receipt.ContainsKey('receipt_kind')) {
+      throw "Canonical gate receipt is a selected-subset receipt (receipt_kind '$($receipt.receipt_kind)'); only a full-gate receipt advances a wave"
+    }
     if ($receipt.schema_version -ne 1 -or $receipt.label -ne $ExpectedLabel) {
       throw "Canonical gate success receipt schema or label is invalid"
     }

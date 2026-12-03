@@ -69,6 +69,7 @@ _ROOT_PYTEST_CONTROL_NAMES = frozenset(
 _MUTATION_BACKUP_SUFFIXES = (".mutbak", ".mut_bak", ".mut.bak")
 _PYTEST_CONTROL_ENV = frozenset(
     {
+        "PROBOS_GATE_CENSUS_PATH",
         "PROBOS_GATE_COLLECTION_DIR",
         "PROBOS_GATE_WORKER_EXIT_LOG",
         "PYTEST_ADDOPTS",
@@ -129,6 +130,28 @@ _SERIAL_NOTHING_MARKED = "no process_timing node was collected"
 _SERIAL_PARALLEL_FAILED = "the parallel run did not pass"
 # Set by main before the serial pass runs; kept in the manifest when the pass raises (an interruption or a fault).
 _SERIAL_INCOMPLETE = "the serial pass did not complete"
+# AD-1391 S3b (#1968): --select. The run reads the vouched test map, takes a --collect-only census of the tested tree
+# and runs only the test files scripts/select_tests.py relates to the change, or falls back to the full suite. A
+# selected run writes <name>.selected.receipt.json (receipt_kind "selected", no schema_version) and its manifest carries
+# "selection"; a fall-back writes today's schema-1 receipt and its manifest carries "selection_fallback", never
+# "selection". Without --select neither key is written and none of this runs.
+_SELECTION_KEY = "selection"
+_FALLBACK_KEY = "selection_fallback"
+_RECEIPT_SUFFIX = ".receipt.json"
+_SELECTED_RECEIPT_SUFFIX = ".selected.receipt.json"
+_SELECTED_RECEIPT_KIND = "selected"
+_DEFAULT_BASE_REF = "origin/main"
+_COLLECT_PHASE = "pytest-collect"
+_CENSUS_ENV = "PROBOS_GATE_CENSUS_PATH"
+# A selection naming more than this percentage of the collected test files runs the full suite (design decision 1).
+_SELECTED_FILE_SHARE_PERCENT = 60
+# The wrapper's own fall-back reasons, beside the selector's rule ids (select_tests.FAIL_BROAD_RULES); never shared.
+_GATE_FALLBACK_REASONS: tuple[str, ...] = (
+    "collection-failed",
+    "selector-error",
+    "selection-empty",
+    "selection-too-wide",
+)
 
 
 @dataclass(frozen=True)
@@ -188,6 +211,25 @@ class SerialEvidence:
     collection_dir: Path
     worker_exit_log: Path
     junit_totals: JUnitTotals
+
+
+@dataclass(frozen=True)
+class SelectionPlan:
+    """AD-1391 S3b (#1968): what a ``--select`` run runs, and the block its manifest keeps.
+
+    A selected plan runs only ``targets`` (test files) and writes a selected receipt. Any other plan is a fall-back:
+    the full suite (``targets`` is ``("tests/",)``) and today's schema-1 receipt. ``record`` is the manifest's
+    ``selection`` block when selected and its ``selection_fallback`` block otherwise; a fall-back never carries
+    ``selection``, so the flake record and #1967's watch count it as the full run it is.
+    """
+
+    selected: bool
+    targets: tuple[str, ...]
+    reasons: tuple[str, ...]
+    record: dict[str, object]
+
+    def manifest_keys(self) -> dict[str, object]:
+        return {(_SELECTION_KEY if self.selected else _FALLBACK_KEY): self.record}
 
 
 @dataclass(frozen=True)
@@ -875,14 +917,26 @@ def _pytest_subprocess_env(
     repo_root: Path, collection_dir: Path, *, worker_exit_log: Path
 ) -> dict[str, str]:
     env = _subprocess_env(repo_root)
-    site_packages = str(Path(sysconfig.get_paths()["purelib"]).resolve())
-    source_root = str((repo_root / "src").resolve())
-    env["PYTHONPATH"] = os.pathsep.join(
-        (site_packages, str(repo_root.resolve()), source_root)
-    )
+    env["PYTHONPATH"] = _pytest_pythonpath(repo_root)
     env["PROBOS_GATE_COLLECTION_DIR"] = str(collection_dir.resolve())
     env["PYTHONPYCACHEPREFIX"] = str((collection_dir / "pycache").resolve())
     env["PROBOS_GATE_WORKER_EXIT_LOG"] = str(worker_exit_log.resolve())
+    return env
+
+
+def _pytest_pythonpath(repo_root: Path) -> str:
+    """The pytest child's ``PYTHONPATH``: the interpreter's site-packages, then ``repo_root`` and its ``src``."""
+    site_packages = str(Path(sysconfig.get_paths()["purelib"]).resolve())
+    source_root = str((repo_root / "src").resolve())
+    return os.pathsep.join((site_packages, str(repo_root.resolve()), source_root))
+
+
+def _census_subprocess_env(repo_root: Path, census_path: Path) -> dict[str, str]:
+    """AD-1391 S3b (#1968): the census's environment: the run's interpreter settings and ``PYTHONPATH`` and the census
+    file named, with no evidence directory or worker-exit log (no xdist worker starts under ``--collect-only``)."""
+    env = _subprocess_env(repo_root)
+    env["PYTHONPATH"] = _pytest_pythonpath(repo_root)
+    env[_CENSUS_ENV] = str(census_path.resolve())
     return env
 
 
@@ -1204,21 +1258,11 @@ def _preflight_specs(repo_root: Path) -> list[PhaseSpec]:
     return specs
 
 
-def _build_full_command(
-    *,
-    repo_root: Path,
-    junit_path: Path,
-    workers: int,
-    distribution: str,
-    marker_expression: str | None = None,
-    targets: Sequence[str] = ("tests/",),
-) -> list[str]:
-    """The pytest command of one gate run.
+def _pytest_bootstrap(repo_root: Path) -> list[str]:
+    """The interpreter and the bootstrap every gate pytest starts with.
 
-    AD-1391 S3a (#1968): ``marker_expression`` becomes pytest's ``-m`` (none by default) and ``targets`` the
-    paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
-    ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
-    for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
+    AD-1391 S3b (#1968) moved them here from ``_build_full_command`` unchanged, so the census of a ``--select`` run
+    starts exactly as the run does.
     """
     gate_root = json.dumps(str(repo_root.resolve()))
     source_root = json.dumps(str((repo_root / "src").resolve()))
@@ -1239,11 +1283,28 @@ def _build_full_command(
         f"sys.path[:0] = [{gate_root}, {source_root}]\n"
         "raise SystemExit(pytest.console_main())\n"
     )
+    return [sys.executable, "-I", "-c", bootstrap]
+
+
+def _build_full_command(
+    *,
+    repo_root: Path,
+    junit_path: Path,
+    workers: int,
+    distribution: str,
+    marker_expression: str | None = None,
+    targets: Sequence[str] = ("tests/",),
+) -> list[str]:
+    """The pytest command of one gate run.
+
+    AD-1391 S3a (#1968): ``marker_expression`` becomes pytest's ``-m`` (none by default) and ``targets`` the
+    paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
+    ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
+    for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
+    AD-1391 S3b (#1968): a selected run passes one ``@`` argument file as ``targets`` (``_run_targets``).
+    """
     command = [
-        sys.executable,
-        "-I",
-        "-c",
-        bootstrap,
+        *_pytest_bootstrap(repo_root),
         *targets,
         "-q",
         "-p",
@@ -1256,6 +1317,26 @@ def _build_full_command(
     ]
     if marker_expression is not None:
         command.extend(("-m", marker_expression))
+    for override in _PYTEST_CONFIG_OVERRIDES:
+        command.extend(("-o", override))
+    return command
+
+
+def _build_census_command(*, repo_root: Path) -> list[str]:
+    """AD-1391 S3b (#1968): the census of a ``--select`` run.
+
+    The run's interpreter, bootstrap, plugin and collection settings over ``tests/``, with ``--collect-only`` (xdist
+    does not start under it, so the controller alone collects and the plugin writes the census) and ``-qq`` (a count
+    per file in the log, not one line per node). No ``-n`` and no JUnit report.
+    """
+    command = [
+        *_pytest_bootstrap(repo_root),
+        "tests/",
+        "-qq",
+        "--collect-only",
+        "-p",
+        "scripts._gate_pytest_plugin",
+    ]
     for override in _PYTEST_CONFIG_OVERRIDES:
         command.extend(("-o", override))
     return command
@@ -1288,6 +1369,15 @@ def _tracked_test_census(repo_root: Path) -> set[str]:
         if declares_test:
             census.add(relative)
     return census
+
+
+def _required_test_files(repo_root: Path, plan: SelectionPlan | None) -> set[str]:
+    """The test files a run's JUnit report and collection must hold: every tracked test file
+    (``_tracked_test_census``), or, for a selected run (AD-1391 S3b), those among its targets."""
+    census = _tracked_test_census(repo_root)
+    if plan is None or not plan.selected:
+        return census
+    return census & set(plan.targets)
 
 
 def _node_digest(values: Sequence[str]) -> str:
@@ -1449,6 +1539,7 @@ def _validate_collection_manifests(
     worker_exit_log: Path,
     serial: SerialEvidence | None = None,
     serial_process_timing: bool = False,
+    selection: dict[str, object] | None = None,
 ) -> CollectionTotals:
     """Prove that every collected node ran exactly once, then write the collection artefact.
 
@@ -1457,6 +1548,9 @@ def _validate_collection_manifests(
     any ``serial`` evidence is refused. With it, the parallel run may deselect exactly the process_timing
     nodes its workers name; ``serial`` is then the evidence of the pass that ran them, and ``junit_totals``
     counts the whole run (the merged report). Any other removal or addition is refused, as before.
+
+    AD-1391 S3b (#1968): ``selection``, given only for a selected run, becomes the artefact's ``selection`` key, so a
+    reader that needs the full suite's collection refuses the artefact. The proof itself is unchanged.
     """
     paths = sorted(collection_dir.glob("gw*.json"))
     expected_ids = {f"gw{index}" for index in range(expected_workers)}
@@ -1641,6 +1735,8 @@ def _validate_collection_manifests(
         "executed_nodeids": sorted(executed.union(serial_executed)),
         "worker_execution_counts": worker_counts,
     }
+    if selection is not None:
+        artifact[_SELECTION_KEY] = dict(selection)
     temporary = artifact_path.with_name(
         f".{artifact_path.name}.{uuid.uuid4().hex}.tmp"
     )
@@ -1780,9 +1876,22 @@ def _parse_junit(
     return totals
 
 
-def _write_manifest(path: Path, result: GateResult) -> None:
+def _write_manifest(
+    path: Path, result: GateResult, extra: dict[str, object] | None = None
+) -> None:
+    """Write ``result`` as the manifest, with ``extra`` beside its fields.
+
+    AD-1391 S3b (#1968): ``extra`` is a ``--select`` run's ``selection`` or ``selection_fallback`` block. It is not a
+    ``GateResult`` field, so a run without --select writes neither key, never a null one: a reader takes the key's
+    presence for a selected run. A key that would replace a field is refused and nothing is written.
+    """
+    payload = asdict(result)
+    clash = sorted(payload.keys() & (extra or {}).keys())
+    if clash:
+        raise ValueError(f"manifest extra keys would replace GateResult fields: {clash}")
+    payload.update(extra or {})
     path.write_text(
-        json.dumps(asdict(result), indent=2, sort_keys=True) + "\n",
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
@@ -2254,6 +2363,7 @@ def _write_success_receipt(
     manifest_path: Path,
     junit_path: Path,
     collection_path: Path,
+    selection: dict[str, object] | None = None,
 ) -> None:
     if result.wrapper_exit_code != 0:
         raise RuntimeError("Cannot issue a success receipt for a failed gate")
@@ -2304,6 +2414,13 @@ def _write_success_receipt(
         },
         "run": {"temp_volume": result.temp_volume},
     }
+    if selection is not None:
+        # AD-1391 S3b (#1968): a selected run's receipt names its kind and has no schema_version, so every reader of
+        # schema-1 receipts refuses it (wave-orchestrator.ps1 by name, select_tests.receipt_bytes_problems by schema).
+        # It records what was selected and is never full-suite evidence.
+        del payload["schema_version"]
+        payload["receipt_kind"] = _SELECTED_RECEIPT_KIND
+        payload[_SELECTION_KEY] = dict(selection)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with temporary.open("x", encoding="utf-8") as handle:
@@ -2314,6 +2431,245 @@ def _write_success_receipt(
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _selected_receipt_path(receipt_path: Path) -> Path:
+    """AD-1391 S3b (#1968): ``<name>.receipt.json`` becomes ``<name>.selected.receipt.json``, beside it."""
+    return receipt_path.with_name(
+        receipt_path.name[: -len(_RECEIPT_SUFFIX)] + _SELECTED_RECEIPT_SUFFIX
+    )
+
+
+def _load_selector() -> ModuleType:
+    """AD-1391 S3b (#1968): ``select_tests.py`` beside this file, loaded by path once per process.
+
+    It is the selector that ships with this wrapper, as ``_load_gate_timing`` loads its helper. With the default
+    ``--repo-root`` (this wrapper's checkout, which a full gate admits only with no staged or unstaged change to a
+    tracked file) it is the tested commit's selector.
+    """
+    name = "_run_test_gate_select_tests"
+    path = Path(__file__).resolve().with_name("select_tests.py")
+    cached = sys.modules.get(name)
+    cached_file = getattr(cached, "__file__", None)
+    if cached is not None and cached_file and Path(cached_file).resolve() == path:
+        return cached
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"The selector cannot be loaded: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _read_census(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+    """AD-1391 S3b (#1968): the census's collected node ids and test files, or ``((), (), why)``.
+
+    The gate plugin writes it from the controller of the ``--collect-only`` run. Anything but a schema-1 record of a
+    clean collection, with a non-empty sorted list of unique node ids and at least one file, is no census.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        return (), (), f"the collection left no readable census: {_safe_exception_text(exc)}"
+    if not isinstance(payload, dict):
+        return (), (), "the census is not a JSON object"
+    version, status = payload.get("schema_version"), payload.get("exitstatus")
+    if type(version) is not int or version != 1 or type(status) is not int or status != 0:
+        return (), (), (
+            "the census is not a schema-1 record of a clean collection: "
+            f"schema_version={version!r} exitstatus={status!r}"
+        )
+    nodes, files = payload.get("collected_nodeids"), payload.get("collected_files")
+    if (
+        not isinstance(nodes, list)
+        or not nodes
+        or not all(isinstance(node, str) for node in nodes)
+        or nodes != sorted(set(nodes))
+    ):
+        return (), (), "the census's node ids are not a non-empty sorted list of unique strings"
+    if not isinstance(files, list) or not files or not all(isinstance(name, str) for name in files):
+        return (), (), "the census lists no collected test file"
+    collected = sorted({name.replace("\\", "/").removeprefix("./") for name in files})
+    return tuple(nodes), tuple(collected), ""
+
+
+def _too_wide(selected_files: int, collected_files: int) -> bool:
+    """More than ``_SELECTED_FILE_SHARE_PERCENT`` percent of the collected test files, on the counts (no rounding)."""
+    return 100 * selected_files > _SELECTED_FILE_SHARE_PERCENT * collected_files
+
+
+def _fallback(
+    record: dict[str, object], reasons: Sequence[str], details: Sequence[str]
+) -> SelectionPlan:
+    """A fall-back plan: the full suite, with its reasons and details recorded."""
+    ordered = tuple(sorted(set(reasons)))
+    record.update(reasons=list(ordered), details=list(details))
+    return SelectionPlan(selected=False, targets=("tests/",), reasons=ordered, record=record)
+
+
+def _plan_selection(
+    *,
+    gate_root: Path,
+    census_path: Path,
+    targets_path: Path,
+    log: TextIO,
+    phases: list[PhaseResult],
+    base_ref: str,
+    map_store: Path | None,
+) -> SelectionPlan:
+    """AD-1391 S3b (#1968): what a ``--select`` run runs.
+
+    The map is read through its vouch first; without a usable one the run falls back at once, with the selector's
+    ``map-missing`` and before any collection. Otherwise a ``--collect-only`` run in the materialized root takes the
+    census of the tested tree (phase ``pytest-collect``), the selector relates the change to it, and the run is
+    selected only when the selector says ``selected`` with at least one node and the selected files are at most
+    ``_SELECTED_FILE_SHARE_PERCENT`` percent of the collected ones. Every other outcome, a fault of the selector, the
+    map or the census included, is a fall-back to the full suite. A ``KeyboardInterrupt`` propagates, and a fault of
+    the phase machinery itself propagates as any phase's does.
+    """
+    record: dict[str, object] = {
+        "base_ref": base_ref,
+        "map_store": None if map_store is None else str(map_store),
+        "map": None,
+        "map_seconds": None,
+        "collect_seconds": None,
+        "select_seconds": None,
+    }
+    seams_dir = gate_root / "docs" / "development" / "seams"
+    try:
+        selector = _load_selector()
+        record.update(
+            selector_version=selector.SELECTOR_VERSION, map_version=selector.MAP_VERSION
+        )
+        store = map_store if map_store is not None else selector.default_map_store(os.environ)
+        record["map_store"] = None if store is None else str(store)
+        started = time.monotonic()
+        if store is None:
+            test_map, map_errors, map_path = (
+                None,
+                ["no test map: LOCALAPPDATA is not set; pass --map-store"],
+                None,
+            )
+        else:
+            test_map, map_errors, map_path = selector.load_vouched_map(
+                store, now=datetime.now(timezone.utc)
+            )
+        record["map_seconds"] = round(time.monotonic() - started, 3)
+        record["map"] = None if map_path is None else str(map_path)
+        if test_map is None:
+            result = selector.select(
+                repo_root=gate_root,
+                test_map=None,
+                map_errors=map_errors,
+                full_nodes=(),
+                seams_dir=seams_dir,
+                base_ref=base_ref,
+            )
+            return _fallback(record, result.reasons, result.details)
+    except Exception as exc:
+        return _fallback(record, ("selector-error",), (_safe_exception_text(exc),))
+    started = time.monotonic()
+    exit_code = _execute_phase(
+        PhaseSpec(_COLLECT_PHASE, _build_census_command(repo_root=gate_root)),
+        cwd=gate_root,
+        log=log,
+        env=_census_subprocess_env(gate_root, census_path),
+        results=phases,
+    )
+    record["collect_seconds"] = round(time.monotonic() - started, 3)
+    if exit_code != 0:
+        return _fallback(
+            record, ("collection-failed",), (f"the census collection exited {exit_code}",)
+        )
+    full_nodes, collected_files, census_error = _read_census(census_path)
+    if census_error:
+        return _fallback(record, ("collection-failed",), (census_error,))
+    record.update(
+        full_node_count=len(full_nodes),
+        full_nodes_sha256=_node_digest(full_nodes),
+        collected_file_count=len(collected_files),
+    )
+    started = time.monotonic()
+    try:
+        result = selector.select(
+            repo_root=gate_root,
+            test_map=test_map,
+            map_errors=map_errors,
+            full_nodes=full_nodes,
+            seams_dir=seams_dir,
+            base_ref=base_ref,
+        )
+    except Exception as exc:
+        record["select_seconds"] = round(time.monotonic() - started, 3)
+        return _fallback(record, ("selector-error",), (_safe_exception_text(exc),))
+    record["select_seconds"] = round(time.monotonic() - started, 3)
+    record.update(
+        diff_base=result.diff_base,
+        map_base_commit=result.base_commit,
+        changed_paths=list(result.changed_paths),
+    )
+    if result.verdict != "selected":
+        return _fallback(record, result.reasons, result.details)
+    targets = tuple(sorted({node.split("::", 1)[0] for node in result.nodes}))
+    if not targets:
+        return _fallback(record, ("selection-empty",), ("the selector selected no node",))
+    if _too_wide(len(targets), len(collected_files)):
+        return _fallback(
+            record,
+            ("selection-too-wide",),
+            (
+                f"{len(targets)} of {len(collected_files)} collected test files are selected, "
+                f"more than {_SELECTED_FILE_SHARE_PERCENT}%",
+            ),
+        )
+    targets_path.write_text("".join(f"{target}\n" for target in targets), encoding="utf-8")
+    record.update(
+        kind=_SELECTED_RECEIPT_KIND,
+        targets=list(targets),
+        selected_node_count=len(result.nodes),
+        selected_nodes_sha256=_node_digest(result.nodes),
+        details=list(result.details),
+    )
+    return SelectionPlan(selected=True, targets=targets, reasons=(), record=record)
+
+
+def _run_targets(plan: SelectionPlan | None, targets_path: Path) -> tuple[str, ...]:
+    """The run's pytest targets: ``tests/`` (``_build_full_command``'s default) without a plan, a fall-back plan's
+    own (``tests/``), or for a selected run one ``@`` argument file listing its targets (pytest reads one argument per
+    line), so a long selection never meets the Windows command-line limit."""
+    if plan is None:
+        return ("tests/",)
+    if not plan.selected:
+        return plan.targets
+    return (f"@{targets_path.resolve()}",)
+
+
+def _selection_line(plan: SelectionPlan) -> str:
+    """The console line a ``--select`` run prints before its run starts."""
+    if plan.selected:
+        return (
+            f"SELECTION (AD-1391 S3b): {len(plan.targets)} test file(s) selected; a passing run writes a "
+            "selected receipt, never full-suite evidence\n"
+        )
+    reasons = ", ".join(plan.reasons) or "no reason recorded"
+    return f"SELECTION (AD-1391 S3b): the full suite (fall-back: {reasons})\n"
+
+
+def _collection_selection(plan: SelectionPlan | None) -> dict[str, object] | None:
+    """The selected run's mark on its collection artefact; ``None`` for a full run."""
+    if plan is None or not plan.selected:
+        return None
+    return {
+        "kind": _SELECTED_RECEIPT_KIND,
+        "target_count": len(plan.targets),
+        "full_node_count": plan.record["full_node_count"],
+        "full_nodes_sha256": plan.record["full_nodes_sha256"],
+    }
 
 
 def _execute_phase(
@@ -2409,6 +2765,27 @@ def _parse_args(arguments: Sequence[str] | None = None) -> argparse.Namespace:
             "afterwards on one worker (off by default; the AD-1391 nightly is to pass it)"
         ),
     )
+    parser.add_argument(
+        "--select",
+        action="store_true",
+        help=(
+            "AD-1391 S3b: run only the test files scripts/select_tests.py relates to the change, or the full "
+            "suite when it cannot (off by default); a selected run writes <name>.selected.receipt.json, which is "
+            "never full-suite evidence"
+        ),
+    )
+    parser.add_argument(
+        "--map-store",
+        type=Path,
+        help="with --select: the vouched test-map store (default %%LOCALAPPDATA%%/ProbOS-gate/maps)",
+    )
+    parser.add_argument(
+        "--base-ref",
+        help=(
+            "with --select: the change starts at git merge-base HEAD REF "
+            f"(default {_DEFAULT_BASE_REF}); the gate does not fetch"
+        ),
+    )
     return parser.parse_args(arguments)
 
 
@@ -2421,6 +2798,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
         raise SystemExit(f"Not a Git worktree: {repo_root}")
     if args.receipt and args.preflight_only:
         raise SystemExit("--receipt requires a full gate, not --preflight-only")
+    if args.select and args.preflight_only:
+        raise SystemExit("--select requires a full gate, not --preflight-only")
+    if args.select and args.serial_process_timing:
+        # AD-1391 S3b-R1 (#1968): marked-only targets would leave the parallel run nothing to collect (pytest exit 5).
+        # The combination is refused, so that path cannot be reached.
+        raise SystemExit("--select cannot be combined with --serial-process-timing")
+    if not args.select and (args.map_store is not None or args.base_ref is not None):
+        raise SystemExit("--map-store and --base-ref require --select")
 
     label = _slugify_label(args.label)
     head = _git_bytes(repo_root, "rev-parse", "--short=12", "HEAD").decode().strip()
@@ -2431,6 +2816,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
     collection_path = junit_path.with_suffix(".collection.json")
     worker_exit_log_path = junit_path.with_suffix(".workers.jsonl")
     failures_path = collection_dir.with_suffix(_FAILURES_SUFFIX)
+    # AD-1391 S3b (#1968): a --select run's census and targets. The stem holds a dot, so the names are built with
+    # with_name. The census ends in .collection.json, which every manifest reader skips.
+    census_path = junit_path.with_name(f"{junit_path.stem}-census.collection.json")
+    targets_path = junit_path.with_name(f"{junit_path.stem}-targets.txt")
     # BF-1006 (#1870): the pytest child inherits this process's TEMP, TMP and TMPDIR (_subprocess_env),
     # so its temporary files land on this volume.
     temp_volume = _volume_of(tempfile.gettempdir())
@@ -2446,6 +2835,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
             raise SystemExit("--receipt must be inside the repository logs/gates directory")
         if receipt_path.exists():
             raise SystemExit(f"Success receipt already exists: {receipt_path}")
+        if args.select:
+            if not receipt_path.name.endswith(_RECEIPT_SUFFIX) or receipt_path.name.endswith(
+                _SELECTED_RECEIPT_SUFFIX
+            ):
+                raise SystemExit(
+                    f"--select requires a --receipt named <name>{_RECEIPT_SUFFIX}, "
+                    f"not <name>{_SELECTED_RECEIPT_SUFFIX}"
+                )
+            if _selected_receipt_path(receipt_path).exists():
+                raise SystemExit(
+                    f"Selected receipt already exists: {_selected_receipt_path(receipt_path)}"
+                )
     lock_path = _gate_lock_path(repo_root)
 
     started_at = _utc_now()
@@ -2472,6 +2873,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     serial_pass: dict[str, object] | None = None
     serial_evidence: SerialEvidence | None = None
     serial_error = ""
+    selection_plan: SelectionPlan | None = None
 
     try:
         with log_path.open("x", encoding="utf-8") as log, GateLock(lock_path):
@@ -2538,6 +2940,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 "gate tree; full gate not run.\n"
                             )
                         elif preflight_exit_code == 0 and not args.preflight_only:
+                            if args.select:
+                                # AD-1391 S3b (#1968): decided before the run. A run that cannot be selected runs
+                                # the full suite, exactly as a run without --select does.
+                                selection_plan = _plan_selection(
+                                    gate_root=gate_root,
+                                    census_path=census_path,
+                                    targets_path=targets_path,
+                                    log=log,
+                                    phases=phases,
+                                    base_ref=args.base_ref or _DEFAULT_BASE_REF,
+                                    map_store=args.map_store,
+                                )
+                                _write_console(_selection_line(selection_plan))
                             collection_dir.mkdir(parents=True, exist_ok=False)
                             full_command = _build_full_command(
                                 repo_root=gate_root,
@@ -2549,6 +2964,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                     if args.serial_process_timing
                                     else None
                                 ),
+                                targets=_run_targets(selection_plan, targets_path),
                             )
                             pytest_exit_code = _execute_phase(
                                 PhaseSpec("pytest-full", full_command),
@@ -2625,8 +3041,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                 try:
                                     junit_totals = _parse_junit(
                                         junit_path,
-                                        required_test_files=_tracked_test_census(
-                                            gate_root
+                                        required_test_files=_required_test_files(
+                                            gate_root, selection_plan
                                         )
                                         - unrun_marked_files,
                                     )
@@ -2661,12 +3077,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                             collection_path,
                                             expected_workers=args.workers,
                                             required_test_files=(
-                                                _tracked_test_census(gate_root)
+                                                _required_test_files(gate_root, selection_plan)
                                             ),
                                             junit_totals=junit_totals,
                                             worker_exit_log=worker_exit_log_path,
                                             serial=serial_evidence,
                                             serial_process_timing=args.serial_process_timing,
+                                            selection=_collection_selection(selection_plan),
                                         )
                                     )
                                 except RuntimeError as exc:
@@ -2805,22 +3222,37 @@ def main(arguments: Sequence[str] | None = None) -> int:
             flake_listed=flake_listed,
             serial_pass=serial_pass,
         )
-        _write_manifest(manifest_path, result)
+        manifest_extra = (
+            selection_plan.manifest_keys() if selection_plan is not None else None
+        )
+        _write_manifest(manifest_path, result, manifest_extra)
         if receipt_path is not None and wrapper_exit_code == 0:
+            # AD-1391 S3b (#1968): a selected run's receipt has its own name and kind; a fall-back's is today's.
+            selected_record = (
+                selection_plan.record
+                if selection_plan is not None and selection_plan.selected
+                else None
+            )
+            written_path = (
+                receipt_path
+                if selected_record is None
+                else _selected_receipt_path(receipt_path)
+            )
             try:
                 if source_snapshot_before is None:
                     raise RuntimeError("Successful gate has no admitted source snapshot")
                 _write_success_receipt(
-                    receipt_path,
+                    written_path,
                     repo_root=repo_root,
                     result=result,
                     source_snapshot=source_snapshot_before,
                     manifest_path=manifest_path,
                     junit_path=junit_path,
                     collection_path=collection_path,
+                    selection=selected_record,
                 )
             except Exception as exc:
-                receipt_path.unlink(missing_ok=True)
+                written_path.unlink(missing_ok=True)
                 wrapper_exit_code = 5
                 receipt_error = f"Unable to write success receipt: {_exception_text(exc)}"
                 error = f"{error} | {receipt_error}" if error else receipt_error
@@ -2829,8 +3261,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     wrapper_exit_code=wrapper_exit_code,
                     error=error,
                 )
-                _write_manifest(manifest_path, result)
+                _write_manifest(manifest_path, result, manifest_extra)
                 _write_console(f"GATE ERROR: {receipt_error}\n")
+            if selected_record is not None and wrapper_exit_code == 0:
+                _write_console(
+                    "SELECTED RECEIPT (AD-1391 S3b; never full-suite evidence): "
+                    f"{written_path.relative_to(repo_root)}\n"
+                )
         flake_line = _flake_line(
             pytest_ran=pytest_exit_code is not None,
             failed_nodeids=failed_nodeids,
