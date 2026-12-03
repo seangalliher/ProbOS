@@ -142,7 +142,7 @@ MANIFEST_PATHS: dict[str, str] = {"v1": "docs/development/bf-mutation-corpus-v1.
 #: The canonical sha256 (``manifest_sha256``) of each declared version. The pin
 #: is the declaration: ``--declare`` refuses a pinned version and ``--score``
 #: refuses one without a pin. A pin never changes.
-PINNED_MANIFESTS: dict[str, str] = {}
+PINNED_MANIFESTS: dict[str, str] = {"v1": "e3c0e0a2f3e0c7de5650783c5d07eab4d7a1b77e5cee9f6b04626414a9392b49"}
 #: Places per class (section 2.4 of the S6 contract); the walk's total is 20.
 QUOTAS: dict[str, int] = {"src-body": 9, "src-module": 5, "data": 4, "tooling": 2}
 CLASSES: tuple[str, ...] = tuple(QUOTAS)

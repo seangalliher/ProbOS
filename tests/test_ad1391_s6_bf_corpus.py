@@ -564,12 +564,10 @@ def test_main_score_needs_a_collection() -> None:
     assert bf.main(["--score"]) == bf.EXIT_REFUSED
 
 
-@pytest.mark.xfail(strict=True, reason="AD-1391 S6 M3 declares and pins v1")
 def test_live_manifest_is_declared_pinned_and_whole() -> None:
     assert bf.check_manifest(REPO_ROOT, "v1", bf.PINNED_MANIFESTS) == []
 
 
-@pytest.mark.xfail(strict=True, reason="AD-1391 S6 M3 declares v1 at its base")
 def test_live_manifest_holds_at_its_declared_base() -> None:
     shallow = subprocess.run(
         ["git", "rev-parse", "--is-shallow-repository"], cwd=REPO_ROOT,
