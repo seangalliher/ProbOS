@@ -41,10 +41,16 @@ selected run leaves out a failing expected node's file), ``oracle-lost`` (no
 expected node fails under the mutant at B), ``unappliable`` (an edit's search
 text is not in B exactly once) or ``error`` (the tool could not measure it).
 
-The verdict is FAIL with any miss; else INSUFFICIENT with any error, with no
-case, when fewer than 80% of the cases are scored (hit or miss), or when fewer
-than 25% are ``hit-selected``, because zero misses reached by falling back is
-no evidence; else PASS.
+The verdict is FAIL with any miss; else INSUFFICIENT with any error, with a
+problem the run recorded (a case's restore or the scratch's removal that
+failed), with no case, when fewer than 80% of the cases are scored (hit or
+miss), or when fewer than 25% are ``hit-selected``, because zero misses
+reached by falling back is no evidence; else PASS.
+
+The scratch worktree is the corpus's own: its name ends with ``-corpus`` and a
+worktree git lists there is detached (``scratch_problem``). Any other path is
+refused, because the bisect's helpers remove any other registered worktree
+they are given.
 
 What it does not show
 ---------------------
@@ -70,7 +76,10 @@ Usage::
 Exit codes: 0 pass or a clean check; 1 fail (a miss, or a check or
 declaration problem); 2 refused (a premise failed); 3 insufficient; 4 busy (the
 gate lock is held or another pytest runs). Nothing here writes GitHub state;
-only ``--declare`` writes a tracked file, and only a draft that is not pinned.
+only ``--declare`` writes a tracked file, and only a draft that is not pinned
+and fills every quota. Every other write goes to a new or empty log directory
+and a report path where nothing exists (``output_problems``), and every path a
+run hands to git or pytest is absolute (``path_problems``).
 """
 
 from __future__ import annotations
@@ -155,6 +164,8 @@ EXIT_BUSY = 4
 _VERDICT_EXIT = {"PASS": EXIT_PASS, "FAIL": EXIT_FAIL, "INSUFFICIENT": EXIT_INSUFFICIENT}
 #: One serial run of a case's test files; a run past it is unclear.
 WITNESS_TIMEOUT_SECONDS = 900.0
+#: The scratch worktree's name ends with this (the default is ``<checkout>-corpus``).
+SCRATCH_SUFFIX = "-corpus"
 DEPENDENCY_MANIFESTS: tuple[str, ...] = (
     "pyproject.toml",
     "uv.lock",
@@ -236,9 +247,12 @@ def render_manifest(payload: Any) -> str:
 
 
 def read_manifest_file(path: Path) -> tuple[Any, list[str]]:
+    """The file's JSON, or why not. ``ValueError`` covers bad UTF-8, bad JSON and an
+    integer past Python's digit limit; nesting past the recursion limit is
+    ``RecursionError``."""
     try:
         return json.loads(path.read_text(encoding="utf-8")), []
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return None, [f"{path.as_posix()}: unreadable manifest: {exc}"]
 
 
@@ -379,11 +393,15 @@ def manifest_problems(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return ["the manifest is not a JSON object"]
     problems: list[str] = []
-    if payload.get("schema_version") != SCHEMA_VERSION:
+    # JSON gives true where 1 is meant and a list or object where a string is: each
+    # type is tested before its value, and before a lookup that hashes it.
+    schema = payload.get("schema_version")
+    if not (type(schema) is int and schema == SCHEMA_VERSION):
         problems.append(f"schema_version must be {SCHEMA_VERSION}")
     if payload.get("corpus") != CORPUS_NAME:
         problems.append(f"corpus must be {CORPUS_NAME!r}")
-    if payload.get("version") not in MANIFEST_PATHS:
+    version = payload.get("version")
+    if not (isinstance(version, str) and version in MANIFEST_PATHS):
         problems.append(f"version must be one of {sorted(MANIFEST_PATHS)}")
     status = payload.get("status")
     if status not in STATUSES:
@@ -661,17 +679,34 @@ def history_check(repo_root: Path, version: str, runner: Any) -> list[str]:
         return problems
     if payload["status"] != "declared":
         return ["only a declared manifest has a history to check"]
-    return history_problems(
-        payload,
-        read=lambda commit, path: _show(runner, repo_root, commit, path),
-        is_ancestor=lambda ancestor, descendant: _is_ancestor(runner, repo_root, ancestor, descendant),
-        candidates=lambda commit: candidates_at(runner, repo_root, commit),
-    )
+    try:
+        return history_problems(
+            payload,
+            read=lambda commit, path: _show(runner, repo_root, commit, path),
+            is_ancestor=lambda ancestor, descendant: _is_ancestor(runner, repo_root, ancestor, descendant),
+            candidates=lambda commit: candidates_at(runner, repo_root, commit),
+        )
+    except RuntimeError as exc:  # git cannot list the base's tree (a commit this clone lacks)
+        return [f"git could not read the declared base: {exc}"]
 
 
 # ---------------------------------------------------------------------------
 # Witnesses, the scratch worktree and outcomes
 # ---------------------------------------------------------------------------
+
+
+def path_problems(python: Path, **paths: Path | None) -> list[str]:
+    """Why the paths a run hands to git and pytest cannot cross that boundary: each
+    must be absolute, because git and pytest run in another directory, and
+    ``python`` must be a file. ``None`` (no explicit map) is skipped."""
+    problems = [
+        f"{name} {path} is not an absolute path"
+        for name, path in {"python": python, **paths}.items()
+        if path is not None and not path.is_absolute()
+    ]
+    if python.is_absolute() and not python.is_file():
+        problems.append(f"python {python} is not a file")
+    return problems
 
 
 def run_witness(
@@ -686,7 +721,14 @@ def run_witness(
 ) -> Witness:
     """Run the files of ``nodes`` serially in ``scratch`` (the nightly bisect's
     command and environment) and read which of ``nodes`` failed. A run that
-    another pytest overlapped is unclear."""
+    another pytest overlapped is unclear, and so is one given a relative path:
+    pytest would resolve it in ``scratch``, not here."""
+    relative = [
+        name for name, path in (("scratch", scratch), ("python", python), ("log_dir", log_dir))
+        if not path.is_absolute()
+    ]
+    if relative:
+        return Witness("unclear", (), None, f"{', '.join(relative)}: not an absolute path")
     files = nb.target_files(nodes)
     if not files or len(files) != len({node.split("::", 1)[0] for node in nodes}):
         return Witness("unclear", (), None, "an expected node is not in a tests/ file")
@@ -716,6 +758,39 @@ def restore_and_check(runner: Any, scratch: Path, originals: Mapping[str, bytes]
     return ""
 
 
+def _worktree_entry(porcelain: str, path: Path) -> list[str] | None:
+    """The lines of ``git worktree list --porcelain``'s entry for ``path``, or None."""
+    target = os.path.normcase(str(path.resolve()))
+    for block in porcelain.replace("\r\n", "\n").split("\n\n"):
+        lines = [line for line in block.splitlines() if line]
+        if (
+            lines
+            and lines[0].startswith("worktree ")
+            and os.path.normcase(str(Path(lines[0][len("worktree "):]).resolve())) == target
+        ):
+            return lines
+    return None
+
+
+def scratch_problem(runner: Any, repo_root: Path, scratch: Path) -> str:
+    """Why ``scratch`` is not a path the corpus owns, or "".
+
+    ``claim_bisect_worktree`` protects only the checkout it runs from, the main
+    checkout and the git directory, and removes any other worktree git lists at
+    the path it is given. The corpus owns a path whose resolved name ends with
+    ``SCRATCH_SUFFIX``; when git lists a worktree there, it must be detached, as
+    a crashed run's leftover is. The nightly worktree and the lanes' and
+    reviews' checkouts are never so named, and a branch checkout is refused."""
+    if not scratch.is_absolute():
+        return f"{scratch} is not an absolute path"
+    if not scratch.resolve().name.endswith(SCRATCH_SUFFIX):
+        return f"{scratch} is not named <name>{SCRATCH_SUFFIX}; the corpus removes only its own scratch worktree"
+    entry = _worktree_entry(runner.git(repo_root, ["worktree", "list", "--porcelain"]), scratch)
+    if entry is not None and "detached" not in entry:
+        return f"{scratch} is a worktree on a branch; the corpus's scratch worktree is always detached"
+    return ""
+
+
 @contextlib.contextmanager
 def scratch_at(
     runner: Any,
@@ -742,6 +817,12 @@ def scratch_at(
         others = runner.pytest_processes()
         if others:
             raise Busy(f"another pytest is running: {others[0]}")
+        try:
+            problem = scratch_problem(runner, repo_root, scratch)
+        except RuntimeError as exc:
+            raise Refused(f"scratch: git could not list the worktrees: {exc}") from exc
+        if problem:
+            raise Refused(f"scratch: {problem}")
         options = ng.BisectOptions(
             state_root=log_dir,
             worktree=repo_root,
@@ -785,14 +866,16 @@ def case_outcome(
     return ("miss", missed) if missed else ("hit-selected", ())
 
 
-def summarize(outcomes: Sequence[str]) -> dict[str, Any]:
-    """The counts and the verdict over the case outcomes."""
+def summarize(outcomes: Sequence[str], problems: Sequence[str] = ()) -> dict[str, Any]:
+    """The counts and the verdict over the case outcomes. A problem the run
+    recorded (a case's restore or the scratch's removal that failed) bars PASS;
+    a miss is still FAIL."""
     counts = {name: sum(1 for outcome in outcomes if outcome == name) for name in CASE_OUTCOMES}
     cases = len(outcomes)
     scored = counts["hit-selected"] + counts["hit-fallback"] + counts["miss"]
     if counts["miss"]:
         verdict = "FAIL"
-    elif cases == 0 or counts["error"]:
+    elif cases == 0 or counts["error"] or problems:
         verdict = "INSUFFICIENT"
     elif 5 * scored < 4 * cases or 4 * counts["hit-selected"] < cases:
         verdict = "INSUFFICIENT"
@@ -915,6 +998,12 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
         report["result"] = "refused"
         return EXIT_REFUSED, report
 
+    path_errors = path_problems(
+        inputs.python, repo_root=inputs.repo_root, scratch=inputs.scratch,
+        collection=inputs.collection, log_dir=inputs.log_dir, map_path=inputs.map_path,
+    )
+    if path_errors:
+        return refused("paths: " + "; ".join(path_errors))
     pinned = inputs.pins.get(inputs.version)
     if inputs.version not in MANIFEST_PATHS or pinned is None:
         return refused(
@@ -937,7 +1026,7 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
         )
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:  # as read_manifest_file
         return refused(f"manifest-invalid: {exc}")
     problems = manifest_problems(payload)
     if problems:
@@ -954,7 +1043,11 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
         return refused(
             f"scripts-not-at-base: scripts/ differs from the map's base {base}; run from a checkout of {base}"
         )
-    full_nodes, collection_errors = selector.load_collection(inputs.collection)
+    try:
+        full_nodes, collection_errors = selector.load_collection(inputs.collection)
+    except (ValueError, RecursionError) as exc:
+        # load_collection catches OSError and JSONDecodeError only (select_tests.py:1806-1809).
+        return refused(f"collection: {inputs.collection.as_posix()}: unreadable collection artifact: {exc}")
     if collection_errors:
         return refused("collection: " + "; ".join(collection_errors))
     report["collection"] = {
@@ -982,6 +1075,9 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
                     record = _case_record(entry, "error", detail=stopped)
                 else:
                     record, stopped = _score_case(entry, inputs, runner, base, full_nodes)
+                    if stopped:
+                        # Recorded once: the later cases are error, and the last case has none.
+                        report["problems"].append(f"restore: {stopped}")
                 outcomes.append(record["outcome"])
                 report["cases"].append(record)
     except Busy as exc:
@@ -990,7 +1086,8 @@ def score(inputs: ScoreInputs, runner: Any) -> tuple[int, dict[str, Any]]:
         return EXIT_BUSY, report
     except Refused as exc:
         return refused(str(exc))
-    summary = summarize(outcomes)
+    # Every premise refusal returned before the scratch: the problems here are the run's own.
+    summary = summarize(outcomes, report["problems"])
     report.update(summary=summary, result=summary["verdict"], finished_utc=_utc_now())
     report["closing_line"] = closing_line(
         inputs.version, digest, base, inputs.map_source, _repo_label(inputs.repo_root), summary
@@ -1013,10 +1110,13 @@ def declare(
     log_dir: Path,
     runner: Any,
     write: bool,
+    quotas: Mapping[str, int] = QUOTAS,
 ) -> tuple[int, dict[str, Any]]:
     """Witness a draft at ``git merge-base HEAD origin/main``, walk it, and
     (``write``) replace it with the declared manifest. Nothing is written
-    unless every eligible entry applies there and its witness holds."""
+    unless every eligible entry applies there and its witness holds, and, for
+    ``write``, the draft's quotas are ``quotas`` and the walk fills them all:
+    ``check_manifest`` refuses anything less. ``--witness`` runs a partial draft."""
     report: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "kind": "bf-corpus-declare" if write else "bf-corpus-witness",
@@ -1030,6 +1130,9 @@ def declare(
         report["result"] = "refused"
         return EXIT_REFUSED, report
 
+    path_errors = path_problems(python, repo_root=repo_root, scratch=scratch, log_dir=log_dir)
+    if path_errors:
+        return refused("paths: " + "; ".join(path_errors))
     if version not in MANIFEST_PATHS:
         return refused(f"unknown version {version!r}")
     if version in pins:
@@ -1068,7 +1171,15 @@ def declare(
         report["problems"].append(
             f"the walk filled every quota at entry {stop + 1}; remove the entries after it"
         )
-    report["walk"] = {"accepted": len(accepted), "total": sum(payload["quotas"].values()), "stop": stop}
+    total = sum(payload["quotas"].values())
+    report["walk"] = {"accepted": len(accepted), "total": total, "stop": stop}
+    if write and dict(payload["quotas"]) != dict(quotas):
+        report["problems"].append(f"the draft's quotas {payload['quotas']} are not {dict(quotas)}")
+    if write and len(accepted) != total:
+        report["problems"].append(
+            f"insufficient-corpus: the walk accepts {len(accepted)} of {total} places; a declared "
+            "manifest fills every quota (hard stop 1 of the S6 contract); --witness runs a partial draft"
+        )
     if report["problems"]:
         return EXIT_FAIL, report
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -1184,6 +1295,29 @@ def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _cli_path(value: str) -> Path:
+    """A command-line path made absolute against the working directory, links
+    kept: a venv's interpreter may be a link to the base interpreter."""
+    return Path(os.path.abspath(value))
+
+
+def output_problems(log_dir: Path, report: Path) -> list[str]:
+    """Why a run may not write its logs and its report: both must be absolute,
+    the log directory (the JUnit and log files go there) new or empty, and
+    nothing (file, link or directory) at the report's path. Nothing that exists
+    is overwritten, in this checkout or another."""
+    problems = [
+        f"{name} {path} is not an absolute path"
+        for name, path in (("the log directory", log_dir), ("the report", report))
+        if not path.is_absolute()
+    ]
+    if os.path.lexists(log_dir) and not (log_dir.is_dir() and not any(log_dir.iterdir())):
+        problems.append(f"the log directory {log_dir} exists and is not empty; give a new one")
+    if os.path.lexists(report):
+        problems.append(f"the report {report} exists; give a new path")
+    return problems
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -1201,8 +1335,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--map-store", metavar="DIR", help="--score: the vouched map store")
     parser.add_argument("--scratch", metavar="PATH", help="the scratch worktree (default: <checkout>-corpus)")
     parser.add_argument("--python", metavar="PATH", help="the interpreter for witness runs")
-    parser.add_argument("--log-dir", metavar="PATH", help="logs and reports (default: logs/corpus/<stamp>-...)")
-    parser.add_argument("--json", metavar="PATH", help="--score: the report (default: <log dir>/score.json)")
+    parser.add_argument(
+        "--log-dir", metavar="PATH", help="logs and reports, a new or empty directory (default: logs/corpus/<stamp>-...)"
+    )
+    parser.add_argument(
+        "--json", metavar="PATH", help="--score: the report, a path where nothing exists (default: <log dir>/score.json)"
+    )
     return parser
 
 
@@ -1218,9 +1356,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     repo_root = _REPO_ROOT
     runner = ng.SystemRunner()
     mode = next(name for name in ("candidates", "witness", "declare", "hash", "check", "score") if getattr(args, name))
-    log_dir = Path(args.log_dir) if args.log_dir else repo_root / "logs" / "corpus" / f"{_stamp()}-{version}-{mode}"
-    python = Path(args.python) if args.python else ng.default_python(sys.executable)
-    scratch = Path(args.scratch) if args.scratch else repo_root.with_name(f"{repo_root.name}-corpus")
+    # Every path is absolute before it reaches git or pytest, which run in other directories.
+    log_dir = _cli_path(args.log_dir) if args.log_dir else repo_root / "logs" / "corpus" / f"{_stamp()}-{version}-{mode}"
+    python = _cli_path(args.python) if args.python else ng.default_python(sys.executable)
+    scratch = _cli_path(args.scratch) if args.scratch else repo_root.with_name(f"{repo_root.name}{SCRATCH_SUFFIX}")
 
     if args.hash:
         payload, errors = read_manifest_file(repo_root / MANIFEST_PATHS[version])
@@ -1231,8 +1370,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_PASS
 
     if args.candidates:
-        commit = args.at or runner.git(repo_root, ["merge-base", "HEAD", MAIN_REF]).strip()
-        for path in candidates_at(runner, repo_root, commit):
+        try:
+            commit = args.at or runner.git(repo_root, ["merge-base", "HEAD", MAIN_REF]).strip()
+            listed = candidates_at(runner, repo_root, commit)
+        except (RuntimeError, ValueError) as exc:  # ValueError: refuse_unsafe_git (``--at config``)
+            print(f"git could not list the candidates: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        for path in listed:
             print(path)
         return EXIT_PASS
 
@@ -1247,6 +1391,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"check passed: {MANIFEST_PATHS[version]}" + (" (history too)" if args.history else ""))
         return EXIT_PASS
 
+    report_path = (
+        (_cli_path(args.json) if args.json else log_dir / "score.json") if args.score else log_dir / f"{mode}.json"
+    )
+    # Checked before the lock, the scratch or any write: a refusal writes nothing.
+    output_errors = output_problems(log_dir, report_path)
+    if output_errors:
+        for problem in output_errors:
+            print(f"  - {problem}", file=sys.stderr)
+        return EXIT_REFUSED
+
     if args.witness or args.declare:
         code, report = declare(
             repo_root,
@@ -1258,7 +1412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             runner=runner,
             write=args.declare,
         )
-        _write_json(log_dir / f"{mode}.json", report)
+        _write_json(report_path, report)
         for problem in report["problems"]:
             print(f"  - {problem}", file=sys.stderr)
         walked = report.get("walk")
@@ -1268,17 +1422,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{report['result']} {version} sha256={report['manifest_sha256']} base={report['declared_base']}")
         return code
 
-    if args.map:
-        test_map, map_errors = selector.load_map(Path(args.map))
-        map_path: Path | None = Path(args.map)
-        source = "explicit"
-    else:
-        store = Path(args.map_store) if args.map_store else selector.default_map_store(os.environ)
-        if store is None:
-            print("no map store: LOCALAPPDATA is not set; pass --map-store", file=sys.stderr)
-            return EXIT_REFUSED
-        test_map, map_errors, map_path = selector.load_vouched_map(store, now=datetime.now(timezone.utc))
-        source = "vouched"
+    try:
+        if args.map:
+            map_path: Path | None = _cli_path(args.map)
+            test_map, map_errors = selector.load_map(map_path)
+            source = "explicit"
+        else:
+            store = _cli_path(args.map_store) if args.map_store else selector.default_map_store(os.environ)
+            if store is None:
+                print("no map store: LOCALAPPDATA is not set; pass --map-store", file=sys.stderr)
+                return EXIT_REFUSED
+            test_map, map_errors, map_path = selector.load_vouched_map(store, now=datetime.now(timezone.utc))
+            source = "vouched"
+    except (ValueError, RecursionError) as exc:
+        # parse_map catches UnicodeDecodeError and JSONDecodeError only (select_tests.py:1621-1624).
+        print(f"  - the test map could not be read: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
     if test_map is None or map_errors:
         for problem in map_errors or ["no usable test map"]:
             print(f"  - {problem}", file=sys.stderr)
@@ -1291,14 +1450,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             test_map=test_map,
             map_source=source,
             map_path=map_path,
-            collection=Path(args.collection),
+            collection=_cli_path(args.collection),
             log_dir=log_dir,
             version=version,
             pins=PINNED_MANIFESTS,
         ),
         runner,
     )
-    target = Path(args.json) if args.json else log_dir / "score.json"
+    target = report_path
     _write_json(target, report)
     for problem in report["problems"]:
         print(f"  - {problem}", file=sys.stderr)

@@ -207,14 +207,32 @@ def test_canonical_hash_ignores_key_order_layout_and_line_endings() -> None:
     assert bf.manifest_sha256(reordered) == bf.manifest_sha256(payload)
 
 
+def _leaf_paths(node: Any, path: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    """The key path of every scalar in ``node``."""
+    if isinstance(node, dict):
+        return [leaf for key, value in node.items() for leaf in _leaf_paths(value, (*path, key))]
+    if isinstance(node, list):
+        return [leaf for index, value in enumerate(node) for leaf in _leaf_paths(value, (*path, index))]
+    return [path]
+
+
 def test_canonical_hash_changes_with_any_field() -> None:
     payload = _valid()
-    node = json.loads(json.dumps(payload))
-    node["entries"][1]["expected_nodes"] = [N_MUL]
-    edit = json.loads(json.dumps(payload))
-    edit["entries"][1]["edits"][0]["replace"] = "return a * b"
-    digests = {bf.manifest_sha256(item) for item in (payload, node, edit)}
-    assert len(digests) == 3
+    digest = bf.manifest_sha256(payload)
+    paths = _leaf_paths(payload)
+    # Provenance and metadata are leaves too, not only the cases' edits and nodes.
+    assert {
+        ("declared_base",), ("version",), ("quotas", "src-body"), ("entries", 1, "fix_commit"),
+        ("entries", 1, "witness", "base"), ("entries", 0, "outcome"),
+    } <= set(paths)
+    for path in paths:
+        changed = json.loads(json.dumps(payload))
+        holder = changed
+        for key in path[:-1]:
+            holder = holder[key]
+        value = holder[path[-1]]
+        holder[path[-1]] = value + 1 if type(value) is int else f"{value}-changed"
+        assert bf.manifest_sha256(changed) != digest, path
 
 
 def test_a_valid_declared_manifest_has_no_problems() -> None:
@@ -252,6 +270,10 @@ def _broken(change: str) -> dict[str, Any]:
         del payload["quotas"]["data"]
     elif change == "search-equals-replace":
         entries[1]["edits"][0]["replace"] = entries[1]["edits"][0]["search"]
+    elif change == "version-not-a-string":
+        payload["version"] = []
+    elif change == "schema-version-not-an-int":
+        payload["schema_version"] = True
     return payload
 
 
@@ -270,6 +292,8 @@ def _broken(change: str) -> dict[str, Any]:
         ("walked-past-stop", "walked past the stop"),
         ("quotas-missing-class", "quotas must name exactly the classes"),
         ("search-equals-replace", "changes nothing"),
+        ("version-not-a-string", "version must be one of"),
+        ("schema-version-not-an-int", "schema_version must be 1"),
     ],
 )
 def test_manifest_problems_name_each_broken_rule(change: str, message: str) -> None:
@@ -696,7 +720,7 @@ def test_declare_witnesses_walks_and_writes_the_declared_manifest(tmp_path: Path
     )
     code, report = bf.declare(
         repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
-        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True, quotas=_quotas(src_body=1, tooling=1),
     )
     assert code == bf.EXIT_PASS, report["problems"]
     written = json.loads(path.read_text(encoding="utf-8"))
@@ -721,7 +745,7 @@ def test_declare_refuses_a_witness_that_does_not_hold_and_writes_nothing(tmp_pat
     before = path.read_bytes()
     code, report = bf.declare(
         repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
-        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True, quotas=_quotas(src_body=1),
     )
     assert code == bf.EXIT_FAIL
     assert path.read_bytes() == before
@@ -734,3 +758,303 @@ def test_declare_refuses_a_pinned_version(tmp_path: Path) -> None:
         pins={"v1": "a" * 64}, log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
     )
     assert code == bf.EXIT_REFUSED and "is pinned" in report["problems"][0]
+
+
+# ---------------------------------------------------------------------------
+# Amendment 2: the scratch's owner, paths, outputs, the declaration's floor,
+# recorded problems, and input Python cannot hold
+# ---------------------------------------------------------------------------
+
+
+def _scratch_at(repo: Path, scratch: Path, commit: str, tmp_path: Path, notes: list[str]) -> Any:
+    return bf.scratch_at(
+        QuietRunner(), repo_root=repo, scratch=scratch, python=Path(sys.executable),
+        log_dir=tmp_path / "logs", commit=commit, notes=notes,
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [("named-otherwise", "is not named <name>-corpus"), ("on-a-branch", "is a worktree on a branch")],
+)
+def test_scratch_at_refuses_a_worktree_the_corpus_does_not_own(tmp_path: Path, change: str, message: str) -> None:
+    repo, first = _plant(tmp_path)
+    if change == "named-otherwise":
+        other = tmp_path / "nightly"  # the nightly worktree's name, detached as the nightly's is
+        _git(repo, "worktree", "add", "--detach", str(other), first)
+    else:
+        other = tmp_path / "side-corpus"
+        _git(repo, "worktree", "add", "-b", "side", str(other), first)
+    (other / "notes.txt").write_text("keep\n", encoding="utf-8")
+    notes: list[str] = []
+    with pytest.raises(bf.Refused, match=message):
+        with _scratch_at(repo, other, first, tmp_path, notes):
+            pytest.fail("the corpus entered a worktree it does not own")
+    assert (other / "notes.txt").read_text(encoding="utf-8") == "keep\n"
+
+
+def test_scratch_at_removes_a_leftover_corpus_worktree(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    leftover = tmp_path / "repo-corpus"  # a crashed run's: detached, a mutant still applied
+    _git(repo, "worktree", "add", "--detach", str(leftover), first)
+    (leftover / "src" / "probos" / "calc.py").write_text("planted mutant\n", encoding="utf-8")
+    notes: list[str] = []
+    with _scratch_at(repo, leftover, first, tmp_path, notes):
+        assert (leftover / "src" / "probos" / "calc.py").read_text(encoding="utf-8") == SOURCE
+    assert notes == [] and not leftover.exists()
+
+
+@pytest.mark.parametrize("name", ["scratch", "python", "log_dir"])
+def test_run_witness_refuses_a_relative_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "logs").mkdir()
+    paths = {"scratch": tmp_path, "python": Path(sys.executable), "log_dir": tmp_path / "logs"}
+    paths[name] = {"scratch": Path("."), "python": Path("python.exe"), "log_dir": Path("logs")}[name]
+    runner = _WitnessRunner([])
+    witness = bf.run_witness(runner, nodes=[N_ADD], stem="w", timeout=5.0, **paths)
+    assert (witness.verdict, runner.ran) == ("unclear", False)
+    assert "not an absolute path" in witness.detail
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("declare-relative", "scratch repo-corpus is not an absolute path"),
+        ("declare-missing-python", "is not a file"),
+        ("score-relative", "log_dir logs is not an absolute path"),
+    ],
+)
+def test_declare_and_score_refuse_a_path_they_cannot_hand_on(tmp_path: Path, case: str, message: str) -> None:
+    python = tmp_path / "missing-python.exe" if case == "declare-missing-python" else Path(sys.executable)
+    if case.startswith("declare"):
+        scratch = Path("repo-corpus") if case == "declare-relative" else tmp_path / "repo-corpus"
+        code, report = bf.declare(
+            tmp_path, scratch=scratch, python=python, version="v1", pins={},
+            log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+        )
+    else:
+        inputs = bf.ScoreInputs(
+            repo_root=tmp_path, scratch=tmp_path / "repo-corpus", python=python, test_map=None,
+            map_source="explicit", map_path=None, collection=tmp_path / "collection.json",
+            log_dir=Path("logs"), version="v1", pins={},
+        )
+        code, report = bf.score(inputs, QuietRunner())
+    assert code == bf.EXIT_REFUSED
+    assert any(message in problem for problem in report["problems"]), report["problems"]
+
+
+class _PlantedMap:
+    base_commit = BASE40
+
+
+@pytest.mark.parametrize("mode", ["witness", "score"])
+def test_main_hands_absolute_paths_to_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    seen: dict[str, Any] = {}
+
+    def declare(repo_root: Path, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        seen.update(kwargs)
+        return bf.EXIT_FAIL, {"problems": []}
+
+    def load_map(path: Path) -> tuple[Any, list[str]]:
+        seen["map"] = path
+        return _PlantedMap(), []
+
+    def score(inputs: Any, runner: Any) -> tuple[int, dict[str, Any]]:
+        seen.update(
+            scratch=inputs.scratch, python=inputs.python, log_dir=inputs.log_dir,
+            collection=inputs.collection, map_path=inputs.map_path,
+        )
+        return bf.EXIT_REFUSED, {"problems": [], "cases": []}
+
+    monkeypatch.setattr(bf, "declare", declare)
+    monkeypatch.setattr(bf, "score", score)
+    monkeypatch.setattr(bf.selector, "load_map", load_map)
+    common = ["--scratch", "x-corpus", "--python", "py.exe", "--log-dir", "logs"]
+    want = {"scratch": "x-corpus", "python": "py.exe", "log_dir": "logs"}
+    if mode == "witness":
+        assert bf.main(["--witness", *common]) == bf.EXIT_FAIL
+        report = tmp_path / "logs" / "witness.json"
+    else:
+        argv = ["--score", "--collection", "c.json", "--map", "m.json", "--json", "r.json", *common]
+        assert bf.main(argv) == bf.EXIT_REFUSED
+        report = tmp_path / "r.json"
+        want.update(collection="c.json", map="m.json", map_path="m.json")
+    assert {name: seen[name] for name in want} == {name: tmp_path / value for name, value in want.items()}
+    assert report.is_file()
+
+
+@pytest.mark.parametrize(
+    ("case", "code", "message"),
+    [
+        ("short", bf.EXIT_FAIL, "insufficient-corpus: the walk accepts 1 of 2 places"),
+        ("witness-short", bf.EXIT_PASS, None),
+        ("other-quotas", bf.EXIT_FAIL, "the draft's quotas"),
+    ],
+)
+def test_declare_writes_only_a_manifest_its_check_accepts(
+    tmp_path: Path, case: str, code: int, message: str | None
+) -> None:
+    repo, first = _plant(tmp_path)
+    draft_quotas = _quotas(src_body=1) if case == "other-quotas" else _quotas(src_body=1, tooling=1)
+    path = repo / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(bf.render_manifest(_draft(first, [(ADD, [N_ADD])], draft_quotas)), encoding="utf-8")
+    before = path.read_bytes()
+    got, report = bf.declare(
+        repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=case != "witness-short",
+        quotas=bf.QUOTAS if case == "other-quotas" else draft_quotas,
+    )
+    assert got == code, report["problems"]
+    assert path.read_bytes() == before
+    if message is None:
+        assert report["result"] == "witnessed"
+    else:
+        assert any(message in problem for problem in report["problems"]), report["problems"]
+        assert report["entries"] == [] and not (tmp_path / "repo-corpus").exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("fresh", None),
+        ("empty-log-dir", None),
+        ("log-dir-not-empty", "exists and is not empty"),
+        ("log-dir-is-a-file", "exists and is not empty"),
+        ("report-exists", "exists; give a new path"),
+        ("relative", "is not an absolute path"),
+    ],
+)
+def test_output_problems(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, message: str | None) -> None:
+    monkeypatch.chdir(tmp_path)
+    log_dir, report = tmp_path / "logs", tmp_path / "score.json"
+    if case == "empty-log-dir":
+        log_dir.mkdir()
+    elif case == "log-dir-not-empty":
+        log_dir.mkdir()
+        (log_dir / "e01-with.junit.xml").write_text("", encoding="utf-8")
+    elif case == "log-dir-is-a-file":
+        log_dir.write_text("", encoding="utf-8")
+    elif case == "report-exists":
+        report.write_text("tracked\n", encoding="utf-8")
+    elif case == "relative":
+        log_dir = Path("logs")
+    problems = bf.output_problems(log_dir, report)
+    if message is None:
+        assert problems == []
+    else:
+        assert any(message in problem for problem in problems), problems
+
+
+def test_main_refuses_an_existing_report_and_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tracked = tmp_path / "tool.py"
+    tracked.write_text("LIMIT = 3\n", encoding="utf-8")
+    calls: list[Any] = []
+
+    def score(inputs: Any, runner: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(inputs)
+        return bf.EXIT_REFUSED, {"problems": ["planted"], "cases": []}
+
+    monkeypatch.setattr(bf.selector, "load_map", lambda path: (_PlantedMap(), []))
+    monkeypatch.setattr(bf, "score", score)
+    code = bf.main([
+        "--score", "--collection", str(tmp_path / "c.json"), "--map", str(tmp_path / "m.json"),
+        "--log-dir", str(tmp_path / "logs"), "--json", str(tracked),
+    ])
+    assert (code, calls) == (bf.EXIT_REFUSED, [])
+    assert tracked.read_text(encoding="utf-8") == "LIMIT = 3\n"
+    assert not (tmp_path / "logs").exists()
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "verdict"),
+    [(["hit-selected"] * 5 + ["hit-fallback"] * 15, "INSUFFICIENT"), (["miss"] + ["hit-selected"] * 19, "FAIL")],
+    ids=["problem-bars-pass", "miss-still-fails"],
+)
+def test_summarize_a_recorded_problem_bars_pass(outcomes: list[str], verdict: str) -> None:
+    assert bf.summarize(outcomes)["verdict"] == ("PASS" if verdict == "INSUFFICIENT" else "FAIL")
+    assert bf.summarize(outcomes, ["restore: planted"])["verdict"] == verdict
+
+
+class _FaultRunner(QuietRunner):
+    """QuietRunner with one git step failing: the scratch's status after a case reads
+    dirty (``restore``), or the scratch's removal fails (``removal``)."""
+
+    def __init__(self, fault: str) -> None:
+        super().__init__()
+        self.fault = fault
+
+    def git(self, cwd: Path, args: Any) -> str:
+        if self.fault == "restore" and list(args[:1]) == ["status"]:
+            return " M src/probos/other.py\n"
+        if self.fault == "removal" and list(args[:2]) == ["worktree", "remove"]:
+            raise RuntimeError("planted: the scratch could not be removed")
+        return super().git(cwd, args)
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("none", None),
+        ("restore", "restore: the scratch worktree is not clean after a case"),
+        ("removal", "the bisect worktree was not removed"),
+    ],
+)
+def test_a_restore_or_removal_failure_bars_pass(tmp_path: Path, fault: str, message: str | None) -> None:
+    code, report, _ = _scored(
+        tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1), runner=_FaultRunner(fault)
+    )
+    assert [case["outcome"] for case in report["cases"]] == ["hit-selected"]
+    if message is None:  # the premise: the same corpus passes when nothing fails
+        assert (code, report["summary"]["verdict"], report["problems"]) == (bf.EXIT_PASS, "PASS", [])
+    else:
+        assert (code, report["summary"]["verdict"]) == (bf.EXIT_INSUFFICIENT, "INSUFFICIENT")
+        assert any(message in problem for problem in report["problems"]), report["problems"]
+
+
+@pytest.mark.parametrize("text", ["[" * 100_000, "1" * 5_000], ids=["deep", "long-int"])
+def test_read_manifest_file_reports_json_python_cannot_hold(tmp_path: Path, text: str) -> None:
+    assert 0 < sys.get_int_max_str_digits() < 5_000  # long-int's premise: the digit limit is on
+    path = tmp_path / "manifest.json"
+    path.write_text(text, encoding="ascii")
+    payload, problems = bf.read_manifest_file(path)
+    assert payload is None and "unreadable manifest" in problems[0]
+
+
+@pytest.mark.parametrize(("broken", "prefix"), [("manifest", "manifest-invalid"), ("collection", "collection:")])
+def test_score_refuses_a_manifest_or_collection_it_cannot_read(tmp_path: Path, broken: str, prefix: str) -> None:
+    repo, first = _plant(tmp_path)
+    payload = _declared(first, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+    if broken == "manifest":
+        base = _commit(repo, "planted manifest", {bf.MANIFEST_PATHS["v1"]: "[" * 100_000})
+    else:
+        base = _with_manifest(repo, payload)
+    inputs = _inputs(tmp_path, repo, _map(repo, base), {"v1": bf.manifest_sha256(payload)})
+    if broken == "collection":
+        inputs.collection.write_bytes(b"\xff\xfe{")
+    code, report = bf.score(inputs, BusyRunner())
+    assert code == bf.EXIT_REFUSED and report["problems"][0].startswith(prefix), report["problems"]
+
+
+def test_history_check_reports_a_base_git_cannot_read(tmp_path: Path) -> None:
+    repo, _ = _plant(tmp_path)
+    path = repo / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(bf.render_manifest(_valid()), encoding="utf-8")  # declared at BASE40, not in repo
+    problems = bf.history_check(repo, "v1", QuietRunner())
+    assert any("git could not read the declared base" in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("case", ["candidates-missing", "candidates-forbidden-word", "map"])
+def test_main_refuses_what_git_or_the_map_cannot_give(tmp_path: Path, case: str) -> None:
+    if case == "map":
+        test_map = tmp_path / "map.json"
+        test_map.write_text("[" * 100_000, encoding="ascii")
+        argv = [
+            "--score", "--collection", str(tmp_path / "c.json"), "--map", str(test_map),
+            "--log-dir", str(tmp_path / "logs"),
+        ]
+    else:
+        argv = ["--candidates", "--at", "0" * 40 if case == "candidates-missing" else "config"]
+    assert bf.main(argv) == bf.EXIT_REFUSED
