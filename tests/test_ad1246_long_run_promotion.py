@@ -267,6 +267,9 @@ async def _close_service(service: LongRunService) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.process_timing(
+    reason="BF-913: the long child must write a beat before the 2.0 s promotion is acknowledged, and another within 0.5 s"
+)
 async def test_m1_long_run_promotes_keeps_running_and_reports_once(
     tmp_path: Path, conversation_stores: Any,
 ) -> None:

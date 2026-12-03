@@ -230,6 +230,9 @@ class TestGameSizeIsThePlayerCount:
         assert len(sv) == MAX_EXACT_SHAPLEY + 1
         assert sum(sv.values()) <= 1.0 + 1e-9
 
+    @pytest.mark.process_timing(
+        reason="BF-850: the exact Shapley path must finish within its 0.5 s budget, 25 ballots per player"
+    )
     def test_the_exact_path_stays_inside_the_bf850_budget_under_ballot_multiplicity(
         self, monkeypatch,
     ):
