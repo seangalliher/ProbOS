@@ -164,14 +164,15 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 76, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener and S2's recording store each add one file
+    assert len(found) == 77, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 71, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935) and S2 L2: System 69 -> 71
+    assert kinds == {"Pending M3e4d": 3, "System": 72, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
         # AD-1378 S1 (#1935) (hearing/listener.py): rmtree +1 (_remove_directory), open +1 (the stderr file).
         # AD-1378 S2 L2 (audio/recordings.py): unlink +4, replace +1, open +2 (the discard marker is created in place).
+        # AD-1378 S2b L6b1 (skills/nature.py): open +1 (SkillNatureLedger.append's one append handle, mode "ab"; its read opens are "rb").
         "write_text": 58,
         "write_bytes": 7,
         "unlink": 71,
@@ -181,7 +182,7 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         "copytree": 1,
         "replace": 26,
         "rename": 2,
-        "open": 21,
+        "open": 22,
         "fdopen": 10,
         "write": 2,
         "link": 4,

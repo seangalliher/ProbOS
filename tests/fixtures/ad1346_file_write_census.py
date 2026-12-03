@@ -230,6 +230,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/security/file_access.py": System(SHIP, "PinnedDirectory.write_new writes the bytes it is passed to a new file, publish_file links a staged file to a name and remove_file deletes a file, with no author id (D239)"),
     "src/probos/security/keyring_backend.py": System(SHIP, "KeyringCredentialBackend._save writes the scope, times and read count of each credential ref, and materialize_to_temp a temporary file holding a decrypted credential"),
     "src/probos/shutdown_integrity.py": System(SHIP, "mark_clean_shutdown and mark_dirty_shutdown write a ShutdownStatusPayload, which has no author field (D239), through _atomic_write"),
+    "src/probos/skills/nature.py": System(SHIP, "SkillNatureLedger.append appends one JSON line per passed by-ear qualification (slot, level, lesson and take ids; never notes or recordings) to skill-nature/ledger.jsonl, flushed and fsynced; nothing is rewritten or deleted, and only probos reset --clean-slate removes the directory"),
     "src/probos/startup/shutdown.py": System(SHIP, "shutdown writes the session record: its id, start and shutdown times, uptime, crew count and shutdown reason, with no author id (D239)"),
     "src/probos/voice/wake_word_trainer.py": System(SHIP, "WakeWordTrainer.train deletes the positive training samples directory: no text"),
     "src/probos/warm_boot.py": System(SHIP, "WarmBootService.restore and _load_skill_handler delete the temporary file they loaded restored agent or skill source from: no text"),
