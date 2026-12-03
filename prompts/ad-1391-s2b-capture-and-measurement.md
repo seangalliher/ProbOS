@@ -11,6 +11,7 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 (A8, round-5 review repairs, text only: R5-1 and R5-2, and the sweep of the absence, invariance and no-change sentences A6 and A7 added; this file only)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 (A10, S2b-T: `process_timing` marks on two timing tests, P-28a and P-28b; the carry list and the scope check)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 (A12, S2b-T round 3: a tracer-aware budget in the BF-850 test and the provisional capture limit at 4500 s, P-29a to P-29d, row M91, and the text that limit makes false)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 (A14, S2b-F: the constants frozen from measurement run 3b, the task's 8-hour limit and its pins, P-30a to P-30h; the F11 ruling)
 
 **File in the repository:** `prompts/ad-1391-s2b-capture-and-measurement.md`. Slice 1 of 2 of batch **B4a** of AD-1391 part 1 (the Architect's ruling of 2026-12-02, `consult-next`): S2b (this prompt), then P2a (its own prompt), then one unflagged broad gate `ad-1391-b4a`. S2b does not need the AD-1270f promotion (only S3b does: #1968 comment 7293813809 row 2; comment 7269153503 decision 7).
 **Status:** ready to build with **provisional constants**. It is **frozen** only after the quiet-window capture measurement (section 9) and the freeze amendment that sets the constants from it (section 10). **Owning issue:** #1968. Commit and PR text say `Refs #1968` and never hold `fix`, `close` or `resolve`, even inside another word (`fixture`, `prefix`, `closed`). **Number:** none allocated (a slice of AD-1391); no new AD or BF.
@@ -65,7 +66,7 @@ The S2 gate read **PROCEED** (comment 7334848330: probe column 51/79 = 64.6%, `1
 
 **D11. The nightly's map hook.** `default_map_hook()` returns `testmap_store.CaptureHook`, built with this script's own checkout (the launcher put it on the night's commit), the default store, `nightly_status.MapOutcome` (injected, so `_map_outcome`'s `isinstance` check holds: `scripts/nightly_gate.py:484-491`) and the wrapper's `GateLock`. `capture` refuses unless the checkout's HEAD and tree are the night's and the receipt is their green receipt, takes the gate lock (held: `refused`), captures, publishes (`captured`). `revouch` renews the vouch of the map already captured on that commit and receipt (none: `refused`). A failed capture is `error`. The verdict never changes (`:477-492`).
 
-**D12. Stop rules and the workers rule, built in.** Every capture (the nightly's and the CLI's) stops at `CAPTURE_TIMEOUT_SECONDS`, at `CAPTURE_MAX_SCRATCH_BYTES` in its scratch directory, or at `CAPTURE_MAX_COMMIT_PERCENT` of the commit limit, judged after each wait of up to 10 s (`CAPTURE_POLL_SECONDS`) for a running pass to exit, so two judgements are that wait plus one judgement's own time apart, and inside each scratch walk (D16; A7 corrected "checked every 10 s"); it kills the pass's process tree and returns no map. Without an explicit worker count it reads the commit charge first: at or below 51% it uses 12 workers, at or below 60% it uses 8, above that (or unreadable) it refuses. The 12 is the measured gate default (`run_test_gate.py:110-114`) and 8 the standing order's first lower count (`.github/agents/orchestrator.agent.md:162`); the 51% and 60% bounds are the Architect's B2 workers ruling of 2026-12-01 for the nightly, and are provisional here (section 10). `--capture-map` holds the gate lock for the whole capture.
+**D12. Stop rules and the workers rule, built in.** Every capture (the nightly's and the CLI's) stops at `CAPTURE_TIMEOUT_SECONDS`, at `CAPTURE_MAX_SCRATCH_BYTES` in its scratch directory, or at `CAPTURE_MAX_COMMIT_PERCENT` of the commit limit, judged after each wait of up to 10 s (`CAPTURE_POLL_SECONDS`) for a running pass to exit, so two judgements are that wait plus one judgement's own time apart, and inside each scratch walk (D16; A7 corrected "checked every 10 s"); it kills the pass's process tree and returns no map. Without an explicit worker count it reads the commit charge first: at or below 58% it uses 8 workers; above that (or unreadable) it refuses. The 8 is the standing order's first lower count (`.github/agents/orchestrator.agent.md:162`); the 58% bound is frozen from the measurement (section 10, A14). `--capture-map` holds the gate lock for the whole capture.
 
 **D13. The capture imports the checkout it runs in.** The shared venv's editable install (`d:/ProbOS/.venv/Lib/site-packages/__editable__.probos-0.1.0.pth`, one line `D:\ProbOS\src`) names the main checkout; nothing in `pyproject.toml` (no `pythonpath` key) or in either `conftest.py` under `tests/` puts a checkout's `src` on `sys.path`; the gate's pytest sets it (`scripts/run_test_gate.py:879-882`). `capture_environment` puts the hook directory, then `<repo_root>/src`, then the caller's entries on `PYTHONPATH` (P-15a, P-15b). Without it a capture run from a worktree imports the main checkout, `--cov=src/probos` measures no file under the worktree (`contexts_from_coverage` keeps only files under the checkout), and the run ends after a full instrumented pass, red or with `no test context`: less evidence, never a wrong map, but an hour lost. The nightly (main checkout) is unchanged in effect: the entry names the directory the editable install already names. Rejected: a documentation-only rule (leaves every worktree capture wrong, and every orchestrator capture runs in a worktree); an `import probos` refusal before pass 1 (it guards what P-15 removes by construction; the only entry ahead of `PYTHONPATH` is the working directory, which holds no `probos` package, and any residual ends in an existing refusal).
 
@@ -123,6 +124,8 @@ The S2 gate read **PROCEED** (comment 7334848330: probe column 51/79 = 64.6%, `1
 **S2b-T (2026-12-03, A10).** Measurement run 1 on M6 was red in pass 1 on two timing tests that M6 leaves unmarked: `tests/test_ad1263_shapley_players_not_ballots.py::TestGameSizeIsThePlayerCount::test_the_exact_path_stays_inside_the_bf850_budget_under_ballot_multiplicity` and `tests/test_ad1246_long_run_promotion.py::test_m1_long_run_promotes_keeps_running_and_reports_once`. The fourth brake (01:50Z, `Design: holds`, #1968 comment 7364818012) ruled **split**: S2b-T marks the two nodes `process_timing` (P-28a and P-28b, section 5, "Section 5R5"); S2b-F, the freeze amendment (section 10), follows measurement run 2. The Builder applies P-28a and P-28b on M6 in that order, each SEARCH once at its turn, and commits locally: `#1968 S2b: process_timing marks on two timing tests (Refs #1968)`. That commit (M7) replaces M6 as the candidate: the orchestrator's oracle confirms the two blobs, and the measurement of record (section 9) is run 2, on M7.
 
 **S2b-T round 3 (2026-12-03, A12).** Run 2 on M7 was red in pass 2 on one node, the BF-850 budget test of `tests/test_ad1263_shapley_players_not_ballots.py` (0.516 s against 0.5 s, serially, under coverage). The Architect's ruling of 04:06Z (`Design: holds`) adds M8 to S2b-T: P-29a to P-29d (section 5, "Section 5R6"): the test's budget is 2.0 s when a tracer is active and 0.5 s otherwise, and the provisional `CAPTURE_TIMEOUT_SECONDS` is 4500 s, because the deadline also covers the analysis after the passes (`scripts/select_tests.py:3049`, `:3128`) and run 2's F1 total was 3,510.5 s. The Builder applies them on M7 in that order, each SEARCH once at its turn, runs section 5R6's checks with row M91, and commits locally: `#1968 S2b: a tracer-aware Shapley budget and a 4500 s capture limit (Refs #1968)`. That commit (M8) replaces M7 as the candidate: the orchestrator's oracle confirms the three blobs, its delta is S2b-T's review round 3, and the measurement of record is run 3, on M8.
+
+**S2b-F (2026-12-03, A14).** Run 3b on M8 (8 workers, exit 0, F1 total 3,628.1 s; #1968 comment 7369686062) is the measurement of record. A14 sets the constants from it (section 10) in P-30a to P-30h (section 5, "Section 5R7"), with test 23's cases, the task's 8-hour limit in `docs/development/nightly-gate.md` and its pins in `tests/test_ad1391_nightly_launcher.py`. They are applied in step 9, on M8, in that order, each SEARCH once at its turn, before R-1 and R-2. Its delta review is S2b-F's round 1, with its own count.
 
 The commit subjects above are suggestions in the form this repository's text rules accept; the orchestrator writes the real messages. The freeze amendment (step 8) and the 2026-12-02 capture-environment amendment (section 17) are prompt-only commits; P-15a and P-15b reach the code only through step 2.
 
@@ -2854,7 +2857,7 @@ The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2)
 REPLACE:
 ```
 The hub patterns, `wide-reach` and the narrowed deletion and rename rules (S1c2) are not built; each only keeps runs fuller. Contract `prompts/ad-1391-s1c1-module-level-edits.md`.
-- **S2b, the map capture, its audit hook, host storage and vouching, and the nightly's map hook (shadow-only).** `scripts/select_tests.py --capture-map` runs the suite in two passes under pytest-cov's `--cov-context=test` (pass 1 without the `process_timing` tests on 12 or 8 workers by the commit charge, pass 2 the marked tests in one process), holds the gate lock, and stops at 75 minutes, 5 GB of scratch space or 92% commit charge (constants set by the quiet-window measurement). Coverage is read by the file name it recorded, so Windows captures keep their contexts. An audit hook installed at interpreter start in every Python process that keeps the capture's environment records which test file opened which repository data file; an open outside a test's setup or call is doubt (`data_doubt`, always `data-unmapped`), and `data_readers_cover_children` is written true only on Windows when every process's Python children were hooked. A changed data path absent at the map's base is never neutral. `MAP_VERSION` is `"2"`. Maps live in `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch that binds the newest map to its commit and green full receipt; `--select` reads only through it and refuses a vouch older than 28 h. The nightly's hook captures after a green night and renews the vouch on a re-vouch night; a refusal or failure never changes the night's verdict. Contract `prompts/ad-1391-s2b-capture-and-measurement.md`.
+- **S2b, the map capture, its audit hook, host storage and vouching, and the nightly's map hook (shadow-only).** `scripts/select_tests.py --capture-map` runs the suite in two passes under pytest-cov's `--cov-context=test` (pass 1 without the `process_timing` tests on 8 workers, refused when the commit charge is above 58%, pass 2 the marked tests in one process), holds the gate lock, and stops at 75 minutes, 400 MB of scratch space or 92% commit charge (constants set by the quiet-window measurement, #1968). Coverage is read by the file name it recorded, so Windows captures keep their contexts. An audit hook installed at interpreter start in every Python process that keeps the capture's environment records which test file opened which repository data file; an open outside a test's setup or call is doubt (`data_doubt`, always `data-unmapped`), and `data_readers_cover_children` is written true only on Windows when every process's Python children were hooked. A changed data path absent at the map's base is never neutral. `MAP_VERSION` is `"2"`. Maps live in `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch that binds the newest map to its commit and green full receipt; `--select` reads only through it and refuses a vouch older than 28 h. The nightly's hook captures after a green night and renews the vouch on a re-vouch night; a refusal or failure never changes the night's verdict. Contract `prompts/ad-1391-s2b-capture-and-measurement.md`.
 ```
 
 **R-2** (`DECISIONS.md`, AD-1391 section; the anchor occurs once: `grep -c` = 1)
@@ -4676,6 +4679,177 @@ captures the test map, which takes up to 75 minutes more;
 3. Row M91 (section 7, "A12"): with the mutant in place, command 1 fails on the budget assertion with `(budget 0.5 s, tracer active: False)` and one run of command 2 fails on it with `(budget 2.0 s, tracer active: True)`; then `git checkout -- src/probos/consensus/shapley.py`, after which `git status --porcelain=v1 -- src/probos/consensus/shapley.py` prints nothing.
 4. `$env:PYTHONPATH = "<worktree>\src"; d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1263_shapley_players_not_ballots.py --collect-only -q -n 0 -m process_timing; Remove-Item Env:PYTHONPATH`: `<N>` listed.
 
+### Section 5R7: S2b-F, the frozen constants and the task's limit (A14: P-30a to P-30h)
+
+Applied on M8 (the code at `636d5c80`) in section 3 step 9, in this order, each SEARCH exactly once in its file. Values and arithmetic: section 10.
+
+**P-30a** (`scripts/select_tests.py:431-450`)
+
+SEARCH:
+```
+#: AD-1391 S2b: workers of pass 1 by the commit charge before the capture
+#: (percent of the commit limit): the first bound it is at or below decides;
+#: above every bound, or unreadable, the capture is refused. Provisional: set
+#: from the quiet-window measurement (S2b section 10).
+CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((51.0, 12), (60.0, 8))
+#: AD-1391 S2b: stop rules, judged after each wait of up to
+#: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
+#: scratch walk (A7). Provisional: set from the measurement (S2b section 10).
+CAPTURE_TIMEOUT_SECONDS = 4500.0
+CAPTURE_MAX_SCRATCH_BYTES = 5_000_000_000
+CAPTURE_MAX_COMMIT_PERCENT = 92.0
+CAPTURE_POLL_SECONDS = 10.0
+#: AD-1391 S2b: a larger map is not stored. Provisional (S2b section 10).
+MAP_MAX_BYTES = 1_073_741_824
+#: AD-1391 S2b: programs a captured process may start that are not Python, so
+#: no child record is expected for them. A program not listed, including an
+#: unknown one (``?``), must be matched by exactly one hooked child, or the map
+#: does not claim child coverage. Provisional: the measurement's census of
+#: spawned programs sets it (S2b section 10).
+NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"git"})
+```
+REPLACE:
+```
+#: AD-1391 S2b: workers of pass 1 by the commit charge before the capture
+#: (percent of the commit limit): the first bound it is at or below decides;
+#: above every bound, or unreadable, the capture is refused. Frozen from the
+#: measurement (S2b section 10, A14): the largest rise of the charge measured
+#: at 8 workers was 31.013 points, and floor(90 - 31.013) = 58.
+CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((58.0, 8),)
+#: AD-1391 S2b: stop rules, judged after each wait of up to
+#: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
+#: scratch walk (A7). Frozen from the measurement (S2b section 10, A14): the
+#: capture of record took 3,628.1 s, and the largest scratch peak measured was
+#: 187,328,180 bytes.
+CAPTURE_TIMEOUT_SECONDS = 4500.0
+CAPTURE_MAX_SCRATCH_BYTES = 400_000_000
+CAPTURE_MAX_COMMIT_PERCENT = 92.0
+CAPTURE_POLL_SECONDS = 10.0
+#: AD-1391 S2b: a larger map is not stored. Frozen from the measurement (S2b
+#: section 10, A14): twice the 26,341,910-byte map of record, rounded up to 1 MiB.
+MAP_MAX_BYTES = 53_477_376
+#: AD-1391 S2b: programs a captured process may start that are not Python, so
+#: no child record is expected for them. A program not listed, including an
+#: unknown one (``?``), must be matched by exactly one hooked child, or the map
+#: does not claim child coverage. Frozen from the measurement's census of
+#: spawned programs (S2b section 10, A14); shells and script runtimes (``cmd``,
+#: ``powershell``, ``pwsh``, ``node``) stay out, because they can start Python.
+NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"attrib", "git", "hostname", "rg", "taskkill"})
+```
+
+**P-30b** (`scripts/testmap_store.py:67-69`)
+
+SEARCH:
+```
+#: Stored maps kept (the vouched one always among them). Provisional: set from the
+#: quiet-window measurement (S2b section 10).
+MAPS_KEPT = 3
+```
+REPLACE:
+```
+#: Stored maps kept (the vouched one always among them). Frozen from the
+#: measurement (S2b section 10, A14): three maps of the 26,341,910-byte size of
+#: record stay under 1 GiB.
+MAPS_KEPT = 3
+```
+
+**P-30c** (`tests/test_ad1391_map_capture.py:956-961`, test 23's cases; six cases on the frozen table, the old bounds 51.0 and 60.0 kept as cases)
+
+SEARCH:
+```
+        pytest.param(40, 12, id="low"),
+        pytest.param(51.0, 12, id="first-bound"),
+        pytest.param(51.01, 8, id="above-first-bound"),
+        pytest.param(60.0, 8, id="second-bound"),
+        pytest.param(60.01, None, id="above-second-bound"),
+        pytest.param(None, None, id="unreadable"),
+```
+REPLACE:
+```
+        pytest.param(40, 8, id="low"),
+        pytest.param(51.0, 8, id="old-first-bound"),
+        pytest.param(58.0, 8, id="the-bound"),
+        pytest.param(58.01, None, id="above-the-bound"),
+        pytest.param(60.0, None, id="old-second-bound"),
+        pytest.param(None, None, id="unreadable"),
+```
+
+**P-30d** (`tests/test_ad1391_nightly_launcher.py:41-42`; the capture's limit read from the script, by the file's own `_load` at `:32-38`)
+
+SEARCH:
+```
+ng = _load("ad1391_nightly_launcher_gate", SCRIPT)
+ns = ng.ns
+```
+REPLACE:
+```
+ng = _load("ad1391_nightly_launcher_gate", SCRIPT)
+ns = ng.ns
+selector = _load("ad1391_nightly_launcher_selector", REPO_ROOT / "scripts" / "select_tests.py")
+```
+
+**P-30e** (`tests/test_ad1391_nightly_launcher.py:400-406`; 4 h + 1 h 45 min + 4,500 s = 25,200 s = 7 h, under 8 h)
+
+SEARCH:
+```
+        "-ExecutionTimeLimit (New-TimeSpan -Hours 6)",
+        "-LogonType Interactive",
+        "-RunLevel Limited",
+        f"git -C {PureWindowsPath(str(ng.DEFAULT_REPO))} worktree add --detach {worktree} origin/main",
+    ):
+        assert setting in text, setting
+    assert ng.MAX_WAIT + timedelta(hours=1, minutes=45) < timedelta(hours=6), "the time limit outlasts the longest night, at 3 workers too"
+```
+REPLACE:
+```
+        "-ExecutionTimeLimit (New-TimeSpan -Hours 8)",
+        "-LogonType Interactive",
+        "-RunLevel Limited",
+        f"git -C {PureWindowsPath(str(ng.DEFAULT_REPO))} worktree add --detach {worktree} origin/main",
+    ):
+        assert setting in text, setting
+    longest = ng.MAX_WAIT + timedelta(hours=1, minutes=45) + timedelta(seconds=selector.CAPTURE_TIMEOUT_SECONDS)
+    assert longest < timedelta(hours=8), "the time limit outlasts the longest night: the wait, a 3-worker gate and the map's capture"
+```
+
+**P-30f** (`docs/development/nightly-gate.md:62`; the SEARCH is part of the line, matched once)
+
+SEARCH:
+```
+-ExecutionTimeLimit (New-TimeSpan -Hours 6)
+```
+REPLACE:
+```
+-ExecutionTimeLimit (New-TimeSpan -Hours 8)
+```
+
+**P-30g** (`docs/development/nightly-gate.md:71`)
+
+SEARCH:
+```
+- **`-ExecutionTimeLimit` of 6 hours.** The longest night is 4 hours of waiting plus one gate. A task you start by hand is not held to this limit.
+```
+REPLACE:
+```
+- **`-ExecutionTimeLimit` of 8 hours.** The longest night is 4 hours of waiting, one gate (1 h 45 min allowed, at 3 workers) and, after a green gate, the test map's capture (up to 75 minutes): 7 hours. A task you start by hand is not held to this limit.
+```
+
+**P-30h** (`docs/development/nightly-gate.md:73`; part of the line, matched once)
+
+SEARCH:
+```
+still inside the 6-hour limit
+```
+REPLACE:
+```
+still inside the 8-hour limit
+```
+
+**The Builder's checks** (PowerShell, from the worktree's root; `<worktree>` is its absolute path; one run at a time, never while a capture runs):
+1. The focused command with the worktree's `src` first (D13): `$env:PYTHONPATH = "<worktree>\src"; d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1391_map_capture.py tests/test_ad1270f_impact_selector.py tests/test_ad1391_nightly_gate.py tests/test_ad1391_nightly_launcher.py tests/test_ad1391_nightly_status.py tests/test_ad1391_selection_probe.py tests/test_ad1270e1_config_facade.py -q -n 0; Remove-Item Env:PYTHONPATH`: green, no skips, and `tests/test_ad1391_map_capture.py` collects 166.
+2. `grep -n -E "Hours 6|6-hour|6 hours" docs/development/nightly-gate.md tests/test_ad1391_nightly_launcher.py` prints nothing; `grep -c -i provisional scripts/select_tests.py scripts/testmap_store.py` prints 0 for each.
+3. The rows section 10 names, one mutant at a time, each with the command of check 1 on `tests/test_ad1391_map_capture.py` and the row's named test: each fails under its mutant and passes after it is removed.
+
 ## 6. Tests (`tests/test_ad1391_map_capture.py`, new) and the focused command
 
 **Module setup.** Load `scripts/select_tests.py` as `select_tests` (as `tests/test_ad1270f_impact_selector.py:35-41` does), `scripts/_capture_audit.py` as `_capture_audit_under_test`, `scripts/_capture_pytest_plugin.py` as `_capture_plugin_under_test`, `scripts/testmap_store.py` as `_testmap_store_under_test`, `scripts/nightly_gate.py` as `nightly_gate` and `scripts/run_test_gate.py` as `_run_test_gate_under_test`, each by path, under `sys.modules` names of this file's own (`ad1391_s2b_*`) so another test module's registration is not overwritten. Never call `install()` in the pytest process. Every planted capture (26, 27, 40, 42) passes `limits=CaptureLimits(timeout_seconds=450.0, poll_seconds=2.0)` (42: its own limits) and a charge stub (`lambda: 10.0`, 42: its own), and carries `@pytest.mark.timeout(600)`. Tests 24, 26, 27, 40 and 42 carry `@pytest.mark.process_timing(reason=...)` with the literal reasons given at each.
@@ -4715,7 +4889,7 @@ captures the test map, which takes up to 75 minutes more;
 *Coverage, commands and the stop rules*
 21. `test_contexts_are_read_by_the_recorded_name` (S1c1-F4): write a `coverage.CoverageData` file with `set_context("tests/test_a.py::test_x[1]|run")` and `add_lines({"src\\probos\\alpha.py": [1, 2]})`, plus `set_context("tests/test_a.py::TestK::test_y|setup")` and `add_lines({"src\\probos\\alpha.py": [3]})`, plus a line under context `""` for `src\\probos\\beta.py`, plus `tests\\test_a.py` lines. `contexts_from_coverage` gives `{"tests.test_a.test_x": {"src/probos/alpha.py"}, "tests.test_a.TestK.test_y": {"src/probos/alpha.py"}}` and measured `{"src/probos/alpha.py", "src/probos/beta.py"}`. (A5: the unparametrized `test_y|setup` context is the one that separates the node id from the recorded context name: in `test_x[1]|run` the `[` cut of `context_for_node` already removes the phase suffix, so M25 passed this test on M3.)
 22. `test_the_two_pass_commands`: pass 1 (`workers=12`) holds `-m "not process_timing"` as two tokens, `-n 12 --dist=loadfile`, `--cov=src/probos`, `--cov-context=test`, `--cov-report=`, `-p _probos_capture_plugin`, every override after `-o`; pass 2 (`workers=None`) holds `-n 0` and no `--dist`.
-23. `test_capture_workers_follow_the_commit_charge` (params: 40 -> 12, 51.0 -> 12, 51.01 -> 8, 60.0 -> 8, 60.01 -> None, None -> None).
+23. `test_capture_workers_follow_the_commit_charge` (params since A14, P-30c: 40 -> 8, 51.0 -> 8, 58.0 -> 8, 58.01 -> None, 60.0 -> None, None -> None).
 24. `test_a_pass_stops_at_each_limit` (params): a child `-c "import time; time.sleep(120)"` under `CaptureLimits(poll_seconds=0.2, ...)`: timeout 1 s -> reason holds `ran past`; scratch limit 10 bytes with an 11-byte file in scratch -> `scratch directory`; charge stub returning exactly `92.0` -> `commit charge`. Each returns `(None, reason)` in under 30 s, and `charge_peak`/`scratch_peak` hold the sampled values. Marked `process_timing(reason="a stopped pass's process tree must be killed and reaped within 30 s")`.
 25. `test_the_capture_refuses_without_a_worker_count`: `capture_map(..., charge=lambda: 75.0)` on `planted_repo` -> `(None, [message])`, message starts with `CAPTURE_REFUSED_PREFIX`; census written with `workers is None`.
 
@@ -4947,13 +5121,13 @@ Required by the design (comment 7269153503, decision 5: at most 60 min and 5 GB;
 1. The tests commit is checked out and the worktree is clean (`git status --porcelain=v1 --untracked-files=no` prints nothing).
 2. No other pytest on the host: `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'pytest' } | Select-Object ProcessId, CommandLine` lists nothing. Until the capture ends, no lane runs a test (the lane briefs' host-etiquette check for a running `select_tests.py --capture-map`) and the Diff Reviewer runs no pytest (section 12); every campaign of the batch waits.
 3. The gate lock is free (the command takes it and exits 4 if not).
-4. Commit charge at most 51%: `(Get-Counter '\Memory\% Committed Bytes In Use').CounterSamples[0].CookedValue`.
+4. Commit charge at most 60% (the Architect's ruling of 2026-12-02 replaced 51% and 12 workers with 8 workers at most 60%): `(Get-Counter '\Memory\% Committed Bytes In Use').CounterSamples[0].CookedValue`.
 
-**When the host is not quiet:** recheck every 5 minutes for up to 60 minutes. If it never becomes quiet, do not run; post "measurement deferred: <which precondition, its value>" on #1968, continue other work that does not depend on S2b's freeze (P2a's build and review may proceed; the B4a gate may not), and retry at the next quiet window. Never lower the bar to 60% or run at 8 workers to get a figure.
+**When the host is not quiet:** recheck every 5 minutes for up to 60 minutes. If it never becomes quiet, do not run; post "measurement deferred: <which precondition, its value>" on #1968, continue other work that does not depend on S2b's freeze (P2a's build and review may proceed; the B4a gate may not), and retry at the next quiet window. Never raise the bar above 60% to get a figure.
 
 **The command** (from the candidate's worktree; `<E>` = `D:\ProbOS-worktrees\.gate-evidence\ad-1391-s2b-measure`, outside every worktree so it survives):
 
-`d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --capture-map --capture-workers 12 --output <E>/testmap.json --census <E>/census.json`
+`d:/ProbOS/.venv/Scripts/python.exe scripts/select_tests.py --capture-map --capture-workers 8 --output <E>/testmap.json --census <E>/census.json`
 
 The capture puts `<worktree>\src` on `PYTHONPATH` itself, after its hook directory and before the caller's entries (D13); a caller's `PYTHONPATH` naming the same directory is harmless, and none is needed. Record the caller's `PYTHONPATH` (or "unset"). F6's context count above 0 confirms the worktree was measured: `contexts_from_coverage` keeps only files under the checkout.
 
@@ -4961,7 +5135,7 @@ Beside it, a commit-charge sampler for the record (the command samples too; this
 
 **The pass-log holder (the procedure of record; the orchestrator's measurement script).** P-16 keeps each pass's log beside the census on every outcome that returns, but a run stopped by hand (Ctrl+C, `taskkill`) returns nothing and its scratch directory is deleted. So, while the capture runs, the orchestrator's script opens a read handle on each `pass-*.log` as it appears under `Join-Path ([IO.Path]::GetTempPath()) 'probos-testmap-*'` (`FileShare.ReadWrite`, without `FileShare.Delete`), so the capture's `ignore_cleanup_errors` cleanup cannot delete it, and after the command exits copies each to `<E>\live\<scratch directory name>\` (the directory name keeps stale `probos-testmap-*` directories apart) and closes the handles. The scratch directories it kept are then left under TEMP and removed by hand. Rules: it only reads (the handle blocks deletion, never a write: the capture's writer shares read and write); it is not a source of any figure (that is P-16's `<E>/census-pass-N.log` and the census); it is not a pytest, so precondition 2 holds. It cannot move a figure: it opens files that already exist, and the deletion it blocks happens after the census's figures are taken. Record in the #1968 comment that it ran, and which logs it kept.
 
-**Stop rules** (built into the command: section 2, D12): it stops itself at 4500 s, at 5,000,000,000 bytes in its scratch directory, or at 92% commit charge, kills the pass's process tree and exits 3. The orchestrator also stops it by hand (Ctrl+C, then `taskkill /T /F` on the root if needed) if the sampler shows 95% or the vessel reports trouble. A stopped run is a result, not a retry: record it.
+**Stop rules** (built into the command: section 2, D12): it stops itself at 4500 s, at 400,000,000 bytes in its scratch directory (A14), or at 92% commit charge, kills the pass's process tree and exits 3. The orchestrator also stops it by hand (Ctrl+C, then `taskkill /T /F` on the root if needed) if the sampler shows 95% or the vessel reports trouble. A stopped run is a result, not a retry: record it.
 
 **Figures to record** (from `census.json`, `charge.csv` and the map), in one #1968 comment titled "S2b capture measurement":
 
@@ -5009,10 +5183,12 @@ The measured commit holds P-15, P-16 and P-17 (section 3 step 2), so none of the
 
 **Names after A12 (2026-12-03, M8).** P-29c changes a `CAPTURE_*` value (clause (b): a repeat); P-29a and P-29b change the BF-850 test's body and its `reason=` text (clause (d): the body change is in neither column, ruled a repeat); P-29d changes `docs/development/nightly-gate.md` (clause (e)). The measurement of record is run 3, on M8, so these hunks trigger nothing there. Which run each frozen figure is taken from is the freeze amendment's (S2b-F, section 10).
 
+**Names after A14 (2026-12-03, S2b-F).** P-30a changes `CAPTURE_WORKERS_BY_CHARGE`, `CAPTURE_MAX_SCRATCH_BYTES`, `MAP_MAX_BYTES` and `NON_PYTHON_PROGRAMS` (clause (b): a repeat by the table). **Ruled here: the figures stand**, because these are the values set from them: run 3b passed `--capture-workers 8`, so the workers table chose nothing; its F1 total (3,628.1 s), F4 (186,124,566 bytes) and F5 (26,341,910 bytes) are under the frozen time, scratch and map limits; `NON_PYTHON_PROGRAMS` is read by the analysis (`scripts/select_tests.py:2730`; section 15, "Absence Verified: A14"), so F9's deficit and surplus counts and F11 are figures under `{"git"}`, while F9's `programs` counts every spawn's name (`:2727-2729`). P-30b (a comment), P-30c (test 23's cases: in-process, unmarked, six as before) and P-30f to P-30h (`docs/development/nightly-gate.md`) are ruled no repeat. P-30d and P-30e change `tests/test_ad1391_nightly_launcher.py`, a clause (e) path, ruled no repeat: they load `scripts/select_tests.py` when the test module is imported and change two assertions; they add no test, marker or process start.
+
 **What each outcome means:**
 - **exit 0:** proceed to section 10.
 - **exit 3 at the time limit or the scratch limit:** S2b is not frozen. The Architect rules (scope options: fewer measured paths, a weekly instead of nightly capture, or a Captain decision if line 3 of the Done-when cannot be met); nothing is set from a partial run.
-- **exit 3 at the charge limit:** one rerun at `--capture-workers 8` in the same quiet window if at least 80 minutes remain, else at the next window; F3 for both runs is recorded.
+- **exit 3 at the charge limit:** one rerun in the same quiet window if at least 80 minutes remain, else at the next window; F3 for both runs is recorded.
 - **exit 1, a pass red:** triage by the hard-stop rules as a test failure under coverage (the flake record first, then the failing node's text from `<E>/census-pass-N.log` (P-16), or from `<E>\live\` for a run stopped by hand). A node that fails only under the capture is an S2b finding for the Architect.
 - **F11 false:** S2b still freezes (the flag is false-safe). The comment lists the deficit, surplus and orphan counts and every program name; the Architect then decides whether a per-test-file attribution of unhooked children (S2c) is needed, and reports on #1968 that the S2 projection assumed the flag true (it does not reverse the S2 gate reading, and is not a Captain decision unless week one's fall-back rate trips the stop rule).
 - **F10 not 0** or F7 unequal: a finding for the Architect before the freeze (the map would leave nodes unaccounted, which fails selection broad: safe, but a defect).
@@ -5021,24 +5197,28 @@ The measured commit holds P-15, P-16 and P-17 (section 3 step 2), so none of the
 
 A prompt-only commit that changes only the constants below (SEARCH/REPLACE on their lines) and, if the measurement shows it, the overhead sentence of `capture_map`'s docstring and the module docstring (`scripts/select_tests.py:97-99`, `:112-116` at the base: "1.74x on a 466-node subset"). Each value is computed by the rule, and the amendment shows the arithmetic.
 
-| Constant | Provisional | Rule |
-|---|---|---|
-| `CAPTURE_WORKERS_BY_CHARGE` | `((51.0, 12), (60.0, 8))` | keep if F3's peak at 12 workers is below 90%; otherwise `((51.0, 8), (60.0, 3))` and the 8-worker rerun's F3 is the evidence |
-| `CAPTURE_TIMEOUT_SECONDS` | `4500.0` (A12; `3600.0` before) | 4500 if run 3's F1 total is 3,900 s or less; otherwise no freeze, and the Architect rules. When it freezes, the same amendment sets the task's `-ExecutionTimeLimit` (`docs/development/nightly-gate.md:62`, its reason at `:71`, and the pins at `tests/test_ad1391_nightly_launcher.py:400` and `:406`) to the smallest whole number of hours above 14,400 s of waiting, plus 6,300 s of gate (the 1 h 45 min `:406` allows at 3 workers), plus the frozen limit: 8 hours at 4,500 s (the sum, 25,200 s, is 7 hours exactly) |
-| `CAPTURE_MAX_SCRATCH_BYTES` | `5_000_000_000` | `min(5e9, 2 x F4)`, rounded up to 100 MB |
-| `MAP_MAX_BYTES` | `1_073_741_824` | `2 x F5`, rounded up to 1 MiB |
-| `MAPS_KEPT` (`scripts/testmap_store.py`) | `3` | 3, or 2 when `3 x F5` exceeds 1 GiB |
-| `NON_PYTHON_PROGRAMS` | `{"git"}` | every name in F9's `programs` that the Architect identifies by name as a program that is not a Python interpreter or launcher (`git`, `cmd`, `node`, `powershell`, ...), each listed with its count; `?`, any `python*`/`py`/`pythonw` name and any name not identified stay out |
-| docstring overhead text | "1.74x on a 466-node subset" | F8's ratio with its date and its caveat, only if F8 was measured |
+**Frozen by A14 (2026-12-03), from measurement run 3b on M8** (#1968 comment 7369686062: 8 workers, exit 0, both passes green; blocks P-30a to P-30h, section 5R7). Which run gives each figure (the Architect's rulings of 2026-12-03): F3 and F4 the largest of runs 1 (M6), 2 (M7) and 3b; F1, F5, F6 and F9 to F11 run 3b only. Run 3a (M8) sets no figure: the capture's 92% rule stopped it at 48% of pass 1, after the commit charge rose from 79.7% to 98.6% in 12 seconds while the capture's own Python memory stayed at 23.3 GB (#1968), so its `charge_peak` (98.82) measures another process, and a stopped run's census never freezes (the ruling of 2026-12-02).
 
-The amendment also re-pins the tests that state a provisional value literally: test 23's params (51.0 and 60.0 to 12 and 8, and the bounds just above them) from the frozen `CAPTURE_WORKERS_BY_CHARGE`; test 35's "three map files remain" (four publishes, and the Builder's fifth, earlier one) from the frozen `MAPS_KEPT`; test 6's `census["programs"]` and its flag if `git` ever left `NON_PYTHON_PROGRAMS` (it cannot under the rule below); each re-pin is a test edit in the amendment, shown beside the constant. `NON_PYTHON_PROGRAMS` is set from F9's `programs`, which since P-17 holds real program names (`?` counts the spawns no event names: a direct `_winapi.CreateProcess` without an application name). Rows to rerun after the amendment: the focused command; mutation rows M15-M20, M27, M28, M36 and M40 (they read the changed constants or the re-pinned tests 23 and 35); the probe's byte check (section 8) is not affected and is not rerun. The delta goes to the Diff Reviewer as a delta round.
+| Constant | Provisional (M8) | Frozen | Arithmetic |
+|---|---|---|---|
+| `CAPTURE_WORKERS_BY_CHARGE` | `((51.0, 12), (60.0, 8))` | `((58.0, 8),)` | d8, the largest rise of the charge at 8 workers (census or sampler): run 1 29.23, run 2 31.013, run 3b 24.511, so 31.013. 60 + 31.013 = 91.013 is not under 90, so the bound is floor(90 - 31.013) = floor(58.987) = 58.0. The 12-worker tier was not measured and is dropped (the ruling of 2026-12-02). The 3-worker tier that ruling named is dropped too: the uncovered suite takes 75.4 min (4,524 s) at 3 workers (`.github/agents/orchestrator.agent.md:160`), over the 4,500 s limit before coverage is added, so such a capture would hold the gate lock for 75 minutes and be stopped; above 58% the capture now refuses before it starts. The check of the 2026-12-03 ruling (a run of record that starts at 58% or less and peaks at 90% or more) does not apply: run 3b started at 59.987% and peaked at 84.498% |
+| `CAPTURE_TIMEOUT_SECONDS` | `4500.0` | `4500.0` (the comment's "Provisional" goes) | F1 total 3,628.1 s (pass 1 3,000.8 s, pass 2 573.1 s, the analysis about 54 s) is at most 3,900 s, so 4,500 s: 871.9 s (24.0%) above F1. The task's limit: 14,400 s of waiting + 6,300 s of gate (the 1 h 45 min `tests/test_ad1391_nightly_launcher.py:406` allows at 3 workers) + 4,500 s = 25,200 s, 7 hours exactly; the smallest whole number of hours above it is 8 (P-30e to P-30h) |
+| `CAPTURE_MAX_SCRATCH_BYTES` | `5_000_000_000` | `400_000_000` | F4 = the largest of 187,328,180 (run 1), 184,520,612 (run 2) and 186,124,566 (run 3b) = 187,328,180; min(5e9, 2 x 187,328,180 = 374,656,360) = 374,656,360, rounded up to 100 MB = 400,000,000 |
+| `MAP_MAX_BYTES` | `1_073_741_824` | `53_477_376` | 2 x F5 = 2 x 26,341,910 = 52,683,820; / 1,048,576 = 50.24, rounded up to 51 MiB = 53,477,376 |
+| `MAPS_KEPT` (`scripts/testmap_store.py`) | `3` | `3` (the comment's "Provisional" goes) | 3 x F5 = 79,025,730, not over 1 GiB (1,073,741,824) |
+| `NON_PYTHON_PROGRAMS` | `{"git"}` | `{"attrib", "git", "hostname", "rg", "taskkill"}` | F9's `programs` (run 3b). In: attrib 16, git 31,793, hostname 2, rg 10, taskkill 11. Out: `python` 1,216 and `python-xyz` 1 (the rule's `python*`); `cmd` 173, `powershell` 139, `pwsh` 90 and `node` 22, shells and a script runtime that start whatever they are told, Python included, so each of their spawns must still be matched by a hooked child (D15's safety condition); `definitely-not-a-real-cmd-xyz`, `definitely-not-an-executable`, `definitely-not-an-interpreter` and `missing-mcp-executable` (1 each), paths tests give so that a spawn fails (`tests/test_ad798_container_sandbox.py:104`, `tests/test_ad1247_execution_audit.py:178`, `tests/test_ad1280_mesh_execution_audit.py:183`, `tests/test_ad1014_stdio_mcp_transport.py:229`; `python-xyz` at `tests/test_ad993_isolation.py:110`), which are not programs and do not belong in a production list |
+| docstring overhead text | "1.74x on a 466-node subset" | unchanged | F8 was not measured (run 3b) |
 
-**R-1's figures.** R-1 says the capture "stops at 75 minutes, 5 GB of scratch space or 92% commit charge". If `CAPTURE_TIMEOUT_SECONDS` or `CAPTURE_MAX_SCRATCH_BYTES` changes, the amendment also changes that phrase, and the nightly page's "up to 75 minutes more" (`docs/development/nightly-gate.md:81` after P-29d), to the frozen values. R-1 is applied in section 3 step 9, after the amendment, so the amendment edits R-1's REPLACE text in section 11 in place (a block not yet applied). If R-1 is already in `PROGRESS.md` when the amendment is drafted, the amendment instead carries a block whose SEARCH is R-1's line as it then stands in `PROGRESS.md` (read live; `grep -c` = 1), not section 11's text.
+**Re-pins.** Test 23 (P-30c): six cases on the frozen table (40, 51.0 and 58.0 -> 8; 58.01, 60.0 and `None` -> `None`). Test 35 has no edit: it pins three stored maps after four publishes (`tests/test_ad1391_map_capture.py:1373-1384`), and `MAPS_KEPT` stays 3. Test 6 has no edit: it pins `{"git": 1, "python": 1}` and the flag true (`:603-604`), and `git` stays in the set. The launcher test (P-30d, P-30e): `-Hours 8` at `:400`; at `:406`, `MAX_WAIT` + 1 h 45 min + `CAPTURE_TIMEOUT_SECONDS`, read from `scripts/select_tests.py`, must be under 8 hours (7 hours at 4,500 s; a limit of 8,100 s or more fails it). Rows to rerun after the amendment: the focused command (section 5R7, check 1); mutation rows M15-M20, M27, M28, M36 and M40; none of section 7's rows names the launcher test (section 15, "Absence Verified: A14"). The probe's byte check (section 8) is not rerun. The delta goes to the Diff Reviewer as S2b-F's round 1.
+
+**F11 (run 3b: `false`; deficit 12, surplus 0, orphan 0, problems 0).** S2b freezes (section 9). **Ruled (A14):** a per-test-file attribution of unhooked children (S2c) is needed before rule 3 can call a data path that code reads neutral on this suite. It is a follow-up slice on #1968, not part of B4a; its contract is drafted after the week of nights, which counts the selections that fall broad on `data-read-by-code`. Reason: the flag is one bit for the whole suite, and the suite holds spawns that start no hooked child: five tests start paths that do not exist (the four names above and `python-xyz`, one spawn each in run 3b), and the shells and `node` stay out of `NON_PYTHON_PROGRAMS`, so each of their spawns that starts no Python counts against its process. The flag under the frozen set was not computed (the record files are deleted with the scratch); the first night's census gives it.
+
+**R-1's figures (A14).** R-1's REPLACE in section 11 now states 8 workers at most 58% and "75 minutes, 400 MB of scratch space or 92% commit charge". The nightly page's "up to 75 minutes more" (`docs/development/nightly-gate.md:81`) states the frozen 4,500 s and has no edit. R-2 names no frozen value.
 
 ## 11. Gate and completion
 
 - **Batch B4a = S2b + P2a, one unflagged broad gate** after both are frozen and committed locally: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-b4a --receipt logs/gates/ad-1391-b4a.receipt.json`, at the default 12 workers, after merging `origin/main` into the batch branch. Run `--preflight-only` against the staged candidate first and repair every cheap failure it reports (it also runs the phantom-API precheck on this staged prompt).
-- **Scope check** over S2b's commit range (M1, the tests commit, any review-repair commits, step 9's commit and the prompt-only amendment commits between them): `git diff --name-only <C0> <last S2b commit>`, where `<C0>` is the batch's prompts commit (`0e6db67b`), lists exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/nightly-gate.md`, `docs/development/open-ads-report.md`, `scripts/_capture_audit.py`, `scripts/_capture_pytest_plugin.py`, `scripts/nightly_gate.py`, `scripts/select_tests.py`, `scripts/testmap_store.py`, `tests/test_ad1246_long_run_promotion.py`, `tests/test_ad1263_shapley_players_not_ballots.py`, `tests/test_ad1270f_impact_selector.py`, `tests/test_ad1391_map_capture.py` (14 paths), and `tests/test_ad1391_nightly_launcher.py` from step 9's commit when the freeze amendment sets the task's time limit (section 10), plus `prompts/ad-1391-s2b-capture-and-measurement.md` from the amendment commits; nothing else. Each non-prompt commit of the range lists only paths of those 15; M7 (section 3, "S2b-T") lists exactly `tests/test_ad1246_long_run_promotion.py` and `tests/test_ad1263_shapley_players_not_ballots.py`; M8 (section 3, "S2b-T round 3") lists exactly `docs/development/nightly-gate.md`, `scripts/select_tests.py` and `tests/test_ad1263_shapley_players_not_ballots.py`.
+- **Scope check** over S2b's commit range (M1, the tests commit, any review-repair commits, step 9's commit and the prompt-only amendment commits between them): `git diff --name-only <C0> <last S2b commit>`, where `<C0>` is the batch's prompts commit (`0e6db67b`), lists exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/nightly-gate.md`, `docs/development/open-ads-report.md`, `scripts/_capture_audit.py`, `scripts/_capture_pytest_plugin.py`, `scripts/nightly_gate.py`, `scripts/select_tests.py`, `scripts/testmap_store.py`, `tests/test_ad1246_long_run_promotion.py`, `tests/test_ad1263_shapley_players_not_ballots.py`, `tests/test_ad1270f_impact_selector.py`, `tests/test_ad1391_map_capture.py`, `tests/test_ad1391_nightly_launcher.py` (15 paths; the last from step 9's commit, P-30d and P-30e), plus `prompts/ad-1391-s2b-capture-and-measurement.md` from the amendment commits (16 in all); nothing else. Each non-prompt commit of the range lists only paths of those 15; step 9's commit lists exactly `DECISIONS.md`, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/nightly-gate.md`, `docs/development/open-ads-report.md`, `scripts/select_tests.py`, `scripts/testmap_store.py`, `tests/test_ad1391_map_capture.py` and `tests/test_ad1391_nightly_launcher.py`; M7 (section 3, "S2b-T") lists exactly `tests/test_ad1246_long_run_promotion.py` and `tests/test_ad1263_shapley_players_not_ballots.py`; M8 (section 3, "S2b-T round 3") lists exactly `docs/development/nightly-gate.md`, `scripts/select_tests.py` and `tests/test_ad1263_shapley_players_not_ballots.py`.
 - **Push** one PR for B4a after the green gate. **#1968, when B4a merges:** tick row 2's S2b and row 3's "the map hook in S2b"; record the measurement comment's link; record S2b-R1 to S2b-R4 (section 16) under "Recorded, not repaired", each with its reach and re-check trigger. #1968 stays open (S3b, S5, P2a if not merged, the week).
 - **After merge (not a gate condition):** the next scheduled night's record must show `map=captured` (or a `refused`/`error` with a reason the orchestrator reports the same morning). A first-night `error` is triaged as a BF the same day.
 
@@ -5078,7 +5258,7 @@ The canonical gate and its receipts (`scripts/run_test_gate.py`); `--select`'s u
 7. Maps are stored at `%LOCALAPPDATA%\ProbOS-gate\maps` behind a vouch bound to a green full receipt; `--select` refuses an unvouched, changed, mismatched or older-than-28-h map (tests 34-38); every file is judged and used from one read, a stored name is written once, and a map that is not UTF-8 is `map-missing` (D21; tests 55-58).
 8. `default_map_hook()` returns the capture hook; a green night captures, a re-vouch night renews, and neither ever changes a verdict (tests 37-39 and the nightly suites).
 9. The quiet-window measurement is recorded on #1968, its carry line to the reviewed candidate is recorded (section 9), and the freeze amendment sets every constant of section 10 from it before the B4a gate.
-10. Section 5's 42 edits applied, each SEARCH once at its turn: 29 in M1 (P-1 to P-14d, N-1 to N-3, G-1 to G-3, D-1, D-2, T-1 to T-4), 11 in the tests milestone (P-15a, P-15b, P-16a to P-16d, P-17a to P-17e), R-1 and R-2 in section 3 step 9. After the tests milestone `scripts/select_tests.py` is `dba51b2ce27f13c21837b82c4a2a1a66477b44e8` and `docs/development/nightly-gate.md` is `f6b8f4b0eb27f2dd1b549f93dca9cdbc56c3ef36` (the orchestrator's oracle), and `scripts/_capture_audit.py` is the oracle's value after P-17e. **Round-1 amendment:** 11 more edits in the round-1 repair commit (P-18a to P-18g, P-19a to P-19c, P-20a), 53 in all; after them `scripts/select_tests.py`, `scripts/_capture_audit.py` and `scripts/testmap_store.py` are the oracle's values on `bbb5db30` plus those blocks. **Round-2 amendment:** 15 more edits in the round-2 repair commit (P-21a to P-21c, P-22a to P-22d, P-23a to P-23d, P-24a to P-24d), 68 in all; after them the three files are the oracle's values on M3 `c96c654b` plus those blocks. **Round-3 amendment (A6):** 12 more edits in the round-3 repair commit (P-25a and P-25b in `scripts/select_tests.py`, P-26a to P-26j in `tests/test_ad1391_map_capture.py`), 80 in all; after them those two files are the oracle's values on M4 `40d7c803` plus those blocks. **Round-4 amendment (A7):** 7 more edits in the round-4 repair commit (P-27a and P-27g in `tests/test_ad1391_map_capture.py`; P-27b to P-27f in `scripts/select_tests.py`, comments and docstrings only), 87 in all; after them those two files are the oracle's values on M5 `fa4ab8cb` plus those blocks, and no statement of `scripts/select_tests.py` differs from M5's (the orchestrator's AST comparison with docstrings removed: equal, 193 top-level statements, with M4 against M5 different as the negative control; repeated by the round-5 review). **S2b-T (A10):** 2 more edits in M7 (P-28a, P-28b), 89 in all; after them `tests/test_ad1263_shapley_players_not_ballots.py` and `tests/test_ad1246_long_run_promotion.py` are the oracle's values on M6 `221b5022` plus those blocks. **S2b-T round 3 (A12):** 4 more edits in M8 (P-29a to P-29d), 93 in all; after them `tests/test_ad1263_shapley_players_not_ballots.py`, `scripts/select_tests.py` and `docs/development/nightly-gate.md` are the oracle's values on M7 `0529455a` plus those blocks. The new test file has 62 functions (166 collected); focused command green with no skips on this host; mutation campaign of record complete (all 94 rows killed, with any rows a survivor amendment appends); probe byte-identical; `gen_ad_ledger.py --check` exit 0.
+10. Section 5's 42 edits applied, each SEARCH once at its turn: 29 in M1 (P-1 to P-14d, N-1 to N-3, G-1 to G-3, D-1, D-2, T-1 to T-4), 11 in the tests milestone (P-15a, P-15b, P-16a to P-16d, P-17a to P-17e), R-1 and R-2 in section 3 step 9. After the tests milestone `scripts/select_tests.py` is `dba51b2ce27f13c21837b82c4a2a1a66477b44e8` and `docs/development/nightly-gate.md` is `f6b8f4b0eb27f2dd1b549f93dca9cdbc56c3ef36` (the orchestrator's oracle), and `scripts/_capture_audit.py` is the oracle's value after P-17e. **Round-1 amendment:** 11 more edits in the round-1 repair commit (P-18a to P-18g, P-19a to P-19c, P-20a), 53 in all; after them `scripts/select_tests.py`, `scripts/_capture_audit.py` and `scripts/testmap_store.py` are the oracle's values on `bbb5db30` plus those blocks. **Round-2 amendment:** 15 more edits in the round-2 repair commit (P-21a to P-21c, P-22a to P-22d, P-23a to P-23d, P-24a to P-24d), 68 in all; after them the three files are the oracle's values on M3 `c96c654b` plus those blocks. **Round-3 amendment (A6):** 12 more edits in the round-3 repair commit (P-25a and P-25b in `scripts/select_tests.py`, P-26a to P-26j in `tests/test_ad1391_map_capture.py`), 80 in all; after them those two files are the oracle's values on M4 `40d7c803` plus those blocks. **Round-4 amendment (A7):** 7 more edits in the round-4 repair commit (P-27a and P-27g in `tests/test_ad1391_map_capture.py`; P-27b to P-27f in `scripts/select_tests.py`, comments and docstrings only), 87 in all; after them those two files are the oracle's values on M5 `fa4ab8cb` plus those blocks, and no statement of `scripts/select_tests.py` differs from M5's (the orchestrator's AST comparison with docstrings removed: equal, 193 top-level statements, with M4 against M5 different as the negative control; repeated by the round-5 review). **S2b-T (A10):** 2 more edits in M7 (P-28a, P-28b), 89 in all; after them `tests/test_ad1263_shapley_players_not_ballots.py` and `tests/test_ad1246_long_run_promotion.py` are the oracle's values on M6 `221b5022` plus those blocks. **S2b-T round 3 (A12):** 4 more edits in M8 (P-29a to P-29d), 93 in all; after them `tests/test_ad1263_shapley_players_not_ballots.py`, `scripts/select_tests.py` and `docs/development/nightly-gate.md` are the oracle's values on M7 `0529455a` plus those blocks. **S2b-F (A14):** 8 more edits in step 9's commit (P-30a to P-30h), before R-1 and R-2, 101 in all; after them `scripts/select_tests.py`, `scripts/testmap_store.py`, `tests/test_ad1391_map_capture.py`, `tests/test_ad1391_nightly_launcher.py` and `docs/development/nightly-gate.md` are the oracle's values on M8 (the code at `636d5c80`) plus those blocks. The new test file has 62 functions (166 collected); focused command green with no skips on this host; mutation campaign of record complete (all 94 rows killed, with any rows a survivor amendment appends); probe byte-identical; `gen_ad_ledger.py --check` exit 0.
 11. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 15. Verified Against Codebase (2026-12-02, base `6b30f771`)
@@ -5528,6 +5708,61 @@ pyproject.toml:9  requires-python = ">=3.12"
 pyproject.toml:190  timeout = 180
 ```
 
+### Verified Against Codebase: A14 (2026-12-03, at A13 `636d5c80`, code M8)
+
+```
+scripts/select_tests.py:431-450  the workers comment and table (:435), the stop-rule comment, :439 4500.0, :440 5_000_000_000, :443-444 MAP_MAX_BYTES, :445-450 NON_PYTHON_PROGRAMS (P-30a's SEARCH)
+scripts/select_tests.py:2264-2273  CaptureLimits' defaults are the CAPTURE_* constants
+scripts/select_tests.py:2347-2354  capture_workers: the first bound the charge is at or below; None above all
+scripts/select_tests.py:2727-2731  every spawn's name counted in programs; expected only outside NON_PYTHON_PROGRAMS
+scripts/select_tests.py:3028-3039  without a worker count, capture_workers(charge); None refuses before the scratch
+scripts/testmap_store.py:67-69  MAPS_KEPT = 3 (P-30b's SEARCH)
+scripts/testmap_store.py:269-274  the nightly's capture passes no worker count
+scripts/nightly_gate.py:89  MAX_WAIT = timedelta(hours=4)
+tests/test_ad1391_map_capture.py:953-965  test 23 (P-30c's SEARCH)
+tests/test_ad1391_map_capture.py:599-604  test 6: programs {"git": 1, "python": 1}, flag true
+tests/test_ad1391_map_capture.py:785-795  test 14: git covered, ? not
+tests/test_ad1391_map_capture.py:1041-1054  the refusal at a 75.0% charge
+tests/test_ad1391_map_capture.py:1373-1384  test 35: four publishes, names[1:] remain
+tests/test_ad1391_nightly_launcher.py:32-42  _load; ng, ns (P-30d's SEARCH)
+tests/test_ad1391_nightly_launcher.py:400-406  the pins (P-30e's SEARCH)
+docs/development/nightly-gate.md:62, :71, :73, :81  -Hours 6; "of 6 hours"; "still inside the 6-hour limit"; "up to 75 minutes more"
+.github/agents/orchestrator.agent.md:160  "75.4 min at 3"
+.github/agents/orchestrator.agent.md:162  "the lower counts to try are 8, then 3"
+tests/test_ad798_container_sandbox.py:104, tests/test_ad1247_execution_audit.py:178, tests/test_ad1280_mesh_execution_audit.py:183, tests/test_ad1014_stdio_mcp_transport.py:229, tests/test_ad993_isolation.py:110  the five planted paths
+PROGRESS.md  R-1's SEARCH: count 1; "S2b, the map capture": count 0
+DECISIONS.md  R-2's anchor: count 1
+```
+
+### Absence Verified: A14 (2026-12-03, at A13 `636d5c80`)
+
+```
+CLAIM: only test 23 pins a value P-30a or P-30b changes (test 35 patches MAP_MAX_BYTES to 10)
+RUN:   Grep "MAP_MAX_BYTES|CAPTURE_MAX_SCRATCH_BYTES|CAPTURE_TIMEOUT_SECONDS|NON_PYTHON_PROGRAMS|CAPTURE_WORKERS_BY_CHARGE|MAPS_KEPT|5_000_000_000|1_073_741_824|4500|5e9|capture_workers\(" tests/
+FOUND: test_ad1391_map_capture.py:965 (test 23), :1393 (the patch); the other hits are other literals (test_ad573:60, test_ad1324:324, "45000ms" in three files, two hashes, test_ad1197:1213's -5e9)
+HOLDS: yes
+
+CLAIM: NON_PYTHON_PROGRAMS is read by the analysis only
+RUN:   Grep "NON_PYTHON_PROGRAMS" scripts/
+FOUND: select_tests.py:450 (definition), :2686 (docstring), :2730 (read_audit_records)
+HOLDS: yes
+
+CLAIM: none of section 7's rows names the launcher test
+RUN:   Grep "nightly_launcher" prompts/ad-1391-s2b-capture-and-measurement.md (at A13)
+FOUND: :4740 (test 39's note), :4778 (the focused command), :5027, :5041, :5112, :5522; section 7 spans :4781-:4933
+HOLDS: yes
+
+CLAIM: "provisional" is left in no comment of the two scripts after P-30a and P-30b
+RUN:   Grep "Provisional|provisional" scripts/select_tests.py scripts/testmap_store.py
+FOUND: select_tests.py:433, :438, :443, :448; testmap_store.py:67 (each in a SEARCH of P-30a or P-30b)
+HOLDS: yes
+
+CLAIM: the 6-hour limit is stated nowhere else in S2b's paths
+RUN:   Grep "Hours 6|NIGHT_LIMIT|6-hour|ExecutionTimeLimit" in scripts/ and tests/; Grep "6-hour|6 hours|Hours 6" docs/development/nightly-gate.md
+FOUND: tests/test_ad1391_nightly_launcher.py:400; docs/development/nightly-gate.md:62, :71, :73 (P-30e to P-30h); outside S2b's paths, prompts/ad-1391-p2a-nightly-bisect.md :40, :815, :1456, :2940 (P2a's contract)
+HOLDS: yes for S2b's paths
+```
+
 ## 16. Prior art and blind spots
 
 **Internal.** The S2a contract's PEP 578 note (section 16 there) is absorbed as D3/D5. `docs/research/` holds no study of coverage-based selection or file-access tracing (searched by name for `select`, `coverage`, `testmon`: none); decision 5 and the AD-1270f contract (`prompts/ad-1270f-impact-selector-shadow.md`) are the internal design sources.
@@ -5554,7 +5789,7 @@ pyproject.toml:190  timeout = 180
     - `open` from `io.open`/`FileIO`: the path object itself (`"Osi"`, pinned `fileio.c:366`).
     - **Not verified against source** (the C file, `Modules/posixmodule.c`, is not in the pinned inputs): `os.system`, `os.spawn`, `os.exec`, `os.startfile`, `os.posix_spawn`, and the `open` event of `os.open`. Test 45 measures `os.open`, `os.system` and `os.spawn` on this host; `os.exec` (replaces the process), `os.startfile` (starts a file's associated program) and `os.posix_spawn` (not on Windows) are not measured. Their failure direction: a wrong spawn name lands outside `NON_PYTHON_PROGRAMS` unless it spells a listed name exactly, so it expects a Python child (flag false: safe); a wrong `open` path is not recognised as the repository's and is lost, the S2b-R2 class (a path can look unopened). Considered, deferred: pinning `posixmodule.c` at the tag; the repository's own code reaches these only through `subprocess` (`tests/test_bf892_spawn_env_guard.py` refuses the direct launch calls under `src/`).
 12. **A `Popen` whose process never starts** (a C argument conversion refuses before `_winapi.CreateProcess`'s audit) leaves its `(frame, name)` in the thread's state until that thread's next `Popen` or `_winapi.CreateProcess` event; the frame object is kept alive that long. The name cannot be taken by any other caller (D15). Accepted: the retained frame is a failed `Popen`'s, which owns no started process.
-13. **`process_timing` on the planted captures** (Builder reading 12). Tests 24, 26, 27, 40 and 42 run real child processes under wall-clock bounds (30 s; 450 s) inside a suite the capture itself runs at 12 workers under coverage: that is the marker's definition (`pyproject.toml:201`). They carry it. Cost: in every capture and every gate run with `--serial-process-timing` these five run in the serial pass instead of the parallel one (about 30 s of serial time; the planted captures take 3 to 5 s each when the host is quiet); a per-change gate without the flag and the focused command run them in place. Since rounds 1 to 3 tests 46, 48, 50 and 51 (round 1 and 2 repairs) and 6, 7, 44, 45, 49 and 52 (A6: each starts a child under a 120 s `subprocess.run` timeout) carry it too; A6's six add seven nodes, each one short child process, to the serial pass and to the capture's pass 2 (section 9, "Names after the round-3 repairs").
+13. **`process_timing` on the planted captures** (Builder reading 12). Tests 24, 26, 27, 40 and 42 run real child processes under wall-clock bounds (30 s; 450 s) inside a suite the capture itself runs at 8 workers under coverage (A14): that is the marker's definition (`pyproject.toml:201`). They carry it. Cost: in every capture and every gate run with `--serial-process-timing` these five run in the serial pass instead of the parallel one (about 30 s of serial time; the planted captures take 3 to 5 s each when the host is quiet); a per-change gate without the flag and the focused command run them in place. Since rounds 1 to 3 tests 46, 48, 50 and 51 (round 1 and 2 repairs) and 6, 7, 44, 45, 49 and 52 (A6: each starts a child under a 120 s `subprocess.run` timeout) carry it too; A6's six add seven nodes, each one short child process, to the serial pass and to the capture's pass 2 (section 9, "Names after the round-3 repairs").
 14. **The analysis is bounded by outcome, not by time** (round-1 finding 1). `contexts_from_coverage` and `read_audit_records` run in the capture's own process and cannot be killed by it; a capture past a limit after them writes no map (D16), but their run time is not cut short. The scratch walk is O(files) per poll; since round 2 it is interrupted by the deadline and charge checks inside it (D16), so its length delays no stop by more than D16's bound (A7: at most 1,000 file measurements between two checks, plus the listings and metadata reads no check can interrupt; item 20, table A); since round 3 each file costs one fresh `lstat` (about 1.8 s per 30,000 files; in one directory of 30,000 files the checks fall about 60 ms apart). Accepted.
 15. **POSIX containment is the gate's** (round-1 finding 2). A pass's process that starts its own session escapes the supervisor's session kill, as under the gate; the capture runs on Windows (D5's flag is false elsewhere). Accepted. **The gate's own supervisor** is started with `sys.executable`, so under the venv a launcher's child could start before the gate's job is assigned: the race D17 closes for the capture. It is the gate's (`scripts/run_test_gate.py`, outside this slice's files): reported to the orchestrator for the follow-up checklist, not repaired here.
 16. **S2b-R3 (recorded, not repaired; round-1 finding 3).** `publish` and `revouch` rely on one writer at a time (D20). Reach: a second nightly running at the same moment (another `--state-root`, or another clone's nightly on the same host); none is configured. Worst case (corrected in round 2; round 1's "naming a map still stored" was false, shown by execution in round-2 finding 5): a re-vouch that checked the vouch before a concurrent publish replaced it writes the older vouch back; if that publish pruned the map the older vouch names, selection refuses the store (fail-broad) until the next publish; a second publish of one stored name in one second is refused (D21). No interleaving yields a usable map other than the one the vouch names (D21: one read per file). Re-check when: a new caller of `publish` or `revouch` appears, a reader of the store other than `load_vouched_map` appears, `MAPS_KEPT` falls below 2, or a second scheduled nightly or a second clone's launcher is set up on the host.
@@ -5656,3 +5891,4 @@ pyproject.toml:190  timeout = 180
 - 2026-12-03: Revised by: `claude-architect` (A8, round-5 review repairs, text only), on M6 `221b5022`, after the round-5 delta review (gpt-6.1-sol, agent `63eeb223`) returned BLOCKED on R5-1 and R5-2, two contract sentences each shown false by execution, and the third brake (00:13Z, `Design: holds`) ruled **continue to round six, the last round, text only** (recorded on #1968, comment 7363002982). **R5-1:** section 9's F4 sentence and its paragraph's lead corrected: test 62's directory trees are outside the scratch, its two nodes add collection records inside it (the reviewer's component figure, +404 bytes), and F1 and F4 are measured on M6. **R5-2:** table A's row A7 and the round-4 Absence entry narrowed to a controller without instrumentation, with the inherited hook's ignored callback and the enumeration behind it. **Sweep:** each sentence A6 and A7 added that claimed an absence, an invariance or no change was deleted, or now cites an executed figure or an enumeration (section 15, "Absence Verified: A8"). Section 5's blocks are not edited: their REPLACE text is M6's code. M6 stays the candidate and the measurement of record (section 9 clause (b)).
 - 2026-12-03: Revised by: `claude-architect` (A10, S2b-T), on A9 `6bfa5014` (code M6 `221b5022`), after measurement run 1 on M6 was red in pass 1 on two unmarked timing tests and the fourth brake (01:50Z, `Design: holds`) ruled **split** into S2b-T and S2b-F (recorded on #1968, comment 7364818012). **Added:** Section 5R5 (P-28a and P-28b, one `process_timing(reason=...)` mark each); section 3's "S2b-T" paragraph (M7 replaces M6 as the candidate; the measurement of record is run 2 on M7); acceptance 10's A10 sentence. **Changed:** section 9's carry list (nine paths; clause (d) names the two files and the advance ruling on `reason=` text); the four M6 sentences of section 9's A7 paragraph, now M7; section 11's scope check (14 paths; M7's two). The freeze rules belong to S2b-F, after run 2.
 - 2026-12-03: Revised by: `claude-architect` (A12, S2b-T round 3), on A11 `a38def6b` (code M7 `0529455a`), after measurement run 2 on M7 was red in pass 2 on the BF-850 budget test under coverage, and the Architect's ruling of 04:06Z (`Design: holds`). **Added:** Section 5R6 (P-29a to P-29d: the test's tracer-aware budget, `CAPTURE_TIMEOUT_SECONDS` 4500.0, the nightly page's "up to 75 minutes more"); row M91 and section 7's "A12" paragraph; section 3's "S2b-T round 3" paragraph; section 9's "Names after A12"; acceptance 10's A12 sentence; a Verified entry. **Changed:** section 9's design citation, sampler length (960 samples), stop-rule figure (4500 s), rerun window (80 minutes) and the round-4 paragraph's M7 sentences; section 10's time-limit row (the rule and the task's time limit) and R-1's figures paragraph; R-1's "75 minutes"; section 11's scope check (M8's three paths; the launcher test from step 9); acceptance 10's row count (94); two section 16 rows without "3600 s". **Deleted:** section 10's D-2 sentence. The other freeze rules belong to S2b-F, after run 3.
+- 2026-12-03: Revised by: `claude-architect` (A14, S2b-F, the freeze), on A13 `636d5c80` (code M8), after measurement run 3b on M8 was green (#1968 comment 7369686062). **Added:** Section 5R7 (P-30a to P-30h: the constants, test 23's cases, the task's 8-hour limit and the launcher test's pins); section 3's "S2b-F" paragraph; section 9's "Names after A14"; section 10's frozen table with its arithmetic, re-pins, F11 ruling (S2c needed, a follow-up after the week of nights) and R-1 paragraph; acceptance 10's A14 sentence; a Verified and an Absence Verified entry. **Changed:** D12's workers sentences; section 6's test 23; section 9's precondition 4, its "never" sentence, the command's worker count and the charge-limit outcome (the ruling of 2026-12-02); R-1's workers and scratch figures; section 11's scope check (15 paths, step 9's nine). **Decided here:** the 3-worker tier of the 2026-12-02 rule is dropped (the uncovered suite takes 4,524 s at 3 workers, over the 4,500 s limit); run 3a sets no figure. **Deleted:** section 10's provisional rules and its conditional R-1 paragraph.
