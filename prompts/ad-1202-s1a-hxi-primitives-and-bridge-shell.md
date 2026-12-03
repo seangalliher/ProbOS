@@ -156,7 +156,7 @@ export function IconButton(props: IconButtonProps): React.JSX.Element;
 
 - `label` is required by type and becomes `aria-label`. `title` passes through only when the caller gives it (the Expand control keeps `title="Expand to full view"`, which `ApprovalsInBridge.test.tsx:269-270` queries).
 - The glyph renders inside `<span aria-hidden="true" style={{ display: 'contents' }}>` (no layout box; Glyphs carry no `aria-hidden`, `icons/Glyphs.tsx:18-22`).
-- A runtime guard is not added: an empty `label` is a type-level and test-level error (see the boundary tests).
+- A runtime guard is not added: a missing `label` is a type error (the boundary test uses `@ts-expect-error`); an empty string type-checks and is not caught by the type (corrected 2026-12-02 after the M1 review).
 
 ### 4.5 `Disclosure.tsx`
 
@@ -202,7 +202,7 @@ export function useOverlayLifecycle(options: OverlayLifecycleOptions): OverlayLi
 export function closedSurfaceProps(open: boolean): { inert: boolean; 'aria-hidden': true | undefined };
 ```
 
-Behaviour, all in one `useLayoutEffect` keyed on `open` plus an unmount cleanup:
+Behaviour. Both transitions run in the BODY of a `useLayoutEffect` keyed on `open`, never in a cleanup: React runs a layout cleanup in the mutation phase and then re-focuses the element that was focused before the commit if it is still in the document, so a restore made in a cleanup is undone on a surface that stays mounted (the Bridge). A separate unmount cleanup covers an unmount while open. (Built that way 2026-12-02: the M1 Builder found the cleanup defeat in `react-dom` 19.2.4 and the review confirmed it; the draft said "all in one effect plus a cleanup".)
 
 | Event | Behaviour |
 |---|---|
@@ -210,6 +210,9 @@ Behaviour, all in one `useLayoutEffect` keyed on `open` plus an unmount cleanup:
 | First mount with `open=false` | Nothing. |
 | Becomes closed | Only if `document.activeElement` is inside the container, or is `body`/`null`: focus the opener if it is connected and not inside an `[inert]` ancestor, else `fallbackFocus?.()`, else nothing. Clear the opener. If focus is elsewhere (the Captain moved into a room), do nothing. |
 | Unmount while open | The same rule as closing. (The crew room does not use this row: it stays mounted and renders `null` when closed, `AgentProfilePanel.tsx:366`, `App.tsx:121`; it meets the "Becomes closed" row. Corrected 2026-12-02.) |
+| StrictMode effect replay on a surface that stays (added 2026-12-02, M1 review round 1) | The simulated unmount restores as the row above says but keeps the session, marked ended; the replayed open effect resumes it (the same opener, focus moves in again). A replay never captures the element the cleanup just focused as an opener, and the close that follows restores to the original opener or the live fallback. |
+| The container node is replaced during one open session (a changed `key`; added 2026-12-02) | The session follows the current node: the close rule compares focus with the node that exists now. |
+| React `Activity` hides an open surface (added 2026-12-02, M1 review round 2) | Hiding runs the unmount cleanup like a real unmount: it applies the close rule above once and keeps the session, marked ended. Revealing runs the effect bodies again with the latest props: if `open` is still true the session resumes (the same opener); if `open` became false while hidden, the close finds the ended session and clears it without applying the rule a second time. |
 | `Escape` keydown on the container while open and `!event.defaultPrevented` | `preventDefault()`, `stopPropagation()`, `onClose()`. Not when closed, not when `closeOnEscape === false`. |
 
 `closedSurfaceProps(open)` returns `{ inert: !open, 'aria-hidden': open ? undefined : true }` (never `aria-hidden="false"`). React 19 renders boolean `inert` as `inert=""` and omits it when `false`; `@types/react` 19 types it `inert?: boolean` (`node_modules/@types/react/index.d.ts:2854`). Do **not** pass `''` or `'true'` (React 18 idioms; `''` is falsy in React 19).
@@ -400,6 +403,9 @@ REPLACE:
 10. `first mount open captures the opener and focuses in`.
 11. `unmount while open returns focus`.
 12. `closedSurfaceProps(false) gives inert and aria-hidden true; closedSurfaceProps(true) gives neither attribute` (render and read the attributes: `inert=""` present or absent, `aria-hidden` absent when open, never `"false"`).
+13. `StrictMode's effect replay does not capture the fallback as the opener` (added 2026-12-02, M1 review round 1: no opener, a fallback, `reactStrictMode: true`; after the replay the session still has no opener, and the close restores to the live fallback).
+14. `a surface replaced during one open session still counts as the surface when it closes` (added 2026-12-02, M1 review round 1: the `Host` helper's `version` prop re-keys the container node while the hook stays).
+15. `a session that ended while its surface was hidden is not restored again when it closes during the hide` (added 2026-12-02, M1 review round 2: `Activity` from `react`, every step `await act(async ...)`; hide an open surface that had no opener, which restores once, to the fallback; reset the spy; blur whatever holds focus; close while hidden; reveal: `fallbackFocus` is not called again and `body` keeps focus).
 
 ### 6.7 `ui/src/components/bridge/__tests__/BridgeShell.ad1202.test.tsx` (the mounted exemplar)
 Harness: `<IntentSurface /><ApprovalsCenterPanel />` as `ApprovalsKeyboard.bf724.test.tsx:114-121`, its `resetApprovalState` and `approvalsFetch` shapes.
@@ -411,10 +417,11 @@ Harness: `<IntentSurface /><ApprovalsCenterPanel />` as `ApprovalsKeyboard.bf724
 6. `opened by another opener (a button outside), closing returns focus to that opener`.
 7. `closing while focus is in another surface leaves focus there`.
 8. `every shell control is a Button primitive` (each has `data-hxi-focus`, `type="button"`, inline `minWidth`/`minHeight` `24px`).
-9. `styles the 1a migration must not change` (inline values, as today): disclosure `padding: 8px 0`; expand `padding: 8px 4px`, `font-size: 10px`, `color: #666`; station row `padding: 5px 6px`, `border-radius: 4px`, `width: 100%`; approval row `padding: 5px 6px`; close `font-size: 16px`, `padding: 0 4px`, `line-height: 1`; mark-all-read `font-size: 9px`, `text-decoration: underline`; launcher `top: 12px`, `right: 12px`, `padding: 3px 8px`, `font-size: 9px`, `letter-spacing: 1px`, `z-index: 25`; panel `width: 380px`, `z-index: 26`, `right: 0`.
+9. `styles the 1a migration must not change` (inline values, as today): disclosure `padding: 8px 0`; expand `padding: 8px 4px`, `font-size: 10px`, `color: #666`; station row `padding: 5px 6px`, `border-radius: 4px`, `width: 100%`; approval row `padding: 5px 6px`; close `font-size: 16px`, `padding: 0 4px`, `line-height: 1`, `text-align: center` (the old button took the UA's centring, which the shared reset's start edge would replace); mark-all-read `font-size: 9px`, `text-decoration: underline`; launcher `top: 12px`, `right: 12px`, `padding: 3px 8px`, `font-size: 9px`, `letter-spacing: 1px`, `z-index: 25`; panel `width: 380px`, `z-index: 26`, `right: 0`.
 10. `reduced motion: no slide transition and a steady attention edge` (stub `matchMedia` for `(prefers-reduced-motion: reduce)`).
 11. `the #1373 source check still cancels a pending open when the Bridge closes` (cross-seam): open the Bridge, put an `action_required` notification in the store, activate `Open room context` with a never-resolving context fetch (the shape of `BridgeNotifications.test.tsx:269-289`), close the Bridge, then expect `notificationNavigation` to be `null` and the card's status (query with `{ hidden: true }`: the card is now inside `aria-hidden`) to read `cancelled`.
 12. `the same cancellation from inert and aria-hidden alone` (a wrapper with `{...closedSurfaceProps(false)}` and `pointerEvents: 'auto'`): pins that the observer reacts to the new attributes, not only to `pointerEvents`.
+13. `opened with nothing focused, closing falls back to the launcher` (added after the round-1 review of M2: the body is focused, the Bridge opens through `useStore.setState({ bridgeOpen: true })`, Escape closes it, and the launcher has focus). Cases 4 and 5 reach the launcher through the opener path (the launcher was the opener), so only this case pins `BridgePanel`'s `fallbackFocus` wiring.
 
 Extend existing files (additions only):
 - `bridge/__tests__/stations.test.tsx`: `AD-1202 1a: Communications Expand runs openWardRoom and resets the view to channels` (spy `openWardRoom` via `useStore.setState`, as `IntentSurface.commandPalette.test.tsx:71-79`; seed `wardRoomView: 'dms'`; expect one call and `'channels'`).
@@ -440,6 +447,7 @@ Seed `useSettingsStore` with the snapshot shape of `SettingsPanel.test.tsx:25-70
 | `components/approvals/__tests__/ApprovalsKeyboard.bf724.test.tsx:174` | `screen.getByText('Bridge', { selector: 'span' })` | `screen.getByRole('heading', { name: 'Bridge' })` | D10: the heading is now an `<h2>` and the open-focus target. `:175`'s `parentElement!.parentElement!` still reaches the panel root (heading, then header row, then root). |
 | same test, after `:173` | (none) | `expect(toggle).toHaveAttribute('tabindex', '-1'); expect(toggle).toHaveAttribute('aria-expanded', 'true');` | D5: the launcher leaves the Tab order but stays a named control. Addition. |
 | same test, after `:185` | (none) | `expect(panel).toHaveAttribute('inert'); expect(panel).toHaveAttribute('aria-hidden', 'true'); expect(toggle).toHaveFocus(); expect(toggle).toHaveAttribute('aria-expanded', 'false');` | The closed panel is inert and focus returned. Addition. |
+| `components/bridge/__tests__/BridgeFaults.test.tsx:136` (added 2026-12-02, decided by the Architect) | `screen.getByRole('status', { name: 'Fault reports status' })` | the same with `{ name: 'Fault reports status', hidden: true }`, and an inline comment giving the reason | D5 and 4.7: the closed Bridge is out of the accessibility tree by design, so a role query skips it. The test reads the panel's DOM state (a never-opened Bridge makes no request and says "Not requested"), not what assistive technology is offered. A query option only: the assertion is unchanged. It is the one role query in that file that runs while the Bridge is closed (`:140` and the rest mount or rerender open first). The M2 Builder stopped on it under 26-6; the draft's "must pass unchanged" list was wrong for this line. |
 
 Every other pin the slice touches **must pass unchanged**, because 1a keeps what they read:
 
@@ -506,7 +514,8 @@ Screenshots: one of the open Bridge per project, saved under `test-results/ad120
 1. The launcher is at least 24 px tall (was 18) and shows the amber ring instead of the UA ring when keyboard-focused; it is still at top 12, right 12.
 2. Bridge header: `Close Bridge` is 24x24 (was 22x16) and `Mark all read` is at least 24 px tall (was about 11), so the header row grows by up to 8 px and the content below moves down by the same amount.
 3. Section `Expand` buttons are 24 px wide (were 18); `Refresh approval queues` is 24x24 (was 14x19); station rows are at least 24 px tall (were about 23).
-4. The heading shows the amber ring when focus lands on it by keyboard.
+3a. Typeface and alignment, which follow from the shared reset and which spec test 3 already asserts for the font. The differences the reset causes are listed here. `Mark all read`, the header's only text-labelled button, renders in the panel's JetBrains Mono (it was the browser's button face); its 9 px size, colour and underline are unchanged, and its width follows the new face. Its text is start-aligned instead of centred, which shows only if the label wraps onto a second line. `Close Bridge` also takes the panel's face; it draws only an inline icon, so no text changes, but the icon's vertical position follows the face's metrics and may move by a fraction of a pixel (not measured). The icon stays horizontally centred in the larger target (its style sets `text-align: center`, overriding the reset's start edge; test 6.7-9). The launcher is start-aligned instead of centred, which likewise shows only if its label wraps. The section disclosure's `min-width: 0` is overridden by the 24 px minimum, so it can no longer shrink below 24 px in a flex row.
+4. The heading and `Mark all read` show the amber ring when focus lands on them by keyboard (D11). `Mark all read` showed the browser's own ring before; the heading took no focus and showed none.
 5. Reduced-motion users only: the Bridge appears without sliding, and the Approvals edge is steady instead of pulsing.
 6. Not visible, but measurable: the closed Bridge, the closed docked Ward Room and the closed docked Personnel console leave the Tab order and the accessibility tree; the launcher leaves the Tab order while the Bridge is open.
 
@@ -597,6 +606,12 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 | 24 | `convertedAreas.guard.test.ts` | the button regex never matches | the guard's self-test |
 | 25 | `FocusRingStyle.tsx` | `2px` instead of `1px` | `bf724:526`, 6.1-5 |
 | 26 | `BridgeLauncher.tsx` | `top: 24` instead of `12` (bottom edge 48, under the hearing block) (added 2026-12-02) | spec 3 (D15), 6.7-9 |
+| 27 | `overlay.ts` | the open effect never resumes an ended session (always captures a new opener) (added 2026-12-02, M1 review round 1) | 6.6-13 |
+| 28 | `overlay.ts` | the open effect resumes but never clears `ended` (added 2026-12-02, M1 review round 1) | the StrictMode cases (6.6-13 and `StrictMode's effect replay keeps the opener`; the M5 campaign records which fail) |
+| 29 | `overlay.ts` | drop the every-commit refresh of the session's container (added 2026-12-02, M1 review round 1) | 6.6-14 |
+| 30 | `overlay.ts` | delete the `if (!ending.ended)` guard in `endSession` (added 2026-12-02, M1 review round 2) | 6.6-15, and only it (checked 2026-12-02 on the r3 candidate: the overlay file, 18 passed and 1 failed) |
+| 31 | `BridgePanel.tsx` | `fallbackFocus: () => null` (added 2026-12-02, M2 review round 1) | 6.7-13, and only it (checked 2026-12-02 on the r2 candidate) |
+| 32 | `BridgePanel.tsx` | drop `textAlign: 'center'` from the Close style (added 2026-12-02, M2 review round 1) | 6.7-9, and only it (checked 2026-12-02 on the r2 candidate) |
 
 ---
 
@@ -688,7 +703,7 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 > 2. A closed Bridge, docked Ward Room or docked Personnel console carries `inert` and `aria-hidden="true"`; an open one carries neither, and never `aria-hidden="false"`.
 > 3. Opening the Bridge moves focus to its heading. Closing it by Escape or Close returns focus to the launcher, or to the element that opened it. Closing never moves focus that is already outside the Bridge.
 > 4. While the Bridge is open the launcher is out of the Tab order (`tabIndex=-1`) and still a named button with `aria-expanded="true"`; its opacity, position and z-index are as before, and at 24 px tall its bottom edge stays above the hearing block's `top: 44` (AD-1378).
-> 5. Every migrated control is a `<button type="button">` with `data-hxi-focus`, at least 24x24 CSS px, with the pre-1a inline padding, font size, colour and letter spacing (test 6.7-9 lists them).
+> 5. Every migrated control is a `<button type="button">` with `data-hxi-focus`, at least 24x24 CSS px, with the pre-1a inline padding, font size, colour and letter spacing (test 6.7-9 lists them). Its computed typeface and alignment differ from the pre-1a button only as section 10 item 3a lists (the shared reset: `Mark all read` takes the panel's face and is start-aligned; `Close Bridge` takes the face and stays centred; the launcher is start-aligned; the disclosure's `min-width: 0` is overridden by the 24 px minimum).
 > 6. Approval, task and shutdown behaviour is unchanged: the same requests, in the same order, from the same controls (`BridgeSystem.tsx`, `BridgeCards.tsx` and the approval polling are untouched).
 > 7. The notification-navigation suite passes unchanged (`BridgeNotifications.tsx` and its test file are not in the diff), and a pending room open still cancels when the Bridge closes.
 > 8. Communications Expand calls `openWardRoom()` once and sets the view to `channels`; the Ward Room action and the palette are unchanged.
@@ -696,9 +711,9 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 > 10. No new dependency, CSS file, `localStorage` key, store slice or backend call. The ring CSS is byte-identical.
 > 11. The new browser config pair cannot reach a backend: `proxy: {}`, `strictPort`, port 5193, and the spec asserts `escapedHttp` and `escapedSockets` empty.
 >
-> **Consumers that must accept it.** Every importer of `BridgePanel` (`IntentSurface.tsx:24` and the tests that render it); every importer of `approvals/HxiApprovalFocus` (`ApprovalsCenterPanel.tsx`, `BridgePanel.tsx`, `capability/CapabilityRequestCard.tsx`, `capability/CapabilityRequestPanel.tsx`, `skill/SkillRequestPanel.tsx`, `profile/CrewAvatarPopout.tsx`, `profile/ConsultedEvidence.tsx`, `bridge/BridgeFaults.tsx`); `stations.tsx`'s consumers (`BridgePanel.tsx`, `IntentSurface.tsx:25`, `bridge/paletteCommands.ts`); `App.tsx` (mounts `WardRoomPanel`, `CrewPersonnelConsole`, `SettingsPanel`); `BridgeNotifications.tsx`'s observer, which reads `inert` and `aria-hidden` on the card's ancestors.
+> **Consumers that must accept it.** Every importer of `BridgePanel` (`IntentSurface.tsx:24` and the tests that render it); every importer of `approvals/HxiApprovalFocus` (five: `ApprovalsCenterPanel.tsx`, `BridgePanel.tsx`, `capability/CapabilityRequestCard.tsx`, `capability/CapabilityRequestPanel.tsx`, `profile/ConsultedEvidence.tsx`; `skill/SkillRequestPanel.tsx`, `profile/CrewAvatarPopout.tsx` and `bridge/BridgeFaults.tsx` use only the `data-hxi-focus` attribute and import nothing from it: corrected 2026-12-02 by enumeration); `stations.tsx`'s consumers (`BridgePanel.tsx`, `IntentSurface.tsx:25`, `bridge/paletteCommands.ts`); `App.tsx` (mounts `WardRoomPanel`, `CrewPersonnelConsole`, `SettingsPanel`); `BridgeNotifications.tsx`'s observer, which reads `inert` and `aria-hidden` on the card's ancestors.
 >
-> **Tests that must not change** (apart from 6.10's three edits in `ApprovalsKeyboard.bf724.test.tsx`): `StationRowsKeyboard.bf725.test.tsx`, `App.bf710.test.tsx`, `ApprovalsInBridge.test.tsx`, `BridgeNotifications.test.tsx`, `AgentProfilePanel.threadKeyed.test.tsx`, `CapabilityRequestPanel.test.tsx`, `BridgeFaults.test.tsx`, `HearingStatus.test.tsx` (its placement block assumes a toggle about 20 px tall and must pass unchanged), the Settings and Ward Room tests, `e2e/fault-visibility.spec.ts`, `e2e/conversation-viewport.spec.ts`, `e2e/crew-session-live-refresh.spec.ts`.
+> **Tests that must not change** (apart from 6.10's four edits: three in `ApprovalsKeyboard.bf724.test.tsx` and one query option at `BridgeFaults.test.tsx:136`): `StationRowsKeyboard.bf725.test.tsx`, `App.bf710.test.tsx`, `ApprovalsInBridge.test.tsx`, `BridgeNotifications.test.tsx`, `AgentProfilePanel.threadKeyed.test.tsx`, `CapabilityRequestPanel.test.tsx`, `BridgeFaults.test.tsx` (apart from its `:136` query option), `HearingStatus.test.tsx` (its placement block assumes a toggle about 20 px tall and must pass unchanged), the Settings and Ward Room tests, `e2e/fault-visibility.spec.ts`, `e2e/conversation-viewport.spec.ts`, `e2e/crew-session-live-refresh.spec.ts`.
 >
 > **Live probes.** None. The live vessel and `D:\ProbOS\ui\dist` are out of bounds; do not start `npm run dev` without `--config`, do not use `playwright.config.ts`.
 
@@ -711,6 +726,7 @@ Record the base tree and each file's sha256 with the campaign. A later candidate
 3. Open the Bridge, expand **Communications**, then **Tab** to its Expand icon and press Enter: the Ward Room opens with its channels listed and the first channel selected. (Use the keyboard here: with hearing on, the hearing block in the top-right corner covers the right end of the Bridge's first section header, so a mouse click may land on the block. That overlap is older than 1a; see F12.)
 4. Bridge, Command, **Settings**, then any section with number or text fields. With Narrator on (Win+Ctrl+Enter), Tab into a field: Narrator reads the field's label (and its description), not just "edit". Turn Narrator off (Win+Ctrl+Enter).
 5. Optional: with the Bridge closed by mouse, Tab again: there are still no hidden stops.
+6. Look at the Bridge header: `Mark all read` (when there is something unread) is now in the panel's monospace face (it was the browser's default button face) and shows the amber ring when you Tab to it, and the `×` is centred in its button. They are listed in section 10 items 3a and 4.
 
 ---
 
@@ -1026,7 +1042,7 @@ HOLDS: yes
 ## 26. Execution instructions (the highest-risk constraints, restated)
 
 1. **The live vessel is out of bounds.** Never build into `D:\ProbOS\ui\dist`, never pass `--outDir`, never run `playwright.config.ts` or a bare `npm run dev`, never restart the vessel. Browser runs use only `playwright.ad1202.config.ts`, `playwright.ad1207.config.ts` and `playwright.issue1369.config.ts`.
-2. **Update, never delete,** a pin; the only permitted edits to existing assertions are the three in 6.10, each with its reason inline.
+2. **Update, never delete,** a pin; the only permitted edits to existing assertions are the four in 6.10 (the fourth added 2026-12-02), each with its reason inline.
 3. **Do not touch** `BridgeNotifications.tsx`, `BridgeSystem.tsx`, `BridgeCards.tsx`, `ApprovalsCenterPanel.tsx` or any Settings `style`.
 4. **Every primitive renders exactly one element**: no wrapper around the `<button>`.
 5. **Never `git add -A`.** Stage by path; stage only this slice's hunks in `PROGRESS.md` and `DECISIONS.md`; never hand-edit the ledger.
