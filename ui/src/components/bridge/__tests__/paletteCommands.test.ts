@@ -3,8 +3,9 @@
 // pinned to the single source of truth (BF-287 — no over-mock at the boundary).
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { buildBridgeStations } from '../stations';
-import { buildPaletteCommands, matchPaletteCommands } from '../paletteCommands';
+import { buildPaletteCommands, buildCrewPaletteCommands, matchPaletteCommands } from '../paletteCommands';
 import { useStore } from '../../../store/useStore';
+import type { Agent } from '../../../store/types';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -92,5 +93,75 @@ describe('AD-946 matchPaletteCommands — case-insensitive token-AND substring',
 
   it('matching is case-insensitive', () => {
     expect(matchPaletteCommands('WARD', cmds).map((c) => c.label)).toEqual(['Ward Room']);
+  });
+});
+
+function mkAgent(p: { id: string; callsign: string; isCrew?: boolean }): Agent {
+  return {
+    id: p.id,
+    agentType: 'crew',
+    callsign: p.callsign,
+    displayName: '',
+    pool: 'bridge',
+    state: 'active',
+    confidence: 1,
+    trust: 0.5,
+    tier: 'domain',
+    isCrew: p.isCrew ?? true,
+    position: [0, 0, 0],
+  };
+}
+
+describe('AD-1308 buildCrewPaletteCommands — the crew as palette entries', () => {
+  it('lists only crew agents that have a callsign', () => {
+    const cmds = buildCrewPaletteCommands([
+      mkAgent({ id: 'a1', callsign: 'Atlas' }),
+      mkAgent({ id: 'u1', callsign: 'Utility', isCrew: false }),
+      mkAgent({ id: 'n1', callsign: '' }),
+    ], vi.fn());
+    expect(cmds.map((c) => c.id)).toEqual(['crew-room:a1']);
+  });
+
+  it('entries are sorted by callsign and deduplicated by callsign, the first in (callsign, id) order kept', () => {
+    const agents = new Map(
+      [
+        mkAgent({ id: 'z9', callsign: 'Cora' }),
+        mkAgent({ id: 'b2', callsign: 'Atlas' }),
+        mkAgent({ id: 'a0', callsign: 'Bones' }),
+        mkAgent({ id: 'a1', callsign: 'Atlas' }),
+      ].map((a): [string, Agent] => [a.id, a]),
+    );
+    const cmds = buildCrewPaletteCommands(agents.values(), vi.fn());
+    expect(cmds.map((c) => c.label)).toEqual(['Atlas', 'Bones', 'Cora']);
+    expect(cmds.map((c) => c.id)).toEqual(['crew-room:a1', 'crew-room:a0', 'crew-room:z9']);
+  });
+
+  it('entry shape: id crew-room:<agentId>, station Crew, label the callsign', () => {
+    const [cmd] = buildCrewPaletteCommands([mkAgent({ id: 'a1', callsign: 'Atlas' })], vi.fn());
+    expect(cmd).toMatchObject({ id: 'crew-room:a1', station: 'Crew', label: 'Atlas' });
+    expect(typeof cmd.run).toBe('function');
+  });
+
+  it("run opens the crew destination with the agent's id", () => {
+    const open = vi.fn();
+    const [cmd] = buildCrewPaletteCommands([mkAgent({ id: 'a1', callsign: 'Atlas' })], open);
+    expect(open).not.toHaveBeenCalled();
+    cmd.run();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith({ kind: 'crew', agentId: 'a1' });
+  });
+
+  it('no agents gives an empty list', () => {
+    expect(buildCrewPaletteCommands([], vi.fn())).toEqual([]);
+    expect(buildCrewPaletteCommands(new Map<string, Agent>().values(), vi.fn())).toEqual([]);
+  });
+
+  it("matchPaletteCommands finds a crew entry by 'crew <callsign>' and by the callsign alone", () => {
+    const all = [
+      ...buildPaletteCommands(STATIONS()),
+      ...buildCrewPaletteCommands([mkAgent({ id: 'a1', callsign: 'Atlas' })], vi.fn()),
+    ];
+    expect(matchPaletteCommands('crew atlas', all).map((c) => c.id)).toEqual(['crew-room:a1']);
+    expect(matchPaletteCommands('atlas', all).map((c) => c.id)).toEqual(['crew-room:a1']);
   });
 });

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Ref } from 'react';
+import { useState, useRef, useEffect, useCallback, useSyncExternalStore, type Ref, type RefObject } from 'react';
 import { useStore, type AD791aChatThreadView } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { isProgressIdentity } from '../../store/liveToolProgress';
@@ -103,6 +103,8 @@ interface Props {
   /** BF-888 (#1367): the composer row (attach, screen, message input, voice and Send), so that an owner
    * can open floating windows clear of it. */
   composerRef?: Ref<HTMLDivElement>;
+  /** AD-1308 S1: the message input, so that the crew room can move focus into it when it opens. */
+  composerInputRef?: RefObject<HTMLInputElement | null>;
 }
 
 type ScreenMode = 'once' | 'live';
@@ -338,7 +340,7 @@ async function requestProgressThread(
   }
 }
 
-export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef }: Props) {
+export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef, composerInputRef }: Props) {
   const conversation = useStore((s) => s.agentConversations.get(agentId));
   const activeThreadId = useStore((state) =>
     resolveProfileThreadId(threadId, state.activeProfileThreadId, state.threadIdByAgent, agentId),
@@ -443,7 +445,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef 
   const [screenMenuOpen, setScreenMenuOpen] = useState(false);
   const [screenShareInFlight, setScreenShareInFlight] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const textInputRef = useRef<HTMLInputElement>(null);
+  const ownTextInputRef = useRef<HTMLInputElement>(null);
+  const textInputRef = composerInputRef ?? ownTextInputRef;
   const screenShareButtonRef = useRef<HTMLButtonElement>(null);
   const screenShareMenuRef = useRef<HTMLDivElement>(null);
   const screenStopOriginRef = useRef<'cleanup' | null>(null);
