@@ -12,6 +12,7 @@ import { BridgeSystem, BridgeThreads } from './BridgeSystem';
 import { BridgeKanban } from './BridgeKanban';
 import { BridgeCommunications } from './BridgeCommunications';
 import { BridgeEnvironment } from './BridgeEnvironment';
+import { color } from '../ui/tokens';
 
 export type StationId =
   | 'communications' | 'personnel' | 'science'
@@ -51,12 +52,12 @@ export interface CommandStation {
 /** Canonical 6-station taxonomy — pure, presentation-free metadata. All accents
  *  reuse existing tokens (no new colors). */
 export const STATION_META: Record<StationId, { title: string; accent: string }> = {
-  communications: { title: 'Communications', accent: '#b080d0' },
-  personnel:      { title: 'Personnel',      accent: '#50b0a0' },
-  science:        { title: 'Science',        accent: '#5090d0' },
-  operations:     { title: 'Operations',     accent: '#d0a030' },
-  engineering:    { title: 'Engineering',    accent: '#70a0d0' },
-  command:        { title: 'Command',        accent: '#f0b060' },
+  communications: { title: 'Communications', accent: color.station.communications },
+  personnel:      { title: 'Personnel',      accent: color.station.personnel },
+  science:        { title: 'Science',        accent: color.station.science },
+  operations:     { title: 'Operations',     accent: color.station.operations },
+  engineering:    { title: 'Engineering',    accent: color.station.engineering },
+  command:        { title: 'Command',        accent: color.station.command },
 };
 
 /** The Bridge render order for the stations layer. */
@@ -91,7 +92,14 @@ export function buildBridgeStations(ctx: {
       accent: m.communications.accent,
       defaultOpen: false,
       count: ctx.dmChannelCount,
-      onExpand: () => useStore.setState({ wardRoomOpen: true, wardRoomView: 'channels' }),
+      // AD-1202 1a (UX-13): the header Expand goes through the same public
+      // initializer as the Ward Room action below (fetch channels when empty,
+      // select the first, refresh unread). It keeps resetting the view to the
+      // channel list, which openWardRoom alone does not do.
+      onExpand: () => {
+        useStore.getState().setWardRoomView('channels');
+        void useStore.getState().openWardRoom();
+      },
       body: () => (
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 9, color: '#666', marginBottom: 4, fontWeight: 600 }}>THREADS</div>

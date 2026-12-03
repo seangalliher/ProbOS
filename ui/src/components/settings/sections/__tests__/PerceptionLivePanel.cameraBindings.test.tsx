@@ -102,6 +102,7 @@ describe('PerceptionLivePanel CAMERA BINDINGS (AD-742c-6)', () => {
     render(<PerceptionLivePanel />);
     fireEvent.click(screen.getByTestId('perception-camera-bindings-toggle'));
     const select = await screen.findByTestId('perception-camera-binding-select-e1');
+    expect(select).toHaveAccessibleName('Camera for e1');
     fireEvent.change(select, { target: { value: 'devA' } });
 
     await waitFor(() => {

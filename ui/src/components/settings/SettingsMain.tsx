@@ -6,6 +6,7 @@ import { SectionIcon } from './icons';
 import PerceptionLivePanel from './sections/PerceptionLivePanel';
 import ProactiveStatusSection from './sections/ProactiveStatusSection';
 import ConnectorsSection from './sections/ConnectorsSection';
+import { useField } from '../ui/useField';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -41,6 +42,8 @@ function FieldRow({
 }) {
   const value = draftValue !== undefined ? draftValue : initialValue;
   const dirty = draftValue !== undefined;
+  // AD-1202 1a: the label, description and error elements name and describe the control (attributes only).
+  const a11y = useField({ hasDescription: Boolean(field.description), hasError: errors.length > 0 });
 
   let control: any = null;
   if (field.kind === 'readonly') {
@@ -75,6 +78,8 @@ function FieldRow({
         aria-disabled={disabled}
         title={disabled ? disabledReason : undefined}
         data-testid={`field-bool-${field.field_id}`}
+        {...a11y.controlProps}
+        aria-pressed={Boolean(value)}
         style={{
           background: value ? 'rgba(240,176,96,0.12)' : 'transparent',
           border: `1px solid ${value ? STROKE_AMBER : STROKE_DIM}`,
@@ -92,7 +97,7 @@ function FieldRow({
     );
   } else if (field.kind === 'enum') {
     control = (
-      <div data-testid={`field-enum-${field.field_id}`} style={{ display: 'flex', gap: 4 }}>
+      <div data-testid={`field-enum-${field.field_id}`} {...a11y.groupProps} style={{ display: 'flex', gap: 4 }}>
         {field.enum_values.map(opt => {
           const selected = String(value) === opt;
           return (
@@ -101,6 +106,7 @@ function FieldRow({
               onClick={() => { if (!disabled) onChange(opt); }}
               disabled={disabled}
               aria-disabled={disabled}
+              aria-pressed={selected}
               title={disabled ? disabledReason : undefined}
               style={{
                 background: selected ? 'rgba(240,176,96,0.12)' : 'transparent',
@@ -129,6 +135,7 @@ function FieldRow({
         aria-disabled={disabled}
         title={disabled ? disabledReason : undefined}
         data-testid={`field-number-${field.field_id}`}
+        {...a11y.controlProps}
         onChange={e => {
           const raw = e.target.value;
           if (raw === '') {
@@ -161,6 +168,7 @@ function FieldRow({
         aria-disabled={disabled}
         title={disabled ? disabledReason : undefined}
         data-testid={`field-text-${field.field_id}`}
+        {...a11y.controlProps}
         onChange={e => onChange(e.target.value)}
         style={{
           background: 'rgba(20,20,32,0.6)',
@@ -189,10 +197,10 @@ function FieldRow({
       }}
     >
       <div style={{ width: 240, flex: '0 0 240px' }}>
-        <div style={{ color: '#c8c8d8', fontSize: 11, fontWeight: 600 }}>{field.label}</div>
+        <div id={a11y.labelId} style={{ color: '#c8c8d8', fontSize: 11, fontWeight: 600 }}>{field.label}</div>
         <code style={{ color: STROKE_DIM, fontSize: 9 }}>{field.field_id}</code>
         {field.description && (
-          <div style={{ color: '#888899', fontSize: 9, marginTop: 2, lineHeight: 1.4 }}>
+          <div id={a11y.descriptionId} style={{ color: '#888899', fontSize: 9, marginTop: 2, lineHeight: 1.4 }}>
             {field.description}
           </div>
         )}
@@ -202,6 +210,7 @@ function FieldRow({
         {errors.length > 0 && (
           <div
             data-testid={`field-error-${field.field_id}`}
+            id={a11y.errorId}
             style={{ color: '#e07060', fontSize: 9, marginTop: 4 }}
           >
             {errors.map(e => e.msg).join(', ')}

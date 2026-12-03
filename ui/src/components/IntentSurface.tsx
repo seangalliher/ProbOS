@@ -22,6 +22,7 @@ import {
 import { WakeWordIndicator } from './WakeWordIndicator';
 import { soundEngine } from '../audio/soundEngine';
 import { BridgePanel } from './BridgePanel';
+import { BridgeLauncher } from './bridge/BridgeLauncher';
 import { buildBridgeStations, useOperationsWorkItemCount } from './bridge/stations';
 import { buildPaletteCommands, matchPaletteCommands, type PaletteCommand } from './bridge/paletteCommands';
 import { CommandPalette } from './CommandPalette';
@@ -995,31 +996,13 @@ export function IntentSurface() {
           transcribing…
         </div>
       )}
-      {/* ── Bridge toggle (AD-325) ── */}
-      <button
-        onClick={() => useStore.setState((s) => ({ bridgeOpen: !s.bridgeOpen }))}
-        style={{
-          position: 'fixed',
-          top: 12,
-          right: 12,
-          zIndex: 25,
-          padding: '3px 8px',
-          borderRadius: 4,
-          border: '1px solid rgba(255, 255, 255, 0.15)',
-          background: bridgeOpen ? 'rgba(240, 176, 96, 0.2)' : 'transparent',
-          color: badgeCount > 0 ? '#f0b060' : (bridgeOpen ? '#f0b060' : '#888'),
-          fontSize: 9,
-          fontWeight: 600,
-          cursor: 'pointer',
-          letterSpacing: 1,
-          pointerEvents: 'auto',
-          fontFamily: "'JetBrains Mono', monospace",
-          opacity: bridgeOpen ? 0 : 1,
-          transition: 'opacity 0.15s ease-out',
-        }}
-      >
-        {'BRIDGE' + (badgeCount > 0 ? ` (${badgeCount})` : '')}
-      </button>
+      {/* ── Bridge launcher (AD-325; AD-1202 1a: shared Button, aria-expanded,
+          out of the Tab order while the Bridge it opens covers it) ── */}
+      <BridgeLauncher
+        open={bridgeOpen}
+        badgeCount={badgeCount}
+        onToggle={() => useStore.setState((s) => ({ bridgeOpen: !s.bridgeOpen }))}
+      />
 
       {/* ── Bridge Panel (AD-325) ── */}
       <BridgePanel open={bridgeOpen} onClose={() => useStore.setState({ bridgeOpen: false })} />

@@ -89,6 +89,7 @@ export default function SettingsSidebar() {
         value={search}
         onChange={e => setSearch(e.target.value)}
         placeholder="⌕ Search settings…"
+        aria-label="Search settings"
         data-testid="settings-search"
         style={{
           width: '100%',
