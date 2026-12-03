@@ -953,11 +953,11 @@ def test_the_two_pass_commands(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("charge", "workers"),
     [
-        pytest.param(40, 12, id="low"),
-        pytest.param(51.0, 12, id="first-bound"),
-        pytest.param(51.01, 8, id="above-first-bound"),
-        pytest.param(60.0, 8, id="second-bound"),
-        pytest.param(60.01, None, id="above-second-bound"),
+        pytest.param(40, 8, id="low"),
+        pytest.param(51.0, 8, id="old-first-bound"),
+        pytest.param(58.0, 8, id="the-bound"),
+        pytest.param(58.01, None, id="above-the-bound"),
+        pytest.param(60.0, None, id="old-second-bound"),
         pytest.param(None, None, id="unreadable"),
     ],
 )

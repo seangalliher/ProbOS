@@ -64,8 +64,9 @@ def _load(name: str, path: Path) -> ModuleType:
 
 selector = _load("_testmap_store_selector", _SCRIPTS / "select_tests.py")
 
-#: Stored maps kept (the vouched one always among them). Provisional: set from the
-#: quiet-window measurement (S2b section 10).
+#: Stored maps kept (the vouched one always among them). Frozen from the
+#: measurement (S2b section 10, A14): three maps of the 26,341,910-byte size of
+#: record stay under 1 GiB.
 MAPS_KEPT = 3
 #: The capture's figures, written into the night's archive directory.
 CENSUS_NAME = "testmap-census.json"

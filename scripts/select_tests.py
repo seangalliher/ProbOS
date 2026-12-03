@@ -430,24 +430,29 @@ CAPTURE_SERIAL_MARKER = "process_timing"
 CAPTURE_PASSES: tuple[str, str] = ("pass-1", "pass-2")
 #: AD-1391 S2b: workers of pass 1 by the commit charge before the capture
 #: (percent of the commit limit): the first bound it is at or below decides;
-#: above every bound, or unreadable, the capture is refused. Provisional: set
-#: from the quiet-window measurement (S2b section 10).
-CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((51.0, 12), (60.0, 8))
+#: above every bound, or unreadable, the capture is refused. Frozen from the
+#: measurement (S2b section 10, A14): the largest rise of the charge measured
+#: at 8 workers was 31.013 points, and floor(90 - 31.013) = 58.
+CAPTURE_WORKERS_BY_CHARGE: tuple[tuple[float, int], ...] = ((58.0, 8),)
 #: AD-1391 S2b: stop rules, judged after each wait of up to
 #: ``CAPTURE_POLL_SECONDS`` for a running pass to exit, and inside each
-#: scratch walk (A7). Provisional: set from the measurement (S2b section 10).
+#: scratch walk (A7). Frozen from the measurement (S2b section 10, A14): the
+#: capture of record took 3,628.1 s, and the largest scratch peak measured was
+#: 187,328,180 bytes.
 CAPTURE_TIMEOUT_SECONDS = 4500.0
-CAPTURE_MAX_SCRATCH_BYTES = 5_000_000_000
+CAPTURE_MAX_SCRATCH_BYTES = 400_000_000
 CAPTURE_MAX_COMMIT_PERCENT = 92.0
 CAPTURE_POLL_SECONDS = 10.0
-#: AD-1391 S2b: a larger map is not stored. Provisional (S2b section 10).
-MAP_MAX_BYTES = 1_073_741_824
+#: AD-1391 S2b: a larger map is not stored. Frozen from the measurement (S2b
+#: section 10, A14): twice the 26,341,910-byte map of record, rounded up to 1 MiB.
+MAP_MAX_BYTES = 53_477_376
 #: AD-1391 S2b: programs a captured process may start that are not Python, so
 #: no child record is expected for them. A program not listed, including an
 #: unknown one (``?``), must be matched by exactly one hooked child, or the map
-#: does not claim child coverage. Provisional: the measurement's census of
-#: spawned programs sets it (S2b section 10).
-NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"git"})
+#: does not claim child coverage. Frozen from the measurement's census of
+#: spawned programs (S2b section 10, A14); shells and script runtimes (``cmd``,
+#: ``powershell``, ``pwsh``, ``node``) stay out, because they can start Python.
+NON_PYTHON_PROGRAMS: frozenset[str] = frozenset({"attrib", "git", "hostname", "rg", "taskkill"})
 #: AD-1391 S2b: messages that start with these mean the capture refused to start
 #: (the nightly records ``refused``) or a stop rule ended it (CLI exit 3).
 CAPTURE_REFUSED_PREFIX = "capture refused: "
