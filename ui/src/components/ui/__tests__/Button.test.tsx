@@ -112,3 +112,106 @@ describe('Button', () => {
     expect(button).toHaveAttribute('data-hxi-focus', '');
   });
 });
+
+describe('Button pending', () => {
+  it('pending sets aria-disabled and aria-busy and stays focusable', async () => {
+    const user = userEvent.setup();
+    render(<Button pending>Go</Button>);
+
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button).not.toHaveAttribute('disabled');
+    button.focus();
+    expect(button).toHaveFocus();
+    button.blur();
+    await user.tab();
+    expect(button).toHaveFocus();
+  });
+
+  it('pending blocks activation by click, Enter and Space', async () => {
+    const user = userEvent.setup();
+    const busy = vi.fn();
+    const idle = vi.fn();
+    render(
+      <>
+        <Button pending onClick={busy}>Busy</Button>
+        <Button onClick={idle}>Idle</Button>
+      </>,
+    );
+
+    for (const name of ['Busy', 'Idle']) {
+      const button = screen.getByRole('button', { name });
+      await user.click(button);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      fireEvent.click(button);
+    }
+
+    expect(idle).toHaveBeenCalledTimes(4);   // the same gestures do activate a button that is not pending
+    expect(busy).not.toHaveBeenCalled();
+  });
+
+  it('pending prevents a submit button from submitting its form', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={onSubmit}>
+        <Button type="submit">Idle</Button>
+        <Button type="submit" pending>Busy</Button>
+      </form>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Idle' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);   // a submit button does submit here
+
+    await user.click(screen.getByRole('button', { name: 'Busy' }));
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('not pending renders neither aria-busy nor aria-disabled', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    const { rerender } = render(<Button onClick={onClick}>Go</Button>);
+
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button).not.toHaveAttribute('aria-busy');
+    expect(button).not.toHaveAttribute('aria-disabled');
+
+    rerender(<Button pending onClick={onClick}>Go</Button>);
+    expect(button).toHaveAttribute('aria-busy', 'true');
+
+    rerender(<Button pending={false} onClick={onClick}>Go</Button>);
+    expect(button).not.toHaveAttribute('aria-busy');
+    expect(button).not.toHaveAttribute('aria-disabled');
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('disabled wins over pending', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<Button disabled pending onClick={onClick}>Go</Button>);
+
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button).toHaveAttribute('disabled');
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("pending shows the wait cursor over the caller's cursor and keeps the minimums", () => {
+    const { rerender } = render(<Button style={{ cursor: 'pointer', padding: '3px 8px' }}>Go</Button>);
+
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button.style.cursor).toBe('pointer');
+
+    rerender(<Button pending style={{ cursor: 'pointer', padding: '3px 8px', minWidth: 0, minHeight: 0 }}>Go</Button>);
+    expect(button.style.cursor).toBe('wait');
+    expect(button.style.padding).toBe('3px 8px');
+    expect(button.style.minWidth).toBe('24px');
+    expect(button.style.minHeight).toBe('24px');
+    expect(button.style.boxSizing).toBe('border-box');
+  });
+});

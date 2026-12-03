@@ -8,6 +8,7 @@ export const color = {
   textMuted: '#888',           // header controls
   textDim: '#666',             // chevrons, expand
   textFaint: '#666680',        // timestamps
+  label: '#8888a0',            // field labels (bridge/BridgeEnvironment.tsx, BridgeCommunications.tsx)
   text: '#c8cee0',             // approval ask
   panel: 'rgba(10, 10, 18, 0.92)',
   panelEdge: 'rgba(240, 176, 96, 0.15)',
