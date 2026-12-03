@@ -1,0 +1,736 @@
+"""AD-1391 S6 (#1968): the historical BF mutation corpus (``scripts/bf_corpus.py``).
+
+Pure tests pin the manifest rules, the walk, the classes, the edits, the case outcomes and the
+verdict. Scratch-repository tests run the real thing: a planted repository under tmp_path, real
+git, the real selector, real pytest witnesses (the nightly bisect's command) and the real gate lock.
+Only the census of other pytest processes is replaced, because these tests run under pytest. Git
+reads two empty configuration files and no inherited ``GIT_`` variable. An empty ``pytest.ini``
+sits in tmp_path above every worktree, so the witness's ``--rootdir`` is observable (P2a's rule).
+The two live tests read the committed manifest; they are xfail until M3 declares and pins it.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+bf = _load("ad1391_s6_bf_corpus", REPO_ROOT / "scripts" / "bf_corpus.py")
+ng = bf.ng
+selector = bf.selector
+
+
+@pytest.fixture(autouse=True)
+def hermetic_git(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path_factory.mktemp("gitconfig")
+    for name in ("global", "system"):
+        (folder / name).write_bytes(b"")
+    for key in [key for key in os.environ if key.startswith("GIT_")]:
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(folder / "global"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(folder / "system"))
+
+
+class QuietRunner(ng.SystemRunner):
+    """The real runner, except its census of other pytest processes: this test runs under pytest."""
+
+    def pytest_processes(self) -> list[str]:
+        return []
+
+
+class BusyRunner(ng.SystemRunner):
+    def pytest_processes(self) -> list[str]:
+        return ["pytest (planted)"]
+
+
+def _git(repo: Path, *arguments: str) -> str:
+    env = dict(os.environ)
+    env.update(
+        GIT_AUTHOR_NAME="ProbOS Tests", GIT_AUTHOR_EMAIL="tests@probos.invalid",
+        GIT_COMMITTER_NAME="ProbOS Tests", GIT_COMMITTER_EMAIL="tests@probos.invalid",
+    )
+    completed = subprocess.run(
+        ["git", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *arguments],
+        cwd=repo, env=env, check=True, capture_output=True, text=True, encoding="utf-8",
+    )
+    return completed.stdout.strip()
+
+
+def _commit(repo: Path, message: str, files: dict[str, str]) -> str:
+    for relative, text in files.items():
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    _git(repo, "add", "--", *files)
+    _git(repo, "commit", "--quiet", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+SOURCE = "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"
+FILES = {
+    "src/probos/__init__.py": "",
+    "src/probos/calc.py": SOURCE,
+    "src/probos/other.py": "VALUE = 1\n",
+    "tests/test_calc.py": (
+        "from probos.calc import add, mul\n\n\ndef test_add():\n    assert add(2, 3) == 5\n\n\n"
+        "def test_mul():\n    assert mul(2, 3) == 6\n"
+    ),
+    # A computed module name: the import graph does not follow it (select_tests.py:1193-1194).
+    "tests/test_other.py": (
+        'import importlib\n\nNAME = "probos." + "calc"\n\n\ndef test_kill():\n'
+        "    assert importlib.import_module(NAME).mul(2, 3) == 6\n"
+    ),
+    "tests/test_tool.py": (
+        "import importlib.util\nfrom pathlib import Path\n\n"
+        'TOOL = Path(__file__).resolve().parents[1] / "scripts" / "tool.py"\n\n\n'
+        "def test_limit():\n"
+        '    spec = importlib.util.spec_from_file_location("planted_tool", TOOL)\n'
+        "    module = importlib.util.module_from_spec(spec)\n"
+        "    spec.loader.exec_module(module)\n"
+        "    assert module.LIMIT == 3\n"
+    ),
+    "scripts/tool.py": "LIMIT = 3\n",
+    "docs/development/seams/p0-manifest.yaml": "seams: []\n",
+}
+N_ADD = "tests/test_calc.py::test_add"
+N_MUL = "tests/test_calc.py::test_mul"
+N_KILL = "tests/test_other.py::test_kill"
+N_LIMIT = "tests/test_tool.py::test_limit"
+COLLECTED = sorted([N_ADD, N_MUL, N_KILL, N_LIMIT])
+# The planted map relates test_kill only to other.py: the selector cannot see that it runs calc.mul.
+CONTEXTS = {
+    "tests.test_calc.test_add": ["src/probos/calc.py"],
+    "tests.test_calc.test_mul": ["src/probos/calc.py"],
+    "tests.test_other.test_kill": ["src/probos/other.py"],
+    "tests.test_tool.test_limit": ["src/probos/other.py"],
+}
+ADD = [{"path": "src/probos/calc.py", "search": "return a + b", "replace": "return a - b"}]
+MUL = [{"path": "src/probos/calc.py", "search": "return a * b", "replace": "return a + b"}]
+TOOL = [{"path": "scripts/tool.py", "search": "LIMIT = 3", "replace": "LIMIT = 4"}]
+NOOP = [{"path": "src/probos/other.py", "search": "VALUE = 1", "replace": "VALUE = 2"}]
+BASE40 = "a" * 40
+CONTRACT_TEXT = "| M | Mutant | Killer |\n|---|---|---|\n| M1 | planted | planted |\n"
+
+
+def _quotas(**counts: int) -> dict[str, int]:
+    return {kind: counts.get(kind.replace("-", "_"), 0) for kind in bf.CLASSES}
+
+
+def _manifest(entries: list[dict[str, Any]], quotas: dict[str, int], *, base: str | None, status: str = "declared") -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "schema_version": 1, "corpus": bf.CORPUS_NAME, "version": "v1", "status": status,
+        "quotas": quotas, "entries": entries,
+    }
+    if status == "declared":
+        payload["declared_base"] = base
+    return payload
+
+
+def _draft(base: str, specs: list[tuple[Any, Any]], quotas: dict[str, int]) -> dict[str, Any]:
+    entries = []
+    for index, (edits, nodes) in enumerate(specs):
+        number = len(specs) - index
+        entry: dict[str, Any] = {"contract": f"prompts/bf-{number}.md", "bf": f"BF-{number}", "skipped_rows": {}}
+        if edits is not None:
+            # The entry owns copies: a test that breaks an entry in place never changes ADD, MUL, TOOL or NOOP.
+            entry.update(
+                row="M1", fix_commit=base, mutant=f"planted {number}",
+                edits=json.loads(json.dumps(edits)), expected_nodes=list(nodes),
+            )
+        entries.append(entry)
+    return _manifest(entries, quotas, base=None, status="draft")
+
+
+def _declared(base: str, specs: list[tuple[Any, Any, Any]], quotas: dict[str, int]) -> dict[str, Any]:
+    """A declared manifest whose outcomes and ids are the walk's (``walk`` has its own tests)."""
+    accepted, _ = bf.walk([spec[0] for spec in specs], quotas)
+    ids = {index: f"C{number:02d}" for number, index in enumerate(accepted, start=1)}
+    entries = []
+    for index, (kind, edits, nodes) in enumerate(specs):
+        number = len(specs) - index
+        entry: dict[str, Any] = {"contract": f"prompts/bf-{number}.md", "bf": f"BF-{number}", "skipped_rows": {}}
+        if kind is None:
+            entry["outcome"] = "no-eligible-row"
+        else:
+            entry.update({
+                "row": "M1", "class": kind, "fix_commit": base, "mutant": f"planted {number}",
+                # The entry owns copies (see _draft).
+                "edits": json.loads(json.dumps(edits)), "expected_nodes": list(nodes),
+                "witness": {"base": base, "without": "good", "with": "bad", "failed": sorted(nodes)},
+                "outcome": "case" if index in ids else "quota-full",
+            })
+            if index in ids:
+                entry["id"] = ids[index]
+        entries.append(entry)
+    return _manifest(entries, quotas, base=base)
+
+
+def _valid() -> dict[str, Any]:
+    """Every entry outcome once: no-eligible-row, case, quota-full, case."""
+    return _declared(
+        BASE40,
+        [(None, None, None), ("src-body", ADD, [N_ADD]), ("src-body", MUL, [N_KILL]), ("tooling", TOOL, [N_LIMIT])],
+        _quotas(src_body=1, tooling=1),
+    )
+
+
+# ---------------------------------------------------------------------------
+# The manifest
+# ---------------------------------------------------------------------------
+
+
+def test_canonical_hash_ignores_key_order_layout_and_line_endings() -> None:
+    payload = _valid()
+    text = bf.render_manifest(payload)
+    reordered = json.loads(text, object_pairs_hook=lambda pairs: dict(reversed(pairs)))
+    assert list(reordered) != list(json.loads(text))
+    assert bf.manifest_sha256(json.loads(text.replace("\n", "\r\n"))) == bf.manifest_sha256(payload)
+    assert bf.manifest_sha256(reordered) == bf.manifest_sha256(payload)
+
+
+def test_canonical_hash_changes_with_any_field() -> None:
+    payload = _valid()
+    node = json.loads(json.dumps(payload))
+    node["entries"][1]["expected_nodes"] = [N_MUL]
+    edit = json.loads(json.dumps(payload))
+    edit["entries"][1]["edits"][0]["replace"] = "return a * b"
+    digests = {bf.manifest_sha256(item) for item in (payload, node, edit)}
+    assert len(digests) == 3
+
+
+def test_a_valid_declared_manifest_has_no_problems() -> None:
+    assert bf.manifest_problems(_valid()) == []
+
+
+def _broken(change: str) -> dict[str, Any]:
+    payload = _valid()
+    entries = payload["entries"]
+    if change == "draft-with-outcomes":
+        payload["status"] = "draft"
+        del payload["declared_base"]
+    elif change == "edit-under-tests":
+        entries[1]["edits"][0]["path"] = "tests/test_calc.py"
+    elif change == "edit-climbs-out":
+        entries[1]["edits"][0]["path"] = "../calc.py"
+    elif change == "unknown-row-reason":
+        entries[0]["skipped_rows"] = {"M1": "too-hard"}
+    elif change == "node-outside-tests":
+        entries[1]["expected_nodes"] = ["test_calc.py::test_add"]
+    elif change == "witness-base":
+        entries[1]["witness"]["base"] = "b" * 40
+    elif change == "witness-failed-set":
+        entries[1]["witness"]["failed"] = []
+    elif change == "case-marked-quota-full":
+        entries[1]["outcome"] = "quota-full"
+    elif change == "wrong-id":
+        entries[3]["id"] = "C03"
+    elif change == "walked-past-stop":
+        extra = json.loads(json.dumps(entries[3]))
+        extra.update(contract="prompts/bf-0.md", bf="BF-0", outcome="quota-full")
+        del extra["id"]
+        entries.append(extra)
+    elif change == "quotas-missing-class":
+        del payload["quotas"]["data"]
+    elif change == "search-equals-replace":
+        entries[1]["edits"][0]["replace"] = entries[1]["edits"][0]["search"]
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("draft-with-outcomes", "a draft entry has no outcome, id or witness"),
+        ("edit-under-tests", "a test file (mutant-in-tests)"),
+        ("edit-climbs-out", "is not a plain repository path"),
+        ("unknown-row-reason", "skipped_rows holds a reason outside"),
+        ("node-outside-tests", "is not a tests/ node id"),
+        ("witness-base", "the witness is not a passing witness"),
+        ("witness-failed-set", "the witness is not a passing witness"),
+        ("case-marked-quota-full", "outcome 'quota-full', the walk gives 'case'"),
+        ("wrong-id", "id 'C03', the walk gives 'C02'"),
+        ("walked-past-stop", "walked past the stop"),
+        ("quotas-missing-class", "quotas must name exactly the classes"),
+        ("search-equals-replace", "changes nothing"),
+    ],
+)
+def test_manifest_problems_name_each_broken_rule(change: str, message: str) -> None:
+    problems = bf.manifest_problems(_broken(change))
+    assert any(message in problem for problem in problems), problems
+
+
+def test_walk_fills_quotas_in_order_and_stops_at_the_total() -> None:
+    classes = ["src-body", "src-body", "tooling", None, "src-body"]
+    assert bf.walk(classes, _quotas(src_body=1, tooling=1)) == ([0, 2], 2)
+
+
+def test_walk_fills_from_passed_entries_when_the_candidates_run_out() -> None:
+    classes = ["src-body", None, "src-body", "src-body"]
+    assert bf.walk(classes, _quotas(src_body=1, data=2)) == ([0, 2, 3], None)
+
+
+# ---------------------------------------------------------------------------
+# Classes and edits
+# ---------------------------------------------------------------------------
+
+CLASS_SOURCE = '"""Doc."""\n\n\n@staticmethod\ndef f(a, b=1):\n    return a + b\n\n\nLIMIT = 3\n'
+CLASS_TEXTS = {
+    "src/probos/x.py": CLASS_SOURCE,
+    "config/a.yaml": "k: 1\n",
+    "uv.lock": "x\n",
+    "requirements-dev.txt": "x\n",
+    "scripts/t.py": "T = 1\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ([bf.Edit("src/probos/x.py", "return a + b", "return a - b")], "src-body"),
+        ([bf.Edit("src/probos/x.py", "b=1", "b=2")], "src-module"),
+        ([bf.Edit("src/probos/x.py", "LIMIT = 3", "LIMIT = 4")], "src-module"),
+        ([bf.Edit("config/a.yaml", "k: 1", "k: 2")], "data"),
+        ([bf.Edit("uv.lock", "x", "y")], "tooling"),
+        ([bf.Edit("requirements-dev.txt", "x", "y")], "tooling"),
+        ([bf.Edit("config/a.yaml", "k: 1", "k: 2"), bf.Edit("scripts/t.py", "T = 1", "T = 2")], "tooling"),
+    ],
+    ids=["body", "signature", "module", "data", "lock", "requirements", "tooling-over-data"],
+)
+def test_case_class_reads_path_and_position(edits: list[Any], expected: str) -> None:
+    assert bf.case_class(edits, CLASS_TEXTS.get) == (expected, "")
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        bf.Edit("src/probos/x.py", "missing", "x"),
+        bf.Edit("src/probos/x.py", "a", "x"),
+        bf.Edit("src/probos/gone.py", "x", "y"),
+    ],
+    ids=["absent", "twice", "no-file"],
+)
+def test_case_class_refuses_an_edit_not_found_once(edit: Any) -> None:
+    kind, why = bf.case_class([edit], CLASS_TEXTS.get)
+    assert kind is None and why
+
+
+def test_apply_edit_text_needs_exactly_one_match() -> None:
+    assert bf.apply_edit_text("a = 1\n", bf.Edit("p", "1", "2")) == "a = 2\n"
+    assert bf.apply_edit_text("x x\n", bf.Edit("p", "x", "y")) is None
+    assert bf.apply_edit_text("a\n", bf.Edit("p", "b", "c")) is None
+    assert bf.apply_edit_text("a\n", bf.Edit("p", "", "c")) is None
+
+
+def test_apply_mutant_keeps_line_endings_and_restore_puts_the_bytes_back(tmp_path: Path) -> None:
+    (tmp_path / "crlf.py").write_bytes(b"a = 1\r\nb = 2\r\n")
+    (tmp_path / "lf.py").write_bytes(b"c = 1\n")
+    edits = [bf.Edit("crlf.py", "b = 2", "b = 3"), bf.Edit("lf.py", "c = 1", "c = 2")]
+    originals = bf.apply_mutant(tmp_path, edits)
+    assert originals is not None
+    assert (tmp_path / "crlf.py").read_bytes() == b"a = 1\r\nb = 3\r\n"
+    assert (tmp_path / "lf.py").read_bytes() == b"c = 2\n"
+    bf.restore_mutant(tmp_path, originals)
+    assert (tmp_path / "crlf.py").read_bytes() == b"a = 1\r\nb = 2\r\n"
+    assert (tmp_path / "lf.py").read_bytes() == b"c = 1\n"
+
+
+def test_apply_mutant_writes_nothing_when_an_edit_does_not_apply(tmp_path: Path) -> None:
+    (tmp_path / "m.py").write_bytes(b"a = 1\nb = 2\n")
+    edits = [bf.Edit("m.py", "a = 1", "a = 9"), bf.Edit("m.py", "missing", "x")]
+    assert bf.apply_mutant(tmp_path, edits) is None
+    assert (tmp_path / "m.py").read_bytes() == b"a = 1\nb = 2\n"
+
+
+# ---------------------------------------------------------------------------
+# Outcomes and the verdict
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("verdict", "selected", "witness", "failed", "expected"),
+    [
+        ("fail-broad", [], "bad", ["tests/test_a.py::kill"], ("hit-fallback", ())),
+        ("selected", ["tests/test_a.py::other"], "bad", ["tests/test_a.py::kill"], ("hit-selected", ())),
+        ("selected", ["tests/test_b.py::x"], "bad", ["tests/test_a.py::kill"], ("miss", ("tests/test_a.py::kill",))),
+        ("selected", ["tests/test_a.py::kill"], "good", [], ("oracle-lost", ())),
+        ("selected", ["tests/test_a.py::kill"], "unclear", [], ("error", ())),
+    ],
+    ids=["fallback", "same-file", "miss", "oracle-lost", "unclear"],
+)
+def test_case_outcome(verdict: str, selected: list[str], witness: str, failed: list[str], expected: tuple[Any, Any]) -> None:
+    assert bf.case_outcome(verdict, selected, witness, failed) == expected
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "verdict"),
+    [
+        (["miss", "error"], "FAIL"),
+        (["error"] + ["hit-selected"] * 19, "INSUFFICIENT"),
+        ([], "INSUFFICIENT"),
+        (["hit-selected"] * 5 + ["hit-fallback"] * 11 + ["oracle-lost"] * 4, "PASS"),
+        (["hit-selected"] * 5 + ["hit-fallback"] * 10 + ["oracle-lost"] * 5, "INSUFFICIENT"),
+        (["hit-selected"] * 4 + ["hit-fallback"] * 16, "INSUFFICIENT"),
+    ],
+    ids=["miss-dominates", "error", "empty", "both-floors-exact", "scored-floor", "selected-floor"],
+)
+def test_summarize(outcomes: list[str], verdict: str) -> None:
+    assert bf.summarize(outcomes)["verdict"] == verdict
+
+
+# ---------------------------------------------------------------------------
+# Candidates and history
+# ---------------------------------------------------------------------------
+
+
+def test_candidate_contracts_order_newest_first_with_both_row_forms() -> None:
+    texts = {
+        "prompts/bf-9-a.md": "| M1 | x |\n",
+        "prompts/bf-1000-b.md": "| S6-M3 | y |\n",
+        "prompts/bf-950-c.md": "| M2 | z |\n",
+        "prompts/bf-950-b.md": "| M2 | z |\n",
+        "prompts/bf-20-none.md": "no rows here\n",
+        "prompts/ad-1-x.md": "| M1 | x |\n",
+    }
+    assert bf.candidate_contracts(list(texts), texts.get) == [
+        "prompts/bf-1000-b.md", "prompts/bf-950-b.md", "prompts/bf-950-c.md", "prompts/bf-9-a.md",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("clean", None),
+        ("class", "class 'src-module' recorded, 'src-body'"),
+        ("order", "not the candidate list"),
+        ("skipped-candidate", "not the candidate list"),
+        ("fix-not-ancestor", "is not an ancestor of"),
+        ("row-not-in-contract", "is not a row of"),
+    ],
+)
+def test_history_problems(change: str, message: str | None) -> None:
+    payload = _valid()
+    listed = ["prompts/bf-4.md", "prompts/bf-3.md", "prompts/bf-2.md", "prompts/bf-1.md"]
+    contract_text = CONTRACT_TEXT
+    ancestor = True
+    if change == "class":
+        payload["entries"][1]["class"] = "src-module"
+    elif change == "order":
+        listed[0], listed[1] = listed[1], listed[0]
+    elif change == "skipped-candidate":
+        listed.insert(0, "prompts/bf-5.md")
+    elif change == "fix-not-ancestor":
+        ancestor = False
+
+    def read(commit: str, path: str) -> str | None:
+        assert commit == BASE40
+        if path.startswith("prompts/"):
+            return contract_text.replace("| M1 |", "| M9 |") if change == "row-not-in-contract" else contract_text
+        return FILES.get(path)
+
+    problems = bf.history_problems(
+        payload, read=read, is_ancestor=lambda ancestor_id, base: ancestor, candidates=lambda commit: listed,
+    )
+    if message is None:
+        assert problems == []
+    else:
+        assert any(message in problem for problem in problems), problems
+
+
+# ---------------------------------------------------------------------------
+# The check, the witness, the pins and the command line
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("pinned", None),
+        ("pin-differs", "does not match its pin"),
+        ("not-pinned", "is declared but not pinned"),
+        ("draft-pinned", "is a draft"),
+        ("quotas", "are not"),
+    ],
+)
+def test_check_manifest(tmp_path: Path, case: str, message: str | None) -> None:
+    quotas = _quotas(src_body=1, tooling=1)
+    payload = _valid() if case != "draft-pinned" else _draft(BASE40, [(ADD, [N_ADD])], quotas)
+    path = tmp_path / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True)
+    path.write_text(bf.render_manifest(payload), encoding="utf-8")
+    pins = {
+        "pinned": {"v1": bf.manifest_sha256(payload)},
+        "pin-differs": {"v1": "0" * 64},
+        "not-pinned": {},
+        "draft-pinned": {"v1": "0" * 64},
+        "quotas": {"v1": bf.manifest_sha256(payload)},
+    }[case]
+    problems = bf.check_manifest(tmp_path, "v1", pins, bf.QUOTAS if case == "quotas" else quotas)
+    if message is None:
+        assert problems == []
+    else:
+        assert any(message in problem for problem in problems), problems
+
+
+class _WitnessRunner:
+    """Writes a JUnit report in which test_add failed; the census is empty before the run and
+    ``after`` once it has run."""
+
+    def __init__(self, after: list[str]) -> None:
+        self.ran = False
+        self.after = after
+
+    def pytest_processes(self) -> list[str]:
+        return self.after if self.ran else []
+
+    def run_pytest(self, argv: list[str], cwd: Path, env: Any, log: Path, timeout: float) -> int:
+        junit = Path(next(arg for arg in argv if arg.startswith("--junitxml="))[len("--junitxml="):])
+        junit.write_text(
+            '<testsuite><testcase classname="tests.test_calc" name="test_add">'
+            '<failure message="x"/></testcase></testsuite>',
+            encoding="utf-8",
+        )
+        self.ran = True
+        return 1
+
+
+@pytest.mark.parametrize(("after", "verdict"), [([], "bad"), (["pytest (other)"], "unclear")])
+def test_run_witness_reads_the_targets_and_is_unclear_beside_another_pytest(
+    tmp_path: Path, after: list[str], verdict: str
+) -> None:
+    (tmp_path / "logs").mkdir()
+    witness = bf.run_witness(
+        _WitnessRunner(after), scratch=tmp_path, python=Path(sys.executable),
+        nodes=[N_ADD], log_dir=tmp_path / "logs", stem="w", timeout=5.0,
+    )
+    assert witness.verdict == verdict
+    assert witness.failed == (N_ADD,)
+
+
+def test_pins_name_known_versions_and_hashes() -> None:
+    for version, digest in bf.PINNED_MANIFESTS.items():
+        assert version in bf.MANIFEST_PATHS
+        assert len(digest) == 64 and set(digest) <= set("0123456789abcdef")
+
+
+def test_main_refuses_an_unknown_version() -> None:
+    assert bf.main(["--check", "--version", "v9"]) == bf.EXIT_REFUSED
+
+
+def test_main_score_needs_a_collection() -> None:
+    assert bf.main(["--score"]) == bf.EXIT_REFUSED
+
+
+@pytest.mark.xfail(strict=True, reason="AD-1391 S6 M3 declares and pins v1")
+def test_live_manifest_is_declared_pinned_and_whole() -> None:
+    assert bf.check_manifest(REPO_ROOT, "v1", bf.PINNED_MANIFESTS) == []
+
+
+@pytest.mark.xfail(strict=True, reason="AD-1391 S6 M3 declares v1 at its base")
+def test_live_manifest_holds_at_its_declared_base() -> None:
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"], cwd=REPO_ROOT,
+        capture_output=True, text=True, check=False,
+    )
+    if shallow.stdout.strip() == "true":
+        pytest.skip("a shallow clone (PR CI's checkout) has no declared base; the Windows gate runs this")
+    assert bf.history_check(REPO_ROOT, "v1", ng.SystemRunner()) == []
+
+
+# ---------------------------------------------------------------------------
+# Scratch repositories: real git, the real selector, real witnesses
+# ---------------------------------------------------------------------------
+
+
+def _plant(tmp_path: Path, extra: dict[str, str] | None = None) -> tuple[Path, str]:
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8", newline="\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "--quiet")
+    _git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    first = _commit(repo, "planted code", {**FILES, **(extra or {})})
+    _git(repo, "update-ref", "refs/remotes/origin/main", first)
+    return repo, first
+
+
+def _with_manifest(repo: Path, payload: dict[str, Any]) -> str:
+    commit = _commit(repo, "planted manifest", {bf.MANIFEST_PATHS["v1"]: bf.render_manifest(payload)})
+    _git(repo, "update-ref", "refs/remotes/origin/main", commit)
+    return commit
+
+
+def _map(repo: Path, base: str) -> Any:
+    payload = {
+        "schema_version": selector.SCHEMA_VERSION, "selector_version": selector.SELECTOR_VERSION,
+        "map_version": selector.MAP_VERSION, "base_commit": base,
+        "base_tree": _git(repo, "rev-parse", f"{base}^{{tree}}"), "contexts": CONTEXTS,
+        "measured_files": ["src/probos/__init__.py", "src/probos/calc.py", "src/probos/other.py"],
+        "uncontexted_tests": [],
+    }
+    test_map, errors = selector.parse_map(json.dumps(payload).encode("utf-8"), repo / "planted-map.json")
+    assert test_map is not None and errors == []
+    return test_map
+
+
+def _inputs(tmp_path: Path, repo: Path, test_map: Any, pins: dict[str, str]) -> Any:
+    collection = tmp_path / "collection.json"
+    collection.write_text(json.dumps({"collected_nodeids": COLLECTED}), encoding="utf-8")
+    return bf.ScoreInputs(
+        repo_root=repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable),
+        test_map=test_map, map_source="explicit", map_path=None, collection=collection,
+        log_dir=tmp_path / "logs", version="v1", pins=pins,
+    )
+
+
+def _scored(tmp_path: Path, specs: list[tuple[Any, Any, Any]], quotas: dict[str, int], runner: Any = None,
+            pins: dict[str, str] | None = None, map_at_first: bool = False) -> tuple[int, dict[str, Any], Path]:
+    repo, first = _plant(tmp_path)
+    payload = _declared(first, specs, quotas)
+    base = _with_manifest(repo, payload)
+    test_map = _map(repo, first if map_at_first else base)
+    pins = {"v1": bf.manifest_sha256(payload)} if pins is None else pins
+    code, report = bf.score(_inputs(tmp_path, repo, test_map, pins), runner or QuietRunner())
+    return code, report, repo
+
+
+def test_scoring_a_planted_corpus_finds_each_outcome(tmp_path: Path) -> None:
+    code, report, _ = _scored(
+        tmp_path,
+        [("src-body", ADD, [N_ADD]), ("src-body", MUL, [N_KILL]), ("tooling", TOOL, [N_LIMIT]), ("src-module", NOOP, [N_ADD])],
+        _quotas(src_body=2, src_module=1, tooling=1),
+    )
+    assert [case["outcome"] for case in report["cases"]] == ["hit-selected", "miss", "hit-fallback", "oracle-lost"]
+    assert report["cases"][1]["missed_nodes"] == [N_KILL]
+    assert report["cases"][2]["selection"]["verdict"] == "fail-broad"
+    assert (code, report["summary"]["verdict"]) == (bf.EXIT_FAIL, "FAIL")
+    assert "map_source=explicit repo=other" in report["closing_line"]
+    assert not (tmp_path / "repo-corpus").exists()
+
+
+def test_scoring_passes_a_corpus_with_no_miss(tmp_path: Path) -> None:
+    code, report, _ = _scored(
+        tmp_path, [("src-body", ADD, [N_ADD]), ("tooling", TOOL, [N_LIMIT])], _quotas(src_body=1, tooling=1),
+    )
+    assert code == bf.EXIT_PASS
+    assert "hit_selected=1 hit_fallback=1 miss=0" in report["closing_line"]
+    assert report["closing_line"].endswith("verdict=PASS")
+
+
+def test_score_refuses_a_version_without_a_pin(tmp_path: Path) -> None:
+    code, report, _ = _scored(tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1), pins={})
+    assert code == bf.EXIT_REFUSED and report["problems"][0].startswith("not-pinned")
+
+
+def test_score_refuses_a_manifest_whose_hash_is_not_the_pin(tmp_path: Path) -> None:
+    code, report, _ = _scored(tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1), pins={"v1": "0" * 64})
+    assert code == bf.EXIT_REFUSED and report["problems"][0].startswith("manifest-hash")
+
+
+def test_score_refuses_a_map_base_without_the_manifest(tmp_path: Path) -> None:
+    code, report, _ = _scored(tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1), map_at_first=True)
+    assert code == bf.EXIT_REFUSED and report["problems"][0].startswith("manifest-not-at-base")
+
+
+def test_score_reads_the_manifest_from_the_map_base(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    payload = _declared(first, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+    base = _with_manifest(repo, payload)
+    (repo / bf.MANIFEST_PATHS["v1"]).unlink()
+    code, report = bf.score(
+        _inputs(tmp_path, repo, _map(repo, base), {"v1": bf.manifest_sha256(payload)}), BusyRunner()
+    )
+    assert code == bf.EXIT_BUSY, report["problems"]
+
+
+def test_score_refuses_scripts_that_differ_from_the_map_base(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    payload = _declared(first, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+    base = _with_manifest(repo, payload)
+    (repo / "scripts" / "tool.py").write_text("LIMIT = 5\n", encoding="utf-8", newline="\n")
+    code, report = bf.score(
+        _inputs(tmp_path, repo, _map(repo, base), {"v1": bf.manifest_sha256(payload)}), BusyRunner()
+    )
+    assert code == bf.EXIT_REFUSED and report["problems"][0].startswith("scripts-not-at-base")
+
+
+def test_score_is_busy_while_another_pytest_runs(tmp_path: Path) -> None:
+    code, report, _ = _scored(tmp_path, [("src-body", ADD, [N_ADD])], _quotas(src_body=1), runner=BusyRunner())
+    assert code == bf.EXIT_BUSY and "another pytest is running" in report["problems"][0]
+    assert not (tmp_path / "repo-corpus").exists()
+
+
+def test_score_is_busy_while_the_gate_lock_is_held(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    payload = _declared(first, [("src-body", ADD, [N_ADD])], _quotas(src_body=1))
+    base = _with_manifest(repo, payload)
+    runner = QuietRunner()
+    with runner.gate_lock(ng.gate_lock_path(runner, repo)):
+        code, report = bf.score(_inputs(tmp_path, repo, _map(repo, base), {"v1": bf.manifest_sha256(payload)}), runner)
+    assert code == bf.EXIT_BUSY and "the gate lock is held" in report["problems"][0]
+
+
+def test_declare_witnesses_walks_and_writes_the_declared_manifest(tmp_path: Path) -> None:
+    repo, first = _plant(tmp_path)
+    path = repo / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        bf.render_manifest(_draft(first, [(ADD, [N_ADD]), (TOOL, [N_LIMIT])], _quotas(src_body=1, tooling=1))),
+        encoding="utf-8",
+    )
+    code, report = bf.declare(
+        repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+    )
+    assert code == bf.EXIT_PASS, report["problems"]
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert (written["status"], written["declared_base"]) == ("declared", first)
+    assert [(e["id"], e["class"], e["witness"]["failed"]) for e in written["entries"]] == [
+        ("C01", "src-body", [N_ADD]), ("C02", "tooling", [N_LIMIT]),
+    ]
+    assert bf.manifest_problems(written) == []
+    assert report["manifest_sha256"] == bf.manifest_sha256(written)
+    assert not (tmp_path / "repo-corpus").exists()
+
+
+def test_declare_refuses_a_witness_that_does_not_hold_and_writes_nothing(tmp_path: Path) -> None:
+    red = "from probos.calc import add\n\n\ndef test_red():\n    assert add(2, 2) == 5\n"
+    repo, first = _plant(tmp_path, {"tests/test_red.py": red})
+    path = repo / bf.MANIFEST_PATHS["v1"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        bf.render_manifest(_draft(first, [(ADD, ["tests/test_red.py::test_red"])], _quotas(src_body=1))),
+        encoding="utf-8",
+    )
+    before = path.read_bytes()
+    code, report = bf.declare(
+        repo, scratch=tmp_path / "repo-corpus", python=Path(sys.executable), version="v1", pins={},
+        log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+    )
+    assert code == bf.EXIT_FAIL
+    assert path.read_bytes() == before
+    assert any("without the mutant" in problem for problem in report["problems"]), report["problems"]
+
+
+def test_declare_refuses_a_pinned_version(tmp_path: Path) -> None:
+    code, report = bf.declare(
+        tmp_path, scratch=tmp_path / "s", python=Path(sys.executable), version="v1",
+        pins={"v1": "a" * 64}, log_dir=tmp_path / "logs", runner=QuietRunner(), write=True,
+    )
+    assert code == bf.EXIT_REFUSED and "is pinned" in report["problems"][0]
