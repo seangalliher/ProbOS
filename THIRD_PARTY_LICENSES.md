@@ -211,6 +211,16 @@ This is project policy, not legal advice.
 - License posture (policy above): pedalboard, which is GPL-3.0, is installed by the operator, runs only in the worker's separate process and is reached only through that pipe; no module under `src/probos` imports pedalboard, sounddevice or numpy (AD-1378, D3), and the ProbOS venv contains neither pedalboard nor sounddevice (it has numpy, a permissive core dependency of ProbOS's own). The worker runs from its own venv, which does not contain `probos` (the install script checks that it cannot import it). The boundary is a simple request/response exchange of note events, control names and status, not a plug-in built around pedalboard's internals. sounddevice, PortAudio and numpy are permissive.
 - Plug-ins: the Captain's plug-ins are his, installed by him and never bundled.
 
+## HarfBuzz-Subset in the cowork image: libharfbuzz-subset0 (#1905 C4)
+
+- Project: <https://github.com/harfbuzz/harfbuzz>
+- Authors: the HarfBuzz contributors; its `COPYING` lists the copyright holders.
+- License: the "Old MIT" licence, permissive: HarfBuzz's `COPYING` at tag `10.2.0` begins "HarfBuzz is licensed under the so-called "Old MIT" license". Debian's `debian/copyright` for `harfbuzz` 10.2.0-1+deb13u1 gives `Files: *` MIT, `src/hb-unicode-emoji-table.hh` Unicode and `src/hb-ucd.cc` ISC; its GPL and LGPL stanzas name build scripts (autotools files, `m4/`, `gtk-doc`) and test fonts, not the library's sources. Both read 2026-12-04.
+- Used by: WeasyPrint 70.0 inside the cowork image, which loads `libharfbuzz-subset.so.0` at run time to subset fonts (without it, WeasyPrint subsets with fontTools and logs a warning). No module under `src/probos` loads it; ProbOS reaches the image only by running it as a container (`src/probos/security/container_sandbox.py`).
+- Installation: the operator's `docker build` of `docker/cowork-base` installs the Debian package with apt (`docker/cowork-base/Dockerfile`, the WeasyPrint group). The base image is `python:3.12-slim`; the image's CI run of 2026-12-04 resolved 10.2.0-1+deb13u1 (Debian 13, trixie). Nothing is bundled in this repository.
+- License posture (policy above): permissive; a shared library in an image the operator builds, never imported into the ProbOS process, vendored or committed.
+- Not registered yet: the image's other components, its 23 other apt packages and the pip cohort in `docker/cowork-base/requirements.txt` (`python-docx` and `openpyxl` have entries above, for ProbOS's own use). Item F18 of #1905.
+
 ## Hearing worker: librosa and its dependencies, sounddevice, PortAudio, numpy (AD-1378 S1)
 
 - Projects (27 packages, the versions `scripts/hearing-fetch.ps1` resolved into `tools/hearing/pins.txt`; the licences are those the S1 contract, `prompts/ad-1378-s1-hearing-the-violin.md` section 3, recorded on 2026-11-29, read from each package's `METADATA` for the 13 listed last):

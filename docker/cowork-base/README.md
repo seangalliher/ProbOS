@@ -29,14 +29,18 @@ which runs where Docker is available or with `COWORK_SMOKE=1`).
 
 ## Smoke test
 
-After building locally:
+`smoke/cowork_smoke.py` is the image's smoke test (#1905 F16). It runs inside the image, offline, through the
+image's own entrypoint, with only its directory mounted read-only. From the repository root, after building:
 
 ```bash
-docker run --rm probos/cowork-base:latest \
-  python -c "import docx, openpyxl, pptx, weasyprint, pandas, playwright; print('OK')"
+docker run --rm --network none -v "$PWD/docker/cowork-base/smoke:/smoke:ro" \
+  probos/cowork-base:latest python /smoke/cowork_smoke.py
 ```
 
-Expected output: `OK`.
+It prints one `cowork-smoke:` line per check and ends with `cowork-smoke: N/N checks passed`; it exits non-zero if
+any check failed. `.github/workflows/cowork-image.yml` builds the image and runs it on every pull request and push
+to main that changes this directory; the slow test in `tests/test_ad815d_cowork_base.py` runs it where Docker is
+available (not on GitHub Actions, where the workflow does).
 
 ## AD-815e — declaring extra packages
 

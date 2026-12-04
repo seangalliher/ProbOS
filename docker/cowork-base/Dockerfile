@@ -2,8 +2,8 @@
 #
 # Provides the default container that AD-815a TaskSessions run in when the
 # operator doesn't override container_image. The Python cohort's pins are in
-# the adjacent requirements.txt (#1905 F3); a bump is its own change, built and
-# smoke-tested by hand (README.md), when the cohort has a coherent set of releases.
+# the adjacent requirements.txt (#1905 F3); a bump is its own change. #1905 F16:
+# .github/workflows/cowork-image.yml builds this image and runs smoke/cowork_smoke.py in it (README.md).
 #
 # Architecture: python:3.12-slim base + non-root user + pre-installed
 # office/PDF/Playwright stack + entrypoint that honors per-session
@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxrandr2 libgbm1 libxkbcommon0 libpango-1.0-0 libcairo2 \
         libasound2 libatspi2.0-0 \
         # WeasyPrint / cairo / fontconfig
-        libpangocairo-1.0-0 libpangoft2-1.0-0 fonts-liberation \
+        libpangocairo-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \
         # build/runtime convenience
         ca-certificates curl tini \
     && rm -rf /var/lib/apt/lists/*
