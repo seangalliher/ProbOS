@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1308 slice 2a -- one rule table for the shared host; the address follows the room (2026-12-04, #1363)
+
+- *Scope.* `ui/src/navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts` (new); `App.tsx`, the crew room, its Escape layers, the Crew pill's id. UI only. Contract `prompts/ad-1308-s2a-one-place-at-a-time.md` (2b: `prompts/ad-1308-s2b-the-navigation-band.md`; the S2-D numbers below are the contract's own).
+- *S2-D1/D2.* The host is a pure table over the existing open flags, installed once by `App`; one slot of six surfaces (the crew room, Conversations, the roster, the Ward Room, Knowledge, Settings), the Bridge joining below 800 px; opening one closes the rest, the room by minimize; Settings with a draft and a room in a call are exempt.
+- *S2-D5.* The #1373 order holds by construction: the host reacts only to committed opens; the host itself calls no record setter and writes no thread or draft; the room action it calls clears the record as it always has.
+- *S2-D6.* Escape is innermost-first. An inner layer is a menu, popover, window, dialog or inline form opened from inside the room that can be dismissed without closing the room and would lose a choice or typed input; Escape inside it does what its dismiss control does. The ten handlers: the mic, screen-share and call menus (capture-phase document listeners that call `preventDefault`) and, as React handlers of one shape (`if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); <dismiss>; }`), the avatar window with its editor and revision note, New Chat, the Work tab's create form and template picker, and the voice revision note. Not layers: always-shown fields, views without input, forms with no dismiss control, an opener outside its layer. While a call is live `closeOnEscape` is false; Escape in the composer closes the room and the draft is kept.
+- *S2-D8/D9.* The crew room's address (`#view=crew&agent=<id>`) is written with `replaceState`, other segments kept verbatim, stale links cleared, typed links opened; an id is linked only if it passes slice 1's rule and its encoded form holds neither `compact` nor `desktop` (the form `entryRoute.ts` reads). A room link is an identity, copied with the room's Copy link control and confirmed only after the browser wrote it.
+- *Link feedback belongs to its room.* The status is keyed by host and thread, and a write generation drops a write that settles late (a group room showed another room's link, and an earlier room's late write erased the next room's status).
+- *Copy link follows the address bar.* It is offered only where the address sync writes a hash (`crewRoomIdOf`), so the button and the address bar cannot drift apart.
+- *One owner for the crew link.* `installAddressReaders` runs the boot application and each typed hash, so the boot cleanup is the first one a typed hash calls.
+- *Mutation rows name every handler.* The key condition of each of the ten Escape handlers has its own row (50 to 59) because a surviving row is closed only when every sibling site has one.
+- *S2-D12.* Versioned presentation keys (`probos.<surface>.<name>.v<N>`, validated JSON, additive migration, reset never touches user content): the scheme is decided here and built with its first consumer, slice 3's layout migration; slice 2a writes no key.
+- *S2-D14.* Destinations: Crew, Conversations, Work, Knowledge, Settings; the Bridge is attention. Decided here, built in 2b.
+
 ### AD-1202 slice 1b -- Toggle, Field and pending; the Bridge exemplar complete (2026-12-03, #1142)
 
 - *Scope.* `ui/src/components/ui/{Toggle,Field}.tsx` (new), `Button.tsx` (`pending`), `tokens.ts` (one label colour), the seven `bridge/*` bodies, the converted-areas guard (with the F5 comment repair of 1a) and the stations spec `ui/e2e/ad1202-bridge-stations.spec.ts`. UI only. Contract `prompts/ad-1202-s1b-the-bridge-stations.md` (D-numbers below are its own).
