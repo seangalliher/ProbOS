@@ -1,4 +1,4 @@
-"""AD-718a: hardened parser for agent-authored voice proposals.
+"""AD-718a: hardened parser for agent-authored voice proposals (and, AD-738f S2, the Kokoro catalogue block for the proposal prompt).
 
 Mirrors the AD-721d ``_parse_appearance_dsl`` pipeline byte-for-byte:
 size cap → anchor/alias/tag reject → ``yaml.safe_load`` → depth guard →
@@ -17,11 +17,14 @@ NEVER calls ``exec``/``eval``/``compile``/``importlib.import_module``/
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from probos.crew_profile import VoiceProfile
+
+if TYPE_CHECKING:
+    from probos.config import TTSConfig
 
 
 # Hard size cap on raw LLM output before any parser sees it.
@@ -146,7 +149,34 @@ def parse_voice_proposal(text: str) -> tuple[VoiceProfile, str]:
     return profile, rationale
 
 
+def voice_catalogue_prompt(tts: TTSConfig | None) -> str:
+    """AD-738f S2 (#1868): the lines the proposal prompt appends under Kokoro, or ``""``.
+
+    Only when ``tts.enabled`` and ``tts.backend == "kokoro"``; any other backend keeps today's prompt
+    byte for byte. The parser above still accepts any string: a backend ignores an id it does not know
+    (S1), and the HXI marks one (S2b).
+    """
+    if tts is None or not tts.enabled or tts.backend != "kokoro":
+        return ""
+    from probos.audio.tts.kokoro_catalogue import KOKORO_VOICE_CATALOGUE
+
+    ship = tts.kokoro.voice
+    lines = [
+        "",
+        "This vessel speaks through Kokoro, so voice_name is not a SpeechSynthesisVoice name here: "
+        "choose one id from the list below, or an empty string to keep the voice your role already "
+        "has. Any other name is ignored. The grade is the model author's estimate of the voice's "
+        "training data, from A (best) to F.",
+    ]
+    for info in KOKORO_VOICE_CATALOGUE.values():
+        accent = "British" if info.lang == "en-GB" else "US"
+        mark = " (the ship's voice)" if info.name == ship else ""
+        lines.append(f"{info.name}: {info.gender}, {accent} English, grade {info.grade}{mark}")
+    return "\n".join(lines) + "\n"
+
+
 __all__ = [
     "VoiceProposalError",
     "parse_voice_proposal",
+    "voice_catalogue_prompt",
 ]

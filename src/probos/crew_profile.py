@@ -107,7 +107,9 @@ class VoiceProfile:
     voice catalogue is OS- and browser-specific, so `voice_name` is best-effort:
     if it is empty or not present on the user's machine, the HXI falls back to
     the global default voice (``localStorage("hxi_voice_name")``) and applies
-    the pitch/rate/volume below to that voice.
+    the pitch/rate/volume below to that voice. Under a server backend it is that
+    backend's voice id (a Piper model name, BF-291; a Kokoro id, AD-738f), and a
+    backend ignores a name it does not know.
     """
     voice_name: str = ""    # SpeechSynthesisVoice.name; "" = use global default
     pitch: float = 0.9      # 0.0–2.0 (matches voice.ts v0 default)
