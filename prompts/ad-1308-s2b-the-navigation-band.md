@@ -5,6 +5,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 — refreshed against AD-1202 slices 1a and 1b, AD-1308 slice 1 as merged and slice 2a as built (`312ba405`), and given the Captain's rooms direction of 2026-12-04 (S2b-D13, F66): anchors, section 4.8, M0, the M1 gate, the M4 exit, spec 1's size rule, mutation row 1's 2a test, F67 and the orchestration pointers; no other decision, milestone, test count or mutation row changed. Changes listed in section 25b.
 **Amended by:** the HXI-lane orchestrator (GitHub Copilot), 2026-12-04, after 2a merged: the tokens for the merge are filled (`8f306eff`, PR #2052), and four statements the merge made false are updated (the Status and Verified against rows, section 16's first bullet and risk R1). No decision, milestone, test count or mutation row changed.
+**Amended by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04, on the orchestrator's consult (M2 built, before its review): a hearing block anchored in a bottom corner (`bl`, `br`) or taller than the space below it made the clearance push the Bridge's content down by about a viewport height and collapse the quarters to height 0 (computed, probe in the orchestrator's session). Ruling: only a top-corner block is published (S2b-D6), and both consumers share a floor, `MIN_CLEARED_HEIGHT` 120 (S2b-D7, S2b-D8, 4.5); the Bridge reads the window size from state (4.7); 5 new cases (6.3-9, 6.3-10, 6.4-4, 6.5-4, 6.5-5; total 49), mutation rows 17 to 20, section 8 bullets, R6, F68, absence 13.
 
 | | |
 |---|---|
@@ -13,7 +14,7 @@
 | Verified against | Re-verified 2026-12-04 at `312ba405` (`refs/review/hxi2a-m4-r4`, 2a's final tree on `feat/ad-1308-s2a-20261203`), with 1a at `54505c33`, slice 1 at `fc3a7d3c` and 1b at `bdf03fbe`; 2a then merged as `8f306eff` (PR #2052), and the `ui/` tree of that merge equals the `ui/` tree of `312ba405`. `git diff --stat 1dda87fb origin/main -- ui` was empty before that merge, so every `ui/` anchor outside 2a's files is main's. Every anchor is read from the built tree; each one that moved is in section 25b. First drafted at `b4e3e196db78e53abbb07233a68c34218100e87e`. |
 | Decisions | Recorded once, in 2a section 3: S2-D14 (taxonomy) and S2-D15 (first run, keyboard), unchanged in 2a as built (2a contract `:119-126`); S2b-D2 refines S2-D15's fold (Conversations stays outside **Navigate**). 2b-only decisions are in section 3 below, with the rooms mapping in S2b-D13. |
 | Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, re-run 2026-12-04, GitHub issue titles: 1658 issues, not truncated; next free AD-1420). No BF. |
-| Estimated tests | **44 new Vitest cases** in 8 new files. **0 changed assertions** in existing tests. **1 isolated Playwright spec**: 6 tests x 3 viewports. One pre-authorized fixture addition to `conversation-viewport.spec.ts`, applied only on the condition in 5.5. |
+| Estimated tests | **49 new Vitest cases** in 8 new files. **0 changed assertions** in existing tests. **1 isolated Playwright spec**: 6 tests x 3 viewports. One pre-authorized fixture addition to `conversation-viewport.spec.ts`, applied only on the condition in 5.5. |
 | Scope | UI only. No backend contract, dependency, store field, CSS file or `localStorage` key. |
 
 ---
@@ -24,7 +25,7 @@
 >
 > **The band.** One navigation band at the top left lists **Crew** (the roster, the way to each crew member's quarters), **Conversations** (the 1:1 and group conversations), **Work** (the Work Board), **Knowledge** (Ship's Records) and **Settings**. The **BRIDGE** launcher stays at the top right as the place for attention. Below 900 px the band shows **Conversations** and a **Navigate** button that lists the rest. Off the canvas, the stage tabs (CANVAS, KANBAN, SYSTEM, WORK, BILLS) sit inside the band instead of underneath the Crew pill. The band stays visible while the Captain talks to ProbOS in the global chat.
 >
-> **The hearing block.** It stays where it is and above everything. The Bridge's content now starts below it, and a crew member's quarters no longer slide under it.
+> **The hearing block.** It stays where it is and above everything. When it sits in a top corner (its default), the Bridge's content now starts below it, and a crew member's quarters no longer slide under it. In a bottom corner it overlaps as before (F68).
 >
 > **Keyboard.** The crew roster's rows and department filters are buttons, so the Captain can reach any crew member's quarters by keyboard. The Close and Minimize controls of the quarters, and their tabs, are at least 24 px.
 >
@@ -60,7 +61,7 @@
   - It renders `ViewSwitcher` in flow and the commercial badge slot at its end.
   - The Conversations item carries the pill's `data-testid` and 2a's `CONVERSATIONS_LAUNCHER_ID`.
 - **`ui/src/components/shell/topBand.ts`**: `TOP_BAND_BOTTOM = 40`. The Work Board's clearance and the docked panels read it.
-- **`ui/src/components/ui/indicatorInset.ts`**: the hearing block publishes its measured rect, and two consumers read it:
+- **`ui/src/components/ui/indicatorInset.ts`**: the hearing block publishes its measured rect while it sits in a top corner, and two consumers read it. Neither clears a block that would leave less than `MIN_CLEARED_HEIGHT` below it:
   - the Bridge starts its scroll area below the block;
   - the room's placement, `profile/roomPlacement.ts`, starts below the block when the two overlap horizontally.
 - **The roster** (`CrewRosterPanel.tsx`) and **the room's chrome**: 1a's primitives, with the same styles.
@@ -87,9 +88,9 @@ Heavier designs rejected:
 | S2b-D3 | **The current destination carries `aria-current="page"`** and the amber colour (`color.amber`). Current means: the roster, Chats, Ship's Records or Settings is open, or the stage is `work`. | WCAG 1.3.1 / 4.1.2. "Selected" is shown in colour and in the accessibility tree. |
 | S2b-D4 | **The disclosure.** Activating an item closes it. Escape on the toggle or the list closes it, calls `preventDefault`, and focuses the toggle. A pointer-down outside the band closes it. It never traps focus. | APG disclosure navigation. |
 | S2b-D5 | **The band is visible during global chat.** The `!active` gate goes. | #1363: "Keep navigation reachable during global chat". The live review observed "global chat hides Crew". Spec 3 proves the band does not meet the expanded intent surface. |
-| S2b-D6 | **The hearing block publishes its rect** (`top`, `bottom`, `left`, `right`, from `getBoundingClientRect`) when it renders, and `null` when it renders nothing or unmounts. It re-measures on resize, via `ResizeObserver` when it exists and on `window` `resize`. | The block's height depends on live crew entries. Only a measurement is honest. jsdom has no `ResizeObserver` (`ui/src/test` has no polyfill), so the guard is required. |
-| S2b-D7 | **The Bridge's scroll area gets `marginTop = max(0, block.bottom + 8 - headerBottom)`** when the Bridge is open and the block overlaps its horizontal span. Otherwise 0. | The block stays on top, and the Bridge's first section header and its Expand control are no longer under it. The scroll area itself starts lower, so nothing scrolls under the block. |
-| S2b-D8 | **The room's top is at least `block.bottom + 8` when the block overlaps the room horizontally.** Height then shrinks to fit. With no block, placement is byte-identical to today. | Settles F16 without moving the privacy indicator, and keeps #1369's pins (they publish no block). |
+| S2b-D6 | **The hearing block publishes its rect** (`top`, `bottom`, `left`, `right`, from `getBoundingClientRect`) when it renders in a top corner (`tl` or `tr`). It publishes `null` when it renders nothing, sits in a bottom corner (`bl`, `br`) or unmounts. It re-measures on resize, via `ResizeObserver` when it exists and on `window` `resize`. | The block's height depends on live crew entries. Only a measurement is honest. jsdom has no `ResizeObserver` (`ui/src/test` has no polyfill), so the guard is required. Both consumers clear a block that covers the *start* of their content, and only a block anchored at the top does that. A bottom block (`HearingStatus.tsx:32-33`) would push the Bridge's content and the quarters to the bottom of the viewport (computed 2026-12-04 at 1440x1000: Bridge `marginTop` 953, quarters height 0). The corner is the producer's own fact, so the producer decides. A bottom block stays as before 2b (F68). |
+| S2b-D7 | **The Bridge's scroll area gets `marginTop = max(0, block.bottom + 8 - headerBottom)`** when the Bridge is open and the block overlaps its horizontal span. Otherwise 0. It is also 0 when less than `MIN_CLEARED_HEIGHT` (120) would remain between `block.bottom + 8` and the viewport's bottom; the block then overlaps as before 2b. The span and the floor use the window size read on mount and on `resize`. | The block stays on top, and the Bridge's first section header and its Expand control are no longer under it. The scroll area itself starts lower, so nothing scrolls under the block. The floor keeps a block with no maximum height (its rows follow the operator's `hearing.crew_allowlist`) from leaving the Bridge no content. |
+| S2b-D8 | **The room's top is at least `block.bottom + 8` when the block overlaps the room horizontally and at least `MIN_CLEARED_HEIGHT` (120) of viewport remains below that line.** Height then shrinks to fit. Otherwise, and with no block, placement is byte-identical to today. | Settles F16 without moving the privacy indicator, and keeps #1369's pins (they publish no block). The same floor as D7: a room of height 0 is open but invisible. |
 | S2b-D9 | **Docked Ward Room and docked Personnel start at `TOP_BAND_BOTTOM`** (40) instead of 0. | B3-5. These are full-height side panels. Floating and maximized modes are unchanged (`WardRoomPanel.windowmode.test.tsx:48`, `CrewPersonnelConsole.test.tsx:79` pin floating `top: 80px`). |
 | S2b-D10 | **The roster.** Chips become `Button` with `aria-pressed`. Rows become `Button` (`width: '100%'`, `textAlign: 'left'`, the same padding and hover), disabled when the entry has no `agentId`. Close becomes `IconButton label="Close crew roster"`. Each keeps its visible text and styles. | F14. A keyboard path from Crew to a room. |
 | S2b-D11 | **Room chrome.** Minimize and Close become `IconButton` (`label` the existing `aria-label`, `title` kept: tests use `getByTitle('Close', { exact: true })`). The tabs become `Button` with their existing style. Lessons controls are not touched. | F17. The F13 Lessons controls move to the AD-1202 Dialog slice together with F6, so `LessonRecordings.tsx` is changed once. This revises S1-D9. |
@@ -180,11 +181,14 @@ export function publishIndicatorRect(rect: IndicatorRect | null): void;     // n
 export function getIndicatorRect(): IndicatorRect | null;
 export function subscribeIndicatorRect(listener: () => void): () => void;
 export function useIndicatorRect(): IndicatorRect | null;                    // useSyncExternalStore
-/** Pure: how far below `top` content must start to clear `rect` within the horizontal span; 0 when no overlap. */
-export function clearanceBelow(rect: IndicatorRect | null, span: { left: number; right: number }, top: number, gap?: number): number;
+/** Content shorter than this after clearing is not worth clearing for: the block overlaps it, as before 2b. */
+export const MIN_CLEARED_HEIGHT = 120;
+/** Pure: how far below `top` content must start to clear `rect` within the horizontal span; 0 when no overlap,
+ *  or when `span.bottom` is given and less than MIN_CLEARED_HEIGHT would remain below the cleared line. */
+export function clearanceBelow(rect: IndicatorRect | null, span: { left: number; right: number; bottom?: number }, top: number, gap?: number): number;
 ```
 
-`clearanceBelow` returns `rect && rect.left < span.right && rect.right > span.left ? Math.max(0, rect.bottom + (gap ?? 8) - top) : 0`.
+Let `c = max(0, rect.bottom + (gap ?? 8) - top)` when `rect` overlaps `span` horizontally (`rect.left < span.right && rect.right > span.left`), else 0. `clearanceBelow` returns `span.bottom !== undefined && span.bottom - (top + c) < MIN_CLEARED_HEIGHT ? 0 : c`. Callers that pass no `bottom` (6.3-1, 6.3-2) are unchanged. A `null` rect means no block is shown, or it sits in a bottom corner (S2b-D6).
 
 ### 4.6 `profile/roomPlacement.ts` (new, pure)
 
@@ -198,15 +202,15 @@ export function placeRoom(input: {
 
 - **Width and left.** `width = min(size.w, viewport.w)`; `left` is clamped exactly as `AgentProfilePanel.tsx:156`.
 - **Base top.** `baseHeight = min(size.h, viewport.h)`; `baseTop` is clamped exactly as `:157`.
-- **Clearance.** `minTop = clearanceBelow(indicator, { left, right: left + width }, 0)`. Then `top = max(baseTop, minTop)` and `height = max(0, min(baseHeight, viewport.h - top))`.
+- **Clearance.** `minTop = clearanceBelow(indicator, { left, right: left + width, bottom: viewport.h }, 0)`. Then `top = max(baseTop, minTop)` and `height = max(0, min(baseHeight, viewport.h - top))`.
 - **No indicator.** With `indicator === null` the result equals today's four values. Test 6.3-6 checks this against every case of the #1369 matrix it can reproduce.
 
 `AgentProfilePanel.tsx:154-157` is replaced by `const { left, top, width, height } = placeRoom({ size, pos, viewport, indicator: useIndicatorRect() });`. The hook call goes with the other hooks, above the `return null` line (`:420`).
 
 ### 4.7 Other changes
 
-- **`HearingStatus.tsx`.** Add a `ref` on the region `div` (`:175`). Above its first `return`, add a `useLayoutEffect` with no dependency array. It publishes the region's rect when the ref is set, or `null` when it is not, and installs a `ResizeObserver` (when defined) and a `window` `resize` listener. On unmount it publishes `null`. No style and no placement change.
-- **`BridgePanel.tsx`.** A `ref` on the header `div` (`:374`), and `headerBottom` read in a layout effect keyed on `open` and the indicator. The scroll `div` (`:422`) gains `marginTop: open ? clearanceBelow(indicator, { left: innerWidth - Math.min(380, innerWidth), right: innerWidth }, headerBottom) : 0`. Nothing else changes, and the first JSX `return (` followed by a newline is still `BridgeSection`'s (`:48`; `App.bf710.test.tsx:62`). The file is also scanned by `convertedAreas.guard.test.ts:14`: the ref and the style add no form tag, no `onClick` on a passive tag and no `role="button"`. 1b's two comment hunks in this file (`:143-148` in `StationActionRow`, `:218-221` in `ApprovalRow`) are not touched (section 16).
+- **`HearingStatus.tsx`.** Add a `ref` on the region `div` (`:175`). Above its first `return`, add a `useLayoutEffect` with no dependency array. It publishes the region's rect when the ref is set and `corner` is `tl` or `tr`, and `null` otherwise, and installs a `ResizeObserver` (when defined) and a `window` `resize` listener. On unmount it publishes `null`. No style and no placement change.
+- **`BridgePanel.tsx`.** A `ref` on the header `div` (`:374`), and `headerBottom` read in a layout effect keyed on `open` and the indicator. The panel keeps the window size in state, `useState(() => ({ w: window.innerWidth, h: window.innerHeight }))`, updated by a `window` `resize` listener in an effect, as `AgentProfilePanel.tsx:148-153` does. The scroll `div` (`:422`) gains `marginTop: open ? clearanceBelow(indicator, { left: vw.w - Math.min(380, vw.w), right: vw.w, bottom: vw.h }, headerBottom) : 0`. The effect's cleanup is written `return () => window.removeEventListener(...)`, never `return (` followed by a newline. Nothing else changes, and the first JSX `return (` followed by a newline is still `BridgeSection`'s (`:48`; `App.bf710.test.tsx:62`). The file is also scanned by `convertedAreas.guard.test.ts:14`: the ref and the style add no form tag, no `onClick` on a passive tag and no `role="button"`. 1b's two comment hunks in this file (`:143-148` in `StationActionRow`, `:218-221` in `ApprovalRow`) are not touched (section 16).
 - **`IntentSurface.tsx`.** Remove `<ViewSwitcher />` with its comment (`:1016-1017`) and the Crew pill block (`:1019-1043`). Render `<ShipNav />` in their place. Remove the now-unused `ViewSwitcher` import (`:31`) and `CONVERSATIONS_LAUNCHER_ID` import (`:8`), which moves to `ShipNav.tsx`.
 - **`App.tsx`.** Remove the badge wrapper (`:167-172`, the AD-944 comment `:167-169`) and its import (`:28`). Move the AD-944 comment into `ShipNav.tsx`. 2a's three effects (`:100-110`) are unchanged.
 - **`WardRoomPanel.tsx:254`** and **`CrewPersonnelConsole.tsx:190`.** `top: 0` becomes `top: TOP_BAND_BOTTOM` in the docked branch only.
@@ -302,7 +306,7 @@ Set `innerWidth` per case and restore it.
 11. `the badge slot renders inside the nav exactly once` (`vi.mock` `CommercialOverlayBadge` to a marker).
 12. `rendered inside IntentSurface, the band stays visible while the intent surface is active` (focus the input).
 
-### 6.3 `components/profile/__tests__/roomPlacement.ad1308s2b.test.ts` (8, pure; also `clearanceBelow`)
+### 6.3 `components/profile/__tests__/roomPlacement.ad1308s2b.test.ts` (10, pure; also `clearanceBelow`)
 
 1. `clearanceBelow is 0 without a rect or without horizontal overlap`.
 2. `clearanceBelow is rect.bottom + 8 - top when overlapping, never negative`.
@@ -312,20 +316,25 @@ Set `innerWidth` per case and restore it.
 6. `placeRoom with no indicator equals the pre-2b clamp` for the threadKeyed cases (100,100,420,580), (0,0,900,1000), (80,240,820,760) and (0,0,320,360).
 7. `a block on the right does not move a room at the left at 1440`.
 8. `width and left are unchanged by the block`.
+9. `clearanceBelow is 0 when less than MIN_CLEARED_HEIGHT would remain above span.bottom` (rect 44..96, span 0..150, top 0: `bottom` 224 gives 104; 223 gives 0; no `bottom` gives 104).
+10. `placeRoom keeps the pre-2b clamp when the block reaches too close to the viewport bottom` (viewport 1440x1000, size 420x580, pos (1000,100), block x 1052..1432: bottom 992 gives the legacy clamp; 872 gives top 880 and height 120; 873 gives the legacy clamp).
 
-### 6.4 `components/perception/__tests__/HearingStatus.inset.ad1308s2b.test.tsx` (3)
+### 6.4 `components/perception/__tests__/HearingStatus.inset.ad1308s2b.test.tsx` (4)
 
 The setup of `HearingStatus.test.tsx`, with `getBoundingClientRect` stubbed on the region.
 
 1. `a rendered block publishes its rect`.
 2. `a block that renders nothing publishes null`.
 3. `unmount publishes null`.
+4. `a block in a bottom corner publishes null, and moving it between a top and a bottom corner clears and restores the rect` (render at `bl` gives null; set `tr` gives the rect; set `br` gives null).
 
-### 6.5 `components/__tests__/BridgePanel.clearance.ad1308s2b.test.tsx` (3)
+### 6.5 `components/__tests__/BridgePanel.clearance.ad1308s2b.test.tsx` (5)
 
 1. `open with a published block overlapping the right edge: the scroll area's marginTop is block.bottom + 8 - headerBottom` (header rect stubbed).
 2. `no block: marginTop is 0`.
 3. `closed: marginTop is 0`.
+4. `a block that would leave less than MIN_CLEARED_HEIGHT below it leaves marginTop 0` (block bottom `innerHeight - 128 + 1` gives `0px`; `innerHeight - 128` gives `bottom + 8 - headerBottom`).
+5. `a window resize re-reads the Bridge's span` (block 8..388; at `innerWidth` 1024 gives `0px`; stub 600 and dispatch `resize` gives `96 + 8 - headerBottom`).
 
 ### 6.6 `components/__tests__/CrewRosterPanel.keyboard.ad1308s2b.test.tsx` (6)
 
@@ -348,7 +357,7 @@ The setup of `HearingStatus.test.tsx`, with `getBoundingClientRect` stubbed on t
 1. `the docked Ward Room's top is 40px; floating stays 80px`.
 2. `the docked Personnel console's top is 40px`.
 
-Total: 6 + 12 + 8 + 3 + 3 + 6 + 4 + 2 = **44**.
+Total: 6 + 12 + 10 + 4 + 5 + 6 + 4 + 2 = **49**.
 
 ---
 
@@ -369,6 +378,9 @@ Total: 6 + 12 + 8 + 3 + 3 + 6 + 4 + 2 = **44**.
 
 - **#1369's room geometry.** `placeRoom(…, indicator: null)` must equal today's clamp. 6.3-6 and the unchanged threadKeyed pins prove it.
 - **The hearing block's own tests** (`HearingStatus.test.tsx:617-678`) must pass unchanged. 2b adds a ref and an effect, not a style.
+- **The bottom corners.** With the indicator at `bl` or `br`, the block is not published (S2b-D6). The Bridge and the quarters behave exactly as before 2b, so the block still covers the Bridge's last rows and the lower part of the quarters (composer, resize grip). That is F68.
+- **A block taller than the space below it.** Clearing never leaves less than `MIN_CLEARED_HEIGHT`. Past that point the block overlaps as before 2b, which 6.3-10 and 6.5-4 prove. The block has no maximum height, and its rows follow the operator's `hearing.crew_allowlist`.
+- **The quarters' stored position.** Resize start writes the placed `top` into `profilePanelPos` (`AgentProfilePanel.tsx:315`), so after a resize while the block is shown, the quarters keep the cleared top when the block goes away. This is session-only, because `profilePanelPos` is not persisted (`useStore.ts:1671,2308`). Accepted. Drag clamps against the placed height (`:299`), and `placeRoom` re-clamps, so the quarters never pass under the block or off-screen.
 - **The `tl` corner.** If the Captain moved the indicator to the top left, the block sits at `top: 44, left: 8`, under the band (bottom 36) but over an open Navigate list. The block stays on top (privacy), and the list is still reachable by keyboard. Recorded as R3, report-only in spec 1.
 - **Other Escape listeners (2a as built).** The band is outside the room's DOM, so the room's overlay hook (`AgentProfilePanel.tsx:384-392`) never sees an Escape aimed at the band. The three in-room menu listeners run on `document` in the capture phase and call `preventDefault` while their menu is open (`ProfileChatTab.tsx:691,713`, `CallMenu.tsx:79`), and window listeners such as Ship's Records' (`KnowledgeBrowserPanel.tsx:67-73`, no `defaultPrevented` check) close their surface on any Escape. So one Escape in an open Navigate list, while a room menu or Ship's Records is open, also closes that menu or Ship's Records. Nothing typed is lost; S2b-D4 is unchanged, and slice 3's Escape work (2a F25) owns the window listeners.
 
@@ -421,7 +433,7 @@ Screenshots of tests 1 and 4 go under `test-results/ad1308s2b/`. They are not co
 1. The Crew pill is now the band: Crew, Conversations, Work, Knowledge, Settings, folded below 900 px.
 2. Off the canvas, the stage tabs sit in the band.
 3. The band stays during global chat.
-4. The Bridge's content starts below the hearing block, and the room moves down only when the block would cover it.
+4. The Bridge's content starts below the hearing block, and the room moves down only when the block would cover it (a block in a top corner; a bottom-corner block is unchanged, F68).
 5. The docked Ward Room and Personnel start 40 px lower.
 6. The roster's rows and filters, and the room's Close, Minimize and tabs, take the keyboard and the amber ring.
 
@@ -499,6 +511,10 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 | 14 | `AgentProfilePanel.tsx` | Close without `title="Close"` | 6.7-1, `AgentProfilePanel.threadKeyed.test.tsx:203` |
 | 15 | `WardRoomPanel.tsx` | docked `top` back to 0 | 6.8-1, spec 6 |
 | 16 | `App.tsx` | the badge wrapper left in place as well | 6.2-11 (mounted twice when `App` renders) or a recorded survival |
+| 17 | `HearingStatus.tsx` | publishes the rect in every corner | 6.4-4 |
+| 18 | `indicatorInset.ts` | the `MIN_CLEARED_HEIGHT` floor removed | 6.3-9, 6.3-10, 6.5-4 |
+| 19 | `roomPlacement.ts` | `bottom: viewport.h` not passed | 6.3-10 |
+| 20 | `BridgePanel.tsx` | the window size read once, no `resize` listener | 6.5-5 |
 
 ---
 
@@ -529,7 +545,7 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 ```markdown
 **AD-1308 slice 2b (2026-MM-DD), #1363 -- the navigation band; UI only.**
 - **Band.** Crew, Conversations, Work, Knowledge, Settings at the top left (Conversations + Navigate below 900 px); stage tabs and the badge slot inside it; visible during global chat; the Bridge stays the attention place at the top right.
-- **Clear of the hearing block.** The Bridge's content and a crew member's quarters start below the measured block; the block itself does not move.
+- **Clear of the hearing block.** The Bridge's content and a crew member's quarters start below the measured block (top corners; a bottom-corner block is unchanged, F68); the block itself does not move.
 - **Keyboard.** The roster's rows and filters are buttons; the Close, Minimize and tabs of the quarters use the shared controls (24 px).
 - **Not claimed.** Screen readers and touch were not tested; Settings over the band (AD-1312), the Lessons controls (AD-1202) and the compact/mobile shells (slice 3) are unchanged.
 ```
@@ -553,7 +569,7 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 4. At 390, 768 and 1440, no two top-band controls overlap, each of the band's own controls and the launcher is at least 24x24 (the stage tabs are reported, F67), and the band's bottom is at most 40 (spec 1).
 5. A keyboard user reaches a crew member's quarters from the band through Crew, and Escape returns focus to Conversations (spec 2).
 6. The band is visible and clear of the expanded global chat (spec 3).
-7. With the hearing block shown, the Bridge's first section control and the Close of the quarters are not under it (spec 4).
+7. With the hearing block shown in its default top-right corner, the Bridge's first section control and the Close of the quarters are not under it (spec 4).
 8. `HearingStatus.test.tsx`, the threadKeyed geometry pins and `WorkBoard.bf604.test.tsx` pass unchanged.
 9. `npm run build` writes only the build worktree's `ui/dist`.
 10. Every mutant in section 14 fails a named test, or its survival is explained.
@@ -577,7 +593,7 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 > 2. Each destination calls exactly one existing initializer.
 > 3. The band is visible during global chat.
 > 4. No top-band controls overlap, each is at least 24 px, and the band's bottom is at most 40.
-> 5. The hearing block's placement, z and styles are unchanged. Its neighbours move by its measured rect only.
+> 5. The hearing block's placement, z and styles are unchanged. Its neighbours move by its measured rect only. Only a top-corner block is published; no consumer clears a block that would leave less than 120 px.
 > 6. With no block, the room's placement equals the old clamp.
 > 7. Roster rows and chips are buttons. Close and Minimize keep their titles and names.
 > 8. No store field, persisted key, dependency, CSS file or backend call.
@@ -601,7 +617,7 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 2. The top left now reads **Crew · Conversations · Work · Knowledge · Settings**. Click **Crew**, **Conversations**, **Knowledge** and **Settings** in turn: each opens its place and closes the previous one (slice 2a; close Settings with its own control). **Work** shows the Work Board, with CANVAS and the other view tabs beside the names, nothing on top of anything; it changes the view and leaves an open list or panel where it is (slice 2a).
 3. Click **Ask ProbOS** and start typing. The names stay at the top left.
 4. Press Tab from a fresh page: the ring reaches the names within three presses. Press Enter on **Crew**, then Tab down to a crew member and press Enter: their quarters open.
-5. With hearing on, open the Bridge: its first section starts below the hearing block, and the block is unchanged. Open a crew member's quarters: their ✕ is clear of the block.
+5. With hearing on and the indicator in its default top-right corner, open the Bridge: its first section starts below the hearing block, and the block is unchanged. Open a crew member's quarters: their ✕ is clear of the block.
 6. Make the window narrow (under 900 px wide). The names fold into **Conversations** and **Navigate**. Open **Navigate** and choose **Knowledge**.
 
 ---
@@ -618,10 +634,11 @@ Subject without `AD-`/`BF-` and without close, fix or resolve, for example: `HXI
 |---|---|---|---|
 | F30 | Settings is a full view (`inset: 0`, z 30) that covers the band, so navigation is unreachable while it is open (#1363: reachable "during full views") | `settings/SettingsPanel.tsx` (2026-11-28 verification B1 table: z 30, inset 0) | AD-1312 |
 | F31 | A crew room sized to the viewport (#1369 allows `top: 0`) covers the band (z 27 over 25). The Captain can Escape or minimize it. | `AgentProfilePanel.threadKeyed.test.tsx:225,261,283-301` | AD-1308 slice 3 (restored layout) |
-| F32 | When the camera is live, `CameraLiveIndicator` sits at `top: 8, right: 8` (z 999) in the BRIDGE launcher's corner (`top: 12, right: 12`). Not measured. | `CameraLiveIndicator.tsx:128-130`; `HearingStatus.tsx:35-39` (comment) | AD-1308 slice 3, needs a browser measure with a camera fixture |
+| F32 | When the camera is live, `CameraLiveIndicator` sits at `top: 8, right: 8` (z 999) in the BRIDGE launcher's corner (`top: 12, right: 12`). Not measured. Only the hearing block is published (absence 13), so when hearing shows nothing and a camera or screen is live, those indicators (top 8 to 36 and 44 to 72 at the right) cover the Bridge's Close and the start of its first section, and the top of the quarters. Computed, not measured; true before 2b. | `CameraLiveIndicator.tsx:128-130`; `HearingStatus.tsx:35-39` (comment) | AD-1308 slice 3, needs a browser measure with a camera fixture |
 | F33 | The isolated `conversation-viewport.spec.ts` does not fixture `GET /api/hearing/state`, so a hearing problem panel is part of its screen | absence 3 (four other isolated specs do fixture it) | 2b 5.5 if it bites; otherwise the BF for 1a F1 |
 | F66 | Candidate destinations from the Captain's rooms direction, not built in 2b: the **Ready Room** (the Captain's planning, briefings, reports and decisions; backend only, AD-475, `src/probos/cognitive/ready_room/`), the **department spaces** (Engineering, Sickbay, Science and the others; station content on the Bridge today) and the **Holodeck** (training, trials and onboarding, always disclosed to the crew; backend references only). Each would be a new `DestinationRef` kind, addressed by identity as quarters and Ward Room threads are. | #1363, the Captain's direction of 2026-12-04 (comment 7403115566) and its research comment (recommendations 1, 5, 7 and 8) | AD-1308 slice 3 (destination model) or their own items |
 | F67 | The stage tabs (`ViewSwitcher`'s raw buttons, `fontSize: 9`, `padding: '3px 8px'`) have no 24 px minimum; 2b moves them into the band unchanged, and spec 1 reports their sizes. | `ViewSwitcher.tsx:37-51`; spec 1 | AD-1202 later slice (convert `ViewSwitcher` to `Button`) or AD-1308 slice 3 with F22 |
+| F68 | A hearing block in a bottom corner (`bl`, `br`; Captain-selectable, `useCameraStore.ts:7,121`) is not published, so it still covers the Bridge's last rows and the lower part of the quarters (composer, resize grip), as before 2b. Clearing it needs a bottom inset for both consumers. | `HearingStatus.tsx:32-33`; S2b-D6; computed 2026-12-04 (orchestrator probe, 1440x1000: Bridge `marginTop` 953 and quarters height 0 had the block been published) | AD-1308 slice 3 (layout) or an AD-1202 slice |
 
 ---
 
@@ -637,7 +654,7 @@ Subject without `AD-`/`BF-` and without close, fix or resolve, for example: `HXI
 | The Captain's rooms direction and its research (#1363, 2026-12-04: comment 7403115566 and the research comment; report uncommitted) | **Absorb** the naming and the mapping (S2b-D13), the candidate rooms (F66) and the full-access rule (section 3). **Defer** the rest | Nothing in the research changes a 2b decision or test. It confirms two 2b choices: rooms addressed by identity (the band opens existing surfaces; quarters open through `navigate`), and no visit or presence signal in the band (recommendation 2: one standing access policy, no alert per visit). Recommendations 1, 5 and 7 inform slice 3's destination model; 4 belongs with AD-1392; 2 is its own item (standing orders and an access log); 6, 8 and 9 are candidate follow-ups. |
 | `reference-projects.md` (AG-UI *never*, MCP Apps overdue) | **Considered, deferred** | Not about navigation or layout. No row updated. |
 
-**Blind spots named:** the `tl` indicator corner (R3); the unfixtured hearing state in the #1369 spec (F33, 5.5); the band during global chat (spec 3); a room that fills the viewport (F31); Settings over the band (F30); the camera indicator's corner (F32); one Escape in the Navigate list also reaching a room menu or Ship's Records (section 8); the stage tabs' size (F67).
+**Blind spots named:** the `tl` indicator corner (R3); the unfixtured hearing state in the #1369 spec (F33, 5.5); the band during global chat (spec 3); a room that fills the viewport (F31); Settings over the band (F30); the camera indicator's corner (F32); one Escape in the Navigate list also reaching a room menu or Ship's Records (section 8); the stage tabs' size (F67); the bottom corners (F68); a block taller than the space below it (`MIN_CLEARED_HEIGHT`); the stored position after a resize (section 8).
 
 ---
 
@@ -650,6 +667,7 @@ Subject without `AD-`/`BF-` and without close, fix or resolve, for example: `HXI
 | R3 | `tl` indicator over the Navigate list | Report-only screenshot. The block stays on top, and the list stays reachable by keyboard. |
 | R4 | The expanded intent surface grows into the band at 390 px with a long conversation | Spec 3 uses one long line, not a long history. A failure there is a finding. |
 | R5 | Screen readers and touch were not tested | Not claimed. |
+| R6 | A bottom-corner block still covers the Bridge's last rows and the quarters' lower part | Not worse than before 2b. F68. |
 
 ---
 
@@ -703,7 +721,9 @@ WebSearch "WAI-ARIA APG disclosure navigation ..."         (sources in section 2
          rg -i "name: ['\"/]\^?(settings|work|knowledge|conversations|navigate|crew)\b" ui/src;
          rg "name: /?\^?(Settings|Work|Knowledge|Conversations|Navigate|Crew)\b|getByText\(['\"](Settings|...)['\"]|getByRole\('navigation'" ui/e2e
   FOUND: none for Crew; Work only in AgentProfilePanel.test:90, avatarPlacement:140, escapeTabs.ad1308s2:155,156,244,
-         ProfileLessonsTab:231 (none renders IntentSurface); ui/e2e none
+         ProfileLessonsTab:231, WorkStateReconciliation.issue1375:695,816,861,878 ("Work odd...", "Work items"...) and
+         ProfileWorkTab.test:125 ("Crew Health Check") (none renders IntentSurface or the band; the last two were missing
+         from the 2026-12-02 and 12-04 lists and were found by the M0 re-run on 2026-12-04); ui/e2e none
   HOLDS: yes (renaming the label to Conversations breaks no query; the testid is kept)
 2 CLAIM: no test pins the docked top of the Ward Room or Personnel
   RUN:   rg "style\.top|toHaveStyle\(\{[^}]*\btop\b" (*.test.tsx)
@@ -752,6 +772,10 @@ WebSearch "WAI-ARIA APG disclosure navigation ..."         (sources in section 2
   RUN:   rg "getByTitle\('Crew Collaboration|Crew Collaboration —" ui (excl. node_modules), with run 1's first pattern
   FOUND: IntentSurface.tsx:1026 (the source) only
   HOLDS: yes (the new title breaks no query)
+13 CLAIM: only HearingStatus publishes the indicator rect, from one mount
+   RUN:   Grep publishIndicatorRect|useIndicatorRect|getIndicatorRect|clearanceBelow ui/src; Grep <HearingStatus ui/src (non-test)
+   FOUND: HearingStatus.tsx, BridgePanel.tsx, AgentProfilePanel.tsx, indicatorInset.ts, roomPlacement.ts and three tests; the mount is App.tsx:155 only
+   HOLDS: yes (the Architect's ruling of 2026-12-04; the check re-runs at M0 for the files that exist by then)
 ```
 
 ### Drift (2b-specific; the shared table is 2a section 25a)
