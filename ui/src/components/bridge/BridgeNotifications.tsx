@@ -8,6 +8,7 @@ import { navigate } from '../../navigation/navigate';
 import { fetchNotificationContext } from '../sidebar/threadApi';
 import { hostAgentId } from '../chats/chatFilters';
 import { DEPT_COLORS } from './BridgeCards';
+import { Button } from '../ui/Button';
 
 export const TYPE_COLORS: Record<string, string> = {
   info: '#5090d0',
@@ -80,6 +81,11 @@ function preClearFailure(status: number | null, creating: boolean): string {
   if (creating && status === 404) return 'This offer has lapsed; the next decision of this class offers it again.';
   return status === null ? 'Pre-clear failed. Retry to try again.' : `Pre-clear failed (${status}). Retry to try again.`;
 }
+
+const CARD_SECONDARY: React.CSSProperties = {
+  marginTop: 6, marginRight: 8, padding: '3px 8px', fontSize: 10, color: '#bbb',
+  background: 'transparent', border: '1px solid #666680', borderRadius: 4, cursor: 'pointer',
+};
 
 export function NotificationCard({ notification }: { notification: NotificationView }) {
   const borderColor = TYPE_COLORS[notification.notification_type] || '#5090d0';
@@ -251,13 +257,11 @@ export function NotificationCard({ notification }: { notification: NotificationV
       onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'rgba(255,255,255,0.08)'; }}
       onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = isUnread ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.02)'; }}
     >
-      <button
-        type="button"
+      <Button
         onClick={handleOpen}
-        disabled={loading}
+        pending={loading}
         aria-label={`Open room context: ${notification.title}`}
-        aria-busy={loading}
-        style={{ display: 'block', width: '100%', border: 0, padding: 0, background: 'transparent', textAlign: 'left', font: 'inherit', cursor: loading ? 'wait' : 'pointer', overflowWrap: 'anywhere' }}
+        style={{ display: 'block', width: '100%', cursor: 'pointer', overflowWrap: 'anywhere' }}
       >
       <div style={{
         fontSize: 11,
@@ -289,18 +293,17 @@ export function NotificationCard({ notification }: { notification: NotificationV
         <span style={{ color: '#444' }}>{'\u00B7'}</span>
         <span>{formatRelativeTime(notification.created_at)}</span>
       </div>
-      </button>
+      </Button>
       {(loading || message) && (
         <div role="status" style={{ marginTop: 6, fontSize: 11, color: '#bbb', overflowWrap: 'anywhere' }}>
           {loading ? 'Opening room context...' : message}
         </div>
       )}
       {offerId !== null && preClear.recordId === undefined && preClear.state !== 'undone' && (
-        <button
-          type="button"
+        <Button
           data-testid="notification-pre-clear"
           onClick={handlePreClear}
-          disabled={preClear.state === 'busy'}
+          pending={preClear.state === 'busy'}
           style={{
             marginTop: 6,
             marginRight: 8,
@@ -314,7 +317,7 @@ export function NotificationCard({ notification }: { notification: NotificationV
             color: '#f0b060',
             fontSize: 10,
             fontWeight: 600,
-            cursor: preClear.state === 'busy' ? 'wait' : 'pointer',
+            cursor: 'pointer',
           }}
         >
           <svg width={11} height={11} viewBox="0 0 24 24" fill="none"
@@ -325,18 +328,17 @@ export function NotificationCard({ notification }: { notification: NotificationV
             <path d="M3 3l18 18" />
           </svg>
           Pre-clear
-        </button>
+        </Button>
       )}
       {preClear.recordId !== undefined && preClear.state !== 'undone' && (
-        <button
-          type="button"
+        <Button
           data-testid="notification-pre-clear-undo"
           onClick={handleUndoPreClear}
-          disabled={preClear.state === 'busy'}
-          style={{ marginTop: 6, marginRight: 8, color: '#bbb', background: 'transparent', border: '1px solid #666680', borderRadius: 4, cursor: preClear.state === 'busy' ? 'wait' : 'pointer' }}
+          pending={preClear.state === 'busy'}
+          style={CARD_SECONDARY}
         >
           Undo pre-clearance
-        </button>
+        </Button>
       )}
       {preClear.text && (
         <div role="status" data-testid="notification-pre-clear-status" style={{ marginTop: 6, fontSize: 11, color: '#bbb', overflowWrap: 'anywhere' }}>
@@ -344,18 +346,17 @@ export function NotificationCard({ notification }: { notification: NotificationV
         </div>
       )}
       {isUnread && (
-        <button type="button" onClick={handleAck} style={{ marginTop: 6, marginRight: 8, color: '#bbb', background: 'transparent', border: '1px solid #666680', borderRadius: 4, cursor: 'pointer' }}>
+        <Button onClick={handleAck} style={CARD_SECONDARY}>
           Mark read
-        </button>
+        </Button>
       )}
       {message?.includes('unavailable') || message?.includes('cancelled') ? (
-        <button type="button" onClick={handleOpen} disabled={loading} style={{ marginTop: 6, marginRight: 8, color: '#bbb', background: 'transparent', border: '1px solid #666680', borderRadius: 4, cursor: 'pointer' }}>
+        <Button onClick={handleOpen} pending={loading} style={CARD_SECONDARY}>
           Retry opening context
-        </button>
+        </Button>
       ) : null}
       {acceptLabel && (
-        <button
-          type="button"
+        <Button
           data-testid="notification-accept"
           onClick={handleAccept}
           style={{
@@ -379,7 +380,7 @@ export function NotificationCard({ notification }: { notification: NotificationV
             <path d="M20 6 9 17l-5-5" />
           </svg>
           {acceptLabel}
-        </button>
+        </Button>
       )}    </div>
   );
 }

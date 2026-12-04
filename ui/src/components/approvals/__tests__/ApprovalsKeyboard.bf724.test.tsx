@@ -514,10 +514,10 @@ describe('BF-724 the visual language is unchanged', () => {
     }
 
     /* The row is the one converted control that restates its width, because a
-     * `div` filled its parent for free. This app sets no global
-     * `box-sizing: border-box`, so `width: 100%` without the override would add
-     * the 6px side padding on top of the 100% and render the row 12px wider
-     * than the div it replaced. */
+     * `div` filled its parent for free. The app sets `box-sizing: border-box`
+     * globally (`index.html:14`), so the padding stays inside the 100%; jsdom
+     * does not load that stylesheet, so the inline `boxSizing` is what this
+     * test can see. */
     const row = screen.getByTestId('bridge-approval-row');
     expect(row.style.width).toBe('100%');
     expect(row.style.boxSizing).toBe('border-box');

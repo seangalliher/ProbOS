@@ -2,11 +2,14 @@ import { ChevronDown, ChevronRight } from '../icons/Glyphs';
 import { ApprovalRefreshGlyph } from '../skill/SkillRequestPanel';
 import { resourceMessage } from '../../utils/resourceState';
 import type { FaultDetail, FaultReports, FaultSummary } from '../../hooks/useFaultReports';
+import { Button } from '../ui/Button';
+import { Disclosure } from '../ui/Disclosure';
+import { IconButton } from '../ui/IconButton';
 
 const BUTTON: React.CSSProperties = {
-  appearance: 'none', background: 'none', border: '1px solid rgba(255,255,255,0.15)',
-  borderRadius: 3, padding: '6px 8px', color: '#c8cee0', font: 'inherit',
-  textAlign: 'left', cursor: 'pointer', overflowWrap: 'anywhere',
+  border: '1px solid rgba(255,255,255,0.15)',
+  borderRadius: 3, padding: '6px 8px', color: '#c8cee0',
+  cursor: 'pointer', overflowWrap: 'anywhere',
 };
 const EVIDENCE: React.CSSProperties = {
   whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '4px 0 10px',
@@ -61,10 +64,10 @@ export function BridgeFaults({ reports }: { reports: FaultReports }): React.Reac
         {resource.refreshing && ' Refreshing.'}
         {reports.paused && ' Automatic refresh paused.'}
       </div>
-      <button type="button" data-hxi-focus="" aria-label="Refresh fault reports"
-        title="Refresh fault reports" onClick={reports.refresh} style={BUTTON}>
+      <IconButton label="Refresh fault reports" title="Refresh fault reports"
+        onClick={reports.refresh} style={BUTTON}>
         <ApprovalRefreshGlyph />
-      </button>
+      </IconButton>
     </div>
     {page?.faults.map(row => {
       const expanded = row.id === selectedId;
@@ -73,12 +76,12 @@ export function BridgeFaults({ reports }: { reports: FaultReports }): React.Reac
       const linked = evidence ?? row;
       return <article key={row.id} data-fault-id={row.id}
         style={{ borderTop: '1px solid rgba(255,255,255,0.08)', padding: '8px 0', minWidth: 0 }}>
-        <button type="button" data-hxi-focus="" aria-expanded={expanded}
-          aria-controls={`fault-detail-${row.id}`} onClick={() => reports.select(row.id)}
+        <Disclosure expanded={expanded} onToggle={() => reports.select(row.id)}
+          controls={`fault-detail-${row.id}`}
           style={{ ...BUTTON, display: 'flex', gap: 6, alignItems: 'baseline', width: '100%' }}>
           <span aria-hidden="true">{expanded ? <ChevronDown size={10} /> : <ChevronRight size={10} />}</span>
           <span>{row.summary}</span>
-        </button>
+        </Disclosure>
         <div style={{ padding: '6px 8px', overflowWrap: 'anywhere' }}>
           {expanded && evidence && !detailKnown && <span>Last-known link: </span>}
           <IssueLink fault={linked} />
@@ -96,13 +99,13 @@ export function BridgeFaults({ reports }: { reports: FaultReports }): React.Reac
     })}
     {page && page.total > 0 && <nav aria-label="Fault pages"
       style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 0' }}>
-      <button type="button" data-hxi-focus="" onClick={reports.previousPage}
-        disabled={!known || page.offset === 0} style={BUTTON}>Previous faults</button>
+      <Button onClick={reports.previousPage}
+        disabled={!known || page.offset === 0} style={BUTTON}>Previous faults</Button>
       <span>{page.faults.length > 0
         ? `${page.offset + 1}–${page.offset + page.faults.length} of ${page.total}`
         : `Page no longer populated; locating ${page.total} current records.`}</span>
-      <button type="button" data-hxi-focus="" onClick={reports.nextPage}
-        disabled={!known || page.offset + page.limit >= page.total} style={BUTTON}>Next faults</button>
+      <Button onClick={reports.nextPage}
+        disabled={!known || page.offset + page.limit >= page.total} style={BUTTON}>Next faults</Button>
     </nav>}
   </div>;
 }

@@ -140,10 +140,12 @@ function StationActionRow({ action, accent }: { action: StationAction; accent: s
    * approvals route operable and left this; it is the same defect, wider.
    *
    * `Button` strips what the UA adds and a div never had. `boxSizing` is
-   * explicit because this app has no global border-box: `width:100%` plus the
-   * 6px side padding would otherwise render 12px wider than the div it
-   * replaces. The accessible name is built from the label rather than left to
-   * content, so the count badge is not read as part of the destination. */
+   * explicit although the app sets border-box globally (`index.html:14`): jsdom
+   * does not load that stylesheet, so the inline value is what the unit tests
+   * can see. `width:100%` plus the 6px side padding stays inside the 100%, as it
+   * did for the div it replaces. The accessible name is built from the label
+   * rather than left to content, so the count badge is not read as part of the
+   * destination. */
   const countLabel =
     typeof action.count === 'number' && action.count > 0 ? ` (${action.count})` : '';
   return (
@@ -213,10 +215,10 @@ function ApprovalRow({ approval, onOpen }: { approval: PendingApproval; onOpen: 
         flexDirection: 'column' as const,
         gap: 2,
         // A block-level `div` filled its parent; `width: 100%` restates that
-        // for the button. There is no global `box-sizing: border-box` in this
-        // app, so without the override the 6px side padding would be ADDED to
-        // the 100% and the row would render 12px wider than the div it
-        // replaced — the markup change dragging the layout with it.
+        // for the button. The app sets `box-sizing: border-box` globally
+        // (`index.html:14`), so the 6px side padding stays inside the 100%.
+        // jsdom does not load that stylesheet, so the inline `boxSizing` below
+        // is what the unit tests can see.
         width: '100%',
         boxSizing: 'border-box' as const,
         padding: '5px 6px',

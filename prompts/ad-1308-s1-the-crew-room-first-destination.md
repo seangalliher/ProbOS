@@ -747,7 +747,7 @@ Notes from the M3 campaign. Row 4: 6.4-4 does not discriminate it, because the r
 | 18 | the VRM orb goes back to the direct initializer | 6.6-1, 6.6-4 | n/a |
 | 19 | the chat tab ignores `composerInputRef` | 6.4-1, 6.4-3 | spec 1 |
 | 20 | `navigate` returns `opened` without opening | 6.4-1, 6.4-2, 6.4-3, 6.4-5, 6.4-6, 6.4-7 | spec 1 |
-| 21 | the `App.tsx` deep-link effect is dropped | none (Vitest cannot see App's effect) | spec 2 |
+| 21 | the `App.tsx` deep-link effect is dropped | none (the selected Vitest cases do not assert App's crew-link effect) | spec 2 |
 | 22 | New chat with one agent opens an empty thread of the host | 6.4-7 only | n/a |
 | 23 | the palette memo's dependency list drops the roster | 6.7-4 | n/a |
 
