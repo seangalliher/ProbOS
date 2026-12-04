@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxrandr2 libgbm1 libxkbcommon0 libpango-1.0-0 libcairo2 \
         libasound2 libatspi2.0-0 \
         # WeasyPrint / cairo / fontconfig
-        libpangocairo-1.0-0 libpangoft2-1.0-0 fonts-liberation \
+        libpangocairo-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \
         # build/runtime convenience
         ca-certificates curl tini \
     && rm -rf /var/lib/apt/lists/*

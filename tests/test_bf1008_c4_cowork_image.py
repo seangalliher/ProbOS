@@ -9,7 +9,11 @@ What it guards:
   standard-library-only module level, the pin reader ``read_pins`` and the runner ``run``, which prints one line per
   check, warning and probe and the total line last;
 - the docs pointers: the Dockerfile, the README and ``requirements.txt`` name the smoke script, and the README gives
-  its run line.
+  its run line;
+- the cohort's pins: each package in ``FIRST_PATCHED`` is pinned at or above the first release whose advisories
+  GitHub reports as patched (#1905 F16);
+- the image's system libraries: the Dockerfile's apt layer installs ``libharfbuzz-subset0``, without which WeasyPrint
+  70.0 logs a WARNING and subsets fonts with fontTools (#1905 C4, R1).
 
 Nothing here needs Docker. The smoke script is loaded by path and its runner is driven with planted checks; the
 checks themselves run only inside the built image (the workflow, or the slow test in
@@ -36,6 +40,7 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COWORK_DIR = REPO_ROOT / "docker" / "cowork-base"
@@ -53,6 +58,13 @@ SMOKE_RUN = [
     "probos/cowork-base:ci", "python", "/smoke/cowork_smoke.py",
     "|", "tee", "$RUNNER_TEMP/cowork-smoke.log",
 ]
+# The first patched version of the open alerts on docker/cowork-base/requirements.txt, read 2026-12-04 13:18Z
+# (#1905 C4). Each pin slice adds its package; a pin below its floor reopens alerts.
+FIRST_PATCHED = {"weasyprint": "70.0"}
+# WeasyPrint 70.0 logs a WARNING and subsets fonts with fontTools when this library is absent (#1905 C4, R1).
+HARFBUZZ_SUBSET = "libharfbuzz-subset0"
+APT_INSTALL = "RUN apt-get update && apt-get install -y --no-install-recommends \\"
+APT_END = "&& rm -rf /var/lib/apt/lists/*"
 
 Registry = tuple[tuple[str, Callable[[], None]], ...]
 
@@ -261,6 +273,48 @@ def test_run_refuses_an_empty_registry(smoke: ModuleType) -> None:
         smoke.run((), (), out)
 
     assert out.getvalue() == ""
+
+
+# -- F: the pin floors ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("package", list(FIRST_PATCHED))
+def test_the_cohort_is_at_or_above_the_first_patched_version(smoke: ModuleType, package: str) -> None:
+    pins = {
+        canonicalize_name(k): v
+        for k, v in smoke.read_pins((COWORK_DIR / "requirements.txt").read_text(encoding="utf-8")).items()
+    }
+
+    assert package in pins, (
+        f"expected {package} to be pinned in docker/cowork-base/requirements.txt, found only {sorted(pins)}"
+    )
+    assert Version(pins[package]) >= Version(FIRST_PATCHED[package]), (
+        f"expected {package} at or above its first patched version {FIRST_PATCHED[package]}, "
+        f"found {package}=={pins[package]}"
+    )
+
+
+# -- H: the image's system libraries --------------------------------------------------------------------------------
+
+
+def test_the_image_installs_harfbuzz_subset_for_weasyprint() -> None:
+    lines = [line.strip() for line in (COWORK_DIR / "Dockerfile").read_text(encoding="utf-8").splitlines()]
+    start = lines.index(APT_INSTALL)
+    end = lines.index(APT_END)
+    holders = [i for i, line in enumerate(lines) if HARFBUZZ_SUBSET in line.split()]
+
+    assert len(holders) == 1, (
+        f"expected {HARFBUZZ_SUBSET} named on exactly one Dockerfile line (WeasyPrint 70.0 logs a WARNING without it), "
+        f"found it on {len(holders)} lines"
+    )
+    assert start < holders[0] < end, (
+        f"expected {HARFBUZZ_SUBSET} inside the apt-get install layer, lines {start + 1} to {end + 1} "
+        f"(WeasyPrint 70.0 logs a WARNING without it), found it on line {holders[0] + 1}"
+    )
+    assert not lines[holders[0]].startswith("#"), (
+        f"expected {HARFBUZZ_SUBSET} on an install line (WeasyPrint 70.0 logs a WARNING without it), "
+        f"found it on a comment line: {lines[holders[0]]!r}"
+    )
 
 
 # -- W: the workflow ------------------------------------------------------------------------------------------------
