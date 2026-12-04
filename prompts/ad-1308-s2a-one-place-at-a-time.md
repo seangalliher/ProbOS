@@ -1,0 +1,1143 @@
+# AD-1308 slice 2a: one place at a time (the shared host, Escape, focus return and the room's address)
+
+**One line.** Add one presentation host: a rule table in one pure module, installed once by `App`. When a navigation surface opens, it closes the others that would sit on top of it. The crew room is minimized, never discarded, and the #1373 order "open the room, then close the Bridge" holds by construction. Escape closes the crew room unless an inner layer took the key. A room opened with no surviving opener returns focus to the Conversations control. The address bar follows the crew room, and a **Copy link** control copies it.
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — refreshed against AD-1202 slices 1a and 1b and AD-1308 slice 1 as merged (`1dda87fb`): anchors, section 4.7, M0, the spec setup, the known issue-1369 failure (M4's exit and acceptance 4 now allow it) and the orchestration pointers; no decision, milestone split, test count or mutation row changed. Changes listed in section 25b.
+
+| | |
+|---|---|
+| Issue | #1363 (AD-1308), program #1360 (AD-1307). The PR says `Refs #1363.` and closes nothing (2b and slice 3 remain). |
+| Status | **Ready to build.** Its predecessors have merged: AD-1202 slice 1a (`54505c33`, #2036), AD-1308 slice 1 (`fc3a7d3c`, #2038) and AD-1202 slice 1b (`bdf03fbe`, #2041). M0 (section 13) is a drift check against `1dda87fb` that fails closed. |
+| Verified against | Re-verified 2026-12-03 at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` (main after #2036, #2037 = BF-1037 `cf87ede8`, #2038, #2041 and the Python-only #2039 and #2042; `git diff --stat bdf03fbe 1dda87fb -- ui` is empty), with 1a merged at `54505c33`, slice 1 at `fc3a7d3c` and 1b at `bdf03fbe`. Every anchor in their files is now read from the built tree; every anchor that moved is in section 25b. First drafted at `b4e3e196db78e53abbb07233a68c34218100e87e`. |
+| Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, re-run 2026-12-03, from GitHub issue titles: 1658 issues, not truncated; next free AD-1420). No BF is filed. |
+| Sibling | `prompts/ad-1308-s2b-the-navigation-band.md` (the taxonomy, the top band, the roster's keyboard path, the room chrome). **2b builds on 2a; merge 2a first.** All slice-2 decisions are recorded once, here, in section 3. |
+| Estimated tests | **61 new Vitest cases** in 6 new files. Changed assertions: 2, in slice 1's files (section 5.5). **1 new isolated Playwright spec**: 6 tests x 3 viewports. 1 existing isolated spec step removed, with the reason recorded inline (`conversation-viewport.spec.ts:281`). |
+| Scope | UI only. No backend contract, no new dependency, no store field, no CSS file, no `localStorage` key. |
+
+---
+
+## 0. The slice (quotable for the PR and the issue)
+
+> AD-1308 slice 2a makes the HXI hold one place at a time. A host rule, one pure table installed once by `App`, watches the existing open flags:
+>
+> - When the crew room, Conversations (Chats), the crew roster, the Ward Room, Ship's Records or Settings opens, the others close. The crew room is minimized, so its orb keeps the conversation and its draft.
+> - The Bridge is the attention drawer. It stays beside a room on a screen at least 800 px wide, and it takes part in the one-at-a-time rule below that.
+> - Leaving the canvas for another stage closes the Bridge, so it no longer covers the Work Board.
+> - Two things are never closed by the host: Settings with unsaved edits, and a room with a call in progress.
+>
+> Escape now closes the crew room. The in-room menus, the avatar window, the artifact drawer and the Lessons delete confirmation each close first, on their own Escape. During a call, Escape does not close the room. A room opened from an orb or from a panel that has closed returns focus to the Conversations control.
+>
+> The address bar follows the crew room: `#view=crew&agent=<id>` while it is open, gone when it closes. Typing such a link into the address bar opens the room, and a stale link clears itself once the roster has loaded. **Copy link** in the room's title bar copies the address. It reports success only after the browser confirms, and otherwise shows the link to copy by hand.
+>
+> Not in 2a:
+> - the named navigation, the top-band overlaps, the roster's keyboard path and the room's small controls (2b);
+> - group-room links, a `tab` in the reference and versioned layout state (slice 3);
+> - the compact and mobile shells (slice 3).
+
+---
+
+## 1. Problem (anchors re-read at `1dda87fb`, with 1a, slice 1 and 1b merged)
+
+1. **Nothing closes anything.** Each opener sets only its own flag:
+   - `openCrewManifest` (`store/useStore.ts:1930-1931`), `openChats` (`:2009`), `openKnowledgeBrowser` (`:2140-2141`), `openWardRoom` (`:2510-2511`);
+   - `openSettings` (`store/useSettingsStore.ts:159-163`);
+   - the Bridge toggle (`IntentSurface.tsx:1009`, passed to 1a's `BridgeLauncher`, `bridge/BridgeLauncher.tsx:26`), `AgentTooltip.tsx:186`, `glass/GlassTaskCard.tsx:56`;
+   - the room (`openAgentProfile` / `openGroupChatThread`, `useStore.ts:1906-1922`; slice 1 routed every caller through `navigate`, `navigation/navigate.ts:5-7`, and pinned it with `navigation/__tests__/singleEntry.guard.ad1308.test.ts`).
+
+   The z-layers overlap. The room is z 27 (`z.room`, `ui/tokens.ts:30`), the Bridge 26, the roster 25 at `{x:60,y:60}` with width 360 (`CrewRosterPanel.tsx:62,107-113`, so it lies under a room at its default `{100,100}`), Chats 30, Settings 30 at `inset: 0`, and the docked Ward Room 20 at the left, 420 px wide (`wardroom/WardRoomPanel.tsx:250-257`). Observed consequences:
+   - 1a F9: the Communications and Operations Expand controls do not close the Bridge, and at 390 px the Ward Room opens under the full-width Bridge (`stations.tsx:99-102,154`; `BridgePanel.tsx:352-355`, 380 px with `maxWidth: '100vw'`).
+   - B3-1: the Bridge covers the Work Board's Quick Create after Operations Expand.
+   - B3-4: panels leave the previous ones open.
+2. **The crew room cannot take Escape (F18).** Three in-room menus close on **bubble-phase document** listeners: the mic menu (`ProfileChatTab.tsx:685-692`), the screen-share menu (`:706-713`) and the call menu (`profile/CallMenu.tsx:76-81`). React's root listener runs before them, so a room-level Escape would close the room together with the menu. Slice 1 therefore set `closeOnEscape: false` (`AgentProfilePanel.tsx:384`). A fourth layer, the avatar window, is portalled out of the room's DOM. React still bubbles its keys to the room (`profile/CrewAvatarPopout.tsx:217-231`, `role="dialog"`), and it has no Escape handler.
+3. **No return anchor (F19).** An orb click has no focusable opener. Chats (`ChatsPanel.tsx:375-377`) and New chat (`NewChatModal.tsx:46-50`) unmount as the room opens. Under the host, the roster will too. Closing the room then leaves focus on `body`.
+4. **The address does not follow the room (F20).** `#view=crew&agent=<id>` stays after the room closes, so a reload reopens it. The hash is read only at boot (`App.tsx:93-95`, and slice 1's crew reader at `:99`). There is no `hashchange` listener and no `replaceState` call in `ui/src` (absence 2).
+5. **No way to copy a room's address (F21).** The UI shows only the first 8 characters of an agent id (`ProfileInfoTab.tsx:191`).
+
+---
+
+## 2. Solution
+
+The smallest design that settles 2a:
+
+- **`ui/src/navigation/host.ts`**, pure and dependency-injected in the shape of `deepLinkView.ts:13-23`:
+  - `viewOf(state, settings)` reduces both stores to a `HostView`;
+  - `surfacesToClose(prev, next, viewportWidth)` is the whole rule;
+  - `installShellHost(deps)` subscribes to both stores and runs the closures.
+
+  `App` installs it once, so a component test that renders one panel never meets the host (absence 4).
+- **`ui/src/navigation/roomUrl.ts`**: pure hash helpers (`crewHash`, `buildCrewRoomLink`), `installRoomUrlSync` (follow the crew room with `history.replaceState`) and `installHashNavigation` (apply a typed link on `hashchange`).
+- **`ui/src/components/ui/clipboard.ts`**: `copyText(text): Promise<boolean>`, true only when the browser confirmed the write.
+- **The room** (`AgentProfilePanel.tsx`, as slice 1 leaves it):
+  - `closeOnEscape` becomes `!roomInMeeting`;
+  - `fallbackFocus` targets the Conversations control;
+  - a **Copy link** `IconButton` (1a) and a status row are added.
+- **The three document listeners** register in the capture phase and call `preventDefault()` when they close their menu, so the room's Escape sees `defaultPrevented` (1a section 4.7). The avatar window gets its own Escape handler.
+- **`IntentSurface.tsx`**: the Crew pill gets `id={CONVERSATIONS_LAUNCHER_ID}`. 2b moves that id to the Conversations item of the navigation band.
+
+Heavier designs rejected:
+
+| Rejected | What it would add | Why 2a does not need it |
+|---|---|---|
+| A navigation slice in the store (current surface, a stack, history) | A new store field, persistence and reset questions | #1363: "do not create a new state store". The open flags already are the state. The host only needs their transitions. |
+| Routing every opener through `navigate` and applying the rule there | About 20 call-site migrations, in `stations.tsx` (changed by 1a), `deepLinkView.ts`, `AgentTooltip`, `GlassTaskCard`, the palette and the launcher | A subscription sees every opener, legacy ones included, and touches none of them. The one case a subscription cannot tell apart, an automatic stage change, is named and handled (`ViewSwitcher.tsx:15-19`, S2-D3). |
+| A geometry-based rule (close only what actually overlaps) | Measuring every open surface's rect after each commit | Not testable in jsdom, and less predictable for the Captain. One width threshold (800 px = 380 Bridge + 420 room) gives the same result for the Bridge, the only drawer that can sit beside a room. |
+| Converting every panel to the host (Personnel, Metrics, Notebooks, Explorer, the Locker, MCP, the workstations, the game, Approvals) | 9 more rows, and closing surfaces that hold documents | #1363 "No one-shot mass conversion". `closeWorkstation` discards its document (`useStore.ts:2013`). Slice 3 converts the rest, each with its own rule. |
+| A `tab` field in `DestinationRef` | A store field and pending-intent semantics for the asynchronous Lessons tab | No 2a or 2b consumer. The room keeps its tab across a close (slice 1 problem 4). S2-D11. |
+| Pushing history entries for rooms | Back-button semantics across surfaces | "Navigation history" is presentation state that #1363 slice 3 owns. `replaceState` keeps Back as it is today. |
+
+---
+
+## 3. Decisions (all of slice 2; the orchestrator records them on #1363 as "decided by the Architect")
+
+| # | Decision | Reason |
+|---|---|---|
+| S2-D1 | **The host is a rule table in one pure module, `navigation/host.ts`, installed once by `App`.** It is not a state in the store and not a call-site migration. | Section 2. Only transitions matter, and the flags already exist. Installing it in `App` keeps every component test outside it (absence 4). |
+| S2-D2 | **The slot.** At most one of these is open: the crew room, Conversations (`chatsOpen`), Crew (`crewManifestOpen`), the Ward Room (`wardRoomOpen`), Knowledge (`knowledgeBrowserOpen`) and Settings (`useSettingsStore.open`). The Bridge joins the slot only below 800 px. When exactly one slot surface opens, the host closes every other open slot surface, with two exceptions: Settings while it holds unsaved edits (`draftCount > 0`), and the room while a call is live in it. If zero or two or more open in one update, the host does nothing. | These are the "room, Bridge and navigation surfaces" of #1363 slice 2. They all sit left or centre and overlap one another (problem 1). The exceptions protect work: reopening Settings resets the draft (`useSettingsStore.ts:163-166`), and closing the room unmounts the call surface. The "two at once" rule keeps every test that seeds several flags in one `setState` untouched. |
+| S2-D3 | **The stage rule.** When `mainViewer` changes while the Bridge is open, the Bridge closes, at any width. One exception: `kanban` to `work` when there are no builds, because that is `ViewSwitcher`'s automatic fallback (`ViewSwitcher.tsx:15-19`), not the Captain's choice. The stage never closes a slot surface. | B3-1: the Bridge covers the Work Board's Quick Create. A room opened by the Work Board's "Open conversation" stays over the board, as today. |
+| S2-D4 | **The room is minimized (`minimizeAgentProfile`, `useStore.ts:2243-2255`), not closed.** | The orb keeps its conversation ring and unread pulse (`canvas/agents.tsx:270,297`). Drafts live in the store (`chatDrafts` and `composerDrafts`, `useStore.ts:683-684`), so nothing typed is lost. A group room loses its override, as minimize already does. It reopens from Conversations. |
+| S2-D5 | **The #1373 order holds by construction.** The host reacts only to a committed open flag or room identity. It never reacts to `notificationNavigation`, and it never writes `notificationNavigation`, `activeThreadId`, `chatThreads` or drafts. | The pending notification open is cancelled by the source observer and the store subscription (`BridgeNotifications.tsx:139-160`). Both are disconnected before the room opens (`:168-169`). The room opens at `:201` (`navigate`). The host closes the Bridge, below 800 px only, inside that same synchronous call, before `:202-208` writes the navigation record. Test 6.5 and mutations 4 and 5 pin it. |
+| S2-D6 | **Escape closes the crew room unless an inner layer took it.** The three document listeners register with `capture: true` and call `preventDefault()` on the Escape that closes their menu. The avatar window handles its own Escape (`preventDefault`, `stopPropagation`, `onClose`). The already-correct React handlers stay as they are (`AddParticipantPopover.tsx:103-105`, `GroupChatHeader.tsx:147`, `ArtifactDrawer.tsx:321-326`, `LessonRecordings.tsx:286-290`). While a call is live, `closeOnEscape` is false. Escape in the composer closes the room, and the draft is kept. | A capture listener on `document` runs before React's root listener. 1a's hook ignores a `defaultPrevented` Escape (1a section 4.7). This is the innermost-layer-first rule of nested dismissable layers, with no new dependency. During a call an accidental Escape must not drop the call surface. |
+| S2-D7 | **Focus return.** The room keeps 1a's "return to the opener" rule. When the opener is gone, focus goes to the Conversations control (`id="hxi-conversations"`): the Crew pill in 2a, and the Conversations item of the band in 2b. If that control is not rendered (the pill hides during global chat until 2b), nothing is focused. | APG dialog guidance: return to an element that "supports the logical workflow". A room is a conversation, and Conversations is where the Captain picks the next one. |
+| S2-D8 | **URL contract.** | |
+| | - **Open and close.** While a crew room (no thread override) is open, the hash carries `view=crew&agent=<id>`, written with `history.replaceState`. On close, and on switching to a group room, the host removes `view` and `agent`, but only when `view` is `crew`. | `replaceState` fires no `hashchange` and adds no history entry, so Back is unchanged. |
+| | - **Other segments.** Every other segment, `desktop` and `compact` included, is kept verbatim and in order. | Keeps F15 out of reach. |
+| | - **Typed links.** On `hashchange`, the legacy reader and the crew reader both run. A typed crew link opens a known agent at once. | |
+| | - **Reload.** Unchanged from slice 1: the link waits for the roster. | |
+| | - **Stale links (F20).** When the crew reader decides `unknown_agent`, the crew keys are removed. | |
+| | - **Ids that cannot be linked.** An id that fails slice 1's link rule, or that contains `compact` or `desktop` (any case), is never written, and Copy link is not offered for it. | `entryRoute.ts:9-11` would reroute the shell on reload (F15, slice 3). |
+| S2-D9 | **A room link is `<origin><pathname>#view=crew&agent=<encoded id>`.** It is copied with the room's **Copy link** control (1:1 rooms only). Success is shown ("Link copied", 1.5 s, `role="status"`) only after `writeText` resolves. When the clipboard is unavailable (not a secure context, as on a LAN `http` address) or refuses, a read-only, selected field shows the link and says "Press Ctrl+C to copy". | It is a presentation link to an identity, not a capability. It grants nothing the opener's HXI could not already reach. No server-side link is needed, so no backend ask. The success rule is #1360's "no celebration of unverified success". `ConnectPhoneCard.tsx:70-72` breaks it (F28). |
+| S2-D10 | **No group-room link in slice 2.** A `room` reference opens as given (S1-D2). A pasted stale thread id would open an empty room. | Slice 3, with a thread-existence check (F29). |
+| S2-D11 | **No `tab` in `DestinationRef` in slice 2.** This revises S1-D1's plan. | No slice-2 consumer. A tab reference needs a store field and pending intent for the Lessons tab, which appears asynchronously. The room already keeps its tab across a close. |
+| S2-D12 | **Versioned presentation state: the scheme is decided now and built with its first consumer, #1363 slice 3's "restored-layout migration".** Slice 2 writes no key. This revises S1-D5's "slice 2". The scheme: | Slice 2's only navigation state is the address (S2-D8). A helper with no consumer is an unused library (#1142 acceptance line 1). Recording the scheme now settles B4. |
+| | - **Key names.** `probos.<surface>.<name>.v<N>`. | |
+| | - **Values.** JSON, read through a per-key validator. A missing, unparsable or invalid value gives the default and never throws. | |
+| | - **Migration** is additive. When `.vN` is absent, read the legacy key, validate it, write `.vN` and leave the legacy key. A later cleanup slice removes legacy keys. | |
+| | - **Reset.** A presentation reset deletes only `probos.*.v*` and the listed legacy layout keys. It never touches `hxi_chat_history` or any user-content key. | |
+| S2-D13 | **The palette keeps listing every crew member** (S1-D4 stands). | "Direct access to the crew" (#1360). Open rooms are what Conversations lists. |
+| S2-D14 | **Taxonomy (built in 2b).** The destinations are **Crew**, **Conversations**, **Work**, **Knowledge** and **Settings**, plus the existing **BRIDGE** launcher as the attention destination at the top right: | #1363: "names distinguish crew, conversations, work, knowledge, attention and settings while retaining ship/department context". "Crew" is the issue's word and the ship's; "People" is dropped. Each destination opens a surface that exists today, so there is no new store and no unused registry. |
+| | - **Crew**: the roster, by department, with presence. A row opens that crew member's room. | |
+| | - **Conversations**: Chats, the 1:1 and group rooms. | |
+| | - **Work**: the Work Board stage. | |
+| | - **Knowledge**: Ship's Records. | |
+| | - **Settings**. | |
+| | Today's other panels stay where they are, in their Bridge stations and the palette: Personnel, Metrics, Notebooks, Explorer, System, the Locker, MCP, the workstations and the game. | |
+| S2-D15 | **First-run state (2b): unchanged.** The canvas with the orbs, nothing open, and the band showing the five names. A keyboard user reaches the band by Tab from the top of the page (it is the first `nav` landmark), moves between items with Tab, and opens one with Enter or Space. Below 900 px the five names fold into one **Navigate** disclosure. | The canvas is the home (#1360: keep the orbs). The APG disclosure-navigation pattern is the recommended site navigation; `role="menu"` is for composite widgets. |
+
+**Captain conditions.** None is met. Every decision is presentation, navigation or accessibility inside the #1360 direction. None weakens a control, widens an authority or touches the backend. None reverses a recorded Captain decision. **The one he is most likely to overrule is S2-D2's width rule for the Bridge** ("keep the Bridge open beside the room at every width" or "always close it"). It is one constant, `BRIDGE_SIDE_BY_SIDE_MIN_WIDTH`.
+
+---
+
+## 4. Contracts
+
+### 4.1 `ui/src/navigation/host.ts` (new)
+
+```ts
+type StoreHook = typeof import('../store/useStore').useStore;            // type-only, as deepLinkView.ts:16
+type SettingsHook = typeof import('../store/useSettingsStore').useSettingsStore;
+import type { HXIState } from '../store/useStore';
+import type { SettingsState } from '../store/useSettingsStore';
+import { resolveProfileThreadId } from '../components/profile/profileThreadResolution';
+
+export type HostSurface = 'room' | 'bridge' | 'conversations' | 'crew' | 'wardroom' | 'knowledge' | 'settings';
+export const HOST_SURFACES: readonly HostSurface[] =
+  ['room', 'bridge', 'conversations', 'crew', 'wardroom', 'knowledge', 'settings'];
+/** 380 px Bridge + 420 px room or docked Ward Room (S2-D2). */
+export const BRIDGE_SIDE_BY_SIDE_MIN_WIDTH = 800;
+/** The focus anchor for a room whose opener is gone (S2-D7). */
+export const CONVERSATIONS_LAUNCHER_ID = 'hxi-conversations';
+
+export interface HostView {
+  room: string | null;          // `${activeProfileAgent}\n${activeProfileThreadId ?? ''}`, or null when no room
+  roomInMeeting: boolean;
+  bridge: boolean; conversations: boolean; crew: boolean; wardroom: boolean; knowledge: boolean;
+  settings: boolean; settingsDraft: boolean;
+  stage: HXIState['mainViewer']; hasBuilds: boolean;
+}
+export function roomMeetingActive(state: Pick<HXIState,
+  'activeProfileAgent' | 'activeProfileThreadId' | 'threadIdByAgent' | 'chatThreads'>): boolean;
+export function viewOf(main: HXIState, settings: SettingsState): HostView;
+export function openedSurfaces(prev: HostView, next: HostView): HostSurface[];
+export function surfacesToClose(prev: HostView, next: HostView, viewportWidth: number): HostSurface[];
+export interface ShellHostDeps { store: StoreHook; settings: SettingsHook; viewportWidth: () => number }
+export function installShellHost(deps: ShellHostDeps): () => void;
+```
+
+| Function | Behaviour |
+|---|---|
+| `roomMeetingActive` | `false` when `activeProfileAgent` is null. Otherwise the thread is `resolveProfileThreadId(undefined, activeProfileThreadId, threadIdByAgent, activeProfileAgent)` (`profileThreadResolution.ts:12-18`), and the result is `metadata.meeting_active === true` on that thread in `chatThreads`. This is the same signal the call control reads (`ProfileChatTab.tsx:953-955`; `CallMenu active={meetingActive}` at `:2448-2449`). |
+| `viewOf` | Reads only the listed fields: `wardRoomOpen`, `chatsOpen`, `crewManifestOpen`, `knowledgeBrowserOpen`, `bridgeOpen`, `mainViewer`, `missionControlTasks?.length`, settings `open` and `draftCount`. |
+| `openedSurfaces` | Returns, in `HOST_SURFACES` order: each boolean surface that went from false to true, plus `room` when `next.room !== null && next.room !== prev.room`. |
+| `surfacesToClose` | 1. `opened = openedSurfaces(prev, next)`. |
+| | 2. If `opened.length === 1`: |
+| | - `slot` is `['room','conversations','crew','wardroom','knowledge','settings']`, plus `'bridge'` when `viewportWidth < BRIDGE_SIDE_BY_SIDE_MIN_WIDTH`. |
+| | - If `opened[0]` is in `slot`, close each other surface in `slot` that is open in `next`. Skip `settings` when `next.settingsDraft`, and skip `room` when `next.roomInMeeting`. |
+| | 3. Independently, the stage rule (S2-D3): if `next.stage !== prev.stage && next.bridge`, and not (`prev.stage === 'kanban' && next.stage === 'work' && !next.hasBuilds`), add `'bridge'`. |
+| | 4. Return the result deduplicated, in `HOST_SURFACES` order. |
+| `installShellHost` | Compute `prev = viewOf(...)` once. Subscribe to both stores. On each notification: compute `next`, then `toClose = surfacesToClose(prev, next, deps.viewportWidth())`, then **set `prev = next` before acting**, so nested notifications compare against the updated view. Then run each close: |
+| | - `room`: `minimizeAgentProfile()` |
+| | - `bridge`: `store.setState({ bridgeOpen: false })` |
+| | - `conversations`: `closeChats()` |
+| | - `crew`: `closeCrewManifest()` |
+| | - `wardroom`: `closeWardRoom()` |
+| | - `knowledge`: `closeKnowledgeBrowser()` |
+| | - `settings`: `settings.getState().closeSettings()` |
+| | It returns a cleanup that unsubscribes both. It never calls any other action and never writes any other field. |
+
+Head comment, like `deepLinkView.ts:1-11`: pure and dependency-injected; the table is the single source of the one-at-a-time rule; the #1373 order holds because the host only reacts to committed opens.
+
+### 4.2 `ui/src/navigation/roomUrl.ts` (new)
+
+```ts
+type StoreHook = typeof import('../store/useStore').useStore;
+import type { HXIState } from '../store/useStore';
+import type { DestinationOutcome } from './destinations';
+
+export function crewHash(hash: string, agentId: string | null): string;
+export function hashHasCrewView(hash: string): boolean;
+export function isLinkableCrewId(id: string): boolean;
+export function crewRoomIdOf(state: Pick<HXIState, 'activeProfileAgent' | 'activeProfileThreadId'>): string | null;
+export function buildCrewRoomLink(loc: { origin: string; pathname: string }, agentId: string): string | null;
+export interface UrlDeps {
+  location: { hash: string; pathname: string; search: string };
+  history: { state: unknown; replaceState(data: unknown, unused: string, url?: string): void };
+}
+export function writeHash(deps: UrlDeps, nextHash: string): void;
+export function installRoomUrlSync(deps: UrlDeps & { store: StoreHook }): () => void;
+export function installHashNavigation(deps: {
+  target: { addEventListener(t: 'hashchange', l: () => void): void; removeEventListener(t: 'hashchange', l: () => void): void };
+  location: { hash: string };
+  apply: (hash: string) => () => void;
+}): () => void;
+export function onCrewLinkOutcome(deps: UrlDeps): (outcome: DestinationOutcome) => void;
+```
+
+| Function | Behaviour |
+|---|---|
+| `crewHash` | Strip one leading `#` and split on `&`. Drop empty segments and every segment whose key (the text before the first `=`, lowercased) is `view` or `agent`, but only when `agentId` is non-null or the dropped `view` is `crew`. When `view` is not `crew` and `agentId` is null, return the input unchanged. When `agentId` is non-null, append `view=crew` and `agent=${encodeURIComponent(agentId)}`. Return `'#' + segments.join('&')`, or `''` when no segment remains. Bare segments such as `desktop` stay bare (no `=` added). |
+| `hashHasCrewView` | `new URLSearchParams(stripped).get('view')?.toLowerCase() === 'crew'`. |
+| `isLinkableCrewId` | `validCrewLinkId(id)` (section 4.3) and `!/compact\|desktop/i.test(id)` (F15). |
+| `crewRoomIdOf` | `activeProfileThreadId === null ? activeProfileAgent : null`. |
+| `buildCrewRoomLink` | `null` unless `isLinkableCrewId(agentId)`. Otherwise `${origin}${pathname}#view=crew&agent=${encodeURIComponent(agentId)}`. |
+| `writeHash` | If `nextHash` equals `location.hash`, or both are empty, do nothing. Otherwise `history.replaceState(history.state, '', pathname + search + nextHash)`. |
+| `installRoomUrlSync` | Track `prevId = crewRoomIdOf(initial)` and do **nothing** at install (the boot deep link must not be stripped before it decides). On each change of `crewRoomIdOf`: |
+| | - a linkable id: write `crewHash(location.hash, id)`; |
+| | - otherwise, when `hashHasCrewView(location.hash)`: write `crewHash(location.hash, null)`. |
+| | It returns the unsubscribe. |
+| `installHashNavigation` | On `hashchange`, call the previous `apply` cleanup, then `cleanup = apply(location.hash)`. It returns a function that removes the listener and calls the last cleanup. |
+| `onCrewLinkOutcome` | Returns `(o) => { if (o === 'unknown_agent' && hashHasCrewView(location.hash)) writeHash(deps, crewHash(location.hash, null)); }`. |
+
+### 4.3 `ui/src/navigation/destinations.ts` (slice 1's file, two additive changes)
+
+- Slice 1 built its id rule as the private `isAgentId` (`destinations.ts:71-74`: non-empty, at most 128 characters, equal to its `trim()`, free of `[\u0000-\u001f\u007f]`), called by `parseCrewDeepLink` at `:90`. Rename it to `export function validCrewLinkId(id: string): boolean` and update that one call (no other reference exists in `ui/`). Its behaviour does not change, and slice 1's tests 6.1-14 to 6.1-16 must pass unchanged.
+- `applyCrewDeepLink(hash, deps, onOutcome?: (outcome: DestinationOutcome) => void)` calls `onOutcome` exactly once, with `openDestination`'s result, whenever it decides: at once (`:104-106`), or in the deferred microtask (`:114-116`, only while `phase === 'decided'`). It is never called when parsing gives `null` or when the cleanup ran first. Slice 1's tests 6.1-19 to 6.1-24 pass unchanged, because they omit the argument.
+
+### 4.4 `ui/src/components/ui/clipboard.ts` (new)
+
+```ts
+/** True only when the browser confirmed the write (#1360: no unverified success). */
+export async function copyText(text: string): Promise<boolean>;
+```
+It returns `false` when `!window.isSecureContext` or when `navigator.clipboard?.writeText` is not a function. Otherwise it awaits the write and returns `true`. It returns `false` when the write rejects (log-and-degrade, no throw).
+
+### 4.5 The room (`components/profile/AgentProfilePanel.tsx`, as slice 1 leaves it)
+
+- Above the `if (!agentId || !agent) return null;` line (`:387`), with slice 1's lifecycle block (`:368-385`):
+  - `const roomInMeeting = useStore(roomMeetingActive);`
+  - the link state, described below.
+- Slice 1's `useOverlayLifecycle({... closeOnEscape: false ...})` (`:379-385`; the option and its comment are `:384`) becomes:
+  - `closeOnEscape: !roomInMeeting`;
+  - `fallbackFocus: () => document.getElementById(CONVERSATIONS_LAUNCHER_ID)`.
+- **Copy link.** It is rendered only when `!isGroupSurface` (`:96`) and `buildCrewRoomLink(window.location, agentId)` is not null. It is placed first in the title-bar control group (the `div` at `:493`), so before **Design avatar** (`:494`) and **Minimize** (`:702-713`). It is 1a's `IconButton`, `label="Copy link to this room"` and `title="Copy link"`, with an inline 14 px link glyph (two linked rounded rectangles, `stroke="currentColor"`, as the vision-refresh glyph at `:695-697`). On click, `copyText(link)`:
+  - `true`: `linkState = {agentId, kind: 'copied'}`, cleared after 1500 ms (the `ArtifactViewer.tsx:114-124` timing). The timer is cleared on unmount and on an agent change.
+  - `false`: `linkState = {agentId, kind: 'manual', url: link}`.
+- **The link row.** It sits directly under the title bar, above the `visionError` row (`:730`), only while `linkState?.agentId === agentId`:
+  - `copied`: `<span role="status">Link copied</span>`;
+  - `manual`: `<input readOnly aria-label="Room link" value={url}>`, focused and selected when it appears, followed by `<span>Press Ctrl+C to copy</span>` and an `IconButton label="Dismiss room link"` that clears the state.
+
+  Style: the `visionError` row's padding and font size, colour `#a0a0b8`.
+
+### 4.6 `components/IntentSurface.tsx`
+
+The Crew pill (the `button` at `:1021-1024`, inside `{!active && (` at `:1020`) gains `id={CONVERSATIONS_LAUNCHER_ID}`, imported from `../navigation/host`. Nothing else in the file changes in 2a.
+
+### 4.7 What 2a consumes from slice 1 and 1a (M0 checks each; fail closed)
+
+| Anchor (as merged; read at `1dda87fb`) | Exact form 2a relies on |
+|---|---|
+| Slice 1: `navigation/destinations.ts` | `export type DestinationRef` (`:20-22`), `DestinationOutcome = 'opened' \| 'unknown_agent'` (`:25`), `openDestination(ref, deps)` (`:41`), `parseCrewDeepLink(hash)` (`:85-91`), `applyCrewDeepLink(hash, deps): () => void` (`:101-122`). The id rule is the private `isAgentId` (`:71-74`), called at `:90` (4.3). |
+| Slice 1: `navigation/navigate.ts` | `navigate(ref): DestinationOutcome` (`:5-7`) |
+| Slice 1: the room lifecycle block (`AgentProfilePanel.tsx:368-385`) | `useOverlayLifecycle({ open: Boolean(agentId && agent), onClose: () => useStore.getState().closeAgentProfile(), containerRef: roomRef, initialFocusRef: roomFocusTargetRef, closeOnEscape: false })` (`:379-385`), above the `return null` line (`:387`); its handler on the room root, `onKeyDown={roomLifecycle.onKeyDown}` (`:423`); `CrewAvatarPopout` rendered inside that root (`:811`) |
+| Slice 1: `App.tsx` | `useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);` (`:99`), directly after the legacy reader effect (`:93-95`) |
+| Slice 1 tests | `AgentProfilePanel.focus.ad1308.test.tsx` case 7 ("Escape inside the room does not close it", `:192`); `e2e/ad1308-crew-room.spec.ts` test 4 ("the opened room stays inside the viewport and Escape in the composer does not close it", `:239-268`); `playwright.ad1308.config.ts` on port 5195 (`:3`) |
+| 1a: `components/ui/overlay.ts` | `fallbackFocus?: () => HTMLElement \| null` (`:10`) and `closeOnEscape?: boolean` (`:12`, default `true` at `:61`). The Escape branch (`:105-110`) returns when `!open \|\| !closeOnEscape \|\| event.key !== 'Escape' \|\| event.defaultPrevented`, else calls `preventDefault`, `stopPropagation` and `onClose`; the callback is rebuilt on each `closeOnEscape` change (deps `:110`). `fallbackFocus` is read at close (`:64,68,76`). `restoreFocus` (`:29-38`) acts only when focus is on `body` or inside the surface, and prefers an opener that is connected and outside any `[inert]` subtree. |
+| 1a: `components/ui/IconButton.tsx` | `IconButton({ label, children, ...rest })` (`:3,8-14`); `label` becomes `aria-label`; `title` passes through to `Button` only when given |
+| 1a: `bridge/BridgeLauncher.tsx` | `BRIDGE_PANEL_ID = 'bridge-panel'` (`:4`); the panel (`BridgePanel.tsx:345`) spreads `closedSurfaceProps(open)` (`:350`; `overlay.ts:120-122`), so it carries `inert` and `aria-hidden="true"` when closed |
+| 1a and 1b: `playwright.ad1202.config.ts` | port 5193 (`:3`); `testMatch` `/ad1202-bridge-(shell\|stations)\.spec\.ts/` (`:11`, widened by 1b) |
+
+---
+
+## 5. Implementation sections
+
+### Section 1 (M1): the pure core
+
+New files, exactly as in 4.1, 4.2 and 4.4:
+- `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts`;
+- tests 6.1, 6.2 and 6.6's `copyText` cases.
+
+In `navigation/destinations.ts`: the two changes of 4.3, with tests 6.3.
+
+### Section 2 (M2): wiring in `App.tsx`
+
+Directly after slice 1's crew deep-link effect (`App.tsx:99`), add these, each in arrow form with no `return (` followed by a newline (`App.bf710.test.tsx:52-65` anchors on the first one):
+
+```ts
+  /* AD-1308 S2a: one place at a time (S2-D1..D5). */
+  useEffect(() => installShellHost({
+    store: useStore, settings: useSettingsStore, viewportWidth: () => window.innerWidth,
+  }), []);
+  /* AD-1308 S2a: the address follows the crew room (S2-D8). */
+  useEffect(() => installRoomUrlSync({ store: useStore, location: window.location, history: window.history }), []);
+  /* AD-1308 S2a: a link typed into the address bar opens its destination (legacy and crew readers). */
+  useEffect(() => installHashNavigation({
+    target: window, location: window.location,
+    apply: (hash) => {
+      applyDeepLinkView(hash, { store: useStore, settings: useSettingsStore });
+      return applyCrewDeepLink(hash, { store: useStore }, onCrewLinkOutcome({ location: window.location, history: window.history }));
+    },
+  }), []);
+```
+
+Slice 1's boot effect also gains the outcome callback:
+
+```text
+SEARCH
+  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);
+REPLACE
+  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore },
+    onCrewLinkOutcome({ location: window.location, history: window.history })), []);
+```
+
+Imports: `installShellHost` from `./navigation/host`, and `installRoomUrlSync`, `installHashNavigation` and `onCrewLinkOutcome` from `./navigation/roomUrl`.
+
+### Section 3 (M3): the room, the Escape layers, the anchor
+
+`ProfileChatTab.tsx`, both menus. The change for the mic menu (`:685-694`):
+
+```text
+SEARCH
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMicMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [micMenuOpen]);
+REPLACE
+    // AD-1308 S2a (S2-D6): capture phase, so this runs before React's root listener; preventDefault
+    // tells the crew room's Escape (AD-1202 overlay hook) that this Escape closed the menu, not the room.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setMicMenuOpen(false); }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [micMenuOpen]);
+```
+
+Make the same change at `:706-715` for `setScreenMenuOpen` and `[screenMenuOpen]`. The pointer listeners are unchanged.
+
+`profile/CallMenu.tsx:76-82`, the same change:
+
+```text
+SEARCH
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+REPLACE
+    // AD-1308 S2a (S2-D6): capture + preventDefault, so the crew room's Escape leaves the room open.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); } };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
+```
+
+`profile/CrewAvatarPopout.tsx`: the portalled root `div` (`:218-220`, `role="dialog"`) gains:
+
+```tsx
+      onKeyDown={(e) => {
+        // AD-1308 S2a (S2-D6): the avatar window is portalled, but React still bubbles its keys to the
+        // crew room. Close only this window.
+        if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); }
+      }}
+```
+
+`AgentProfilePanel.tsx`: section 4.5.
+- Import `roomMeetingActive` and `CONVERSATIONS_LAUNCHER_ID` from `../../navigation/host`, `buildCrewRoomLink` from `../../navigation/roomUrl`, `copyText` from `../ui/clipboard` and `IconButton` from `../ui/IconButton`.
+- Keep every hook above the `return null` line.
+- Keep the `ProfileChatTab` element free of `>` inside its props (`AgentProfilePanel.ad1074a.test.tsx:14`).
+
+`IntentSurface.tsx`: section 4.6.
+
+### Section 4 (M4): the browser spec and the spec-step change
+
+- Section 9's config pair and spec.
+- The step change in `conversation-viewport.spec.ts` (5.5, row 3).
+
+### 5.5 Pin changes (update, never delete a test; record the reason inline)
+
+| # | File and case | Before | After | Reason (write it in the file) |
+|---|---|---|---|---|
+| 1 | `components/profile/__tests__/AgentProfilePanel.focus.ad1308.test.tsx` case 7 (slice 1, `:192`) | "Escape inside the room does not close it" | "Escape inside the room closes it and returns focus to the opener" | `// AD-1308 S2a (S2-D6): F18 settled; Escape closes the room unless an inner layer took it.` |
+| 2 | `e2e/ad1308-crew-room.spec.ts` test 4 (slice 1, `:239-268`; the assertions `:262-267`) | Escape in the composer leaves the region visible | Escape in the composer closes the region, and `activeProfileAgent` is null | the same comment |
+| 3 | `e2e/conversation-viewport.spec.ts:281` (the baseline test, 1440 px) | `await roster.getByText('x', { exact: true }).click();` | the line is removed; `:282` (`SHIP'S COMPLEMENT` count 0) stays and now proves the host closed the roster when Alpha's room opened | `// AD-1308 S2a (S2-D2): opening a room closes the roster; the roster's own close is no longer needed here.` |
+
+`:278` ("Close Bridge") is **not** changed. The baseline runs at 1440 px, where the Bridge stays open beside the roster (S2-D2). Check it at M4. If it fails, stop: that is a finding, not a pin to edit. The same baseline test is already red on main at `:387` (#2034 F35a: two startup reads missing from its denied-read pin; 1b section 25c item 6 measured 70 passed, 1 failed). 2a does not repair it: at M4 that test must fail at `:387` and nowhere earlier, which shows that `:278-282` passed.
+
+Slice 1's spec test 1 keeps its steps and assertions, but its comment at `ad1308-crew-room.spec.ts:215` ("Escape does not close the room (S1-D6)") is no longer true: reword it in the same M4 step (comment only, `// AD-1308 S2a: Escape also closes the room (S2-D6); this test closes it from the Close control.`).
+
+Every other existing assertion passes unchanged. In particular:
+- `CallMenu.test.tsx:65` dispatches `keyDown` on `document` itself, and a capture listener on the target fires at target.
+- `AgentProfilePanel.test.tsx:87` (Escape closes the artifact drawer, not the room: `ArtifactDrawer.tsx:321-326` stops it).
+- `AgentProfilePanel.threadKeyed.test.tsx:204-216` (the Bridge and the room open together; no host without `App`).
+- `LessonRecordings.test.tsx:351` and `AddParticipantPopover.test.tsx:116`.
+
+---
+
+## 6. Vitest tests (named cases)
+
+### 6.1 `ui/src/navigation/__tests__/host.ad1308s2.test.ts` (22, pure)
+
+`view(overrides)` builds a `HostView` with everything closed, `stage: 'canvas'` and `hasBuilds: false`.
+
+surfacesToClose, slot:
+
+1. `opening Conversations closes an open room, roster, Ward Room, Knowledge and Settings`.
+2. `opening the room closes Conversations and the roster`.
+3. `switching the room from one agent to another counts as an open and closes the roster`.
+4. `opening a group thread in the same host (thread changes) counts as an open`.
+5. `closing the room (identity to null) closes nothing`.
+6. `two surfaces opening in one update close nothing`.
+7. `Settings with a draft is never closed`.
+8. `Settings without a draft is closed`.
+9. `a room with a live call is never closed`.
+
+The Bridge and the width:
+
+10. `at 1440 the room opening leaves the Bridge open`.
+11. `at 799 the room opening closes the Bridge`.
+12. `at 800 exactly the Bridge stays (the threshold is inclusive for side by side)`.
+13. `at 799 opening the Bridge minimizes the room`.
+14. `at 1440 opening the Bridge closes nothing`.
+
+The stage rule:
+
+15. `canvas to work with the Bridge open closes the Bridge, at 1440`.
+16. `kanban to work with no builds (the ViewSwitcher fallback) leaves the Bridge`.
+17. `kanban to work with builds closes the Bridge`.
+18. `a stage change never closes the room or another slot surface`.
+
+viewOf, roomMeetingActive and the installer:
+
+19. `roomMeetingActive reads meeting_active on the resolved thread (override first, then the 1:1 slot)`.
+20. `installShellHost on real stores: openChats() with a room open minimizes it (activeProfileAgent null, conversation minimized true)`. Use `useStore` and `useSettingsStore` with `getInitialState`. Reset in `afterEach`.
+21. `installShellHost never writes notificationNavigation, activeThreadId or chatDrafts` (a `subscribe` spy records every changed key).
+22. `the cleanup unsubscribes from both stores`.
+
+### 6.2 `ui/src/navigation/__tests__/roomUrl.ad1308s2.test.ts` (14, pure)
+
+crewHash:
+
+1. `adds view=crew&agent= to an empty hash`.
+2. `keeps #desktop bare and in front: #desktop -> #desktop&view=crew&agent=a1`.
+3. `replaces an existing view=agents segment`.
+4. `removing (null) strips view and agent when view is crew, keeps desktop`.
+5. `removing leaves a non-crew view untouched (#view=wardroom stays)`.
+6. `encodes the id (a space becomes %20) and parseCrewDeepLink reads it back`.
+
+isLinkableCrewId and buildCrewRoomLink:
+
+7. `rejects ids containing compact or desktop in any case, and ids failing the link rule`.
+8. `buildCrewRoomLink gives origin + pathname + #view=crew&agent=<id>, or null`.
+
+installRoomUrlSync (a recording `history` fake and a mutable `location`):
+
+9. `does nothing at install, even with a crew link in the hash`.
+10. `a crew room opening writes the hash once with replaceState`.
+11. `closing strips the crew keys; switching to a group room strips them too`.
+12. `an unlinkable id writes nothing and strips a previous crew link`.
+
+installHashNavigation and onCrewLinkOutcome:
+
+13. `hashchange calls apply with the new hash, and the previous cleanup first`.
+14. `unknown_agent strips the crew keys; opened changes nothing`.
+
+### 6.3 `ui/src/navigation/__tests__/destinations.outcome.ad1308s2.test.ts` (3)
+
+1. `validCrewLinkId matches slice 1's parse rule on its boundary cases (128 passes, 129 fails, padded fails)`.
+2. `applyCrewDeepLink calls onOutcome once with opened when the roster is present`.
+3. `deferred: onOutcome is called once with unknown_agent after the first non-empty roster, and never after cleanup`.
+
+### 6.4 `ui/src/components/profile/__tests__/AgentProfilePanel.escape.ad1308s2.test.tsx` (9)
+
+Harness: slice 1's 6.3 harness (the real `AgentProfilePanel`, heavy tabs mocked, an outside opener button), with the real `ProfileChatTab` where a case needs a menu. Stub `fetch` as `AgentProfilePanel.test.tsx:67-72`.
+
+1. `Escape on the room heading closes the room and returns focus to the opener`.
+2. `Escape in the composer closes the room and keeps the draft in the store`.
+3. `with the mic menu open, Escape closes only the menu` (the real `ProfileChatTab`; the room stays open).
+4. `with the call menu open, Escape closes only the menu`.
+5. `Escape inside the avatar window closes only the window` (render `CrewAvatarPopout` with an `onClose` spy inside the room's tree).
+6. `Escape in the Lessons delete confirmation closes only the confirmation` (the `ProfileLessonsTab.test.tsx:10-146` setup).
+7. `with meeting_active on the room's thread, Escape does not close the room`.
+8. `an opener removed before close: focus goes to #hxi-conversations when it is rendered`.
+9. `no opener and no #hxi-conversations: focus stays on body and nothing throws`.
+
+### 6.5 `ui/src/navigation/__tests__/hostPaths.ad1308s2.test.tsx` (8, the crossing test)
+
+Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotifications`), `AgentProfilePanel`, `ChatsPanel` and `CrewRosterPanel`, with `installShellHost` installed in `beforeEach` and cleaned up in `afterEach`. Take the notification fixture, the `fetch` stub for the context read and the hydration path from `BridgeNotifications.test.tsx` (locate by grep). Set `window.innerWidth` per case and restore it.
+
+1. `#1373 order at 390: the card opens the room, then the Bridge closes, and the navigation record is written after the open` (`notificationNavigation.destination` equals the room; `bridgeOpen` false; the card reads "Room context opened.").
+2. `#1373 at 1280: the same journey leaves the Bridge open`.
+3. `a pending card open cancels when the Captain opens Chats at 390` ("Context opening cancelled. Retry to open it from this view."; no room opened).
+4. `the roster row opens the room and the roster closes`.
+5. `Chats opens a room and Chats is closed (once, no error)`.
+6. `Settings with a draft stays open when a room opens through navigate`.
+7. `Operations Expand at 1440 sets the Work stage and closes the Bridge` (`stations.tsx:154`).
+8. `minimized by the host, the room's conversation keeps its draft and reopens through navigate with the same text`.
+
+### 6.6 `ui/src/components/profile/__tests__/AgentProfilePanel.copyLink.ad1308s2.test.tsx` (5)
+
+1. `copyText returns false outside a secure context and when clipboard is missing, true when writeText resolves, false when it rejects` (pure, `components/ui/clipboard.ts`).
+2. `Copy link writes origin + pathname + #view=crew&agent=<id> and shows Link copied only after the write resolves` (a deferred promise proves the order).
+3. `a rejected write shows the read-only Room link field, focused and selected, and no Link copied`.
+4. `a group room has no Copy link control`.
+5. `an agent id containing desktop has no Copy link control`.
+
+Total: 22 + 14 + 3 + 9 + 8 + 5 = **61**.
+
+---
+
+## 7. What jsdom proves and what only a browser proves
+
+| Property | jsdom | Browser (section 9) |
+|---|---|---|
+| The rule table, the width and stage rules | yes (6.1) | the real width at 390, 768 and 1440 (spec 2) |
+| The #1373 order with the real `BridgeNotifications` | yes (6.5-1 to 6.5-3) | the cancel half only: 1b's isolated spec 5 (`ad1202-bridge-stations.spec.ts:545-575`) cancels a pending card open by closing the Bridge, and M4 runs it with the host installed. The completed open at 390 px is not driven in a browser. See R2. |
+| Escape layering | logically (6.4) | Escape in the composer (spec 3) |
+| `replaceState`, `hashchange`, reload | with fakes (6.2) | the real address bar (spec 4 and 5) |
+| Clipboard | with stubs (6.6) | Chromium with granted permissions (spec 6) |
+| Focus landing on `#hxi-conversations` | yes (6.4-8) | spec 1 |
+
+---
+
+## 8. The ordering hazard (pinned)
+
+`BridgeNotifications.tsx:103-210` (`handleOpen`, at `1dda87fb`):
+1. The observer and the subscription are torn down (`:168-169`).
+2. The context is checked (`:172-199`).
+3. `setChatThread` (`:200`), then the room opens (`:201`, `navigate`), then the navigation record is written (`:202-208`).
+
+The host's closure of the Bridge runs inside step 3's `navigate`, after the room's identity is committed and before `:202`. No observer is listening by then, so nothing cancels.
+
+The mutations that would break this:
+- the host reacting to `notificationNavigation` (mutation 4);
+- the host closing the Bridge on a `pending` record;
+- the host writing `notificationNavigation` (mutation 5).
+
+Tests 6.5-1 to 6.5-3 and 6.1-21 kill them. `BridgeNotifications.tsx` is **not edited** by 2a.
+
+---
+
+## 9. The browser spec (`ui/e2e/ad1308s2-host.spec.ts`)
+
+**Config pair.** `ui/playwright.ad1308s2.config.ts` and `ui/vite.ad1308s2.config.ts`, cloned from `playwright.issue1369.config.ts` and `vite.issue1369.config.ts`:
+- env `PROBOS_AD1308S2_PORT`, default **5191**;
+- `host: '127.0.0.1'`, `strictPort: true`, `proxy: {}`;
+- `testMatch: 'ad1308s2-host.spec.ts'`, `workers: 1`, `retries: 0`, `reuseExistingServer: false`, `serviceWorkers: 'block'`, `outputDir: './test-results/ad1308s2'`;
+- projects `w390` (390x844), `w768` (768x1024) and `w1440` (1440x1000), all `isMobile: false, hasTouch: false`, Chromium.
+
+Ports in use: 5173 (the default config), 5187 (`issue1370`), 5189 (`issue1369`), 5193 (1a and 1b, `playwright.ad1202.config.ts:3`), 5195 (slice 1, `playwright.ad1308.config.ts:3`), 5197 (`ad1207`). 5191 is free (absence 6). Like every isolated spec, this one is also discovered by the default `playwright.config.ts` (no `testMatch`), where `installIssue1369Isolation` refuses its `localhost` base URL (`e2e/_helpers.ts:125-128`; #2034 F56). 2a adds no `testIgnore`.
+
+**Setup for every test.** Copy slice 1's built spec (`e2e/ad1308-crew-room.spec.ts`): its `assetPaths()` (`:47-60`), its warm-up `test.beforeAll` with `missingDependencyFiles()` (`:62-105`; #2034 F35c) and its `installIssue1369Isolation(context, { baseURL, agents, generation, assetPaths, fixtures })` call (`:137-141`; the helper is `e2e/_helpers.ts:122`):
+- agents: crew `alpha` (callsign `Alpha`) and `beta` (callsign `Beta`), and one utility agent (as `relay`, `:32`);
+- fixtures as slice 1's `fixtures()` (`:110-125`: `avatars-enabled`, alpha's `profile` and `chat/history`, `GET /api/hearing/state` answered `{ "agents": [], "input": null }` (1a D14), `recreation/active` and `GET /api/ontology/crew-manifest`), plus beta's `profile` (a copy of the telemetry profile with `id`, `callsign` and `displayName` set to beta's) and `chat/history`, and beta in the manifest answer.
+
+Add further keys only from `evidence.deniedHttp`; never widen a key to a prefix. After every test, assert `escapedHttp`, `escapedSockets` and `browserErrors` are each `[]`.
+
+1. **`opening a room closes the roster; Escape closes the room and focus returns to Conversations`.**
+   - `/#desktop`. Open the roster with `window.__store.getState().openCrewManifest()`. Its `SHIP'S COMPLEMENT` heading is visible.
+   - Click its `Alpha` row. The region named `Alpha` is visible, the roster is gone, and the composer is focused.
+   - Press Escape. The region is gone, `#hxi-conversations` is focused and `activeProfileAgent` is null.
+2. **`the Bridge stays beside a room at 800 px and above, and closes below`.**
+   - Open the Bridge with the launcher, then open Alpha's room through the palette (`>alp`, Enter). The region `Alpha` is visible. At 390 px the open Bridge spans 380 of the 390 px (`BridgePanel.tsx:352-355`) and may cover the command bar: if a click on it is intercepted, type `>alp` with focus outside any input, which `App.tsx:55-68` routes to the command bar.
+   - Read `page.viewportSize()`. Below 800 (`w390`, `w768`), `#bridge-panel` has `inert`. At 800 and above (`w1440`), it has no `inert`.
+3. **`Escape in the composer closes the room; the draft survives`.**
+   - Open Alpha by the palette and type `draft one` in the composer. Press Escape. The region is gone.
+   - Reopen by the palette. The composer holds `draft one`.
+4. **`the address follows the room and a stale link clears itself`.**
+   - Open Alpha by the palette. `location.hash` is `#desktop&view=crew&agent=alpha`. Press Escape: it is `#desktop`.
+   - Then `page.goto('/#desktop&view=crew&agent=nobody')` and poll until `agents` holds `alpha`. `location.hash` becomes `#desktop` and no region named `nobody` exists.
+5. **`a link typed into the address bar opens the room`.**
+   - `/#desktop`, roster loaded. `page.evaluate(() => { location.hash = '#desktop&view=crew&agent=beta'; })`. The region named `Beta` becomes visible.
+6. **`Copy link copies the room's address, confirmed`.**
+   - `context.grantPermissions(['clipboard-read', 'clipboard-write'])`. Open Alpha, then click `Copy link to this room`.
+   - `Link copied` is visible, and `navigator.clipboard.readText()` equals `${origin}/#view=crew&agent=alpha`.
+
+Screenshots of tests 1 and 2 go under `test-results/ad1308s2/`, per project. They are not committed and not asserted.
+
+---
+
+## 10. Proof that nothing else moved
+
+**What changes on screen in 2a:**
+1. Opening the crew room, Conversations, the roster, the Ward Room, Ship's Records or Settings closes the others in that set. The room is minimized: its orb keeps its ring.
+2. Below 800 px the Bridge takes part in that rule. At any width, leaving the canvas for Work, System, Kanban or Bills closes the Bridge.
+3. Escape closes the crew room. Menus and windows inside the room close first.
+4. The address bar shows `#view=crew&agent=<id>` while a crew room is open.
+5. The room's title bar has a **Copy link** control.
+
+**Unchanged, and shown by:**
+- every surface outside the slot (section 11): no row in the table, and 6.1-1 lists the closed set;
+- every existing test outside 5.5 passes with no edit;
+- the isolated specs `ad1202` (1a's and 1b's, one config), `ad1207`, `issue1369` (with 5.5 row 3; its baseline test keeps its known F35a failure at `:387`) and `ad1308` (with 5.5 row 2) pass in M4.
+
+---
+
+## 11. What does not change (do not build)
+
+- `BridgeNotifications.tsx`, `stations.tsx`, `deepLinkView.ts` and its test, `paletteCommands.ts`, `CommandPalette.tsx`, `entryRoute.ts` (F15 is slice 3; 2a only avoids writing ids that would trip it), and every `ui/` path AD-1202 slice 1b changed (`git diff --name-only 4089fb44 bdf03fbe -- ui`).
+- `CognitiveCanvas.tsx`: whether a click on empty canvas closes the room is the Captain's open decision (#2034 F53). 2a assumes neither answer (section 25b).
+- Any store action, field or initializer. The host calls only the close actions in 4.1.
+- These surfaces are outside the host: Personnel, Metrics, Notebooks, Explorer, the Ship's Locker, MCP Servers, MCP Apps, the code and browser workstations, the workspace, the game, the Approvals Center, the camera preview, `CameraLiveIndicator` and `HearingStatus`. The indicators are never closed or moved.
+- The top band, the Crew pill's position and text, `ViewSwitcher`, the badge slot, the roster's controls and the room's other controls (2b).
+- Lessons (`ProfileLessonsTab`, `profile/lessons/*`). Its dialog keeps its handler (6.4-6).
+- `CompactApp`, `MobileShell`, `ThreadSidebar` and `useHearingLifecycle` (slice 3). They mount no `App`, so the host, the URL sync and `hashchange` never run there.
+- Persisted keys (S2-D12). No `pushState`. No server call.
+
+---
+
+## 12. Data honesty
+
+- The host reports nothing. It closes surfaces whose own state is unchanged and recoverable: drafts, conversations and the room's tab.
+- "Link copied" appears only after the browser resolves the write. The fallback says what to do, not that it worked.
+- A stale link opens nothing and is removed. The address bar never shows a room that is not open.
+
+---
+
+## 13. Milestones (each a bounded Builder delegation, green on its own)
+
+Commands run from `ui/` in the **build worktree** only:
+- never `npm run build` in `D:\ProbOS\ui`, and never `--outDir`;
+- never `playwright.config.ts` (it proxies to the live vessel, `vite.config.ts:8-14`);
+- never restart the vessel.
+
+Run `npm ci` and Playwright only when the orchestrator says the host is free.
+
+| M | Files | Focused gate | Exit | Budget |
+|---|---|---|---|---|
+| **M0** drift (fail closed) | None changed. Checks below. | All hold | 15 calls |
+| **M1** pure core | New: `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts`, tests 6.1, 6.2, 6.3. Changed: `navigation/destinations.ts`. | `npx vitest run src/navigation src/components/ui/__tests__ src/deepLinkView.test.ts` and `npx tsc -b` | green; slice 1's `destinations.ad1308.test.ts` unchanged and green | 80 calls |
+| **M2** wiring | Changed: `App.tsx`. | `npx vitest run src/__tests__/App.bf710.test.tsx src/__tests__/Artifact.ad1074c.test.tsx src/navigation` and `npx tsc -b` | green, 0 pin edits | 40 calls |
+| **M3** room, layers, anchor | Changed: `profile/AgentProfilePanel.tsx`, `profile/ProfileChatTab.tsx`, `profile/CallMenu.tsx`, `profile/CrewAvatarPopout.tsx`, `IntentSurface.tsx`, `profile/__tests__/AgentProfilePanel.focus.ad1308.test.tsx` (5.5 row 1). New: tests 6.4, 6.5, 6.6. | `npx vitest run src/components/profile src/__tests__/AgentProfilePanel src/__tests__/ProfileChatTab src/__tests__/CrewAvatarPopout src/components/chats src/components/bridge src/__tests__/IntentSurface. src/__tests__/CrewRoster src/components/__tests__/CrewRosterPanel src/components/settings src/navigation src/components/ui src/audio/__tests__/voice.balancedEnd.test.tsx src/__tests__/liveToolProgress.shells.test.tsx` and `npx tsc -b` | green; the only pin edit is 5.5 row 1 | 140 calls |
+| **M4** browser | New: `ui/playwright.ad1308s2.config.ts`, `ui/vite.ad1308s2.config.ts`, `ui/e2e/ad1308s2-host.spec.ts`. Changed: `e2e/ad1308-crew-room.spec.ts` (5.5 row 2), `e2e/conversation-viewport.spec.ts` (5.5 row 3). | `npx playwright test -c playwright.ad1308s2.config.ts`; then `-c playwright.ad1308.config.ts`, `-c playwright.issue1369.config.ts`, `-c playwright.ad1202.config.ts`, `-c playwright.ad1207.config.ts`; then `npm run build` once in the build worktree | all green, except the issue-1369 baseline test's known F35a failure at `conversation-viewport.spec.ts:387` (5.5); escapes and browser errors empty; the build writes only the worktree's `ui/dist` | 130 calls |
+| **M5** audit, mutations, trackers | Changed: `PROGRESS.md`, `DECISIONS.md`; the ledger regenerated with `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, then `... --check` | the mutation table against the M4 tree; the section audit | every mutant killed or explained; every row evidenced | 90 calls |
+
+**M0 checks.**
+1. The merges are known: 1a `54505c33` (#2036), slice 1 `fc3a7d3c` (#2038), 1b `bdf03fbe` (#2041). This contract was verified at `1dda87fb`; confirm it is an ancestor of `HEAD` (`git merge-base --is-ancestor 1dda87fb HEAD`).
+2. Run `git diff --stat 1dda87fb HEAD --` on the 2a files and what they consume: `App.tsx`, `IntentSurface.tsx`, `profile/AgentProfilePanel.tsx`, `profile/ProfileChatTab.tsx`, `profile/CallMenu.tsx`, `profile/CrewAvatarPopout.tsx`, `navigation/destinations.ts`, `navigation/navigate.ts`, `components/ui/overlay.ts`, `components/ui/IconButton.tsx`, `store/useStore.ts`, `store/useSettingsStore.ts`, `bridge/BridgeNotifications.tsx`, the three files of 5.5, `e2e/_helpers.ts`, `ui/package.json` and `ui/package-lock.json` (BF-1037 changed the lock at `cf87ede8`, before `1dda87fb`). It must be empty or line shifts only. `BridgeNotifications.tsx`'s order at the open must still be `setChatThread` (`:200`), `navigate` (`:201`), `setNotificationNavigation` (`:202-208`).
+3. Grep each row of 4.7 in the tree. Read `overlay.ts`'s Escape branch (`:105-110`), and confirm that it checks `defaultPrevented` and reads `closeOnEscape` at event time. Run `npx vitest run src/components/ui/__tests__/overlay.test.tsx src/navigation/__tests__/destinations.ad1308.test.ts`.
+4. Re-anchor by grep: the room lifecycle block (`AgentProfilePanel.tsx:379-385`), `App.tsx`'s crew effect (`:99`), the Crew pill (`IntentSurface.tsx:1021-1024`), the two `ProfileChatTab` listeners (`:685-694`, `:706-715`) and `CallMenu.tsx:76`.
+
+**Stop rule.** Stop and return to the Architect on any of these: a 4.7 interface that differs, a content change beyond line shifts, a failing check-3 test, or an `overlay.ts` that ignores `defaultPrevented` or freezes `closeOnEscape` at mount. Line shifts alone are re-anchored.
+
+**Staging.** Commit per milestone with explicit paths (`git add <paths>`; never `git add -A`). `PROGRESS.md` and `DECISIONS.md` may carry unrelated Captain work, so stage only this slice's hunks (`git add -p`). Run `git diff --cached --stat` before each commit and stop on any unexpected file with more than 200 deletions. Never stage `prompts/_hxi_*`, `prompts/_TEMPLATE.md` or `config/system.yaml`.
+
+---
+
+## 14. Mutation table (run once against the M4 tree; that run is the campaign of record)
+
+Record the base tree and each file's sha256. If a later candidate's files match, do not repeat the campaign. If a file differs, rerun only the rows that name it.
+
+| # | File | Mutant | Must fail |
+|---|---|---|---|
+| 1 | `host.ts` | the "exactly one opened" guard removed (act on any count) | 6.1-6 |
+| 2 | `host.ts` | the draft exception removed | 6.1-7, 6.5-6 |
+| 3 | `host.ts` | the meeting exception removed | 6.1-9 |
+| 4 | `host.ts` | the Bridge closes when `notificationNavigation` becomes non-null | 6.5-1, 6.5-2, 6.1-21 |
+| 5 | `host.ts` | the room is closed with `closeAgentProfile` instead of minimized | 6.1-20, 6.5-8 |
+| 6 | `host.ts` | `<` changed to `<=` for the width threshold | 6.1-12 |
+| 7 | `host.ts` | the Bridge always in the slot | 6.1-10, 6.5-2, spec 2 (w1440) |
+| 8 | `host.ts` | the `kanban` to `work` exception removed | 6.1-16 |
+| 9 | `host.ts` | `prev` updated after the closures run | 6.1-20 (the nested notification re-closes, or the second open is missed) |
+| 10 | `roomUrl.ts` | `crewHash` turns bare `desktop` into `desktop=` | 6.2-2, spec 4 |
+| 11 | `roomUrl.ts` | the sync strips at install | 6.2-9, slice 1 spec 2 (the boot link disappears before it opens) |
+| 12 | `roomUrl.ts` | `pushState` instead of `replaceState` | 6.2-10 (the fake records the method) |
+| 13 | `roomUrl.ts` | the F15 filter removed | 6.2-7, 6.6-5 |
+| 14 | `destinations.ts` | `onOutcome` called twice on the deferred path | 6.3-3 |
+| 15 | `ProfileChatTab.tsx` | the mic listener back in the bubble phase | 6.4-3 |
+| 16 | `CallMenu.tsx` | `preventDefault` dropped | 6.4-4 |
+| 17 | `CrewAvatarPopout.tsx` | the Escape handler removed | 6.4-5 |
+| 18 | `AgentProfilePanel.tsx` | `closeOnEscape: true` regardless of the meeting | 6.4-7 |
+| 19 | `AgentProfilePanel.tsx` | no `fallbackFocus` | 6.4-8, spec 1 |
+| 20 | `AgentProfilePanel.tsx` | "Link copied" set before the write resolves | 6.6-2 |
+| 21 | `clipboard.ts` | returns `true` when `navigator.clipboard` is missing | 6.6-1 |
+| 22 | `App.tsx` | the host effect removed | spec 1, spec 2 |
+| 23 | `App.tsx` | the `hashchange` effect removed | spec 5 |
+
+---
+
+## 15. Section audit (the Builder fills the evidence column)
+
+| Section | Delivered by | Proven by |
+|---|---|---|
+| 1 pure core | M1 | 6.1, 6.2, 6.3, `tsc -b` |
+| 2 wiring | M2 | `App.bf710` unchanged, specs 1, 2, 4 and 5 |
+| 3 Escape layers | M3 | 6.4, spec 3 |
+| 3 focus anchor | M3 | 6.4-8, 6.4-9, spec 1 |
+| 3 Copy link | M3 | 6.6, spec 6 |
+| 3 host journeys and the #1373 order | M3 | 6.5 |
+| 4 browser and the spec-step change | M4 | five Playwright runs; escapes and errors empty |
+
+---
+
+## 16. What 2b inherits; AD-1202 slice 1b
+
+- **2b inherits:**
+  - `CONVERSATIONS_LAUNCHER_ID`, which moves from the Crew pill to the band's Conversations item;
+  - the host, which the band's destinations obey with no extra code, because they call the same initializers;
+  - S2-D14 and S2-D15.
+- **AD-1202 slice 1b** (merged `bdf03fbe`, #2041) changed the station bodies, the cards, `BridgeNotifications.tsx`'s buttons and `BridgePanel.tsx`'s comments (its section 16: 2a and 2b edit none of its files). 2a edits none of its `ui/` paths; the only files both touch are the trackers (`PROGRESS.md`, `DECISIONS.md` and the ledger pair, section 17). 2a's 6.5 harness and M4 specs run on 1b's tree from the start.
+- **Merge order (as on #1360):** 1a, slice 1 and 1b have merged; 2a is next, then 2b. The gate, the PR and the merge follow `.github/agents/orchestrator.agent.md` (**Gate, Batch and Push**, **Nightly merge freeze**).
+
+---
+
+## 17. Tracking
+
+**`PROGRESS.md`** (top, in the file's style):
+
+```markdown
+**AD-1308 slice 2a (2026-MM-DD), #1363 -- one place at a time; UI only.**
+- **Host.** One rule table (`navigation/host.ts`), installed by `App`: the crew room, Conversations, the roster, the Ward Room, Ship's Records and Settings are one-at-a-time; the Bridge joins below 800 px; leaving the canvas closes the Bridge. The room is minimized, never discarded; Settings with unsaved edits and a room in a call are never closed.
+- **Escape and focus.** Escape closes the crew room after any inner menu or window; focus returns to the opener, else to Conversations.
+- **Address.** `#view=crew&agent=<id>` follows the room; typed links open; stale links clear; **Copy link** confirms only after the browser does.
+- **Not claimed.** Screen readers and touch were not tested; group-room links, versioned layout state and the compact/mobile shells are slice 3.
+```
+
+**`DECISIONS.md`** (Era V):
+
+```markdown
+### AD-1308 slice 2 -- one rule table for the shared host; the address follows the room (2026-MM-DD, #1363)
+
+- *Scope.* `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts` (new); `App.tsx`, the crew room, three in-room Escape listeners, the avatar window, the Crew pill's id. Contract `prompts/ad-1308-s2a-one-place-at-a-time.md` (2b: `prompts/ad-1308-s2b-the-navigation-band.md`).
+- *S2-D1/D2.* The host is a pure table over the existing open flags, installed once by `App`; one slot of six surfaces, the Bridge joining below 800 px; Settings with a draft and a room in a call are exempt.
+- *S2-D5.* The #1373 order holds by construction: the host reacts only to committed opens and never writes the navigation record.
+- *S2-D6.* Escape is innermost-first: in-room document listeners run in the capture phase and mark the key handled.
+- *S2-D8/D9.* The crew room's address is written with `replaceState`; a room link is an identity, copied only with browser confirmation.
+- *S2-D12.* Versioned presentation keys: `probos.<surface>.<name>.v<N>`, validated JSON, additive migration, reset never touches user content; first built by slice 3's layout migration.
+- *S2-D14.* Destinations: Crew, Conversations, Work, Knowledge, Settings; the Bridge is attention.
+```
+
+**Ledger.** Regenerate it with `scripts/gen_ad_ledger.py`, then run `--check`. Never hand-edit it. **`roadmap.md`: nothing** (no BF).
+
+---
+
+## 18. Acceptance criteria (a Builder can run every line)
+
+0. M0 passes. Any drift beyond line shifts is returned.
+1. Each milestone's `npx vitest run` list is green, and `npx tsc -b` is clean.
+2. The only changed assertions are the three in 5.5, each with its reason inline.
+3. `npx playwright test -c playwright.ad1308s2.config.ts` passes in all three projects, with `escapedHttp`, `escapedSockets` and `browserErrors` empty.
+4. `-c playwright.ad1308.config.ts`, `-c playwright.issue1369.config.ts`, `-c playwright.ad1202.config.ts` (1a's and 1b's specs) and `-c playwright.ad1207.config.ts` pass, except the issue-1369 baseline test's known failure at `conversation-viewport.spec.ts:387` (#2034 F35a), which must be its only failure and fail at `:387`.
+5. Opening any slot surface closes the other open slot surfaces, the room by minimize, except Settings with a draft and a room in a call (6.1, 6.5).
+6. Below 800 px the Bridge closes when a slot surface opens; at 800 and above it stays (6.1-10 to 6.1-14, spec 2).
+7. The #1373 card journey writes the navigation record after the open and closes the Bridge only after the room has opened (6.5-1).
+8. Escape closes the crew room only when no inner layer took it, and never during a call (6.4, spec 3).
+9. The address follows the crew room, typed links open, and stale links clear (6.2, specs 4 and 5).
+10. "Link copied" appears only after a resolved write (6.6-2, spec 6).
+11. `BridgeNotifications.tsx`, `stations.tsx`, `deepLinkView.ts` and `entryRoute.ts` are not in the diff, nor is any `ui/` path of `git diff --name-only 4089fb44 bdf03fbe -- ui` (AD-1202 slice 1b).
+12. `npm run build` in the build worktree writes only that worktree's `ui/dist`.
+13. Every mutant in section 14 fails a named test, or its survival is explained.
+14. `scripts/gen_ad_ledger.py --check` passes.
+15. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+---
+
+## 19. Review brief (paste to the Diff Reviewer)
+
+> **Change.** AD-1308 slice 2a, UI only.
+> - A presentation host (`navigation/host.ts`) installed once by `App`.
+> - The crew room's address sync and `hashchange` reader (`navigation/roomUrl.ts`).
+> - `copyText` (`components/ui/clipboard.ts`).
+> - Escape layering in the room (three listeners to the capture phase; the avatar window's own Escape).
+> - The room's focus fallback and Copy link.
+> - The Crew pill's id.
+>
+> Contract `prompts/ad-1308-s2a-one-place-at-a-time.md`.
+>
+> **Properties to verify.**
+> 1. The host closes only the surfaces in its table, only through their close actions, only when exactly one surface opened, and never Settings with a draft or a room in a call. It writes no other field.
+> 2. Below 800 px the Bridge is in the slot. At 800 and above it is not. A stage change closes the Bridge, except `kanban` to `work` with no builds.
+> 3. `BridgeNotifications.tsx` is not in the diff. On a card open, the Bridge (below 800 px) closes only after the room's identity is committed, and the navigation record is written after the open.
+> 4. Each in-room Escape listener that closes a menu runs in the capture phase and calls `preventDefault`. The room closes on Escape only when `defaultPrevented` is false and no call is live.
+> 5. The address is written only with `replaceState`, only for a linkable 1:1 crew room, and other hash segments are kept verbatim. Nothing is stripped at install.
+> 6. "Link copied" appears only after `writeText` resolves. Otherwise the link is shown to copy by hand.
+> 7. No store field, persisted key, dependency, CSS file or backend call is added.
+> 8. The new browser config cannot reach a backend: `proxy: {}`, `strictPort`, port 5191, and escapes asserted empty.
+>
+> **Consumers that must accept it.**
+> - `App.tsx`, which installs the host, the URL sync and both hash readers.
+> - Every component whose open flag is in the table: `ChatsPanel`, `CrewRosterPanel`, `WardRoomPanel`, `KnowledgeBrowserPanel`, `SettingsPanel`, `BridgePanel`, `AgentProfilePanel`.
+> - `BridgeNotifications`' observer and its navigation record.
+> - `ProfileChatTab`'s menus and `CallMenu`, with their tests.
+> - The isolated specs `conversation-viewport` and `ad1308`.
+>
+> **Tests that must not change** (apart from 5.5): every existing Vitest file, including `CallMenu.test.tsx`, `AgentProfilePanel.test.tsx`, `AgentProfilePanel.threadKeyed.test.tsx`, `LessonRecordings.test.tsx` and `BridgeNotifications.test.tsx`.
+>
+> **Live probes.** None. The live vessel and `D:\ProbOS\ui\dist` are out of bounds. Do not use `playwright.config.ts`.
+
+---
+
+## 20. The Captain's live check (after he rebuilds `ui/dist`; no restart; about four minutes)
+
+1. Hard-refresh the HXI (Ctrl+F5).
+2. Open the Bridge, expand **Personnel** and choose **Crew**: the crew list opens. Click a crew member: their room opens and the list closes. On your desktop screen the Bridge stays open beside the room.
+3. Click **Crew** at the top left (the pill, which opens the conversations list). The room minimizes, and its orb keeps the conversation ring.
+4. In the Bridge, expand **Operations** and click its Expand icon. The Work Board fills the screen and the Bridge closes, so **Quick Create** is uncovered.
+5. Click an orb. Its room opens. Type a few words in the message box, then press **Escape**: the room closes, and the orb keeps its conversation ring. Click the orb again: your words are still in the message box.
+6. Look at the address bar while the room is open: it ends `#view=crew&agent=…`. Click **Copy link** (the link icon, top right of the room). "Link copied" appears. Paste the link into a new tab: the same room opens there.
+7. Optional: open the mic menu in a room (the arrow beside the mic) and press Escape. Only the menu closes. Press Escape again and the room closes.
+8. Unchanged on purpose: the pill still says **Crew** and the panels keep their places and controls. The named navigation band, the hearing block's overlaps and the roster's keyboard path are slice 2b.
+
+---
+
+## 21. PR text rules (the orchestrator applies them)
+
+- The subject has no `AD-` or `BF-` token and none of the words close, fix or resolve. For example: `HXI holds one place at a time; Escape and room links (slice 2a)`.
+- The body says: UI only, the Captain rebuilds `ui/dist` after the merge, and no vessel restart. It carries the review rounds and `Size findings: <n>`, and names the broad gate's label and kind as **Selected gate** in `.github/agents/orchestrator.agent.md` requires (while its status line reads "not in effect", every broad gate is the full gate).
+- It ends with `Refs #1363.`
+- Before the merge, the orchestrator runs `scripts/nightly_status.py --check-merge` and acts on its exit code (**Nightly merge freeze**, same file).
+
+---
+
+## 22. Follow-ups (numbering continues slice 1's F14 to F21; the orchestrator files one consolidated issue after a duplicate search)
+
+| # | Finding | Evidence | Owner |
+|---|---|---|---|
+| F22 | `ViewSwitcher`'s fallback writes `mainViewer` from an effect, so a store subscriber cannot tell it from the Captain's choice. 2a special-cases it. | `ViewSwitcher.tsx:15-19` | AD-1308 slice 3: derive the visible stage instead of writing it |
+| F23 | Reopening Settings resets its draft, so any close loses unsaved edits. The host refuses to close Settings with a draft, but the Captain's own Close still discards it silently. | `useSettingsStore.ts:163-166,194` | AD-1312 (Settings) |
+| F24 | It is unverified whether closing or minimizing the room ends a live call (the call surface unmounts with `ProfileChatTab`). 2a's host and Escape avoid it, and ✕ and Minimize behave as before. | `ProfileChatTab.tsx:950-952,2445-2446`; `AgentProfilePanel.tsx:671-694` | AD-1308 slice 3, with a browser check |
+| F25 | Conversations, the roster, the Ward Room and Ship's Records have no Escape and no focus lifecycle. Only the Ship's Locker has Escape. | `bridge/ShipsLockerPanel.tsx:162`; 1a F8 | AD-1308 slice 3 (remaining hosts) |
+| F26 | The `_helpers.ts` e2e helper opens Chats by `setState` in default-config specs. Under the host, a room open at that moment minimizes. | `e2e/_helpers.ts:455-470` | the BF for 1a's F1 (default-config specs) |
+| F27 | Three components hand-roll clipboard writes. `copyText` now exists. | `ArtifactViewer.tsx:114-124`, `workstation/CodeWorkstation.tsx:205-208`, `bridge/ConnectPhoneCard.tsx:68-76` | AD-1202 later slice (migrate to `copyText`) |
+| F28 | `ConnectPhoneCard` reports "copied" when `navigator.clipboard` is undefined: `await undefined` succeeds, so `setCopied(true)` runs. | `bridge/ConnectPhoneCard.tsx:70-71` | a BF (honesty defect; small) |
+| F29 | Group rooms have no link. A `room` reference opens as given, so a stale thread id would open an empty room. | S1-D2; S2-D10 | AD-1308 slice 3 |
+
+These rows are filed on #2034 as written above and stay so. At `1dda87fb`, F24's anchors read `ProfileChatTab.tsx:953-955,2448-2449` and `AgentProfilePanel.tsx:702-725`, and F25's "Ship's Records have no Escape" does not hold: `KnowledgeBrowserPanel.tsx:67-73` closes on a window Escape, unchanged since `b4e3e196` (section 25b). No new follow-up is needed; a later one is numbered F59 or higher.
+
+---
+
+## 23. Prior Art and Blind Spots
+
+Date used for the overdue checks: **2026-12-02**.
+
+| Source | Decision | Reason |
+|---|---|---|
+| Internal: `deepLinkView.ts` (AD-841c), slice 1's `destinations.ts` | **Absorb** | Same pure, type-only, dependency-injected shape and recording-fake tests. |
+| Internal: AD-1202 1a `useOverlayLifecycle` (`fallbackFocus`, `defaultPrevented`) | **Absorb** | The room's Escape and anchor are options of the existing hook. No new lifecycle. |
+| Internal: #1363 "Default to one primary workspace plus contextual detail" | **Adopt** | The slot is the primary workspace. The Bridge is contextual detail where the screen allows. |
+| Internal: `docs/research/` | **Considered** | No study covers HXI navigation, dismissal or URL state. |
+| [Radix DismissableLayer](https://www.mintlify.com/radix-ui/primitives/api/dismissable-layer) (via [overlay notes](https://deepwiki.com/radix-ui/primitives/3.1-overlay-components)) | **Adapt** | Innermost layer first, by capture-phase listeners and a `defaultPrevented` gate. 2a gets the same order from three listeners and 1a's gate, with no dependency (1a D2). |
+| [APG disclosure navigation](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/) | **Adopt** (2b) | The recommended site-navigation pattern. `role="menu"` is for composite widgets ([MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Roles/menu_role)). |
+| [APG dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialogmodal/) | **Adopt** | When the invoker is gone, return focus to an element that supports the workflow (S2-D7). |
+| Modal versus standard side sheets (Material) | **Adapt** | A side drawer that sits beside content on wide screens and over it on narrow ones: S2-D2's 800 px rule. |
+| `docs/research/reference-projects.md`: AG-UI (*never*), MCP Apps (2026-04-08; overdue) | **Considered, deferred** | Agent-to-frontend streaming and embedded apps. Neither is about navigation, dismissal or URL state. No row was examined, so no row is updated. |
+
+**Blind spots named.**
+1. A store subscription cannot tell automatic writes from the Captain's: the ViewSwitcher fallback (S2-D3, F22).
+2. Tests that seed several flags in one `setState` would see closures: the "exactly one opened" rule.
+3. Closing surfaces can lose work: the Settings draft, a live call, and the workstation document (left out of the table).
+4. A portalled window still bubbles keys through React: the avatar window.
+5. Writing ids into the hash makes F15 reachable: the filter in `isLinkableCrewId`.
+6. The boot deep link must not be stripped before it decides: the sync does nothing at install.
+7. The clipboard is missing on a LAN `http` origin: the manual field.
+8. The isolated spec that pinned "the roster stays open beside a room" (`conversation-viewport.spec.ts:281`).
+
+---
+
+## 24. Risks not closed
+
+| # | Risk | Mitigation |
+|---|---|---|
+| R1 | Slice 1, 1a or 1b as built differs from what 2a reads | Re-verified at `1dda87fb` (section 25b); M0 fails closed on any later drift |
+| R2 | The completed #1373 journey is proven in jsdom with the real component, not in a browser | 6.5-1 to 6.5-3 use the real `BridgeNotifications`. 1b's isolated spec 5 (`ad1202-bridge-stations.spec.ts:545-575`) drives the cancel half in a browser and runs in M4. `crew-session-live-refresh.spec.ts` (default config) covers the open at 1280 px, where the Bridge stays; its `:328-342` expects the Bridge open, which holds at 1280. The default config proxies to the vessel and is not run here. |
+| R3 | `conversation-viewport.spec.ts` has steps beyond `:281` that assume two slot surfaces coexist | Statically, every other Crew-pill activation follows a room close (`:916`, `:1084-1088`, `:1128`, `:1358-1366`, `:1499-1517`). M4 runs it; the baseline test stops at its known F35a failure (`:387`), so its later steps are unreached until F35a is repaired. Any other failure is a finding: stop and return. |
+| R4 | Escape closing the room while the Captain types may surprise him | The draft is kept (spec 3). S2-D6 can be narrowed to "not from the composer" in one line if he asks. |
+| R5 | Screen readers and touch were not tested | Stated as not claimed. |
+
+---
+
+## 25. Verified Against Codebase (2026-12-02, `b4e3e196db78e53abbb07233a68c34218100e87e`; re-verified 2026-12-03 at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f`)
+
+This section and 25a are the record of the first verification, at `b4e3e196`. Section 25b re-verifies every anchor at `1dda87fb`, re-runs the absence checks and lists every line that moved; the body of the contract cites the `1dda87fb` lines.
+
+Read, Grep, Glob and `git` only. No test, build or install was run. Grep and Glob are the tools' `rg` equivalents. "Non-test" excludes `__tests__/`, `test/`, `*.test.*` and `*.spec.*`.
+
+```text
+git rev-parse HEAD                     b4e3e196db78e53abbb07233a68c34218100e87e
+git rev-parse origin/main              be749176c7e44fdc7c0145e3e20b870242fa4d73
+git diff --stat b4e3e196 origin/main -- ui      (empty)
+d:/ProbOS/.venv/Scripts/python.exe scripts/ad_ceiling.py
+  git log AD-1391; GitHub issue titles AD-1419 (1655, not truncated); prompts AD-1391; CEILING AD-1419; NEXT AD-1420
+gh issue view 1363      OPEN; slice 2 = "Shared host lifecycle and migration of room/Bridge/navigation surfaces,
+                        preserving context, drafts, selected crew and camera"; names: crew, conversations, work,
+                        knowledge, attention, settings; "one primary workspace plus contextual detail"
+Read ui/src/App.tsx (whole)                     :92-94 legacy reader; :121 AgentProfilePanel; :138-141 indicators;
+                                                :150 ApprovalsCenter; :154-156 badge slot top 12 left 12 z 25
+rg open flags (useStore.ts)                     :495 bridgeOpen; :591 wardRoomOpen; :624 crewManifestOpen; :639 chatsOpen;
+                                                :653 knowledgeBrowserOpen; :1643-1780 initial values
+Read useStore.ts:1900-1935, 1995-2014, 2140-2151, 2240-2255
+                                                1906-1922 open actions; 1928 closeAgentProfile; 1930-1931, 1949;
+                                                2009-2013 openChats/closeChats/openWorkstation/closeWorkstation (doc cleared);
+                                                2140-2147 knowledge; 2243-2255 minimize (conversation minimized, nulls thread
+                                                and notificationNavigation)
+rg "openWardRoom|closeWardRoom|openPersonnelConsole" useStore.ts     :2510-2511, :2533, :2604-2605
+rg "export (interface|type) (HXIState|SettingsState)" store          useStore.ts:465; useSettingsStore.ts:41
+Read useSettingsStore.ts:157-168; rg draft     :42 open; :46-47 draft/draftCount; :163 open:true; :165-166 draft reset; :194
+rg "\.minimized\b|minimized:" ui/src (non-test)   canvas/agents.tsx:269,296,347; useStore.ts:2249,2276,2296,2304
+rg "composerDrafts|chatDrafts" useStore.ts      :683-684, :1804-1814, :2991-2993
+Read BridgeNotifications.tsx:95-204             :99-107 sourceVisible; :116-127 cancel; :137-153 observer + subscription;
+                                                :161-162 torn down; :193 setChatThread; :194 open; :195-201 record
+Read ProfileChatTab.tsx:672-713                 :682-689 mic, :703-710 screen: bubble-phase document listeners
+Read CallMenu.tsx:66-87                         :76-81 bubble-phase document listener
+rg "Escape" profile tree, ArtifactDrawer        AddParticipantPopover.tsx:103-105 (preventDefault); GroupChatHeader.tsx:147;
+                                                ArtifactDrawer.tsx:321-326 (preventDefault + stopPropagation);
+                                                LessonRecordings.tsx:286-290 (stopPropagation)
+rg createPortal ui/src/components (non-test)    CrewAvatarPopout.tsx:217 (role=dialog :219, z 1000 :231); IntentSurface x3
+rg "meetingActive|CallMenu" ProfileChatTab.tsx  :950-952; :2445-2446 active={meetingActive}
+rg "export function" profileThreadResolution.ts :12-18 resolveProfileThreadId
+Read AgentProfilePanel.tsx:100-160, 355-465, 660-740   :106 activeTab; :128-151 size key and clamp; :366 return null;
+                                                :385-395 tabs; :398-419 root (z 27 :411); :442-460 title; :664-666 glyph;
+                                                :671-694 Minimize/Close; :699 visionError row; :706-731 tabs
+Read IntentSurface.tsx:970-1080                 :63 active; :998-1022 launcher; :1025 BridgePanel; :1028 ViewSwitcher;
+                                                :1032-1053 Crew pill (!active; testid crew-collab-pill; openChats)
+Read ViewSwitcher.tsx (whole)                   :15-19 kanban -> work fallback; :21 null on canvas; :33 top 12 left 12 z 25
+Read CrewRosterPanel.tsx:46-62, 80-270          :46 crewManifestOpen; :48 close; :62 pos {60,60}; :107-113 360x520 z 25
+Read stations.tsx:40-215                        :94 Expand setState; :104 openWardRoom; :106 openChats; :118 crew;
+                                                :134 knowledge; :146 work stage; :204 settings
+rg "(wardRoomOpen|chatsOpen|crewManifestOpen|knowledgeBrowserOpen|bridgeOpen): true|mainViewer: '" (non-test)
+                                                deepLinkView.ts:67,70; AgentTooltip.tsx:186; useStore.ts:1931,2009,2141,2511;
+                                                stations.tsx:94,146,158,169; GlassTaskCard.tsx:56; ViewSwitcher.tsx:17
+Read deepLinkView.ts:24-88                      :26-36 targets; :48-56 parse; :64-86 dispatch
+Read entryRoute.ts (whole)                      :9-11 substring match
+rg "hashchange|replaceState|pushState|navigator\.clipboard" ui/src (non-test)
+                                                ArtifactViewer.tsx:117; CodeWorkstation.tsx:208; ConnectPhoneCard.tsx:70
+Read ArtifactViewer.tsx:110-125; ConnectPhoneCard.tsx:62-79
+rg "<App\s*/>|from '\.\./App'" ui/src           main.tsx; App.bf710.test.tsx; Artifact.ad1074c.test.tsx
+Read Artifact.ad1074c.test.tsx:360-420          renders <App/> for the intent-surface artifact flow; opens no slot surface
+rg "key: 'Escape'|\{Escape\}" profile/room tests   AddParticipantPopover.test:116; AgentProfilePanel.test:87;
+                                                threadKeyed:209; CallMenu.test:65 (document); LessonRecordings.test:351
+Read AgentProfilePanel.test.tsx:74-93; AgentProfilePanel.threadKeyed.test.tsx:195-216
+rg "BRIDGE|bridgeOpen|...Open" ui/e2e           conversation-viewport:274; crew-session-live-refresh:236-443; fault-visibility:125
+Read crew-session-live-refresh.spec.ts:320-349, 455-478; conversation-viewport.spec.ts:266-290
+rg "crew-collab-pill|Close profile|SHIP'S COMPLEMENT|Close Bridge" conversation-viewport.spec.ts (with context)
+rg "setViewportSize|test\(" conversation-viewport.spec.ts   baseline test :72 (no resize before :549)
+rg "name:|viewport" playwright.issue1369.config.ts          one project, desktop 1440x1000 (:32)
+rg "519[0-9]|518[0-9]" ui/*.config.ts           5187, 5189, 5197
+rg '"zustand"|"react":' ui/package.json         zustand ^5.0.0; react ^19.0.0
+```
+
+### Absence Verified (2026-12-02)
+
+```text
+1 CLAIM: no opener closes another surface
+  RUN:   Read each open action (useStore.ts:1930-1931, 2009, 2140-2141, 2510-2511; useSettingsStore.ts:159-166);
+         rg "(…Open): true" (above)
+  FOUND: each sets only its own flag (openSettings also its draft); no other writer of these flags outside tests
+  HOLDS: yes
+2 CLAIM: no hashchange listener, no replaceState/pushState in production code
+  RUN:   rg "hashchange|replaceState|pushState|navigator\.clipboard" ui/src (non-test)
+  FOUND: clipboard only (3 files); the replaceState hits are in useConsultedTrace.test.ts
+  HOLDS: yes
+3 CLAIM: no in-room document keydown listener uses the capture phase
+  RUN:   rg "addEventListener\('keydown'|removeEventListener\('keydown'|key === 'Escape'" ui/src/components/profile (non-test)
+  FOUND: ProfileChatTab.tsx:686,689,707,710; CallMenu.tsx:78,81 (no third argument)
+  HOLDS: yes
+4 CLAIM: only App-rendering tests would see the host
+  RUN:   rg "<App\s*/>|from '\.\./App'|from '\./App'" ui/src
+  FOUND: main.tsx, App.bf710.test.tsx (?raw), Artifact.ad1074c.test.tsx (opens no slot surface)
+  HOLDS: yes
+5 CLAIM: no existing clipboard helper to reuse
+  RUN:   rg "navigator\.clipboard" ui/src (non-test); Glob ui/src/**/*clipboard*
+  FOUND: three inline uses; no helper module
+  HOLDS: yes
+6 CLAIM: ports 5191 (2a) and 5199 (2b) are free
+  RUN:   rg "519[0-9]|518[0-9]" ui/*.config.ts; slice 1 and 1a prompts
+  FOUND: 5187, 5189, 5197 in configs; 5193 (1a), 5195 (slice 1) reserved
+  HOLDS: yes
+7 CLAIM: no automatic (non-user) writer of activeProfileAgent besides the eight openers
+  RUN:   slice 1 absence 5 (same SHA): rg "activeProfileAgent\s*:|activeProfileThreadId\s*:" (non-test)
+  FOUND: store actions only
+  HOLDS: yes
+```
+
+---
+
+## 25a. Drift table
+
+### Against the AD-1308 slice 1 prompt (drafted 2026-12-02 at `b4e3e196`; merged 2026-12-03 as `fc3a7d3c`)
+
+| Slice 1 statement | 2a reading |
+|---|---|
+| S1-D1: "Slice 2 adds `tab?` together with the host and the persisted presentation state" | **Revised** (S2-D11): no `tab`. The room keeps its tab across a close, and nothing in slice 2 consumes one. |
+| S1-D5: "Versioning comes with the first layout key that slice 2 migrates" | **Revised** (S2-D12): slice 2 migrates no key. The scheme is decided and is first built by slice 3's "restored-layout migration" (#1363 slice 3). |
+| S1-D6 / F18: `closeOnEscape: false` | **Settled** (S2-D6); two slice-1 pins inverted (5.5) |
+| S1-D6 / F19: no `fallbackFocus` | **Settled** (S2-D7) |
+| S1-D8: never closes or inerts another surface | **Superseded** by the host. The #1373 order is kept (S2-D5). |
+| F20, F21 | **Settled** (S2-D8, S2-D9) for 1:1 crew rooms; group rooms are F29 |
+| F12, F13, F14, F16, F17; 1a F4 | **2b**, except F13 (Lessons controls), reassigned to the AD-1202 Dialog slice with F6, so that `LessonRecordings` is changed once |
+| 1a F8 (focus after closing the docked Ward Room) | Not needed for host closures: the surface that opened takes focus. The Captain's own close is F25. |
+| 1a F9 | **Settled** (the slot below 800 px; the stage rule) |
+| F15 | Still slice 3. 2a avoids writing ids that would trip it. |
+| Section 16: "Slice 2 adds the `wardroom` kind when the Ward Room joins the host" | **Not needed.** The host watches `wardRoomOpen`; the Ward Room's openers (`stations.tsx:99-102,112` at `1dda87fb`, `deepLinkView.ts:80`) are untouched. No `DestinationRef` kind is added in slice 2. |
+| Section 4.1: `applyCrewDeepLink(hash, deps)` | **Extended** with an optional third argument (4.3) |
+| Spec port 5195 | 2a uses 5191 |
+
+### Against the AD-1202 slice 1a prompt (revised 2026-12-02 at `b4e3e196`; merged 2026-12-03 as `54505c33`)
+
+| 1a statement | 2a reading |
+|---|---|
+| 4.7 `fallbackFocus`, `closeOnEscape`, the `defaultPrevented` gate | used; M0 reads the hook |
+| 4.4 `IconButton` | used for Copy link and Dismiss |
+| 4.8 `BRIDGE_PANEL_ID`; closed Bridge `inert` | used by spec 2 |
+| Section 8: "AD-1308 must keep 'open the room, then close the Bridge'" | kept by construction (S2-D5) |
+| D14 hearing fixture | reused |
+| Port 5193 | 2a uses 5191 |
+
+### Against the 2026-11-28 verification (`prompts/_hxi_verify_answer.md`, at `3e286500`)
+
+| Anchor | At `b4e3e196` | Status |
+|---|---|---|
+| B1: z ranges 20, 25, 26, 27, 30, 40, 100, 998, 999 | unchanged; `CrewAvatarPopout` at 1000 (`:231`) adds one | held, with one addition |
+| B1: `CrewRosterPanel :122`, unmounted when closed | `App.tsx:124`, `CrewRosterPanel.tsx:87` | moved |
+| B3-1, B3-4 | `stations.tsx:146`; no mutual exclusion (absence 1) | held; settled by 2a |
+| B3-5 (Crew pill over the docked Ward Room header) | `IntentSurface.tsx:1038`; `WardRoomPanel.tsx:250-257` | held; 2b |
+| B3-6 (global chat hides Crew) | `IntentSurface.tsx:1032` | held; 2b |
+| B4 (unversioned keys) | unchanged; slice 1 and 2 add none | held; S2-D12 |
+| Risk 4 (additive migration, never `hxi_chat_history`) | adopted in S2-D12 | held |
+| Risk 5 (#1373 cancellation) | `BridgeNotifications.tsx:99-162` | held; S2-D5 |
+| Decision 8 (taxonomy in slice 2, inside the envelope) | S2-D14 | settled |
+
+### 25b. Drift against the merged slices (2026-12-03)
+
+Read at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` with Read, Grep, Glob and `git` only; no test, build or install was run. `git diff --name-status b4e3e196 1dda87fb -- ui` lists 71 files; a file it does not list is byte-identical to the first verification, so its anchors hold unchanged (among them `useStore.ts`, `useSettingsStore.ts`, `CallMenu.tsx`, `CrewAvatarPopout.tsx`, `ViewSwitcher.tsx`, `deepLinkView.ts`, `entryRoute.ts`, `ProfileInfoTab.tsx`, `ArtifactViewer.tsx`, `ConnectPhoneCard.tsx`, `CodeWorkstation.tsx`, `AgentTooltip.tsx`, `GlassTaskCard.tsx`, `profileThreadResolution.ts`, `e2e/_helpers.ts`, `e2e/conversation-viewport.spec.ts`, `crew-session-live-refresh.spec.ts` and every existing test file 5.5 and section 19 name, except the two slice-1 files in 5.5). `git diff --stat bdf03fbe 1dda87fb -- ui` is empty.
+
+| File | At `b4e3e196` or as the prompt read it | At `1dda87fb` | Decision or count |
+|---|---|---|---|
+| `navigation/destinations.ts` (slice 1) | id rule inline in `parseCrewDeepLink` | private `isAgentId` `:71-74`, called at `:90`; `DestinationRef :20-22`, `DestinationOutcome :25`, `openDestination :41`, `parseCrewDeepLink :85-91`, `applyCrewDeepLink :101-122` (deferred open `:114-116`); slice 1's id cases are 6.1-14 to 16 (`destinations.ad1308.test.ts:139,145,154`) and its apply cases 6.1-19 to 24 (`:172-242`) | 4.3 renames and exports `isAgentId`; none |
+| `navigation/navigate.ts` (slice 1) | prompt 4.2 | `:5-7`, as specified | none |
+| `AgentProfilePanel.tsx` (slice 1) | lifecycle from the prompt; `return null :366`; glyph `:664-666`; Minimize `:671`; Minimize/Close `:671-694`; `visionError :699`; root z 27 `:411` | lifecycle `:368-385` (`closeOnEscape: false` `:384`); `return null :387`; root `div` from `:419` with `onKeyDown :423` and `z.room :436`; title-bar group `:493`; glyph `:695-697`; Minimize `:702-713`; Close `:714-725`; `visionError :730`; `CrewAvatarPopout` inside the root `:811`; clamp `:150-153` | 4.5 anchors only; none |
+| `ProfileChatTab.tsx` (slice 1) | mic `:682-689`, screen `:703-710`, `meetingActive :950-952`, `CallMenu :2445-2446` | `:685-692`, `:706-713`, `:953-955`, `:2448-2449` (+3); the SEARCH text of section 3 is unchanged | none |
+| `App.tsx` (slice 1) | legacy reader `:92-94`; crew effect from the prompt; `AgentProfilePanel :121`; badge slot `:154-156` | `:93-95`; crew effect `:99`, exactly as 4.7 quoted; `:126`; roster `:129`; badge slot `:159-161`; type-to-focus `:55-68` | none |
+| `IntentSurface.tsx` (1a, slice 1) | toggle `:1000`; pill `:1032-1053`, button `:1033-1036` | `BridgeLauncher :1006-1010` (toggle `:1009`); `BridgePanel :1013`; `ViewSwitcher :1016`; pill `{!active && (` `:1020`, button `:1021-1024`, position `:1026`, word `Crew :1039` | none |
+| `bridge/BridgeLauncher.tsx`, `BridgePanel.tsx` (1a; 1b changed comments only) | from the 1a prompt; Bridge style `:366-375` | `BRIDGE_PANEL_ID :4`; panel `id :345`, `closedSurfaceProps(open) :350`; fixed, 380 px, `maxWidth: '100vw'` `:352-355`; the Bridge's own `fallbackFocus` to the launcher `:303` | spec 2 gains a palette note; none |
+| `components/ui/overlay.ts`, `IconButton.tsx` (1a) | 1a prompt 4.7, 4.4 | as 4.7 now states | none; M0 still reads the hook |
+| `bridge/stations.tsx` (1a) | Expand `:94,146`; openers `:104,106,118,134,204` | Communications Expand calls `setWardRoomView` and `openWardRoom` `:99-102`; Operations Expand `:154`; Ward Room `:112`, Chats `:114`, Crew `:126`, Records `:142`, Settings `:212` | none: the host watches flags (S2-D2, S2-D3) |
+| `bridge/BridgeNotifications.tsx` (slice 1, 1b) | `:99-162`, `:193-201` | `handleOpen :103-210`; `sourceVisible :106-114`; cancel `:123-134`; observer and subscription `:139-160`; torn down `:168-169`; checks `:172-199`; `setChatThread :200`, `navigate :201`, record `:202-208` | S2-D5's order holds; anchors only |
+| `CrewRosterPanel.tsx` (slice 1) | open `:46`, close `:48` | `:47`, `:49`; a row calls `navigate` (`:206`) and the roster stays open, so 5.5 row 3 still holds | none |
+| `ChatsPanel.tsx`, `NewChatModal.tsx` (slice 1) | `:377-379`; `:48-52` | `:375-377` (`navigate` then `close()`); `:46-50` | none |
+| `canvas/agents.tsx` (slice 1) | `:269,296,347` | `:270,297,348` | none |
+| `e2e/ad1308-crew-room.spec.ts` (slice 1) | fixtures from the prompt (threads, thread list) | `assetPaths :47-60`, warm-up `:62-105`, `fixtures() :110-125` (no thread fixtures), isolation call `:137-141`; test 4 `:239-268`; test 1's comment `:215` now stale | section 9 setup follows the built spec; 5.5 adds a comment-only step; no count change |
+| `AgentProfilePanel.focus.ad1308.test.tsx` (slice 1) | case 7 from the prompt | `:192` | none |
+| `playwright.ad1202.config.ts` (1b) | 1a's spec only | `testMatch` `:11` runs 1a's and 1b's specs | M4's `ad1202` run includes 1b's spec; no 2a count change |
+| `conversation-viewport.spec.ts` (unchanged) | assumed green | its baseline test is red on main at `:387` (#2034 F35a; 1b section 25c item 6) | M4, acceptance 4 and R3 expect that one failure; no count change |
+| `ad1202-bridge-stations.spec.ts` (1b) | none | spec 5 `:545-575` cancels a pending card open by closing the Bridge, in a browser | section 7 and R2 restated |
+| `KnowledgeBrowserPanel.tsx` (unchanged) | F25: "Ship's Records have no Escape" | a window Escape closes it (`:67-73`) | F25's text is wrong as filed on #2034; erratum here (section 22), row kept |
+
+**Absence re-verified (2026-12-03, at `1dda87fb`).**
+
+```text
+1 CLAIM: no opener closes another surface
+  RUN:   rg "(wardRoomOpen|chatsOpen|crewManifestOpen|knowledgeBrowserOpen|bridgeOpen): true|bridgeOpen: !|mainViewer: '" ui/src (non-test)
+  FOUND: deepLinkView.ts:67,70; AgentTooltip.tsx:186; useStore.ts:1931,2009,2141,2511; GlassTaskCard.tsx:56;
+         IntentSurface.tsx:1009; stations.tsx:154,166,177; ViewSwitcher.tsx:17 (each sets only its own flag)
+  HOLDS: yes
+2 CLAIM: no hashchange listener, no replaceState/pushState in production code
+  RUN:   rg "onPointerMissed|hashchange|replaceState|pushState|navigator\.clipboard" ui/src
+  FOUND: replaceState only in tests (useConsultedTrace, crewScopeFetch, ttsPlaybackSignal, BridgeNotifications.preClear,
+         hearingApi, threadApi.crewSession, LessonRecordings); clipboard ArtifactViewer.tsx:117, CodeWorkstation.tsx:208,
+         ConnectPhoneCard.tsx:70
+  HOLDS: yes
+3 CLAIM: no in-room document keydown listener uses the capture phase
+  RUN:   rg "addEventListener\('keydown'|removeEventListener\('keydown'" ui/src/components (non-test)
+  FOUND: ProfileChatTab.tsx:689,692,710,713; CallMenu.tsx:78,81 (no third argument)
+  HOLDS: yes
+4 CLAIM: only App-rendering tests would see the host
+  RUN:   rg "<App\s*/>|from '\.\./App'|from '\./App'" ui/src
+  FOUND: main.tsx:48; App.bf710.test.tsx (comment; ?raw only); Artifact.ad1074c.test.tsx:9,394
+  HOLDS: yes
+5 CLAIM: no existing clipboard helper to reuse
+  RUN:   Glob ui/src/**/*{clipboard,Clipboard}*; rg navigator.clipboard (above)
+  FOUND: no file; three inline uses
+  HOLDS: yes
+6 CLAIM: ports 5191 (2a) and 5199 (2b) are free
+  RUN:   rg "PORT|51\d\d" ui/*.config.ts
+  FOUND: fixed 5173, 5187, 5189, 5193, 5195, 5197; ad1174, ad1192, approval-ui and consulted-evidence pick an owned port
+         at run time (strictPort makes any clash fail loudly)
+  HOLDS: yes
+7 CLAIM: no automatic (non-user) writer of activeProfileAgent besides the store actions
+  RUN:   rg "activeProfileAgent\s*:|activeProfileThreadId\s*:" ui/src (non-test)
+  FOUND: useStore.ts:529,535 (types), 1666,1668 (initial), 1908,1911,1919,1920,1928,2254 (actions);
+         profileThreadResolution.ts:14 (a parameter)
+  HOLDS: yes
+8 CLAIM: nothing sets Canvas.onPointerMissed (F53 still open)
+  RUN:   rg "onPointerMissed" ui/src (run 2 above)
+  FOUND: navigationPaths.ad1308.test.tsx:201 (a comment) only
+  HOLDS: yes
+9 CLAIM: the avatar window has no Escape handler
+  RUN:   rg "createPortal|role=\"dialog\"|onKeyDown|Escape" ui/src/components/profile/CrewAvatarPopout.tsx
+  FOUND: createPortal :4,217; role="dialog" :219; no onKeyDown, no Escape
+  HOLDS: yes
+10 CLAIM: nothing yet uses fallbackFocus in the room, the id hxi-conversations or 2a's new names
+  RUN:   rg "fallbackFocus|hxi-conversations|CONVERSATIONS_LAUNCHER_ID|installShellHost|copyText" ui/src
+  FOUND: fallbackFocus only in overlay.ts, its test and BridgePanel.tsx:303; none of the others
+  HOLDS: yes
+11 CLAIM: 2a's new files collide with nothing
+  RUN:   Glob ui/{e2e/ad1308s2*,playwright.ad1308s2*,vite.ad1308s2*,src/navigation/host*,src/navigation/roomUrl*,
+         src/navigation/**/*s2*,src/components/profile/__tests__/*s2*}; git ls-files ui/e2e ui/src/navigation ui/src/components/ui
+  FOUND: no match
+  HOLDS: yes
+```
+
+**Collisions and guards (2a's code in the tree, read statically).**
+- `testMatch`: `playwright.ad1202.config.ts:11` (a regexp on `ad1202-bridge-(shell|stations)`) and `playwright.ad1308.config.ts:11` (`ad1308-crew-room.spec.ts`) do not match `ad1308s2-host.spec.ts`; 2a's config matches only its own spec.
+- `singleEntry.guard.ad1308.test.ts` scans every non-test `src` file for `.openAgentProfile`, `.openGroupChatThread` or a bare call of either (`:9-18`). 2a's code names neither: the host calls `minimizeAgentProfile` and the close actions (4.1), and the hash reader opens a room only through `applyCrewDeepLink`, inside the allowlisted `destinations.ts`. Its probe list (`:37-42`) is unaffected. Nothing in 2a opens a room or a thread directly.
+- `convertedAreas.guard.test.ts` scans nine files by `?raw` import (`:14-22`); none is a 2a file, so `components/ui/clipboard.ts` (not a control), the room's native read-only `input` and the edits to `IntentSurface.tsx`, `AgentProfilePanel.tsx` and `App.tsx` are outside it. Its shared-control import rule (`:65`) does not name `clipboard`.
+- `?raw` pins on 2a's files: `App.bf710.test.tsx:62` (`return (` plus newline; 2a's effects are arrows), `AgentProfilePanel.ad1074a.test.tsx:14` (no `>` in the `ProfileChatTab` props), `CallMenu.test.tsx:70` (emoji only) and six `ProfileChatTab.*` `?raw` tests plus `voice.balancedEnd.test.tsx:20`, none of which reads the Escape listeners (rg `keydown|'Escape'|MenuOpen\(false\)` over them finds none).
+- AD-1202 slice 1b's 28 paths (`git diff --name-only 4089fb44 bdf03fbe`): 2a edits none under `ui/`; it shares only `PROGRESS.md`, `DECISIONS.md` and the ledger pair, as every slice does.
+
+**F53 (the Captain's open decision on #2034).** No 2a decision, rule, test or spec step assumes either answer: the host acts only on opens (6.1-5: a close closes nothing), the address sync strips on any close, focus return runs whichever way the room closes, and no test or spec step clicks empty canvas. 2a does not edit `CognitiveCanvas.tsx` (section 11).
+
+**Orchestration text.** Sections 16 and 21 now point to `.github/agents/orchestrator.agent.md` for the gate (full while the selected gate is not in effect), the PR body's gate label and kind, and `scripts/nightly_status.py --check-merge` before the merge; sections 17, 18 and 26 copy no gate rule.
+
+---
+
+## 26. Execution instructions (the highest-risk constraints, restated)
+
+1. Start after M0 passes; 1a, slice 1 and 1b have merged (`54505c33`, `fc3a7d3c`, `bdf03fbe`). On drift beyond line shifts, stop.
+2. Do not edit `BridgeNotifications.tsx`, `stations.tsx`, `deepLinkView.ts` or `entryRoute.ts`.
+3. The host calls only the seven close actions of 4.1. It never writes `notificationNavigation`, `activeThreadId`, `chatThreads` or drafts.
+4. Edit no existing assertion except the three in 5.5. A red existing test is a finding: return it.
+5. Run browser specs only through the isolated configs. Never touch `D:\ProbOS\ui\dist`, and never restart the vessel.
