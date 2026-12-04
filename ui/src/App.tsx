@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useStore } from './store/useStore';
 import { applyDeepLinkView } from './deepLinkView';
-import { applyCrewDeepLink } from './navigation/destinations';
+import { installShellHost } from './navigation/host';
+import { installRoomUrlSync, installAddressReaders } from './navigation/roomUrl';
 import { CognitiveCanvas } from './components/CognitiveCanvas';
 import { FullKanban } from './components/bridge/FullKanban';
 import { FullSystem } from './components/bridge/FullSystem';
@@ -95,8 +96,18 @@ export default function App() {
   }, []);
 
   /* AD-1308 S1: `#view=crew&agent=<id>` opens that crew member's room once the roster has arrived
-   * (S1-D3). The legacy `#view=` reader above ignores `crew`. The effect returns the reader's cleanup. */
-  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);
+   * (S1-D3). The legacy `#view=` reader above ignores `crew`. */
+  /* AD-1308 S2a: the crew link at boot and when typed into the address bar (S2-D8). One owner:
+     the boot application's cleanup is the first one the hashchange reader calls. */
+  useEffect(() => installAddressReaders({
+    target: window, location: window.location, history: window.history, store: useStore, settings: useSettingsStore,
+  }), []);
+  /* AD-1308 S2a: one place at a time (S2-D1..D5). */
+  useEffect(() => installShellHost({
+    store: useStore, settings: useSettingsStore, viewportWidth: () => window.innerWidth,
+  }), []);
+  /* AD-1308 S2a: the address follows the crew room (S2-D8). */
+  useEffect(() => installRoomUrlSync({ store: useStore, location: window.location, history: window.history }), []);
 
   /* AD-733c-7-5: arm/disarm the browser-side Silero VAD loop in sync
    * with the snapshot toggle. Solo-Captain deployments (default

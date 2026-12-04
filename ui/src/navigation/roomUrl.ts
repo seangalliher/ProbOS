@@ -9,10 +9,12 @@
  * The location, history and store handles are INJECTED (never imported-and-
  * called at module top level), so tests pass trivial fakes.
  */
+import { applyDeepLinkView } from '../deepLinkView';
 import type { HXIState } from '../store/useStore';
-import { validCrewLinkId, type DestinationOutcome } from './destinations';
+import { applyCrewDeepLink, validCrewLinkId, type DestinationOutcome } from './destinations';
 
 type StoreHook = typeof import('../store/useStore').useStore;
+type SettingsHook = typeof import('../store/useSettingsStore').useSettingsStore;
 
 const NO_CLEANUP = (): void => undefined;
 
@@ -146,4 +148,21 @@ export function onCrewLinkOutcome(deps: UrlDeps): (outcome: DestinationOutcome) 
       writeHash(deps, crewHash(deps.location.hash, null));
     }
   };
+}
+
+/** The readers of the address: the boot crew link and each hash typed into the address bar. One owner: the boot application's cleanup is the first one the hashchange reader calls. */
+export function installAddressReaders(deps: UrlDeps & {
+  target: Parameters<typeof installHashNavigation>[0]['target'];
+  store: StoreHook;
+  settings: SettingsHook;
+}): () => void {
+  return installHashNavigation({
+    target: deps.target,
+    location: deps.location,
+    initial: applyCrewDeepLink(deps.location.hash, { store: deps.store }, onCrewLinkOutcome(deps)),
+    apply: (hash) => {
+      applyDeepLinkView(hash, { store: deps.store, settings: deps.settings });
+      return applyCrewDeepLink(hash, { store: deps.store }, onCrewLinkOutcome(deps));
+    },
+  });
 }
