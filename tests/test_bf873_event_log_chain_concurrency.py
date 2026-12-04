@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import sys
 import time
 
@@ -152,6 +153,51 @@ async def _shutdown_child(proc, stop_marker) -> tuple[bytes, bool]:
             err = b""
         await proc.wait()
         return err, True
+
+
+# #1905 F2: how long the cross-process test's poll waits for a child row. The old poll's 600 reads 50 ms
+# apart gave about 30 s; a read that meets a writer's lock now also spends its whole busy_timeout (on the
+# Windows host about 1.6 to 2.7 times it, measured 2026-12-04), so the bound is a deadline, not a read count.
+_POLL_BOUND_S = 60.0
+
+
+async def _child_rows(db, after_id: int = 0) -> int | None:
+    """Child rows past ``after_id``, or None when the read met another writer's lock (#1905 F2).
+
+    events.db keeps SQLite's rollback journal (EventLog sets no journal mode), so a reader cannot take its
+    SHARED lock while a writer holds PENDING or EXCLUSIVE. The child appends in a loop; under CI load one
+    read on this connection waited out its whole busy_timeout (_CHAIN_BUSY_TIMEOUT_MS) and raised
+    "database is locked". For this poll that means "not yet": the caller reads again. Any other error
+    propagates.
+    """
+    try:
+        async with db.execute(
+            "SELECT COUNT(*) FROM events WHERE category = 'child' AND id > ?",
+            (after_id,),
+        ) as cursor:
+            return [row async for row in cursor][0][0]
+    except sqlite3.OperationalError as exc:
+        if _is_database_locked(exc):
+            return None
+        raise
+
+
+async def _await_child_row(db, after_id: int, why: str) -> int:
+    """Poll until a child row lands past ``after_id``; fail the test's premise if none does in time.
+
+    Returns how many reads met a writer's lock on the way, which TestChildRowPoll uses as its premise.
+    """
+    deadline = time.monotonic() + _POLL_BOUND_S
+    locked = 0
+    while True:
+        rows = await _child_rows(db, after_id)
+        if rows is None:
+            locked += 1
+        elif rows:
+            return locked
+        if time.monotonic() >= deadline:
+            pytest.fail(f"premise: {why} (after {_POLL_BOUND_S:.0f} s, {locked} locked reads)")
+        await asyncio.sleep(0.05)
 
 
 @pytest.fixture
@@ -388,20 +434,6 @@ class TestCrossProcessChainSerialization:
 
         vessel = await event_logs("cross_process.db")
 
-        async def _child_rows(after_id: int = 0) -> int:
-            async with vessel._db.execute(
-                "SELECT COUNT(*) FROM events WHERE category = 'child' AND id > ?",
-                (after_id,),
-            ) as cursor:
-                return [row async for row in cursor][0][0]
-
-        async def _await_child_row(after_id: int, why: str) -> None:
-            for _ in range(600):
-                if await _child_rows(after_id):
-                    return
-                await asyncio.sleep(0.05)
-            pytest.fail(f"premise: {why}")
-
         proc = await asyncio.create_subprocess_exec(
             sys.executable, str(child_py), str(tmp_path / "cross_process.db"),
             str(ready), str(go), str(stop),
@@ -415,13 +447,13 @@ class TestCrossProcessChainSerialization:
             go.write_text("1")
 
             # Barrier 1: the other process is writing before we start.
-            await _await_child_row(0, "child never wrote a row")
+            await _await_child_row(vessel._db, 0, "child never wrote a row")
             last_parent_id = 0
             for i in range(n):
                 last_parent_id = await vessel.log(category="parent", event=f"p{i}")
             # Barrier 2: it is still writing after we finish, so its rows must
             # straddle ours rather than sit entirely on one side.
-            await _await_child_row(last_parent_id, "child stopped writing before our rows landed")
+            await _await_child_row(vessel._db, last_parent_id, "child stopped writing before our rows landed")
         finally:
             err, timed_out = await _shutdown_child(proc, stop)
 
@@ -512,6 +544,70 @@ class TestCrossProcessChainSerialization:
         assert tail_read.exists(), "premise: the child never read the chain tail at all"
         assert await vessel.verify_chain() == (True, None)
         assert await vessel.count() == 2
+
+
+class TestChildRowPoll:
+    """#1905 F2: the cross-process test's poll waits out a writer's lock instead of failing on it.
+
+    The poll reads through the EventLog's own connection, whose busy_timeout is _CHAIN_BUSY_TIMEOUT_MS. A
+    second connection holding EXCLUSIVE for longer than that makes a read raise "database is locked",
+    which is what failed once in batch A's CI.
+    """
+
+    async def test_poll_waits_out_a_writer_holding_the_lock_past_busy_timeout(
+        self, event_logs, tmp_path, monkeypatch
+    ):
+        vessel = await event_logs("poll.db")
+        await vessel.log(category="child", event="c0")
+        async with vessel._db.execute("PRAGMA journal_mode") as cursor:
+            journal_mode = [row async for row in cursor][0][0]
+        assert str(journal_mode).lower() != "wal", (
+            "premise: in WAL mode a writer never blocks a reader, so this case would prove nothing"
+        )
+
+        holder = sqlite3.connect(str(tmp_path / "poll.db"), timeout=5.0, isolation_level=None)
+        read_child_rows = _child_rows
+
+        async def _release_at_the_first_locked_read(db, after_id: int = 0) -> int | None:
+            # The writer holds EXCLUSIVE until a read has waited out its busy_timeout and met the lock, however
+            # long the platform takes to give up (on the Windows host a 1,666 ms busy_timeout gave up after
+            # about 2.74 s, 2026-12-04). No fixed hold time; the poll's own deadline bounds the case.
+            rows = await read_child_rows(db, after_id)
+            if rows is None and holder.in_transaction:
+                holder.execute("ROLLBACK")
+            return rows
+
+        monkeypatch.setitem(globals(), "_child_rows", _release_at_the_first_locked_read)
+        try:
+            holder.execute("BEGIN EXCLUSIVE")
+            started = time.monotonic()
+            locked = await _await_child_row(vessel._db, 0, "the child row never became readable")
+            waited = time.monotonic() - started
+        finally:
+            if holder.in_transaction:
+                holder.execute("ROLLBACK")
+            holder.close()
+
+        assert locked >= 1, "premise: no read met the writer's lock, so the tolerance was never exercised"
+        assert waited >= _CHAIN_BUSY_TIMEOUT_MS / 1000, (
+            f"premise: the poll returned after {waited:.2f} s, inside one busy_timeout"
+        )
+
+    async def test_poll_raises_an_error_that_is_not_a_lock(self, tmp_path):
+        raw = await default_factory.connect(str(tmp_path / "no_events.db"))
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="no such table"):
+                await _child_rows(raw, 0)
+        finally:
+            await raw.close()
+
+    async def test_poll_fails_its_premise_when_no_child_row_lands(self, event_logs, monkeypatch):
+        vessel = await event_logs("no_child.db")
+        await vessel.log(category="parent", event="p0")
+        monkeypatch.setitem(globals(), "_POLL_BOUND_S", 0.2)
+
+        with pytest.raises(pytest.fail.Exception, match="premise: no child row"):
+            await asyncio.wait_for(_await_child_row(vessel._db, 0, "no child row"), timeout=10)
 
 
 class TestWriteBudgetIsBounded:

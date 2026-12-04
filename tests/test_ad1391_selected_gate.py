@@ -682,6 +682,13 @@ def test_the_run_targets_are_tests_or_one_argument_file(gate: ModuleType, tmp_pa
     declared = [*pyproject["project"]["optional-dependencies"]["dev"], *pyproject["dependency-groups"]["dev"]]
     floors = [item for item in declared if isinstance(item, str) and item.split(">=")[0].strip() == "pytest"]
     assert floors == ["pytest>=8.2", "pytest>=8.2"]
+    # #1905 C3, amendment 3 (#1968 F1): pytest-asyncio 0.23.0 to 0.23.5 fail with pytest 8.2 on a package whose
+    # tests use an async setup function (0.23.6 and 0.23.7 pass; #1968 comment 7387125143), so both dev
+    # declarations require 0.23.6. The lock resolves a later release; this pins the declared floor.
+    asyncio_floors = [
+        item for item in declared if isinstance(item, str) and item.split(">=")[0].strip() == "pytest-asyncio"
+    ]
+    assert asyncio_floors == ["pytest-asyncio>=0.23.6", "pytest-asyncio>=0.23.6"]
 
 
 def test_the_manifest_extra_never_replaces_a_gate_result_field(gate: ModuleType, tmp_path: Path) -> None:

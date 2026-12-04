@@ -6956,7 +6956,8 @@ async def finalize_startup(
 
             # AD-742b: face-embedding identity resolver. Lazy-construct;
             # MTCNN + ResNet models load on first .resolve() call.
-            if getattr(_perception_cfg, "identity_resolver_enabled", True):
+            # #1905 F14: opt-in; a perception config without the key leaves it off, as PerceptionConfig's default does.
+            if getattr(_perception_cfg, "identity_resolver_enabled", False):
                 try:
                     from probos.perception.identity import IdentityResolver
                     from pathlib import Path

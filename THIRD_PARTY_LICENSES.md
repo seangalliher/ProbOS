@@ -132,10 +132,31 @@ This is project policy, not legal advice.
 - Project: <https://github.com/timesler/facenet-pytorch>
 - Author: Tim Esler
 - License: MIT (verified via `License :: OSI Approved :: MIT License` classifier and `LICENSE.md` shipped with the wheel)
-- Pretrained weights: VGGFace2 / CASIA-WebFace, distributed by timesler/facenet-pytorch under Apache License 2.0
+- Weights ProbOS loads (#1905 F14; sources read 2026-12-02):
+  - Face embedding: `InceptionResnetV1(pretrained="vggface2")` (`src/probos/perception/identity.py`) downloads `20180402-114759-vggface2.pt` from the project's `v2.2.9` release (`models/inception_resnet_v1.py` L316 at tag `v2.5.3`). No licence is stated for these weights: the facenet-pytorch README at tag `v2.5.3` names none (it says they are pretrained on VGGFace2 and ported from David Sandberg's facenet, L12-14; download links L84-91). Sandberg's facenet README at commit `096ed770f163957c1e56efa7feeb194773920f6e` states no licence for its pretrained models and asks users to credit the training dataset (L25-31). Credited here: VGGFace2, as cited in the facenet-pytorch README at tag `v2.5.3` (L242).
+  - VGGFace2's own terms could not be read: its page says the download links are no longer available (<https://www.robots.ox.ac.uk/~vgg/data/vgg_face2/>, a live page, not pinnable, read 2026-12-02).
+  - Face detection: MTCNN's `pnet.pt`, `rnet.pt` and `onet.pt` ship inside the facenet-pytorch wheel (`facenet_pytorch/data/`), whose licence file is MIT (`LICENSE.md` L1-3 at tag `v2.5.3`). No separate terms for them were read.
+- Disposition: kept, opt-in (the Captain's decision, 2026-12-02, #1905 comment 7353462274). Face identity runs only when the configuration sets `perception.identity_resolver_enabled: true`; the code default is `false` (`PerceptionConfig`, `src/probos/config.py`). Turning it on accepts weights with no stated licence, trained on VGGFace2, whose own page no longer offers it (above), and biometric processing of the people on camera. This repository's `config/system.yaml`, which a source checkout loads when there is no `~/.probos/config.yaml`, turns it on. Nothing is bundled or redistributed; the operator's install downloads the weights. <!-- F14-DISPOSITION-FACENET -->
 - Used by: `src/probos/perception/identity.py` (`IdentityResolver` — MTCNN face detection + InceptionResnetV1 face embedding)
 - Installed via `pyproject.toml` `[project.dependencies]`: `facenet-pytorch>=2.5`.
 - Privacy posture: only a 512-float embedding is persisted at `data/captain_identity.json`. Reference photo bytes are discarded after enrollment. File is gitignored.
+
+
+## multi-qa-MiniLM-L6-cos-v1 (AD-584)
+
+- Model: <https://huggingface.co/sentence-transformers/multi-qa-MiniLM-L6-cos-v1>, loaded by name through sentence-transformers (`_MODEL_NAME`, `src/probos/knowledge/embeddings.py`); the vessel's default embedding model (`embedding_model`, `src/probos/config.py`). The operator's install downloads it from the Hugging Face hub; nothing is in this repository.
+- Licence: none stated. The model card at commit `b207367332321f8e44f96e224ef15bc607f4dbf0` (`README.md`) has no `license` key in its front matter (L1-24) and no licence text (read 2026-12-02).
+- Training data: the same card lists `ms_marco` among its datasets (L12) and MS MARCO triplets among its 215M training pairs (L27, L240). MS MARCO's terms state that the MS MARCO and ORCAS datasets are intended for non-commercial research purposes only (`README.md` L4, "Terms and Conditions", microsoft/msmarco at commit `03cadba0463c59c7db578a6c74c5b359dcbc0f2f`, read 2026-12-02).
+- Disposition: kept as the default (the Captain's decision, 2026-12-02, #1905 comment 7353462274). The status of weights trained partly on MS MARCO is unsettled. Nothing is bundled or redistributed (the operator's install downloads the model), and any commercial distribution needs legal review first. Replacing it, which re-embeds every store, is not planned now; #2030 studies replacements. <!-- F14-DISPOSITION-EMBEDDING -->
+
+
+## all-MiniLM-L6-v2 (Chroma's fallback embedding model)
+
+- Model: loaded only when `multi-qa-MiniLM-L6-cos-v1` cannot be (`get_embedding_function`, `src/probos/knowledge/embeddings.py`), through Chroma's `DefaultEmbeddingFunction`. chromadb 1.5.8 (`chromadb/utils/embedding_functions/onnx_mini_lm_l6_v2.py` L38-45) downloads `onnx.tar.gz` from Chroma's own storage (`chroma-onnx-models.s3.amazonaws.com`) into `~/.cache/chroma/onnx_models/all-MiniLM-L6-v2` and checks it against a pinned sha256; nothing is in this repository.
+- Source: Chroma's conversion repository names the converted model as `sentence-transformers/all-MiniLM-L6-v2` (chroma-core/onnx-embedding at commit `430c933ad0fb3993d043fe96c11c6ee8d1ebaa11`, `README.md` L3, read 2026-12-02). No separate terms were read for Chroma's converted archive.
+- Licence of the source model: its model card at commit `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` (`README.md`) states `license: apache-2.0` (L5, read 2026-12-02).
+- Training data: the same card lists `ms_marco` among its datasets (L15) and MS MARCO triplets in its training-data table (L152); MS MARCO's terms are cited under `multi-qa-MiniLM-L6-cos-v1` above.
+- Disposition: kept as the default model's fallback, on the embedding model's terms above (the Captain's decision of 2026-12-02, #1905 comment 7353462274, names the default model; this entry follows it): its card states Apache-2.0, its training data also includes MS MARCO, and it loads only when the default cannot. Nothing is bundled or redistributed (the operator's install downloads it), and any commercial distribution needs legal review first. <!-- F14-DISPOSITION-CHROMA-FALLBACK -->
 
 
 ## Silero VAD (AD-733c-7)
