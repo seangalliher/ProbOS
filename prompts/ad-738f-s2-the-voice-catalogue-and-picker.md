@@ -936,12 +936,12 @@ Never `npm run build`, never `--outDir`, never `playwright.config.ts` or a bare 
 
 | Section | Built as written? | Evidence (file:line, test id) |
 |---|---|---|
-| 5A.1 catalogue | | |
-| 5A.2 role voices | | |
-| 5A.3 route | | |
-| 5A.4 prompt block | | |
-| 5A.5 cognitive_agent | | |
-| 5A.6 docstring | | |
+| 5A.1 catalogue | Yes (S2a, 2026-12-04): the module equals the section's block | `kokoro_catalogue.py:23-33` (licence and notes), `:40` (`KokoroVoiceInfo`), `:60` (the 28 rows), `:93` (`__all__`); c1-c5 (r1 and p2 read it) |
+| 5A.2 role voices | Yes | `kokoro_backend.py:73-81`; k1, k2, k3 (r1 compares `role_voices`) |
+| 5A.3 route | Yes | `routers/avatars.py:136-142` (the docstring and the branch at `:141`), `_kokoro_voices` at `:187-212`; r1, r2, r3, r4, x1 |
+| 5A.4 prompt block | Yes, with the module docstring's first line | `voice/proposal.py:1` (docstring), `:20` and `:26-27` (`TYPE_CHECKING`), `voice_catalogue_prompt` at `:152-175`, `__all__` at `:181`; p1, p2 (p3 and p4 use it) |
+| 5A.5 cognitive_agent | Yes | `cognitive_agent.py:7491` and `:7496` (imports), `:7573-7577` (the block); p3, p4 |
+| 5A.6 docstring | Yes | `crew_profile.py:110-112`; none (a docstring) |
 | 9.1 voice.ts | | |
 | 9.1b voice.ts comment (F48) | | |
 | 9.2-9.4 ProfileInfoTab | | |

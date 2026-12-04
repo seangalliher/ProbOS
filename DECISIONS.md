@@ -10,6 +10,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-738f S2 -- the Kokoro catalogue, the profile picker with licences, the proposal prompt (2026-12-04, #1868)
+
+- *Scope.* S2a, built 2026-12-04, Python only: `src/probos/audio/tts/kokoro_catalogue.py` (new, data), `kokoro_role_voices` in `kokoro_backend.py`, the Kokoro branch of `tts_voices` in `routers/avatars.py`, `voice_catalogue_prompt` in `voice/proposal.py` and its one append in `propose_voice_profile`, a docstring in `crew_profile.py`, and `tests/test_ad738f_s2_voice_catalogue.py` (new). S2b (the client, the picker with licences and the test-mock migration) is not built. Contract `prompts/ad-738f-s2-the-voice-catalogue-and-picker.md` (the Architect's; the decisions below are its D1 to D10).
+- *D1.* Same route, Kokoro branch first: under `tts.backend: kokoro` the answer is `{backend, enabled, current, voices (28, in the Literal's order), role_voices, license_note, grade_note}`; with `tts.enabled` false it lists nothing; every other backend answers as before; no 404.
+- *D2.* The licence data is a data-only module with one frozen row per voice. Every English voice is `Apache-2.0` (a file of the Apache-2.0 Kokoro-82M release); what the model card does not say (which audio trained which voice) ships as `KOKORO_LICENSE_NOTE`; the grades are VOICES.md's, verbatim.
+- *D3 (S2b).* In the profile's Voice section, Kokoro only: options with gender, accent and grade; the empty choice says what it speaks (the role's voice or the ship's); a details block shows the licence and the notes; a stored name outside the catalogue is shown as "not a Kokoro voice". Under Piper or browser nothing changes.
+- *D4.* No new preview: the existing Test button already sends the chosen voice to `POST /api/avatars/tts`.
+- *D5.* Per agent only: the picker writes the agent's `voice_name`; `tts.kokoro.agent_voices` stays config-only, and the route exposes the resolved `role_voices` read-only.
+- *D6.* No new request on mount: the profile's one `GET /api/avatars/tts/voices` (already made on every backend) is kept; on `browser` the Test button still makes no `POST`.
+- *D7.* The proposal prompt gains the 28-id block only under `tts.enabled` and `backend == "kokoro"` (about 400 input tokens on a Captain-triggered call); every other backend's prompt is unchanged, and so is the parser.
+- *D8 (S2b).* One client call, renamed: `getServerPiperVoices` becomes `getServerVoiceCatalogue`, and every test mock key moves with it (52 files), checked by one mandatory `rg`.
+- *D9.* Not the Bridge control: its Environment voice select sets the browser voice and is unchanged.
+- *D10.* The voice-profile PUT's reset of a stored `language` to `en` is not changed here (F44 on #2034).
+- *The list is data, not the installed files.* The catalogue is listed when Kokoro is not installed, and every sentence then degrades with a warning (F45 on #2034).
+- *The grades are a dated reading.* Test c3 pins VOICES.md as read on 2026-12-03 and re-read on 2026-12-04; a later release's change is a deliberate edit with a new date.
+
 ### AD-1308 slice 2b -- the band is disclosure navigation, and the privacy indicator never moves (2026-12-04, #1363)
 
 - *Scope.* `ui/src/navigation/shipDestinations.ts`, `components/shell/ShipNav.tsx` and `topBand.ts`, `components/ui/indicatorInset.ts`, `profile/roomPlacement.ts` (new); `ViewSwitcher`, `IntentSurface`, `App`, `BridgePanel`, `HearingStatus`, the crew room, the roster, the docked Ward Room and Personnel console, the Work Board's clearance. UI only. Contract `prompts/ad-1308-s2b-the-navigation-band.md` (the S2b-D numbers below are the contract's own).
