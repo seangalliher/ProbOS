@@ -1,0 +1,331 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import { BridgePanel } from '../../BridgePanel';
+import { useStore } from '../../../store/useStore';
+import type { FaultDetailPayload, FaultList } from '../../../hooks/useFaultReports';
+import fixture from '../../../../e2e/fixtures/ad1207-faults.json';
+
+const BASE = fixture.pending.list as FaultList;
+const DETAIL = fixture.pending.detail as FaultDetailPayload;
+const HEADLINE = BASE.faults[0].summary;
+const FAULT_ID = BASE.faults[0].id;
+const THREAD = {
+  id: 'thread-1', title: 'Hull integrity review', author_callsign: 'LaForge',
+  locked: false, reply_count: 3, channel_name: 'engineering',
+};
+const SETTINGS = { dm_min_rank: 'ensign', recreation_min_rank: 'lieutenant' };
+const SERVICES = { services: [{ name: 'Ward Room', status: 'online' }] };
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+
+type User = ReturnType<typeof userEvent.setup>;
+type Reply = (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined;
+
+function resetBridge(): void {
+  useStore.getState().cancelPendingApprovals();
+  const initial = useStore.getInitialState();
+  useStore.setState({
+    approvalResources: initial.approvalResources, approvalPoll: initial.approvalPoll,
+    approvalControllers: { capability: null, skill: null },
+    approvalIssuedSeq: { capability: 0, skill: 0 }, approvalAppliedSeq: { capability: 0, skill: 0 },
+    approvalRequestSeq: 0, capabilityDecisionRevision: 0, capabilityApprovalEpoch: 0, liveRepairEpoch: 0,
+    decidedApprovals: new Set<string>(), pendingApprovals: [], approvalsCenterOpen: false,
+    agentTasks: [], notifications: [], missionControlTasks: [], wardRoomDmChannels: [], wardRoomUnread: {},
+    communicationsSettings: initial.communicationsSettings,
+  });
+}
+
+/** The Bridge's reads, answered. `taken` may answer a request itself (a promise holds it). */
+function transport(taken: Reply = () => undefined) {
+  const mock = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://test');
+    const reply = taken(url, init);
+    if (reply) return reply;
+    if (url.pathname === '/api/faults') return json(BASE);
+    if (url.pathname.startsWith('/api/faults/')) return json(DETAIL);
+    if (url.pathname.startsWith('/api/capability-requests')) return json({ view: 'actionable', requests: [] });
+    if (url.pathname.startsWith('/api/skill-requests')) return json({ requests: [] });
+    if (url.pathname === '/api/wardroom/activity') return json({ threads: [THREAD] });
+    if (url.pathname === '/api/system/communications/settings') return json(SETTINGS);
+    if (url.pathname === '/api/system/services') return json(SERVICES);
+    return json([]);
+  });
+  vi.stubGlobal('fetch', mock);
+  return mock;
+}
+
+/** A request to `pathname` that stays in flight until `release` is called. */
+function hold(pathname: string, body: unknown = {}) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const taken: Reply = url => (url.pathname === pathname ? gate.then(() => json(body)) : undefined);
+  return { taken, release };
+}
+
+const requestsTo = (mock: ReturnType<typeof transport>, pathname: string) =>
+  mock.mock.calls.filter(([input]) => new URL(String(input), 'http://test').pathname === pathname);
+
+function mount(onClose: () => void = () => {}) {
+  return render(<BridgePanel open onClose={onClose} />);
+}
+
+/** Opens a station through its disclosure and returns the body it controls. */
+async function openStation(user: User, name: RegExp): Promise<HTMLElement> {
+  const disclosure = await screen.findByRole('button', { name });
+  await user.click(disclosure);
+  return document.getElementById(disclosure.getAttribute('aria-controls')!)!;
+}
+
+beforeEach(resetBridge);
+afterEach(() => {
+  cleanup();
+  resetBridge();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('AD-1202 1b the System, Communications and Faults stations', () => {
+  it('Shutdown sits in a group named Shutdown; its reason is named Reason (optional) by a visible label; the placeholder stays', async () => {
+    transport();
+    mount();
+
+    const group = await screen.findByRole('group', { name: 'Shutdown' });
+    const reason = within(group).getByRole('textbox', { name: 'Reason (optional)' });
+    const label = within(group).getByText('Reason (optional)');
+    expect(label.tagName).toBe('LABEL');
+    expect(label).toHaveAttribute('for', reason.id);
+    expect(label).toBeVisible();
+    expect(reason).toHaveAttribute('placeholder', 'Shutdown reason...');
+    expect(within(group).getByRole('button', { name: 'SHUTDOWN' })).toBeVisible();
+  });
+
+  it('the first activation arms without a request; blur disarms', async () => {
+    const user = userEvent.setup();
+    const mock = transport();
+    mount();
+
+    const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+    await user.click(shutdown);
+    expect(shutdown).toHaveTextContent('CONFIRM');
+    expect(shutdown).toHaveFocus();
+    expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(0);
+
+    // No timer: the confirm is gone as soon as focus leaves.
+    act(() => shutdown.blur());
+    expect(shutdown).not.toHaveFocus();
+    expect(shutdown).toHaveTextContent('SHUTDOWN');
+    expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(0);
+  });
+
+  it('Escape while armed disarms and leaves the Bridge open; Escape while unarmed closes it', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    transport();
+    mount(onClose);
+
+    const shutdown = await screen.findByRole('button', { name: 'SHUTDOWN' });
+    await user.click(shutdown);
+    expect(shutdown).toHaveTextContent('CONFIRM');
+
+    // `fireEvent` reports false for a cancelled event: the Bridge's lifecycle ignores a handled Escape.
+    expect(fireEvent.keyDown(shutdown, { key: 'Escape' })).toBe(false);
+    expect(shutdown).toHaveTextContent('SHUTDOWN');
+    expect(shutdown).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("the second activation posts once in today's shape; while pending the button keeps focus, is busy and ignores a third activation", async () => {
+    const user = userEvent.setup();
+    const request = hold('/api/system/shutdown');
+    const mock = transport(request.taken);
+    mount();
+
+    await user.type(await screen.findByRole('textbox', { name: 'Reason (optional)' }), 'Scheduled maintenance');
+    const shutdown = screen.getByRole('button', { name: 'SHUTDOWN' });
+    await user.click(shutdown);
+    await user.click(shutdown);
+
+    await waitFor(() => expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1));
+    const [url, init] = requestsTo(mock, '/api/system/shutdown')[0];
+    expect(String(url)).toBe('/api/system/shutdown');
+    expect(init).toEqual({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Scheduled maintenance' }),
+    });
+
+    expect(shutdown).toHaveAttribute('aria-busy', 'true');
+    expect(shutdown).toHaveAttribute('aria-disabled', 'true');
+    expect(shutdown).not.toHaveAttribute('disabled');
+    expect(shutdown).toHaveFocus();
+    await user.click(shutdown);
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1);
+
+    await act(async () => { request.release(); });
+    await waitFor(() => expect(shutdown).not.toHaveAttribute('aria-busy'));
+    expect(shutdown).toHaveTextContent('SHUTDOWN');
+    expect(requestsTo(mock, '/api/system/shutdown')).toHaveLength(1);
+  });
+
+  it('Refresh service status and the thread lock are icon buttons with centred glyphs', async () => {
+    const user = userEvent.setup();
+    const mock = transport();
+    mount();
+
+    await openStation(user, /^Engineering \(/);
+    await openStation(user, /^Communications \(/);
+    const refresh = await screen.findByRole('button', { name: 'Refresh service status' });
+    const lock = await screen.findByRole('button', { name: `Lock thread ${THREAD.title}` });
+    expect(refresh).toHaveAttribute('title', 'Refresh service status');
+    expect(lock).toHaveAttribute('title', 'Lock thread');
+    expect(refresh.style.width).toBe('28px');
+    expect(refresh.style.height).toBe('28px');
+    for (const control of [refresh, lock]) {
+      expect(control.style.textAlign, control.title).toBe('center');
+      expect(control.children, control.title).toHaveLength(1);
+      const glyph = control.firstElementChild as HTMLElement;
+      expect(glyph, control.title).toHaveAttribute('aria-hidden', 'true');
+      expect(glyph.style.display, control.title).toBe('contents');
+      expect(glyph.querySelector('svg'), control.title).not.toBeNull();
+    }
+
+    await user.click(lock);
+    const unlock = await screen.findByRole('button', { name: `Unlock thread ${THREAD.title}` });
+    expect(unlock).toHaveAttribute('title', 'Unlock thread');
+    const [url, init] = requestsTo(mock, `/api/wardroom/threads/${THREAD.id}`)[0];
+    expect(String(url)).toBe(`/api/wardroom/threads/${THREAD.id}`);
+    expect(init).toEqual({
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locked: true }),
+    });
+  });
+
+  it('Communications: both rank selects and the search box are named by their visible labels; Search is pending while a search runs and keeps focus', async () => {
+    const user = userEvent.setup();
+    const request = hold('/api/wardroom/dms/archive', { results: [] });
+    const mock = transport(request.taken);
+    mount();
+
+    await openStation(user, /^Communications \(/);
+    const dm = await screen.findByRole('combobox', { name: 'Minimum rank to DM:' });
+    const play = screen.getByRole('combobox', { name: 'Minimum rank to play:' });
+    const box = screen.getByRole('textbox', { name: 'Message History Search' });
+    const labels = new Map<HTMLElement, string>([
+      [dm, 'Minimum rank to DM:'], [play, 'Minimum rank to play:'], [box, 'Message History Search'],
+    ]);
+    for (const [field, text] of labels) {
+      const label = document.getElementById(field.getAttribute('aria-labelledby')!);
+      expect(label, text).toHaveTextContent(text);
+      expect(label, text).toBeVisible();
+    }
+    // Each label belongs to its own control: the two settings differ.
+    await waitFor(() => expect(play).toHaveValue(SETTINGS.recreation_min_rank));
+    expect(dm).toHaveValue(SETTINGS.dm_min_rank);
+
+    await user.type(box, 'warp core');
+    const search = screen.getByRole('button', { name: 'Search' });
+    await user.click(search);
+    await waitFor(() => expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1));
+    expect(String(requestsTo(mock, '/api/wardroom/dms/archive')[0][0])).toBe('/api/wardroom/dms/archive?q=warp%20core');
+    expect(search).toHaveAttribute('aria-busy', 'true');
+    expect(search).toHaveAttribute('aria-disabled', 'true');
+    expect(search).not.toHaveAttribute('disabled');
+    expect(search).toHaveFocus();
+
+    await user.click(search);
+    expect(requestsTo(mock, '/api/wardroom/dms/archive')).toHaveLength(1);
+
+    await act(async () => { request.release(); });
+    await waitFor(() => expect(search).not.toHaveAttribute('aria-busy'));
+    expect(search).toHaveTextContent('Search');
+    expect(search).toHaveFocus();
+  });
+
+  it('Faults: the row is a disclosure that names its evidence only while it is rendered; Refresh is an icon button; Previous and Next keep native disabled', async () => {
+    const user = userEvent.setup();
+    transport();
+    mount();
+
+    const row = await screen.findByRole('button', { name: HEADLINE });
+    const evidenceId = `fault-detail-${FAULT_ID}`;
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(row).not.toHaveAttribute('aria-controls');
+    expect(document.getElementById(evidenceId)).toBeNull();
+
+    await user.click(row);
+    expect(await screen.findByRole('region', { name: 'Fault evidence' })).toHaveAttribute('id', evidenceId);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(row).toHaveAttribute('aria-controls', evidenceId);
+
+    await user.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(row).not.toHaveAttribute('aria-controls');
+    expect(document.getElementById(evidenceId)).toBeNull();
+
+    const refresh = screen.getByRole('button', { name: 'Refresh fault reports' });
+    expect(refresh).toHaveAttribute('title', 'Refresh fault reports');
+    expect(refresh.children).toHaveLength(1);
+    const glyph = refresh.firstElementChild as HTMLElement;
+    expect(glyph).toHaveAttribute('aria-hidden', 'true');
+    expect(glyph.style.display).toBe('contents');
+    expect(glyph.querySelector('svg')).not.toBeNull();
+
+    for (const name of ['Previous faults', 'Next faults']) {
+      const pager = screen.getByRole('button', { name });
+      expect(pager, name).toBeDisabled();
+      expect(pager, name).not.toHaveAttribute('aria-disabled');
+      expect(pager, name).not.toHaveAttribute('aria-busy');
+    }
+  });
+
+  it('every M2 control is a shared primitive and every M2 field is named', async () => {
+    const user = userEvent.setup();
+    transport();
+    mount();
+
+    await openStation(user, /^Engineering \(/);
+    const communications = await openStation(user, /^Communications \(/);
+    await screen.findByRole('button', { name: `Lock thread ${THREAD.title}` });
+    await screen.findByRole('button', { name: HEADLINE });
+    const scopes = [
+      screen.getByRole('region', { name: 'System services' }),
+      communications,
+      screen.getByTestId('bridge-faults'),
+      screen.getByRole('group', { name: 'Shutdown' }),
+    ];
+    const buttons = scopes.flatMap(scope => [...scope.querySelectorAll('button')]);
+    const fields = scopes.flatMap(scope => [...scope.querySelectorAll<HTMLElement>('input, select, textarea')]);
+
+    // The scan reached the controls it claims to cover.
+    for (const name of [
+      'Refresh service status', `Lock thread ${THREAD.title}`, 'Search', 'Refresh fault reports',
+      HEADLINE, 'Previous faults', 'Next faults', 'SHUTDOWN',
+    ]) {
+      expect(buttons, name).toContain(screen.getByRole('button', { name }));
+    }
+    expect(fields).toHaveLength(4);
+
+    for (const button of buttons) {
+      const name = button.getAttribute('aria-label') ?? button.textContent ?? '';
+      expect(button, name).toHaveAttribute('type', 'button');
+      expect(button, name).toHaveAttribute('data-hxi-focus');
+      expect(button.style.minWidth, name).toBe('24px');
+      expect(button.style.minHeight, name).toBe('24px');
+    }
+    for (const field of fields) {
+      const name = field.getAttribute('placeholder') ?? field.tagName;
+      expect(field, name).toHaveAccessibleName();
+      expect(document.getElementById(field.getAttribute('aria-labelledby')!), name).toBeInTheDocument();
+      expect(field, name).toHaveAttribute('data-hxi-focus');
+      expect(field.style.minHeight, name).toBe('24px');
+    }
+  });
+});

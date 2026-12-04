@@ -1,8 +1,10 @@
 /* Bridge Cards — shared task card components extracted from ActivityDrawer (AD-325) */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { AgentTaskView, TaskStepView } from '../../store/types';
 import { StatusDone, StatusInProgress, StatusPending, StatusFailed } from '../icons/Glyphs';
+import { Button } from '../ui/Button';
+import { Disclosure } from '../ui/Disclosure';
 
 export const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -90,6 +92,7 @@ function ProgressBar({ current, total }: { current: number; total: number }) {
 
 export function TaskCard({ task }: { task: AgentTaskView }) {
   const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
   const deptColor = DEPT_COLORS[task.department?.toLowerCase()] || '#666';
   const statusColor = STATUS_COLORS[task.status] || '#888';
   const isWorking = task.status === 'working';
@@ -106,50 +109,55 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
 
   return (
     <div
-      onClick={() => setExpanded(e => !e)}
       style={{
         marginBottom: 6,
         padding: '6px 8px 6px 12px',
         borderRadius: 6,
         background: 'rgba(255,255,255,0.03)',
         borderLeft: `3px solid ${deptColor}`,
-        cursor: 'pointer',
         transition: 'background 0.15s',
       }}
       onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'rgba(255,255,255,0.06)'; }}
       onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'rgba(255,255,255,0.03)'; }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{
-          width: 6, height: 6, borderRadius: '50%',
-          background: statusColor, display: 'inline-block', flexShrink: 0,
-          animation: isWorking ? 'neural-pulse 2s ease-in-out infinite' : 'none',
-        }} />
-        <span style={{
-          fontSize: 8, fontWeight: 700, textTransform: 'uppercase' as const,
-          letterSpacing: 1, color: '#666', flexShrink: 0,
-        }}>
-          {task.type}
+      <Disclosure
+        expanded={expanded}
+        onToggle={() => setExpanded(e => !e)}
+        controls={bodyId}
+        style={{ display: 'block', width: '100%', cursor: 'pointer' }}
+      >
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{
+            width: 6, height: 6, borderRadius: '50%',
+            background: statusColor, display: 'inline-block', flexShrink: 0,
+            animation: isWorking ? 'neural-pulse 2s ease-in-out infinite' : 'none',
+          }} />
+          <span style={{
+            fontSize: 8, fontWeight: 700, textTransform: 'uppercase' as const,
+            letterSpacing: 1, color: '#666', flexShrink: 0,
+          }}>
+            {task.type}
+          </span>
+          <span style={{ fontSize: 11, color: '#ddd', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {expanded ? task.title : truncate(task.title, 50)}
+          </span>
         </span>
-        <span style={{ fontSize: 11, color: '#ddd', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {expanded ? task.title : truncate(task.title, 50)}
-        </span>
-      </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 10, color: '#888' }}>
-        <span>{task.agent_type}</span>
-        <span style={{ color: '#555' }}>{'\u00B7'}</span>
-        <span style={{ textTransform: 'capitalize' as const }}>{task.department}</span>
-        {task.started_at > 0 && (
-          <>
-            <span style={{ color: '#555' }}>{'\u00B7'}</span>
-            <span>{formatElapsed(task.started_at)}</span>
-          </>
-        )}
-        {task.ad_number > 0 && (
-          <span style={{ color: deptColor, fontWeight: 600 }}>AD-{task.ad_number}</span>
-        )}
-      </div>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 10, color: '#888' }}>
+          <span>{task.agent_type}</span>
+          <span style={{ color: '#555' }}>{'\u00B7'}</span>
+          <span style={{ textTransform: 'capitalize' as const }}>{task.department}</span>
+          {task.started_at > 0 && (
+            <>
+              <span style={{ color: '#555' }}>{'\u00B7'}</span>
+              <span>{formatElapsed(task.started_at)}</span>
+            </>
+          )}
+          {task.ad_number > 0 && (
+            <span style={{ color: deptColor, fontWeight: 600 }}>AD-{task.ad_number}</span>
+          )}
+        </span>
+      </Disclosure>
 
       {!expanded && isWorking && task.step_total > 0 && (
         <div style={{ marginTop: 3, fontSize: 9, color: '#888' }}>
@@ -159,7 +167,7 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
       )}
 
       {expanded && (
-        <div style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>
+        <div id={bodyId} style={{ marginTop: 6 }}>
           {task.steps && task.steps.length > 0 && (
             <>
               <StepList steps={task.steps} />
@@ -185,26 +193,26 @@ export function TaskCard({ task }: { task: AgentTaskView }) {
 
           {task.requires_action && (
             <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              <button
+              <Button
                 onClick={() => handleAction('approve')}
                 style={{
                   flex: 1, padding: '4px 0', borderRadius: 4, border: 'none',
                   background: 'rgba(80, 200, 120, 0.2)', color: '#50c878',
-                  fontSize: 10, fontWeight: 600, cursor: 'pointer',
+                  fontSize: 10, fontWeight: 600, cursor: 'pointer', textAlign: 'center',
                 }}
               >
                 Approve
-              </button>
-              <button
+              </Button>
+              <Button
                 onClick={() => handleAction('reject')}
                 style={{
                   flex: 1, padding: '4px 0', borderRadius: 4, border: 'none',
                   background: 'rgba(255, 85, 85, 0.15)', color: '#ff5555',
-                  fontSize: 10, fontWeight: 600, cursor: 'pointer',
+                  fontSize: 10, fontWeight: 600, cursor: 'pointer', textAlign: 'center',
                 }}
               >
                 Reject
-              </button>
+              </Button>
             </div>
           )}
         </div>

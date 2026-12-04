@@ -4,6 +4,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { Lock, Unlock, StatusInProgress } from '../icons/Glyphs';
 import { useServiceStatus } from '../../hooks/useServiceStatus';
 import type { ServiceStatusResult } from '../../hooks/useServiceStatus';
+import { Button } from '../ui/Button';
+import { Field } from '../ui/Field';
+import { IconButton } from '../ui/IconButton';
+import { size } from '../ui/tokens';
 
 interface ThreadSummary {
   id: string;
@@ -60,11 +64,11 @@ export function ServiceReadiness({ status }: { status: ServiceStatusResult }): R
         {status.summary} {resource.stale && 'Stale snapshot. '}{resource.refreshing && 'Refreshing. '}
         {status.paused && 'Automatic refresh paused.'}
       </div>
-      <button type="button" aria-label="Refresh service status" title="Refresh service status"
+      <IconButton label="Refresh service status" title="Refresh service status"
         disabled={resource.status === 'loading' || resource.refreshing} onClick={status.refresh}
-        style={{ background: 'none', color: '#aaa', border: '1px solid #666680', borderRadius: 4, width: 28, height: 28, cursor: 'pointer' }}>
+        style={{ background: 'none', color: '#aaa', border: '1px solid #666680', borderRadius: 4, width: 28, height: 28, cursor: 'pointer', textAlign: 'center' }}>
         <StatusInProgress size={14} />
-      </button>
+      </IconButton>
       {resource.data && <div>{resource.stale ? 'Last known: ' : ''}{status.population}</div>}
       {resource.lastSuccess === 'empty' && resource.data && <div>No components reported.</div>}
       {scopeCounts
@@ -81,16 +85,24 @@ export function ServiceReadiness({ status }: { status: ServiceStatusResult }): R
   );
 }
 
-/* ── Shutdown Control ── */
+/* ── Shutdown Control ──
+ * AD-1202 1b: two steps in place. The first activation arms (CONFIRM), the
+ * second posts. Escape takes back an armed confirm and is handled here, so the
+ * Bridge's lifecycle (which ignores a handled Escape) stays open; unarmed,
+ * Escape is left to the Bridge. Blur disarms. `pending` keeps the control
+ * focusable and inert to activation while the request is in flight. The
+ * request itself is unchanged. */
 function ShutdownControl() {
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const handleShutdown = async () => {
     if (!confirming) {
       setConfirming(true);
       return;
     }
+    setSending(true);
     try {
       await fetch('/api/system/shutdown', {
         method: 'POST',
@@ -98,27 +110,41 @@ function ShutdownControl() {
         body: JSON.stringify({ reason }),
       });
     } catch { /* swallow */ }
+    setSending(false);
+    setConfirming(false);
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Escape' || !confirming) return;
+    event.preventDefault();
+    event.stopPropagation();
     setConfirming(false);
   };
 
   return (
-    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
-      <input
-        type="text"
-        placeholder="Shutdown reason..."
-        value={reason}
-        onChange={e => setReason(e.target.value)}
-        style={{
-          flex: 1, background: 'rgba(255,255,255,0.05)',
-          border: '1px solid rgba(255,255,255,0.1)',
-          borderRadius: 4, padding: '4px 8px',
-          color: '#ccc', fontSize: 10,
-          fontFamily: "'JetBrains Mono', monospace",
-        }}
-      />
-      <button
+    <div role="group" aria-label="Shutdown" style={{ display: 'flex', gap: 6, alignItems: 'flex-end', marginTop: 6 }}>
+      <Field label="Reason (optional)" style={{ flex: 1 }}>
+        {(reasonControl) => (
+          <input {...reasonControl}
+            type="text"
+            placeholder="Shutdown reason..."
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            style={{
+              width: '100%', minHeight: size.minTarget, background: 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: 4, padding: '4px 8px',
+              color: '#ccc', fontSize: 10,
+              fontFamily: "'JetBrains Mono', monospace",
+            }}
+          />
+        )}
+      </Field>
+      <Button
+        pending={sending}
         onClick={handleShutdown}
-        onBlur={() => setTimeout(() => setConfirming(false), 200)}
+        onKeyDown={handleKeyDown}
+        onBlur={() => setConfirming(false)}
         style={{
           background: confirming ? '#c02020' : 'rgba(200,40,40,0.2)',
           border: confirming ? '1px solid #f04040' : '1px solid rgba(200,40,40,0.3)',
@@ -131,7 +157,7 @@ function ShutdownControl() {
         }}
       >
         {confirming ? 'CONFIRM' : 'SHUTDOWN'}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -187,17 +213,17 @@ function ThreadManagement() {
             {t.title}
             <span style={{ color: '#555', marginLeft: 4 }}>({t.reply_count})</span>
           </span>
-          <button
+          <IconButton
+            label={`${t.locked ? 'Unlock' : 'Lock'} thread ${t.title}`}
             onClick={() => toggleLock(t.id, t.locked)}
             title={t.locked ? 'Unlock thread' : 'Lock thread'}
             style={{
-              background: 'none', border: 'none',
               color: t.locked ? '#f0b060' : '#555',
-              cursor: 'pointer', fontSize: 11, padding: '0 2px',
+              cursor: 'pointer', fontSize: 11, padding: '0 2px', textAlign: 'center',
             }}
           >
             {t.locked ? <Lock size={11} /> : <Unlock size={11} />}
-          </button>
+          </IconButton>
         </div>
       ))}
     </div>

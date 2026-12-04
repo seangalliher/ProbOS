@@ -21,6 +21,7 @@ const COLOURS_ALREADY_IN_THE_TREE = [
   '#f0b060', '#888', '#666', '#666680', '#c8cee0',
   'rgba(10, 10, 18, 0.92)', 'rgba(240, 176, 96, 0.15)', 'rgba(255,255,255,0.06)',
   '#b080d0', '#50b0a0', '#5090d0', '#d0a030', '#70a0d0',
+  '#8888a0', // AD-1202 1b (D25): Field's label; BridgeEnvironment.tsx:67, BridgeCommunications.tsx:41
 ];
 
 describe('AD-1202 1a design tokens', () => {

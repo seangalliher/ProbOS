@@ -157,9 +157,9 @@ describe('BF-725 the station rows are reachable without a mouse', () => {
   });
 
   it('sets border-box, so the converted row is not wider than the div it replaced', async () => {
-    // This app has no global `box-sizing: border-box`. `width:100%` plus the
-    // 6px side padding renders 12px wider without this — measured during BF-724
-    // on the approval row, and caught before hand-off.
+    // The app sets `box-sizing: border-box` globally (`index.html:14`); jsdom
+    // does not load that stylesheet, so the inline `boxSizing` is what this
+    // test can see.
     const { container } = renderPanel();
     await openFirstSection(container);
 
