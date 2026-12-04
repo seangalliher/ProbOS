@@ -6,6 +6,9 @@
 #   Backlog Burn-Down Mode, Scope of work).
 # - Keep every ignore rule here, never in a comment command. tests/test_bf1008_dependabot_config.py guards
 #   this file.
+# - The two pip entries (#1905 F3, F15) watch requirement files outside uv.lock: the cowork image's cohort and
+#   the docs site's hash-locked set. Their pull requests are queue input like the rest: a cowork bump needs a
+#   Docker build and the image's smoke test, a docs bump a recompile with the command in the file's header.
 version: 2
 updates:
   - package-ecosystem: "uv"
@@ -35,6 +38,26 @@ updates:
     open-pull-requests-limit: 0
     groups:
       desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "pip"
+    directory: "/docker/cowork-base"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      cowork-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "pip"
+    directory: "/docs"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      docs-security:
         applies-to: security-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]

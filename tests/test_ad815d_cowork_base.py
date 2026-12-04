@@ -50,7 +50,9 @@ def test_dockerfile_uses_non_root_probos_user():
 
 
 def test_dockerfile_installs_office_stack():
-    text = (_DOCKERFILE_DIR / "Dockerfile").read_text(encoding="utf-8")
+    # #1905 F3 moved the pins from the Dockerfile into requirements.txt, which the Dockerfile installs, so the
+    # cohort is read where it now lives; tests/test_bf1008_c3_pinned_installs.py checks the install line.
+    text = (_DOCKERFILE_DIR / "requirements.txt").read_text(encoding="utf-8")
     for pkg in ("python-docx", "openpyxl", "python-pptx", "weasyprint", "playwright"):
         assert pkg in text, f"missing pinned dep: {pkg}"
 

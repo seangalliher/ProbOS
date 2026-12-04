@@ -393,6 +393,8 @@ async def _off_observation(
     assert "holodeck_birth_chamber" not in config
     # BF-937 (#1678) changed a default: promoted agents go to {data_dir}/promoted-agents, never the source checkout.
     assert config["self_improvement"]["persistence_root_dir"] == ""
+    # #1905 C3 (the Captain's F14 decision, 2026-12-02) changed a default: face identity is opt-in.
+    assert config["perception"]["identity_resolver_enabled"] is False
     runtime = _local_runtime()
     events: list[dict[str, Any]] = []
     runtime.add_event_listener(lambda event: events.append(_snapshot(event)), LOOP_EVENTS)

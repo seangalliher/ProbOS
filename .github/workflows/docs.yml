@@ -6,6 +6,7 @@ on:
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - '.github/workflows/docs.yml'
 
 permissions:
   contents: write
@@ -21,7 +22,10 @@ jobs:
           python-version: '3.12'
 
       - name: Install MkDocs Material
-        run: pip install mkdocs-material
+        # #1905 F15: this job holds a write token, so it installs only hash-locked requirements: every package,
+        # transitive ones included, at an exact version with its sha256 (docs/requirements.txt, compiled from
+        # docs/requirements.in by the command in its header). tests/test_bf1008_c3_pinned_installs.py guards it.
+        run: pip install --require-hashes -r docs/requirements.txt
 
       - name: Deploy to GitHub Pages
         run: mkdocs gh-deploy --force

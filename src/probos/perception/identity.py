@@ -7,10 +7,11 @@ embedding and persists it to ``data/captain_identity.json``. Per-frame
 resolution computes the live embedding and returns the cosine distance against
 the enrolled reference.
 
-License posture: facenet-pytorch is MIT (verified via the MIT classifier in
-the installed METADATA file per AD-742b Section 0 pre-flight). Pretrained
-weights distributed by timesler/facenet-pytorch under Apache-2.0 (VGGFace2 +
-CASIA-WebFace).
+License posture: facenet-pytorch's code is MIT (verified via the MIT classifier in
+the installed METADATA file per AD-742b Section 0 pre-flight). No licence is
+stated for the pretrained weights, which were trained on VGGFace2, so face
+identity is opt-in (``identity_resolver_enabled``, off by default; #1905 F14).
+THIRD_PARTY_LICENSES.md (facenet-pytorch) records the sources.
 
 Privacy threat model:
 - The 512-float embedding is stored in plaintext at

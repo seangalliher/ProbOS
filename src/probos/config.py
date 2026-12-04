@@ -2351,8 +2351,14 @@ class PerceptionConfig(BaseModel):
     identity_match_threshold: float = Field(default=0.6, ge=0.0, le=2.0,
         description="Cosine distance threshold for face-embedding identity match. Smaller = stricter. facenet-pytorch VGGFace2-pretrained default: 0.6. Operator-tunable.",
     )
-    identity_resolver_enabled: bool = Field(default=True,
-        description="AD-742b: use face-embedding identity resolution. False = fall back to AD-733b LLM-prompt path (deprecated, expensive).",
+    # #1905 F14 (the Captain, 2026-12-02): face identity is opt-in; THIRD_PARTY_LICENSES.md (facenet-pytorch) says why.
+    identity_resolver_enabled: bool = Field(default=False,
+        description=(
+            "AD-742b: use face-embedding identity resolution. Off by default (#1905 F14): turning it on accepts "
+            "facenet-pytorch weights with no stated licence, trained on VGGFace2, whose download is no longer offered, "
+            "and biometric processing of the people on camera (THIRD_PARTY_LICENSES.md). False = no face match; the "
+            "AD-733b LLM-prompt path (deprecated, expensive) runs only when captain_avatar_ref is set."
+        ),
     )
 
     # AD-733b: proactive observer budget.
