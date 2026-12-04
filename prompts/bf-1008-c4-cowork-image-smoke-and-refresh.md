@@ -3,16 +3,17 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 (amendment c4amend1: the R0 ruling of consult c4r0; section 19)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 (amendment c4r1: R1 red at C4c; `libharfbuzz-subset0` joins C4c; section 19)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 (amendment c4r2: review round 1 of C4c; the register entry P-16 joins C4c; section 19)
 
 **File in the repository:** `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`. Item **F16** of #1905, as ruled in consult `c4alerts` (#1905 comment 7413074307; F3 ticked, F16 open in the issue body).
 **Owning issue:** #1905. **Number:** none (an item of BF-1008's follow-up; no AD or BF is allocated). Commit and pull-request text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`), and no path holding those letters is named there.
 **Base:** `main` `94c11fc540538f7ee6a39c725f42d9dd2ee9fe74` (the merge of #2046, C3). Every SEARCH below was read there. The orchestrator's oracle applies each block at the real base; a SEARCH that does not match exactly once is a hard stop.
-**Status:** C4a-1 built and committed (`bd42eb90`, 25 tests, its mutation campaign done); R0, R0x, A0 and W-A recorded (section 7). C4c's first commit (`530e1f8a`, P-9 only) ran R1-pin red; it is re-created with P-15 and H1 (c4r1, section 19). The rest is ready to build, in this order. Two batches:
+**Status:** C4a-1 built and committed (`bd42eb90`, 25 tests, its mutation campaign done); R0, R0x, A0 and W-A recorded (section 7). C4c's first commit (`530e1f8a`, P-9 only) ran R1-pin red; it is re-created with P-15 and H1 (c4r1, section 19), and again with the register entry P-16 after its review round 1 (c4r2, section 19). The rest is ready to build, in this order. Two batches:
 
 | Batch | Slice | Commit(s) | What |
 |---|---|---|---|
 | 1 | **C4a-1** | one (done) | The workflow, the smoke script, the slow test calling it, the guard tests, the docs pointers, the chromadb ignore rule and its guard; pins unchanged (the control). |
-| 1 | **C4c** | one | WeasyPrint 70.0 (a major), and `libharfbuzz-subset0` in the Dockerfile's WeasyPrint apt group (P-15: 70.0 logs a warning without it, R1-pin). First pin slice: the old pins cannot render a PDF (R0, D7). |
+| 1 | **C4c** | one | WeasyPrint 70.0 (a major), and `libharfbuzz-subset0` in the Dockerfile's WeasyPrint apt group (P-15: 70.0 logs a warning without it, R1-pin), and its entry in `THIRD_PARTY_LICENSES.md` (P-16, c4r2). First pin slice: the old pins cannot render a PDF (R0, D7). |
 | 1 | **C4a-2** | one | The minor and patch group: markdown 3.8.1, jinja2 3.1.6, requests 2.33.0. |
 | 1 | **C4b** | one | Pillow 13.0.0 (a major). |
 | 1 | tracking | one | `PROGRESS.md`, `DECISIONS.md`, the ledger pair. One broad gate, one pull request. |
@@ -75,7 +76,7 @@ Batch 1 runs C4a-1, C4c, C4a-2, C4b, tracking (T1) in that order on one branch f
 | C4a-1 | Builder | **Done** (`bd42eb90`): N-1, N-2, N-3 (sections 5.1-5.3); P-1 to P-6 (5.4.1). 25 in the new file. Mutation rows M0-M27a, all killed (section 19). |
 | R0, R0x | Orchestrator | **Done** (section 7). R0, the control, is **recorded red by one named defect** (16/17, `weasyprint_pdf`); R0x failed 15/17 as the red witness should. No re-run unless a C4a-1 review repair touches `docker/cowork-base/` or the workflow. |
 | W-A | Orchestrator | **Done** 2026-12-04 14:12Z: variant **W1** (section 7). |
-| C4c | Builder | P-9 and P-15 (5.4.2); introduces `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}`, test F1, `HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1 (5.3). **27** in the new file. Rows M32, M34. Then **R1**: the tree-equality check against R1b first (section 7); a run only if it fails. |
+| C4c | Builder | P-9, P-15 and P-16 (5.4.2); introduces `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}`, test F1, `HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1 (5.3). **27** in the new file. Rows M32, M34. Then **R1**: the tree-equality check against R1b first (section 7); a run only if it fails. |
 | C4a-2 | Builder | P-7 (5.4.3) and the `markdown`, `jinja2`, `requests` rows. **30**. Rows M28-M30. Then **R2**. |
 | C4b | Builder | P-8 (5.4.4) and the `pillow` row. **31**. Row M31. Then **R3**. |
 | T1 | Builder | P-10, P-11 (trackers, variant W1, the evidence comment's id left as `<id>` for the orchestrator); regenerate the ledger pair (section 11). |
@@ -90,6 +91,7 @@ Batch 1 runs C4a-1, C4c, C4a-2, C4b, tracking (T1) in that order on one branch f
 - push anything, create a `scratch/` branch, or run a workflow (the evidence runs are the orchestrator's);
 - change the Dockerfile beyond P-1 and P-15 (no other layer, package, base image, user or Chromium change; P-15's line is byte-for-byte R1b's, with no comment added, so the slice's `docker/cowork-base` tree can equal R1b's), `cowork-entrypoint.sh`, any cohort pin beyond its slice's line, `ci.yml`, `docs.yml`, `ml-path.yml`, `tests/test_bf1008_c2_ci_workflows.py`, `tests/test_bf1008_c3_pinned_installs.py`, `uv.lock`, `pyproject.toml` or anything under `src/`;
 - change `EXPECTED_CHECKS`, N, a check's assertion, a `FIRST_PATCHED` value or a planted case to make a test or a run pass; a mismatch is a hard stop;
+- change `THIRD_PARTY_LICENSES.md` beyond P-16 (C4c), which is applied as written: no other entry, no edit to the policy text;
 - edit `docs/development/open-ads-report.md` or `ad-ledger-snapshot.json` by hand;
 - commit a mutant, a `.mutbak`, or any file outside the slice's list.
 
@@ -615,7 +617,7 @@ C4a-1 total: 1+1+1+1+4+5+1+1+1+1+1 + 6 + 1 = **25**. Then C4c **27** (F1 1, H1 1
 
 ### 5.4 Blocks applied by the orchestrator's oracle
 
-One `###` heading per slice, so `--range "<heading>|<next heading>"` addresses one slice's blocks. The pin blocks (5.4.2 to 5.4.5) all edit `docker/cowork-base/requirements.txt`; each SEARCH is a single line that occurs exactly once in that file (lines 10, 13, 17, 19, 21, 24 at the base), so they apply in any order. Each pin slice's diff of `requirements.txt` equals its bot pull request's diff (#2051, #2047, #2048, #2050) and nothing else. Each pin slice's test change (5.3) is the Builder's, not the oracle's. 5.4.2 also holds **P-15**, C4c's one Dockerfile block (c4r1); its heading is `### 5.4.2 Blocks of C4c (P-9, P-15)`, so C4c's range is `"### 5.4.2 Blocks of C4c (P-9, P-15)|### 5.4.3 Blocks of C4a-2 (P-7)"`.
+One `###` heading per slice, so `--range "<heading>|<next heading>"` addresses one slice's blocks. The pin blocks (5.4.2 to 5.4.5) all edit `docker/cowork-base/requirements.txt`; each SEARCH is a single line that occurs exactly once in that file (lines 10, 13, 17, 19, 21, 24 at the base), so they apply in any order. Each pin slice's diff of `requirements.txt` equals its bot pull request's diff (#2051, #2047, #2048, #2050) and nothing else. Each pin slice's test change (5.3) is the Builder's, not the oracle's. 5.4.2 also holds **P-15**, C4c's one Dockerfile block (c4r1), and **P-16**, its one `THIRD_PARTY_LICENSES.md` block (c4r2); its heading is `### 5.4.2 Blocks of C4c (P-9, P-15, P-16)`, so C4c's range is `"### 5.4.2 Blocks of C4c (P-9, P-15, P-16)|### 5.4.3 Blocks of C4a-2 (P-7)"`.
 
 ### 5.4.1 Blocks of C4a-1 (P-1 to P-6)
 
@@ -1003,7 +1005,7 @@ REPLACE:
     )
 ```
 
-### 5.4.2 Blocks of C4c (P-9, P-15)
+### 5.4.2 Blocks of C4c (P-9, P-15, P-16)
 
 **P-9** (`docker/cowork-base/requirements.txt`, C4c: WeasyPrint, #2051's diff)
 
@@ -1031,6 +1033,32 @@ REPLACE:
         # build/runtime convenience
 ```
 Plus, in the new test file (5.3): `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}`, test F1, `HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1. After the commit: `git rev-parse <C4c>:docker/cowork-base/Dockerfile` prints `3af24341e5f9fba0d107555e0f339083e395218e` and `git rev-parse <C4c>:docker/cowork-base` prints `ad34b12cadfba48fc4172f0c500ca7649ce5da34`; a different value is not a stop, it means R1 is run (section 7).
+
+**P-16** (`THIRD_PARTY_LICENSES.md`, C4c: the register entry for the package P-15 adds; consult c4r2, review round 1 of C4c, F-1. The register's procedure, lines 51-60, asks for an entry for each new third-party component; P-15 adds one. The entry goes between the Music host entry and the Hearing worker entry, not at the end, because the file has no final newline and the SEARCH must be whole lines. The SEARCH is lines 212-214 at the base and at C4a-1, `i/lf w/crlf`; no section 5.4 block of any other slice touches this file.)
+
+SEARCH:
+```
+- Plug-ins: the Captain's plug-ins are his, installed by him and never bundled.
+
+## Hearing worker: librosa and its dependencies, sounddevice, PortAudio, numpy (AD-1378 S1)
+```
+REPLACE:
+```
+- Plug-ins: the Captain's plug-ins are his, installed by him and never bundled.
+
+## HarfBuzz-Subset in the cowork image: libharfbuzz-subset0 (#1905 C4)
+
+- Project: <https://github.com/harfbuzz/harfbuzz>
+- Authors: the HarfBuzz contributors; its `COPYING` lists the copyright holders.
+- License: the "Old MIT" licence, permissive: HarfBuzz's `COPYING` at tag `10.2.0` begins "HarfBuzz is licensed under the so-called "Old MIT" license". Debian's `debian/copyright` for `harfbuzz` 10.2.0-1+deb13u1 gives `Files: *` MIT, `src/hb-unicode-emoji-table.hh` Unicode and `src/hb-ucd.cc` ISC; its GPL and LGPL stanzas name build scripts (autotools files, `m4/`, `gtk-doc`) and test fonts, not the library's sources. Both read 2026-12-04.
+- Used by: WeasyPrint 70.0 inside the cowork image, which loads `libharfbuzz-subset.so.0` at run time to subset fonts (without it, WeasyPrint subsets with fontTools and logs a warning). No module under `src/probos` loads it; ProbOS reaches the image only by running it as a container (`src/probos/security/container_sandbox.py`).
+- Installation: the operator's `docker build` of `docker/cowork-base` installs the Debian package with apt (`docker/cowork-base/Dockerfile`, the WeasyPrint group). The base image is `python:3.12-slim`; the image's CI run of 2026-12-04 resolved 10.2.0-1+deb13u1 (Debian 13, trixie). Nothing is bundled in this repository.
+- License posture (policy above): permissive; a shared library in an image the operator builds, never imported into the ProbOS process, vendored or committed.
+- Not registered yet: the image's other components, its 23 other apt packages and the pip cohort in `docker/cowork-base/requirements.txt` (`python-docx` and `openpyxl` have entries above, for ProbOS's own use). Item F18 of #1905.
+
+## Hearing worker: librosa and its dependencies, sounddevice, PortAudio, numpy (AD-1378 S1)
+```
+P-16 changes no file under `docker/cowork-base` and not the workflow, so the tree check above and R1b as R1 of record are unaffected. It has no test and no mutation row (section 8, "Not rows"); the Diff Reviewer checks it (section 12 (j)).
 
 ### 5.4.3 Blocks of C4a-2 (P-7)
 
@@ -1095,11 +1123,11 @@ Plus, in the new test file (5.3): `FIRST_PATCHED` gains `"lxml": "6.1.0"`.
 Section 5.3 names the new tests; P-5 and P-6 name theirs. The consolidated focused command for every slice (the orchestrator's, on each frozen candidate):
 
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py tests/test_bf1008_dependabot_config.py tests/test_ad815d_cowork_base.py tests/test_bf1008_c3_pinned_installs.py tests/test_bf1008_c2_ci_workflows.py tests/test_bf1008_c2_ml_path.py tests/test_ci_shards.py tests/test_standing_orders_layout.py::test_retired_supervised_worker_profiles_are_gone -q -n 0
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py tests/test_bf1008_dependabot_config.py tests/test_ad815d_cowork_base.py tests/test_bf1008_c3_pinned_installs.py tests/test_bf1008_c2_ci_workflows.py tests/test_bf1008_c2_ml_path.py tests/test_ci_shards.py tests/test_ad705a_offline_stt_config.py tests/test_standing_orders_layout.py::test_retired_supervised_worker_profiles_are_gone -q -n 0
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf943_captain_document_write_refusal.py tests/test_bf911_protected_config_write_refusal.py tests/test_ad1344_constitution_write_refusal.py -q -n 0 -k channels
 ```
 
-Expected: all pass; the new file collects the slice's count (C4a-1 25, C4c 27, C4a-2 30, C4b 31, C4d 32); `test_ad815d_cowork_base.py` shows the slow test skipped (no Docker). The second command's three tests scan every tracked `.github/` file with suffix `.yml`, so the new workflow is read there (it names neither rule). The first command's last node, `test_retired_supervised_worker_profiles_are_gone`, walks every file on disk under `.github`, `scripts`, `src` and `tests` (`test_standing_orders_layout.py:161,260`) and fails on a retired profile name, so it reads the new workflow, `dependabot.yml` and the three changed test files (not `docker/`). Before the broad gate the orchestrator runs `scripts/run_test_gate.py --preflight-only --label bf-1008-c4-b1` on the staged candidate.
+Expected: all pass; the new file collects the slice's count (C4a-1 25, C4c 27, C4a-2 30, C4b 31, C4d 32); `test_ad815d_cowork_base.py` shows the slow test skipped (no Docker). The second command's three tests scan every tracked `.github/` file with suffix `.yml`, so the new workflow is read there (it names neither rule). The first command's last node, `test_retired_supervised_worker_profiles_are_gone`, walks every file on disk under `.github`, `scripts`, `src` and `tests` (`test_standing_orders_layout.py:161,260`) and fails on a retired profile name, so it reads the new workflow, `dependabot.yml` and the three changed test files (not `docker/`). `tests/test_ad705a_offline_stt_config.py` (added c4r2) and `tests/test_bf1008_c3_pinned_installs.py` are the register's two readers (section 9), so P-16 is read in C4c. Before the broad gate the orchestrator runs `scripts/run_test_gate.py --preflight-only --label bf-1008-c4-b1` on the staged candidate.
 
 ## 7. The evidence runs (orchestrator)
 
@@ -1218,7 +1246,7 @@ The Architect did not run these (a drafting call). Mutate one place, keeping a `
 
 C4a-1's campaign of record is done (M0 to M27a, all killed: section 19). The pin slices run in the order C4c (M32, M34), C4a-2 (M28-M30), C4b (M31), C4d (M33); each row keeps its id and its package.
 
-Not rows: the bodies of the seventeen checks (they run only in the image; R0 shows sixteen checks pass on the old pins; R1 shows `weasyprint_pdf` passes on 70.0 with P-15, and R1-pin that it fails without it; R0x that a failure reaches the job's result, and the Diff Reviewer checks each asserts on a value, section 12 (e)); the slow test's body (it skips on the host); comments and tracker text.
+Not rows: the bodies of the seventeen checks (they run only in the image; R0 shows sixteen checks pass on the old pins; R1 shows `weasyprint_pdf` passes on 70.0 with P-15, and R1-pin that it fails without it; R0x that a failure reaches the job's result, and the Diff Reviewer checks each asserts on a value, section 12 (e)); the slow test's body (it skips on the host); comments and tracker text; P-16, the register entry (text no test reads for content; the Diff Reviewer checks it, section 12 (j)).
 
 ## 9. Consumers: what reads the files C4 adds or changes
 
@@ -1227,7 +1255,8 @@ Searched at `94c11fc5` (section 16 has the hits):
 | Searched | Readers found | Effect |
 |---|---|---|
 | `tests/*.py` for `\.github/workflows\|\.github" ?/ ?"workflows\|"workflows"\|cowork-base\|cowork_base\|docker/cowork\|"docker"` | `test_bf1008_c2_ci_workflows.py:32,55-58` (globs every `*.yml`); `test_bf1008_c2_ml_path.py:23` (ml-path.yml only); `test_bf1008_c3_pinned_installs.py:30,33` (docs.yml; the cohort's names `:43-46`, not versions; Dockerfile `==` rule `:237-238`); `test_ci_shards.py:31` (ci.yml only); `test_ad815d_cowork_base.py`; `test_bf1008_dependabot_config.py:32`; the census tests `test_bf943…:256-260`, `test_bf911…:1017`, `test_ad1344…:902-908` (every tracked `.github/` `*.yml`); `test_ad815a_task_sessions.py:135` (a literal image name) | C2's lock guard: no setup-uv, no `UV_` key, so `lock_problems` is `[]` (`:76-120`). C3's guard: names unchanged, versions not read, P-1 adds no `==` outside a comment. Census tests: the workflow names neither rule. Others: untouched. |
-| Whole-tree walkers the first row's pattern does not match (added in review round 1): `tests/*.py` for `rglob` over `.github` or `tests` | `test_standing_orders_layout.py:161,260` (every file under `.github`, `scripts`, `src`, `tests`; retired profile names, `:154`); `test_ad1270f_shutdown_grace.py:902` (`fast_teardown`); `test_ad1270e2g_crew_models.py:718` (moved `probos` names, then imports); `test_bf1030_process_timing_marker.py:88-96` (`process_timing`) | None: no C4a-1 file names a retired profile, `fast_teardown`, `process_timing` or a `probos` import (Grep over the five changed `.github` and `tests` files, no match). The first is in section 6's focused command. |
+| Whole-tree walkers the first row's pattern does not match (added in review round 1): `tests/*.py` for `rglob` over `.github` or `tests` | `test_standing_orders_layout.py:161,260` (every file under `.github`, `scripts`, `src`, `tests`; retired profile names, `:154`); `test_ad1270f_shutdown_grace.py:902` (`fast_teardown`); `test_ad1270e2g_crew_models.py:718` (moved `probos` names, then imports); `test_bf1030_process_timing_marker.py:88-96` (`process_timing`); added c4r2 (C4c's review round 1): `test_ad1248_slice_c_one_shape.py:251` (every `tests/*.py`; copies of the crew-execution record's field literal) and `test_bf987_drain_prunes_finished_tasks.py:254-255` (every `*.py` under `src` and `tests`; loops awaiting an unpruned gather) | None: no C4a-1 file names a retired profile, `fast_teardown`, `process_timing` or a `probos` import (Grep over the five changed `.github` and `tests` files, no match); the C4c reviewer ran the last two on the changed test file, both pass. The first is in section 6's focused command. |
+| `THIRD_PARTY_LICENSES.md` readers (added c4r2, for P-16): `tests/`, `scripts/`, `.github/` for `THIRD_PARTY_LICENSES` | `test_ad705a_offline_stt_config.py:47-65` (the first `whisper.cpp` and the first `OpenAI Whisper`, each with `MIT` in the next 500 characters); `test_bf1008_c3_pinned_installs.py:34,251-276` (`_section` by heading for the three model entries, one `- Disposition:` line each); scripts and `.github/copilot-instructions.md:114,126` name the file in prose only | None: P-16 sits after both Whisper entries (lines 172-188) and names neither, and its heading is none of the three model headings; it ends the Music host section where the Hearing heading ended it before. Both test files are in section 6's first command. |
 | `scripts/` for `\.github\|"workflows"\|cowork-base\|cowork_base\|dependabot\|docker/` | `ci_shards.py:9` and `_ci_shard_pytest_plugin.py:1` (docstrings, ci.yml); `ml_path_check.py:4-5`; `run_test_gate.py:34` (untracked `.github/` blocks a gate); `select_tests.py:32` (a docstring) | None: every new file is committed before the gate; a new test file without a recorded duration is weighed by node count (`ci_shards.py:219,261`). |
 | The preflight's phases (`run_test_gate.py:1192-1258`): `gen_config_reference.py`, `check_config_profiles.py`, `check_config_facade.py`, `gen_ad_ledger.py`, `check_seam_contracts.py`, `check_architecture_principles.py`, `check_store_registry.py`, `compileall src tests`, and `phantom-api-precheck.ps1` for staged prompts | Scan roots: `src/` (`check_seam_contracts.py:180` with `cwd=src_root`; `check_store_registry.py:178`; config scripts read `src/probos`); `check_architecture_principles.py` lists tracked `*.py` under `src/` and `tests/` (`:307`, `:1031-1036`); its test scan flags `read_text` tests as `source-text-tests`, a report-only category (`:168`); `gen_ad_ledger.py` reads `DECISIONS.md` and `PROGRESS.md` (`:260`, `:269`) | The smoke script is under `docker/`, outside every scan; the new test file is report-only material for the fitness check; the ledger must be regenerated after T1 (section 11); `compileall` compiles the new test file. This prompt, when staged, goes through `phantom-api-precheck.ps1`: the names it introduces (`read_pins`, `run`, `CHECKS`, `locked_version`, `chromadb_ignore_problem`, `_docker_smoke_skipped`) are introduced by its own blocks. |
 | `.github/dependabot.yml` readers | `tests/test_bf1008_dependabot_config.py` only (`:23`); `ENTRY_KEYS` already allows `ignore` (`:41-43`), `IGNORE_KEYS` allows both keys (`:46`); `:290` refuses `ignore` on any entry but uv's | P-5. |
@@ -1335,11 +1364,12 @@ Run the Diff Reviewer on a GPT model (security-relevant: a new workflow, its tri
 - **(f) Dependabot.** Exactly one new rule, `{dependency-name: "chromadb", versions: ["<=1.5.9"]}`, on the uv entry only; groups, limits and schedules unchanged; the guard fails when the lock passes 1.5.9 and when the rule is missing while the lock is inside the range.
 - **(g) The slow test.** Its skip predicate keeps the old cases (no Docker skips; `COWORK_SMOKE=1` forces) and adds GitHub Actions; its run matches the workflow's (network none, read-only mount, entrypoint not overridden).
 - **(h) Pins.** Each slice changes only its lines, equal to its bot pull request's diff; the Dockerfile still pins no version outside a comment; `FIRST_PATCHED` values equal section 1's first-patched versions.
-- **(i) Scope and text.** Nothing under `src/`; no change to `ci.yml`, `docs.yml`, `ml-path.yml`, `cowork-entrypoint.sh`, the Dockerfile's instructions (except P-15's one package in C4c), `uv.lock`, `pyproject.toml`, or the C2 and C3 guard tests; no release word in commit or PR text; no `AD-` token in the tracker hunks.
+- **(i) Scope and text.** Nothing under `src/`; no change to `ci.yml`, `docs.yml`, `ml-path.yml`, `cowork-entrypoint.sh`, the Dockerfile's instructions (except P-15's one package in C4c), `THIRD_PARTY_LICENSES.md` (except P-16 in C4c), `uv.lock`, `pyproject.toml`, or the C2 and C3 guard tests; no release word in commit or PR text; no `AD-` token in the tracker hunks.
+- **(j) The register entry (C4c, P-16, c4r2).** The file's diff is P-16's REPLACE and nothing else: one new `##` entry between the Music host and Hearing worker entries, no line of the policy text or of another entry changed, the file still without a final newline. The entry carries the fields the register's procedure asks for (project URL, authors, licence, use, installation; lines 51-60), its licence statement matches what it cites (`COPYING` at tag `10.2.0`; Debian's `debian/copyright` for 10.2.0-1+deb13u1), its version matches R1b's apt log, it claims no ProbOS code loads the library, and it names the unregistered rest of the image as #1905 F18 rather than as exempt.
 
 ## 13. What this does NOT change
 
-ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile's layers (except one package, `libharfbuzz-subset0`, in the existing apt layer: P-15, C4c), its base image, its user and its Chromium install, the entrypoint, the cohort's other ten pins, the CI suite's workflows and their guards, the uv lock and its other Dependabot entries, the vessel's environment. The Chromium path defect (D4), confirmed by R0, is recorded as F17 on #1905, not repaired here. No alert is dismissed.
+ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile's layers (except one package, `libharfbuzz-subset0`, in the existing apt layer: P-15, C4c), its base image, its user and its Chromium install, the entrypoint, the cohort's other ten pins, the CI suite's workflows and their guards, the uv lock and its other Dependabot entries, the vessel's environment. The Chromium path defect (D4), confirmed by R0, is recorded as F17 on #1905, not repaired here. The register entries for the image's other components (its 23 other apt packages and its pip cohort, none of them added by C4) are F18 on #1905, not written here; P-16 registers only the package C4 adds. No alert is dismissed.
 
 ## 14. Acceptance criteria
 
@@ -1348,13 +1378,13 @@ ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile'
 3. R0 records 16/17 with exactly the named FAIL line and a failed PROBE; R0x fails 15/17 as recorded; R1-pin is recorded red 16/17 by the HarfBuzz-Subset record and R1b green 17/17; R1 (C4c with P-15: R1b by tree equality, or its own run), R2 (C4a-2), R3 (C4b) and R4 (C4d) pass 17/17, each with its tree equality recorded.
 4. The gate of each batch is green with a valid receipt; the pull request's `Cowork image` run and the merge commit's push run pass with the total line.
 5. GitHub reports the slices' alerts fixed after the merges (section 7), or the delay is recorded and brought to the Architect.
-6. The trackers carry P-10 and P-11 (batch 1, variant W1) and P-13 and P-14 (batch 2), and the ledger pair regenerates with `--check` exit 0.
+6. `THIRD_PARTY_LICENSES.md` carries P-16 (C4c). The trackers carry P-10 and P-11 (batch 1, variant W1) and P-13 and P-14 (batch 2), and the ledger pair regenerates with `--check` exit 0.
 7. #2047, #2048, #2050 and #2051 are retired with comments naming the slice pull requests; F16 is ticked after batch 2.
 8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## 15. License posture
 
-No component is added to ProbOS. The six packages are already in the cowork image's cohort, which ProbOS does not ship: the operator builds the image. The new versions' declared licences, read on PyPI on 2026-12-04: Pillow 13.0.0 `license_expression` `MIT-CMU` (permissive; `requires_python >=3.11`, the image runs 3.12; not yanked); WeasyPrint 70.0 classifier `License :: OSI Approved :: BSD License` (not yanked); lxml 6.1.0 `license` `BSD-3-Clause` (not yanked). markdown 3.8.1, jinja2 3.1.6 and requests 2.33.0 were not re-read: minor or patch releases of BSD-3-Clause, BSD-3-Clause and Apache-2.0 packages. All are in the permissive class (`THIRD_PARTY_LICENSES.md:69`); no register entry is needed, as none exists for the cohort today. WeasyPrint 70.0 requires `tinyhtml5>=2.0.0b1`, a pre-release specifier, so pip may install a beta; the run's `pip freeze` records which (R1-pin and R1b: `tinyhtml5==2.1.0`, a final release). **P-15 (c4r1)** adds one Debian system package to the operator-built image, `libharfbuzz-subset0` (R1b: 10.2.0-1+deb13u1); HarfBuzz is under the Old MIT licence (its `COPYING`, as read by the orchestrator), permissive; it is a shared library loaded by WeasyPrint at run time inside the image, never imported, vendored or bundled by ProbOS, so no register entry is needed, as for the image's other apt packages.
+No component is added to ProbOS. The six packages are already in the cowork image's cohort, which ProbOS does not ship: the operator builds the image. The new versions' declared licences, read on PyPI on 2026-12-04: Pillow 13.0.0 `license_expression` `MIT-CMU` (permissive; `requires_python >=3.11`, the image runs 3.12; not yanked); WeasyPrint 70.0 classifier `License :: OSI Approved :: BSD License` (not yanked); lxml 6.1.0 `license` `BSD-3-Clause` (not yanked). markdown 3.8.1, jinja2 3.1.6 and requests 2.33.0 were not re-read: minor or patch releases of BSD-3-Clause, BSD-3-Clause and Apache-2.0 packages. All are in the permissive class (`THIRD_PARTY_LICENSES.md:69`). They are version changes of packages already in the image, not new components, so the register's procedure for adding a component (`THIRD_PARTY_LICENSES.md:51-60`) does not apply to them; the cohort has no entries today (only `python-docx` and `openpyxl` have entries, for ProbOS's own use), a gap that predates C4 and is F18 on #1905 (c4r2). WeasyPrint 70.0 requires `tinyhtml5>=2.0.0b1`, a pre-release specifier, so pip may install a beta; the run's `pip freeze` records which (R1-pin and R1b: `tinyhtml5==2.1.0`, a final release). **P-15 (c4r1)** adds one Debian system package to the operator-built image, `libharfbuzz-subset0` (R1b: 10.2.0-1+deb13u1); HarfBuzz is under the "Old MIT" licence (`COPYING` at tag `10.2.0`; Debian's `debian/copyright` for 10.2.0-1+deb13u1: `Files: *` MIT, two source files Unicode and ISC, its GPL and LGPL stanzas only build scripts and test fonts; read 2026-12-04), permissive; it is a shared library loaded by WeasyPrint at run time inside the image, never imported, vendored or bundled by ProbOS. It is a new component, so **P-16 registers it** (`THIRD_PARTY_LICENSES.md:51-60`, steps 1, 2 and 4; step 3 holds, nothing is bundled). (c4r1 said no entry was needed, "as for the image's other apt packages"; review round 1 of C4c found that the written procedure has no such exemption, and c4r2 agreed: an omission elsewhere is a gap, not a rule.)
 
 ## 16. Verified Against Codebase (2026-12-04, at `94c11fc5`)
 
@@ -1445,6 +1475,26 @@ tests/test_ad815d_cowork_base.py:68-77; tests/test_bf1008_c3_pinned_installs.py:
   the Dockerfile's other text readers (section 9); none reads the apt line
 Grep "P-15|M34|\bH1\b|R1b" in this contract before the amendment
   no match (the ids are free)
+
+c4r2 (2026-12-04, at e11da776, for P-16)
+THIRD_PARTY_LICENSES.md (Read; git ls-files --eol: i/lf w/crlf; tail -c 1 | wc -l: 0, no final newline)
+  4-6: "referenced or optionally used at runtime. None of them is shipped as a bundled binary"
+  51-60: "When adding a new third-party component: 1. Classify ... 2. Add an entry above ... 4. Surface the disposition"
+  69: Permissive (MIT, Apache-2.0, BSD, CC0, ISC) | As a normal dependency.
+  101, 108: python-docx, openpyxl entries (AD-720a-1, src/probos/cognitive/text_extractor.py)
+  212-214: "- Plug-ins: the Captain's plug-ins are his, ..." / blank / "## Hearing worker: ..." (P-16's SEARCH; Grep: one match)
+  172-188: the whisper.cpp and OpenAI Whisper entries (before P-16's place)
+.github/copilot-instructions.md:114  "The full policy and the per-component register are in `THIRD_PARTY_LICENSES.md`"
+docker/cowork-base/Dockerfile:12  FROM python:3.12-slim;  :25-32 the apt list, 24 packages with P-15 (17 + 4 + 3)
+tests/test_ad705a_offline_stt_config.py:47-65; tests/test_bf1008_c3_pinned_installs.py:34,251-276   (the register's test readers)
+tests/test_ad1248_slice_c_one_shape.py:251  for path in sorted(TESTS.rglob("*.py")):
+tests/test_bf987_drain_prunes_finished_tasks.py:254-255  for top in ("src", "tests"): ... rglob("*.py")
+https://raw.githubusercontent.com/harfbuzz/harfbuzz/10.2.0/COPYING  (WebFetch)
+  L1: HarfBuzz is licensed under the so-called "Old MIT" license.  Details follow.
+https://sources.debian.org/data/main/h/harfbuzz/10.2.0-1+deb13u1/debian/copyright  (WebFetch)
+  Files: * MIT; src/hb-unicode-emoji-table.hh Unicode; src/hb-ucd.cc ISC; GPL/LGPL stanzas: autotools scripts, m4/, gtk-doc, two test fonts
+gh issue view 1905 (body) | grep "F1[6-9]|F2[0-9]"
+  F16 and F17 only (F18 is free)
 ```
 
 ## 17. Absence Verified (2026-12-04, at `94c11fc5`)
@@ -1473,6 +1523,11 @@ HOLDS: yes
 CLAIM: no preflight checker scans docker/
 RUN:   Grep rglob|glob|ls-files|"src"|"tests"|"docker" in scripts/check_*.py, gen_ad_ledger.py, gen_config_reference.py, gen_file_durations.py
 FOUND: roots are src/ and tests/ (and the trackers for the ledger); no "docker"
+HOLDS: yes
+
+CLAIM (c4r2, at e11da776): the register has no entry for HarfBuzz or the cowork image
+RUN:   Grep -i "harfbuzz|cowork" THIRD_PARTY_LICENSES.md
+FOUND: 0 matches
 HOLDS: yes
 ```
 
@@ -1525,3 +1580,14 @@ HOLDS: yes
 - **Commit structure.** (1) This amendment, its own commit, on `21922f18` (the parent of `530e1f8a`). (2) C4c re-created on that commit as one commit: P-9, P-15, the test-file additions (F1 and H1), 27 tests. `530e1f8a` is discarded (unpushed). Then the tree check, M32 and M34, the delta review.
 - **What the amendment changed.** Header (provenance, status, C4c row, counts); D4; the rejected designs; section 3 (C4c, C4a-2, C4b, C4d rows); section 4 (the Dockerfile rule); 5.3 (docstring, constants, H1, counts); 5.4 intro and 5.4.2 (heading and P-15); section 6 counts; section 7 (R0 row, R1 row, the R1-pin and R1b records, the evidence comment); section 8 (M34; the "Not rows" sentence); section 9 (the Dockerfile's text readers); section 10 (PR body, #2051 comment); P-10's C4c bullet; P-11's *Scope* and a new *HarfBuzz-Subset* bullet; section 12 (e)6 and (i); sections 13, 14, 15, 16 (c4r1 block), 18 (item 9). Counts move to C4c 27, C4a-2 30, C4b 31, C4d 32. Nothing else in C4a-1's blocks changes.
 - **Captain.** Not needed: one Debian package under a permissive licence in an image the operator builds, no secret, no spend, no control weakened, reversible by Git.
+
+### 2026-12-04: review round 1 of C4c (c4r2)
+
+- **Reviewed.** C4c's delta `3f64a03d..e11da776`, GPT-6.1 Sol, 16:04Z. Two P3 findings, no runtime blocker. Size findings: 0. The reviewer recorded: the pin and P-15 are one line each, P-15 byte for byte this contract's; the commit's `docker/cowork-base` tree is `ad34b12c` and its workflow blob `35ef7f3d` (R1b is R1 of record); R1b's log, 17 PASS and no FAIL; apt went from 94 to 95 packages, the one added being `libharfbuzz-subset0`; identical freezes; M32 and M34 killed; F1 and H1 behave.
+- **F-1 (the register).** Section 15 (c4r1) said P-15's package needed no register entry, "as for the image's other apt packages". The register's procedure (`THIRD_PARTY_LICENSES.md:51-60`) asks for an entry for each new third-party component, and `.github/copilot-instructions.md:114` calls the file the per-component register; it states no exemption for a permissive or operator-installed component. The precedent cited, 37 image components without entries (AD-815d), is a gap in following that procedure, not a rule; the register's own entries for operator-installed environments (Kokoro, the Music host, the Hearing worker's 27 packages) go the other way. **Ruling: (a).** C4c gains P-16, an entry for `libharfbuzz-subset0` (section 5.4.2), checked by section 12 (j); section 15 is corrected. Rejected (b), no entry with a stated reason: any reason would be an exemption the written policy does not contain, and the policy's reading is the Captain's (its heading, "License policy (Captain, 2026-10-25)"), so (b) would need him to rule for a gain of one short entry. The pre-existing gap (the image's 23 other apt packages and its pip cohort) is **F18 on #1905**: a documentation gap found in review, without an exploit, so a checklist item of the wave's follow-up issue, not a new issue; it is not repaired in C4 (scope) and is best written with F17, which edits the same Dockerfile.
+- **F-2 (the commit message).** The C4c commit message said 70.0 was the first patched version of three of the four WeasyPrint alerts; per A0, 70.0 meets the first-patched floor of all three alerts that have one (461 at 68.0, 483 and 484 at 70.0) and 470 has none. The orchestrator re-creates the commit with the corrected text. The contract does not carry the claim: Grep for `three of the four|four open|all four` matches only a chromadb comment in section 5.4.1 ("chromadb's four open alerts"), and section 2's "alerts 483 and 484 need 70.0" is correct.
+- **No test for P-16.** A test pairing the Dockerfile's apt tokens with register headings would be a text pin on prose, and it would move every later slice's count (C4a-2 is already built at 30). Counts stand: C4c 27, C4a-2 30, C4b 31, C4d 32. No mutation row; P-16 is in section 8's "Not rows". The register's two test readers join section 6's first command (`test_ad705a_offline_stt_config.py` added).
+- **Reviewer's record-only items.** Kept as review record, not contract text: an empty `FIRST_PATCHED` would collect one skipped placeholder case (C4c introduces it with one row, and no slice removes rows); H1 does not match a version- or architecture-qualified token, and a reformatted first or last `RUN` line raises `ValueError` (fail-closed in both cases, since P-15 is byte-fixed); `packaging` reaches the venv through pytest, not as a direct dependency (as for every test using it); the package's availability on bookworm was not checked (the base image resolved trixie, `+deb13u1`). Section 9's whole-tree-walkers row now lists the two scanners the reviewer found, and a new row lists the register's readers.
+- **Commit structure.** (1) This amendment, its own commit, on `3f64a03d`. (2) C4c re-created on it as one commit: P-9, P-15, P-16 and the test-file additions (F1, H1), with the corrected message; `e11da776` is discarded (unpushed). (3) The tree check (section 5.4.2's two `rev-parse` values; `docker/cowork-base` and the workflow are unchanged, so R1b stays R1 of record). M32 and M34 are not re-run when the re-created commit's `tests/test_bf1008_c4_cowork_image.py` and `docker/cowork-base/Dockerfile` blobs equal `e11da776`'s (`git rev-parse` both; the campaign of record stands); otherwise re-run both. (4) A delta review of P-16 and this amendment's section 15 and 12 (j) only; F-2 is checked on the new message.
+- **What the amendment changed.** Header (provenance, status, C4c row); section 3 (C4c row); section 4 (P-16 bullet); 5.4 intro (range); 5.4.2 (heading, P-16); section 6 (the register reader, its sentence); section 8 ("Not rows"); section 9 (walkers row, register row); section 12 (i), new (j); sections 13, 14 (item 6), 15, 16 (c4r2 block), 17 (one absence).
+- **Captain.** Not needed: (a) follows the written procedure as written, adds documentation, weakens no control, and is reversible by Git. The orchestrator adds F18 to #1905 (a checklist line; F18 is free).
