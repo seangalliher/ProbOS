@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-02",
+  "last_reviewed": "2026-12-04",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -102,6 +102,37 @@
             "label": "bf-1006-s2-r1b",
             "started_at": "2026-11-28T15:01:02.706690+00:00",
             "head": "6a58c397d0d04f926d5c8886995468adb68af4a7",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_promotion.py::test_m1_long_run_promotes_keeps_running_and_reports_once",
+      "status": "watch",
+      "class": "A",
+      "marked": true,
+      "repaired_by": [
+        "b699097a"
+      ],
+      "issue": 1523,
+      "mechanism": "The run_python child wrote no beat before the 2.0 s promotion was acknowledged at 8 workers (beats_at_ack 0; F-194 at 0.6 s, BF-913 raised it to 2.0 s). b699097a drops that premise: the test asserts that the acknowledgement came at least 1.9 s after the call (which keeps BF-913's zero-wait row P1 killed without depending on the child's start), fewer than 50 beats and one run held by the long-run service, and awaits a later beat for up to 15 s instead of a 0.5 s sleep. The test stays marked process_timing.",
+      "evidence": [
+        {
+          "tree": "c531b9c38f635719ca8e443373c69ea82ee402b9",
+          "failed": {
+            "manifest": "20261203T205019.283634Z-soak-1-4089fb4491e8-p46516-78a13768.json",
+            "label": "soak-1",
+            "started_at": "2026-12-03T20:50:19.318379+00:00",
+            "head": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+            "workers": 8,
+            "message": "AssertionError: 0\nassert 1 <= 0"
+          },
+          "passed": {
+            "manifest": "20261203T191540.505588Z-ad-1391-b4b-m2-6f756b6bb3e5-p46208-d57e0867.json",
+            "label": "ad-1391-b4b-m2",
+            "started_at": "2026-12-03T19:15:41.030505+00:00",
+            "head": "6f756b6bb3e55b3a69aa931b8d8bdcc4e073a498",
             "workers": 12
           }
         }
@@ -428,6 +459,37 @@
             "started_at": "2026-11-13T18:08:01.691721+00:00",
             "head": "b83ed1e347e1f5303b71cd21f4920a63065d59c0",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_red_team_rerun_timeout_ends_the_grandchild",
+      "status": "watch",
+      "class": "A",
+      "marked": true,
+      "repaired_by": [
+        "b699097a"
+      ],
+      "issue": 1523,
+      "mechanism": "The control re-run (PowerShell, a root and a 1 s grandchild) did not return inside the 7.0 s limit under test at 8 workers (commit charge 53% to 81% over the run, mean 72%); a timeout and a swallowed start error were not told apart. b699097a gives the control its own 30 s deadline and puts the debug log of probos.agents.red_team in its failure message; the 7.0 s timed phase is unchanged and stays marked (the module's process_timing pytestmark).",
+      "evidence": [
+        {
+          "tree": "c531b9c38f635719ca8e443373c69ea82ee402b9",
+          "failed": {
+            "manifest": "20261203T205019.283634Z-soak-1-4089fb4491e8-p46516-78a13768.json",
+            "label": "soak-1",
+            "started_at": "2026-12-03T20:50:19.318379+00:00",
+            "head": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+            "workers": 8,
+            "message": "AssertionError: control: an in-time re-run timed out or failed\nassert None is not None"
+          },
+          "passed": {
+            "manifest": "20261203T191540.505588Z-ad-1391-b4b-m2-6f756b6bb3e5-p46208-d57e0867.json",
+            "label": "ad-1391-b4b-m2",
+            "started_at": "2026-12-03T19:15:41.030505+00:00",
+            "head": "6f756b6bb3e55b3a69aa931b8d8bdcc4e073a498",
+            "workers": 12
           }
         }
       ]
