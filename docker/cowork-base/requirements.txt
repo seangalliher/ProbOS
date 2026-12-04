@@ -7,7 +7,7 @@ openpyxl==3.1.5
 python-pptx==0.6.23
 xlsxwriter==3.2.0
 # PDF
-weasyprint==62.3
+weasyprint==70.0
 reportlab==4.2.5
 # Images
 Pillow==10.4.0
