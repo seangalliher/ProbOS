@@ -4,7 +4,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — refreshed against AD-1202 slices 1a and 1b and AD-1308 slice 1 as merged (`1dda87fb`): anchors, section 4.7, M0, the spec setup, the known issue-1369 failure (M4's exit and acceptance 4 now allow it) and the orchestration pointers; no decision, milestone split, test count or mutation row changed. Changes listed in section 25b.
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 — amended after the M1 review: S2-D5's record wording, the truthy call signal, the decoded crew key, well-formed ids, one owner for the boot crew link (M2), new assertions, one crossing case (62 cases), mutation rows 24 to 27 and F59. Changes listed in section 25c. Amended again the same day, after the M2+M3 review round 1 (the orchestrator's triage, decided by the Architect; section 25c, line 19).
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 — amended after the M1 review: S2-D5's record wording, the truthy call signal, the decoded crew key, well-formed ids, one owner for the boot crew link (M2), new assertions, one crossing case (62 cases), mutation rows 24 to 27 and F59. Changes listed in section 25c. Amended again the same day, after the M2+M3 review round 1 (the orchestrator's triage, decided by the Architect; section 25c, line 19), and a third time after round 2 (the orchestrator, applying S2-D6 as written; section 25c, line 20).
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@
 | Verified against | Re-verified 2026-12-03 at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` (main after #2036, #2037 = BF-1037 `cf87ede8`, #2038, #2041 and the Python-only #2039 and #2042; `git diff --stat bdf03fbe 1dda87fb -- ui` is empty), with 1a merged at `54505c33`, slice 1 at `fc3a7d3c` and 1b at `bdf03fbe`. Every anchor in their files is now read from the built tree; every anchor that moved is in section 25b. First drafted at `b4e3e196db78e53abbb07233a68c34218100e87e`. |
 | Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, re-run 2026-12-03, from GitHub issue titles: 1658 issues, not truncated; next free AD-1420). No BF is filed. |
 | Sibling | `prompts/ad-1308-s2b-the-navigation-band.md` (the taxonomy, the top band, the roster's keyboard path, the room chrome). **2b builds on 2a; merge 2a first.** All slice-2 decisions are recorded once, here, in section 3. |
-| Estimated tests | **68 new Vitest cases** in 7 new files. Changed assertions: 2, in slice 1's files (section 5.5). **1 new isolated Playwright spec**: 6 tests x 3 viewports. 1 existing isolated spec step removed, with the reason recorded inline (`conversation-viewport.spec.ts:281`). |
+| Estimated tests | **76 new Vitest cases** in 7 new files. Changed assertions: 2, in slice 1's files (section 5.5). **1 new isolated Playwright spec**: 6 tests x 3 viewports. 1 existing isolated spec step removed, with the reason recorded inline (`conversation-viewport.spec.ts:281`). |
 | Scope | UI only. No backend contract, no new dependency, no store field, no CSS file, no `localStorage` key. |
 
 ---
@@ -27,7 +27,7 @@
 > - Leaving the canvas for another stage closes the Bridge, so it no longer covers the Work Board.
 > - Two things are never closed by the host: Settings with unsaved edits, and a room with a call in progress.
 >
-> Escape now closes the crew room. The in-room menus, the avatar window, the artifact drawer and the Lessons delete confirmation each close first, on their own Escape. During a call, Escape does not close the room. A room opened from an orb or from a panel that has closed returns focus to the Conversations control.
+> Escape now closes the crew room. The in-room menus, the avatar window (and its editor and revision note), New Chat, the Work tab's create-task form and template picker, the voice revision note, the artifact drawer and the Lessons delete confirmation each close first, on their own Escape. During a call, Escape does not close the room. A room opened from an orb or from a panel that has closed returns focus to the Conversations control.
 >
 > The address bar follows the crew room: `#view=crew&agent=<id>` while it is open, gone when it closes. Typing such a link into the address bar opens the room, and a stale link clears itself once the roster has loaded. **Copy link** in the room's title bar copies the address. It reports success only after the browser confirms, and otherwise shows the link to copy by hand.
 >
@@ -98,7 +98,7 @@ Heavier designs rejected:
 | S2-D3 | **The stage rule.** When `mainViewer` changes while the Bridge is open, the Bridge closes, at any width. One exception: `kanban` to `work` when there are no builds, because that is `ViewSwitcher`'s automatic fallback (`ViewSwitcher.tsx:15-19`), not the Captain's choice. The stage never closes a slot surface. | B3-1: the Bridge covers the Work Board's Quick Create. A room opened by the Work Board's "Open conversation" stays over the board, as today. |
 | S2-D4 | **The room is minimized (`minimizeAgentProfile`, `useStore.ts:2243-2255`), not closed.** | The orb keeps its conversation ring and unread pulse (`canvas/agents.tsx:270,297`). Drafts live in the store (`chatDrafts` and `composerDrafts`, `useStore.ts:683-684`), so nothing typed is lost. A group room loses its override, as minimize already does. It reopens from Conversations. |
 | S2-D5 | **The #1373 order holds by construction.** The host reacts only to a committed open flag or room identity. It never reacts to `notificationNavigation`. The host itself calls no record setter (`setNotificationNavigation`) and writes no `activeThreadId`, `chatThreads` or drafts; the room action it calls (`minimizeAgentProfile`) clears the record, as the room actions always have (`useStore.ts:1907,1918,1928,2254`). | The pending notification open is cancelled by the source observer and the store subscription (`BridgeNotifications.tsx:139-160`). Both are disconnected before the room opens (`:168-169`). The room opens at `:201` (`navigate`). The host closes the Bridge, below 800 px only, inside that same synchronous call, before `:202-208` writes the navigation record. Tests 6.5 and 6.1-21 and mutation rows 4 and 24 pin it. |
-| S2-D6 | **Escape closes the crew room unless an inner layer took it.** The three document listeners register with `capture: true` and call `preventDefault()` on the Escape that closes their menu. The avatar window handles its own Escape (`preventDefault`, `stopPropagation`, `onClose`). The already-correct React handlers stay as they are (`AddParticipantPopover.tsx:103-105`, `GroupChatHeader.tsx:147`, `ArtifactDrawer.tsx:321-326`, `LessonRecordings.tsx:286-290`). An inner layer is a menu, popover, window, dialog or inline form the Captain opens from inside the room, that can be dismissed without closing the room, and that would lose a choice or typed input if the room closed under it; Escape whose target is inside it does what its visible dismiss control does (`if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); <dismiss>; }` on its root). Added by this rule: New Chat (`NewChatModal.tsx` root: `onClose`), the Work tab's create-task form (`ProfileWorkTab.tsx:304`: Cancel) and template picker (`:345`: Back at the variable stage, Cancel at the list), and the voice revision note (`ProfileInfoTab.tsx:681`: hide; the note is kept). Not layers: always-shown fields (the composer, Info settings, Lessons start), views without input (memory node detail, Reassign list), and an opener outside its layer. While a call is live, `closeOnEscape` is false. Escape in the composer closes the room, and the draft is kept. | A capture listener on `document` runs before React's root listener. 1a's hook ignores a `defaultPrevented` Escape (1a section 4.7). This is the innermost-layer-first rule of nested dismissable layers, with no new dependency. During a call an accidental Escape must not drop the call surface. |
+| S2-D6 | **Escape closes the crew room unless an inner layer took it.** The three document listeners register with `capture: true` and call `preventDefault()` on the Escape that closes their menu. The avatar window handles its own Escape (`preventDefault`, `stopPropagation`, `onClose`). The already-correct React handlers stay as they are (`AddParticipantPopover.tsx:103-105`, `GroupChatHeader.tsx:147`, `ArtifactDrawer.tsx:321-326`, `LessonRecordings.tsx:286-290`). An inner layer is a menu, popover, window, dialog or inline form the Captain opens from inside the room, that can be dismissed without closing the room, and that would lose a choice or typed input if the room closed under it; Escape whose target is inside it does what its visible dismiss control does (`if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); <dismiss>; }` on its root). Added by this rule: New Chat (`NewChatModal.tsx` root: `onClose`), the Work tab's create-task form (`ProfileWorkTab.tsx:304`: Cancel) and template picker (`:345`: Back at the variable stage, Cancel at the list), the voice revision note (`ProfileInfoTab.tsx:681`: hide; the note is kept), and, inside the avatar window, its editor form (`CrewAvatarEditor.tsx` root: Cancel) and its revision note (`CrewAvatarPopout.tsx`, the `revision-textarea-wrap` div: hide; the note is kept). The avatar window stays a layer of its own: the first Escape from inside one of its forms closes the form, the next one from inside the window closes the window. Not layers: always-shown fields (the composer, Info settings, Lessons start), views without input (memory node detail, Reassign list), forms with no dismiss control (the owned-steps repair editors, the A2UI and capability cards) and an opener outside its layer. While a call is live, `closeOnEscape` is false. Escape in the composer closes the room, and the draft is kept. | A capture listener on `document` runs before React's root listener. 1a's hook ignores a `defaultPrevented` Escape (1a section 4.7). This is the innermost-layer-first rule of nested dismissable layers, with no new dependency. During a call an accidental Escape must not drop the call surface. |
 | S2-D7 | **Focus return.** The room keeps 1a's "return to the opener" rule. When the opener is gone, focus goes to the Conversations control (`id="hxi-conversations"`): the Crew pill in 2a, and the Conversations item of the band in 2b. If that control is not rendered (the pill hides during global chat until 2b), nothing is focused. | APG dialog guidance: return to an element that "supports the logical workflow". A room is a conversation, and Conversations is where the Captain picks the next one. |
 | S2-D8 | **URL contract.** | |
 | | - **Open and close.** While a crew room (no thread override) is open, the hash carries `view=crew&agent=<id>`, written with `history.replaceState`. On close, and on switching to a group room, the host removes `view` and `agent`, but only when `view` is `crew`. | `replaceState` fires no `hashchange` and adds no history entry, so Back is unchanged. |
@@ -487,7 +487,7 @@ installHashNavigation and onCrewLinkOutcome:
 2. `applyCrewDeepLink calls onOutcome once with opened when the roster is present`. Inside `onOutcome`, assert that `openAgentProfile` has already been called (the report follows the open).
 3. `deferred: onOutcome is called once with unknown_agent after the first non-empty roster, and never after cleanup`. A deferred `opened` (the agent is in the first non-empty roster) is reported the same way: inside `onOutcome`, `openAgentProfile` has already been called.
 
-### 6.4 `ui/src/components/profile/__tests__/AgentProfilePanel.escape.ad1308s2.test.tsx` (12; cases 11 and 12 in `AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`, the same harness without the `ProfileWorkTab` and `ProfileInfoTab` mocks)
+### 6.4 `ui/src/components/profile/__tests__/AgentProfilePanel.escape.ad1308s2.test.tsx` (17; cases 11, 12 and 14 in `AgentProfilePanel.escapeTabs.ad1308s2.test.tsx`, the same harness without the `ProfileWorkTab` and `ProfileInfoTab` mocks)
 
 Harness: slice 1's 6.3 harness (the real `AgentProfilePanel`, heavy tabs mocked, an outside opener button), with the real `ProfileChatTab` where a case needs a menu. Stub `fetch` as `AgentProfilePanel.test.tsx:67-72`.
 
@@ -503,8 +503,13 @@ Harness: slice 1's 6.3 harness (the real `AgentProfilePanel`, heavy tabs mocked,
 10. `New Chat opened from Add people takes one Escape from Cancel new chat, from Start chat and from a removable chip; the room stays open` (each step reopens it; `keyDown` returns false).
 11. `the Work tab's create-task form and template picker each take one Escape; the next closes the room` (the create form keeps its typed title on reopen; the picker goes variables -> list -> closed).
 12. `Escape in the voice revision note hides only the note and keeps its text`.
+13. `New Chat yields an Escape that an earlier claimant already cancelled: it closes on the next one`. The device is a capture-phase `document` keydown listener, registered by the test, that cancels Escape the way the mic, share and call menus do while open; the claimed Escape leaves the modal and the room open.
+14. `the create-task form, the template picker and the voice revision note yield an Escape that an earlier claimant already cancelled` (the same device; each then closes on the next Escape).
+15. `Escape in the avatar editor cancels only the editor; the next closes only the window` (from a form field and from Cancel; the window and the room stay after the first Escape).
+16. `Escape in the avatar revision note hides only the note and keeps its text` (the window and the room stay; the note reopens with its text).
+17. `the avatar editor and revision note yield an Escape that an earlier claimant already cancelled` (the device of case 13).
 
-### 6.5 `ui/src/navigation/__tests__/hostPaths.ad1308s2.test.tsx` (9, the crossing test)
+### 6.5 `ui/src/navigation/__tests__/hostPaths.ad1308s2.test.tsx` (10, the crossing test)
 
 Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotifications`), `AgentProfilePanel`, `ChatsPanel` and `CrewRosterPanel`, with `installShellHost` installed in `beforeEach` and cleaned up in `afterEach`. Take the notification fixture, the `fetch` stub for the context read and the hydration path from `BridgeNotifications.test.tsx` (locate by grep). Set `window.innerWidth` per case and restore it.
 
@@ -517,19 +522,22 @@ Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotific
 7. `Operations Expand at 1440 sets the Work stage and closes the Bridge` (`stations.tsx:154`).
 8. `minimized by the host, the room's conversation keeps its draft and reopens through navigate with the same text`.
 9. `a boot crew link cancelled by a hashchange opens nothing when the roster arrives`. Call `installAddressReaders` (the function App's merged effect calls) with `target: window`, with the hash `#view=crew&agent=a1` and an empty roster. Set the hash to `#desktop` and dispatch `hashchange`, then seed the roster with `a1`: no room opens and `activeProfileAgent` stays null.
+10. `installAddressReaders reads only what it is given: the target, the location and the history`. A fake target, location and history (one `replaceState` spy). A link in the injected location opens the room, while the window's own hash and an event on the window change nothing. A boot link to an agent the roster lacks clears itself once the roster is known (one `replaceState`, the hash empty), and so does a typed one. A typed link is cancelled by the next `hashchange`; the same sequence without it opens the room. This pins what 6.5-9 cannot: the injection, the unknown-agent paths and the typed-link cancellation.
 
-### 6.6 `ui/src/components/profile/__tests__/AgentProfilePanel.copyLink.ad1308s2.test.tsx` (8)
+### 6.6 `ui/src/components/profile/__tests__/AgentProfilePanel.copyLink.ad1308s2.test.tsx` (10)
 
 1. `copyText returns false outside a secure context and when clipboard is missing, true when writeText resolves, false when it rejects` (pure, `components/ui/clipboard.ts`).
 2. `Copy link writes origin + pathname + #view=crew&agent=<id> and shows Link copied only after the write resolves` (a deferred promise proves the order).
 3. `a rejected write shows the read-only Room link field, focused and selected, and no Link copied`.
 4. `a group room has no Copy link control`.
 5. `an agent id containing desktop has no Copy link control`.
-6. `a Room link field does not survive a move to a group on the same host (another thread, no close in between)`.
+6. `a Room link field does not survive a move to a group on the same host (another thread, no close in between)`. The group room's composer takes the focus the field had: the row is gone in the same commit as the move.
 7. `a write from an earlier room, an earlier click, or a closed room that settles late changes nothing and arms no timer` (Beta's Link copied stays and still clears at 1500 ms).
 8. `a task room (one crew participant, task_id set) opened through navigate({ kind: 'room', hostId, threadId }) has no Copy link; the same agent opened without an override has one`.
+9. `no commit shows another room's status`. A React `Profiler` records each commit with the room it shows and whether a status (Link copied or the Room link field) is on screen; after a move to another host, to another thread of the same host, and after a close, no commit in a room other than the one the status was made in shows it.
+10. `a pending status timer ends with the room`. `setTimeout` and `clearTimeout` spies tell the status timer by its 1500 ms delay (the panel arms other timers); a room change and a close each clear the timer that room's copy armed.
 
-Total: 22 + 14 + 3 + 12 + 9 + 8 = **68**.
+Total: 22 + 14 + 3 + 17 + 10 + 10 = **76**.
 
 ---
 
@@ -721,6 +729,16 @@ A row is `equivalent` only when the inputs on which the original and the mutant 
 | 39 | `roomUrl.ts` | `installAddressReaders` drops `initial` (the boot application kept) | 6.5-9 |
 | 40 | `App.tsx` | `viewportWidth` captured once at install | spec 2 (`w1440` resize tail) |
 | 41 | `roomUrl.ts` | `apply` no longer calls `applyDeepLinkView` | spec 5 (Ward Room step) |
+| 42 | `CrewAvatarEditor.tsx` | the editor root's Escape handler removed, or its `preventDefault` dropped | 6.4-15 |
+| 43 | `CrewAvatarEditor.tsx` | the handler's `!e.defaultPrevented` guard dropped | 6.4-17 |
+| 44 | `CrewAvatarPopout.tsx` | the revision wrapper's handler removed, its `preventDefault` dropped, or the handler also clears the note | 6.4-16 |
+| 45 | `CrewAvatarPopout.tsx` | the wrapper's `!e.defaultPrevented` guard dropped | 6.4-17 |
+| 46 | `NewChatModal.tsx`, `ProfileWorkTab.tsx` (form and picker), `ProfileInfoTab.tsx` | one layer's `!e.defaultPrevented` guard dropped (one mutant per layer) | 6.4-13 (New Chat), 6.4-14 (the other three) |
+| 47 | `AgentProfilePanel.tsx` | the status shown whatever room made it (`linkShown = linkState !== null`) | 6.6-9, and 6.6-6 (the composer is not focused) |
+| 48 | `AgentProfilePanel.tsx` | the cleanup neither clears the status timer nor nulls the ref | 6.6-10 |
+| 49 | `roomUrl.ts` | `installAddressReaders` listens on the window or reads `window.location` instead of its arguments, or its boot application or `apply` has no outcome handler, or `apply` drops the crew application's cleanup | 6.5-10 |
+
+Survivors that are not equivalents (the M2+M3 round-2 reviewer, R2-C): the cleanup that clears the status timer but does not null `linkTimerRef` (`m3`), and the handler that clears the previous timer but does not null it (`m7b`), survive every test. The only reads of the ref are two guarded `clearTimeout` lines, so a mutant differs from the original only if a cleared handle can later name another timer. jsdom, fake timers and Chromium never reuse an id, but HTML section 8.7 permits an implementation to, so the rows are recorded as surviving (injected-only: reachable only on an implementation that reuses timer ids), not as equivalent. The production assignments stay.
 
 ---
 
@@ -731,9 +749,9 @@ A row is `equivalent` only when the inputs on which the original and the mutant 
 | 1 pure core | M1 | 6.1, 6.2, 6.3, `tsc -b` |
 | 2 wiring | M2 | `App.bf710` unchanged, specs 1, 2, 4 and 5 |
 | 2 merged crew-link effect (one owner; the boot cleanup is `initial`; before the host and sync effects) | M2 | 6.2-13, 6.5-9, slice 1 spec 2, spec 5 |
-| 3 Escape layers | M3 | 6.4-1 to 6.4-12, spec 3 |
+| 3 Escape layers | M3 | 6.4-1 to 6.4-17, spec 3 |
 | 3 focus anchor | M3 | 6.4-8, 6.4-9, spec 1 |
-| 3 Copy link | M3 | 6.6-1 to 6.6-8, spec 6 |
+| 3 Copy link | M3 | 6.6-1 to 6.6-10, spec 6 |
 | 3 host journeys and the #1373 order | M3 | 6.5 |
 | 4 browser and the spec-step change | M4 | five Playwright runs; escapes and errors empty |
 
@@ -807,7 +825,7 @@ A row is `equivalent` only when the inputs on which the original and the mutant 
 > - A presentation host (`navigation/host.ts`) installed once by `App`.
 > - The crew room's address sync and `hashchange` reader (`navigation/roomUrl.ts`).
 > - `copyText` (`components/ui/clipboard.ts`).
-> - Escape layering in the room (three listeners to the capture phase; the avatar window's own Escape).
+> - Escape layering in the room (three listeners to the capture phase; the avatar window's own Escape; the inline layers' own handlers: New Chat, the Work tab's forms, the voice revision note, the avatar editor and revision note).
 > - The room's focus fallback and Copy link.
 > - The Crew pill's id.
 >
@@ -875,8 +893,10 @@ A row is `equivalent` only when the inputs on which the original and the mutant 
 | F61 | `isLinkableCrewId` looks for `compact` and `desktop` in the encoded id only because `entryRoute.ts` tests the hash by substring (F15). When slice 3 replaces that test with a parsed reader, revisit the check. | the Architect at the round-three brake, 2026-12-04 | AD-1308 slice 3 |
 | F62 | App's effects are not pinned for teardown or replay counts; `main.tsx` has no StrictMode, so they mount once and tear down only at unload. | the M2+M3 Diff Reviewer, 2026-12-04 | revisit if StrictMode is enabled |
 | F63 | Closed in 2a: Copy link showed in a room with a non-group thread override (a task room opened from Chats, `ChatsPanel.tsx:376`) and copied the host's default 1:1 link; the panel now gates on `crewRoomIdOf`, the address sync's test. Left for slice 3: no room with a thread override (a default 1:1 opened from Chats included) has a link. | the Architect, 2026-12-04, reachability shown by the orchestrator's reading | AD-1308 slice 3, with F29 |
+| F64 | After an inner layer closes on Escape, keyboard focus falls to `body` (the focused control unmounts), so the next Escape reaches neither the layer's parent nor the room; the cases refocus before it. `ChatsPanel`'s New Chat returns focus to its launcher; the two in-room mounts of New Chat, the Work tab's forms, the Info revision note and the avatar forms do not. Ordinary reach, keyboard only; it costs one click. | the M2+M3 Diff Reviewer, rounds 1 and 2; `EmptyChatAddPeople.tsx:64`, `GroupChatHeader.tsx:346`, `ChatsPanel.tsx:826-828` | AD-1308 slice 3 (a focus-return rule for in-room layers) |
+| F65 | `roomKeyOf(a, null)` and `roomKeyOf(a, '')` are the same key (`a\n`) while `crewRoomIdOf` tells them apart, so an empty-string thread override could hide Copy link and leave an earlier manual link row in place. Injected-only: agent and thread ids are UUID hex and no producer writes an empty override, but neither `openDestination` and `openGroupChatThread` nor the thread API refuses one. Fix: validate id domains where the navigation state is admitted, or key the feedback on an identity that keeps null and `''` apart. | the M2+M3 Diff Reviewer, round 2 (R2-B); `host.ts` `roomKeyOf`, `roomUrl.ts:72-73`, `destinations.ts:48-49`, `threadApi.ts:527,580` | AD-1308 slice 3 |
 
-Rows F22 to F29 are filed on #2034 as written above and stay so; F59 to F63 are added by section 25c and are not yet filed. At `1dda87fb`, F24's anchors read `ProfileChatTab.tsx:953-955,2448-2449` and `AgentProfilePanel.tsx:702-725`, and F25's "Ship's Records have no Escape" does not hold: `KnowledgeBrowserPanel.tsx:67-73` closes on a window Escape, unchanged since `b4e3e196` (section 25b). A later follow-up is numbered F64 or higher.
+Rows F22 to F29 are filed on #2034 as written above and stay so; F59 to F65 are added by section 25c and are not yet filed. At `1dda87fb`, F24's anchors read `ProfileChatTab.tsx:953-955,2448-2449` and `AgentProfilePanel.tsx:702-725`, and F25's "Ship's Records have no Escape" does not hold: `KnowledgeBrowserPanel.tsx:67-73` closes on a window Escape, unchanged since `b4e3e196` (section 25b). A later follow-up is numbered F66 or higher.
 
 ---
 
@@ -1044,6 +1064,38 @@ rg "\bF59\b|\bF6[0-9]\b" prompts/; gh issue view 2034 --comments
   only this contract's "F59 or higher" line; #2034 names none   (F59 is free)
 ```
 
+### Evidence for the round-2 amendments (2026-12-04, read at `2e0f263e`, the repaired M2+M3 candidate)
+
+```text
+the import closure of ui/src/components/profile/AgentProfilePanel.tsx
+  (relative import, import() and export-from edges; test files excluded): 132 modules
+markers searched in each module: <input|<textarea|<select; contentEditable;
+  role="dialog|menu|listbox|alertdialog|form|combobox|tooltip"; createPortal; Escape;
+  onKeyDown or a window/document 'key...' listener; useOverlayLifecycle;
+  aria-haspopup|aria-expanded|aria-modal|role="menuitem|option|radiogroup|switch"
+23 modules carry a marker. What each is under S2-D6:
+  layers (each takes its own Escape: a React handler on its root, or a capture listener for a menu):
+    chats/NewChatModal.tsx; profile/ProfileWorkTab.tsx (create form, template picker); profile/ProfileInfoTab.tsx (voice revision note);
+    profile/CrewAvatarEditor.tsx (editor form); profile/CrewAvatarPopout.tsx (the window, and its revision note);
+    profile/AddParticipantPopover.tsx; profile/GroupChatHeader.tsx (title editor, convert); artifacts/ArtifactDrawer.tsx;
+    profile/lessons/LessonRecordings.tsx (delete confirmation); workspace/WorkspaceFilesRail.tsx (artifact preview, Start Work dialog);
+    profile/ProfileChatTab.tsx and profile/CallMenu.tsx (the mic, share and call menus: capture-phase listeners);
+    ui/overlay.ts (the room's own hook, which returns on a cancelled Escape)
+  not layers (always shown, or no dismiss control):
+    profile/AgentProfilePanel.tsx (the read-only Room link field holds nothing typed or chosen; a hidden VRM file input),
+    profile/ProfileChatTab.tsx (the composer; a hidden file input), profile/ProfileInfoTab.tsx (the voice settings),
+    profile/ProfileHealthTab.tsx (a range), profile/ProfileMemoryTab.tsx (a checkbox), profile/lessons/LessonStart.tsx,
+    artifacts/ArtifactViewer.tsx (the version select, inside the drawer), a2ui/A2UIFormCard.tsx and
+    capability/CapabilityRequestCard.tsx (cards in the transcript with Submit, or Approve and Deny, and no dismiss),
+    workspace/TodosList.tsx (the owned-steps repair editors open from a button and have no close control; Edit note and
+    Reassign use window.prompt), profile/ConsultedEvidence.tsx (a disclosure toggle), profile/MicIndicator.tsx (a glyph)
+the avatar window's two forms (the layers added by R2-A): CrewAvatarEditor.tsx:292 (role="form", Cancel at :531) and
+  CrewAvatarPopout.tsx:577 (revision-textarea-wrap; its toggle is request-revision-btn :531)
+the window's own handler already yields to a cancelled key: CrewAvatarPopout.tsx:224 (`!e.defaultPrevented`)
+rg "typeof data.id === 'string'" ui/src/components/sidebar/threadApi.ts
+  527, 580   (a thread id is checked to be a string and nothing more: F65)
+```
+
 ---
 
 ## 25a. Drift table
@@ -1206,6 +1258,7 @@ The M1 candidate was reviewed (gpt-6.1-sol, not ready); the Architect decided Q1
 17. S2-D8's last row and 4.2 `isLinkableCrewId` (orchestrator, 2026-12-04, M1 repair round 4, found by the round 3 delta review and confirmed by an executed probe over 65,000 generated ids: 3,423 leaked): the `compact` and `desktop` filter tests the ENCODED id, after the well-formedness test, because `entryRoute.ts` lowercases the encoded hash and an encoded byte can supply the first letter of the word. 6.2-7 gains the ids and the router assertions named there; section 14 gains row 13b; the counts are unchanged. `entryRoute.ts` is not edited (F15 stays slice 3). Not claimed: replacing an owned `view` segment can remove a routing word that the segment's value held (`#view=compact`); that value is not a view the app reads, and only a reload of the link would show it.
 18. S2-D8's last row, 4.2 `isLinkableCrewId`, section 14 row 13b and section 22 (orchestrator, 2026-12-04, M1 repair round 5, found by the round 4 delta review): 6.2-7's refused list gains `',ompact'` and `'=esktop'`, and its router premises gain the same two ids. `encodeURI` spares `,` and `=`, whose escapes `%2C` and `%3D` end in C and D, so a gate that encoded with `encodeURI` would let both ids through, and no assertion failed under that change: the mutation row for it survived and was recorded as equivalent without listing the characters on which the two functions differ (`; , / ? : @ & = + $ #`). Executed: over ASCII and the earlier corpus an `encodeURI` gate leaks on exactly `,` and `=`, the production gate on none, and it over-refuses none against the encoded-id rule; each new id kills a mutant the other does not (a gate that spares only `=`, a gate that spares only `,`). The production gate is unchanged and the counts are unchanged. S2-D8's last row gains the Architect's round-three-brake rule: a gate that screens a value screens the form its consumer reads, and every codec change is checked against the four hash readers. Section 22 gains F60 (a capitalised key is dropped by `keyOf`'s lowercase although no reader reads it) and F61 (revisit the encoded-form check when slice 3 replaces `entryRoute.ts`'s substring match); both are recorded, not repaired. Section 14's preamble gains two rules from the same brake: a row is `equivalent` only after the inputs on which the mutant differs are listed and shown unable to matter, and a probe states the range of its corpus.
 19. S2-D6, 4.1, 4.2, 4.5, section 5 Section 2, 6.4, 6.5-5, 6.5-9, 6.6, section 9 tests 2, 4 and 5, sections 13 to 15 and 22 (the Architect, 2026-12-04, after the M2+M3 review round 1, `gpt-6.1-sol`, NOT READY, F1 to F6; each finding reproduced by an executed probe before the decision): S2-D6 states its inner-layer rule and adds New Chat, the Work tab's create form and template picker, and the voice revision note (F1: Escape from Cancel new chat, Start chat or a removable chip closed the room); the link feedback is keyed on `roomKeyOf` (agent and thread) and a write generation invalidates a pending write on any room change, a later click or unmount (F2: a group on the same host showed the 1:1's link; F3: an earlier room's late write erased the next room's "Link copied"); 6.5-5 observes the host's close at the open's announcement (F4); 6.4-5 asserts the cancelled Escape and row 17b replaces v04's equivalence label (F5: the avatar window holds selects and number, colour and range inputs, so the list behind the label was incomplete); the duplicate payload assertion is deleted (F6; Size findings for 2a: 3); the merged effect becomes `installAddressReaders` in `roomUrl.ts` so that 6.5-9 runs App's code; M4 gains a resize tail, a typed Ward Room step and a fresh-document stale link. 6.4 goes from 9 to 12 and 6.6 from 5 to 8 (62 -> 68, 7 new files); rows 17b and 31 to 41; F62 recorded. Same round, after the Architect's follow-up (F63: found by the Architect as unverified, shown reachable by the orchestrator's reading of `chatFilters.ts`, `ChatsPanel.tsx:354-379` and `AgentProfilePanel.tsx:91-96`): a task room (`task_id` set, one crew participant) is not a group, opens with a thread override, showed Copy link and copied the host's default 1:1 link while the address sync wrote no hash for it; Copy link is now gated by `crewRoomIdOf`, as the address sync is, so the button and the address bar cannot drift apart (S2-D9 says so); the row gate's `roomLink` half is dropped as redundant (with no thread override the link depends on the agent alone, so the room key decides it); 6.6 case 6 is one step, case 8 is new; row 36 is the gate mutant; F63 is closed in 2a, with the thread-link remainder left to slice 3.
+20. S2-D6, 6.4 to 6.6, sections 14, 15 and 22 (the orchestrator, 2026-12-04, after the M2+M3 review round 2, `gpt-6.1-sol`, NOT READY: R2-A P2 with ordinary reach, R2-B and R2-C P2 without it, size findings 0; no new Architect decision: R2-A applies the rule the Architect wrote in item 19, and the rest are recorded). **R2-A:** the avatar window holds two more inline forms that satisfy S2-D6's definition and took no Escape: the editor (`CrewAvatarEditor.tsx` root, dismiss = Cancel) and the revision note (`CrewAvatarPopout.tsx`, the `revision-textarea-wrap` div, dismiss = hide, the note is kept). One Escape from inside either reached the window's own handler and closed the whole window with the staged input; the room survived. Each now carries the rule's exact handler (no `stopPropagation`), and the window stays a layer of its own (6.4-15 to 6.4-17, rows 42 to 45). The class is closed by an enumeration and not by recollection: the import closure of `AgentProfilePanel.tsx` (132 modules) was searched for input, textarea and select elements, dialog, menu, listbox, form and combobox roles, portals, `Escape`, `onKeyDown`, window and document key listeners and popup attributes (23 modules carry a marker); each is classified in section 25 ("Evidence for the round-2 amendments"). **R2-B** (injected-only, F65): `roomKeyOf(a, null)` equals `roomKeyOf(a, '')`; recorded. **R2-C:** the label "equivalent" on `m3` and `m7b` (the cleanup, or the handler, does not null `linkTimerRef` after `clearTimeout`) is withdrawn, because its input list was incomplete (HTML section 8.7 permits timer-id reuse); both survive, recorded under the table in section 14, and the production assignments stay. The reviewer's request for a composer-focus assertion is met in 6.6-6 (a stale row kept for one commit would leave the composer unfocused: `ProfileChatTab.tsx` focuses it on a room change only when focus is on `body`). The campaign's survivors on r6 became test-only pins: 6.4-13 and 6.4-14 (each layer yields an Escape that an earlier claimant cancelled; reachable by keyboard when a menu is left open and a layer is then opened), 6.6-9 (a `Profiler`: no commit shows another room's status), 6.6-10 (the status timer ends with the room) and 6.5-10 (`installAddressReaders` reads only its arguments; the typed-link and unknown-agent paths), with rows 46 to 49. Cases: 6.4 12 -> 17, 6.5 9 -> 10, 6.6 8 -> 10 (68 -> 76; no new file). F64 (focus falls to `body` after an inner layer closes) and F65 are recorded. Size findings for 2a stay at 3.
 
 ---
 
