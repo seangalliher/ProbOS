@@ -1,6 +1,6 @@
 # docker/cowork-base: the Python cohort the cowork image installs (Dockerfile). #1905 F3 moved these pins
 # here unchanged from the Dockerfile, so Dependabot's pip entry for this directory can read them.
-# A bump is its own change: rebuild the image and run its smoke test (README.md).
+# A bump is its own change: .github/workflows/cowork-image.yml builds the image and runs smoke/cowork_smoke.py in it.
 # Office docs
 python-docx==1.1.2
 openpyxl==3.1.5

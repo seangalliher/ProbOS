@@ -2,8 +2,8 @@
 #
 # Provides the default container that AD-815a TaskSessions run in when the
 # operator doesn't override container_image. The Python cohort's pins are in
-# the adjacent requirements.txt (#1905 F3); a bump is its own change, built and
-# smoke-tested by hand (README.md), when the cohort has a coherent set of releases.
+# the adjacent requirements.txt (#1905 F3); a bump is its own change. #1905 F16:
+# .github/workflows/cowork-image.yml builds this image and runs smoke/cowork_smoke.py in it (README.md).
 #
 # Architecture: python:3.12-slim base + non-root user + pre-installed
 # office/PDF/Playwright stack + entrypoint that honors per-session

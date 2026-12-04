@@ -1,0 +1,1378 @@
+# #1905 C4 (BF-1008 residual finding F16): the cowork image's CI build and smoke script, and its cohort refresh (markdown, jinja2, requests, Pillow 13, WeasyPrint 70, lxml 6), one major per slice
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
+
+**File in the repository:** `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`. Item **F16** of #1905, as ruled in consult `c4alerts` (#1905 comment 7413074307; F3 ticked, F16 open in the issue body).
+**Owning issue:** #1905. **Number:** none (an item of BF-1008's follow-up; no AD or BF is allocated). Commit and pull-request text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`), and no path holding those letters is named there.
+**Base:** `main` `94c11fc540538f7ee6a39c725f42d9dd2ee9fe74` (the merge of #2046, C3). Every SEARCH below was read there. The orchestrator's oracle applies each block at the real base; a SEARCH that does not match exactly once is a hard stop.
+**Status:** ready to build. Two batches:
+
+| Batch | Slice | Commit(s) | What |
+|---|---|---|---|
+| 1 | **C4a** | C4a-1, C4a-2 | C4a-1: the workflow, the smoke script, the slow test calling it, the guard tests, the docs pointers, the chromadb ignore rule and its guard; pins unchanged (the control). C4a-2: the minor and patch group, markdown 3.8.1, jinja2 3.1.6, requests 2.33.0. |
+| 1 | **C4b** | one | Pillow 13.0.0 (a major). |
+| 1 | **C4c** | one | WeasyPrint 70.0 (a major). |
+| 1 | tracking | one | `PROGRESS.md`, `DECISIONS.md`, the ledger pair. One broad gate, one pull request. |
+| 2 | **C4d** | one, plus tracking | lxml 6.1.0 (a major), after batch 1 merges. Its own gate and pull request. |
+
+**Estimated tests** (collected, on the Windows host where Docker is absent):
+- `tests/test_bf1008_c4_cowork_image.py` (new): **25** after C4a-1, **28** after C4a-2, **29** after C4b, **30** after C4c, **31** after C4d.
+- `tests/test_bf1008_dependabot_config.py`: **+9** (C4a-1); one assertion changed in place.
+- `tests/test_ad815d_cowork_base.py`: **+5** (C4a-1); the slow test is renamed and still skips here.
+
+**Line endings:** every edited file is `i/lf w/crlf` (`git ls-files --eol`, section 16). Blocks are LF; match after normalising. Block text is ASCII except where a SEARCH quotes a file's own non-ASCII character (P-11's and P-14's `—`).
+
+---
+
+## 1. Problem
+
+- **The refresh C3 scheduled is due.** `DECISIONS.md:119` (C3, F3): the cohort's refresh "waits for the first Dependabot pull request there, built and smoke-tested by hand and never merged on CI alone". Those pull requests exist: #2047 (markdown 3.7 to 3.8.1, jinja2 3.1.4 to 3.1.6, requests 2.32.3 to 2.33.0), #2048 (Pillow 10.4.0 to 13.0.0), #2050 (lxml 5.3.0 to 6.1.0), #2051 (weasyprint 62.3 to 70.0); each changes only `docker/cowork-base/requirements.txt` (`gh pr view`, 2026-12-04). GitHub reports 65 open alerts on that file (read at 13:18Z by the orchestrator): Pillow 54, WeasyPrint 4 (one with no patched release), jinja2 3, requests 2, lxml 1, Markdown 1. The highest first-patched version per package is Pillow 13.0.0, WeasyPrint 70.0, jinja2 3.1.6, requests 2.33.0, lxml 6.1.0, Markdown 3.8.1.
+- **Nothing here can build the image.** The Captain's host has no Docker, WSL or podman. No workflow builds `docker/cowork-base` (`ci.yml`, `docs.yml`, `ml-path.yml`: section 16). The only smoke is one import line (`tests/test_ad815d_cowork_base.py:84-88`; README `:35-36`), which proves nothing about documents with images, where Pillow and lxml meet the office and PDF packages.
+- **C3's claim about CI is probably wrong** (`DECISIONS.md:119`, "which neither the gate nor CI runs"). The slow test skips only when `docker info` fails (`tests/test_ad815d_cowork_base.py:22-37`); the shards run on `ubuntu-latest` (`ci.yml:24`) with no `-m` (`ci.yml:89`), so it may have run. Unverified: the shards print `-q` and their evidence records execution counts, not outcomes. A new fact: the suite's per-test limit is 180 s (`pyproject.toml:190`), shorter than a build is allowed to take (`:79`, `timeout=900`), so wherever it did run, a slow build fails the test rather than the build.
+- **The image is the production container.** `DockerContainerSandbox._build_args` runs `docker run --rm` with the network flag, the workspace mount, the limits and the env, then the image and the command (`src/probos/security/container_sandbox.py:226-249`), through the image's entrypoint (no `--entrypoint`); the default image is `probos/cowork-base:latest` (`:81`), the default egress `bridge` (`:80`).
+- **The chromadb grouped pull request recurs** (#1920, #1943, #2049: chromadb 1.5.8 to 1.5.9, `uv.lock` only; #2049 is CLOSED). Its four alerts have no patched release and every range ends at 1.5.9 (`DECISIONS.md:371-374`, D6), so 1.5.9 clears nothing.
+
+## 2. Solution and decisions
+
+| # | Decision |
+|---|---|
+| D1 | **A permanent workflow, `.github/workflows/cowork-image.yml`** (consult Q2 (a)). It builds the image on a GitHub-hosted `ubuntu-latest` runner and runs `docker/cowork-base/smoke/cowork_smoke.py` inside it the way production runs a command: `docker run --rm --network none`, through tini and `cowork-entrypoint` (which installs nothing when `/workspace/requirements.txt`, `/workspace/scratch/requirements.txt` and `PROBOS_PIP_EXTRAS` are absent, `cowork-entrypoint.sh:34-53`, then `exec "$@"`, `:65`), with only the script's directory mounted read-only. The script is mounted, never `COPY`ed, so the image under test is the image a TaskSession gets. Triggers: `pull_request` to main and `push` to `main` or `scratch/cowork-image/**`, both path-filtered to `docker/cowork-base/**`, the workflow file and `tests/test_ad815d_cowork_base.py`; and `workflow_dispatch`. Token `contents: read`; no secret; no uv; one action (`actions/checkout@v7`, the tag every workflow here uses) with `persist-credentials: false`; no `${{ }}` expression in any `run`. Job limit 30 min, build step 20, smoke 5. |
+| D2 | **One smoke script, two callers.** The workflow and the slow test both run it, so the check is defined once. Module level imports only the standard library (the host's tests import it); each check imports what it uses. **N = 17 checks**, fixed by the contract: `pip_check`, `pins_installed`, `imports`, `pillow_roundtrip`, `docx_picture`, `pptx_picture`, `openpyxl_image`, `pandas_excel`, `weasyprint_pdf`, `reportlab_image`, `lxml_xpath`, `bs4_lxml`, `jinja2_render`, `markdown_convert`, `yaml_roundtrip`, `requests_prepare`, `httpx_request`. **N is pinned in three places that must agree:** the script's `CHECKS` registry, the test file's `EXPECTED_CHECKS` (which asserts the names, their order and `len == 17`), and the workflow's last step (`test "$last" = "cowork-smoke: 17/17 checks passed"`); a test asserts the workflow's number equals `len(CHECKS)`. Changing N changes all three in one commit. |
+| D3 | **What "green" means.** The job succeeded **and** its last step saw `cowork-smoke: 17/17 checks passed` as the smoke's last line. A green aggregate alone is not a pass. A warning is printed (`WARN`) and is not a failure; a WeasyPrint log record at WARNING or above *is* a failure of `weasyprint_pdf` ("failed to load image" is such a record). |
+| D4 | **One probe, never counted: `chromium_launch`.** It launches Playwright's Chromium headless, sets a page's content and reads it back, and prints `PROBE chromium_launch: ok` or `failed: ...`. Blind spot found while drafting (section 18): `python -m playwright install chromium` runs as root (`Dockerfile:50`, before `USER probos` at `:52`), so Chromium probably lands under `/root/.cache/ms-playwright`, which the `probos` user cannot read; AD-815f's browser may never have launched in this image. Unverified. The probe records the fact; C4 changes no layer to repair it (that would change the image under every slice). If R0's probe says `failed`, the orchestrator brings the line to the Architect, who rules where it is filed. |
+| D5 | **The slow test runs the script, and skips on GitHub Actions** unless `COWORK_SMOKE=1`. Reason: `cowork-image.yml` is the CI lane for the image, and a shard's 180 s per-test limit (`pyproject.toml:190`) is shorter than a build. Locally (Docker present) it runs, with `@pytest.mark.timeout(1260)` (its own 900 s build and 300 s smoke). The skip predicate becomes a function with five planted cases. This narrows consult Q3's "the slow test calling the script" only in where it runs, not in what it runs. |
+| D6 | **Evidence before each pin moves: scratch runs** (section 7, the F12 shape). For each slice the orchestrator pushes a `scratch/cowork-image/c4-<run>` branch: one commit on `origin/main` that copies **only** the workflow file and `docker/cowork-base/` from the slice's commit (no `tests/`, `src/` or tracker change, so the gate receipt that governs pushing work does not apply to it, as for F12-R1). The run reads the image built from exactly the slice's `docker/cowork-base` tree (the build context) and its workflow; the record proves the tree equality with `git rev-parse`. **R0, the control, comes first: C4a-1 on the current pins.** Then **R0x**, a red witness (one planted failing import), then one run per pin slice. A ci.yml, docs.yml or ml-path.yml run cannot start from these pushes (their push triggers name only `main`: section 17). |
+| D7 | **One major per slice** (`orchestrator.agent.md:95`); work in progress three slices (`:93`), so lxml is batch 2. Each slice is tested by its run on the cohort as merged so far; a slice whose run is red is dropped from its batch (the next slice is rebased and re-run) and its log goes to the Architect. #1905 stays open until every slice has merged. |
+| D8 | **The chromadb ignore rule** (consult Q4): `{dependency-name: "chromadb", versions: ["<=1.5.9"]}` on the uv entry. Guard, in the aiohttp rule's shape (`tests/test_bf1008_dependabot_config.py:143-155`): the rule exists exactly while `uv.lock`'s chromadb is at or below 1.5.9, so the test fails once the lock leaves the ranges and forces the rule's removal. The alerts are untouched and stay open as the watch; a fix would be above 1.5.9, which the rule does not cover. The one-rule assertion (`:286-287`) admits `chromadb` beside `aiohttp`, each with its own guard. |
+| D9 | **Pin floors.** `FIRST_PATCHED` in the new test file holds each refreshed package's first patched version, read at 13:18Z on 2026-12-04; a parametrized test requires the pin at or above it. Each pin slice adds its row, so each slice has a test change and a mutation row, and a later downgrade that would reopen alerts fails here. |
+| D10 | **The WeasyPrint advisory with no patched release** (consult Q1, Q6 F-3). GitLab's record of GHSA-jhhc-3hcp-qhm5 (CVE-2026-49452, CSS injection through presentational hints) says "all versions up to 68.1.0" and "no solution available yet" (read 2026-12-04, section 18). If GitHub's range is the same, 70.0 is outside it and GitHub may close the alert after the merge; if GitHub's range is open-ended, it stays open as the watch. The orchestrator reads which before C4c (step W-A, section 7), and the DECISIONS entry takes the matching variant. Either way it records the reach (D6's form): ProbOS's own code never imports WeasyPrint (section 17); a crew script in a TaskSession container reaches the advisory only by passing `presentational_hints=True` with untrusted HTML; the effect is CSS injected into that script's own document. Dismissing an alert remains the Captain's decision. |
+
+**Heavier designs rejected:**
+- A Docker install on the Captain's host (consult Q2 (c)): it needs the Captain, an administrator and a standing VM; a free hosted runner gives the same build.
+- Copying the smoke into the image: the image under test would no longer be the image a TaskSession gets.
+- A hash-locked cohort (all transitive packages pinned): a separate decision C3 already declined; each run prints `pip freeze --all` as the record of what resolved.
+- One combined image run for the whole batch: it cannot attribute a red result to one major.
+- `container-structure-test` or a similar image-test tool: it adds a binary and a config language for checks that need Python logic anyway.
+- Pinning actions by commit: every workflow here pins by tag (`ci.yml:50`, `docs.yml:18`, `ml-path.yml`); a repository-wide change, considered and deferred.
+- Repairing the probable Chromium path now (D4): it changes a layer under every slice's evidence; ruled after R0.
+
+## 3. Operation order and commits
+
+Batch 1 runs C4a-1, C4a-2, C4b, C4c, tracking in that order on one branch from the base; batch 2 starts from `main` after batch 1 merges. Each slice: Builder, the orchestrator's consolidated focused check (section 6), the Diff Reviewer (section 12), repair, local commit (explicit paths; `git diff --cached --stat` first, stop on an unexpected file or one with more than 200 deletions), then the slice's scratch run(s). A repair that changes `docker/cowork-base/` or the workflow after a run invalidates that run: run it again.
+
+| Step | Who | What |
+|---|---|---|
+| A0 | Orchestrator | Read the open alerts on the file (section 7, A0). Expect 65. |
+| C4a-1 | Builder | N-1, N-2, N-3 (new files: sections 5.1-5.3); P-1 to P-6. Focused command: all pass; 25 in the new file. Mutation rows M1-M27 (section 8). |
+| R0, R0x | Orchestrator | After C4a-1's commit: R0 (control) must pass 17/17; then R0x must fail as section 7 says. Either outcome otherwise is a hard stop for the Architect, with the log; no pin moves. |
+| C4a-2 | Builder | P-7 and the three `FIRST_PATCHED` rows. 28 in the new file. Rows M28-M30. Then **R1**. |
+| C4b | Builder | P-8 and the `pillow` row. 29. Row M31. Then **R2**. |
+| W-A | Orchestrator | Read GitHub's range for the WeasyPrint alert with no patched version (section 7); it selects D10's variant. |
+| C4c | Builder | P-9 and the `weasyprint` row. 30. Row M32. Then **R3**. |
+| T1 | Builder | P-10, P-11 (trackers, with W-A's variant and the evidence comment's id left as `<id>` for the orchestrator); regenerate the ledger pair (section 11). |
+| G1 | Orchestrator | Merge `origin/main`, preflight, the broad gate, the pull request, its CI (section 10). |
+| C4d | Builder | Batch 2, on `main` after batch 1 merges: P-12 and the `lxml` row (31); row M33; then **R4**; then P-13, P-14, the ledger pair; gate G2; pull request. |
+
+## 4. Builder: may and may not
+
+**May:** wrap long lines; adjust comment wording keeping every fact; reorder tests within a file; replace `<date>` in P-10, P-11, P-13, P-14 with the commit's UTC date.
+
+**May not:**
+- push anything, create a `scratch/` branch, or run a workflow (the evidence runs are the orchestrator's);
+- change the Dockerfile beyond P-1 (no layer, base image, user or Chromium change), `cowork-entrypoint.sh`, any cohort pin beyond its slice's line, `ci.yml`, `docs.yml`, `ml-path.yml`, `tests/test_bf1008_c2_ci_workflows.py`, `tests/test_bf1008_c3_pinned_installs.py`, `uv.lock`, `pyproject.toml` or anything under `src/`;
+- change `EXPECTED_CHECKS`, N, a check's assertion, a `FIRST_PATCHED` value or a planted case to make a test or a run pass; a mismatch is a hard stop;
+- edit `docs/development/open-ads-report.md` or `ad-ledger-snapshot.json` by hand;
+- commit a mutant, a `.mutbak`, or any file outside the slice's list.
+
+## 5. Implementation
+
+### 5.1 N-1: `.github/workflows/cowork-image.yml` (new, C4a-1)
+
+```yaml
+name: Cowork image
+
+# #1905 F16 (BF-1008): builds docker/cowork-base and runs its smoke script inside the built image, as a TaskSession
+# command runs: offline (--network none), through the image's own entrypoint, with only the script's directory
+# mounted read-only. It runs on a pull request or a push to main that changes the image, the script, this file or
+# the image's test; on a push to a scratch/cowork-image/** branch (the orchestrator's evidence runs, never merged);
+# and by hand. A pass is this job's success AND its last step seeing the total line. It is not a required check.
+# tests/test_bf1008_c4_cowork_image.py pins this file and the smoke's check count.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docker/cowork-base/**'
+      - '.github/workflows/cowork-image.yml'
+      - 'tests/test_ad815d_cowork_base.py'
+  push:
+    branches: [main, 'scratch/cowork-image/**']
+    paths:
+      - 'docker/cowork-base/**'
+      - '.github/workflows/cowork-image.yml'
+      - 'tests/test_ad815d_cowork_base.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cowork-image:
+    runs-on: ubuntu-latest
+    # The build fetches the apt stack, the cohort and Playwright's Chromium in their own layers (README: about
+    # 3-5 min on broadband); the smoke takes well under a minute.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        timeout-minutes: 20
+        run: docker build --pull --progress=plain -t probos/cowork-base:ci docker/cowork-base
+
+      # The cohort is pinned; what pip resolved under it is not. This is the record of both.
+      - name: Record the installed distributions
+        timeout-minutes: 2
+        run: docker run --rm --pull never --network none probos/cowork-base:ci python -m pip freeze --all
+
+      - name: Run the smoke script in the image, offline
+        timeout-minutes: 5
+        shell: bash
+        run: >-
+          docker run --rm --pull never --network none
+          -v "$GITHUB_WORKSPACE/docker/cowork-base/smoke:/smoke:ro"
+          probos/cowork-base:ci python /smoke/cowork_smoke.py
+          | tee "$RUNNER_TEMP/cowork-smoke.log"
+
+      - name: Require every check to have passed
+        shell: bash
+        run: |
+          last="$(tail -n 1 "$RUNNER_TEMP/cowork-smoke.log")"
+          echo "last line: $last"
+          test "$last" = "cowork-smoke: 17/17 checks passed"
+```
+
+`shell: bash` runs `bash --noprofile --norc -eo pipefail`, so the smoke's exit status fails the step through the pipe.
+
+### 5.2 N-2: `docker/cowork-base/smoke/cowork_smoke.py` (new, C4a-1)
+
+```python
+"""#1905 F16 (BF-1008): the cowork image's smoke test. It runs inside the built image, never on the host.
+
+.github/workflows/cowork-image.yml and the slow test in tests/test_ad815d_cowork_base.py mount this directory
+read-only at /smoke and run ``python /smoke/cowork_smoke.py`` with no network, through the image's own entrypoint,
+as DockerContainerSandbox runs a TaskSession's command. Each check uses the cohort the way a crew script would,
+across the packages that share Pillow and lxml. Nothing here reaches the network or writes a file.
+
+Every output line starts with "cowork-smoke: ":
+    PASS <check> | FAIL <check>: <error> | WARN <check>: <warning> | PROBE <name>: ok | PROBE <name>: failed: <error>
+and the last line is "cowork-smoke: <passed>/<total> checks passed". The exit status is 0 only when every check
+passed. A warning is reported, not a failure. A probe is reported and never counted: it records something the
+image is not yet required to do. tests/test_bf1008_c4_cowork_image.py pins the check names and their count.
+
+Only the standard library is imported at module level, so the host's tests can import this file.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib
+import io
+import json
+import logging
+import re
+import subprocess
+import sys
+import warnings
+import zipfile
+from collections.abc import Callable, Sequence
+from importlib import metadata
+from pathlib import Path
+from typing import TextIO
+
+PREFIX = "cowork-smoke: "
+# Where the Dockerfile copies the cohort (its COPY line): the image's own copy, so the check reads what was built.
+REQUIREMENTS = Path("/opt/probos-cowork/requirements.txt")
+# One module per pin in requirements.txt, in its order.
+IMPORTS = (
+    "docx", "openpyxl", "pptx", "xlsxwriter", "weasyprint", "reportlab", "PIL", "pandas",
+    "markdown", "bs4", "lxml", "yaml", "jinja2", "httpx", "requests", "playwright",
+)
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]*")
+
+Check = Callable[[], None]
+
+
+def read_pins(text: str) -> dict[str, str]:
+    """Name -> version for each ``name==version`` line, names as written; comments and blank lines are skipped.
+
+    Any other line raises ValueError, so a pin this reader cannot read fails the check instead of being skipped.
+    """
+    pins: dict[str, str] = {}
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        name, separator, version = (part.strip() for part in line.partition("=="))
+        if not separator or not _NAME.fullmatch(name) or not _VERSION.fullmatch(version):
+            raise ValueError(f"not an exact name==version pin: {raw.strip()!r}")
+        canonical = re.sub(r"[-_.]+", "-", name).lower()
+        if canonical in seen:
+            raise ValueError(f"pinned twice: {name}")
+        seen.add(canonical)
+        pins[name] = version
+    return pins
+
+
+def _one_line(text: str) -> str:
+    return " | ".join(part.strip() for part in text.splitlines() if part.strip()) or "(no message)"
+
+
+def _png(size: tuple[int, int] = (16, 12)) -> bytes:
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (200, 30, 60)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _installed(name: str) -> str | None:
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+class _Records(logging.Handler):
+    """Keeps every record at WARNING or above."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+# -- the checks -------------------------------------------------------------------------------------------------
+
+
+def check_pip_check() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "check"], capture_output=True, text=True, timeout=120, check=False
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"pip check exited {result.returncode}: {result.stdout}{result.stderr}")
+
+
+def check_pins_installed() -> None:
+    pins = read_pins(REQUIREMENTS.read_text(encoding="utf-8"))
+    if not pins:
+        raise AssertionError(f"{REQUIREMENTS} pins nothing")
+    wrong = {name: (version, _installed(name)) for name, version in pins.items() if _installed(name) != version}
+    if wrong:
+        raise AssertionError(f"pinned != installed: {wrong}")
+
+
+def check_imports() -> None:
+    for module in IMPORTS:
+        importlib.import_module(module)
+
+
+def check_pillow_roundtrip() -> None:
+    from PIL import Image
+
+    for fmt, mode in (("PNG", "RGBA"), ("JPEG", "RGB")):
+        buffer = io.BytesIO()
+        Image.new(mode, (17, 9), "teal").save(buffer, format=fmt)
+        buffer.seek(0)
+        with Image.open(buffer) as image:
+            image.load()
+            found = (image.format, image.size, image.mode)
+        if found != (fmt, (17, 9), mode):
+            raise AssertionError(f"{fmt}: {found}")
+
+
+def check_docx_picture() -> None:
+    import docx
+    from docx.shared import Inches
+
+    document = docx.Document()
+    document.add_paragraph("cowork smoke")
+    document.add_picture(io.BytesIO(_png()), width=Inches(1))
+    buffer = io.BytesIO()
+    document.save(buffer)
+    buffer.seek(0)
+    reopened = docx.Document(buffer)
+    texts = [paragraph.text for paragraph in reopened.paragraphs]
+    if "cowork smoke" not in texts or len(reopened.inline_shapes) != 1:
+        raise AssertionError(f"texts={texts} inline_shapes={len(reopened.inline_shapes)}")
+
+
+def check_pptx_picture() -> None:
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    slide.shapes.add_picture(io.BytesIO(_png()), Inches(1), Inches(1))
+    buffer = io.BytesIO()
+    presentation.save(buffer)
+    buffer.seek(0)
+    shapes = list(Presentation(buffer).slides[0].shapes)
+    pictures = [shape for shape in shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE]
+    if len(pictures) != 1:
+        raise AssertionError(f"{len(pictures)} pictures among {len(shapes)} shapes")
+
+
+def check_openpyxl_image() -> None:
+    import openpyxl
+    from openpyxl.drawing.image import Image as SheetImage
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet["A1"] = "cowork smoke"
+    sheet.add_image(SheetImage(io.BytesIO(_png())), "B2")
+    first = io.BytesIO()
+    workbook.save(first)
+    first.seek(0)
+    reopened = openpyxl.load_workbook(first)
+    if reopened.active["A1"].value != "cowork smoke":
+        raise AssertionError(f"A1={reopened.active['A1'].value!r}")
+    # Saved again after loading: the image survives only if the reader loaded it (through Pillow).
+    second = io.BytesIO()
+    reopened.save(second)
+    with zipfile.ZipFile(second) as archive:
+        media = [name for name in archive.namelist() if name.startswith("xl/media/")]
+    if len(media) != 1:
+        raise AssertionError(f"media after a reload: {media}")
+
+
+def check_pandas_excel() -> None:
+    import pandas as pd
+
+    frame = pd.DataFrame({"name": ["a", "b"], "value": [1, 2]})
+    for engine in ("openpyxl", "xlsxwriter"):
+        buffer = io.BytesIO()
+        frame.to_excel(buffer, index=False, engine=engine)
+        buffer.seek(0)
+        back = pd.read_excel(buffer, engine="openpyxl")
+        if not back.equals(frame):
+            raise AssertionError(f"{engine}: {back.to_dict()}")
+
+
+def check_weasyprint_pdf() -> None:
+    from weasyprint import HTML
+
+    png = base64.b64encode(_png((8, 8))).decode("ascii")
+    html = (
+        "<html><head><style>body{font-family:sans-serif} td{border:1px solid #000;padding:2px}</style></head>"
+        f'<body><h1>cowork smoke</h1><img src="data:image/png;base64,{png}" width="8" height="8">'
+        "<table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table></body></html>"
+    )
+    records = _Records()
+    logger = logging.getLogger("weasyprint")
+    logger.addHandler(records)
+    try:
+        document = HTML(string=html).render()
+        pdf = document.write_pdf()
+    finally:
+        logger.removeHandler(records)
+    if len(document.pages) != 1 or not pdf.startswith(b"%PDF-"):
+        raise AssertionError(f"pages={len(document.pages)} head={pdf[:8]!r}")
+    if records.records:
+        raise AssertionError("weasyprint logged: " + "; ".join(record.getMessage() for record in records.records))
+
+
+def check_reportlab_image() -> None:
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer)
+    pdf.drawString(72, 720, "cowork smoke")
+    pdf.drawImage(ImageReader(io.BytesIO(_png())), 72, 600, width=32, height=24)
+    pdf.showPage()
+    pdf.save()
+    if not buffer.getvalue().startswith(b"%PDF-"):
+        raise AssertionError(f"head={buffer.getvalue()[:8]!r}")
+
+
+def check_lxml_xpath() -> None:
+    from lxml import etree
+
+    root = etree.fromstring(b"<r><i n='1'>a</i><i n='2'>b</i></r>")
+    found = root.xpath("//i[@n='2']/text()")
+    if found != ["b"]:
+        raise AssertionError(f"xpath={found}")
+
+
+def check_bs4_lxml() -> None:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup("<html><body><p class='x'>cowork</p><p>smoke</p></body></html>", "lxml")
+    texts = [paragraph.get_text() for paragraph in soup.select("p")]
+    marked = soup.select_one("p.x")
+    if texts != ["cowork", "smoke"] or marked is None or marked.get_text() != "cowork":
+        raise AssertionError(f"texts={texts} marked={marked}")
+
+
+def check_jinja2_render() -> None:
+    from jinja2 import Environment
+
+    out = Environment(autoescape=True).from_string("{% for n in names %}<b>{{ n }}</b>{% endfor %}").render(
+        names=["a", "<x>"]
+    )
+    if out != "<b>a</b><b>&lt;x&gt;</b>":
+        raise AssertionError(f"render={out!r}")
+
+
+def check_markdown_convert() -> None:
+    import markdown
+
+    html = markdown.markdown("# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", extensions=["tables"])
+    if "<h1>Title</h1>" not in html or "<table>" not in html:
+        raise AssertionError(f"html={html!r}")
+
+
+def check_yaml_roundtrip() -> None:
+    import yaml
+
+    data = {"a": [1, 2], "b": {"c": "d"}}
+    back = yaml.safe_load(yaml.safe_dump(data))
+    if back != data:
+        raise AssertionError(f"back={back}")
+
+
+def check_requests_prepare() -> None:
+    import requests
+
+    prepared = requests.Request(
+        "POST", "https://example.invalid/api", params={"q": "a b"}, json={"k": 1}
+    ).prepare()
+    if prepared.url != "https://example.invalid/api?q=a+b" or prepared.headers.get("Content-Type") != "application/json":
+        raise AssertionError(f"url={prepared.url} headers={dict(prepared.headers)}")
+    if json.loads(prepared.body) != {"k": 1}:
+        raise AssertionError(f"body={prepared.body!r}")
+
+
+def check_httpx_request() -> None:
+    import httpx
+
+    request = httpx.Request("GET", "https://example.invalid/path", params={"q": "a b"})
+    if request.url.host != "example.invalid" or request.url.params.get("q") != "a b":
+        raise AssertionError(f"url={request.url}")
+
+
+def probe_chromium_launch() -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, timeout=30_000)
+        try:
+            page = browser.new_page()
+            page.set_content("<p id='x'>cowork smoke</p>")
+            text = page.inner_text("#x")
+        finally:
+            browser.close()
+    if text != "cowork smoke":
+        raise AssertionError(f"text={text!r}")
+
+
+CHECKS: tuple[tuple[str, Check], ...] = (
+    ("pip_check", check_pip_check),
+    ("pins_installed", check_pins_installed),
+    ("imports", check_imports),
+    ("pillow_roundtrip", check_pillow_roundtrip),
+    ("docx_picture", check_docx_picture),
+    ("pptx_picture", check_pptx_picture),
+    ("openpyxl_image", check_openpyxl_image),
+    ("pandas_excel", check_pandas_excel),
+    ("weasyprint_pdf", check_weasyprint_pdf),
+    ("reportlab_image", check_reportlab_image),
+    ("lxml_xpath", check_lxml_xpath),
+    ("bs4_lxml", check_bs4_lxml),
+    ("jinja2_render", check_jinja2_render),
+    ("markdown_convert", check_markdown_convert),
+    ("yaml_roundtrip", check_yaml_roundtrip),
+    ("requests_prepare", check_requests_prepare),
+    ("httpx_request", check_httpx_request),
+)
+PROBES: tuple[tuple[str, Check], ...] = (("chromium_launch", probe_chromium_launch),)
+
+
+def run(checks: Sequence[tuple[str, Check]], probes: Sequence[tuple[str, Check]], out: TextIO) -> int:
+    """Run every check, then every probe; print one line each and the total last. 0 only when every check passed."""
+    if not checks:
+        raise ValueError("no checks to run")
+    passed = 0
+    for name, check in checks:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                check()
+            except Exception as exc:  # a failed check is reported and the next one runs
+                print(f"{PREFIX}FAIL {name}: {type(exc).__name__}: {_one_line(str(exc))}", file=out)
+            else:
+                passed += 1
+                print(f"{PREFIX}PASS {name}", file=out)
+        for warning in caught:
+            print(f"{PREFIX}WARN {name}: {warning.category.__name__}: {_one_line(str(warning.message))}", file=out)
+    for name, probe in probes:
+        try:
+            probe()
+        except Exception as exc:  # a probe is reported, never counted
+            print(f"{PREFIX}PROBE {name}: failed: {type(exc).__name__}: {_one_line(str(exc))}", file=out)
+        else:
+            print(f"{PREFIX}PROBE {name}: ok", file=out)
+    print(f"{PREFIX}{passed}/{len(checks)} checks passed", file=out)
+    out.flush()
+    return 0 if passed == len(checks) else 1
+
+
+def main() -> int:
+    return run(CHECKS, PROBES, sys.stdout)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+```
+
+### 5.3 N-3: `tests/test_bf1008_c4_cowork_image.py` (new, C4a-1; rows added in C4a-2, C4b, C4c, C4d)
+
+Module docstring: what it guards (the workflow's shape and security, the smoke's registry and runner, the docs pointers, the pin floors), that nothing here needs Docker, and the run line `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py -q -n 0`. Constants:
+
+```python
+REPO_ROOT = Path(__file__).resolve().parents[1]
+COWORK_DIR = REPO_ROOT / "docker" / "cowork-base"
+SMOKE_PY = COWORK_DIR / "smoke" / "cowork_smoke.py"
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "cowork-image.yml"
+PATHS = ["docker/cowork-base/**", ".github/workflows/cowork-image.yml", "tests/test_ad815d_cowork_base.py"]
+EXPECTED_CHECKS = (
+    "pip_check", "pins_installed", "imports", "pillow_roundtrip", "docx_picture", "pptx_picture",
+    "openpyxl_image", "pandas_excel", "weasyprint_pdf", "reportlab_image", "lxml_xpath", "bs4_lxml",
+    "jinja2_render", "markdown_convert", "yaml_roundtrip", "requests_prepare", "httpx_request",
+)
+SMOKE_RUN = [
+    "docker", "run", "--rm", "--pull", "never", "--network", "none",
+    "-v", "$GITHUB_WORKSPACE/docker/cowork-base/smoke:/smoke:ro",
+    "probos/cowork-base:ci", "python", "/smoke/cowork_smoke.py",
+    "|", "tee", "$RUNNER_TEMP/cowork-smoke.log",
+]
+# The first patched version of the open alerts on docker/cowork-base/requirements.txt, read 2026-12-04 13:18Z
+# (#1905 C4). Each slice adds its package; a pin below its floor reopens alerts.
+FIRST_PATCHED = {"markdown": "3.8.1", "jinja2": "3.1.6", "requests": "2.33.0"}
+```
+
+(`FIRST_PATCHED` and its test F1 are added in **C4a-2**, not C4a-1: C4a-1 is the control on the old pins, and a parametrized test over an empty table would collect a placeholder. C4b adds `"pillow": "13.0.0"`, C4c `"weasyprint": "70.0"`, C4d `"lxml": "6.1.0"`.)
+
+The smoke module is loaded once per module (`importlib.util.spec_from_file_location("cowork_smoke_under_test", SMOKE_PY)`, `module_from_spec`, `exec_module`), never by name from `sys.path`. Workflow triggers are read as `workflow.get("on", workflow.get(True))` (PyYAML reads `on` as `True`; `tests/test_bf1008_c3_pinned_installs.py:200`). Requirement names are compared with `packaging.utils.canonicalize_name`, versions with `packaging.version.Version`.
+
+| # | Test | Asserts | Count |
+|---|---|---|---|
+| S1 | `test_the_smoke_declares_the_contracts_checks_and_probe` | `tuple(n for n, _ in CHECKS) == EXPECTED_CHECKS`, `len == 17`, every entry callable; `PROBES` names are exactly `("chromium_launch",)`. | 1 |
+| S2 | `test_the_smoke_imports_only_the_standard_library_at_module_level` | `ast.parse(SMOKE_PY)`: every top-level `Import`/`ImportFrom` (except `__future__`) has a root in `sys.stdlib_module_names`. | 1 |
+| S3 | `test_the_smoke_reads_the_cohort_where_the_dockerfile_copies_it` | The Dockerfile's one line starting `COPY requirements.txt ` names a destination equal to `smoke.REQUIREMENTS.as_posix()`. | 1 |
+| S4 | `test_the_smoke_imports_one_module_per_pin` | `len(smoke.IMPORTS) == len(smoke.read_pins(<requirements.txt>)) == 16`. | 1 |
+| S5 | `test_read_pins_accepts[plain, comments-and-blanks, inline-comment, crlf]` | e.g. `"# c\n\nPillow==10.4.0  # Images\r\nlxml==5.3.0\n"` gives `{"Pillow": "10.4.0", "lxml": "5.3.0"}`; each case states its dict. | 4 |
+| S6 | `test_read_pins_refuses[range, no-version, duplicate, marker, option]` | `Pillow>=10.4.0`; `Pillow==`; `Pillow==1.0\npillow==1.0` (the message names `pinned twice`); `lxml==5.3.0 ; python_version < "4"`; `-r other.txt`: each raises `ValueError`. | 5 |
+| S7 | `test_read_pins_agrees_with_packaging_on_the_cohort_file` | On the live `requirements.txt`, `{canonicalize_name(k): v}` of `read_pins` equals the map built with `packaging.requirements.Requirement` from each non-comment line. | 1 |
+| S8 | `test_run_reports_each_check_warning_probe_and_the_total` | Planted checks `ok` (returns), `fails` (raises `ValueError("first\nsecond")`), `warns` (calls `warnings.warn("careful", UserWarning)`, returns); probes `probe_ok`, `probe_bad` (raises `RuntimeError("no browser")`); `out = io.StringIO()`. Return value 1; `out.getvalue().splitlines()` is exactly: `cowork-smoke: PASS ok`, `cowork-smoke: FAIL fails: ValueError: first \| second`, `cowork-smoke: PASS warns`, `cowork-smoke: WARN warns: UserWarning: careful`, `cowork-smoke: PROBE probe_ok: ok`, `cowork-smoke: PROBE probe_bad: failed: RuntimeError: no browser`, `cowork-smoke: 2/3 checks passed`. (The `\|` is the table's escape; the line holds `first | second`.) | 1 |
+| S9 | `test_run_exits_zero_only_when_every_check_passed` | Three passing checks: returns 0, last line `cowork-smoke: 3/3 checks passed`. | 1 |
+| S10 | `test_a_probe_failure_changes_neither_the_count_nor_the_exit` | Two passing checks, one failing probe: returns 0, last line `cowork-smoke: 2/2 checks passed`. | 1 |
+| S11 | `test_run_refuses_an_empty_registry` | `run((), (), out)` raises `ValueError`; nothing printed. | 1 |
+| W1 | `test_cowork_image_triggers` | `on` keys are exactly `{pull_request, push, workflow_dispatch}`; `workflow_dispatch` is `None`; `pull_request == {"branches": ["main"], "paths": PATHS}`; `push == {"branches": ["main", "scratch/cowork-image/**"], "paths": PATHS}`. | 1 |
+| W2 | `test_cowork_image_token_is_read_only_and_names_no_secret` | Top-level `permissions == {"contents": "read"}`; no job has `permissions`; the raw text contains none of `secrets.`, `pull_request_target`, `workflow_run`, `GITHUB_TOKEN`. | 1 |
+| W3 | `test_no_run_step_interpolates_an_expression` | No step's `run` contains `${{`. | 1 |
+| W4 | `test_cowork_image_job_shape` | `jobs` keys exactly `{"cowork-image"}`; `runs-on == "ubuntu-latest"`; `timeout-minutes == 30`; step 0 is exactly `{"uses": "actions/checkout@v7", "with": {"persist-credentials": False}}`; no other step has `uses`; step names in order: `Build the image`, `Record the installed distributions`, `Run the smoke script in the image, offline`, `Require every check to have passed`; build `run` is exactly `docker build --pull --progress=plain -t probos/cowork-base:ci docker/cowork-base` with `timeout-minutes == 20`; record `run` exactly `docker run --rm --pull never --network none probos/cowork-base:ci python -m pip freeze --all` with 2. | 1 |
+| W5 | `test_cowork_image_runs_the_smoke_offline_through_the_image_entrypoint` | The smoke step's `shell == "bash"`, `timeout-minutes == 5`, and `shlex.split(run) == SMOKE_RUN` (exact: so no `--entrypoint`, `--privileged`, `--user`, `-e`, `--cap-add` or second `-v` can appear). | 1 |
+| W6 | `test_cowork_image_requires_the_contracts_total_line` | The last step's `shell == "bash"`; its `run` holds exactly one line `test "$last" = "cowork-smoke: N/N checks passed"`, and `N == len(smoke.CHECKS) == len(EXPECTED_CHECKS)`. | 1 |
+| D1 | `test_the_readme_dockerfile_and_requirements_point_to_the_smoke` | `smoke/cowork_smoke.py` appears in the Dockerfile, the README and `requirements.txt`; the README holds the line `docker run --rm --network none -v "$PWD/docker/cowork-base/smoke:/smoke:ro" \`. | 1 |
+| F1 | `test_the_cohort_is_at_or_above_the_first_patched_version[<package>]` (C4a-2 on) | For each `FIRST_PATCHED` item: the package is pinned, and `Version(pin) >= Version(floor)`. | 3, then +1 per pin slice |
+
+C4a-1 total: 1+1+1+1+4+5+1+1+1+1+1 + 6 + 1 = **25**.
+
+### 5.4 Blocks applied by the orchestrator's oracle
+
+**P-1** (`docker/cowork-base/Dockerfile`, C4a-1; comments only, no layer changes)
+
+SEARCH:
+```
+# the adjacent requirements.txt (#1905 F3); a bump is its own change, built and
+# smoke-tested by hand (README.md), when the cohort has a coherent set of releases.
+```
+REPLACE:
+```
+# the adjacent requirements.txt (#1905 F3); a bump is its own change. #1905 F16:
+# .github/workflows/cowork-image.yml builds this image and runs smoke/cowork_smoke.py in it (README.md).
+```
+
+**P-2** (`docker/cowork-base/README.md`, C4a-1)
+
+SEARCH:
+~~~
+## Smoke test
+
+After building locally:
+
+```bash
+docker run --rm probos/cowork-base:latest \
+  python -c "import docx, openpyxl, pptx, weasyprint, pandas, playwright; print('OK')"
+```
+
+Expected output: `OK`.
+~~~
+REPLACE:
+~~~
+## Smoke test
+
+`smoke/cowork_smoke.py` is the image's smoke test (#1905 F16). It runs inside the image, offline, through the
+image's own entrypoint, with only its directory mounted read-only. From the repository root, after building:
+
+```bash
+docker run --rm --network none -v "$PWD/docker/cowork-base/smoke:/smoke:ro" \
+  probos/cowork-base:latest python /smoke/cowork_smoke.py
+```
+
+It prints one `cowork-smoke:` line per check and ends with `cowork-smoke: N/N checks passed`; it exits non-zero if
+any check failed. `.github/workflows/cowork-image.yml` builds the image and runs it on every pull request and push
+to main that changes this directory; the slow test in `tests/test_ad815d_cowork_base.py` runs it where Docker is
+available (not on GitHub Actions, where the workflow does).
+~~~
+
+**P-3** (`docker/cowork-base/requirements.txt`, C4a-1; header line 3)
+
+SEARCH:
+```
+# A bump is its own change: rebuild the image and run its smoke test (README.md).
+```
+REPLACE:
+```
+# A bump is its own change: .github/workflows/cowork-image.yml builds the image and runs smoke/cowork_smoke.py in it.
+```
+
+**P-4** (`.github/dependabot.yml`, C4a-1; the uv entry's ignore rule)
+
+SEARCH:
+```
+      uv-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "npm"
+    directory: "/ui"
+```
+REPLACE:
+```
+      uv-security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # #1905 C4 (F16): chromadb's open alerts (DECISIONS.md, BF-1008 batch A, D6) have no patched release and every
+      # range ends at 1.5.9, so the grouped pull request that proposes 1.5.9 clears nothing (#1920, #1943, #2049).
+      # The alerts stay open as the watch. tests/test_bf1008_dependabot_config.py fails once uv.lock leaves 1.5.9.
+      - dependency-name: "chromadb"
+        versions: ["<=1.5.9"]
+  - package-ecosystem: "npm"
+    directory: "/ui"
+```
+
+**P-5** (`tests/test_bf1008_dependabot_config.py`, C4a-1). Six pairs, in order.
+
+P-5a (module docstring)
+
+SEARCH:
+```
+arrives as its own pull request. Its aiohttp ignore rule exists exactly while ``pyproject.toml`` caps
+aiohttp. GitHub parses the configuration only after the merge, where no check of ours sees an error, so
+these checks run first.
+```
+REPLACE:
+```
+arrives as its own pull request. Its aiohttp ignore rule exists exactly while ``pyproject.toml`` caps
+aiohttp, and its chromadb rule exactly while ``uv.lock`` holds a chromadb inside the advisories that have no
+patched release (#1905 C4). GitHub parses the configuration only after the merge, where no check of ours sees
+an error, so these checks run first.
+```
+
+P-5b (imports and the lock path)
+
+SEARCH:
+```
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEPENDABOT_YML = REPO_ROOT / ".github" / "dependabot.yml"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
+```
+REPLACE:
+```
+import pytest
+import yaml
+from packaging.version import Version
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEPENDABOT_YML = REPO_ROOT / ".github" / "dependabot.yml"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
+UV_LOCK = REPO_ROOT / "uv.lock"
+```
+
+P-5c (the rule's constants)
+
+SEARCH:
+```
+_UPPER_BOUND = re.compile(r"^<(?P<version>\d+(?:\.\d+)*)$")
+```
+REPLACE:
+```
+_UPPER_BOUND = re.compile(r"^<(?P<version>\d+(?:\.\d+)*)$")
+
+# #1905 C4 (F16): chromadb's four open alerts (DECISIONS.md, BF-1008 batch A, D6) have no patched release and every
+# range ends at 1.5.9, so a grouped pull request that proposes 1.5.9 clears nothing (#1920, #1943, #2049). The rule
+# exists exactly while the locked chromadb is at or below 1.5.9; past it, the rule must go.
+CHROMADB_LAST_AFFECTED = "1.5.9"
+CHROMADB_RULE = {"dependency-name": "chromadb", "versions": [f"<={CHROMADB_LAST_AFFECTED}"]}
+```
+
+P-5d (two helpers, before `project_requirements`)
+
+SEARCH:
+```
+    return None
+
+
+def project_requirements(pyproject: dict[str, Any]) -> list[str]:
+```
+REPLACE:
+```
+    return None
+
+
+def locked_version(lock_text: str, name: str) -> str | None:
+    """The version ``uv.lock`` resolves for ``name``, or None; two entries (a fork by marker) raise."""
+    found = [
+        package.get("version")
+        for package in tomllib.loads(lock_text).get("package", [])
+        if package.get("name") == name
+    ]
+    if len(found) > 1:
+        raise ValueError(f"uv.lock resolves {name} more than once: {found}")
+    return found[0] if found else None
+
+
+def chromadb_ignore_problem(locked: str | None, uv_entry: dict[str, Any]) -> str | None:
+    """None when the uv entry ignores chromadb up to 1.5.9 exactly while the lock is inside that range."""
+    rules = [
+        rule for rule in uv_entry.get("ignore") or []
+        if isinstance(rule, dict) and rule.get("dependency-name") == "chromadb"
+    ]
+    if locked is None or Version(locked) > Version(CHROMADB_LAST_AFFECTED):
+        return f"uv.lock holds chromadb {locked}, past {CHROMADB_LAST_AFFECTED}: remove {rules}" if rules else None
+    if rules != [CHROMADB_RULE]:
+        return f"uv.lock holds chromadb {locked}, so the uv entry must carry exactly {[CHROMADB_RULE]}; found {rules}"
+    return None
+
+
+def project_requirements(pyproject: dict[str, Any]) -> list[str]:
+```
+
+P-5e (the one-rule assertion admits chromadb beside aiohttp)
+
+SEARCH:
+```
+    # The aiohttp rule is the only ignore rule: another one is a new decision and needs its own guard here.
+    assert [rule.get("dependency-name") for rule in uv_entry.get("ignore") or []] in ([], ["aiohttp"])
+```
+REPLACE:
+```
+    # Each ignore rule is a decision with its own guard here: aiohttp's above, chromadb's in
+    # test_the_locked_chromadb_and_its_ignore_rule_agree (#1905 C4). A third rule needs its own.
+    names = [rule.get("dependency-name") for rule in uv_entry.get("ignore") or []]
+    assert len(names) == len(set(names)) and set(names) <= {"aiohttp", "chromadb"}, names
+```
+
+P-5f (the new tests, at the end of the file)
+
+SEARCH:
+```
+    with pytest.raises(ValueError, match="write the aiohttp cap as <V"):
+        aiohttp_cap([requirement])
+```
+REPLACE:
+```
+    with pytest.raises(ValueError, match="write the aiohttp cap as <V"):
+        aiohttp_cap([requirement])
+
+
+# -- 7: the chromadb rule and the lock move together (#1905 C4) ----------------------------------------------
+
+
+def test_the_locked_chromadb_and_its_ignore_rule_agree() -> None:
+    locked = locked_version(UV_LOCK.read_text(encoding="utf-8"), "chromadb")
+
+    assert locked is not None, "premise: uv.lock holds chromadb"
+    assert chromadb_ignore_problem(locked, _entry(_config(), "uv", "/")) is None
+
+
+@pytest.mark.parametrize(
+    ("locked", "ignore", "fails"),
+    [
+        pytest.param("1.5.8", [CHROMADB_RULE], False, id="affected-with-the-rule"),
+        pytest.param("1.5.9", [CHROMADB_RULE], False, id="last-affected-with-the-rule"),
+        pytest.param("1.5.10", None, False, id="past-without-a-rule"),
+        pytest.param(None, None, False, id="absent-without-a-rule"),
+        pytest.param("1.5.8", None, True, id="affected-without-a-rule"),
+        pytest.param(
+            "1.5.8", [{"dependency-name": "chromadb", "versions": ["<1.5.9"]}], True, id="affected-with-another-range"
+        ),
+        pytest.param("1.5.10", [CHROMADB_RULE], True, id="stale-rule"),
+        pytest.param(None, [CHROMADB_RULE], True, id="absent-with-a-rule"),
+    ],
+)
+def test_the_chromadb_checker(locked: str | None, ignore: list[dict[str, Any]] | None, fails: bool) -> None:
+    uv_entry: dict[str, Any] = {"package-ecosystem": "uv", "directory": "/"}
+    if ignore is not None:
+        uv_entry["ignore"] = ignore
+
+    assert (chromadb_ignore_problem(locked, uv_entry) is not None) is fails
+```
+
+**P-6** (`tests/test_ad815d_cowork_base.py`, C4a-1). Five pairs, a to e, in order.
+
+P-6a (docstring)
+
+SEARCH:
+```
+File-layout + entrypoint-content checks always run. The build/smoke
+pair that actually exercises Docker is skipped when docker is missing
+(CI lanes can force-run via COWORK_SMOKE=1).
+```
+REPLACE:
+```
+File-layout + entrypoint-content checks always run. The build/smoke
+pair that actually exercises Docker is skipped when docker is missing,
+and on GitHub Actions, where .github/workflows/cowork-image.yml builds
+the image and runs the same smoke script (#1905 F16); COWORK_SMOKE=1
+forces it anywhere.
+```
+
+P-6b (imports)
+
+SEARCH:
+```
+import os
+import shutil
+import subprocess
+from pathlib import Path
+```
+REPLACE:
+```
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+```
+
+P-6c (the skip rule becomes a function, with its planted cases)
+
+SEARCH:
+```
+_NEED_DOCKER = pytest.mark.skipif(
+    not _docker_available() and os.environ.get("COWORK_SMOKE") != "1",
+    reason="docker not available; set COWORK_SMOKE=1 to force",
+)
+```
+REPLACE:
+```
+def _docker_smoke_skipped(environ: Mapping[str, str], docker_available: bool) -> bool:
+    """#1905 F16: skip where Docker is missing, and on GitHub Actions, where cowork-image.yml builds the image (a
+    shard's 180 s per-test limit is shorter than a build); COWORK_SMOKE=1 forces the run anywhere."""
+    if environ.get("COWORK_SMOKE") == "1":
+        return False
+    return not docker_available or environ.get("GITHUB_ACTIONS") == "true"
+
+
+_NEED_DOCKER = pytest.mark.skipif(
+    _docker_smoke_skipped(os.environ, _docker_available()),
+    reason="docker not available, or on GitHub Actions (cowork-image.yml builds the image); COWORK_SMOKE=1 forces it",
+)
+
+
+@pytest.mark.parametrize(
+    ("environ", "docker_available", "skipped"),
+    [
+        pytest.param({}, True, False, id="docker"),
+        pytest.param({}, False, True, id="no-docker"),
+        pytest.param({"GITHUB_ACTIONS": "true"}, True, True, id="github-actions"),
+        pytest.param({"GITHUB_ACTIONS": "true", "COWORK_SMOKE": "1"}, True, False, id="forced-on-github-actions"),
+        pytest.param({"COWORK_SMOKE": "1"}, False, False, id="forced-without-docker"),
+    ],
+)
+def test_the_docker_smoke_runs_only_where_it_should(
+    environ: dict[str, str], docker_available: bool, skipped: bool
+) -> None:
+    assert _docker_smoke_skipped(environ, docker_available) is skipped
+```
+
+P-6d (the slow test runs the smoke script)
+
+SEARCH:
+```
+@_NEED_DOCKER
+@pytest.mark.slow
+def test_cowork_base_imports_all_pinned_libs():
+    build = subprocess.run(
+```
+REPLACE:
+```
+_PASSED = re.compile(r"cowork-smoke: ([1-9][0-9]*)/\1 checks passed")
+
+
+@_NEED_DOCKER
+@pytest.mark.slow
+@pytest.mark.timeout(1260)  # the build's 900 s and the smoke's 300 s below, not the suite's 180 s per test
+def test_cowork_base_builds_and_passes_its_smoke():
+    # #1905 F16: the smoke is smoke/cowork_smoke.py, run as .github/workflows/cowork-image.yml runs it: offline,
+    # through the image's entrypoint, with only the script's directory mounted read-only. Its last line is the total.
+    build = subprocess.run(
+```
+
+P-6e (the run itself)
+
+SEARCH:
+```
+    run = subprocess.run(
+        [
+            _DOCKER, "run", "--rm", "probos/cowork-base:test",
+            "python", "-c",
+            "import docx, openpyxl, pptx, weasyprint, pandas, "
+            "playwright, jinja2, bs4, lxml, PIL, reportlab, xlsxwriter; "
+            "print('OK')",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode == 0, f"smoke run failed:\n{run.stderr}"
+    assert "OK" in run.stdout
+```
+REPLACE:
+```
+    run = subprocess.run(
+        [
+            _DOCKER, "run", "--rm", "--network", "none",
+            "-v", f"{_DOCKERFILE_DIR / 'smoke'}:/smoke:ro",
+            "probos/cowork-base:test", "python", "/smoke/cowork_smoke.py",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    lines = run.stdout.splitlines()
+    assert run.returncode == 0 and lines and _PASSED.fullmatch(lines[-1]), (
+        f"smoke failed:\n{run.stdout}\n{run.stderr}"
+    )
+```
+
+**P-7** (`docker/cowork-base/requirements.txt`, C4a-2: the minor and patch group, #2047's diff)
+
+SEARCH:
+```
+markdown==3.7
+```
+REPLACE:
+```
+markdown==3.8.1
+```
+SEARCH:
+```
+jinja2==3.1.4
+```
+REPLACE:
+```
+jinja2==3.1.6
+```
+SEARCH:
+```
+requests==2.32.3
+```
+REPLACE:
+```
+requests==2.33.0
+```
+Plus `FIRST_PATCHED` and test F1 in the new test file (5.3).
+
+**P-8** (C4b) `Pillow==10.4.0` -> `Pillow==13.0.0`; `FIRST_PATCHED` gains `"pillow": "13.0.0"`.
+
+**P-9** (C4c) `weasyprint==62.3` -> `weasyprint==70.0`; `FIRST_PATCHED` gains `"weasyprint": "70.0"`.
+
+**P-12** (C4d, batch 2) `lxml==5.3.0` -> `lxml==6.1.0`; `FIRST_PATCHED` gains `"lxml": "6.1.0"`.
+
+Each pin slice's diff of `requirements.txt` equals its bot pull request's diff (#2047, #2048, #2051, #2050) and nothing else.
+
+## 6. Tests and the focused command
+
+Section 5.3 names the new tests; P-5 and P-6 name theirs. The consolidated focused command for every slice (the orchestrator's, on each frozen candidate):
+
+```
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py tests/test_bf1008_dependabot_config.py tests/test_ad815d_cowork_base.py tests/test_bf1008_c3_pinned_installs.py tests/test_bf1008_c2_ci_workflows.py tests/test_bf1008_c2_ml_path.py tests/test_ci_shards.py -q -n 0
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf943_captain_document_write_refusal.py tests/test_bf911_protected_config_write_refusal.py tests/test_ad1344_constitution_write_refusal.py -q -n 0 -k channels
+```
+
+Expected: all pass; the new file collects the slice's count (25/28/29/30/31); `test_ad815d_cowork_base.py` shows the slow test skipped (no Docker). The second command's three tests scan every tracked `.github/` file with suffix `.yml`, so the new workflow is read there (it names neither rule). Before the broad gate the orchestrator runs `scripts/run_test_gate.py --preflight-only --label bf-1008-c4-b1` on the staged candidate.
+
+## 7. The evidence runs (orchestrator)
+
+**Where they run.** GitHub-hosted `ubuntu-latest`, free in this public repository (the F12-R1 precedent, C3 section 6). About 10 runner-minutes each. They use no host resource and take no gate lock.
+
+**The scratch commit for run `<run>` of slice commit `S`** (from a clean worktree; record each command's output):
+```
+git fetch origin
+git worktree add <scratch-worktree> -b scratch/cowork-image/c4-<run> origin/main
+# in that worktree:
+git checkout S -- .github/workflows/cowork-image.yml docker/cowork-base
+git diff --cached --stat                       # only paths under docker/cowork-base/ and the workflow
+git commit -m "#1905 F16 <run>: scratch evidence run, never merged (Refs #1905)"
+git rev-parse HEAD                             # record: the scratch commit
+git rev-parse HEAD:docker/cowork-base S:docker/cowork-base                                   # equal
+git rev-parse HEAD:.github/workflows/cowork-image.yml S:.github/workflows/cowork-image.yml   # equal
+git push origin scratch/cowork-image/c4-<run>
+gh run list --branch scratch/cowork-image/c4-<run> --workflow cowork-image.yml --limit 5 --json databaseId,headSha,status,conclusion,url
+gh run watch <databaseId> --exit-status
+gh run view <databaseId> --log                 # keep; extract below
+git push origin --delete scratch/cowork-image/c4-<run>
+git ls-remote origin scratch/cowork-image/c4-<run>   # prints nothing
+git worktree remove <scratch-worktree>
+git branch -D scratch/cowork-image/c4-<run>
+```
+Pick the run whose `headSha` is the recorded scratch commit. Never open a pull request from the branch. The branch carries no `src/`, `tests/` or tracker change, so the gate receipt that governs pushing work does not apply to it, and it advances nothing.
+
+**What is read from each run (the record):** run id and URL; the scratch commit and `S`; the two `rev-parse` equalities; the job's conclusion; every log line containing `cowork-smoke: ` in order (the 17 PASS/FAIL lines, any WARN lines, the PROBE line, the final line); the `pip freeze --all` step's output verbatim. **Pass** = conclusion `success` **and** the final line is `cowork-smoke: 17/17 checks passed`.
+
+| Run | `S` | Expected | Otherwise |
+|---|---|---|---|
+| **R0** (control) | C4a-1 (old pins) | pass. Record the PROBE line. | Any FAIL line: hard stop to the Architect with the log; no pin moves (the smoke or the cohort is broken, not a bump). A build failure in the apt or Chromium layer (the floating `python:3.12-slim` base, section 18): hard stop; C4 changes no layer. |
+| **R0x** (red witness) | C4a-1, with one change in the scratch commit only: `"playwright",` -> `"playwright", "probos_cowork_absent",` in `IMPORTS` (record `git diff S HEAD`: that one line) | conclusion `failure` at the smoke step; lines include `cowork-smoke: FAIL imports: ModuleNotFoundError: No module named 'probos_cowork_absent'` and the final `cowork-smoke: 16/17 checks passed`; the last step is skipped. Its tree-equality check is replaced by that one-line diff. | Any other outcome: hard stop (the red path is broken). |
+| **R1** | C4a-2 | pass | Architect, with the log; the group is not split without a ruling. |
+| **R2** | C4b | pass | C4b leaves the batch: C4c is rebased onto C4a-2 and re-run as R3; the log goes to the Architect, who rules a follow-up slice. |
+| **R3** | C4c | pass | As R2, for C4c. |
+| **R4** (batch 2) | C4d | pass | C4d does not merge; Architect. |
+
+**A0, the alerts before** (before C4a-1):
+```
+gh api "repos/seangalliher/ProbOS/dependabot/alerts?state=open&per_page=100" --paginate --jq '.[] | select(.dependency.manifest_path=="docker/cowork-base/requirements.txt") | [.number, .dependency.package.name, .security_advisory.ghsa_id, .security_vulnerability.vulnerable_version_range, (.security_vulnerability.first_patched_version.identifier // "none")] | @tsv'
+```
+Expected 65 rows: Pillow 54, WeasyPrint 4, jinja2 3, requests 2, lxml 1, Markdown 1 (13:18Z). A different set: record it and bring it to the Architect before C4a-2 (a new alert may raise a floor).
+
+**W-A, the WeasyPrint advisory with no patched version** (before C4c): from A0, the WeasyPrint row whose last field is `none`; then `gh api /advisories/<ghsa> --jq '[.vulnerabilities[] | select(.package.name=="weasyprint") | {range: .vulnerable_version_range, patched: .first_patched_version}]'`. **W1:** the range excludes 70.0 (expected from GitLab's "up to 68.1.0"): GitHub is expected to report the alert fixed after the merge. **W2:** the range includes 70.0: it stays open as the watch. The tracker text takes the matching variant (P-11).
+
+**Alerts each slice should clear** (reported by GitHub after the merge, never before): C4a-2, Markdown 1 + jinja2 3 + requests 2 = 6; C4b, Pillow 54; C4c, WeasyPrint 3 (W2) or 4 (W1); C4d, lxml 1. After the merge of each batch:
+```
+gh api "repos/seangalliher/ProbOS/dependabot/alerts?state=fixed&per_page=100" --paginate --jq '.[] | select(.dependency.manifest_path=="docker/cowork-base/requirements.txt") | [.number, .dependency.package.name, .fixed_at] | @tsv'
+```
+plus A0's command again for what remains open. Expected open after batch 1: lxml 1, plus WeasyPrint 1 under W2; after batch 2: WeasyPrint 1 under W2, else none. If GitHub has not updated within 24 h, record that and bring it to the Architect (not a stop).
+
+**Where the record goes:** one #1905 comment per batch, posted after the batch's last run and before its tracker commit (T1 or T2), with A0, every run's record (R0's PROBE line included) and W-A; its id replaces `<id>` in the trackers. After the merge, a reply to it carries the merge-commit run and the fixed and open alert lists.
+
+## 8. Mutation rows
+
+The Architect did not run these (a drafting call). Mutate one place, keeping a `.mutbak`; run the named test; restore. **One campaign of record** per slice: record the sha256 of every mutated file first; if the committed files match, the orchestrator does not repeat it. Rows on one file run one after another in one worktree. The Builder runs the host rows; R0x is the image-level row.
+
+| Row | Slice | Mutant | Killed by (at least) |
+|---|---|---|---|
+| M0 | C4a-1 | none | all pass (25 new; +9; +5) |
+| M1 | C4a-1 | smoke `run`: `return 0 if passed == len(checks) else 1` -> `return 0` | S8 |
+| M2 | C4a-1 | `run`: the probe `except` body -> `raise` | S8, S10 |
+| M3 | C4a-1 | `run`: the total line `{passed}/{len(checks)}` -> `{passed}/{passed}` | S8 |
+| M4 | C4a-1 | `run`: delete the empty-registry guard | S11 |
+| M5 | C4a-1 | `run`: delete the `for warning in caught:` loop | S8 |
+| M6 | C4a-1 | `_one_line`: `" \| ".join(...)` -> `"\n".join(...)` | S8 |
+| M7 | C4a-1 | `run`: `passed += 1` moved into the `except` branch | S8, S9 |
+| M8 | C4a-1 | `read_pins`: `_VERSION.fullmatch(version)` -> `version` | S6[marker] |
+| M9 | C4a-1 | `read_pins`: delete the `pinned twice` check | S6[duplicate] |
+| M10 | C4a-1 | `read_pins`: `line.partition("==")` -> `line.partition("=")` (deleting `not separator or ` would be equivalent: the name rule still refuses `Pillow>=10.4.0`) | S5 (every case) |
+| M11 | C4a-1 | `CHECKS`: delete the `weasyprint_pdf` entry | S1, W6 |
+| M12 | C4a-1 | smoke: add top-level `from PIL import Image` | S2 |
+| M13 | C4a-1 | smoke: `REQUIREMENTS` -> `Path("/opt/probos-cowork/requirements.in")` | S3 |
+| M14 | C4a-1 | smoke: delete `"playwright",` from `IMPORTS` | S4 |
+| M15 | C4a-1 | workflow: add `pull_request_target:` under `on` | W1, W2 |
+| M16 | C4a-1 | workflow: `contents: read` -> `contents: write` | W2 |
+| M17 | C4a-1 | workflow: delete `--network none` from the smoke step | W5 |
+| M18 | C4a-1 | workflow: `:/smoke:ro` -> `:/smoke` | W5 |
+| M19 | C4a-1 | workflow: insert `--entrypoint python` after `--rm` in the smoke step | W5 |
+| M20 | C4a-1 | workflow: `17/17` -> `16/17` | W6 |
+| M21 | C4a-1 | workflow: the build `run` gains ` --build-arg X=${{ github.head_ref }}` | W3 (and W4) |
+| M22 | C4a-1 | workflow: delete `'scratch/cowork-image/**'` | W1 |
+| M23 | C4a-1 | workflow: delete checkout's `with:` block | W4 |
+| M24 | C4a-1 | `dependabot.yml`: delete the chromadb rule (and the now-empty `ignore:`) | `test_the_locked_chromadb_and_its_ignore_rule_agree` |
+| M25 | C4a-1 | `dependabot.yml`: `"<=1.5.9"` -> `"<1.5.10"` | the same test |
+| M26 | C4a-1 | `chromadb_ignore_problem`: `Version(locked) > Version(...)` -> `locked > CHROMADB_LAST_AFFECTED` (string compare) | `test_the_chromadb_checker[past-without-a-rule]`, `[stale-rule]` |
+| M27 | C4a-1 | `_docker_smoke_skipped`: delete ` or environ.get("GITHUB_ACTIONS") == "true"` | `test_the_docker_smoke_runs_only_where_it_should[github-actions]` |
+| M27a | C4a-1 | README: delete the `docker run --rm --network none -v ...` line | D1 |
+| M28 | C4a-2 | `markdown==3.8.1` -> `markdown==3.8` | F1[markdown] |
+| M29 | C4a-2 | `jinja2==3.1.6` -> `jinja2==3.1.5` | F1[jinja2] |
+| M30 | C4a-2 | `requests==2.33.0` -> `requests==2.32.5` | F1[requests] |
+| M31 | C4b | `Pillow==13.0.0` -> `Pillow==12.0.0` | F1[pillow] |
+| M32 | C4c | `weasyprint==70.0` -> `weasyprint==68.1` | F1[weasyprint] |
+| M33 | C4d | `lxml==6.1.0` -> `lxml==6.0.2` | F1[lxml] |
+| R0x | C4a-1 | the image-level red witness (section 7) | the run's conclusion and lines |
+
+Not rows: the bodies of the seventeen checks (they run only in the image; R0 shows each passes on the old pins, R0x that a failure reaches the job's result, and the Diff Reviewer checks each asserts on a value, section 12 (e)); the slow test's body (it skips on the host); comments and tracker text.
+
+## 9. Consumers: what reads the files C4 adds or changes
+
+Searched at `94c11fc5` (section 16 has the hits):
+
+| Searched | Readers found | Effect |
+|---|---|---|
+| `tests/*.py` for `\.github/workflows\|\.github" ?/ ?"workflows\|"workflows"\|cowork-base\|cowork_base\|docker/cowork\|"docker"` | `test_bf1008_c2_ci_workflows.py:32,55-58` (globs every `*.yml`); `test_bf1008_c2_ml_path.py:23` (ml-path.yml only); `test_bf1008_c3_pinned_installs.py:30,33` (docs.yml; the cohort's names `:43-46`, not versions; Dockerfile `==` rule `:237-238`); `test_ci_shards.py:31` (ci.yml only); `test_ad815d_cowork_base.py`; `test_bf1008_dependabot_config.py:32`; the census tests `test_bf943…:256-260`, `test_bf911…:1017`, `test_ad1344…:902-908` (every tracked `.github/` `*.yml`); `test_ad815a_task_sessions.py:135` (a literal image name) | C2's lock guard: no setup-uv, no `UV_` key, so `lock_problems` is `[]` (`:76-120`). C3's guard: names unchanged, versions not read, P-1 adds no `==` outside a comment. Census tests: the workflow names neither rule. Others: untouched. |
+| `scripts/` for `\.github\|"workflows"\|cowork-base\|cowork_base\|dependabot\|docker/` | `ci_shards.py:9` and `_ci_shard_pytest_plugin.py:1` (docstrings, ci.yml); `ml_path_check.py:4-5`; `run_test_gate.py:34` (untracked `.github/` blocks a gate); `select_tests.py:32` (a docstring) | None: every new file is committed before the gate; a new test file without a recorded duration is weighed by node count (`ci_shards.py:219,261`). |
+| The preflight's phases (`run_test_gate.py:1192-1258`): `gen_config_reference.py`, `check_config_profiles.py`, `check_config_facade.py`, `gen_ad_ledger.py`, `check_seam_contracts.py`, `check_architecture_principles.py`, `check_store_registry.py`, `compileall src tests`, and `phantom-api-precheck.ps1` for staged prompts | Scan roots: `src/` (`check_seam_contracts.py:180` with `cwd=src_root`; `check_store_registry.py:178`; config scripts read `src/probos`); `check_architecture_principles.py` lists tracked `*.py` under `src/` and `tests/` (`:307`, `:1031-1036`); its test scan flags `read_text` tests as `source-text-tests`, a report-only category (`:168`); `gen_ad_ledger.py` reads `DECISIONS.md` and `PROGRESS.md` (`:260`, `:269`) | The smoke script is under `docker/`, outside every scan; the new test file is report-only material for the fitness check; the ledger must be regenerated after T1 (section 11); `compileall` compiles the new test file. This prompt, when staged, goes through `phantom-api-precheck.ps1`: the names it introduces (`read_pins`, `run`, `CHECKS`, `locked_version`, `chromadb_ignore_problem`, `_docker_smoke_skipped`) are introduced by its own blocks. |
+| `.github/dependabot.yml` readers | `tests/test_bf1008_dependabot_config.py` only (`:23`); `ENTRY_KEYS` already allows `ignore` (`:41-43`), `IGNORE_KEYS` allows both keys (`:46`); `:290` refuses `ignore` on any entry but uv's | P-5. |
+| `uv.lock` readers added | `locked_version` (P-5d) | `chromadb` resolves once (`uv.lock:543-544`, 1.5.8). |
+| `docker/cowork-base/` at runtime | `container_sandbox.py:81` (image name only; the image is the operator's build) | None until an operator rebuilds. |
+
+## 10. Gate, pull request, CI evidence and completion
+
+**Batch 1** (after C4a-1, C4a-2, C4b, C4c and T1 are committed and every run is recorded):
+1. Merge `origin/main`; regenerate and `--check` the ledger pair; preflight (section 6); then **one broad gate**: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1008-c4-b1 --receipt logs/gates/bf-1008-c4-b1.receipt.json`, workers per **Gate workers**. Accept only exit 0, a valid receipt, `failed_nodeids == []`, `tested_tree == git rev-parse HEAD^{tree}`.
+2. **One pull request.** Title `#1905 C4 batch 1: cowork image CI build and smoke, cohort refresh (Refs #1905)`. The body lists the slices and their runs (the #1905 comment), says the PR's own `Cowork image` check must be green with the total line, says the alerts are expected to update only after the merge, and names #2047, #2048 and #2051 as superseded.
+3. **Its CI:** every `ci.yml` check green; the `Cowork image` run on the pull request green, and its log's last smoke line `cowork-smoke: 17/17 checks passed` (read it with `gh run view --log`). `ml-path.yml` and `docs.yml` do not run (no path of theirs changes). Before merging: `scripts/nightly_status.py --check-merge`.
+4. **After the merge:** the `Cowork image` push run on the merge commit: `success` and the total line (the head whose tree equals the merge tree, consult Q1); the alert reads (section 7). Then #2047, #2048, #2051: if still open, close each with a comment naming the batch pull request and the slice; if Dependabot closed it, post the same comment. #2049 is already closed (`gh pr view 2049`: `CLOSED`); if it has no comment citing `DECISIONS.md` D6 and #1994, post one. No #1905 tick yet: F16 waits for batch 2.
+
+**Batch 2:** C4d, R4, T2 (P-13, P-14, ledger), gate `--label bf-1008-c4-b2`, pull request `#1905 C4 batch 2: lxml 6.1.0 in the cowork image (Refs #1905)`, the same CI and post-merge reads; #2050 retired the same way. Then **tick F16** on #1905 with a sub-bullet: both pull requests and merge commits, the evidence comments, the fixed-alert counts, W-A's outcome. F16 is complete only when every condition of the consult holds (pins at or above each first-patched version; a merge-tree run with the total line; GitHub reporting the alerts fixed; the WeasyPrint risk record; the four bot pull requests retired; the line-119 correction recorded). Then the orchestrator's closure step for #1905.
+
+**No vessel restart:** no ProbOS process uses the image until an operator rebuilds it.
+
+## 11. Tracking
+
+**P-10** (`PROGRESS.md`, T1; a new entry at the top)
+
+SEARCH:
+```
+# ProbOS Progress
+
+```
+REPLACE:
+```
+# ProbOS Progress
+
+**#1905 C4 batch 1 (<date>), BF-1008 residual finding F16 -- the cowork image is built and smoke-tested on CI, and its cohort moves to markdown 3.8.1, jinja2 3.1.6, requests 2.33.0, Pillow 13.0.0 and WeasyPrint 70.0, one major per slice.**
+- **C4a.** `.github/workflows/cowork-image.yml` builds `docker/cowork-base` and runs `docker/cowork-base/smoke/cowork_smoke.py` inside it, offline and through the image's own entrypoint, with only the script's directory mounted read-only, on every pull request and push to main that changes the image, and on the orchestrator's `scratch/cowork-image/**` evidence pushes. A pass is the job's success and the line `cowork-smoke: 17/17 checks passed`. The seventeen checks cover pip's dependency check, every pin installed at its version, the imports, documents with an image through python-docx, python-pptx, openpyxl, pandas, WeasyPrint and reportlab, and lxml, bs4, jinja2, markdown, PyYAML, requests and httpx with no network; one probe records whether Playwright's Chromium launches, without counting. The slow test in `tests/test_ad815d_cowork_base.py` runs the same script where Docker is available and skips on GitHub Actions. The minor and patch group moves markdown 3.7 to 3.8.1, jinja2 3.1.4 to 3.1.6 and requests 2.32.3 to 2.33.0. The uv entry of `.github/dependabot.yml` ignores chromadb up to 1.5.9, whose alerts have no patched release; its guard fails once `uv.lock` leaves 1.5.9.
+- **C4b.** Pillow 10.4.0 to 13.0.0.
+- **C4c.** WeasyPrint 62.3 to 70.0.
+- Evidence: a control run on the old pins, a red witness and one run per slice, on GitHub-hosted runners from scratch branches never merged (#1905 comment <id>). `tests/test_bf1008_c4_cowork_image.py` guards the workflow, the script's checks and the pin floors. lxml 6.1.0 is batch 2. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
+
+```
+
+**P-11** (`DECISIONS.md`, T1; a new section first under the era heading, whose SEARCH quotes the file's own `—`)
+
+SEARCH:
+```
+## Era V — Civilization (Phases 31-36)
+
+```
+REPLACE:
+```
+## Era V — Civilization (Phases 31-36)
+
+### #1905 C4 batch 1 -- BF-1008 residual finding F16: the cowork image's CI build and smoke, the minor and patch group, Pillow 13.0.0 and WeasyPrint 70.0 (<date>, #1905)
+
+- *Scope.* `.github/workflows/cowork-image.yml` and `docker/cowork-base/smoke/cowork_smoke.py` (new), `docker/cowork-base/requirements.txt` (four pin lines and its header), comments in the Dockerfile and the README's smoke section, `.github/dependabot.yml` (one ignore rule), `tests/test_bf1008_c4_cowork_image.py` (new), and tests in `tests/test_bf1008_dependabot_config.py` and `tests/test_ad815d_cowork_base.py`. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
+- *Why a workflow.* The refresh C3 scheduled needs an image build, and the Captain's host has no Docker. A GitHub-hosted runner builds the image on every pull request and push to main that changes it, so later bumps need no hand step. The smoke runs inside the image as `DockerContainerSandbox` runs a TaskSession's command: `docker run --rm`, the image's entrypoint, the command appended, here with `--network none` and only the script's directory mounted read-only. The token is read-only and the workflow names no secret.
+- *What passes.* The job's success and the line `cowork-smoke: 17/17 checks passed`; the count is fixed in the script's registry, the guard test and the workflow's last step together. Warnings are printed, not failures, except a WeasyPrint log record at WARNING or above.
+- *One major per slice, evidence first.* A control run on the old pins came first, then a red witness that proved a failed check fails the job, then one run per slice on the cohort as merged so far, each from a scratch branch holding only the workflow and `docker/cowork-base/` of that slice's commit (#1905 comment <id>).
+- *Correction to C3's F3 bullet.* "Neither the gate nor CI runs" the image's smoke was probably false for CI: the slow test skipped only when `docker info` failed, and the shards run on ubuntu-latest with no marker filter, so it may have built the image there; the shards' records cannot show it. From C4 the shards skip it (its build does not fit their 180 s per-test limit) and `cowork-image.yml` is the image's CI lane.
+- *chromadb ignore rule.* Its open alerts have no patched release and every range ends at 1.5.9, so the grouped pull request that proposes 1.5.9 (the third, #2049) cleared nothing. The rule ignores only versions up to 1.5.9, so it cannot hide a fix, and the alerts stay open as the watch. The guard fails once `uv.lock` leaves 1.5.9.
+- *WeasyPrint's advisory with no patched release (a risk record, not a dismissal).* <W1: GitHub's range for GHSA-jhhc-3hcp-qhm5 (CSS injection through presentational hints) ends below 70.0, so the alert is expected to close with this merge; no patched release is named upstream.> <W2: GHSA-jhhc-3hcp-qhm5 (CSS injection through presentational hints) has no patched release and its range includes 70.0; the alert stays open as the watch.> ProbOS's own code never imports WeasyPrint. A crew script in a TaskSession container reaches it only by passing `presentational_hints=True` with untrusted HTML, and the effect is CSS injected into that script's own document. Dismissing the alert is the Captain's decision.
+- *Not claimed.* No alert counts as cleared until GitHub reports it after the merge. The transitive packages resolve at build time and are not locked; each run's `pip freeze` is the record. Whether Playwright's Chromium launches in the image is a probe, not a check (its R0 result is in the evidence comment). lxml is batch 2.
+- *Reversal.* Revert the batch's commits: the workflow and the script disappear, the pins return, and the alerts reopen.
+
+```
+(The orchestrator keeps exactly one of the two `<W1: ...>`/`<W2: ...>` sentences, per W-A, and removes the angle brackets.)
+
+**P-13** (`PROGRESS.md`, T2, batch 2; the same SEARCH as P-10)
+
+REPLACE adds above batch 1's entry:
+```
+**#1905 C4 batch 2 (<date>), BF-1008 residual finding F16 -- lxml 6.1.0 in the cowork image.**
+- **C4d.** lxml 5.3.0 to 6.1.0, a major alone, smoke-tested in the image on the cohort of batch 1 (#1905 comment <id>). F16 is complete. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
+```
+
+**P-14** (`DECISIONS.md`, T2; the same SEARCH as P-11)
+
+REPLACE adds above batch 1's section:
+```
+### #1905 C4 batch 2 -- BF-1008 residual finding F16: lxml 6.1.0 in the cowork image (<date>, #1905)
+
+- *Scope.* One pin line of `docker/cowork-base/requirements.txt` and one row of `tests/test_bf1008_c4_cowork_image.py`. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
+- *Evidence.* The image built with lxml 6.1.0 on batch 1's cohort passed all seventeen checks, including the documents python-docx, python-pptx and bs4 build on lxml (#1905 comment <id>).
+- *Reversal.* Revert the commit; the lxml alert reopens.
+```
+
+No `AD-` token appears in any tracker hunk, so the ledger gains no row. **The ledger pair** is regenerated after each tracker commit, never hand-edited: `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`; then `--check` (exit 0); then `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1184_ad_ledger.py -q -n 0`. Only line references below the insertion points and the snapshot's `captured_at`, `head` and `subject_count` are expected to move. `docs/development/roadmap.md`: none.
+
+## 12. Diff Reviewer: properties to verify
+
+Run the Diff Reviewer on a GPT model (security-relevant: a new workflow, its triggers and token, a container run). C4a-1 is reviewed whole; C4a-2, C4b, C4c and C4d are delta reviews (one pin line or three, one `FIRST_PATCHED` row, and the run record).
+
+- **(a) Triggers.** Only `pull_request` (to `main`), `push` (to `main` and `scratch/cowork-image/**`), both with exactly the three paths, and `workflow_dispatch` with no inputs. No `pull_request_target`, `workflow_run`, `schedule`, `issue_comment` or `repository_dispatch`.
+- **(b) Token and secrets.** Top-level `permissions: contents: read`, no job-level `permissions`; no `secrets.` reference; no `${{ }}` in any `run` (no branch name, title or path reaches a shell); the only action is `actions/checkout@v7`, with `persist-credentials: false`.
+- **(c) What a scratch push can run.** Only this workflow (ci.yml, docs.yml and ml-path.yml push triggers name `main` only: section 17); pushing requires write access, which can already add any workflow; the run holds no secret and a read-only token. A fork's pull request runs with a read-only token and no secrets (GitHub's documented behaviour for `pull_request`), and builds only its own `docker/cowork-base`.
+- **(d) The container.** The smoke and the freeze run with `--rm --pull never --network none`; the smoke mounts only `docker/cowork-base/smoke` and read-only (never the workspace root or `.git`); no `--privileged`, `--user`, `--entrypoint`, `-e` or `--cap-add`; the image's entrypoint runs and, with no `/workspace/requirements.txt` and no `PROBOS_PIP_EXTRAS`, installs nothing before `exec "$@"`.
+- **(e) The smoke script.** Module level imports only the standard library; no check opens a socket (requests and httpx only build requests to `example.invalid`); every check raises on a wrong value it read back (none passes vacuously); the total line is printed last, after the probe, and the exit status is 0 only when `passed == len(checks)`; a probe never changes the count or the exit; `pins_installed` reads the image's copy of the requirements, not the mount.
+- **(f) Dependabot.** Exactly one new rule, `{dependency-name: "chromadb", versions: ["<=1.5.9"]}`, on the uv entry only; groups, limits and schedules unchanged; the guard fails when the lock passes 1.5.9 and when the rule is missing while the lock is inside the range.
+- **(g) The slow test.** Its skip predicate keeps the old cases (no Docker skips; `COWORK_SMOKE=1` forces) and adds GitHub Actions; its run matches the workflow's (network none, read-only mount, entrypoint not overridden).
+- **(h) Pins.** Each slice changes only its lines, equal to its bot pull request's diff; the Dockerfile still pins no version outside a comment; `FIRST_PATCHED` values equal section 1's first-patched versions.
+- **(i) Scope and text.** Nothing under `src/`; no change to `ci.yml`, `docs.yml`, `ml-path.yml`, `cowork-entrypoint.sh`, the Dockerfile's instructions, `uv.lock`, `pyproject.toml`, or the C2 and C3 guard tests; no release word in commit or PR text; no `AD-` token in the tracker hunks.
+
+## 13. What this does NOT change
+
+ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile's layers, its base image, its user and its Chromium install, the entrypoint, the cohort's other ten pins, the CI suite's workflows and their guards, the uv lock and its other Dependabot entries, the vessel's environment. The probable Chromium path defect (D4) is recorded, not repaired. No alert is dismissed.
+
+## 14. Acceptance criteria
+
+1. Every block matches exactly once at the real base (the orchestrator's oracle); every new `.py` and `.yml` parses.
+2. The focused commands pass with the counts in section 6 and the mutation rows killed as section 8 says.
+3. R0 passes 17/17 on the old pins; R0x fails as expected; R1, R2, R3 (batch 1) and R4 (batch 2) pass 17/17, each with its tree equality recorded.
+4. The gate of each batch is green with a valid receipt; the pull request's `Cowork image` run and the merge commit's push run pass with the total line.
+5. GitHub reports the slices' alerts fixed after the merges (section 7), or the delay is recorded and brought to the Architect.
+6. The trackers carry P-10 and P-11 (batch 1) and P-13 and P-14 (batch 2), W-A's variant chosen, and the ledger pair regenerates with `--check` exit 0.
+7. #2047, #2048, #2050 and #2051 are retired with comments naming the slice pull requests; F16 is ticked after batch 2.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## 15. License posture
+
+No component is added to ProbOS. The six packages are already in the cowork image's cohort, which ProbOS does not ship: the operator builds the image. The new versions' declared licences, read on PyPI on 2026-12-04: Pillow 13.0.0 `license_expression` `MIT-CMU` (permissive; `requires_python >=3.11`, the image runs 3.12; not yanked); WeasyPrint 70.0 classifier `License :: OSI Approved :: BSD License` (not yanked); lxml 6.1.0 `license` `BSD-3-Clause` (not yanked). markdown 3.8.1, jinja2 3.1.6 and requests 2.33.0 were not re-read: minor or patch releases of BSD-3-Clause, BSD-3-Clause and Apache-2.0 packages. All are in the permissive class (`THIRD_PARTY_LICENSES.md:69`); no register entry is needed, as none exists for the cohort today. WeasyPrint 70.0 requires `tinyhtml5>=2.0.0b1`, a pre-release specifier, so pip may install a beta; the run's `pip freeze` records which.
+
+## 16. Verified Against Codebase (2026-12-04, at `94c11fc5`)
+
+```
+git rev-parse HEAD
+  94c11fc540538f7ee6a39c725f42d9dd2ee9fe74
+git ls-files --eol docker/cowork-base .github/dependabot.yml .github/workflows tests/test_bf1008_dependabot_config.py tests/test_ad815d_cowork_base.py PROGRESS.md DECISIONS.md
+  i/lf w/crlf for all twelve files
+Glob docker/cowork-base/**
+  Dockerfile, README.md, cowork-entrypoint.sh, requirements.txt  (no .dockerignore, no smoke/)
+Glob .github/workflows/*
+  ci.yml, docs.yml, ml-path.yml
+docker/cowork-base/Dockerfile
+  5-6: the two comment lines P-1 replaces; 45: COPY requirements.txt /opt/probos-cowork/requirements.txt;
+  50: RUN python -m playwright install chromium; 52: USER probos; 60: ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/cowork-entrypoint"]
+docker/cowork-base/cowork-entrypoint.sh
+  34-44: installs /workspace/requirements.txt or /workspace/scratch/requirements.txt if present; 47-53: PROBOS_PIP_EXTRAS; 65: exec "$@"
+docker/cowork-base/requirements.txt
+  3: the header P-3 replaces; 10: weasyprint==62.3; 13: Pillow==10.4.0; 17: markdown==3.7; 19: lxml==5.3.0; 21: jinja2==3.1.4; 24: requests==2.32.3 (16 pins)
+docker/cowork-base/README.md
+  30-39: the Smoke test section P-2 replaces
+tests/test_ad815d_cowork_base.py
+  3-5: docstring (P-6a); 10-13: imports (P-6b); 22-37: _docker_available and _NEED_DOCKER (P-6c); 72-95: the slow test (P-6d, P-6e)
+tests/test_bf1008_dependabot_config.py
+  5-7: docstring (P-5a); 19-24: imports and paths (P-5b); 41-46: ENTRY_KEYS has "ignore", IGNORE_KEYS; 49: _UPPER_BOUND (P-5c);
+  143-155: aiohttp_ignore_problem; 158: def project_requirements (P-5d); 286-287 (P-5e); 290: no ignore outside uv; 322-324: last test (P-5f)
+.github/dependabot.yml
+  14-23: the uv entry and its group (P-4 anchors on 20-25); no ignore key today
+uv.lock
+  543-544: name = "chromadb" / version = "1.5.8"
+tests/test_bf1008_c2_ci_workflows.py
+  32: WORKFLOWS_DIR; 55-58: load_workflows globs *.yml and *.yaml; 76-120: lock_problems
+tests/test_bf1008_c3_pinned_installs.py
+  40-46: COWORK_COPY, COWORK_INSTALL, COWORK_NAMES (names only); 200: workflow.get("on", workflow.get(True)); 232-245: the cowork tests
+tests/test_bf1008_c2_ml_path.py
+  46: workflow[True] if True in workflow else workflow["on"]
+.github/workflows/ci.yml
+  4-7: push and pull_request to main only; 24: runs-on ubuntu-latest; 50: actions/checkout@v7; 89: pytest tests/ -n auto --maxfail=10 -q (no -m)
+.github/workflows/docs.yml
+  4-5: push to main only; 18: actions/checkout@v7
+.github/workflows/ml-path.yml
+  11, 18: branches [main]; 24: schedule; 26: workflow_dispatch; 28-29: permissions contents: read
+pyproject.toml
+  190: timeout = 180; 199: the slow marker (declared only)
+src/probos/security/container_sandbox.py
+  80: egress_policy default "bridge"; 81: image "probos/cowork-base:latest"; 226-249: _build_args (docker run --rm, network, -v, limits, -e, image, command)
+scripts/run_test_gate.py
+  33-41: _BLOCKING_UNTRACKED_PREFIXES has ".github/"; 1192-1258: _preflight_specs (nine phases plus phantom-api for staged prompts)
+scripts/check_architecture_principles.py
+  168: REPORT_ONLY_CATEGORIES ("private-access", "source-text-tests"); 249: SOURCE_TEXT_MARKERS; 307: git ls-files -- *.py (cwd = the root given); 1031-1036
+scripts/check_seam_contracts.py
+  180: git ls-files -- *.py with cwd=src_root
+scripts/ci_shards.py
+  219, 261: an unknown file weighs its node count
+tests/fixtures/file_durations.json
+  795: "tests/test_ad815d_cowork_base.py": 0.0
+tests/test_bf943_captain_document_write_refusal.py:254-260; tests/test_bf911_protected_config_write_refusal.py:1017; tests/test_ad1344_constitution_write_refusal.py:793, 902-908
+  the three channel censuses (suffixes include .yml)
+DECISIONS.md
+  11: "## Era V — Civilization (Phases 31-36)"; 119: C3's F3 bullet; 323-327: batch B, Pillow 13.0.0 (uv accepted it with reportlab and python-pptx in the core lock); 371-374: D6, chromadb
+PROGRESS.md
+  1: "# ProbOS Progress"
+gh pr view 2047/2048/2050/2051 (titles, files); gh pr list --author app/dependabot --state open
+  #2047 cowork-security group (3 updates), #2048 pillow 13.0.0, #2050 lxml 6.1.0, #2051 weasyprint 70.0; each file list: docker/cowork-base/requirements.txt
+gh pr view 2049 --json title,state,files
+  "Bump chromadb from 1.5.8 to 1.5.9 in the uv-security group across 1 directory", CLOSED, uv.lock
+gh pr view 2048 --json statusCheckRollup
+  every check SUCCESS (an early signal only: whether the slow test ran there is unknown)
+```
+
+## 17. Absence Verified (2026-12-04, at `94c11fc5`)
+
+```
+CLAIM: ProbOS's own code never imports WeasyPrint
+RUN:   Grep -i "weasyprint|presentational_hints" in src/
+FOUND: no matches (repository-wide outside prompts/: the cowork files and two tests only)
+HOLDS: yes
+
+CLAIM: no workflow but cowork-image.yml can start from a scratch/cowork-image/** push
+RUN:   read the triggers of every file in .github/workflows/ (Glob: ci.yml, docs.yml, ml-path.yml)
+FOUND: ci.yml:4-7 push/pull_request [main]; docs.yml:4-5 push [main]; ml-path.yml:11,18 [main], plus schedule and workflow_dispatch
+HOLDS: yes
+
+CLAIM: no workflow builds docker/cowork-base today, and nothing else names the smoke script or the new workflow
+RUN:   Grep "test_cowork_base_imports_all_pinned_libs|cowork_smoke|cowork-image" repository-wide, prompts/ excluded
+FOUND: tests/test_ad815d_cowork_base.py:74 only
+HOLDS: yes (no other reader of the slow test's old name; no durations entry by node)
+
+CLAIM: the cohort file has no other reader that pins versions
+RUN:   Grep for cowork-base|cowork_base|docker/cowork in tests/ and scripts/
+FOUND: test_ad815d (names), test_bf1008_c3_pinned_installs (names and the Dockerfile's == rule), test_bf1008_dependabot_config (the path), test_ad815a (an image literal)
+HOLDS: yes
+
+CLAIM: no preflight checker scans docker/
+RUN:   Grep rglob|glob|ls-files|"src"|"tests"|"docker" in scripts/check_*.py, gen_ad_ledger.py, gen_config_reference.py, gen_file_durations.py
+FOUND: roots are src/ and tests/ (and the trackers for the ledger); no "docker"
+HOLDS: yes
+```
+
+## 18. Prior Art and Blind Spots
+
+**Internal.** C3's row F12-R1 (scratch branch on a hosted runner, record in a #1905 comment) is the evidence shape, adopted; C2's `ml-path.yml` and its guard are the workflow-and-test precedent (parsed YAML, `on` read as `True`), adopted; BF-1008 batch B's D3 (`DECISIONS.md:328-333`) lists Pillow 13's removals, none of which the cohort's call sites in the smoke use, and its uv resolution accepted reportlab and python-pptx with Pillow 13 in the core lock (other versions than the cohort's: a hint, not evidence); D6 (`:371-374`) is the risk-record form, adopted for WeasyPrint. `docs/research/reference-projects.md` (date used: 2026-12-04) lists no project on container-image testing or Dependabot; its gh-aw row (2026-10-30) concerns agentic workflows and was not reopened.
+
+**External** (two searches, three fetches):
+- GitHub's guidance on script injection and `pull_request` from forks (docs.github.com, "Script injections" and "Secure use reference"; read through search results 2026-12-04): untrusted values belong in environment variables, not inline `${{ }}`; fork pull requests get a read-only token and no secrets; `pull_request_target` must not build untrusted code. **Adopted** as W2, W3 and the trigger set.
+- GitHub's workflow syntax, "Git diff comparisons" (read 2026-12-04): a push that creates a branch is diffed against the parent of the deepest pushed commit's ancestor, so a scratch commit on main that changes the workflow or `docker/cowork-base/` meets the path filter. **Adopted** (one trigger with branches and paths, no special case).
+- GitLab advisory records for WeasyPrint (advisories.gitlab.com, read 2026-12-04): GHSA-jhhc-3hcp-qhm5 "all versions up to 68.1.0", "no solution available yet"; GHSA-983w-rhvv-gwmv fixed in 68.0.0; the 70.0 release notes name CVE-2026-55073 and GHSA-r543-q48m-4c9j (EPS images through Ghostscript; the image installs no Ghostscript: `Dockerfile:23-33`). **Adapted** into D10's W-A step, which the consult did not have.
+- PyPI JSON for Pillow 13.0.0, WeasyPrint 70.0, lxml 6.1.0: section 15.
+- `container-structure-test` (GoogleContainerTools; not re-read in this call): **rejected**, see section 2.
+
+**Blind spots named here:**
+1. **The shard's 180 s per-test limit** (`pyproject.toml:190`) under a test that allows 900 s for a build: the slow test could only ever pass on CI with a fast build. D5 moves the image's CI lane to the workflow.
+2. **Chromium probably installed for root only** (`Dockerfile:50`, `:52`): D4's probe. If confirmed, AD-815f's browser never ran in this image.
+3. **The base image floats** (`FROM python:3.12-slim`): its Debian release may have moved since the cohort was chosen, and package renames there (for example time64 library names) can break the apt layer independent of any pin. R0 detects it; it is a hard stop, not a C4 change.
+4. **Transitive packages float**: the control is the same pins, not the same image the Captain may once have built. Each run's `pip freeze --all` is the record.
+5. **The WeasyPrint advisory's range may end below 70.0** (GitLab), so the "watch" the consult planned may close with the merge: W-A decides the record's wording.
+6. **The bot pull requests' green checks are early signals only**: whether their shards ran the slow test is unknowable from `-q` logs.
+7. **Dependabot may close its own pull requests** once main's pins pass theirs; section 10 handles either state.
+8. **The path filter runs the workflow on a push to main only when its paths change**: a later change to the base image upstream is not seen until the next change here (no schedule, by choice: a weekly build would re-check a settled question at runner cost; considered, deferred).
+
+## 19. Review history (append-only)
+
+(none yet)
