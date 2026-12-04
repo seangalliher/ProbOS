@@ -21,6 +21,12 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # #1905 C4 (F16): chromadb's open alerts (DECISIONS.md, BF-1008 batch A, D6) have no patched release and every
+      # range ends at 1.5.9, so the grouped pull request that proposes 1.5.9 clears nothing (#1920, #1943, #2049).
+      # The alerts stay open as the watch. tests/test_bf1008_dependabot_config.py fails once uv.lock leaves 1.5.9.
+      - dependency-name: "chromadb"
+        versions: ["<=1.5.9"]
   - package-ecosystem: "npm"
     directory: "/ui"
     schedule:

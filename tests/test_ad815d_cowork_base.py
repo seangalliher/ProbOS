@@ -1,15 +1,19 @@
 """AD-815d: cowork-base image smoke test.
 
 File-layout + entrypoint-content checks always run. The build/smoke
-pair that actually exercises Docker is skipped when docker is missing
-(CI lanes can force-run via COWORK_SMOKE=1).
+pair that actually exercises Docker is skipped when docker is missing,
+and on GitHub Actions, where .github/workflows/cowork-image.yml builds
+the image and runs the same smoke script (#1905 F16); COWORK_SMOKE=1
+forces it anywhere.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -31,10 +35,34 @@ def _docker_available() -> bool:
     return True
 
 
+def _docker_smoke_skipped(environ: Mapping[str, str], docker_available: bool) -> bool:
+    """#1905 F16: skip where Docker is missing, and on GitHub Actions, where cowork-image.yml builds the image (a
+    shard's 180 s per-test limit is shorter than a build); COWORK_SMOKE=1 forces the run anywhere."""
+    if environ.get("COWORK_SMOKE") == "1":
+        return False
+    return not docker_available or environ.get("GITHUB_ACTIONS") == "true"
+
+
 _NEED_DOCKER = pytest.mark.skipif(
-    not _docker_available() and os.environ.get("COWORK_SMOKE") != "1",
-    reason="docker not available; set COWORK_SMOKE=1 to force",
+    _docker_smoke_skipped(os.environ, _docker_available()),
+    reason="docker not available, or on GitHub Actions (cowork-image.yml builds the image); COWORK_SMOKE=1 forces it",
 )
+
+
+@pytest.mark.parametrize(
+    ("environ", "docker_available", "skipped"),
+    [
+        pytest.param({}, True, False, id="docker"),
+        pytest.param({}, False, True, id="no-docker"),
+        pytest.param({"GITHUB_ACTIONS": "true"}, True, True, id="github-actions"),
+        pytest.param({"GITHUB_ACTIONS": "true", "COWORK_SMOKE": "1"}, True, False, id="forced-on-github-actions"),
+        pytest.param({"COWORK_SMOKE": "1"}, False, False, id="forced-without-docker"),
+    ],
+)
+def test_the_docker_smoke_runs_only_where_it_should(
+    environ: dict[str, str], docker_available: bool, skipped: bool
+) -> None:
+    assert _docker_smoke_skipped(environ, docker_available) is skipped
 
 
 def test_dockerfile_layout_present():
@@ -69,9 +97,15 @@ def test_entrypoint_uses_no_deps_install():
     assert "--no-deps" in text
 
 
+_PASSED = re.compile(r"cowork-smoke: ([1-9][0-9]*)/\1 checks passed")
+
+
 @_NEED_DOCKER
 @pytest.mark.slow
-def test_cowork_base_imports_all_pinned_libs():
+@pytest.mark.timeout(1260)  # the build's 900 s and the smoke's 300 s below, not the suite's 180 s per test
+def test_cowork_base_builds_and_passes_its_smoke():
+    # #1905 F16: the smoke is smoke/cowork_smoke.py, run as .github/workflows/cowork-image.yml runs it: offline,
+    # through the image's entrypoint, with only the script's directory mounted read-only. Its last line is the total.
     build = subprocess.run(
         [_DOCKER, "build", "-t", "probos/cowork-base:test", str(_DOCKERFILE_DIR)],
         capture_output=True,
@@ -81,15 +115,15 @@ def test_cowork_base_imports_all_pinned_libs():
     assert build.returncode == 0, f"docker build failed:\n{build.stderr}"
     run = subprocess.run(
         [
-            _DOCKER, "run", "--rm", "probos/cowork-base:test",
-            "python", "-c",
-            "import docx, openpyxl, pptx, weasyprint, pandas, "
-            "playwright, jinja2, bs4, lxml, PIL, reportlab, xlsxwriter; "
-            "print('OK')",
+            _DOCKER, "run", "--rm", "--network", "none",
+            "-v", f"{_DOCKERFILE_DIR / 'smoke'}:/smoke:ro",
+            "probos/cowork-base:test", "python", "/smoke/cowork_smoke.py",
         ],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=300,
     )
-    assert run.returncode == 0, f"smoke run failed:\n{run.stderr}"
-    assert "OK" in run.stdout
+    lines = run.stdout.splitlines()
+    assert run.returncode == 0 and lines and _PASSED.fullmatch(lines[-1]), (
+        f"smoke failed:\n{run.stdout}\n{run.stderr}"
+    )

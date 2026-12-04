@@ -3,8 +3,9 @@
 ``.github/dependabot.yml`` turns version updates off and gives each lockfile directory one grouped pull
 request for its minor and patch security fixes; a fix that needs a major version matches no group and
 arrives as its own pull request. Its aiohttp ignore rule exists exactly while ``pyproject.toml`` caps
-aiohttp. GitHub parses the configuration only after the merge, where no check of ours sees an error, so
-these checks run first.
+aiohttp, and its chromadb rule exactly while ``uv.lock`` holds a chromadb inside the advisories that have no
+patched release (#1905 C4). GitHub parses the configuration only after the merge, where no check of ours sees
+an error, so these checks run first.
 
 Run: d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1008_dependabot_config.py -q -n 0
 """
@@ -18,10 +19,12 @@ from typing import Any
 
 import pytest
 import yaml
+from packaging.version import Version
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEPENDABOT_YML = REPO_ROOT / ".github" / "dependabot.yml"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
+UV_LOCK = REPO_ROOT / "uv.lock"
 
 # (package-ecosystem, directory) -> the lockfile that entry watches.
 EXPECTED_ENTRIES = {
@@ -47,6 +50,12 @@ IGNORE_KEYS = frozenset({"dependency-name", "versions"})
 
 _AIOHTTP = re.compile(r"^\s*aiohttp(?![\w.-])\s*(?:\[[^\]]*\])?\s*(?P<spec>[^;#]*)", re.IGNORECASE)
 _UPPER_BOUND = re.compile(r"^<(?P<version>\d+(?:\.\d+)*)$")
+
+# #1905 C4 (F16): chromadb's four open alerts (DECISIONS.md, BF-1008 batch A, D6) have no patched release and every
+# range ends at 1.5.9, so a grouped pull request that proposes 1.5.9 clears nothing (#1920, #1943, #2049). The rule
+# exists exactly while the locked chromadb is at or below 1.5.9; past it, the rule must go.
+CHROMADB_LAST_AFFECTED = "1.5.9"
+CHROMADB_RULE = {"dependency-name": "chromadb", "versions": [f"<={CHROMADB_LAST_AFFECTED}"]}
 
 
 def _load_yaml(path: Path) -> Any:
@@ -152,6 +161,31 @@ def aiohttp_ignore_problem(requirements: list[str], uv_entry: dict[str, Any]) ->
     expected = [{"dependency-name": "aiohttp", "versions": [f">={cap}"]}]
     if rules != expected:
         return f"pyproject.toml caps aiohttp below {cap}, so the uv entry must carry exactly {expected}; found {rules}"
+    return None
+
+
+def locked_version(lock_text: str, name: str) -> str | None:
+    """The version ``uv.lock`` resolves for ``name``, or None; two entries (a fork by marker) raise."""
+    found = [
+        package.get("version")
+        for package in tomllib.loads(lock_text).get("package", [])
+        if package.get("name") == name
+    ]
+    if len(found) > 1:
+        raise ValueError(f"uv.lock resolves {name} more than once: {found}")
+    return found[0] if found else None
+
+
+def chromadb_ignore_problem(locked: str | None, uv_entry: dict[str, Any]) -> str | None:
+    """None when the uv entry ignores chromadb up to 1.5.9 exactly while the lock is inside that range."""
+    rules = [
+        rule for rule in uv_entry.get("ignore") or []
+        if isinstance(rule, dict) and rule.get("dependency-name") == "chromadb"
+    ]
+    if locked is None or Version(locked) > Version(CHROMADB_LAST_AFFECTED):
+        return f"uv.lock holds chromadb {locked}, past {CHROMADB_LAST_AFFECTED}: remove {rules}" if rules else None
+    if rules != [CHROMADB_RULE]:
+        return f"uv.lock holds chromadb {locked}, so the uv entry must carry exactly {[CHROMADB_RULE]}; found {rules}"
     return None
 
 
@@ -283,8 +317,10 @@ def test_the_repository_aiohttp_cap_and_ignore_rule_agree() -> None:
     uv_entry = _entry(config, "uv", "/")
 
     assert aiohttp_ignore_problem(project_requirements(pyproject), uv_entry) is None
-    # The aiohttp rule is the only ignore rule: another one is a new decision and needs its own guard here.
-    assert [rule.get("dependency-name") for rule in uv_entry.get("ignore") or []] in ([], ["aiohttp"])
+    # Each ignore rule is a decision with its own guard here: aiohttp's above, chromadb's in
+    # test_the_locked_chromadb_and_its_ignore_rule_agree (#1905 C4). A third rule needs its own.
+    names = [rule.get("dependency-name") for rule in uv_entry.get("ignore") or []]
+    assert len(names) == len(set(names)) and set(names) <= {"aiohttp", "chromadb"}, names
     # #1905 C3: checked per entry, not as a fixed-length list, so a new lockfile directory needs no edit here;
     # test_it_watches_exactly_the_declared_lockfile_directories holds the count.
     assert not any("ignore" in entry for entry in config["updates"] if entry is not uv_entry)
@@ -322,3 +358,36 @@ def test_the_aiohttp_checker(requirements: list[str], ignore: list[dict[str, Any
 def test_an_aiohttp_cap_in_another_form_is_refused(requirement: str) -> None:
     with pytest.raises(ValueError, match="write the aiohttp cap as <V"):
         aiohttp_cap([requirement])
+
+
+# -- 7: the chromadb rule and the lock move together (#1905 C4) ----------------------------------------------
+
+
+def test_the_locked_chromadb_and_its_ignore_rule_agree() -> None:
+    locked = locked_version(UV_LOCK.read_text(encoding="utf-8"), "chromadb")
+
+    assert locked is not None, "premise: uv.lock holds chromadb"
+    assert chromadb_ignore_problem(locked, _entry(_config(), "uv", "/")) is None
+
+
+@pytest.mark.parametrize(
+    ("locked", "ignore", "fails"),
+    [
+        pytest.param("1.5.8", [CHROMADB_RULE], False, id="affected-with-the-rule"),
+        pytest.param("1.5.9", [CHROMADB_RULE], False, id="last-affected-with-the-rule"),
+        pytest.param("1.5.10", None, False, id="past-without-a-rule"),
+        pytest.param(None, None, False, id="absent-without-a-rule"),
+        pytest.param("1.5.8", None, True, id="affected-without-a-rule"),
+        pytest.param(
+            "1.5.8", [{"dependency-name": "chromadb", "versions": ["<1.5.9"]}], True, id="affected-with-another-range"
+        ),
+        pytest.param("1.5.10", [CHROMADB_RULE], True, id="stale-rule"),
+        pytest.param(None, [CHROMADB_RULE], True, id="absent-with-a-rule"),
+    ],
+)
+def test_the_chromadb_checker(locked: str | None, ignore: list[dict[str, Any]] | None, fails: bool) -> None:
+    uv_entry: dict[str, Any] = {"package-ecosystem": "uv", "directory": "/"}
+    if ignore is not None:
+        uv_entry["ignore"] = ignore
+
+    assert (chromadb_ignore_problem(locked, uv_entry) is not None) is fails

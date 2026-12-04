@@ -1,0 +1,62 @@
+name: Cowork image
+
+# #1905 F16 (BF-1008): builds docker/cowork-base and runs its smoke script inside the built image, as a TaskSession
+# command runs: offline (--network none), through the image's own entrypoint, with only the script's directory
+# mounted read-only. It runs on a pull request or a push to main that changes the image, the script, this file or
+# the image's test; on a push to a scratch/cowork-image/** branch (the orchestrator's evidence runs, never merged);
+# and by hand. A pass is this job's success AND its last step seeing the total line. It is not a required check.
+# tests/test_bf1008_c4_cowork_image.py pins this file and the smoke's check count.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docker/cowork-base/**'
+      - '.github/workflows/cowork-image.yml'
+      - 'tests/test_ad815d_cowork_base.py'
+  push:
+    branches: [main, 'scratch/cowork-image/**']
+    paths:
+      - 'docker/cowork-base/**'
+      - '.github/workflows/cowork-image.yml'
+      - 'tests/test_ad815d_cowork_base.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cowork-image:
+    runs-on: ubuntu-latest
+    # The build fetches the apt stack, the cohort and Playwright's Chromium in their own layers (README: about
+    # 3-5 min on broadband); the smoke takes well under a minute.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        timeout-minutes: 20
+        run: docker build --pull --progress=plain -t probos/cowork-base:ci docker/cowork-base
+
+      # The cohort is pinned; what pip resolved under it is not. This is the record of both.
+      - name: Record the installed distributions
+        timeout-minutes: 2
+        run: docker run --rm --pull never --network none probos/cowork-base:ci python -m pip freeze --all
+
+      - name: Run the smoke script in the image, offline
+        timeout-minutes: 5
+        shell: bash
+        run: >-
+          docker run --rm --pull never --network none
+          -v "$GITHUB_WORKSPACE/docker/cowork-base/smoke:/smoke:ro"
+          probos/cowork-base:ci python /smoke/cowork_smoke.py
+          | tee "$RUNNER_TEMP/cowork-smoke.log"
+
+      - name: Require every check to have passed
+        shell: bash
+        run: |
+          last="$(tail -n 1 "$RUNNER_TEMP/cowork-smoke.log")"
+          echo "last line: $last"
+          test "$last" = "cowork-smoke: 17/17 checks passed"
