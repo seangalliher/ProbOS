@@ -4,6 +4,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-03 — refreshed against AD-1202 slices 1a and 1b and AD-1308 slice 1 as merged (`1dda87fb`): anchors, section 4.7, M0, the spec setup, the known issue-1369 failure (M4's exit and acceptance 4 now allow it) and the orchestration pointers; no decision, milestone split, test count or mutation row changed. Changes listed in section 25b.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 — amended after the M1 review: S2-D5's record wording, the truthy call signal, the decoded crew key, well-formed ids, one owner for the boot crew link (M2), new assertions, one crossing case (62 cases), mutation rows 24 to 27 and F59. Changes listed in section 25c.
 
 | | |
 |---|---|
@@ -12,7 +13,7 @@
 | Verified against | Re-verified 2026-12-03 at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` (main after #2036, #2037 = BF-1037 `cf87ede8`, #2038, #2041 and the Python-only #2039 and #2042; `git diff --stat bdf03fbe 1dda87fb -- ui` is empty), with 1a merged at `54505c33`, slice 1 at `fc3a7d3c` and 1b at `bdf03fbe`. Every anchor in their files is now read from the built tree; every anchor that moved is in section 25b. First drafted at `b4e3e196db78e53abbb07233a68c34218100e87e`. |
 | Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, re-run 2026-12-03, from GitHub issue titles: 1658 issues, not truncated; next free AD-1420). No BF is filed. |
 | Sibling | `prompts/ad-1308-s2b-the-navigation-band.md` (the taxonomy, the top band, the roster's keyboard path, the room chrome). **2b builds on 2a; merge 2a first.** All slice-2 decisions are recorded once, here, in section 3. |
-| Estimated tests | **61 new Vitest cases** in 6 new files. Changed assertions: 2, in slice 1's files (section 5.5). **1 new isolated Playwright spec**: 6 tests x 3 viewports. 1 existing isolated spec step removed, with the reason recorded inline (`conversation-viewport.spec.ts:281`). |
+| Estimated tests | **62 new Vitest cases** in 6 new files. Changed assertions: 2, in slice 1's files (section 5.5). **1 new isolated Playwright spec**: 6 tests x 3 viewports. 1 existing isolated spec step removed, with the reason recorded inline (`conversation-viewport.spec.ts:281`). |
 | Scope | UI only. No backend contract, no new dependency, no store field, no CSS file, no `localStorage` key. |
 
 ---
@@ -96,7 +97,7 @@ Heavier designs rejected:
 | S2-D2 | **The slot.** At most one of these is open: the crew room, Conversations (`chatsOpen`), Crew (`crewManifestOpen`), the Ward Room (`wardRoomOpen`), Knowledge (`knowledgeBrowserOpen`) and Settings (`useSettingsStore.open`). The Bridge joins the slot only below 800 px. When exactly one slot surface opens, the host closes every other open slot surface, with two exceptions: Settings while it holds unsaved edits (`draftCount > 0`), and the room while a call is live in it. If zero or two or more open in one update, the host does nothing. | These are the "room, Bridge and navigation surfaces" of #1363 slice 2. They all sit left or centre and overlap one another (problem 1). The exceptions protect work: reopening Settings resets the draft (`useSettingsStore.ts:163-166`), and closing the room unmounts the call surface. The "two at once" rule keeps every test that seeds several flags in one `setState` untouched. |
 | S2-D3 | **The stage rule.** When `mainViewer` changes while the Bridge is open, the Bridge closes, at any width. One exception: `kanban` to `work` when there are no builds, because that is `ViewSwitcher`'s automatic fallback (`ViewSwitcher.tsx:15-19`), not the Captain's choice. The stage never closes a slot surface. | B3-1: the Bridge covers the Work Board's Quick Create. A room opened by the Work Board's "Open conversation" stays over the board, as today. |
 | S2-D4 | **The room is minimized (`minimizeAgentProfile`, `useStore.ts:2243-2255`), not closed.** | The orb keeps its conversation ring and unread pulse (`canvas/agents.tsx:270,297`). Drafts live in the store (`chatDrafts` and `composerDrafts`, `useStore.ts:683-684`), so nothing typed is lost. A group room loses its override, as minimize already does. It reopens from Conversations. |
-| S2-D5 | **The #1373 order holds by construction.** The host reacts only to a committed open flag or room identity. It never reacts to `notificationNavigation`, and it never writes `notificationNavigation`, `activeThreadId`, `chatThreads` or drafts. | The pending notification open is cancelled by the source observer and the store subscription (`BridgeNotifications.tsx:139-160`). Both are disconnected before the room opens (`:168-169`). The room opens at `:201` (`navigate`). The host closes the Bridge, below 800 px only, inside that same synchronous call, before `:202-208` writes the navigation record. Test 6.5 and mutations 4 and 5 pin it. |
+| S2-D5 | **The #1373 order holds by construction.** The host reacts only to a committed open flag or room identity. It never reacts to `notificationNavigation`. The host itself calls no record setter (`setNotificationNavigation`) and writes no `activeThreadId`, `chatThreads` or drafts; the room action it calls (`minimizeAgentProfile`) clears the record, as the room actions always have (`useStore.ts:1907,1918,1928,2254`). | The pending notification open is cancelled by the source observer and the store subscription (`BridgeNotifications.tsx:139-160`). Both are disconnected before the room opens (`:168-169`). The room opens at `:201` (`navigate`). The host closes the Bridge, below 800 px only, inside that same synchronous call, before `:202-208` writes the navigation record. Tests 6.5 and 6.1-21 and mutation rows 4 and 24 pin it. |
 | S2-D6 | **Escape closes the crew room unless an inner layer took it.** The three document listeners register with `capture: true` and call `preventDefault()` on the Escape that closes their menu. The avatar window handles its own Escape (`preventDefault`, `stopPropagation`, `onClose`). The already-correct React handlers stay as they are (`AddParticipantPopover.tsx:103-105`, `GroupChatHeader.tsx:147`, `ArtifactDrawer.tsx:321-326`, `LessonRecordings.tsx:286-290`). While a call is live, `closeOnEscape` is false. Escape in the composer closes the room, and the draft is kept. | A capture listener on `document` runs before React's root listener. 1a's hook ignores a `defaultPrevented` Escape (1a section 4.7). This is the innermost-layer-first rule of nested dismissable layers, with no new dependency. During a call an accidental Escape must not drop the call surface. |
 | S2-D7 | **Focus return.** The room keeps 1a's "return to the opener" rule. When the opener is gone, focus goes to the Conversations control (`id="hxi-conversations"`): the Crew pill in 2a, and the Conversations item of the band in 2b. If that control is not rendered (the pill hides during global chat until 2b), nothing is focused. | APG dialog guidance: return to an element that "supports the logical workflow". A room is a conversation, and Conversations is where the Captain picks the next one. |
 | S2-D8 | **URL contract.** | |
@@ -165,7 +166,7 @@ export function installShellHost(deps: ShellHostDeps): () => void;
 
 | Function | Behaviour |
 |---|---|
-| `roomMeetingActive` | `false` when `activeProfileAgent` is null. Otherwise the thread is `resolveProfileThreadId(undefined, activeProfileThreadId, threadIdByAgent, activeProfileAgent)` (`profileThreadResolution.ts:12-18`), and the result is `metadata.meeting_active === true` on that thread in `chatThreads`. This is the same signal the call control reads (`ProfileChatTab.tsx:953-955`; `CallMenu active={meetingActive}` at `:2448-2449`). |
+| `roomMeetingActive` | `false` when `activeProfileAgent` is null. Otherwise the thread is `resolveProfileThreadId(undefined, activeProfileThreadId, threadIdByAgent, activeProfileAgent)` (`profileThreadResolution.ts:12-18`), and the result is the truthiness of `metadata.meeting_active` on that thread in `chatThreads` (`!!`, so `1` and `"false"` count as a call). This is the same signal, read the same way, as the call control (`ProfileChatTab.tsx:953-955`, truthiness at `:954` and `:964`; `GroupChatHeader.tsx:54`; `CallMenu active={meetingActive}` at `:2448-2449`). |
 | `viewOf` | Reads only the listed fields: `wardRoomOpen`, `chatsOpen`, `crewManifestOpen`, `knowledgeBrowserOpen`, `bridgeOpen`, `mainViewer`, `missionControlTasks?.length`, settings `open` and `draftCount`. |
 | `openedSurfaces` | Returns, in `HOST_SURFACES` order: each boolean surface that went from false to true, plus `room` when `next.room !== null && next.room !== prev.room`. |
 | `surfacesToClose` | 1. `opened = openedSurfaces(prev, next)`. |
@@ -182,7 +183,7 @@ export function installShellHost(deps: ShellHostDeps): () => void;
 | | - `wardroom`: `closeWardRoom()` |
 | | - `knowledge`: `closeKnowledgeBrowser()` |
 | | - `settings`: `settings.getState().closeSettings()` |
-| | It returns a cleanup that unsubscribes both. It never calls any other action and never writes any other field. |
+| | It returns a cleanup that unsubscribes both. It never calls any other action and never writes any other field; it calls no record setter, and `minimizeAgentProfile` clears the record as it always has (S2-D5). |
 
 Head comment, like `deepLinkView.ts:1-11`: pure and dependency-injected; the table is the single source of the one-at-a-time rule; the #1373 order holds because the host only reacts to committed opens.
 
@@ -208,15 +209,16 @@ export function installHashNavigation(deps: {
   target: { addEventListener(t: 'hashchange', l: () => void): void; removeEventListener(t: 'hashchange', l: () => void): void };
   location: { hash: string };
   apply: (hash: string) => () => void;
+  initial?: () => void;
 }): () => void;
 export function onCrewLinkOutcome(deps: UrlDeps): (outcome: DestinationOutcome) => void;
 ```
 
 | Function | Behaviour |
 |---|---|
-| `crewHash` | Strip one leading `#` and split on `&`. Drop empty segments and every segment whose key (the text before the first `=`, lowercased) is `view` or `agent`, but only when `agentId` is non-null or the dropped `view` is `crew`. When `view` is not `crew` and `agentId` is null, return the input unchanged. When `agentId` is non-null, append `view=crew` and `agent=${encodeURIComponent(agentId)}`. Return `'#' + segments.join('&')`, or `''` when no segment remains. Bare segments such as `desktop` stay bare (no `=` added). |
+| `crewHash` | Strip one leading `#` and split on `&`. Drop empty segments and every segment whose key (the text before the first `=`, percent-decoded as `new URLSearchParams(segment)` decodes it, which does not throw on a bad escape, then lowercased, so `%61gent` and `VIEW` count) is `view` or `agent`, but only when `agentId` is non-null or the dropped `view` is `crew`. When `view` is not `crew` and `agentId` is null, return the input unchanged. When `agentId` is non-null, append `view=crew` and `agent=${encodeURIComponent(agentId)}`. Return `'#' + segments.join('&')`, or `''` when no segment remains. Bare segments such as `desktop` stay bare (no `=` added). |
 | `hashHasCrewView` | `new URLSearchParams(stripped).get('view')?.toLowerCase() === 'crew'`. |
-| `isLinkableCrewId` | `validCrewLinkId(id)` (section 4.3) and `!/compact\|desktop/i.test(id)` (F15). |
+| `isLinkableCrewId` | `validCrewLinkId(id)` (section 4.3) and `!/compact\|desktop/i.test(id)` (F15), and the id is well-formed UTF-16: no lone surrogate, tested with a regex (`/[\uD800-\uDBFF](?![\uDC00-\uDFFF])\|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/`), because the UI `lib` is ES2020 (`ui/tsconfig.json:5`), where `isWellFormed()` is not typed, and `encodeURIComponent` throws on a lone surrogate. Slice 1's `validCrewLinkId` is unchanged. |
 | `crewRoomIdOf` | `activeProfileThreadId === null ? activeProfileAgent : null`. |
 | `buildCrewRoomLink` | `null` unless `isLinkableCrewId(agentId)`. Otherwise `${origin}${pathname}#view=crew&agent=${encodeURIComponent(agentId)}`. |
 | `writeHash` | If `nextHash` equals `location.hash`, or both are empty, do nothing. Otherwise `history.replaceState(history.state, '', pathname + search + nextHash)`. |
@@ -224,7 +226,7 @@ export function onCrewLinkOutcome(deps: UrlDeps): (outcome: DestinationOutcome) 
 | | - a linkable id: write `crewHash(location.hash, id)`; |
 | | - otherwise, when `hashHasCrewView(location.hash)`: write `crewHash(location.hash, null)`. |
 | | It returns the unsubscribe. |
-| `installHashNavigation` | On `hashchange`, call the previous `apply` cleanup, then `cleanup = apply(location.hash)`. It returns a function that removes the listener and calls the last cleanup. |
+| `installHashNavigation` | `initial` is the starting value of `cleanup` (the boot application's cleanup; nothing when omitted). On `hashchange`, call the current cleanup, then `cleanup = apply(location.hash)`. It returns a function that removes the listener and calls the current cleanup (`initial` when no `hashchange` came). |
 | `onCrewLinkOutcome` | Returns `(o) => { if (o === 'unknown_agent' && hashHasCrewView(location.hash)) writeHash(deps, crewHash(location.hash, null)); }`. |
 
 ### 4.3 `ui/src/navigation/destinations.ts` (slice 1's file, two additive changes)
@@ -268,7 +270,7 @@ The Crew pill (the `button` at `:1021-1024`, inside `{!active && (` at `:1020`) 
 | Slice 1: `navigation/destinations.ts` | `export type DestinationRef` (`:20-22`), `DestinationOutcome = 'opened' \| 'unknown_agent'` (`:25`), `openDestination(ref, deps)` (`:41`), `parseCrewDeepLink(hash)` (`:85-91`), `applyCrewDeepLink(hash, deps): () => void` (`:101-122`). The id rule is the private `isAgentId` (`:71-74`), called at `:90` (4.3). |
 | Slice 1: `navigation/navigate.ts` | `navigate(ref): DestinationOutcome` (`:5-7`) |
 | Slice 1: the room lifecycle block (`AgentProfilePanel.tsx:368-385`) | `useOverlayLifecycle({ open: Boolean(agentId && agent), onClose: () => useStore.getState().closeAgentProfile(), containerRef: roomRef, initialFocusRef: roomFocusTargetRef, closeOnEscape: false })` (`:379-385`), above the `return null` line (`:387`); its handler on the room root, `onKeyDown={roomLifecycle.onKeyDown}` (`:423`); `CrewAvatarPopout` rendered inside that root (`:811`) |
-| Slice 1: `App.tsx` | `useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);` (`:99`), directly after the legacy reader effect (`:93-95`) |
+| Slice 1: `App.tsx` | `useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);` (`:99`), directly after the legacy reader effect (`:93-95`). M2 replaces this line with the merged effect (section 5, Section 2). |
 | Slice 1 tests | `AgentProfilePanel.focus.ad1308.test.tsx` case 7 ("Escape inside the room does not close it", `:192`); `e2e/ad1308-crew-room.spec.ts` test 4 ("the opened room stays inside the viewport and Escape in the composer does not close it", `:239-268`); `playwright.ad1308.config.ts` on port 5195 (`:3`) |
 | 1a: `components/ui/overlay.ts` | `fallbackFocus?: () => HTMLElement \| null` (`:10`) and `closeOnEscape?: boolean` (`:12`, default `true` at `:61`). The Escape branch (`:105-110`) returns when `!open \|\| !closeOnEscape \|\| event.key !== 'Escape' \|\| event.defaultPrevented`, else calls `preventDefault`, `stopPropagation` and `onClose`; the callback is rebuilt on each `closeOnEscape` change (deps `:110`). `fallbackFocus` is read at close (`:64,68,76`). `restoreFocus` (`:29-38`) acts only when focus is on `body` or inside the surface, and prefers an opener that is connected and outside any `[inert]` subtree. |
 | 1a: `components/ui/IconButton.tsx` | `IconButton({ label, children, ...rest })` (`:3,8-14`); `label` becomes `aria-label`; `title` passes through to `Button` only when given |
@@ -289,33 +291,29 @@ In `navigation/destinations.ts`: the two changes of 4.3, with tests 6.3.
 
 ### Section 2 (M2): wiring in `App.tsx`
 
-Directly after slice 1's crew deep-link effect (`App.tsx:99`), add these, each in arrow form with no `return (` followed by a newline (`App.bf710.test.tsx:52-65` anchors on the first one):
+Slice 1's crew deep-link effect (`App.tsx:99`) is replaced by one merged effect, the single owner of the crew link: it applies the boot hash with the outcome callback and passes that application's cleanup to `installHashNavigation` as `initial`, so the first `hashchange` (or the unmount) cancels a boot link still waiting for the roster. The host and sync effects follow it. Placed first, the merged effect keeps today's order: the boot application runs before `installShellHost` and `installRoomUrlSync` subscribe. Each effect is in arrow form with no `return (` followed by a newline (`App.bf710.test.tsx:62` anchors on that). The legacy reader's boot call (`applyDeepLinkView`, `App.tsx:93-95`) is unchanged.
 
-```ts
+```text
+SEARCH
+  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);
+REPLACE
+  /* AD-1308 S2a: the crew link at boot and when typed into the address bar (S2-D8). One owner:
+     the boot application's cleanup is the first one the hashchange reader calls. */
+  useEffect(() => installHashNavigation({
+    target: window, location: window.location,
+    initial: applyCrewDeepLink(window.location.hash, { store: useStore },
+      onCrewLinkOutcome({ location: window.location, history: window.history })),
+    apply: (hash) => {
+      applyDeepLinkView(hash, { store: useStore, settings: useSettingsStore });
+      return applyCrewDeepLink(hash, { store: useStore }, onCrewLinkOutcome({ location: window.location, history: window.history }));
+    },
+  }), []);
   /* AD-1308 S2a: one place at a time (S2-D1..D5). */
   useEffect(() => installShellHost({
     store: useStore, settings: useSettingsStore, viewportWidth: () => window.innerWidth,
   }), []);
   /* AD-1308 S2a: the address follows the crew room (S2-D8). */
   useEffect(() => installRoomUrlSync({ store: useStore, location: window.location, history: window.history }), []);
-  /* AD-1308 S2a: a link typed into the address bar opens its destination (legacy and crew readers). */
-  useEffect(() => installHashNavigation({
-    target: window, location: window.location,
-    apply: (hash) => {
-      applyDeepLinkView(hash, { store: useStore, settings: useSettingsStore });
-      return applyCrewDeepLink(hash, { store: useStore }, onCrewLinkOutcome({ location: window.location, history: window.history }));
-    },
-  }), []);
-```
-
-Slice 1's boot effect also gains the outcome callback:
-
-```text
-SEARCH
-  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);
-REPLACE
-  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore },
-    onCrewLinkOutcome({ location: window.location, history: window.history })), []);
 ```
 
 Imports: `installShellHost` from `./navigation/host`, and `installRoomUrlSync`, `installHashNavigation` and `onCrewLinkOutcome` from `./navigation/roomUrl`.
@@ -452,9 +450,9 @@ The stage rule:
 
 viewOf, roomMeetingActive and the installer:
 
-19. `roomMeetingActive reads meeting_active on the resolved thread (override first, then the 1:1 slot)`.
-20. `installShellHost on real stores: openChats() with a room open minimizes it (activeProfileAgent null, conversation minimized true)`. Use `useStore` and `useSettingsStore` with `getInitialState`. Reset in `afterEach`.
-21. `installShellHost never writes notificationNavigation, activeThreadId or chatDrafts` (a `subscribe` spy records every changed key).
+19. `roomMeetingActive reads meeting_active on the resolved thread (override first, then the 1:1 slot)`. The signal is truthiness, as the call control reads it: a truthy non-boolean (`1`, `"false"`) is a call.
+20. `installShellHost on real stores: openChats() with a room open minimizes it (activeProfileAgent null, conversation minimized true)`. Use `useStore` and `useSettingsStore` with `getInitialState`. Reset in `afterEach`. Then seed an open room (`activeProfileAgent: 'a1'`, `activeProfileThreadId: null`) and the open roster in one `setState` (two opens close nothing), and call the real `openGroupChatThread('a1', 't1')`: the roster closes and the room stays open (the thread is part of the room's identity).
+21. `installShellHost calls no record setter; the room's minimize clears the record as it always has`. Seeded with a non-null `notificationNavigation`, at 390 and at 1440: (i) the host never calls `setNotificationNavigation` (a spy) and its only direct write is `{ bridgeOpen: false }`; (ii) the record is cleared only by the room's minimize; (iii) a `pending` record with the Bridge open makes the host close nothing. It never writes `activeThreadId` or `chatDrafts` (a `subscribe` spy records every changed key).
 22. `the cleanup unsubscribes from both stores`.
 
 ### 6.2 `ui/src/navigation/__tests__/roomUrl.ad1308s2.test.ts` (14, pure)
@@ -463,33 +461,33 @@ crewHash:
 
 1. `adds view=crew&agent= to an empty hash`.
 2. `keeps #desktop bare and in front: #desktop -> #desktop&view=crew&agent=a1`.
-3. `replaces an existing view=agents segment`.
-4. `removing (null) strips view and agent when view is crew, keeps desktop`.
+3. `replaces an existing view=agents segment`. Encoded and upper-case keys are replaced too (`#%76iew=agents&%61gent=x` and `#VIEW=agents` give only the new pair), and a bad escape (`%zz=1`) is kept and does not throw.
+4. `removing (null) strips view and agent when view is crew, keeps desktop`. An encoded key is stripped too: `#desktop&view=crew&%61gent=a1` -> `#desktop`.
 5. `removing leaves a non-crew view untouched (#view=wardroom stays)`.
 6. `encodes the id (a space becomes %20) and parseCrewDeepLink reads it back`.
 
 isLinkableCrewId and buildCrewRoomLink:
 
-7. `rejects ids containing compact or desktop in any case, and ids failing the link rule`.
+7. `rejects ids containing compact or desktop in any case, and ids failing the link rule`. `'a\uD800'` (a lone surrogate) -> false, and `buildCrewRoomLink` returns `null` for it.
 8. `buildCrewRoomLink gives origin + pathname + #view=crew&agent=<id>, or null`.
 
 installRoomUrlSync (a recording `history` fake and a mutable `location`):
 
 9. `does nothing at install, even with a crew link in the hash`.
-10. `a crew room opening writes the hash once with replaceState`.
+10. `a crew room opening writes the hash once with replaceState`. Direct `writeHash` calls: a next hash of `'#'` over `location.hash` `''`, and `''` over `'#'`, write nothing (both are empty).
 11. `closing strips the crew keys; switching to a group room strips them too`.
 12. `an unlinkable id writes nothing and strips a previous crew link`.
 
 installHashNavigation and onCrewLinkOutcome:
 
-13. `hashchange calls apply with the new hash, and the previous cleanup first`.
+13. `hashchange calls apply with the new hash, and the previous cleanup first`. The `initial` cleanup runs before the first `apply`, and on teardown when no `hashchange` came.
 14. `unknown_agent strips the crew keys; opened changes nothing`.
 
 ### 6.3 `ui/src/navigation/__tests__/destinations.outcome.ad1308s2.test.ts` (3)
 
 1. `validCrewLinkId matches slice 1's parse rule on its boundary cases (128 passes, 129 fails, padded fails)`.
-2. `applyCrewDeepLink calls onOutcome once with opened when the roster is present`.
-3. `deferred: onOutcome is called once with unknown_agent after the first non-empty roster, and never after cleanup`.
+2. `applyCrewDeepLink calls onOutcome once with opened when the roster is present`. Inside `onOutcome`, assert that `openAgentProfile` has already been called (the report follows the open).
+3. `deferred: onOutcome is called once with unknown_agent after the first non-empty roster, and never after cleanup`. A deferred `opened` (the agent is in the first non-empty roster) is reported the same way: inside `onOutcome`, `openAgentProfile` has already been called.
 
 ### 6.4 `ui/src/components/profile/__tests__/AgentProfilePanel.escape.ad1308s2.test.tsx` (9)
 
@@ -505,7 +503,7 @@ Harness: slice 1's 6.3 harness (the real `AgentProfilePanel`, heavy tabs mocked,
 8. `an opener removed before close: focus goes to #hxi-conversations when it is rendered`.
 9. `no opener and no #hxi-conversations: focus stays on body and nothing throws`.
 
-### 6.5 `ui/src/navigation/__tests__/hostPaths.ad1308s2.test.tsx` (8, the crossing test)
+### 6.5 `ui/src/navigation/__tests__/hostPaths.ad1308s2.test.tsx` (9, the crossing test)
 
 Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotifications`), `AgentProfilePanel`, `ChatsPanel` and `CrewRosterPanel`, with `installShellHost` installed in `beforeEach` and cleaned up in `afterEach`. Take the notification fixture, the `fetch` stub for the context read and the hydration path from `BridgeNotifications.test.tsx` (locate by grep). Set `window.innerWidth` per case and restore it.
 
@@ -517,6 +515,7 @@ Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotific
 6. `Settings with a draft stays open when a room opens through navigate`.
 7. `Operations Expand at 1440 sets the Work stage and closes the Bridge` (`stations.tsx:154`).
 8. `minimized by the host, the room's conversation keeps its draft and reopens through navigate with the same text`.
+9. `a boot crew link cancelled by a hashchange opens nothing when the roster arrives`. Install the merged effect's call as section 5 Section 2 writes it (`installHashNavigation` with `target: window` and `initial: applyCrewDeepLink(...)`), with the hash `#view=crew&agent=a1` and an empty roster. Set the hash to `#desktop` and dispatch `hashchange`, then seed the roster with `a1`: no room opens and `activeProfileAgent` stays null.
 
 ### 6.6 `ui/src/components/profile/__tests__/AgentProfilePanel.copyLink.ad1308s2.test.tsx` (5)
 
@@ -526,7 +525,7 @@ Harness: the real `IntentSurface` (which mounts `BridgePanel` and `BridgeNotific
 4. `a group room has no Copy link control`.
 5. `an agent id containing desktop has no Copy link control`.
 
-Total: 22 + 14 + 3 + 9 + 8 + 5 = **61**.
+Total: 22 + 14 + 3 + 9 + 9 + 5 = **62**.
 
 ---
 
@@ -553,9 +552,9 @@ Total: 22 + 14 + 3 + 9 + 8 + 5 = **61**.
 The host's closure of the Bridge runs inside step 3's `navigate`, after the room's identity is committed and before `:202`. No observer is listening by then, so nothing cancels.
 
 The mutations that would break this:
-- the host reacting to `notificationNavigation` (mutation 4);
+- the host reacting to `notificationNavigation` (mutation row 4);
 - the host closing the Bridge on a `pending` record;
-- the host writing `notificationNavigation` (mutation 5).
+- the host calling the record's setter, `setNotificationNavigation` (mutation row 24).
 
 Tests 6.5-1 to 6.5-3 and 6.1-21 kill them. `BridgeNotifications.tsx` is **not edited** by 2a.
 
@@ -650,7 +649,7 @@ Run `npm ci` and Playwright only when the orchestrator says the host is free.
 |---|---|---|---|---|
 | **M0** drift (fail closed) | None changed. Checks below. | All hold | 15 calls |
 | **M1** pure core | New: `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts`, tests 6.1, 6.2, 6.3. Changed: `navigation/destinations.ts`. | `npx vitest run src/navigation src/components/ui/__tests__ src/deepLinkView.test.ts` and `npx tsc -b` | green; slice 1's `destinations.ad1308.test.ts` unchanged and green | 80 calls |
-| **M2** wiring | Changed: `App.tsx`. | `npx vitest run src/__tests__/App.bf710.test.tsx src/__tests__/Artifact.ad1074c.test.tsx src/navigation` and `npx tsc -b` | green, 0 pin edits | 40 calls |
+| **M2** wiring | Changed: `App.tsx` (slice 1's crew effect at `:99` replaced by the merged effect, then the host and sync effects; section 5). | `npx vitest run src/__tests__/App.bf710.test.tsx src/__tests__/Artifact.ad1074c.test.tsx src/navigation` and `npx tsc -b` | green, 0 pin edits | 40 calls |
 | **M3** room, layers, anchor | Changed: `profile/AgentProfilePanel.tsx`, `profile/ProfileChatTab.tsx`, `profile/CallMenu.tsx`, `profile/CrewAvatarPopout.tsx`, `IntentSurface.tsx`, `profile/__tests__/AgentProfilePanel.focus.ad1308.test.tsx` (5.5 row 1). New: tests 6.4, 6.5, 6.6. | `npx vitest run src/components/profile src/__tests__/AgentProfilePanel src/__tests__/ProfileChatTab src/__tests__/CrewAvatarPopout src/components/chats src/components/bridge src/__tests__/IntentSurface. src/__tests__/CrewRoster src/components/__tests__/CrewRosterPanel src/components/settings src/navigation src/components/ui src/audio/__tests__/voice.balancedEnd.test.tsx src/__tests__/liveToolProgress.shells.test.tsx` and `npx tsc -b` | green; the only pin edit is 5.5 row 1 | 140 calls |
 | **M4** browser | New: `ui/playwright.ad1308s2.config.ts`, `ui/vite.ad1308s2.config.ts`, `ui/e2e/ad1308s2-host.spec.ts`. Changed: `e2e/ad1308-crew-room.spec.ts` (5.5 row 2), `e2e/conversation-viewport.spec.ts` (5.5 row 3). | `npx playwright test -c playwright.ad1308s2.config.ts`; then `-c playwright.ad1308.config.ts`, `-c playwright.issue1369.config.ts`, `-c playwright.ad1202.config.ts`, `-c playwright.ad1207.config.ts`; then `npm run build` once in the build worktree | all green, except the issue-1369 baseline test's known F35a failure at `conversation-viewport.spec.ts:387` (5.5); escapes and browser errors empty; the build writes only the worktree's `ui/dist` | 130 calls |
 | **M5** audit, mutations, trackers | Changed: `PROGRESS.md`, `DECISIONS.md`; the ledger regenerated with `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py`, then `... --check` | the mutation table against the M4 tree; the section audit | every mutant killed or explained; every row evidenced | 90 calls |
@@ -659,7 +658,7 @@ Run `npm ci` and Playwright only when the orchestrator says the host is free.
 1. The merges are known: 1a `54505c33` (#2036), slice 1 `fc3a7d3c` (#2038), 1b `bdf03fbe` (#2041). This contract was verified at `1dda87fb`; confirm it is an ancestor of `HEAD` (`git merge-base --is-ancestor 1dda87fb HEAD`).
 2. Run `git diff --stat 1dda87fb HEAD --` on the 2a files and what they consume: `App.tsx`, `IntentSurface.tsx`, `profile/AgentProfilePanel.tsx`, `profile/ProfileChatTab.tsx`, `profile/CallMenu.tsx`, `profile/CrewAvatarPopout.tsx`, `navigation/destinations.ts`, `navigation/navigate.ts`, `components/ui/overlay.ts`, `components/ui/IconButton.tsx`, `store/useStore.ts`, `store/useSettingsStore.ts`, `bridge/BridgeNotifications.tsx`, the three files of 5.5, `e2e/_helpers.ts`, `ui/package.json` and `ui/package-lock.json` (BF-1037 changed the lock at `cf87ede8`, before `1dda87fb`). It must be empty or line shifts only. `BridgeNotifications.tsx`'s order at the open must still be `setChatThread` (`:200`), `navigate` (`:201`), `setNotificationNavigation` (`:202-208`).
 3. Grep each row of 4.7 in the tree. Read `overlay.ts`'s Escape branch (`:105-110`), and confirm that it checks `defaultPrevented` and reads `closeOnEscape` at event time. Run `npx vitest run src/components/ui/__tests__/overlay.test.tsx src/navigation/__tests__/destinations.ad1308.test.ts`.
-4. Re-anchor by grep: the room lifecycle block (`AgentProfilePanel.tsx:379-385`), `App.tsx`'s crew effect (`:99`), the Crew pill (`IntentSurface.tsx:1021-1024`), the two `ProfileChatTab` listeners (`:685-694`, `:706-715`) and `CallMenu.tsx:76`.
+4. Re-anchor by grep: the room lifecycle block (`AgentProfilePanel.tsx:379-385`), `App.tsx`'s crew effect (`:99`, the line M2 replaces with the merged effect), the Crew pill (`IntentSurface.tsx:1021-1024`), the two `ProfileChatTab` listeners (`:685-694`, `:706-715`) and `CallMenu.tsx:76`.
 
 **Stop rule.** Stop and return to the Architect on any of these: a 4.7 interface that differs, a content change beyond line shifts, a failing check-3 test, or an `overlay.ts` that ignores `defaultPrevented` or freezes `closeOnEscape` at mount. Line shifts alone are re-anchored.
 
@@ -676,7 +675,7 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 | 1 | `host.ts` | the "exactly one opened" guard removed (act on any count) | 6.1-6 |
 | 2 | `host.ts` | the draft exception removed | 6.1-7, 6.5-6 |
 | 3 | `host.ts` | the meeting exception removed | 6.1-9 |
-| 4 | `host.ts` | the Bridge closes when `notificationNavigation` becomes non-null | 6.5-1, 6.5-2, 6.1-21 |
+| 4 | `host.ts` | the Bridge closes when `notificationNavigation` becomes non-null | 6.5-1, 6.5-2, 6.1-21(iii) |
 | 5 | `host.ts` | the room is closed with `closeAgentProfile` instead of minimized | 6.1-20, 6.5-8 |
 | 6 | `host.ts` | `<` changed to `<=` for the width threshold | 6.1-12 |
 | 7 | `host.ts` | the Bridge always in the slot | 6.1-10, 6.5-2, spec 2 (w1440) |
@@ -685,7 +684,7 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 | 10 | `roomUrl.ts` | `crewHash` turns bare `desktop` into `desktop=` | 6.2-2, spec 4 |
 | 11 | `roomUrl.ts` | the sync strips at install | 6.2-9, slice 1 spec 2 (the boot link disappears before it opens) |
 | 12 | `roomUrl.ts` | `pushState` instead of `replaceState` | 6.2-10 (the fake records the method) |
-| 13 | `roomUrl.ts` | the F15 filter removed | 6.2-7, 6.6-5 |
+| 13 | `roomUrl.ts` | the F15 filter removed | 6.2-7, 6.6-5; the well-formedness check removed fails 6.2-7's `'a\uD800'` assertion |
 | 14 | `destinations.ts` | `onOutcome` called twice on the deferred path | 6.3-3 |
 | 15 | `ProfileChatTab.tsx` | the mic listener back in the bubble phase | 6.4-3 |
 | 16 | `CallMenu.tsx` | `preventDefault` dropped | 6.4-4 |
@@ -695,7 +694,11 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 | 20 | `AgentProfilePanel.tsx` | "Link copied" set before the write resolves | 6.6-2 |
 | 21 | `clipboard.ts` | returns `true` when `navigator.clipboard` is missing | 6.6-1 |
 | 22 | `App.tsx` | the host effect removed | spec 1, spec 2 |
-| 23 | `App.tsx` | the `hashchange` effect removed | spec 5 |
+| 23 | `App.tsx` | the merged `hashchange` effect removed | spec 5, slice 1 spec 2 (the merged effect also owns the boot crew link) |
+| 24 | `host.ts` | the host calls `setNotificationNavigation` | 6.1-21(i) |
+| 25 | `roomUrl.ts` | `installHashNavigation` ignores `initial` | 6.2-13, 6.5-9 |
+| 26 | `roomUrl.ts` | `crewHash` compares the raw key (no decode) | 6.2-3, 6.2-4 (the encoded-key cases) |
+| 27 | `host.ts` | the room's identity built from the agent alone (`viewOf` drops the thread) | 6.1-20 (`openGroupChatThread('a1', 't1')` leaves the roster open) |
 
 ---
 
@@ -705,6 +708,7 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 |---|---|---|
 | 1 pure core | M1 | 6.1, 6.2, 6.3, `tsc -b` |
 | 2 wiring | M2 | `App.bf710` unchanged, specs 1, 2, 4 and 5 |
+| 2 merged crew-link effect (one owner; the boot cleanup is `initial`; before the host and sync effects) | M2 | 6.2-13, 6.5-9, slice 1 spec 2, spec 5 |
 | 3 Escape layers | M3 | 6.4, spec 3 |
 | 3 focus anchor | M3 | 6.4-8, 6.4-9, spec 1 |
 | 3 Copy link | M3 | 6.6, spec 6 |
@@ -743,7 +747,7 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 
 - *Scope.* `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/clipboard.ts` (new); `App.tsx`, the crew room, three in-room Escape listeners, the avatar window, the Crew pill's id. Contract `prompts/ad-1308-s2a-one-place-at-a-time.md` (2b: `prompts/ad-1308-s2b-the-navigation-band.md`).
 - *S2-D1/D2.* The host is a pure table over the existing open flags, installed once by `App`; one slot of six surfaces, the Bridge joining below 800 px; Settings with a draft and a room in a call are exempt.
-- *S2-D5.* The #1373 order holds by construction: the host reacts only to committed opens and never writes the navigation record.
+- *S2-D5.* The #1373 order holds by construction: the host reacts only to committed opens; the host itself calls no record setter; the room actions it calls clear the record as they always have.
 - *S2-D6.* Escape is innermost-first: in-room document listeners run in the capture phase and mark the key handled.
 - *S2-D8/D9.* The crew room's address is written with `replaceState`; a room link is an identity, copied only with browser confirmation.
 - *S2-D12.* Versioned presentation keys: `probos.<surface>.<name>.v<N>`, validated JSON, additive migration, reset never touches user content; first built by slice 3's layout migration.
@@ -844,8 +848,9 @@ Record the base tree and each file's sha256. If a later candidate's files match,
 | F27 | Three components hand-roll clipboard writes. `copyText` now exists. | `ArtifactViewer.tsx:114-124`, `workstation/CodeWorkstation.tsx:205-208`, `bridge/ConnectPhoneCard.tsx:68-76` | AD-1202 later slice (migrate to `copyText`) |
 | F28 | `ConnectPhoneCard` reports "copied" when `navigator.clipboard` is undefined: `await undefined` succeeds, so `setCopied(true)` runs. | `bridge/ConnectPhoneCard.tsx:70-71` | a BF (honesty defect; small) |
 | F29 | Group rooms have no link. A `room` reference opens as given, so a stale thread id would open an empty room. | S1-D2; S2-D10 | AD-1308 slice 3 |
+| F59 | The cleanup of `applyCrewDeepLink`'s deferred path is not re-checked after the open. Injected-only: nothing calls the cleanup re-entrantly (the merged effect calls it once, on the first `hashchange` or the unmount). | `destinations.ts:114-116` (the deferred microtask, `phase === 'decided'`); the M1 Diff Reviewer, 2026-12-04 | AD-1308 slice 3 |
 
-These rows are filed on #2034 as written above and stay so. At `1dda87fb`, F24's anchors read `ProfileChatTab.tsx:953-955,2448-2449` and `AgentProfilePanel.tsx:702-725`, and F25's "Ship's Records have no Escape" does not hold: `KnowledgeBrowserPanel.tsx:67-73` closes on a window Escape, unchanged since `b4e3e196` (section 25b). No new follow-up is needed; a later one is numbered F59 or higher.
+Rows F22 to F29 are filed on #2034 as written above and stay so; F59 is added by section 25c and is not yet filed. At `1dda87fb`, F24's anchors read `ProfileChatTab.tsx:953-955,2448-2449` and `AgentProfilePanel.tsx:702-725`, and F25's "Ship's Records have no Escape" does not hold: `KnowledgeBrowserPanel.tsx:67-73` closes on a window Escape, unchanged since `b4e3e196` (section 25b). A later follow-up is numbered F60 or higher.
 
 ---
 
@@ -886,6 +891,7 @@ Date used for the overdue checks: **2026-12-02**.
 | R3 | `conversation-viewport.spec.ts` has steps beyond `:281` that assume two slot surfaces coexist | Statically, every other Crew-pill activation follows a room close (`:916`, `:1084-1088`, `:1128`, `:1358-1366`, `:1499-1517`). M4 runs it; the baseline test stops at its known F35a failure (`:387`), so its later steps are unreached until F35a is repaired. Any other failure is a finding: stop and return. |
 | R4 | Escape closing the room while the Captain types may surprise him | The draft is kept (spec 3). S2-D6 can be narrowed to "not from the composer" in one line if he asks. |
 | R5 | Screen readers and touch were not tested | Stated as not claimed. |
+| R6 | `applyCrewDeepLink`'s deferred cleanup is not re-checked after the open (F59) | Injected-only: nothing calls the cleanup re-entrantly; the merged effect calls it once. |
 
 ---
 
@@ -993,6 +999,25 @@ rg '"zustand"|"react":' ui/package.json         zustand ^5.0.0; react ^19.0.0
   HOLDS: yes
 ```
 
+### Evidence for the M1-review amendments (2026-12-04, read at `1dda87fb`)
+
+```text
+rg "useEffect\(\(\) => applyCrewDeepLink" ui/src/App.tsx
+  99:  useEffect(() => applyCrewDeepLink(window.location.hash, { store: useStore }), []);   (the line M2 replaces)
+rg "return \(" ui/src/__tests__/App.bf710.test.tsx
+  62:  const start = source.search(/return \(\r?\n/);   (arrow-form effects do not match)
+rg "meeting_active" ui/src/components (non-test)
+  ProfileChatTab.tsx:954   !!(activeThreadId && (...)?.meeting_active)
+  ProfileChatTab.tsx:964   return !!( resolvedThreadId && (...)?.meeting_active
+  GroupChatHeader.tsx:54   const meetingActive = !!(thread.metadata ...)?.meeting_active;
+rg "notificationNavigation: null" ui/src/store/useStore.ts
+  1907, 1918 (openAgentProfile / openGroupChatThread), 1928 (closeAgentProfile), 2254 (minimizeAgentProfile)
+rg '"lib"' ui/tsconfig.json
+  5:    "lib": ["ES2020", "DOM", "DOM.Iterable"],   (isWellFormed() is ES2024, not typed)
+rg "\bF59\b|\bF6[0-9]\b" prompts/; gh issue view 2034 --comments
+  only this contract's "F59 or higher" line; #2034 names none   (F59 is free)
+```
+
 ---
 
 ## 25a. Drift table
@@ -1050,7 +1075,7 @@ Read at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` with Read, Grep, Glob and `gi
 | `navigation/navigate.ts` (slice 1) | prompt 4.2 | `:5-7`, as specified | none |
 | `AgentProfilePanel.tsx` (slice 1) | lifecycle from the prompt; `return null :366`; glyph `:664-666`; Minimize `:671`; Minimize/Close `:671-694`; `visionError :699`; root z 27 `:411` | lifecycle `:368-385` (`closeOnEscape: false` `:384`); `return null :387`; root `div` from `:419` with `onKeyDown :423` and `z.room :436`; title-bar group `:493`; glyph `:695-697`; Minimize `:702-713`; Close `:714-725`; `visionError :730`; `CrewAvatarPopout` inside the root `:811`; clamp `:150-153` | 4.5 anchors only; none |
 | `ProfileChatTab.tsx` (slice 1) | mic `:682-689`, screen `:703-710`, `meetingActive :950-952`, `CallMenu :2445-2446` | `:685-692`, `:706-713`, `:953-955`, `:2448-2449` (+3); the SEARCH text of section 3 is unchanged | none |
-| `App.tsx` (slice 1) | legacy reader `:92-94`; crew effect from the prompt; `AgentProfilePanel :121`; badge slot `:154-156` | `:93-95`; crew effect `:99`, exactly as 4.7 quoted; `:126`; roster `:129`; badge slot `:159-161`; type-to-focus `:55-68` | none |
+| `App.tsx` (slice 1) | legacy reader `:92-94`; crew effect from the prompt; `AgentProfilePanel :121`; badge slot `:154-156` | `:93-95`; crew effect `:99`, exactly as 4.7 quoted; `:126`; roster `:129`; badge slot `:159-161`; type-to-focus `:55-68` | none at the merge; since 25c, M2 replaces the `:99` effect with the merged one |
 | `IntentSurface.tsx` (1a, slice 1) | toggle `:1000`; pill `:1032-1053`, button `:1033-1036` | `BridgeLauncher :1006-1010` (toggle `:1009`); `BridgePanel :1013`; `ViewSwitcher :1016`; pill `{!active && (` `:1020`, button `:1021-1024`, position `:1026`, word `Crew :1039` | none |
 | `bridge/BridgeLauncher.tsx`, `BridgePanel.tsx` (1a; 1b changed comments only) | from the 1a prompt; Bridge style `:366-375` | `BRIDGE_PANEL_ID :4`; panel `id :345`, `closedSurfaceProps(open) :350`; fixed, 380 px, `maxWidth: '100vw'` `:352-355`; the Bridge's own `fallbackFocus` to the launcher `:303` | spec 2 gains a palette note; none |
 | `components/ui/overlay.ts`, `IconButton.tsx` (1a) | 1a prompt 4.7, 4.4 | as 4.7 now states | none; M0 still reads the hook |
@@ -1132,12 +1157,31 @@ Read at `1dda87fb9e7037a41ab2a3dc4d5b8a0c20383b7f` with Read, Grep, Glob and `gi
 
 **Orchestration text.** Sections 16 and 21 now point to `.github/agents/orchestrator.agent.md` for the gate (full while the selected gate is not in effect), the PR body's gate label and kind, and `scripts/nightly_status.py --check-merge` before the merge; sections 17, 18 and 26 copy no gate rule.
 
+### 25c. Amendments after the M1 review (2026-12-04)
+
+The M1 candidate was reviewed (gpt-6.1-sol, not ready); the Architect decided Q1 to Q6 and the orchestrator A1 to A8. No milestone, other test count, other mutation row or filed follow-up changed.
+
+1. S2-D5 (section 3) and the DECISIONS text (section 17): "never writes `notificationNavigation`" -> "the host itself calls no record setter; the room actions it calls clear the record as they always have" (Q1). 4.1's installer row and section 26 item 3 say the same.
+2. S2-D5's pins: "Test 6.5 and mutations 4 and 5" -> "Tests 6.5 and 6.1-21 and mutation rows 4 and 24"; section 8: "mutation 4"/"mutation 5" -> "mutation row 4" and "row 24" (Q1, A5).
+3. 6.1-21: retitled; pins (i) no `setNotificationNavigation` call, (ii) the record cleared only by the room's minimize, (iii) a pending record closes nothing, at 390 and 1440, seeded with a non-null record (Q1).
+4. 4.1 `roomMeetingActive`: `=== true` -> truthiness, with the three call-control anchors; 6.1-19 adds `1` and `"false"` (Q3, A4).
+5. 4.2 `crewHash` key rule: raw lowercased -> percent-decoded, then lowercased; 6.2-3 and 6.2-4 add encoded-key cases (Q4).
+6. 4.2 `isLinkableCrewId`: adds well-formed UTF-16 (lone-surrogate regex); 6.2-7 adds `'a\uD800'` (Q5).
+7. 4.2 `installHashNavigation`: gains `initial?: () => void`, the starting value of `cleanup`; 6.2-13 asserts it runs before the first apply and on teardown (Q2).
+8. Section 5 Section 2 (M2): the slice 1 SEARCH/REPLACE and the three added effects -> one merged effect in place of `App.tsx:99`, then the host and sync effects; the legacy `applyDeepLinkView` boot call unchanged. 4.7, M0 check 4, the M2 row of section 13 and 25b's `App.tsx` row say so (Q2, A8).
+9. 6.1-20: adds the real `openGroupChatThread('a1', 't1')` step after a two-open `setState` (A1).
+10. 6.2-10: direct `writeHash` cases for `'#'` and `''` (A3). 6.3-2 and 6.3-3: inside `onOutcome`, `openAgentProfile` was already called (A2).
+11. 6.5: 8 -> 9 cases, adding 6.5-9 (a boot link cancelled by a `hashchange`); the slice 61 -> 62 Vitest cases (header and 6 total) (Q2, A6).
+12. Section 14: row 4 kills on 6.1-21(iii); row 13 notes 6.2-7's lone-surrogate assertion; row 23 also kills on slice 1 spec 2; new rows 24 (`setNotificationNavigation` called), 25 (`initial` ignored), 26 (raw key), 27 (room identity from the agent alone) (Q1, Q2, Q4, Q5, A1).
+13. Section 15: an audit line for the merged effect. Section 22: F59 (the deferred path's cleanup not re-checked after the open). Section 24: R6 (Q2, Q6).
+14. Section 25: evidence for the `App.tsx:99` replacement, the truthiness anchors, the record-clearing actions, the ES2020 `lib` and F59's number.
+
 ---
 
 ## 26. Execution instructions (the highest-risk constraints, restated)
 
 1. Start after M0 passes; 1a, slice 1 and 1b have merged (`54505c33`, `fc3a7d3c`, `bdf03fbe`). On drift beyond line shifts, stop.
 2. Do not edit `BridgeNotifications.tsx`, `stations.tsx`, `deepLinkView.ts` or `entryRoute.ts`.
-3. The host calls only the seven close actions of 4.1. It never writes `notificationNavigation`, `activeThreadId`, `chatThreads` or drafts.
+3. The host calls only the seven close actions of 4.1. It calls no record setter and itself writes no `activeThreadId`, `chatThreads` or drafts; `minimizeAgentProfile` clears the record as it always has (S2-D5).
 4. Edit no existing assertion except the three in 5.5. A red existing test is a finding: return it.
 5. Run browser specs only through the isolated configs. Never touch `D:\ProbOS\ui\dist`, and never restart the vessel.
