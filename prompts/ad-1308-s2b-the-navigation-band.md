@@ -6,15 +6,16 @@
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 — refreshed against AD-1202 slices 1a and 1b, AD-1308 slice 1 as merged and slice 2a as built (`312ba405`), and given the Captain's rooms direction of 2026-12-04 (S2b-D13, F66): anchors, section 4.8, M0, the M1 gate, the M4 exit, spec 1's size rule, mutation row 1's 2a test, F67 and the orchestration pointers; no other decision, milestone, test count or mutation row changed. Changes listed in section 25b.
 **Amended by:** the HXI-lane orchestrator (GitHub Copilot), 2026-12-04, after 2a merged: the tokens for the merge are filled (`8f306eff`, PR #2052), and four statements the merge made false are updated (the Status and Verified against rows, section 16's first bullet and risk R1). No decision, milestone, test count or mutation row changed.
 **Amended by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04, on the orchestrator's consult (M2 built, before its review): a hearing block anchored in a bottom corner (`bl`, `br`) or taller than the space below it made the clearance push the Bridge's content down by about a viewport height and collapse the quarters to height 0 (computed, probe in the orchestrator's session). Ruling: only a top-corner block is published (S2b-D6), and both consumers share a floor, `MIN_CLEARED_HEIGHT` 120 (S2b-D7, S2b-D8, 4.5); the Bridge reads the window size from state (4.7); 5 new cases (6.3-9, 6.3-10, 6.4-4, 6.5-4, 6.5-5; total 49), mutation rows 17 to 20, section 8 bullets, R6, F68, absence 13.
+**Amended by:** the HXI-lane orchestrator and a Builder (GitHub Copilot, Claude Sonnet 5.5), 2026-12-04 — after the build and its reviews: the interfaces and cases as built (sections 4.1, 4.3, 4.4, 4.7, S2b-D10 and 6), the pre-authorized fixture as applied (5.5), the browser spec as built (section 9), the as-built record (section 13), the mutation tables (section 14), the audit evidence (section 15), the tracking note (section 17), the follow-ups F69 to F71 (section 22), the risk statuses (section 24), absence 3 and a new section 25c that lists these edits. No decision was reversed. The cases rose from 49 to 52.
 
 | | |
 |---|---|
 | Issue | #1363 (AD-1308), program #1360. The PR says `Refs #1363.` and closes nothing (slice 3 remains). |
-| Status | **Unblocked: AD-1308 slice 2a has merged** (`prompts/ad-1308-s2a-one-place-at-a-time.md`; merge `8f306eff`, PR #2052). Its predecessors have merged: AD-1202 slice 1a (`54505c33`), AD-1308 slice 1 (`fc3a7d3c`) and AD-1202 slice 1b (`bdf03fbe`). M0 fails closed and first checks that 2a is in the tree. |
+| Status | **Built and reviewed in the pull request that adds this file; AD-1308 slice 2a had merged** (`prompts/ad-1308-s2a-one-place-at-a-time.md`; merge `8f306eff`, PR #2052). Its predecessors have merged: AD-1202 slice 1a (`54505c33`), AD-1308 slice 1 (`fc3a7d3c`) and AD-1202 slice 1b (`bdf03fbe`). M0 fails closed and first checks that 2a is in the tree. |
 | Verified against | Re-verified 2026-12-04 at `312ba405` (`refs/review/hxi2a-m4-r4`, 2a's final tree on `feat/ad-1308-s2a-20261203`), with 1a at `54505c33`, slice 1 at `fc3a7d3c` and 1b at `bdf03fbe`; 2a then merged as `8f306eff` (PR #2052), and the `ui/` tree of that merge equals the `ui/` tree of `312ba405`. `git diff --stat 1dda87fb origin/main -- ui` was empty before that merge, so every `ui/` anchor outside 2a's files is main's. Every anchor is read from the built tree; each one that moved is in section 25b. First drafted at `b4e3e196db78e53abbb07233a68c34218100e87e`. |
 | Decisions | Recorded once, in 2a section 3: S2-D14 (taxonomy) and S2-D15 (first run, keyboard), unchanged in 2a as built (2a contract `:119-126`); S2b-D2 refines S2-D15's fold (Conversations stays outside **Navigate**). 2b-only decisions are in section 3 below, with the rooms mapping in S2b-D13. |
 | Numbering | No new number. AD ceiling **AD-1419** (`scripts/ad_ceiling.py`, re-run 2026-12-04, GitHub issue titles: 1658 issues, not truncated; next free AD-1420). No BF. |
-| Estimated tests | **49 new Vitest cases** in 8 new files. **0 changed assertions** in existing tests. **1 isolated Playwright spec**: 6 tests x 3 viewports. One pre-authorized fixture addition to `conversation-viewport.spec.ts`, applied only on the condition in 5.5. |
+| Estimated tests | **52 new Vitest cases** in 8 new files. **0 changed assertions** in existing tests. **1 isolated Playwright spec**: 6 tests x 3 viewports. One fixture addition to `conversation-viewport.spec.ts` (two lines), pre-authorized by 5.5 and applied in M4 (see 5.5, as applied). |
 | Scope | UI only. No backend contract, dependency, store field, CSS file or `localStorage` key. |
 
 ---
@@ -92,7 +93,7 @@ Heavier designs rejected:
 | S2b-D7 | **The Bridge's scroll area gets `marginTop = max(0, block.bottom + 8 - headerBottom)`** when the Bridge is open and the block overlaps its horizontal span. Otherwise 0. It is also 0 when less than `MIN_CLEARED_HEIGHT` (120) would remain between `block.bottom + 8` and the viewport's bottom; the block then overlaps as before 2b. The span and the floor use the window size read on mount and on `resize`. | The block stays on top, and the Bridge's first section header and its Expand control are no longer under it. The scroll area itself starts lower, so nothing scrolls under the block. The floor keeps a block with no maximum height (its rows follow the operator's `hearing.crew_allowlist`) from leaving the Bridge no content. |
 | S2b-D8 | **The room's top is at least `block.bottom + 8` when the block overlaps the room horizontally and at least `MIN_CLEARED_HEIGHT` (120) of viewport remains below that line.** Height then shrinks to fit. Otherwise, and with no block, placement is byte-identical to today. | Settles F16 without moving the privacy indicator, and keeps #1369's pins (they publish no block). The same floor as D7: a room of height 0 is open but invisible. |
 | S2b-D9 | **Docked Ward Room and docked Personnel start at `TOP_BAND_BOTTOM`** (40) instead of 0. | B3-5. These are full-height side panels. Floating and maximized modes are unchanged (`WardRoomPanel.windowmode.test.tsx:48`, `CrewPersonnelConsole.test.tsx:79` pin floating `top: 80px`). |
-| S2b-D10 | **The roster.** Chips become `Button` with `aria-pressed`. Rows become `Button` (`width: '100%'`, `textAlign: 'left'`, the same padding and hover), disabled when the entry has no `agentId`. Close becomes `IconButton label="Close crew roster"`. Each keeps its visible text and styles. | F14. A keyboard path from Crew to a room. |
+| S2b-D10 | **The roster.** Chips become `Button` with `aria-pressed`. Rows become `Button` (`width: '100%'`, `textAlign: 'left'`, the same padding and hover), disabled when the entry has no `agentId`. Close becomes `IconButton label="Close crew roster"`. Each keeps its visible text and styles. A row's inner layout elements are `span`s, because a native `<button>` may hold phrasing content only (M3 review round 1); the roster's close adds no `textAlign`. | F14. A keyboard path from Crew to a room. |
 | S2b-D11 | **Room chrome.** Minimize and Close become `IconButton` (`label` the existing `aria-label`, `title` kept: tests use `getByTitle('Close', { exact: true })`). The tabs become `Button` with their existing style. Lessons controls are not touched. | F17. The F13 Lessons controls move to the AD-1202 Dialog slice together with F6, so `LessonRecordings.tsx` is changed once. This revises S1-D9. |
 | S2b-D12 | **The commercial badge slot moves from `App.tsx` into the band**, after the stage tabs, still mounted unconditionally. | It renders `null` in OSS. AD-944 requires it to stay mounted. In the band it can never overlap another control. |
 | S2b-D13 | **The labels and the rooms** (the Captain's direction of 2026-12-04 on #1363, comment 7403115566: the vessel is made of rooms). The five labels stay as S2-D14 set them; each maps to the direction's table as follows: | The direction asks that 2b say how its labels map to the rooms, and that the crew room be called **quarters** where a label is needed. It does not ask for new labels, and every room it lists that has no HXI surface today is a candidate destination (F66), not 2b work. |
@@ -122,7 +123,7 @@ export type ShipDestinationId = 'crew' | 'conversations' | 'work' | 'knowledge' 
 export interface ShipDestination {
   id: ShipDestinationId;
   label: string;                               // 'Crew' | 'Conversations' | 'Work' | 'Knowledge' | 'Settings'
-  isCurrent(main: HXIState, settings: SettingsState): boolean;
+  isCurrent(main: HXIState, settings: Pick<SettingsState, 'open'>): boolean;   // the band subscribes to settings.open only
   open(deps: { store: StoreHook; settings: SettingsHook }): void;
 }
 export const SHIP_DESTINATIONS: readonly ShipDestination[];   // in that order
@@ -150,28 +151,31 @@ export const TOP_BAND_BOTTOM = 40;
 
 ```ts
 export const SHIP_NAV_WIDE_MIN = 900;
-export function ShipNav(): React.JSX.Element;
+export const ShipNav: React.MemoExoticComponent<() => React.JSX.Element>;
 ```
 
 - **Root.** `<nav aria-label="Ship navigation" data-testid="ship-nav">` with style `position: 'fixed', top: 12, left: 12, zIndex: z.launcher, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap', maxWidth: 'calc(100vw - 120px)'`. The 120 px clears the launcher at `right: 12`.
-- **The viewport width.** `innerWidth`, read on mount and on `resize`, in the pattern of `AgentProfilePanel.tsx:148-153`. `SHIP_NAV_WIDE_MIN` (900) is independent of 2a's `BRIDGE_SIDE_BY_SIDE_MIN_WIDTH` (800, `navigation/host.ts:31`), which the host reads per store notification; 2b neither reads nor changes it.
+- **The viewport width.** `innerWidth`, read on mount and on `resize`, in the pattern of `AgentProfilePanel.tsx:148-153`. `SHIP_NAV_WIDE_MIN` (900) is independent of 2a's `BRIDGE_SIDE_BY_SIDE_MIN_WIDTH` (800, `navigation/host.ts:31`), which the host reads per store notification; 2b neither reads nor changes it. A non-finite `innerWidth` reads as 0.
+- **Subscriptions and the stage fallback.** The band is `memo`. It subscribes to `useSettingsStore((s) => s.open)`, to the main store through a selector that returns the ids of the current destinations as one string, and through one that tells whether the stage is off the canvas, so a parent render or an unrelated settings or store change does not re-render it (M1 review round 1). It calls `useStageFallback()` (4.4) itself: below `SHIP_NAV_WIDE_MIN` the stage tabs are folded into a list that is mounted only while it is open, and the Kanban-to-Work fallback must not depend on that list (M1 review round 1).
 - **Item style.** `Button` with the pill's look: `padding: '4px 10px'`, `borderRadius: 12`, `border: '1px solid rgba(240,176,96,0.35)'`, `background: 'rgba(20,22,30,0.85)'`, `fontFamily: font.mono`, `fontSize: 11`, `fontWeight: 600`, `letterSpacing: 0.5`. The colour is `color.amber` when current, else `color.text`.
 - **Conversations item.** It carries `id={CONVERSATIONS_LAUNCHER_ID}` (2a, `navigation/host.ts:34`; the room's `fallbackFocus` reads it, `AgentProfilePanel.tsx:391`) and `data-testid="crew-collab-pill"`, and `title="Conversations: 1:1 and group conversations with the crew"` (S2b-D13: rooms are places, not conversations). It keeps the pill's people glyph before the word (`IntentSurface.tsx:1036-1040`). It is rendered at every width and during global chat, so 2a's focus fallback always finds it.
 - **Wide form.** The five items, then `<ViewSwitcher placement="inline" />`, then `<CommercialOverlayBadge />`.
 - **Narrow form.**
   - The Conversations item, then `Disclosure` (label "Navigate", `ChevronDown` glyph, `expanded`, `controls={listId}`), then the badge.
   - When expanded, a `<ul id={listId}>` at `position: 'absolute', top: 'calc(100% + 4px)', left: 0`, with the band's panel colours and `minWidth: 180`. One `<li>` per remaining destination, each a full-width `Button`. Off the canvas, a final `<li>` holds a "View" label and `<ViewSwitcher placement="list" />`.
-- **Selection.** Each item runs `open({ store: useStore, settings: useSettingsStore })`, then closes the list. The band closes nothing itself: 2a's host (installed by `App.tsx:106-108`) applies the one-at-a-time rule to the flag the item set, through the store's own close actions (S2-D2, S2-D3). It writes no hash; when its open minimizes a crew member's quarters, 2a's address sync removes the crew keys (S2-D8), as for any other opener.
+- **Selection.** Each item runs `open({ store: useStore, settings: useSettingsStore })`, then closes the list. The band closes nothing itself: 2a's host (installed by `App.tsx:106-108`) applies the one-at-a-time rule to the flag the item set, through the store's own close actions (S2-D2, S2-D3). It writes no hash; when its open minimizes a crew member's quarters, 2a's address sync removes the crew keys (S2-D8), as for any other opener. A stage tab chosen in the list also closes it (`ViewSwitcher`'s `onSelect`), and so does a `resize` to `SHIP_NAV_WIDE_MIN` or wider.
 - **Escape and outside clicks.** S2b-D4. The list's `pointerdown` listener lives on `document`, only while the list is open, and is removed on close.
 
 ### 4.4 `ViewSwitcher.tsx` (prop added)
 
-`export function ViewSwitcher({ placement = 'fixed' }: { placement?: 'fixed' | 'inline' | 'list' } = {})`:
+`export function ViewSwitcher({ placement = 'fixed', onSelect }: { placement?: 'fixed' | 'inline' | 'list'; onSelect?: () => void } = {})`:
 - `fixed` keeps today's root style byte for byte.
 - `inline` drops `position`, `top`, `left` and `zIndex`.
 - `list` also sets `flexDirection: 'column'`.
+- `onSelect` runs after a tab has set the stage.
+- `export function useStageFallback(): void` holds the Kanban-to-Work fallback effect (it was `ViewSwitcher.tsx:15-19`), exported so that the band can run it while the tabs are not mounted. The effect re-reads the live store (`useStore.getState()`) before it writes, and writes `{ mainViewer: 'work' }` only if the stage is still `kanban` with no builds: the band's call and a mounted switcher's call can both run in one commit, and the second finds the first's write and writes nothing (case 6.2-14; the object form is what `ViewSwitcher.bf604.test.tsx:54` asserts).
 
-The tabs, their styles, the fallback effect (`:15-19`) and `return null` on canvas are unchanged. `ComponentRendering.test.tsx:102-131` and `ViewSwitcher.bf604.test.tsx` use the default and pass unchanged.
+The tabs, their styles and `return null` on canvas are unchanged; the fallback effect moved into `useStageFallback`. `ComponentRendering.test.tsx:102-131` and `ViewSwitcher.bf604.test.tsx` use the default and pass unchanged.
 
 ### 4.5 `ui/src/components/ui/indicatorInset.ts` (new)
 
@@ -209,8 +213,8 @@ export function placeRoom(input: {
 
 ### 4.7 Other changes
 
-- **`HearingStatus.tsx`.** Add a `ref` on the region `div` (`:175`). Above its first `return`, add a `useLayoutEffect` with no dependency array. It publishes the region's rect when the ref is set and `corner` is `tl` or `tr`, and `null` otherwise, and installs a `ResizeObserver` (when defined) and a `window` `resize` listener. On unmount it publishes `null`. No style and no placement change.
-- **`BridgePanel.tsx`.** A `ref` on the header `div` (`:374`), and `headerBottom` read in a layout effect keyed on `open` and the indicator. The panel keeps the window size in state, `useState(() => ({ w: window.innerWidth, h: window.innerHeight }))`, updated by a `window` `resize` listener in an effect, as `AgentProfilePanel.tsx:148-153` does. The scroll `div` (`:422`) gains `marginTop: open ? clearanceBelow(indicator, { left: vw.w - Math.min(380, vw.w), right: vw.w, bottom: vw.h }, headerBottom) : 0`. The effect's cleanup is written `return () => window.removeEventListener(...)`, never `return (` followed by a newline. Nothing else changes, and the first JSX `return (` followed by a newline is still `BridgeSection`'s (`:48`; `App.bf710.test.tsx:62`). The file is also scanned by `convertedAreas.guard.test.ts:14`: the ref and the style add no form tag, no `onClick` on a passive tag and no `role="button"`. 1b's two comment hunks in this file (`:143-148` in `StationActionRow`, `:218-221` in `ApprovalRow`) are not touched (section 16).
+- **`HearingStatus.tsx`.** Add a `ref` on the region `div` (`:175` in 2a's code; `:197` as built). Above its first `return`, add a `useLayoutEffect` with no dependency array. It publishes the region's rect when the ref is set and `corner` is `tl` or `tr`, and `null` otherwise, and installs a `ResizeObserver` (when defined) and a `window` `resize` listener. On unmount it publishes `null`. The unmount publication is its own mount-only layout effect, so that a re-render's cleanup does not publish `null` and notify every subscriber twice. No style and no placement change.
+- **`BridgePanel.tsx`.** A `ref` on the header `div` (`:374` in 2a's code; `:397` as built), and `headerBottom` read in a layout effect keyed on `open` and the indicator. A mount-only effect also observes the header with a `ResizeObserver` (when one exists, so not in jsdom) and re-reads `headerBottom` when the header's size changes (a "Mark all read" control appearing, the header wrapping at a narrow or zoomed window; M2 review round 1; case 6.5-6). The header and the scroll `div` carry `data-testid="bridge-header"` and `data-testid="bridge-scroll"`. The panel keeps the window size in state, `useState(() => ({ w: window.innerWidth, h: window.innerHeight }))`, updated by a `window` `resize` listener in an effect, as `AgentProfilePanel.tsx:148-153` does (`:151-156` as built). The scroll `div` (`:422` in 2a's code; `:445` as built) gains `marginTop: open ? clearanceBelow(indicator, { left: vw.w - Math.min(380, vw.w), right: vw.w, bottom: vw.h }, headerBottom) : 0`. The effect's cleanup is written `return () => window.removeEventListener(...)`, never `return (` followed by a newline. Nothing else changes, and the first JSX `return (` followed by a newline is still `BridgeSection`'s (`:48` in 2a's code, `:49` as built; `App.bf710.test.tsx:62`). The file is also scanned by `convertedAreas.guard.test.ts:14`: the ref and the style add no form tag, no `onClick` on a passive tag and no `role="button"`. 1b's two comment hunks in this file (`:143-148` in `StationActionRow` and `:218-221` in `ApprovalRow` in 2a's code; `:144-149` and `:219-222` as built) are not touched (section 16).
 - **`IntentSurface.tsx`.** Remove `<ViewSwitcher />` with its comment (`:1016-1017`) and the Crew pill block (`:1019-1043`). Render `<ShipNav />` in their place. Remove the now-unused `ViewSwitcher` import (`:31`) and `CONVERSATIONS_LAUNCHER_ID` import (`:8`), which moves to `ShipNav.tsx`.
 - **`App.tsx`.** Remove the badge wrapper (`:167-172`, the AD-944 comment `:167-169`) and its import (`:28`). Move the AD-944 comment into `ShipNav.tsx`. 2a's three effects (`:100-110`) are unchanged.
 - **`WardRoomPanel.tsx:254`** and **`CrewPersonnelConsole.tsx:190`.** `top: 0` becomes `top: TOP_BAND_BOTTOM` in the docked branch only.
@@ -276,6 +280,8 @@ Section 9.
 - **Remedy.** Add the exact fixture `GET /api/hearing/state` → `{ "agents": [], "input": null }` to that spec's fixture table, with the comment `// AD-1308 S2b: keep this spec independent of the hearing block (as AD-1202 1a D14); the room now clears the block when it is shown.` Then rerun.
 - **Anything else** is a finding: stop.
 
+**As applied (M4, 2026-12-04).** The condition's first half held. The first `issue1369` run on the M4 tree failed 8 FullApp `oversized-saved` cases, at 390, 768, 1440 and 1920, at the profile-geometry assertion (`:1481`, "profile restores preferred size within viewport"); the rerun that changed only the fixture passed them, which shows that the unanswered hearing read was what failed them. The condition's second half, that the trace shows the hearing problem panel, was not inspected for this record. The condition's words "at a narrow stage" held, since cases failed at 390 and 768 px; they also failed at 1440 and 1920, and a fixture is not applied per stage, so the one fixture serves all four widths. The fixture was added verbatim, with its comment, to the fixture table `viewportFixtures` (+2/-0). With it `issue1369` fails only its known baseline test, the pinned denied-key list (`:387`; #2034 F35a); that test builds its own table, so it still denies `GET /api/hearing/state`, as it did in the first run. F33 (the spec's missing hearing-state fixture) is therefore fixed for the tests that use `viewportFixtures` and not for the baseline test or the MobileShell test (`:472`), which keep their own tables. One Compact 1920 case of the same file also timed out once in that first run (R8, section 24). It did not recur in the two runs on the final code (7.6 s and 7.7 s); the cause of the one timeout was not found.
+
 ---
 
 ## 6. Vitest tests (named cases)
@@ -289,22 +295,24 @@ Section 9.
 5. `isCurrent reflects each surface's own flag, and work only on the work stage`.
 6. `no destination calls more than one action`.
 
-### 6.2 `components/shell/__tests__/ShipNav.ad1308s2b.test.tsx` (12)
+### 6.2 `components/shell/__tests__/ShipNav.ad1308s2b.test.tsx` (14)
 
 Set `innerWidth` per case and restore it.
 
 1. `at 1440 a nav landmark named Ship navigation holds five buttons, in order`.
 2. `the Conversations button has id hxi-conversations and data-testid crew-collab-pill, and opens Chats`.
 3. `the open destination has aria-current=page and the others none`.
-4. `at 390 only Conversations and Navigate show; Navigate has aria-expanded=false`.
+4. `at 390 only Conversations and Navigate show; Navigate has aria-expanded=false` (then a round trip through 1440: a list opened at 390 does not come back when the band narrows again).
 5. `Navigate expands a list (aria-controls points at it) holding Crew, Work, Knowledge and Settings`.
 6. `choosing Crew from the list opens the roster and closes the list`.
 7. `Escape in the list closes it and focuses Navigate; the event is defaultPrevented`.
 8. `a pointerdown outside the band closes the list`.
 9. `off the canvas at 1440 the stage tabs render inside the nav, after the five items, and not fixed`.
-10. `off the canvas at 390 the stage tabs render inside the list under View`.
-11. `the badge slot renders inside the nav exactly once` (`vi.mock` `CommercialOverlayBadge` to a marker).
+10. `off the canvas at 390 the stage tabs render inside the list under View` (choosing WORK there sets the stage and closes the list).
+11. `the badge slot renders inside the nav exactly once, and App no longer mounts it` (`vi.mock` `CommercialOverlayBadge` to a marker; `App.tsx` is read with `?raw` and must not name `CommercialOverlayBadge`).
 12. `rendered inside IntentSurface, the band stays visible while the intent surface is active` (focus the input).
+13. `the Kanban fallback still runs while Navigate is closed`.
+14. `the Kanban fallback writes once when the band and a mounted switcher both see the builds go`.
 
 ### 6.3 `components/profile/__tests__/roomPlacement.ad1308s2b.test.ts` (10, pure; also `clearanceBelow`)
 
@@ -328,19 +336,20 @@ The setup of `HearingStatus.test.tsx`, with `getBoundingClientRect` stubbed on t
 3. `unmount publishes null`.
 4. `a block in a bottom corner publishes null, and moving it between a top and a bottom corner clears and restores the rect` (render at `bl` gives null; set `tr` gives the rect; set `br` gives null).
 
-### 6.5 `components/__tests__/BridgePanel.clearance.ad1308s2b.test.tsx` (5)
+### 6.5 `components/__tests__/BridgePanel.clearance.ad1308s2b.test.tsx` (6)
 
 1. `open with a published block overlapping the right edge: the scroll area's marginTop is block.bottom + 8 - headerBottom` (header rect stubbed).
 2. `no block: marginTop is 0`.
 3. `closed: marginTop is 0`.
 4. `a block that would leave less than MIN_CLEARED_HEIGHT below it leaves marginTop 0` (block bottom `innerHeight - 128 + 1` gives `0px`; `innerHeight - 128` gives `bottom + 8 - headerBottom`).
 5. `a window resize re-reads the Bridge's span` (block 8..388; at `innerWidth` 1024 gives `0px`; stub 600 and dispatch `resize` gives `96 + 8 - headerBottom`).
+6. `a header resize re-measures its bottom (ResizeObserver)` (a fake `ResizeObserver` observes the header; changing the stubbed header bottom and running its callback moves `marginTop`; unmount disconnects).
 
 ### 6.6 `components/__tests__/CrewRosterPanel.keyboard.ad1308s2b.test.tsx` (6)
 
 1. `filter chips are buttons with aria-pressed; ALL is pressed initially`.
 2. `Enter on a department chip filters the list and presses that chip`.
-3. `crew rows are buttons named by their callsign`.
+3. `crew rows are buttons named by their callsign`; no row holds a div.
 4. `Enter on a row opens that crew member's room (activeProfileAgent)`.
 5. `a manifest entry without agentId renders a disabled row`.
 6. `the roster's close is a button named Close crew roster and closes it`.
@@ -357,7 +366,7 @@ The setup of `HearingStatus.test.tsx`, with `getBoundingClientRect` stubbed on t
 1. `the docked Ward Room's top is 40px; floating stays 80px`.
 2. `the docked Personnel console's top is 40px`.
 
-Total: 6 + 12 + 10 + 4 + 5 + 6 + 4 + 2 = **49**.
+Total: 6 + 14 + 10 + 4 + 6 + 6 + 4 + 2 = **52**.
 
 ---
 
@@ -404,7 +413,7 @@ Like every isolated spec, it is also discovered by the default `playwright.confi
    - Collect the rects of every button inside `nav[aria-label="Ship navigation"]` and the BRIDGE launcher. No two intersect and each lies inside the viewport. Each of the band's own controls (the destinations, **Navigate** and its list items) and the launcher is at least 24x24. The stage tabs keep `ViewSwitcher`'s raw buttons and styles (4.4: `fontSize: 9`, `padding: '3px 8px'`, no minimum size, `ViewSwitcher.tsx:37-51`); that they reach 24 px is not established, so their sizes are measured and reported, not asserted (F67).
    - At `w1440`, five named items. At `w390` and `w768`, Conversations and Navigate.
    - The band's bottom is at most 40, and the Work Board's first header child starts at or below 40.
-   - Report only: with the corner set to `tl` (`window.__store` cannot reach the camera store, so set `localStorage['probos.camera.indicator_corner'] = '"tl"'` before load), screenshot the open Navigate list.
+   - Report only: with the corner set to `tl` (`window.__store` cannot reach the camera store, so set `localStorage['probos.camera.indicator_corner'] = 'tl'` before load; the store reads the raw string, not JSON), screenshot the open Navigate list.
 2. **`keyboard: from the top of the page to a crew room through Crew`.**
    - Focus `body` and press Tab until focus is inside the nav (at most 3 presses).
    - Open Crew: Enter on it at `w1440`; at narrow widths, Enter on Navigate, then Tab to Crew and Enter.
@@ -422,6 +431,18 @@ Like every isolated spec, it is also discovered by the default `playwright.confi
 6. **`the docked Ward Room starts below the band`.**
    - `window.__store.setState({ wardRoomDisplayMode: 'docked' })`, then open the Ward Room through the palette (the Ward Room station action), with the channel fixtures of 1a's spec.
    - `[data-testid="wardroom-panel"]` has `top` 40 and does not intersect any nav button.
+
+**As built (2026-12-04).** The spec has the six tests above with these titles, run in 3 projects (18 runs). It differs from the text above in these ways.
+- **Config pair.** The pair is 2a's byte for byte except the port variable `PROBOS_AD1308S2B_PORT` (default 5199) and its error text, `testMatch: 'ad1308s2b-band.spec.ts'`, `outputDir: './test-results/ad1308s2b'` and the vite config name in `webServer.command`.
+- **Test 4 uses four hearing entries, not two.** The entries are `Alpha`, `Beta`, `Gamma` and `Delta` (`agent_id` the lowercase callsign). This is a recorded deviation from the two entries above: with two, removing the room's clearance (`const minTop = 0;` in `roomPlacement.ts`) survived at 390, because the room's Close lies below a block 44 to 102 px tall. Four entries make the block 44 to 166 px tall at 390, so an unclamped room's Close sits under it. At 768 and 1440 the block (right edge) and the room (left) never overlap horizontally, so the room's clearance cannot be shown there; the Bridge's can. Test 4 also asserts that the room's Close is at least 24x24, not only that it is hit-testable (M4 review round 1, F2: the hazard table says specs 1 and 4 measure 24 px).
+- **The Bridge assertion waits for the slide-in.** The panel slides in, so it is measured once its left edge has settled at the viewport width minus `min(380, viewport width)`.
+- **The fixture table holds 24 keys.** Eight are 2a's (avatars, the two profiles and their histories, hearing, the recreation game and the crew manifest) and sixteen are added. Each added key was a `deniedHttp` entry of the spec's first run: `GET /api/capability-requests/actionable`, `GET /api/skill-requests?status=pending`, `GET /api/faults?limit=50&offset=0`, `GET /api/wardroom/channels`, `GET /api/wardroom/notifications?agent_id=captain`, `GET /api/wardroom/dms`, `GET /api/wardroom/channels/chan-general/threads?limit=50&sort=recent`, and nine `GET /api/work-items?status=<s>&limit=<n>` keys (`limit=101` for blocked, draft, failed, in_progress, open, review and scheduled; `limit=21` for cancelled and done). `GET /api/hearing/state` answers `{ agents: [], input: null }` except in test 4 and in test 1's report-only step, which answer the four crew entries: a module variable that the fixture reads when the request arrives, set for each test in `beforeEach`. The helper aborts the reads the table does not answer, and the after-hook asserts only the three escape arrays, not that `deniedHttp` is empty (2a's spec is the same); the review's static enumeration found these reads unanswered: `GET /api/config`, `GET /api/system/extensions`, `GET /api/perception/budget`, `GET /api/crew/presence`, `GET /api/voice/health`, `GET /api/lessons/status` and `GET /api/templates`.
+- **Readings where this section was silent.** The Work Board's "first header child" is the `CREW WORK BOARD` span. Test 2 presses Tab until focus is inside the nav, at most three presses (the BRIDGE launcher may come first). At narrow widths the Work stage is entered through the Navigate list.
+- **Report-only values** are an annotation and a file under the test's output folder, not assertions: the stage tabs' sizes, the room and block rects, and the `tl` step of test 1. In that step the indicator is set to the top left, the hearing state answers the four crew entries and the page reloads; the step asserts only its premises (the band is visible; the hearing block is visible, has a size and lies in the left half of the viewport, so the camera store read `tl`), opens Navigate at the narrow widths, and records the block's rect, the list's rect (the band's at 1440), whether they intersect and a screenshot (`tl-corner-navigate-<project>.png`). The plan's example stored `'"tl"'`, which the store does not decode, so the first build reloaded in the default corner and showed no block (M4 review round 1, F1); the repaired step fails at its premise when the quoted form is stored again, at all three widths.
+- **The `tl` measurement (R3, F71).** At 390 and 768 the block (8,44 to 166,166) and the open Navigate list (12,40 to 192,160) intersect, and the screenshot shows the block's rows over the list's items; at 1440 the band (12,12 to 407,36) and the block do not intersect.
+- **Stage-tab sizes (F67).** Measured on the Work stage at 1440: CANVAS 53.7x18.0, SYSTEM 53.7x18.0, WORK 41.8x18.0, BILLS 47.8x18.0; in the narrow Navigate list each tab is 170.0x18.0 (the same values on the final code and in the first run on older code). They are below 24 px high, so F67 stands.
+
+Results: the spec passes 18 of 18 (6 tests in 3 projects) and passed 18 of 18 again as the last run, after the mutants. On the final code `ad1308s2` passes 18, `ad1308` 15, `ad1202` 30 and `ad1207` 4, and `issue1369` passes 70 and fails 1, the known baseline test (`:387`, F35a), in each of two runs; `npm run build` exits 0 (2,737 modules; run before the one-file repair, which `vite build` does not read). `tsc -b` covers `src/` only, so the spec and both configs were type-checked on their own: a temporary tsconfig in a clean export, exit 0, and an injected error was reported, so the check discriminates. The 12 browser mutants are in section 14. The logs of the runs on the final code (the browser configs, the Vitest campaign, the integration runs, the full UI suite and the build) are indexed in #1363 comment 7422343195; the spec's runs before its repair and the standalone type check are not (the comment says so, and the type check has no retained log).
 
 Screenshots of tests 1 and 4 go under `test-results/ad1308s2b/`. They are not committed.
 
@@ -478,6 +499,8 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 | **M4** browser | section 4 | `npx playwright test -c playwright.ad1308s2b.config.ts`; then `-c playwright.ad1308s2.config.ts`, `-c playwright.ad1308.config.ts`, `-c playwright.issue1369.config.ts` (5.5 rule), `-c playwright.ad1202.config.ts`, `-c playwright.ad1207.config.ts`; then `npm run build` in the build worktree | all green, except the issue-1369 baseline test's known failure at `conversation-viewport.spec.ts:387` (#2034 F35a, as 2a's M4), which must be its only failure and fail at `:387`; escapes and errors empty | 130 calls |
 | **M5** audit, mutations, trackers | `PROGRESS.md`, `DECISIONS.md`, the ledger via `scripts/gen_ad_ledger.py` then `--check` | section 14; section 15 | every mutant killed or explained | 80 calls |
 
+**As built (2026-12-04).** M1 is `ffc6f437` (9 paths: `ShipNav.tsx`, `shipDestinations.ts`, `topBand.ts`, `ViewSwitcher.tsx`, `IntentSurface.tsx`, `App.tsx`, `WorkBoard.tsx` and the tests 6.1 and 6.2). M2 is `fcde26e5` (11 paths: `indicatorInset.ts`, `roomPlacement.ts`, `HearingStatus.tsx`, `BridgePanel.tsx`, `AgentProfilePanel.tsx` (placement only), `WardRoomPanel.tsx`, `CrewPersonnelConsole.tsx` and the tests 6.3, 6.4, 6.5 and 6.8). M3 is `7115b98e` (4 paths: `CrewRosterPanel.tsx`, `AgentProfilePanel.tsx` (chrome only) and the tests 6.6 and 6.7). M4 is `276771b4` (the spec, the two configs and the two-line fixture in `conversation-viewport.spec.ts`). The slice edits 23 `ui/` paths after M3 (`git diff --name-only 8f306eff HEAD -- ui`; `AgentProfilePanel.tsx` is touched by M2 and M3) and 27 with M4. Of slice 1b's 22 `ui/` paths (`git diff --name-only 4089fb44 bdf03fbe -- ui`) only `BridgePanel.tsx` is edited. `git diff --name-only 312ba405 8f306eff -- ui` is empty: 2a merged as reviewed. Each milestone was built in a scratch tree stacked on the previous candidate and reviewed once or more before it was committed (rounds: M1 3, M2 2, M3 3, M4 2). The M1 to M3 gates were run on the integrated tree; their figures are in the milestones' commit messages (M1: 30 files / 447 tests and 19 / 189; M2: 113 / 1509 and 11 / 112; M3: 88 / 1045, 19 / 189 and the two other consumers of the panels, 2 / 57; `tsc -b` clean each time) and their logs are indexed in #1363 comment 7422343195.
+
 **M0 checks.**
 1. 2a is in the tree: `git merge-base --is-ancestor 8f306eff HEAD` succeeds, and `ui/src/navigation/host.ts` exports `CONVERSATIONS_LAUNCHER_ID`. If either fails, stop: 2b does not start before 2a merges. This contract was re-verified at `312ba405`, 2a's final reviewed tree; confirm `git diff --stat 312ba405 8f306eff -- ui` is empty (2a merged as reviewed).
 2. Run `git diff --stat 8f306eff HEAD --` over this slice's files and what they consume: `IntentSurface.tsx`, `App.tsx`, `ViewSwitcher.tsx`, `BridgePanel.tsx`, `HearingStatus.tsx`, `AgentProfilePanel.tsx`, `CrewRosterPanel.tsx`, `WardRoomPanel.tsx`, `CrewPersonnelConsole.tsx`, `WorkBoard.tsx`, `navigation/host.ts`, `navigation/roomUrl.ts`, `components/ui/{Button,IconButton,Disclosure,tokens}.ts*`, `e2e/conversation-viewport.spec.ts`, `e2e/ad1308s2-host.spec.ts`, `package*.json`. Only line shifts are allowed.
@@ -498,11 +521,11 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 | 1 | `ShipNav.tsx` | the Conversations item loses its id | 6.2-2, 2a 6.5-1 (`hostPaths.ad1308s2.test.tsx:249`, which renders `IntentSurface`), spec 2, 2a spec 1 (`ad1308s2-host.spec.ts:224`) |
 | 2 | `ShipNav.tsx` | the wide threshold at 0 (always wide) | 6.2-4, spec 1 (`w390` overlap) |
 | 3 | `ShipNav.tsx` | Escape closes the list without `preventDefault` | 6.2-7 |
-| 4 | `ShipNav.tsx` | the `!active` gate restored | 6.2-12, spec 3 |
+| 4 | `IntentSurface.tsx` | the `!active` gate restored around `<ShipNav />` | 6.2-12, spec 3 |
 | 5 | `ShipNav.tsx` | `ViewSwitcher` rendered with the default placement | 6.2-9, spec 1, spec 5 |
 | 6 | `shipDestinations.ts` | `isCurrent` for work ignores the stage | 6.1-5, 6.2-3 |
 | 7 | `indicatorInset.ts` | `clearanceBelow` ignores the horizontal span | 6.3-1, 6.3-7 |
-| 8 | `roomPlacement.ts` | the clearance applied without overlap | 6.3-7, 6.3-6 |
+| 8 | `roomPlacement.ts` | the clearance applied without overlap | 6.3-7 |
 | 9 | `roomPlacement.ts` | the height not shrunk | 6.3-5 |
 | 10 | `HearingStatus.tsx` | never publishes `null` on unmount | 6.4-3 |
 | 11 | `BridgePanel.tsx` | `marginTop` applied while closed | 6.5-3 |
@@ -510,11 +533,102 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 | 13 | `CrewRosterPanel.tsx` | chips without `aria-pressed` | 6.6-1 |
 | 14 | `AgentProfilePanel.tsx` | Close without `title="Close"` | 6.7-1, `AgentProfilePanel.threadKeyed.test.tsx:203` |
 | 15 | `WardRoomPanel.tsx` | docked `top` back to 0 | 6.8-1, spec 6 |
-| 16 | `App.tsx` | the badge wrapper left in place as well | 6.2-11 (mounted twice when `App` renders) or a recorded survival |
+| 16 | `App.tsx` | the badge wrapper left in place as well | 6.2-11 (its `?raw` assertion that `App.tsx` names no `CommercialOverlayBadge`) |
 | 17 | `HearingStatus.tsx` | publishes the rect in every corner | 6.4-4 |
 | 18 | `indicatorInset.ts` | the `MIN_CLEARED_HEIGHT` floor removed | 6.3-9, 6.3-10, 6.5-4 |
 | 19 | `roomPlacement.ts` | `bottom: viewport.h` not passed | 6.3-10 |
 | 20 | `BridgePanel.tsx` | the window size read once, no `resize` listener | 6.5-5 |
+| 21 | `ViewSwitcher.tsx` | the fallback writes without re-reading the live store | 6.2-14 |
+| 22 | `BridgePanel.tsx` | the header observer never observes | 6.5-6 |
+
+Rows 1 to 22 are the plan. The build added the six rows below (campaign ids `r15b`, `r23` to `r27`); the campaign ran 28 rows. One cell of the plan table was corrected after the campaign: as drafted, row 8 named 6.3-6 as well as 6.3-7. The mutant widens the span that `placeRoom` passes to `clearanceBelow` to infinity; 6.3-6 publishes no block, and `clearanceBelow` returns 0 for a null rect whatever the span is, so 6.3-6 cannot fail for it. The campaign's run failed 6.3-7 only, and the cell now names that.
+
+| # | File | Mutant | Must fail |
+|---|---|---|---|
+| 15b | `CrewPersonnelConsole.tsx` | docked `top` back to 0 | 6.8-2 |
+| 23 | `CrewRosterPanel.tsx` | a row without an agent id is not disabled | 6.6-5 |
+| 24 | `CrewRosterPanel.tsx` | the roster's close loses its name | 6.6-6 |
+| 25 | `AgentProfilePanel.tsx` | Minimize without `title="Minimize"` | 6.7-1 |
+| 26 | `AgentProfilePanel.tsx` | the quarters' tabs back to raw buttons | 6.7-3 |
+| 27 | `AgentProfilePanel.tsx` | Close calls minimize | 6.7-4 |
+
+**Campaign of record (2026-12-04).** Run on the slice's final product code in clean exports: the 28 Vitest rows on an export of tree `c0a8204f772e9822ce72bf7440b876b2ff6a021b` (M3's, `7115b98e`; the campaign's row files name their base by the id M3 had before its commit message was amended, and the tree is the same) and the browser rows on the M4 Builder's tree, which is that tree plus the four M4 paths (M4 changes nothing under `ui/src/`, so both runs read the same product code). Every Vitest row is one mutant made of one or more exact-string edits (31 edits in the 28 rows; `r12`, `r16` and `r26` have two) applied to the export, run once with `npx vitest run --maxWorkers=2 --cache=false` over the 19 files of this slice's tests and their neighbours (206 tests; the unmutated baseline passed all of them), and restored and hash-verified afterwards (0 restore failures). The rows are the 22 of the plan table and the six added below it (`15b`, `23` to `27`); all 28 were killed, and the table lists every case that failed. The campaign, with the separate run of 2a's spec 1 against row 1's mutant (below), matched every cell of the plan but one: row 8, whose cell is corrected above. Row 14's plan cell cites the threadKeyed case by its Close lookup (`AgentProfilePanel.threadKeyed.test.tsx:203`) and the table by the case's first line (`:183`); it is the same case.
+
+The 12 browser mutants are the M4 Builder's, run on the repaired spec: each applied to its tree, run with `playwright.ad1308s2b.config.ts` (3 projects, 18 tests, `--workers=1`) through the capped runner, and restored and hash-checked by the Builder (`git hash-object` against the committed blob; every restore matched). The orchestrator checked each of the 13 edits against the committed blobs: each `old` text occurs once, at the line the second table gives. Six mutants are the browser killers the plan names for contract rows 1, 2, 4, 5, 12 and 15; the other six are further mutants of product files. Three results are narrower than a wider reading of the plan: `x01` (row 5) fails specs 1 and 5 at 1440 only, the one project at or above the band's 900 px threshold, where `ShipNav.tsx:123` renders; `x06` (row 2) fails at 390 and 768 only, because the band is wide at 1440 already; and `x04` fails at 390 only, because at 768 and 1440 the room (100 to 520 px from the left) does not meet the hearing block (602 to 760 and 1274 to 1432 px), so its clearance is zero whatever the code says. Row 1's plan cell also names 2a's spec 1 (`ad1308s2-host.spec.ts:224`), which the browser campaign did not run. The orchestrator ran it afterwards, with row 1's edit (`y2`) applied to the M4 Builder's tree, through 2a's `playwright.ad1308s2.config.ts` (3 projects, 18 tests, `--workers=1`, the capped runner, Node 22.23.5): 3 failed and 15 passed. The first test of 2a's spec (`:208`) fails in each of the three projects at `:224` (`expect(#hxi-conversations).toBeFocused()` finds no element) and the other five tests pass in each project, so that cell holds; the file was restored afterwards and its blob hash matched the committed one. The row logs, that run's log, the campaign files, the scripts and their SHA-256 are indexed in #1363 comment 7422343195; none of them is in the repository.
+
+**The 28 Vitest rows.** The killers are every case that failed in the row's run; a dash in the last column: the row's plan names no browser spec and none was run.
+
+| # | Mutant | Vitest killers | Browser killers |
+|---|---|---|---|
+| 1 | `ShipNav.tsx`: the Conversations item loses its id | 6.2-2, 6.2-12, 2a 6.5-1 | `y2`: spec 2 at 390, 768 and 1440 |
+| 2 | `ShipNav.tsx`: the wide threshold at 0 (always wide) | 6.2-4, 6.2-5, 6.2-6, 6.2-7, 6.2-8, 6.2-10, 6.2-12, 6.2-13 | `x06`: specs 1, 2 and 5 at 390 and 768 |
+| 3 | `ShipNav.tsx`: Escape closes the list without preventDefault | 6.2-7 | - |
+| 4 | `IntentSurface.tsx`: the !active gate restored on the band | 6.2-12 | `x02`: specs 3 and 6 at 390, 768 and 1440 |
+| 5 | `ShipNav.tsx`: ViewSwitcher rendered with the default placement | 6.2-9 | `x01`: specs 1 and 5 at 1440 |
+| 6 | `shipDestinations.ts`: isCurrent for work ignores the stage | 6.1-5, 6.2-3 | - |
+| 7 | `indicatorInset.ts`: clearanceBelow ignores the horizontal span | 6.3-1, 6.3-7, 6.5-5 | - |
+| 8 | `roomPlacement.ts`: the clearance applied without overlap (the span is infinite) | 6.3-7 | - |
+| 9 | `roomPlacement.ts`: the height not shrunk | 6.3-5, 6.3-10 | - |
+| 10 | `HearingStatus.tsx`: never publishes null on unmount | 6.4-3 | - |
+| 11 | `BridgePanel.tsx`: marginTop applied while closed | 6.5-3 | - |
+| 12 | `CrewRosterPanel.tsx`: crew rows back to div | 6.6-2, 6.6-3, 6.6-4, 6.6-5 | `x07`: spec 2 at 390, 768 and 1440 |
+| 13 | `CrewRosterPanel.tsx`: chips without aria-pressed | 6.6-1, 6.6-2 | - |
+| 14 | `AgentProfilePanel.tsx`: Close without title="Close" | 6.7-1, AgentProfilePanel.threadKeyed.test.tsx:183 | - |
+| 15 | `WardRoomPanel.tsx`: docked Ward Room top back to 0 | 6.8-1 | `x05`: spec 6 at 390, 768 and 1440 |
+| 15b | `CrewPersonnelConsole.tsx`: docked Personnel console top back to 0 (not in the contract's table) | 6.8-2 | - |
+| 16 | `App.tsx`: the badge wrapper left in place in App as well | 6.2-11 | - |
+| 17 | `HearingStatus.tsx`: publishes the rect in every corner | 6.4-4 | - |
+| 18 | `indicatorInset.ts`: the MIN_CLEARED_HEIGHT floor removed | 6.3-9, 6.3-10, 6.5-4 | - |
+| 19 | `roomPlacement.ts`: bottom: viewport.h not passed | 6.3-10 | - |
+| 20 | `BridgePanel.tsx`: the window size read once, no resize update | 6.5-5 | - |
+| 21 | `ViewSwitcher.tsx`: the fallback writes unguarded (the pre-repair form) | 6.2-14 | - |
+| 22 | `BridgePanel.tsx`: the header observer never observes | 6.5-6 | - |
+| 23 | `CrewRosterPanel.tsx`: a row without an agent id is not disabled | 6.6-5 | - |
+| 24 | `CrewRosterPanel.tsx`: the roster close loses its name | 6.6-6 | - |
+| 25 | `AgentProfilePanel.tsx`: Minimize without title="Minimize" | 6.7-1 | - |
+| 26 | `AgentProfilePanel.tsx`: the quarters' tabs back to raw buttons | 6.7-3 | - |
+| 27 | `AgentProfilePanel.tsx`: Close calls minimizeAgentProfile | 6.7-4, AgentProfilePanel.threadKeyed.test.tsx:183 | - |
+
+Vitest rows: 28; killed: 28; restore failures: 0; total row time: 796 s; peak memory of a row: 774 MB; the unmutated baseline of the same command: exit 0, 206 passed (206).
+
+**The 12 browser mutants** (the M4 Builder's, on the repaired spec; `Row` is the contract row whose plan names the browser killer, a dash: a further mutant of a product file).
+
+| Mutant | Row | File and line | Edit | Fails |
+|---|---|---|---|---|
+| `x01` | 5 | `shell/ShipNav.tsx:123` | ViewSwitcher rendered with the default placement | specs 1 and 5 at 1440 |
+| `x02` | 4 | `IntentSurface.tsx:1016` | the !active gate restored around the band | specs 3 and 6 at 390, 768 and 1440 |
+| `x03` | - | `BridgePanel.tsx:449` | the Bridge's scroll area never clears the block (marginTop 0) | spec 4 at 390, 768 and 1440 |
+| `x04` | - | `profile/roomPlacement.ts:17` | the room's minimum top is 0 (no clearance) | spec 4 at 390 |
+| `x05` | 15 | `wardroom/WardRoomPanel.tsx:256` | the docked Ward Room's top back to 0 | spec 6 at 390, 768 and 1440 |
+| `x06` | 2 | `shell/ShipNav.tsx:17` | the wide threshold at 0 (always wide) | specs 1, 2 and 5 at 390 and 768 |
+| `x07` | 12 | `CrewRosterPanel.tsx:256` | crew rows back to div (two edits, applied together) | spec 2 at 390, 768 and 1440 |
+| `x08` | - | `work/WorkBoard.tsx:78` | the Work Board's tab bar clearance at 0 | spec 1 at 390, 768 and 1440 |
+| `x09` | - | `perception/HearingStatus.tsx:170` | the hearing block never publishes its rect | spec 4 at 390, 768 and 1440 |
+| `y1` | - | `ui/Button.tsx:80` | Button's minimum width and height at 0 | specs 1 and 4 at 390, 768 and 1440 |
+| `y2` | 1 | `shell/ShipNav.tsx:84` | the Conversations item loses its id | spec 2 at 390, 768 and 1440 |
+| `y3` | - | `shell/ShipNav.tsx:131` | Navigate loses aria-controls | specs 1 and 5 at 390 and 768 |
+
+Browser rows: 12 mutants (13 edits; `x07` is two edits applied together); killed: 12. Each `old` text occurs once in the committed blob, at the line given.
+
+**The mutated files**, at `7115b98e` (the git blob id and the SHA-256 of the committed content, `git cat-file blob 7115b98e:<path>`).
+
+| File | git blob | sha256 |
+|---|---|---|
+| `ui/src/App.tsx` | `2783603482703418b2434c0f751b450bb121901d` | `cb01abc4c7d8070590dc4392631cede6be5c9fbe9335b2bb70a0b396f481a3c6` |
+| `ui/src/components/BridgePanel.tsx` | `85fe09950e9276d6364522baf503eb5927b433e3` | `4b0c06d67b6d51658e451a0cb1fbf1ac27838a2b0b1980f4138e15535f1ae786` |
+| `ui/src/components/CrewRosterPanel.tsx` | `a1c171f5731ed4bf54db2d5a8d657c8a3e010da0` | `f6b81fbae055604a9ce84fe23bf975e5c94f8674a26f6e86e5d45c0c828ba3b6` |
+| `ui/src/components/IntentSurface.tsx` | `ef4e9d07337c17cc4863c449312db88fb8ba9c24` | `a39ee84900d8a98e2fa30aeb3b7b7a0a4c36f4fb95b1079117134dae1c24c86b` |
+| `ui/src/components/ViewSwitcher.tsx` | `c4a22aee2eeccdd92c5fb50d1c1fd9413dd6ed0f` | `97d782354cee1c22bcc53be068e9df89fb0e725b30c761d2029cd1e7210dbfd1` |
+| `ui/src/components/perception/HearingStatus.tsx` | `1030bca2e0b7e0df17631fd3227b08c31b413126` | `a966bec6c7a1f3db14efde98c7593daed1d7f3ffbace9b2e6846a7f60c624ddb` |
+| `ui/src/components/personnel/CrewPersonnelConsole.tsx` | `54f3337ca7becc00989074898491d2308cbf181f` | `8b6f817302924fb1f0e63c516d64e83ca8a199f6c06fc7b36fa71fd57ca3b785` |
+| `ui/src/components/profile/AgentProfilePanel.tsx` | `92c9a193947f726b54042590c5008fffa6505b49` | `c4f283437de2ebcd99225d728a55537a816d1d7dd0957da184eeee65e7aa7906` |
+| `ui/src/components/profile/roomPlacement.ts` | `802af52c26953f083991c12df0d0851d10254e94` | `72fae2d5d7649f408b4bc55f0fda527dbe50cae10dce8a1ed2f87a3246d95c19` |
+| `ui/src/components/shell/ShipNav.tsx` | `2644731350ee43f572f9bb960b61bd94c1588ecb` | `1246ec7259332412d3482321731731dbbd8152e9d6869964698ec700d66aa780` |
+| `ui/src/components/ui/Button.tsx` | `580243d04e9afc966b8cef378e44a3389b821c86` | `d3401c0b2be111f0d205515c0cf0bb43e84b982dc3cdc3ea264af70e1289437f` |
+| `ui/src/components/ui/indicatorInset.ts` | `ff5a21145ee776e51a30be9b37a4f1902b24d731` | `64d8626d5e8b3aed572bf441d841420544cf9851de75366bfebe616e27c250d9` |
+| `ui/src/components/wardroom/WardRoomPanel.tsx` | `d361de5ff0d8251f872b7c820afe5ce35cf0fac0` | `6dbd0ff5384236c23f8e37af1194d0f8c0065b40eecd71d02637324d181d73bd` |
+| `ui/src/components/work/WorkBoard.tsx` | `a580aa8b447ff2119c35f5bf1dc41f27f4dd8ef4` | `0dca45f37519859fcac45799fb8637d8604210b9d01d547beca3827af5b89c99` |
+| `ui/src/navigation/shipDestinations.ts` | `9906ddf0fb0b91eee763a137e9a498056f981e40` | `2e8581a36c69ad231b80af83784b342652461109f88ce880771eaf6478ad33ae` |
 
 ---
 
@@ -522,10 +636,10 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 
 | Section | Milestone | Proven by |
 |---|---|---|
-| 1 band | M1 | 6.1, 6.2, specs 1, 3, 5 |
-| 2 clearance | M2 | 6.3, 6.4, 6.5, 6.8, specs 4, 6 |
-| 3 keyboard and chrome | M3 | 6.6, 6.7, spec 2 |
-| 4 browser | M4 | six Playwright runs |
+| 1 band | M1 | 6.1 (6 cases), 6.2 (14), browser specs 1, 3 and 5; mutation rows 1 to 6, 16, 21 |
+| 2 clearance | M2 | 6.3 (10), 6.4 (4), 6.5 (6), 6.8 (2), browser specs 4 and 6; mutation rows 7 to 11, 15, 15b, 17 to 20, 22 |
+| 3 keyboard and chrome | M3 | 6.6 (6), 6.7 (4), browser spec 2; mutation rows 12 to 14, 23 to 27 |
+| 4 browser | M4 | `ad1308s2b-band.spec.ts` (6 tests, 18 runs: specs 1 to 6); the five other browser configs on the final code (`ad1308s2` 18, `ad1308` 15, `ad1202` 30, `ad1207` 4; `issue1369` 70 passed and 1 failed, its known baseline test at `:387`); 12 browser mutants, all killed (section 14) |
 
 ---
 
@@ -539,6 +653,8 @@ Commands and boundaries as 2a section 13: the build worktree only; never `D:\Pro
 ---
 
 ## 17. Tracking
+
+The text of this section is the plan. The entries as built are in `PROGRESS.md` and `DECISIONS.md`; the decisions entry is its own entry (the plan said to append to 2a's entry).
 
 **`PROGRESS.md`:**
 
@@ -628,17 +744,20 @@ Subject without `AD-`/`BF-` and without close, fix or resolve, for example: `HXI
 
 ---
 
-## 22. Follow-ups (continuing 2a's F22 to F29; F30, F31 and F33 are filed on #2034 as written, F32 is #1990 UH-F6; 2a's F59 to F65 are reserved, so new rows start at F66)
+## 22. Follow-ups (continuing 2a's F22 to F29; F30, F31 and F33 are filed on #2034 as written, F32 is #1990 UH-F6; 2a's F59 to F65 are reserved, so new rows start at F66); F66 to F71 are new in 2b and are filed on #2034 after the merge
 
 | # | Finding | Evidence | Owner |
 |---|---|---|---|
 | F30 | Settings is a full view (`inset: 0`, z 30) that covers the band, so navigation is unreachable while it is open (#1363: reachable "during full views") | `settings/SettingsPanel.tsx` (2026-11-28 verification B1 table: z 30, inset 0) | AD-1312 |
 | F31 | A crew room sized to the viewport (#1369 allows `top: 0`) covers the band (z 27 over 25). The Captain can Escape or minimize it. | `AgentProfilePanel.threadKeyed.test.tsx:225,261,283-301` | AD-1308 slice 3 (restored layout) |
 | F32 | When the camera is live, `CameraLiveIndicator` sits at `top: 8, right: 8` (z 999) in the BRIDGE launcher's corner (`top: 12, right: 12`). Not measured. Only the hearing block is published (absence 13), so when hearing shows nothing and a camera or screen is live, those indicators (top 8 to 36 and 44 to 72 at the right) cover the Bridge's Close and the start of its first section, and the top of the quarters. Computed, not measured; true before 2b. | `CameraLiveIndicator.tsx:128-130`; `HearingStatus.tsx:35-39` (comment) | AD-1308 slice 3, needs a browser measure with a camera fixture |
-| F33 | The isolated `conversation-viewport.spec.ts` does not fixture `GET /api/hearing/state`, so a hearing problem panel is part of its screen | absence 3 (four other isolated specs do fixture it) | 2b 5.5 if it bites; otherwise the BF for 1a F1 |
+| F33 | The isolated `conversation-viewport.spec.ts` does not fixture `GET /api/hearing/state`, so a hearing problem panel is part of its screen | absence 3 (four other isolated specs do fixture it) | 2b 5.5 if it bites; otherwise the BF for 1a F1; partly fixed by 2b M4 (5.5, as applied): `viewportFixtures` answers the read, the baseline test (`:72`) and the MobileShell test (`:472`) keep their own tables and do not |
 | F66 | Candidate destinations from the Captain's rooms direction, not built in 2b: the **Ready Room** (the Captain's planning, briefings, reports and decisions; backend only, AD-475, `src/probos/cognitive/ready_room/`), the **department spaces** (Engineering, Sickbay, Science and the others; station content on the Bridge today) and the **Holodeck** (training, trials and onboarding, always disclosed to the crew; backend references only). Each would be a new `DestinationRef` kind, addressed by identity as quarters and Ward Room threads are. | #1363, the Captain's direction of 2026-12-04 (comment 7403115566) and its research comment (recommendations 1, 5, 7 and 8) | AD-1308 slice 3 (destination model) or their own items |
 | F67 | The stage tabs (`ViewSwitcher`'s raw buttons, `fontSize: 9`, `padding: '3px 8px'`) have no 24 px minimum; 2b moves them into the band unchanged, and spec 1 reports their sizes. | `ViewSwitcher.tsx:37-51`; spec 1 | AD-1202 later slice (convert `ViewSwitcher` to `Button`) or AD-1308 slice 3 with F22 |
 | F68 | A hearing block in a bottom corner (`bl`, `br`; Captain-selectable, `useCameraStore.ts:7,121`) is not published, so it still covers the Bridge's last rows and the lower part of the quarters (composer, resize grip), as before 2b. Clearing it needs a bottom inset for both consumers. | `HearingStatus.tsx:32-33`; S2b-D6; computed 2026-12-04 (orchestrator probe, 1440x1000: Bridge `marginTop` 953 and quarters height 0 had the block been published) | AD-1308 slice 3 (layout) or an AD-1202 slice |
+| F69 | A published hearing-block rect whose `bottom` is not finite (a `NaN`) and that overlaps a consumer's span passes `publishIndicatorRect`; the floor comparison in `clearanceBelow` is then false and the clearance stays `NaN`, which reaches the Bridge's `marginTop` and the quarters' `top` and `height` as invalid style values. Injected-only: the one producer publishes `getBoundingClientRect()` values, which are finite. Smallest fix: reject a non-finite rect at publication (degrade to `null`) with a boundary case. | `indicatorInset.ts:15` (`publishIndicatorRect`) and `:42-52` (`clearanceBelow`); `BridgePanel.tsx:450`; `roomPlacement.ts:17`; M2 review round 1 | AD-1308 slice 3 (layout), or the next change that adds a publisher |
+| F70 | The 2b tests that snapshot `localStorage` enumerate it with `Object.keys(localStorage)`; jsdom's Storage proxy leaves out stored names that Storage itself defines (`length`, `getItem`, and so on), so such a key is cleared and not restored. Injected-only: no case stores such a key. Smallest fix: enumerate with `localStorage.length` and `localStorage.key(i)`. | `CrewRosterPanel.keyboard.ad1308s2b.test.tsx:47`, `AgentProfilePanel.chrome.ad1308s2b.test.tsx:76`, `dockedPanels.ad1308s2b.test.tsx:13`; jsdom 29.0.0 `lib/generated/idl/Storage.js:287-300` (`ownKeys`); M3 review round 2 | The next change to those files, or an HXI test-hygiene pass |
+| F71 | With the privacy indicator in the top-left corner (`tl`; Captain-selectable, the default is `tr`) and a hearing block showing, the open Navigate list below 900 px lies under the block: with four hearing entries the block (8,44 to 166,166) intersects the list (12,40 to 192,160) at 390 and 768, and the block's rows are drawn over the list's items; at 1440 the band (12,12 to 407,36) and the block do not intersect. The block stays on top by design (S2b-D6). R3's mitigation, that the list stays reachable by keyboard, was not measured. Fix: open the list clear of a published block, as the Bridge and the room do (`clearanceBelow`), or where the block does not reach. | M4's report-only step (test 1, `report-only-tl-corner.txt`, screenshot `tl-corner-navigate-w390.png`); `HearingStatus.tsx:29-34,41-51,203-206` (the top-left block starts one step below the band, z 999); R3 | AD-1308 slice 3 (layout) or an AD-1202 slice |
 
 ---
 
@@ -663,11 +782,13 @@ Subject without `AD-`/`BF-` and without close, fix or resolve, for example: `HXI
 | # | Risk | Mitigation |
 |---|---|---|
 | R1 | 2a merges differently from its reviewed tree `312ba405` | M0 checks 1 and 2. At the merge (`8f306eff`) the `ui/` tree equals that of `312ba405`; M0 repeats the check. |
-| R2 | Five labels at 900 px do not fit beside the launcher and the stage tabs at some font metric | Spec 1 measures at 1440, and the threshold is one constant. If a run at about 900 px fails, raise `SHIP_NAV_WIDE_MIN` and record why. The spec does not run at 900, so this is a measured risk at the threshold only. |
-| R3 | `tl` indicator over the Navigate list | Report-only screenshot. The block stays on top, and the list stays reachable by keyboard. |
-| R4 | The expanded intent surface grows into the band at 390 px with a long conversation | Spec 3 uses one long line, not a long history. A failure there is a finding. |
+| R2 | Five labels at 900 px do not fit beside the launcher and the stage tabs at some font metric | Spec 1 measures at 1440, and the threshold is one constant. If a run at about 900 px fails, raise `SHIP_NAV_WIDE_MIN` and record why. The spec does not run at 900, so this is a measured risk at the threshold only. Status at the build: M4 ran spec 1 at 390, 768 and 1440 (no overlap); 900 px itself was not measured, as this risk says. |
+| R3 | `tl` indicator over the Navigate list | Report-only screenshot. The block stays on top, and the list stays reachable by keyboard. Status at the build: the report-only step of M4's test 1 measured it with four hearing entries and the indicator at the top left: at 390 and 768 the block (8,44 to 166,166) intersects the open Navigate list (12,40 to 192,160) and its rows are drawn over the list's items; at 1440 the band (12,12 to 407,36) and the block do not intersect. Nothing asserts on it, and the keyboard reach was not measured. Recorded as F71, not fixed. |
+| R4 | The expanded intent surface grows into the band at 390 px with a long conversation | Spec 3 uses one long line, not a long history. A failure there is a finding. Status at the build: spec 3 (one long line) ran at 390, 768 and 1440. |
 | R5 | Screen readers and touch were not tested | Not claimed. |
-| R6 | A bottom-corner block still covers the Bridge's last rows and the quarters' lower part | Not worse than before 2b. F68. |
+| R6 | A bottom-corner block still covers the Bridge's last rows and the quarters' lower part | Not worse than before 2b. F68. Status at the build: unchanged; F68. |
+| R7 | The quarters' chrome test prints 15 `act(...)` warnings (12 blocks) under `--reporter=verbose` | Cosmetic: the existing quarters tests print the same kind (`AgentProfilePanel.threadKeyed.test.tsx` prints 20 in 22 blocks, measured 2026-12-04 with the same reporter); they come from promise completions outside the opening `act`; the runner's default reporter hides them; recorded, not changed (M3 review round 2). |
+| R8 | A Compact 1920 DM case of `conversation-viewport.spec.ts` timed out once (180 s) in M4's first `issue1369` run | Not attributed to 2b: `CompactApp.tsx` imports none of the modules 2b changed, its neighbours ran in 7 to 9 s, and it passed in the next run. It also passed in both runs on the final code (7.6 s and 7.7 s); the cause of the one timeout was not found. |
 
 ---
 
@@ -735,6 +856,7 @@ WebSearch "WAI-ARIA APG disclosure navigation ..."         (sources in section 2
   FOUND: none in conversation-viewport; fixtured by ad1202-bridge-stations:104, ad1202-bridge-shell:143,
          ad1308-crew-room:116, ad1308s2-host:119
   HOLDS: yes (hence F33 and the 5.5 rule)
+  AS BUILT (M4): conversation-viewport.spec.ts now fixtures GET /api/hearing/state (5.5, as applied; the fixture table of viewportFixtures, :725-726 in the M4 candidate); F33 is fixed for the tests that use that table, not for the baseline test (:72) or the MobileShell test (:472), which keep their own.
 4 CLAIM: jsdom setup has no ResizeObserver
   RUN:   rg "ResizeObserver|matchMedia|innerWidth" ui/src/test
   FOUND: none
@@ -828,6 +950,10 @@ Read at `312ba405` (2a's final tree; `git diff --name-status 1dda87fb 312ba405 -
 - 1b's files: only `BridgePanel.tsx`, outside its hunks (section 16). 2a's files: only the parts 2a section 11 leaves to 2b.
 
 **Rooms direction (2026-12-04).** S2b-D13 maps the five labels; "quarters" replaces "crew room" in user-facing text (sections 0, 17, 18, 20, spec 2); the Conversations title no longer calls conversations rooms (4.3); full access is stated under section 3; the candidate rooms are F66; the research row is in section 23. No other decision, milestone, test count or mutation row changed for it.
+
+### 25c. Amendments after the build and its reviews (2026-12-04)
+
+1. Sections 4.1, 4.3, 4.4, 4.7, S2b-D10, 5.5, 6, 9, 13, 14, 15, 17, 22, 24 and 25 (absence 3), the header and the trackers (the orchestrator and a Builder, 2026-12-04, after the M1 review (three rounds: not ready, not ready, ready), the M2 review (two rounds: not ready, ready), the M3 review (three rounds: not ready, not ready, ready) and the M4 review (two rounds: not ready, ready); reviewer gpt-6.1-sol, a different model from the Builders); the review record, with where each result is recorded, is #1363 comment 7422343195. **M1:** the Kanban-to-Work fallback moved into an exported hook the band runs, a stage tab chosen in the list closes it, the band is memoized and subscribes to settings.open only, 6.2-11 reads App.tsx with ?raw (it kills row 16), 6.2-13 and 6.2-14 were added, and a second fallback instance no longer writes twice. **M2:** the Bridge re-measures its header when it resizes (a ResizeObserver; case 6.5-6) and the tests restore their environment; a non-finite published bottom is recorded as F69. **M3:** the rows' layout elements are spans (a native button holds phrasing content only), the roster close lost an unrequested textAlign (a size finding), and the Object.keys(localStorage) snapshot is recorded as F70. **M4:** round 1 (not ready; size findings 1) found: F1 (P2) the report-only `tl` step stored the quoted `'"tl"'` of the plan, which the camera store does not decode, so the page reloaded in the default corner, and test 1's hearing state was empty, so no block was measured; F2 (P2) the room's Close was asserted only as hit-testable, not as 24x24; F3 (P3) test 4's four hearing entries against the plan's two (recorded in section 9, no code change); F4 (P3) two overstated comments; F5 (P3, size) two unused members of the spec's `AppState`. The repair (one file) stores `tl`, answers the four-entry hearing state in the step, makes the step fail at its premise when the quoted form is stored again, asserts the Close at 24x24, corrects the comments and deletes the two members; round 2 (the delta): ready, size findings 0. The plan's `tl` bullet now says what was built, and test 4's four hearing entries against the plan's two are recorded in the as-built list of section 9 (the plan's bullet keeps its two); what the step measured is R3's status and F71 (sections 24 and 22). Size findings for 2b: 2 (M3 round 1, the roster close's `textAlign`; M4 round 1, the two unused members), each deleted inside the repair its round already required.
 
 ---
 
