@@ -2,23 +2,24 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 (amendment c4amend1: the R0 ruling of consult c4r0; section 19)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04 (amendment c4r1: R1 red at C4c; `libharfbuzz-subset0` joins C4c; section 19)
 
 **File in the repository:** `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`. Item **F16** of #1905, as ruled in consult `c4alerts` (#1905 comment 7413074307; F3 ticked, F16 open in the issue body).
 **Owning issue:** #1905. **Number:** none (an item of BF-1008's follow-up; no AD or BF is allocated). Commit and pull-request text say `Refs #1905` and use no release word: `fix`, `close`, `resolve` never appear, even inside another word (`fixture`, `prefix`, `closed`, `closure`), and no path holding those letters is named there.
 **Base:** `main` `94c11fc540538f7ee6a39c725f42d9dd2ee9fe74` (the merge of #2046, C3). Every SEARCH below was read there. The orchestrator's oracle applies each block at the real base; a SEARCH that does not match exactly once is a hard stop.
-**Status:** C4a-1 built and committed (`bd42eb90`, 25 tests, its mutation campaign done); R0, R0x, A0 and W-A recorded (section 7). The rest is ready to build, in this order. Two batches:
+**Status:** C4a-1 built and committed (`bd42eb90`, 25 tests, its mutation campaign done); R0, R0x, A0 and W-A recorded (section 7). C4c's first commit (`530e1f8a`, P-9 only) ran R1-pin red; it is re-created with P-15 and H1 (c4r1, section 19). The rest is ready to build, in this order. Two batches:
 
 | Batch | Slice | Commit(s) | What |
 |---|---|---|---|
 | 1 | **C4a-1** | one (done) | The workflow, the smoke script, the slow test calling it, the guard tests, the docs pointers, the chromadb ignore rule and its guard; pins unchanged (the control). |
-| 1 | **C4c** | one | WeasyPrint 70.0 (a major). First pin slice: the old pins cannot render a PDF (R0, D7). |
+| 1 | **C4c** | one | WeasyPrint 70.0 (a major), and `libharfbuzz-subset0` in the Dockerfile's WeasyPrint apt group (P-15: 70.0 logs a warning without it, R1-pin). First pin slice: the old pins cannot render a PDF (R0, D7). |
 | 1 | **C4a-2** | one | The minor and patch group: markdown 3.8.1, jinja2 3.1.6, requests 2.33.0. |
 | 1 | **C4b** | one | Pillow 13.0.0 (a major). |
 | 1 | tracking | one | `PROGRESS.md`, `DECISIONS.md`, the ledger pair. One broad gate, one pull request. |
 | 2 | **C4d** | one, plus tracking | lxml 6.1.0 (a major), after batch 1 merges. Its own gate and pull request. |
 
 **Estimated tests** (collected, on the Windows host where Docker is absent):
-- `tests/test_bf1008_c4_cowork_image.py` (new): **25** after C4a-1, **26** after C4c, **29** after C4a-2, **30** after C4b, **31** after C4d.
+- `tests/test_bf1008_c4_cowork_image.py` (new): **25** after C4a-1, **27** after C4c (F1 and H1), **30** after C4a-2, **31** after C4b, **32** after C4d.
 - `tests/test_bf1008_dependabot_config.py`: **+9** (C4a-1); one assertion changed in place.
 - `tests/test_ad815d_cowork_base.py`: **+5** (C4a-1); the slow test is renamed and still skips here.
 
@@ -41,7 +42,7 @@
 | D1 | **A permanent workflow, `.github/workflows/cowork-image.yml`** (consult Q2 (a)). It builds the image on a GitHub-hosted `ubuntu-latest` runner and runs `docker/cowork-base/smoke/cowork_smoke.py` inside it the way production runs a command: `docker run --rm --network none`, through tini and `cowork-entrypoint` (which installs nothing when `/workspace/requirements.txt`, `/workspace/scratch/requirements.txt` and `PROBOS_PIP_EXTRAS` are absent, `cowork-entrypoint.sh:34-53`, then `exec "$@"`, `:65`), with only the script's directory mounted read-only. The script is mounted, never `COPY`ed, so the image under test is the image a TaskSession gets. Triggers: `pull_request` to main and `push` to `main` or `scratch/cowork-image/**`, both path-filtered to `docker/cowork-base/**`, the workflow file and `tests/test_ad815d_cowork_base.py`; and `workflow_dispatch`. Token `contents: read`; no secret; no uv; one action (`actions/checkout@v7`, the tag every workflow here uses) with `persist-credentials: false`; no `${{ }}` expression in any `run`. Job limit 30 min, build step 20, smoke 5. |
 | D2 | **One smoke script, two callers.** The workflow and the slow test both run it, so the check is defined once. Module level imports only the standard library (the host's tests import it); each check imports what it uses. **N = 17 checks**, fixed by the contract: `pip_check`, `pins_installed`, `imports`, `pillow_roundtrip`, `docx_picture`, `pptx_picture`, `openpyxl_image`, `pandas_excel`, `weasyprint_pdf`, `reportlab_image`, `lxml_xpath`, `bs4_lxml`, `jinja2_render`, `markdown_convert`, `yaml_roundtrip`, `requests_prepare`, `httpx_request`. **N is pinned in three places that must agree:** the script's `CHECKS` registry, the test file's `EXPECTED_CHECKS` (which asserts the names, their order and `len == 17`), and the workflow's last step (`test "$last" = "cowork-smoke: 17/17 checks passed"`); a test asserts the workflow's number equals `len(CHECKS)`. Changing N changes all three in one commit. |
 | D3 | **What "green" means.** The job succeeded **and** its last step saw `cowork-smoke: 17/17 checks passed` as the smoke's last line. A green aggregate alone is not a pass. A warning is printed (`WARN`) and is not a failure; a WeasyPrint log record at WARNING or above *is* a failure of `weasyprint_pdf` ("failed to load image" is such a record). |
-| D4 | **One probe, never counted: `chromium_launch`.** It launches Playwright's Chromium headless, sets a page's content and reads it back, and prints `PROBE chromium_launch: ok` or `failed: ...`. Blind spot found while drafting (section 18): `python -m playwright install chromium` runs as root (`Dockerfile:50`, before `USER probos` at `:52`). **Confirmed by R0** (section 7): `PROBE chromium_launch: failed: Error: BrowserType.launch: Executable doesn't exist at /home/probos/.cache/ms-playwright/chromium-1134/chrome-linux/chrome`. Production reaches it: `src/probos/task_sessions/browser.py:93` calls `p.chromium.launch(headless=True)` in this container, so a headless TaskSession browser task fails in a rebuilt image. Filed as **F17 on #1905** (consult c4r0 Q3, made a checklist item because the discovery budget is spent; section 19). It is **not repaired in C4**: C4 keeps the image layers fixed so each slice's run is comparable. The probe stays a probe here. |
+| D4 | **One probe, never counted: `chromium_launch`.** It launches Playwright's Chromium headless, sets a page's content and reads it back, and prints `PROBE chromium_launch: ok` or `failed: ...`. Blind spot found while drafting (section 18): `python -m playwright install chromium` runs as root (`Dockerfile:50`, before `USER probos` at `:52`). **Confirmed by R0** (section 7): `PROBE chromium_launch: failed: Error: BrowserType.launch: Executable doesn't exist at /home/probos/.cache/ms-playwright/chromium-1134/chrome-linux/chrome`. Production reaches it: `src/probos/task_sessions/browser.py:93` calls `p.chromium.launch(headless=True)` in this container, so a headless TaskSession browser task fails in a rebuilt image. Filed as **F17 on #1905** (consult c4r0 Q3, made a checklist item because the discovery budget is spent; section 19). It is **not repaired in C4**: C4 keeps the image layers fixed so each slice's run is comparable. The probe stays a probe here. **One exception, ruled at R1 (c4r1):** C4c adds `libharfbuzz-subset0` to the WeasyPrint apt group (P-15), because WeasyPrint 70.0 logs a WARNING without it (R1-pin, section 7). It lands in the first pin slice, so R1, R2, R3 and R4 all run on the same layers and stay comparable with each other; only R0, the recorded red control on the old pins, ran without it. No other layer changes in C4. |
 | D5 | **The slow test runs the script, and skips on GitHub Actions** unless `COWORK_SMOKE=1`. Reason: `cowork-image.yml` is the CI lane for the image, and a shard's 180 s per-test limit (`pyproject.toml:190`) is shorter than a build. Locally (Docker present) it runs, with `@pytest.mark.timeout(1260)` (its own 900 s build and 300 s smoke). The skip predicate becomes a function with five planted cases. This narrows consult Q3's "the slow test calling the script" only in where it runs, not in what it runs. |
 | D6 | **Evidence before each pin moves: scratch runs** (section 7, the F12 shape). For each slice the orchestrator pushes a `scratch/cowork-image/c4-<run>` branch: one commit on `origin/main` that copies **only** the workflow file and `docker/cowork-base/` from the slice's commit (no `tests/`, `src/` or tracker change, so the gate receipt that governs pushing work does not apply to it, as for F12-R1). The run reads the image built from exactly the slice's `docker/cowork-base` tree (the build context) and its workflow; the record proves the tree equality with `git rev-parse`. **R0, the control, comes first: C4a-1 on the current pins.** Then **R0x**, a red witness (one planted failing import), then one run per pin slice. A ci.yml, docs.yml or ml-path.yml run cannot start from these pushes (their push triggers name only `main`: section 17). |
 | D7 | **One major per slice** (`orchestrator.agent.md:95`); work in progress three slices (`:93`), so lxml is batch 2. Each slice is tested by its run on the cohort as merged so far; a slice whose run is red is dropped from its batch (the next slice is rebased and re-run) and its log goes to the Architect, except C4c (section 7, R1). **C4c is the first pin slice because the old pins cannot render a PDF (R0).** #1905 stays open until every slice has merged. |
@@ -59,6 +60,8 @@
 - Repairing the Chromium path inside C4 (D4, confirmed by R0): it changes a layer under every slice's evidence; F17 on #1905.
 - Keeping the old order and judging R0 to R2 at 16/17 (consult c4r0, option B): no run before Pillow 13 and WeasyPrint 70 were stacked could test the Pillow-to-WeasyPrint image path (`document.write_pdf()` raises first), and a second fault in `weasyprint_pdf` would hide behind the first exception.
 - Pinning `pydyf==0.11.0` to turn R0 green: it changes the control's tree, so R0 would no longer test the current pins, and adds a pin the next slice removes.
+- Letting `weasyprint_pdf` tolerate the `Using fontTools instead of HarfBuzz-Subset` record (consult c4r1, option B): it changes an assertion to make a run pass (section 4), narrows D3's "no WARNING from weasyprint" to "no WARNING but one", and leaves the image on the subsetting path WeasyPrint says it will stop supporting.
+- The HarfBuzz-Subset library as its own slice before C4c (c4r1, option C): its run alone is red (62.3 still fails with the `AttributeError`), so the first green run is still the pin and the library together; a smaller diff per commit is the only gain.
 
 ## 3. Operation order and commits
 
@@ -72,12 +75,12 @@ Batch 1 runs C4a-1, C4c, C4a-2, C4b, tracking (T1) in that order on one branch f
 | C4a-1 | Builder | **Done** (`bd42eb90`): N-1, N-2, N-3 (sections 5.1-5.3); P-1 to P-6 (5.4.1). 25 in the new file. Mutation rows M0-M27a, all killed (section 19). |
 | R0, R0x | Orchestrator | **Done** (section 7). R0, the control, is **recorded red by one named defect** (16/17, `weasyprint_pdf`); R0x failed 15/17 as the red witness should. No re-run unless a C4a-1 review repair touches `docker/cowork-base/` or the workflow. |
 | W-A | Orchestrator | **Done** 2026-12-04 14:12Z: variant **W1** (section 7). |
-| C4c | Builder | P-9 (5.4.2); introduces `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}` and test F1 (5.3). **26** in the new file. Row M32. Then **R1**. |
-| C4a-2 | Builder | P-7 (5.4.3) and the `markdown`, `jinja2`, `requests` rows. **29**. Rows M28-M30. Then **R2**. |
-| C4b | Builder | P-8 (5.4.4) and the `pillow` row. **30**. Row M31. Then **R3**. |
+| C4c | Builder | P-9 and P-15 (5.4.2); introduces `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}`, test F1, `HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1 (5.3). **27** in the new file. Rows M32, M34. Then **R1**: the tree-equality check against R1b first (section 7); a run only if it fails. |
+| C4a-2 | Builder | P-7 (5.4.3) and the `markdown`, `jinja2`, `requests` rows. **30**. Rows M28-M30. Then **R2**. |
+| C4b | Builder | P-8 (5.4.4) and the `pillow` row. **31**. Row M31. Then **R3**. |
 | T1 | Builder | P-10, P-11 (trackers, variant W1, the evidence comment's id left as `<id>` for the orchestrator); regenerate the ledger pair (section 11). |
 | G1 | Orchestrator | Merge `origin/main`, preflight, the broad gate, the pull request, its CI (section 10). |
-| C4d | Builder | Batch 2, on `main` after batch 1 merges: P-12 (5.4.5) and the `lxml` row (**31**); row M33; then **R4**; then P-13, P-14, the ledger pair; gate G2; pull request. |
+| C4d | Builder | Batch 2, on `main` after batch 1 merges: P-12 (5.4.5) and the `lxml` row (**32**); row M33; then **R4**; then P-13, P-14, the ledger pair; gate G2; pull request. |
 
 ## 4. Builder: may and may not
 
@@ -85,7 +88,7 @@ Batch 1 runs C4a-1, C4c, C4a-2, C4b, tracking (T1) in that order on one branch f
 
 **May not:**
 - push anything, create a `scratch/` branch, or run a workflow (the evidence runs are the orchestrator's);
-- change the Dockerfile beyond P-1 (no layer, base image, user or Chromium change), `cowork-entrypoint.sh`, any cohort pin beyond its slice's line, `ci.yml`, `docs.yml`, `ml-path.yml`, `tests/test_bf1008_c2_ci_workflows.py`, `tests/test_bf1008_c3_pinned_installs.py`, `uv.lock`, `pyproject.toml` or anything under `src/`;
+- change the Dockerfile beyond P-1 and P-15 (no other layer, package, base image, user or Chromium change; P-15's line is byte-for-byte R1b's, with no comment added, so the slice's `docker/cowork-base` tree can equal R1b's), `cowork-entrypoint.sh`, any cohort pin beyond its slice's line, `ci.yml`, `docs.yml`, `ml-path.yml`, `tests/test_bf1008_c2_ci_workflows.py`, `tests/test_bf1008_c3_pinned_installs.py`, `uv.lock`, `pyproject.toml` or anything under `src/`;
 - change `EXPECTED_CHECKS`, N, a check's assertion, a `FIRST_PATCHED` value or a planted case to make a test or a run pass; a mismatch is a hard stop;
 - edit `docs/development/open-ads-report.md` or `ad-ledger-snapshot.json` by hand;
 - commit a mutant, a `.mutbak`, or any file outside the slice's list.
@@ -551,7 +554,7 @@ if __name__ == "__main__":
 
 ### 5.3 N-3: `tests/test_bf1008_c4_cowork_image.py` (new, C4a-1; F1 and its rows added in C4c, C4a-2, C4b, C4d)
 
-Module docstring: what it guards (the workflow's shape and security, the smoke's registry and runner, the docs pointers, the pin floors), that nothing here needs Docker, and the run line `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py -q -n 0`. Constants:
+Module docstring: what it guards (the workflow's shape and security, the smoke's registry and runner, the docs pointers, the pin floors; from C4c also the image's HarfBuzz-Subset package), that nothing here needs Docker, and the run line `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py -q -n 0`. Constants:
 
 ```python
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -573,7 +576,13 @@ SMOKE_RUN = [
 # The first patched version of the open alerts on docker/cowork-base/requirements.txt, read 2026-12-04 13:18Z
 # (#1905 C4). Each pin slice adds its package; a pin below its floor reopens alerts.
 FIRST_PATCHED = {"weasyprint": "70.0"}
+# WeasyPrint 70.0 logs a WARNING and subsets fonts with fontTools when this library is absent (#1905 C4, R1).
+HARFBUZZ_SUBSET = "libharfbuzz-subset0"
+APT_INSTALL = "RUN apt-get update && apt-get install -y --no-install-recommends \\"
+APT_END = "&& rm -rf /var/lib/apt/lists/*"
 ```
+
+(`HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1 are added by **C4c** with P-15, placed after `FIRST_PATCHED`. `APT_INSTALL` and `APT_END` are the Dockerfile's lines 23 and 33, stripped.)
 
 (`FIRST_PATCHED` and its test F1 are added by the first pin slice, **C4c**, not C4a-1: C4a-1 is the control on the old pins, and a parametrized test over an empty table would collect a placeholder. C4c also adds `from packaging.version import Version` after the file's `from packaging.utils import canonicalize_name`, and places `FIRST_PATCHED` after `SMOKE_RUN`. Keys are canonical lower-case names. C4a-2 adds `"markdown": "3.8.1"`, `"jinja2": "3.1.6"`, `"requests": "2.33.0"`; C4b `"pillow": "13.0.0"`; C4d `"lxml": "6.1.0"`. After C4d: `{"weasyprint": "70.0", "markdown": "3.8.1", "jinja2": "3.1.6", "requests": "2.33.0", "pillow": "13.0.0", "lxml": "6.1.0"}`.)
 
@@ -600,12 +609,13 @@ The smoke module is loaded once per module (`importlib.util.spec_from_file_locat
 | W6 | `test_cowork_image_requires_the_contracts_total_line` | The last step's `shell == "bash"`; its `run` holds exactly one line `test "$last" = "cowork-smoke: N/N checks passed"`, and `N == len(smoke.CHECKS) == len(EXPECTED_CHECKS)`. | 1 |
 | D1 | `test_the_readme_dockerfile_and_requirements_point_to_the_smoke` | `smoke/cowork_smoke.py` appears in the Dockerfile, the README and `requirements.txt`; the README holds the line `docker run --rm --network none -v "$PWD/docker/cowork-base/smoke:/smoke:ro" \`. | 1 |
 | F1 | `test_the_cohort_is_at_or_above_the_first_patched_version[<package>]` (C4c on) | Parametrized over `list(FIRST_PATCHED)`, so the ids are the canonical names (`[weasyprint]`, `[markdown]`, `[jinja2]`, `[requests]`, `[pillow]`, `[lxml]`). With `pins = {canonicalize_name(k): v for k, v in smoke.read_pins((COWORK_DIR / "requirements.txt").read_text(encoding="utf-8")).items()}` (the form of S4 and S7): the package is in `pins`, and `Version(pins[package]) >= Version(FIRST_PATCHED[package])`. | 1 (C4c), 4 (C4a-2), 5 (C4b), 6 (C4d) |
+| H1 | `test_the_image_installs_harfbuzz_subset_for_weasyprint` (C4c on) | With `lines = [line.strip() for line in (COWORK_DIR / "Dockerfile").read_text(encoding="utf-8").splitlines()]`, `start = lines.index(APT_INSTALL)`, `end = lines.index(APT_END)` and `holders = [i for i, line in enumerate(lines) if HARFBUZZ_SUBSET in line.split()]`: `len(holders) == 1`, `start < holders[0] < end`, and `not lines[holders[0]].startswith("#")` (a comment line inside the `RUN` continuation installs nothing). Each assertion's message names the package and says WeasyPrint 70.0 logs a WARNING without it. | 1 |
 
-C4a-1 total: 1+1+1+1+4+5+1+1+1+1+1 + 6 + 1 = **25**. Then C4c **26**, C4a-2 **29**, C4b **30**, C4d **31**.
+C4a-1 total: 1+1+1+1+4+5+1+1+1+1+1 + 6 + 1 = **25**. Then C4c **27** (F1 1, H1 1), C4a-2 **30**, C4b **31**, C4d **32**.
 
 ### 5.4 Blocks applied by the orchestrator's oracle
 
-One `###` heading per slice, so `--range "<heading>|<next heading>"` addresses one slice's blocks. The pin blocks (5.4.2 to 5.4.5) all edit `docker/cowork-base/requirements.txt`; each SEARCH is a single line that occurs exactly once in that file (lines 10, 13, 17, 19, 21, 24 at the base), so they apply in any order. Each pin slice's diff of `requirements.txt` equals its bot pull request's diff (#2051, #2047, #2048, #2050) and nothing else. Each pin slice's test change (5.3) is the Builder's, not the oracle's.
+One `###` heading per slice, so `--range "<heading>|<next heading>"` addresses one slice's blocks. The pin blocks (5.4.2 to 5.4.5) all edit `docker/cowork-base/requirements.txt`; each SEARCH is a single line that occurs exactly once in that file (lines 10, 13, 17, 19, 21, 24 at the base), so they apply in any order. Each pin slice's diff of `requirements.txt` equals its bot pull request's diff (#2051, #2047, #2048, #2050) and nothing else. Each pin slice's test change (5.3) is the Builder's, not the oracle's. 5.4.2 also holds **P-15**, C4c's one Dockerfile block (c4r1); its heading is `### 5.4.2 Blocks of C4c (P-9, P-15)`, so C4c's range is `"### 5.4.2 Blocks of C4c (P-9, P-15)|### 5.4.3 Blocks of C4a-2 (P-7)"`.
 
 ### 5.4.1 Blocks of C4a-1 (P-1 to P-6)
 
@@ -993,7 +1003,7 @@ REPLACE:
     )
 ```
 
-### 5.4.2 Blocks of C4c (P-9)
+### 5.4.2 Blocks of C4c (P-9, P-15)
 
 **P-9** (`docker/cowork-base/requirements.txt`, C4c: WeasyPrint, #2051's diff)
 
@@ -1005,7 +1015,22 @@ REPLACE:
 ```
 weasyprint==70.0
 ```
-Plus, in the new test file (5.3): `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}` and test F1.
+
+**P-15** (`docker/cowork-base/Dockerfile`, C4c: one package in the WeasyPrint apt group; consult c4r1. The SEARCH is the Dockerfile's lines 29-31 at C4a-1 and at the base, unchanged by P-1. The REPLACE's middle line is byte-for-byte the line R1b ran, `3af24341` being the resulting Dockerfile blob; no comment is added.)
+
+SEARCH:
+```
+        # WeasyPrint / cairo / fontconfig
+        libpangocairo-1.0-0 libpangoft2-1.0-0 fonts-liberation \
+        # build/runtime convenience
+```
+REPLACE:
+```
+        # WeasyPrint / cairo / fontconfig
+        libpangocairo-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \
+        # build/runtime convenience
+```
+Plus, in the new test file (5.3): `from packaging.version import Version`, `FIRST_PATCHED = {"weasyprint": "70.0"}`, test F1, `HARFBUZZ_SUBSET`, `APT_INSTALL`, `APT_END` and test H1. After the commit: `git rev-parse <C4c>:docker/cowork-base/Dockerfile` prints `3af24341e5f9fba0d107555e0f339083e395218e` and `git rev-parse <C4c>:docker/cowork-base` prints `ad34b12cadfba48fc4172f0c500ca7649ce5da34`; a different value is not a stop, it means R1 is run (section 7).
 
 ### 5.4.3 Blocks of C4a-2 (P-7)
 
@@ -1074,7 +1099,7 @@ d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1008_c4_cowork_image.py tests/te
 d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf943_captain_document_write_refusal.py tests/test_bf911_protected_config_write_refusal.py tests/test_ad1344_constitution_write_refusal.py -q -n 0 -k channels
 ```
 
-Expected: all pass; the new file collects the slice's count (C4a-1 25, C4c 26, C4a-2 29, C4b 30, C4d 31); `test_ad815d_cowork_base.py` shows the slow test skipped (no Docker). The second command's three tests scan every tracked `.github/` file with suffix `.yml`, so the new workflow is read there (it names neither rule). The first command's last node, `test_retired_supervised_worker_profiles_are_gone`, walks every file on disk under `.github`, `scripts`, `src` and `tests` (`test_standing_orders_layout.py:161,260`) and fails on a retired profile name, so it reads the new workflow, `dependabot.yml` and the three changed test files (not `docker/`). Before the broad gate the orchestrator runs `scripts/run_test_gate.py --preflight-only --label bf-1008-c4-b1` on the staged candidate.
+Expected: all pass; the new file collects the slice's count (C4a-1 25, C4c 27, C4a-2 30, C4b 31, C4d 32); `test_ad815d_cowork_base.py` shows the slow test skipped (no Docker). The second command's three tests scan every tracked `.github/` file with suffix `.yml`, so the new workflow is read there (it names neither rule). The first command's last node, `test_retired_supervised_worker_profiles_are_gone`, walks every file on disk under `.github`, `scripts`, `src` and `tests` (`test_standing_orders_layout.py:161,260`) and fails on a retired profile name, so it reads the new workflow, `dependabot.yml` and the three changed test files (not `docker/`). Before the broad gate the orchestrator runs `scripts/run_test_gate.py --preflight-only --label bf-1008-c4-b1` on the staged candidate.
 
 ## 7. The evidence runs (orchestrator)
 
@@ -1106,9 +1131,9 @@ Pick the run whose `headSha` is the recorded scratch commit. Never open a pull r
 
 | Run | `S` | Expected | Otherwise |
 |---|---|---|---|
-| **R0** (control) | C4a-1 (old pins) | **Done, recorded red by one named defect** (record below). On a re-run (only if a C4a-1 review repair touches `docker/cowork-base/` or the workflow): conclusion `failure` at the smoke step; 16 PASS lines; exactly one FAIL line, `cowork-smoke: FAIL weasyprint_pdf: AttributeError: 'super' object has no attribute 'transform'`; total `cowork-smoke: 16/17 checks passed`; the freeze shows `weasyprint==62.3` and `pydyf` at 0.12.0 or later. Record the PROBE line. | Any other FAIL line or count: hard stop to the Architect with the log; no pin moves. A build failure in the apt or Chromium layer (the floating `python:3.12-slim` base, section 18): hard stop; C4 changes no layer. |
+| **R0** (control) | C4a-1 (old pins) | **Done, recorded red by one named defect** (record below). On a re-run (only if a C4a-1 review repair touches `docker/cowork-base/` or the workflow): conclusion `failure` at the smoke step; 16 PASS lines; exactly one FAIL line, `cowork-smoke: FAIL weasyprint_pdf: AttributeError: 'super' object has no attribute 'transform'`; total `cowork-smoke: 16/17 checks passed`; the freeze shows `weasyprint==62.3` and `pydyf` at 0.12.0 or later. Record the PROBE line. | Any other FAIL line or count: hard stop to the Architect with the log; no pin moves. A build failure in the apt or Chromium layer (the floating `python:3.12-slim` base, section 18): hard stop; C4 changes no layer beyond P-15. R0 is not re-run for P-15: it is the recorded red control on the old pins, and every later run (R1 to R4) carries P-15, so they are comparable with each other. |
 | **R0x** (red witness) | C4a-1, with one change in the scratch commit only: `"playwright",` -> `"playwright", "probos_cowork_absent",` in `IMPORTS` (record `git diff S HEAD`: that one line) | **Done** (record below). On a re-run (same condition as R0): conclusion `failure` at the smoke step; lines include `cowork-smoke: FAIL imports: ModuleNotFoundError: No module named 'probos_cowork_absent'` and R0's `weasyprint_pdf` FAIL line, and the final `cowork-smoke: 15/17 checks passed`; the last step is skipped. Its tree-equality check is replaced by that one-line diff. R0x does not need a re-run once the control would be green: it tests whether a failed check fails the job, which does not depend on how many fail. | Any other outcome: hard stop (the red path is broken). |
-| **R1** | C4c | pass 17/17 | **Hard stop to the Architect**, with the log. C4c does **not** leave the batch: no later slice can be green without it. |
+| **R1** | C4c (P-9 and P-15) | pass 17/17. **First the tree check:** if `git rev-parse <C4c>:docker/cowork-base` is `ad34b12cadfba48fc4172f0c500ca7649ce5da34` (R1b's) and `git rev-parse <C4c>:.github/workflows/cowork-image.yml` is `35ef7f3d2f07a9ba53d8bb23317806b07605e893`, **R1b is R1 of record** and no run is made: the record is R1b's below plus those two outputs. Otherwise run R1 as above. | **Hard stop to the Architect**, with the log. C4c does **not** leave the batch: no later slice can be green without it. (R1-pin, below, was this stop.) |
 | **R2** | C4a-2 | pass 17/17 | C4a-2 leaves the batch: C4b is rebased onto C4c and re-run as R3; the log goes to the Architect, who rules a follow-up slice. The group is not split without a ruling. |
 | **R3** | C4b | pass 17/17 | C4b leaves the batch; the log goes to the Architect, who rules a follow-up slice. |
 | **R4** (batch 2) | C4d | pass 17/17 | C4d does not merge; Architect. |
@@ -1125,6 +1150,12 @@ the PROBE line `cowork-smoke: PROBE chromium_launch: failed: Error: BrowserType.
 
 Logs for both: the orchestrator's session files `scratch-c4-r0\` and `scratch-c4-r0x\` (`summary.txt`, `freeze.txt`, `job-*.log`). Both scratch branches are deleted.
 
+**Record of R1-pin (done 2026-12-04; the pin alone, before P-15; the c4r1 hard stop).** Run 47368083180, scratch commit `be0272bb89cb1d48e4a2d789e67352ae844a12fa` (tree `624d750e`) from the first C4c commit `530e1f8a81a41417e6a565fc569059e6835d0c27` (P-9, F1; no P-15); `docker/cowork-base` tree `e63553948453c0e60e92b5bc6a0e68c8798d6e00` and workflow blob `35ef7f3d` EQUAL to that commit's. Build and freeze `success`, smoke step `failure`, last step `skipped`, conclusion `failure`; `cowork-smoke: 16/17 checks passed`. The one FAIL: `cowork-smoke: FAIL weasyprint_pdf: AssertionError: weasyprint logged: Using fontTools instead of HarfBuzz-Subset for font "Liberation Mono". This will be unsupported in future versions of WeasyPrint. Please install HarfBuzz-Subset >= 4.1.0 with your package manager.;` (the same record twice). A new WARN: `cowork-smoke: WARN imports: DeprecationWarning: HarfBuzz-Subset will be required by future versions of WeasyPrint. Please install this library with your package manager.` R0's three WARN lines and failed PROBE unchanged. Freeze: 46 lines (R0's 47 less `html5lib` and `six`, plus `tinyhtml5==2.1.0`; `weasyprint==70.0`; `pydyf==0.13.0`). **The cause** (read from the 70.0 wheel by the orchestrator): `weasyprint/text/ffi.py:512-515` loads `libharfbuzz-subset.so.0` with `allow_fail=True` and `:527-531` warns at import when it is absent; `weasyprint/pdf/fonts.py:209-217` subsets with HarfBuzz-Subset when present and at least 4.1.0, and otherwise logs the WARNING above and subsets with fontTools (70.0 changelog: "Add deprecation warnings when using fontTools for subsetting", #2886). The image installed no HarfBuzz-Subset library (`Dockerfile:29-30`). The AttributeError of R0 is gone: 70.0 renders the PDF. `weasyprint_pdf` behaved as designed (D3).
+
+**Record of R1b (done 2026-12-04; the pin plus P-15's line; R1 of record when the tree check holds).** Run 47368728681, scratch commit `90dbf89d163a1d5c4dd52c4e3d636d5d75ce68f4` (tree `dd1ef0b0`): `530e1f8a`'s `docker/cowork-base` and workflow with one planted Dockerfile line, verified by `git diff 530e1f8a 90dbf89d -- docker/cowork-base/Dockerfile` (that one line: `libpangocairo-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \`). Its `docker/cowork-base` tree is `ad34b12cadfba48fc4172f0c500ca7649ce5da34`, its Dockerfile blob `3af24341e5f9fba0d107555e0f339083e395218e`, its workflow blob `35ef7f3d2f07a9ba53d8bb23317806b07605e893` (read by `git rev-parse`, c4r1). Conclusion `success`; `cowork-smoke: 17/17 checks passed` as the last line; the last step passed; `weasyprint_pdf` PASS; the import-time HarfBuzz-Subset WARN gone; R0's three WARN lines and failed PROBE unchanged; the freeze byte-identical to R1-pin's. Apt installed `libharfbuzz-subset0 10.2.0-1+deb13u1` (Debian trixie, 560 kB; `libharfbuzz0b` of the same version was already pulled in by Pango). **The finding:** the pin alone is red by a new WeasyPrint warning; the pin plus the library is green.
+
+Logs for both: `scratch-c4-r1\` and `scratch-c4-r1b\` (`summary.txt`, `freeze.txt`, `job-*.log`). Both scratch branches are deleted.
+
 **A0, the alerts before** (before C4a-1). **Done 2026-12-04 14:12Z:** 65 open alerts on the file, numbers 457 to 521: Pillow 54, WeasyPrint 4, Jinja2 3, requests 2, lxml 1, Markdown 1. The WeasyPrint row with no patched version is alert 470, GHSA-jhhc-3hcp-qhm5, CVE-2026-49452, severity medium. The command:
 ```
 gh api "repos/seangalliher/ProbOS/dependabot/alerts?state=open&per_page=100" --paginate --jq '.[] | select(.dependency.manifest_path=="docker/cowork-base/requirements.txt") | [.number, .dependency.package.name, .security_advisory.ghsa_id, .security_vulnerability.vulnerable_version_range, (.security_vulnerability.first_patched_version.identifier // "none")] | @tsv'
@@ -1139,7 +1170,7 @@ gh api "repos/seangalliher/ProbOS/dependabot/alerts?state=fixed&per_page=100" --
 ```
 plus A0's command again for what remains open. Expected open after batch 1: lxml 1; after batch 2: none (W1). If GitHub has not updated within 24 h, record that and bring it to the Architect (not a stop).
 
-**Where the record goes:** one #1905 comment per batch, posted after the batch's last run and before its tracker commit (T1 or T2), with A0, every run's record (R0's and R0x's, R0's PROBE line and its finding with the pydyf cause included) and W-A; its id replaces `<id>` in the trackers. After the merge, a reply to it carries the merge-commit run and the fixed and open alert lists.
+**Where the record goes:** one #1905 comment per batch, posted after the batch's last run and before its tracker commit (T1 or T2), with A0, every run's record (R0's and R0x's, R0's PROBE line and its finding with the pydyf cause included; R1-pin's and R1b's, with the HarfBuzz-Subset finding and the tree check that made R1b R1 of record, or R1's own run) and W-A; its id replaces `<id>` in the trackers. After the merge, a reply to it carries the merge-commit run and the fixed and open alert lists.
 
 ## 8. Mutation rows
 
@@ -1182,11 +1213,12 @@ The Architect did not run these (a drafting call). Mutate one place, keeping a `
 | M31 | C4b | `Pillow==13.0.0` -> `Pillow==12.0.0` | F1[pillow] |
 | M32 | C4c | `weasyprint==70.0` -> `weasyprint==68.1` | F1[weasyprint] |
 | M33 | C4d | `lxml==6.1.0` -> `lxml==6.0.2` | F1[lxml] |
+| M34 | C4c | Dockerfile: delete ` libharfbuzz-subset0` from P-15's line | H1 (host). Its image-level witness is R1-pin (section 7): the same tree without the package fails `weasyprint_pdf` 16/17; no run is made for the row. |
 | R0x | C4a-1 | the image-level red witness (section 7) | the run's conclusion and lines |
 
-C4a-1's campaign of record is done (M0 to M27a, all killed: section 19). The pin slices run in the order C4c (M32), C4a-2 (M28-M30), C4b (M31), C4d (M33); each row keeps its id and its package.
+C4a-1's campaign of record is done (M0 to M27a, all killed: section 19). The pin slices run in the order C4c (M32, M34), C4a-2 (M28-M30), C4b (M31), C4d (M33); each row keeps its id and its package.
 
-Not rows: the bodies of the seventeen checks (they run only in the image; R0 shows sixteen checks pass on the old pins; R1 shows `weasyprint_pdf` passes on 70.0; R0x that a failure reaches the job's result, and the Diff Reviewer checks each asserts on a value, section 12 (e)); the slow test's body (it skips on the host); comments and tracker text.
+Not rows: the bodies of the seventeen checks (they run only in the image; R0 shows sixteen checks pass on the old pins; R1 shows `weasyprint_pdf` passes on 70.0 with P-15, and R1-pin that it fails without it; R0x that a failure reaches the job's result, and the Diff Reviewer checks each asserts on a value, section 12 (e)); the slow test's body (it skips on the host); comments and tracker text.
 
 ## 9. Consumers: what reads the files C4 adds or changes
 
@@ -1200,15 +1232,16 @@ Searched at `94c11fc5` (section 16 has the hits):
 | The preflight's phases (`run_test_gate.py:1192-1258`): `gen_config_reference.py`, `check_config_profiles.py`, `check_config_facade.py`, `gen_ad_ledger.py`, `check_seam_contracts.py`, `check_architecture_principles.py`, `check_store_registry.py`, `compileall src tests`, and `phantom-api-precheck.ps1` for staged prompts | Scan roots: `src/` (`check_seam_contracts.py:180` with `cwd=src_root`; `check_store_registry.py:178`; config scripts read `src/probos`); `check_architecture_principles.py` lists tracked `*.py` under `src/` and `tests/` (`:307`, `:1031-1036`); its test scan flags `read_text` tests as `source-text-tests`, a report-only category (`:168`); `gen_ad_ledger.py` reads `DECISIONS.md` and `PROGRESS.md` (`:260`, `:269`) | The smoke script is under `docker/`, outside every scan; the new test file is report-only material for the fitness check; the ledger must be regenerated after T1 (section 11); `compileall` compiles the new test file. This prompt, when staged, goes through `phantom-api-precheck.ps1`: the names it introduces (`read_pins`, `run`, `CHECKS`, `locked_version`, `chromadb_ignore_problem`, `_docker_smoke_skipped`) are introduced by its own blocks. |
 | `.github/dependabot.yml` readers | `tests/test_bf1008_dependabot_config.py` only (`:23`); `ENTRY_KEYS` already allows `ignore` (`:41-43`), `IGNORE_KEYS` allows both keys (`:46`); `:290` refuses `ignore` on any entry but uv's | P-5. |
 | `uv.lock` readers added | `locked_version` (P-5d) | `chromadb` resolves once (`uv.lock:543-544`, 1.5.8). |
+| The Dockerfile's text (added c4r1, for P-15) | `test_ad815d_cowork_base.py:68-77` (the file exists; `useradd`, `probos`, `USER probos`); `test_bf1008_c3_pinned_installs.py:232-238` (the COPY and install lines, no `==` outside a comment); this file's S3 (the one `COPY requirements.txt` line), D1 (`smoke/cowork_smoke.py` named) and H1 | None but H1: P-15 adds one token without `==` inside the apt `RUN` and touches no COPY, user or comment line. |
 | `docker/cowork-base/` at runtime | `container_sandbox.py:81` (image name only; the image is the operator's build) | None until an operator rebuilds. |
 
 ## 10. Gate, pull request, CI evidence and completion
 
 **Batch 1** (after C4a-1, C4c, C4a-2, C4b and T1 are committed and every run is recorded):
 1. Merge `origin/main`; regenerate and `--check` the ledger pair; preflight (section 6); then **one broad gate**: `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1008-c4-b1 --receipt logs/gates/bf-1008-c4-b1.receipt.json`, workers per **Gate workers**. Accept only exit 0, a valid receipt, `failed_nodeids == []`, `tested_tree == git rev-parse HEAD^{tree}`.
-2. **One pull request.** Title `#1905 C4 batch 1: cowork image CI build and smoke, cohort refresh (Refs #1905)`. The body lists the slices in their order (C4a-1, C4c, C4a-2, C4b, T1) and their runs (the #1905 comment); states R0's finding (the old pins cannot render a PDF: WeasyPrint 62.3 with pydyf 0.13.0, so WeasyPrint went first) and that the Chromium probe failed (F17 on #1905, not repaired here); says the PR's own `Cowork image` check must be green with the total line, says the alerts are expected to update only after the merge, and names #2047, #2048 and #2051 as superseded.
+2. **One pull request.** Title `#1905 C4 batch 1: cowork image CI build and smoke, cohort refresh (Refs #1905)`. The body lists the slices in their order (C4a-1, C4c, C4a-2, C4b, T1) and their runs (the #1905 comment); states R0's finding (the old pins cannot render a PDF: WeasyPrint 62.3 with pydyf 0.13.0, so WeasyPrint went first), R1-pin's (70.0 alone logs a HarfBuzz-Subset WARNING, so C4c adds `libharfbuzz-subset0` to the image's apt layer, R1b) and that the Chromium probe failed (F17 on #1905, not repaired here); says the PR's own `Cowork image` check must be green with the total line, says the alerts are expected to update only after the merge, and names #2047, #2048 and #2051 as superseded.
 3. **Its CI:** every `ci.yml` check green; the `Cowork image` run on the pull request green, and its log's last smoke line `cowork-smoke: 17/17 checks passed` (read it with `gh run view --log`). `ml-path.yml` and `docs.yml` do not run (no path of theirs changes). Before merging: `scripts/nightly_status.py --check-merge`.
-4. **After the merge:** the `Cowork image` push run on the merge commit: `success` and the total line (the head whose tree equals the merge tree, consult Q1); the alert reads (section 7). Then #2047, #2048, #2051: if still open, close each with a comment naming the batch pull request and the slice; if Dependabot closed it, post the same comment. The comment on #2051 also names the PDF repair (the old pins could not render a PDF; 70.0 passed `weasyprint_pdf` in R1). #2049 is already closed (`gh pr view 2049`: `CLOSED`); if it has no comment citing `DECISIONS.md` D6 and #1994, post one. No #1905 tick yet: F16 waits for batch 2.
+4. **After the merge:** the `Cowork image` push run on the merge commit: `success` and the total line (the head whose tree equals the merge tree, consult Q1); the alert reads (section 7). Then #2047, #2048, #2051: if still open, close each with a comment naming the batch pull request and the slice; if Dependabot closed it, post the same comment. The comment on #2051 also names the PDF repair (the old pins could not render a PDF; 70.0 passed `weasyprint_pdf` in R1) and that the bump alone was not enough: the image also needed `libharfbuzz-subset0` (R1-pin, R1b). #2049 is already closed (`gh pr view 2049`: `CLOSED`); if it has no comment citing `DECISIONS.md` D6 and #1994, post one. No #1905 tick yet: F16 waits for batch 2.
 
 **Batch 2:** C4d, R4, T2 (P-13, P-14, ledger), gate `--label bf-1008-c4-b2`, pull request `#1905 C4 batch 2: lxml 6.1.0 in the cowork image (Refs #1905)`, the same CI and post-merge reads; #2050 retired the same way. Then **tick F16** on #1905 with a sub-bullet: both pull requests and merge commits, the evidence comments, the fixed-alert counts, W-A's outcome. F16 is complete only when every condition of the consult holds (pins at or above each first-patched version; a merge-tree run with the total line; GitHub reporting the alerts fixed; the WeasyPrint risk record; the four bot pull requests retired; the line-119 correction recorded). Then the orchestrator's closure step for #1905, which waits while F17 (the Chromium path, D4) is open on #1905.
 
@@ -1230,7 +1263,7 @@ REPLACE:
 **#1905 C4 batch 1 (<date>), BF-1008 residual finding F16 -- the cowork image is built and smoke-tested on CI, and its cohort moves to markdown 3.8.1, jinja2 3.1.6, requests 2.33.0, Pillow 13.0.0 and WeasyPrint 70.0, one major per slice.**
 - **C4a.** `.github/workflows/cowork-image.yml` builds `docker/cowork-base` and runs `docker/cowork-base/smoke/cowork_smoke.py` inside it, offline and through the image's own entrypoint, with only the script's directory mounted read-only, on every pull request and push to main that changes the image, and on the orchestrator's `scratch/cowork-image/**` evidence pushes. A pass is the job's success and the line `cowork-smoke: 17/17 checks passed`. The seventeen checks cover pip's dependency check, every pin installed at its version, the imports, documents with an image through python-docx, python-pptx, openpyxl, pandas, WeasyPrint and reportlab, and lxml, bs4, jinja2, markdown, PyYAML, requests and httpx with no network; one probe records whether Playwright's Chromium launches, without counting. The slow test in `tests/test_ad815d_cowork_base.py` runs the same script where Docker is available and skips on GitHub Actions. The minor and patch group moves markdown 3.7 to 3.8.1, jinja2 3.1.4 to 3.1.6 and requests 2.32.3 to 2.33.0. The uv entry of `.github/dependabot.yml` ignores chromadb up to 1.5.9, whose alerts have no patched release; its guard fails once `uv.lock` leaves 1.5.9.
 - **C4b.** Pillow 10.4.0 to 13.0.0.
-- **C4c.** WeasyPrint 62.3 to 70.0. The control run on the old pins failed `weasyprint_pdf` (`AttributeError: 'super' object has no attribute 'transform'`). WeasyPrint 62.3 calls `Stream.transform` on pydyf's class, which pydyf removed in 0.12.0, and 62.3's unbounded `pydyf>=0.10.0` installed 0.13.0. WeasyPrint 70.0 passed the check (R1).
+- **C4c.** WeasyPrint 62.3 to 70.0. The control run on the old pins failed `weasyprint_pdf` (`AttributeError: 'super' object has no attribute 'transform'`). WeasyPrint 62.3 calls `Stream.transform` on pydyf's class, which pydyf removed in 0.12.0, and 62.3's unbounded `pydyf>=0.10.0` installed 0.13.0. WeasyPrint 70.0 alone failed the check by a new warning (`Using fontTools instead of HarfBuzz-Subset`), so the Dockerfile's WeasyPrint apt group gains `libharfbuzz-subset0`; with it, 70.0 passed all seventeen checks (R1). `tests/test_bf1008_c4_cowork_image.py` requires the package in that group.
 - Evidence: a control run on the old pins (sixteen of seventeen: the WeasyPrint failure; the Chromium probe failed, F17 on #1905), a red witness, then one run per slice, WeasyPrint first, on GitHub-hosted runners from scratch branches never merged (#1905 comment <id>). `tests/test_bf1008_c4_cowork_image.py` guards the workflow, the script's checks and the pin floors. lxml 6.1.0 is batch 2. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
 
 ```
@@ -1248,11 +1281,12 @@ REPLACE:
 
 ### #1905 C4 batch 1 -- BF-1008 residual finding F16: the cowork image's CI build and smoke, the minor and patch group, Pillow 13.0.0 and WeasyPrint 70.0 (<date>, #1905)
 
-- *Scope.* `.github/workflows/cowork-image.yml` and `docker/cowork-base/smoke/cowork_smoke.py` (new), `docker/cowork-base/requirements.txt` (five pin lines and its header), comments in the Dockerfile and the README's smoke section, `.github/dependabot.yml` (one ignore rule), `tests/test_bf1008_c4_cowork_image.py` (new), and tests in `tests/test_bf1008_dependabot_config.py` and `tests/test_ad815d_cowork_base.py`. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
+- *Scope.* `.github/workflows/cowork-image.yml` and `docker/cowork-base/smoke/cowork_smoke.py` (new), `docker/cowork-base/requirements.txt` (five pin lines and its header), the Dockerfile (comments, and one apt package, `libharfbuzz-subset0`), the README's smoke section, `.github/dependabot.yml` (one ignore rule), `tests/test_bf1008_c4_cowork_image.py` (new), and tests in `tests/test_bf1008_dependabot_config.py` and `tests/test_ad815d_cowork_base.py`. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
 - *Why a workflow.* The refresh C3 scheduled needs an image build, and the Captain's host has no Docker. A GitHub-hosted runner builds the image on every pull request and push to main that changes it, so later bumps need no hand step. The smoke runs inside the image as `DockerContainerSandbox` runs a TaskSession's command: `docker run --rm`, the image's entrypoint, the command appended, here with `--network none` and only the script's directory mounted read-only. The token is read-only and the workflow names no secret.
 - *What passes.* The job's success and the line `cowork-smoke: 17/17 checks passed`; the count is fixed in the script's registry, the guard test and the workflow's last step together. Warnings are printed, not failures, except a WeasyPrint log record at WARNING or above.
 - *One major per slice, evidence first.* A control run on the old pins came first, then a red witness that proved a failed check fails the job, then one run per slice on the cohort as merged so far, each from a scratch branch holding only the workflow and `docker/cowork-base/` of that slice's commit (#1905 comment <id>). The control failed one check, so WeasyPrint went first.
 - *What the control found.* The control run on the old pins failed `weasyprint_pdf` (`AttributeError: 'super' object has no attribute 'transform'`). WeasyPrint 62.3 calls `Stream.transform` on pydyf's class, which pydyf removed in 0.12.0, and 62.3's unbounded `pydyf>=0.10.0` installed 0.13.0; WeasyPrint 70.0 passed the check. An image built from the old pins resolves pydyf 0.12.0 or later (first released 2025-12-02) unless something else bounds it. An operator's image is affected only when rebuilt. The cause is an unlocked transitive release. C4 still does not lock the cohort (C3's decision), and the smoke catches such drift only when a change to the image runs the workflow.
+- *HarfBuzz-Subset.* WeasyPrint 70.0 on its own failed the same check by a warning it logs while subsetting a font when the system library HarfBuzz-Subset (4.1.0 or later) is absent: it falls back to fontTools, which it says future versions will not support. The image installed no such library, so the Dockerfile's WeasyPrint apt group gains `libharfbuzz-subset0` (Debian trixie gave 10.2.0; `libharfbuzz0b` was already present through Pango), and 70.0 then passed all seventeen checks. The smoke's rule is unchanged: a WeasyPrint record at WARNING or above still fails it. A guard test requires the package inside the apt install. HarfBuzz is under the Old MIT licence; ProbOS does not ship the image.
 - *Correction to C3's F3 bullet.* "Neither the gate nor CI runs" the image's smoke was probably false for CI: the slow test skipped only when `docker info` failed, and the shards run on ubuntu-latest with no marker filter, so it may have built the image there; the shards' records cannot show it. From C4 the shards skip it (its build does not fit their 180 s per-test limit) and `cowork-image.yml` is the image's CI lane.
 - *chromadb ignore rule.* Its open alerts have no patched release and every range ends at 1.5.9, so the grouped pull request that proposes 1.5.9 (the third, #2049) cleared nothing. The rule ignores only versions up to 1.5.9, so it cannot hide a fix, and the alerts stay open as the watch. The guard fails once `uv.lock` leaves 1.5.9.
 - *WeasyPrint's advisory with no patched release (a risk record, not a dismissal).* GitHub's range for GHSA-jhhc-3hcp-qhm5 (CSS injection through presentational hints) ends below 70.0 (`<= 68.1`), so the alert is expected to close with this merge; no patched release is named upstream. ProbOS's own code never imports WeasyPrint. A crew script in a TaskSession container reaches it only by passing `presentational_hints=True` with untrusted HTML, and the effect is CSS injected into that script's own document. Dismissing the alert is the Captain's decision.
@@ -1297,20 +1331,21 @@ Run the Diff Reviewer on a GPT model (security-relevant: a new workflow, its tri
   3. **The three WARN lines are not failures (D3).** They are `RequestsDependencyWarning` (requests 2.32.3) and DeprecationWarnings from reportlab 4.2.5 and lxml 5.3.0 (through bs4). They do not change the count and are recorded verbatim in the evidence comment. A WARN that appears or disappears after a bump is recorded, not ruled on.
   4. **The PROBE line is one line.** `_one_line` joins with ` | `, which R0 shows. It prints before the total, which stays the last line.
   5. **R0/R0x re-run rule.** Any repair from the review that touches `docker/cowork-base/` or the workflow re-runs R0 and R0x against the amended expectations (16/17 and 15/17).
+  6. **In light of R1-pin (C4c's delta review, c4r1).** `weasyprint_pdf` and the smoke script are unchanged by C4c (no record filter, no logger-level change, no message match). P-15 adds exactly the token `libharfbuzz-subset0` to the one line after `# WeasyPrint / cairo / fontconfig`, inside the apt `RUN`, and nothing else in the Dockerfile; the commit's `docker/cowork-base` tree is either `ad34b12c` (R1b is R1 of record, with the two `rev-parse` outputs shown) or R1 was run on it and passed 17/17. H1 fails when the token is deleted (M34), moved to a comment line, or moved outside the apt `RUN`.
 - **(f) Dependabot.** Exactly one new rule, `{dependency-name: "chromadb", versions: ["<=1.5.9"]}`, on the uv entry only; groups, limits and schedules unchanged; the guard fails when the lock passes 1.5.9 and when the rule is missing while the lock is inside the range.
 - **(g) The slow test.** Its skip predicate keeps the old cases (no Docker skips; `COWORK_SMOKE=1` forces) and adds GitHub Actions; its run matches the workflow's (network none, read-only mount, entrypoint not overridden).
 - **(h) Pins.** Each slice changes only its lines, equal to its bot pull request's diff; the Dockerfile still pins no version outside a comment; `FIRST_PATCHED` values equal section 1's first-patched versions.
-- **(i) Scope and text.** Nothing under `src/`; no change to `ci.yml`, `docs.yml`, `ml-path.yml`, `cowork-entrypoint.sh`, the Dockerfile's instructions, `uv.lock`, `pyproject.toml`, or the C2 and C3 guard tests; no release word in commit or PR text; no `AD-` token in the tracker hunks.
+- **(i) Scope and text.** Nothing under `src/`; no change to `ci.yml`, `docs.yml`, `ml-path.yml`, `cowork-entrypoint.sh`, the Dockerfile's instructions (except P-15's one package in C4c), `uv.lock`, `pyproject.toml`, or the C2 and C3 guard tests; no release word in commit or PR text; no `AD-` token in the tracker hunks.
 
 ## 13. What this does NOT change
 
-ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile's layers, its base image, its user and its Chromium install, the entrypoint, the cohort's other ten pins, the CI suite's workflows and their guards, the uv lock and its other Dependabot entries, the vessel's environment. The Chromium path defect (D4), confirmed by R0, is recorded as F17 on #1905, not repaired here. No alert is dismissed.
+ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile's layers (except one package, `libharfbuzz-subset0`, in the existing apt layer: P-15, C4c), its base image, its user and its Chromium install, the entrypoint, the cohort's other ten pins, the CI suite's workflows and their guards, the uv lock and its other Dependabot entries, the vessel's environment. The Chromium path defect (D4), confirmed by R0, is recorded as F17 on #1905, not repaired here. No alert is dismissed.
 
 ## 14. Acceptance criteria
 
 1. Every block matches exactly once at the real base (the orchestrator's oracle); every new `.py` and `.yml` parses.
 2. The focused commands pass with the counts in section 6 and the mutation rows killed as section 8 says.
-3. R0 records 16/17 with exactly the named FAIL line and a failed PROBE; R0x fails 15/17 as recorded; R1 (C4c), R2 (C4a-2), R3 (C4b) and R4 (C4d) pass 17/17, each with its tree equality recorded.
+3. R0 records 16/17 with exactly the named FAIL line and a failed PROBE; R0x fails 15/17 as recorded; R1-pin is recorded red 16/17 by the HarfBuzz-Subset record and R1b green 17/17; R1 (C4c with P-15: R1b by tree equality, or its own run), R2 (C4a-2), R3 (C4b) and R4 (C4d) pass 17/17, each with its tree equality recorded.
 4. The gate of each batch is green with a valid receipt; the pull request's `Cowork image` run and the merge commit's push run pass with the total line.
 5. GitHub reports the slices' alerts fixed after the merges (section 7), or the delay is recorded and brought to the Architect.
 6. The trackers carry P-10 and P-11 (batch 1, variant W1) and P-13 and P-14 (batch 2), and the ledger pair regenerates with `--check` exit 0.
@@ -1319,7 +1354,7 @@ ProbOS's runtime (`src/`), the sandbox (`container_sandbox.py`), the Dockerfile'
 
 ## 15. License posture
 
-No component is added to ProbOS. The six packages are already in the cowork image's cohort, which ProbOS does not ship: the operator builds the image. The new versions' declared licences, read on PyPI on 2026-12-04: Pillow 13.0.0 `license_expression` `MIT-CMU` (permissive; `requires_python >=3.11`, the image runs 3.12; not yanked); WeasyPrint 70.0 classifier `License :: OSI Approved :: BSD License` (not yanked); lxml 6.1.0 `license` `BSD-3-Clause` (not yanked). markdown 3.8.1, jinja2 3.1.6 and requests 2.33.0 were not re-read: minor or patch releases of BSD-3-Clause, BSD-3-Clause and Apache-2.0 packages. All are in the permissive class (`THIRD_PARTY_LICENSES.md:69`); no register entry is needed, as none exists for the cohort today. WeasyPrint 70.0 requires `tinyhtml5>=2.0.0b1`, a pre-release specifier, so pip may install a beta; the run's `pip freeze` records which.
+No component is added to ProbOS. The six packages are already in the cowork image's cohort, which ProbOS does not ship: the operator builds the image. The new versions' declared licences, read on PyPI on 2026-12-04: Pillow 13.0.0 `license_expression` `MIT-CMU` (permissive; `requires_python >=3.11`, the image runs 3.12; not yanked); WeasyPrint 70.0 classifier `License :: OSI Approved :: BSD License` (not yanked); lxml 6.1.0 `license` `BSD-3-Clause` (not yanked). markdown 3.8.1, jinja2 3.1.6 and requests 2.33.0 were not re-read: minor or patch releases of BSD-3-Clause, BSD-3-Clause and Apache-2.0 packages. All are in the permissive class (`THIRD_PARTY_LICENSES.md:69`); no register entry is needed, as none exists for the cohort today. WeasyPrint 70.0 requires `tinyhtml5>=2.0.0b1`, a pre-release specifier, so pip may install a beta; the run's `pip freeze` records which (R1-pin and R1b: `tinyhtml5==2.1.0`, a final release). **P-15 (c4r1)** adds one Debian system package to the operator-built image, `libharfbuzz-subset0` (R1b: 10.2.0-1+deb13u1); HarfBuzz is under the Old MIT licence (its `COPYING`, as read by the orchestrator), permissive; it is a shared library loaded by WeasyPrint at run time inside the image, never imported, vendored or bundled by ProbOS, so no register entry is needed, as for the image's other apt packages.
 
 ## 16. Verified Against Codebase (2026-12-04, at `94c11fc5`)
 
@@ -1390,6 +1425,28 @@ gh pr view 2048 --json statusCheckRollup
   every check SUCCESS (an early signal only: whether the slow test ran there is unknown)
 ```
 
+**Added for c4r1 (2026-12-04, at C4c `530e1f8a`):**
+```
+docker/cowork-base/Dockerfile (Read)
+  23: RUN apt-get update && apt-get install -y --no-install-recommends \     (APT_INSTALL, stripped)
+  29: # WeasyPrint / cairo / fontconfig
+  30: libpangocairo-1.0-0 libpangoft2-1.0-0 fonts-liberation \               (P-15's SEARCH, lines 29-31)
+  31: # build/runtime convenience
+  33: && rm -rf /var/lib/apt/lists/*                                           (APT_END, stripped)
+git rev-parse 90dbf89d:docker/cowork-base 530e1f8a:docker/cowork-base be0272bb:docker/cowork-base
+  ad34b12cadfba48fc4172f0c500ca7649ce5da34 / e63553948453c0e60e92b5bc6a0e68c8798d6e00 / e63553948453c0e60e92b5bc6a0e68c8798d6e00
+git rev-parse 90dbf89d:docker/cowork-base/Dockerfile 90dbf89d:.github/workflows/cowork-image.yml 530e1f8a:.github/workflows/cowork-image.yml
+  3af24341e5f9fba0d107555e0f339083e395218e / 35ef7f3d2f07a9ba53d8bb23317806b07605e893 / 35ef7f3d2f07a9ba53d8bb23317806b07605e893
+git diff 530e1f8a 90dbf89d -- docker/cowork-base/Dockerfile
+  one line: -libpangocairo-1.0-0 libpangoft2-1.0-0 fonts-liberation \  +libpangocairo-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \
+tests/test_bf1008_c4_cowork_image.py (at 530e1f8a)
+  41: from packaging.version import Version; 61: FIRST_PATCHED = {"weasyprint": "70.0"}; 275-276: F1; 371: D1 (last test)
+tests/test_ad815d_cowork_base.py:68-77; tests/test_bf1008_c3_pinned_installs.py:232-238
+  the Dockerfile's other text readers (section 9); none reads the apt line
+Grep "P-15|M34|\bH1\b|R1b" in this contract before the amendment
+  no match (the ids are free)
+```
+
 ## 17. Absence Verified (2026-12-04, at `94c11fc5`)
 
 ```
@@ -1439,6 +1496,7 @@ HOLDS: yes
 6. **The bot pull requests' green checks are early signals only**: whether their shards ran the slow test is unknowable from `-q` logs.
 7. **Dependabot may close its own pull requests** once main's pins pass theirs; section 10 handles either state.
 8. **The path filter runs the workflow on a push to main only when its paths change**: a later change to the base image upstream is not seen until the next change here (no schedule, by choice: a weekly build would re-check a settled question at runner cost; considered, deferred).
+9. **A major WeasyPrint release can need a system library the image lacks** (found by R1-pin, c4r1). 70.0 dlopens `libharfbuzz-subset.so.0` optionally and only warns without it; the smoke's strict WARNING rule (D3) is what turned that into a red run. P-15 adds the package; H1 keeps it. The package name joins blind spot 3's exposure: a Debian rename under the floating base breaks the apt layer, which every run would show as a build failure. External: WeasyPrint's own warning names the requirement (HarfBuzz-Subset >= 4.1.0); a third-party install guide for WeasyPrint on Debian 12 and 13 and Ubuntu 24.04 also installs `libharfbuzz-subset0` (computingforgeeks.com, "install weasyprint html to pdf", read through search results 2026-12-04). **Adopted.** `uharfbuzz` (a pip package) was considered and **rejected**: 70.0 loads the system library through its FFI, not a Python binding.
 
 ## 19. Review history (append-only)
 
@@ -1458,3 +1516,12 @@ HOLDS: yes
 - **F-2 (commit message).** The c4amend1 commit message said R0x "failed 15 of 17"; R0x passed 15 of 17 and failed two. The orchestrator re-creates that unpushed commit with the corrected wording; the c4amend1 entry above reads "failed 15/17 at the smoke step", meaning the run failed with 15 of 17 checks passed; it is left as written (append-only).
 - **Mutation evidence.** The reviewer applied M2, M7, M10, M14, M17, M21 and M26 in memory only; each was killed by a test its row names.
 - **Unlisted reader.** `tests/test_standing_orders_layout.py` (`_scan_for_retired_references`, `:249-276`) walks `.github` and `tests` and reads the changed files; its test passed. Added to section 6's first command and to section 9 with three other `tests/` walkers that match nothing in C4a-1.
+
+### 2026-12-04: R1 red at C4c (c4r1)
+
+- **What R1 showed.** The first C4c commit (`530e1f8a`, P-9 and F1; 402 passed and 1 skipped, 3 passed with `-k channels`; M32 killed by `F1[weasyprint]`) ran as R1-pin (run 47368083180): 16/17, one FAIL, `weasyprint_pdf: AssertionError: weasyprint logged: Using fontTools instead of HarfBuzz-Subset ...`, plus an import-time DeprecationWarning asking for HarfBuzz-Subset. R0's `AttributeError` is gone: 70.0 renders the PDF. The cause is in the 70.0 wheel (section 7): without the system library `libharfbuzz-subset.so.0` (>= 4.1.0), WeasyPrint subsets fonts with fontTools and logs a WARNING it says future versions will turn into an unsupported path. The image installed no such library. The orchestrator's evidence run R1b (run 47368728681) added only `libharfbuzz-subset0` to the WeasyPrint apt group: 17/17, last step passed, freeze byte-identical to R1-pin's.
+- **The ruling (c4r1).** Design holds: D3's strict WARNING rule caught a real configuration gap, which is its job; one apt token turned it green and changed no other line of the run. **Option A**: C4c carries P-15 (`libharfbuzz-subset0`, byte-for-byte R1b's line, no comment added) and a host guard H1 (row M34). Rejected: B (tolerating the record) changes an assertion to make a run pass and keeps the image on a path WeasyPrint is retiring; C (a library-only slice first) cannot be green alone and gains only a smaller diff; a different WeasyPrint release (alerts 483 and 484 need 70.0). D4's fixed-layer rule gains this one exception: it lands in the first pin slice, so R1 to R4 share one set of layers.
+- **R1 of record by tree equality.** R1b's `docker/cowork-base` tree is `ad34b12c` and its workflow blob `35ef7f3d`. If the re-created C4c commit has those two ids, R1b is R1 of record and no further run is made; otherwise R1 runs. The same rule as every run here: the build reads exactly the context tree.
+- **Commit structure.** (1) This amendment, its own commit, on `21922f18` (the parent of `530e1f8a`). (2) C4c re-created on that commit as one commit: P-9, P-15, the test-file additions (F1 and H1), 27 tests. `530e1f8a` is discarded (unpushed). Then the tree check, M32 and M34, the delta review.
+- **What the amendment changed.** Header (provenance, status, C4c row, counts); D4; the rejected designs; section 3 (C4c, C4a-2, C4b, C4d rows); section 4 (the Dockerfile rule); 5.3 (docstring, constants, H1, counts); 5.4 intro and 5.4.2 (heading and P-15); section 6 counts; section 7 (R0 row, R1 row, the R1-pin and R1b records, the evidence comment); section 8 (M34; the "Not rows" sentence); section 9 (the Dockerfile's text readers); section 10 (PR body, #2051 comment); P-10's C4c bullet; P-11's *Scope* and a new *HarfBuzz-Subset* bullet; section 12 (e)6 and (i); sections 13, 14, 15, 16 (c4r1 block), 18 (item 9). Counts move to C4c 27, C4a-2 30, C4b 31, C4d 32. Nothing else in C4a-1's blocks changes.
+- **Captain.** Not needed: one Debian package under a permissive licence in an image the operator builds, no secret, no spend, no control weakened, reversible by Git.
