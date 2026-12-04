@@ -5,6 +5,7 @@ import { WardRoomThreadDetail } from './WardRoomThreadDetail';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { ArrowRight, ArrowLeft, Close, Dock, Undock, Maximize, Restore } from '../icons/Glyphs';
 import { closedSurfaceProps } from '../ui/overlay';
+import { TOP_BAND_BOTTOM } from '../shell/topBand';
 
 /** AD-485/BF-054/BF-080: DM Activity Log — chronological feed with navigation */
 function DmActivityLog() {
@@ -203,7 +204,8 @@ export function WardRoomPanel() {
   });
 
   // AD-837: container chrome derived from display mode. The docked branch is
-  // byte-equivalent to the pre-AD-837 sidebar (regression-safe default);
+  // the pre-AD-837 sidebar except that, since AD-1308 S2b, its box starts below
+  // the top band (width, bottom, transform and z are unchanged);
   // floating/maximized are windows gated by opacity/visibility (a window does
   // not slide in from the edge). The body components render identically in all
   // three modes — only the outer chrome changes.
@@ -247,11 +249,11 @@ export function WardRoomPanel() {
       pointerEvents: open ? 'auto' : 'none',
     };
   } else {
-    // docked (default) — unchanged 420px left sidebar.
+    // docked (default) — the 420px left sidebar, now starting below the top band (width, bottom, transform and z unchanged).
     containerStyle = {
       ...baseChrome,
       position: 'fixed',
-      top: 0, left: 0, bottom: 0,
+      top: TOP_BAND_BOTTOM, left: 0, bottom: 0,
       width: 420,
       borderRight: '1px solid rgba(240, 176, 96, 0.15)',
       zIndex: 20,

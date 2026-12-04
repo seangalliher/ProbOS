@@ -9,12 +9,13 @@
  * input is open right now ("on" means she may listen, the indicator means she is listening); and what the
  * speech microphone opened. Every state shown is the server's: a GET, an event, or the answer to a
  * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing block entirely. */
-import type { CSSProperties, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 
 import { speechMicName, speechRefusalText } from '../../audio/speechMicGuard';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
 import { useHearingStore, type HearingAgent } from '../../store/useHearingStore';
 import { useScreenStore } from '../../store/useScreenStore';
+import { publishIndicatorRect } from '../ui/indicatorInset';
 import { HearingMuteButton } from './HearingMuteButton';
 import { useHearingLifecycle } from './useHearingLifecycle';
 
@@ -159,6 +160,27 @@ export default function HearingStatus() {
   const notice = useHearingStore((s) => s.notice);
   const pendingAction = useHearingStore((s) => s.pendingAction);
   const speech = useHearingStore((s) => s.speech);
+  const regionRef = useRef<HTMLDivElement>(null);
+
+  // AD-1308 S2b-D6: publish the measured rect of a top-corner block (null when nothing renders or it sits at the bottom) so the Bridge and the room clear it.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = regionRef.current;
+      if (!el || (corner !== 'tl' && corner !== 'tr')) { publishIndicatorRect(null); return; }
+      const r = el.getBoundingClientRect();
+      publishIndicatorRect({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (observer && regionRef.current) observer.observe(regionRef.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  });
+  // Unmount only: a re-render's cleanup must not publish null, or every subscriber would be notified twice.
+  useLayoutEffect(() => () => publishIndicatorRect(null), []);
 
   // Hearing unavailable (or not read yet) hides the hearing block; the speech line stays.
   const showHearing = status === 'ready' || status === 'error';
@@ -173,6 +195,7 @@ export default function HearingStatus() {
 
   return (
     <div
+      ref={regionRef}
       role="region"
       aria-label="Hearing"
       data-testid="hearing-status"

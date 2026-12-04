@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, DragEvent } from 'react';
 import { useStore } from '../../store/useStore';
 import { navigate } from '../../navigation/navigate';
+import { TOP_BAND_BOTTOM } from '../shell/topBand';
 import type { WorkItemView, WorkItemTemplateView, ValueProvenanceView } from '../../store/types';
 import {
   WORK_ITEM_BUCKETS, WORK_ITEM_BUCKET_CAPS, bucketKey, isScaffoldWorkItem, useWorkItemInterest,
@@ -74,7 +75,7 @@ const BOARD_STATE_TEXT: Partial<Record<WorkItemCacheState | 'empty', string>> = 
 };
 
 // Top padding so the board header clears the fixed ViewSwitcher tab bar (top:12 + button height).
-const TAB_BAR_CLEARANCE = 40;
+const TAB_BAR_CLEARANCE = TOP_BAND_BOTTOM;
 // Minimum draggable column width.
 const MIN_COL_WIDTH = 140;
 

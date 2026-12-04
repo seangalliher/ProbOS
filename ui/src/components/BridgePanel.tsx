@@ -1,6 +1,6 @@
 /* Bridge Panel — unified command console (AD-325) */
 
-import { useState, useEffect, useId, useRef } from 'react';
+import { useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { useStore, type PendingApproval } from '../store/useStore';
 import { ChevronDown, ChevronRight, Expand, Close } from './icons/Glyphs';
 import { TaskCard } from './bridge/BridgeCards';
@@ -18,6 +18,7 @@ import { HxiApprovalFocus } from './approvals/HxiApprovalFocus';
 import { Button } from './ui/Button';
 import { Disclosure } from './ui/Disclosure';
 import { IconButton } from './ui/IconButton';
+import { clearanceBelow, useIndicatorRect } from './ui/indicatorInset';
 import { closedSurfaceProps, useOverlayLifecycle } from './ui/overlay';
 import { color, motion, z } from './ui/tokens';
 import { BRIDGE_LAUNCHER_ID, BRIDGE_PANEL_ID } from './bridge/BridgeLauncher';
@@ -273,7 +274,29 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
   const approvalResources = useStore(s => s.approvalResources);
   const wasOpen = useRef(open);
   const panelRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const indicator = useIndicatorRect();
+  const [vw, setVw] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setVw({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const [headerBottom, setHeaderBottom] = useState(0);
+  // AD-1308 S2b-D7: the scroll area starts below the hearing block when the block overlaps the panel and at
+  // least MIN_CLEARED_HEIGHT of viewport remains below it (else it overlaps as before 2b). The header's bottom is
+  // read when the panel opens or the block changes, and again whenever the header's size changes.
+  useLayoutEffect(() => {
+    setHeaderBottom(headerRef.current?.getBoundingClientRect().bottom ?? 0);
+  }, [open, indicator]);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setHeaderBottom(el.getBoundingClientRect().bottom));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const headingId = useId();
   const reducedMotion = usePrefersReducedMotion();
   const approvalsKnown = Object.values(approvalResources).every(resource => resource.status === 'ready' || resource.status === 'empty');
@@ -371,7 +394,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
           declared once for the whole panel. */}
       <HxiApprovalFocus />
       {/* Header */}
-      <div style={{
+      <div ref={headerRef} data-testid="bridge-header" style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -419,7 +442,15 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
       </div>
 
       {/* Scrollable content */}
-      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}>
+      <div
+        data-testid="bridge-scroll"
+        style={{
+          flex: 1, overflowY: 'auto', overflowX: 'hidden',
+          marginTop: open
+            ? clearanceBelow(indicator, { left: vw.w - Math.min(380, vw.w), right: vw.w, bottom: vw.h }, headerBottom)
+            : 0,
+        }}
+      >
         {/* ── APPROVALS — ABOVE the stations, deliberately (BF-716, HXI #9).
             AD-1201 put this at the top of the activity feed, which renders
             AFTER every command station. Measured on the reference vessel: a

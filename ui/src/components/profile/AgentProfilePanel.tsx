@@ -24,6 +24,9 @@ import { roomMeetingActive, roomKeyOf, CONVERSATIONS_LAUNCHER_ID } from '../../n
 import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
+import { Button } from '../ui/Button';
+import { useIndicatorRect } from '../ui/indicatorInset';
+import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
@@ -151,10 +154,7 @@ export function AgentProfilePanel() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const width = Math.min(size.w, viewport.w);
-  const height = Math.min(size.h, viewport.h);
-  const left = Math.max(0, Math.min(viewport.w - width, Number.isFinite(pos.x) ? pos.x : 0));
-  const top = Math.max(0, Math.min(viewport.h - height, Number.isFinite(pos.y) ? pos.y : 0));
+  const { left, top, width, height } = placeRoom({ size, pos, viewport, indicator: useIndicatorRect() });
   const [isResizing, setIsResizing] = useState(false);
   const resizeStart = useRef({ x: 0, y: 0, w: 420, h: 580, left: 0, top: 0 });
   // AD-721: avatar popout state.
@@ -763,30 +763,30 @@ export function AgentProfilePanel() {
             )}
             </>
           )}
-          <button
+          <IconButton
+            label="Minimize profile"
             onClick={() => useStore.getState().minimizeAgentProfile()}
             style={{
-              background: 'none', border: 'none', color: '#8888a0',
+              color: '#8888a0', textAlign: 'center',
               fontSize: 16, cursor: 'pointer', padding: '0 4px',
               lineHeight: 1,
             }}
             title="Minimize"
-            aria-label="Minimize profile"
           >
             &#x2013;
-          </button>
-          <button
+          </IconButton>
+          <IconButton
+            label="Close profile"
             onClick={() => useStore.getState().closeAgentProfile()}
             style={{
-              background: 'none', border: 'none', color: '#8888a0',
+              color: '#8888a0', textAlign: 'center',
               fontSize: 16, cursor: 'pointer', padding: '0 4px',
               lineHeight: 1,
             }}
             title="Close"
-            aria-label="Close profile"
           >
             &#x2715;
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -822,7 +822,7 @@ export function AgentProfilePanel() {
         borderBottom: '1px solid rgba(255,255,255,0.06)',
       }}>
         {visibleTabs.map(({ key, label }) => (
-          <button
+          <Button
             key={key}
             onClick={() => {
               useStore.getState().setNotificationNavigation(null);
@@ -841,12 +841,13 @@ export function AgentProfilePanel() {
               fontSize: 12,
               fontFamily: "'JetBrains Mono', monospace",
               padding: '8px 0',
+              textAlign: 'center',
               cursor: 'pointer',
               transition: 'color 0.15s, border-color 0.15s',
             }}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
 

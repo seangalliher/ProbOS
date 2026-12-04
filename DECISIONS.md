@@ -10,6 +10,24 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1308 slice 2b -- the band is disclosure navigation, and the privacy indicator never moves (2026-12-04, #1363)
+
+- *Scope.* `ui/src/navigation/shipDestinations.ts`, `components/shell/ShipNav.tsx` and `topBand.ts`, `components/ui/indicatorInset.ts`, `profile/roomPlacement.ts` (new); `ViewSwitcher`, `IntentSurface`, `App`, `BridgePanel`, `HearingStatus`, the crew room, the roster, the docked Ward Room and Personnel console, the Work Board's clearance. UI only. Contract `prompts/ad-1308-s2b-the-navigation-band.md` (the S2b-D numbers below are the contract's own).
+- *S2b-D1/D2/D3/D4.* The band is one `nav` at the top left, one row under 40 px. Below 900 px it folds into Conversations and a Navigate disclosure. The current place is `aria-current`; Escape, an outside click and a chosen item close the list.
+- *S2b-D5.* The band stays visible during global chat.
+- *S2b-D6 to D8.* The hearing block publishes its measured rect only from a top corner. The Bridge's content and the quarters start below it only where they overlap it and at least 120 px of viewport remains (`MIN_CLEARED_HEIGHT`), so the block stays where it is and on top, and a bottom-corner block is unchanged (F68).
+- *S2b-D9.* The docked Ward Room and Personnel console start at the band's bottom.
+- *S2b-D10/D11.* The roster's rows, chips and close, and the quarters' Close, Minimize and tabs, are the shared controls; a row holds phrasing content only.
+- *S2b-D12.* The commercial badge slot moved into the band and stays mounted.
+- *S2b-D13.* The five labels map to the Captain's rooms: Crew leads to each member's quarters, Knowledge is Ship's Records, the BRIDGE launcher is the Bridge. The Ready Room, department spaces and Holodeck are candidate destinations (F66). The Captain has full access to every room.
+- *The stage fallback is a hook the band runs.* Below 900 px the stage tabs are mounted only while the list is open, so the Kanban-to-Work fallback is `useStageFallback`, called by the band; it re-reads the live store before it writes, so two instances write once.
+- *The Bridge observes its header.* The clearance reads the header's bottom, so a header that resizes re-measures (a `ResizeObserver`, where one exists).
+- *The unit tests cannot see layout.* jsdom has no layout and no `ResizeObserver`, so the claims that need rects are the isolated browser spec's (6 tests, 3 widths).
+- *A fixture, not a pin, changed in the old spec.* `conversation-viewport.spec.ts` gained the hearing-state fixture its geometry now needs (5.5).
+- *A non-finite published rect.* It would reach the style props; injected-only, recorded as F69.
+- *Storage snapshots in tests.* `Object.keys(localStorage)` misses keys named like Storage members; injected-only, recorded as F70.
+- *The Navigate list can lie under a top-left block.* With the indicator at the top left and a hearing block showing, the list below 900 px opens where the block hangs (it starts one step below the band): measured at 390 and 768 by M4's report-only step, recorded as risk R3 and as F71, not fixed (the block stays on top, S2b-D6).
+
 ### #1905 C4 batch 1 -- BF-1008 residual finding F16: the cowork image's CI build and smoke, the minor and patch group, Pillow 13.0.0 and WeasyPrint 70.0 (2026-12-04, #1905)
 
 - *Scope.* `.github/workflows/cowork-image.yml` and `docker/cowork-base/smoke/cowork_smoke.py` (new), `docker/cowork-base/requirements.txt` (five pin lines and its header), the Dockerfile (comments, and one apt package, `libharfbuzz-subset0`), the README's smoke section, `.github/dependabot.yml` (one ignore rule), `THIRD_PARTY_LICENSES.md` (one entry, `libharfbuzz-subset0`), `tests/test_bf1008_c4_cowork_image.py` (new), and tests in `tests/test_bf1008_dependabot_config.py` and `tests/test_ad815d_cowork_base.py`. Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
