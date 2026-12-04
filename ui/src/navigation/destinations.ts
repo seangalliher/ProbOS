@@ -68,9 +68,10 @@ export function crewRefForInstance(
   return { kind: 'crew', agentId: agents[instanceId].id };
 }
 
-function isAgentId(value: string): boolean {
-  return value.length > 0 && value.length <= MAX_AGENT_ID_LENGTH
-    && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+/** The id rule of a crew link (S1-D2): non-empty, at most 128 characters, unpadded, free of control characters. The reader below and the address (roomUrl.ts) share it. */
+export function validCrewLinkId(id: string): boolean {
+  return id.length > 0 && id.length <= MAX_AGENT_ID_LENGTH
+    && id.trim() === id && !/[\u0000-\u001f\u007f]/.test(id);
 }
 
 /**
@@ -87,7 +88,7 @@ export function parseCrewDeepLink(hash: string): DestinationRef | null {
   const params = new URLSearchParams(stripped);
   if (params.get('view')?.toLowerCase() !== 'crew') return null;
   const agentId = params.get('agent');
-  return agentId !== null && isAgentId(agentId) ? { kind: 'crew', agentId } : null;
+  return agentId !== null && validCrewLinkId(agentId) ? { kind: 'crew', agentId } : null;
 }
 
 /**
@@ -97,12 +98,21 @@ export function parseCrewDeepLink(hash: string): DestinationRef | null {
  * non-empty one and decides on it. It never opens twice, and never opens after
  * that first non-empty roster. With no crew link it subscribes to nothing.
  * Returns the cleanup for the caller's effect.
+ *
+ * `onOutcome`, when given, is called exactly once with openDestination's result
+ * at the moment it decides: at once, or after the first non-empty roster. It is
+ * never called when the hash holds no crew link, or after the cleanup ran.
  */
-export function applyCrewDeepLink(hash: string, deps: DestinationDeps): () => void {
+export function applyCrewDeepLink(
+  hash: string,
+  deps: DestinationDeps,
+  onOutcome?: (outcome: DestinationOutcome) => void,
+): () => void {
   const ref = parseCrewDeepLink(hash);
   if (ref === null) return NO_CLEANUP;
   if (deps.store.getState().agents.size > 0) {
-    openDestination(ref, deps);
+    const outcome = openDestination(ref, deps);
+    onOutcome?.(outcome);
     return NO_CLEANUP;
   }
   let phase: 'waiting' | 'decided' | 'cancelled' = 'waiting';
@@ -112,7 +122,9 @@ export function applyCrewDeepLink(hash: string, deps: DestinationDeps): () => vo
     unsubscribe();
     // The snapshot handler that filled the roster is still running: open after it returns, so no other action writes inside it.
     queueMicrotask(() => {
-      if (phase === 'decided') openDestination(ref, deps);
+      if (phase !== 'decided') return;
+      const outcome = openDestination(ref, deps);
+      onOutcome?.(outcome);
     });
   });
   return () => {

@@ -290,6 +290,8 @@ export function CrewAvatarEditor({
   return (
     <div
       data-testid="crew-avatar-editor"
+      // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape cancels the editor, not the avatar window or the room.
+      onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); handleCancel(); } }}
       role="form"
       aria-label={`Edit appearance for ${agentId}`}
       style={{

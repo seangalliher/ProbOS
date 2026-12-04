@@ -20,6 +20,10 @@ import { profileSampleTime, useProfileResource, validProfile } from '../../hooks
 import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type { AvatarDSLDict } from '../../store/types';
 import { useOverlayLifecycle } from '../ui/overlay';
+import { roomMeetingActive, roomKeyOf, CONVERSATIONS_LAUNCHER_ID } from '../../navigation/host';
+import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
+import { copyText } from '../ui/clipboard';
+import { IconButton } from '../ui/IconButton';
 import { z } from '../ui/tokens';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
@@ -376,13 +380,42 @@ export function AgentProfilePanel() {
     roomFocusTargetRef.current = composer && composer.isConnected && !composer.disabled
       ? composer : roomHeadingRef.current;
   });
+  const roomInMeeting = useStore(roomMeetingActive);
   const roomLifecycle = useOverlayLifecycle({
     open: Boolean(agentId && agent),
     onClose: () => useStore.getState().closeAgentProfile(),
     containerRef: roomRef,
     initialFocusRef: roomFocusTargetRef,
-    closeOnEscape: false,   // S1-D6 / F18: in-room menus close on document-level Escape listeners
+    // AD-1308 S2a (S2-D6): Escape closes the room unless an inner layer took it or a meeting is live on its thread.
+    closeOnEscape: !roomInMeeting,
+    fallbackFocus: () => document.getElementById(CONVERSATIONS_LAUNCHER_ID),
   });
+
+  // AD-1308 S2a (S2-D9): the Copy link control's outcome. It belongs to the room (host and thread) it was made in; a
+  // write that settles after the room changed or closed is dropped (linkGenRef), and the cleanup ends the status.
+  const roomKey = roomKeyOf(activeProfileAgent, activeProfileThreadId);
+  const [linkState, setLinkState] = useState<
+    { roomKey: string; kind: 'copied' } | { roomKey: string; kind: 'manual'; url: string } | null
+  >(null);
+  const linkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linkGenRef = useRef(0);
+  const linkFieldRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => () => {
+    linkGenRef.current += 1;
+    if (linkTimerRef.current !== null) clearTimeout(linkTimerRef.current);
+    linkTimerRef.current = null;
+    setLinkState(null);
+  }, [roomKey]);
+  // The link is the one gate, and it is the address sync's own test: null for any room with a thread override (a group, a task room) and for an id the address cannot carry.
+  const linkId = crewRoomIdOf({ activeProfileAgent, activeProfileThreadId });
+  const roomLink = linkId === null ? null : buildCrewRoomLink(window.location, linkId);
+  const linkShown = linkState?.roomKey === roomKey;
+  const manualLinkShown = linkShown && linkState?.kind === 'manual';
+  useEffect(() => {
+    if (!manualLinkShown) return;
+    linkFieldRef.current?.focus();
+    linkFieldRef.current?.select();
+  }, [manualLinkShown]);
 
   if (!agentId || !agent) return null;
 
@@ -391,6 +424,24 @@ export function AgentProfilePanel() {
   const department = profileData?.department || poolToGroup?.[agent.pool] || '';
   const deptColor = DEPT_COLORS[department?.toLowerCase()] || '#666';
   const isCrew = profileData?.isCrew ?? true;  // BF-017: default true until profile loads
+
+  const copyRoomLink = async (): Promise<void> => {
+    if (!roomLink || roomKey === null) return;
+    const gen = ++linkGenRef.current;
+    const copied = await copyText(roomLink);
+    if (linkGenRef.current !== gen) return;
+    if (linkTimerRef.current !== null) clearTimeout(linkTimerRef.current);
+    linkTimerRef.current = null;
+    if (copied) {
+      setLinkState({ roomKey, kind: 'copied' });
+      linkTimerRef.current = setTimeout(() => {
+        linkTimerRef.current = null;
+        setLinkState(null);
+      }, 1500);
+    } else {
+      setLinkState({ roomKey, kind: 'manual', url: roomLink });
+    }
+  };
 
   // AD-965: neutral, nameable group surface. When the active chat thread is a
   // GROUP (>=2 crew), the panel is a ROOM, not the host agent's profile — so
@@ -491,6 +542,19 @@ export function AgentProfilePanel() {
           )}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', flexShrink: 0, marginLeft: 'auto', gap: 6 }}>
+          {roomLink && (
+            <IconButton
+              label="Copy link to this room"
+              title="Copy link"
+              onClick={() => { void copyRoomLink(); }}
+              style={{ color: '#8888a0', cursor: 'pointer', padding: '0 4px' }}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="1.5" y="5.5" width="7" height="5" rx="2.5" />
+                <rect x="7.5" y="5.5" width="7" height="5" rx="2.5" />
+              </svg>
+            </IconButton>
+          )}
           {/* AD-721d: Design avatar (crew only, gated on avatars.enabled). */}
           {isCrew && avatarsEnabled && agentId && (
             <button
@@ -725,6 +789,29 @@ export function AgentProfilePanel() {
           </button>
         </div>
       </div>
+
+      {linkShown && linkState && (
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '6px 14px', fontSize: 11, color: '#a0a0b8' }}>
+          {linkState.kind === 'copied' ? (
+            <span role="status">Link copied</span>
+          ) : (
+            <>
+              <input
+                ref={linkFieldRef} readOnly aria-label="Room link" value={linkState.url}
+                style={{ flex: '1 1 160px', minWidth: 0, font: 'inherit', color: '#a0a0b8', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 4, padding: '2px 6px' }}
+              />
+              <span>Press Ctrl+C to copy</span>
+              <IconButton
+                label="Dismiss room link"
+                onClick={() => setLinkState(null)}
+                style={{ color: '#8888a0', cursor: 'pointer', padding: '0 4px', fontSize: 12, lineHeight: 1 }}
+              >
+                &#x2715;
+              </IconButton>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Tab bar */}
       {visionError && <div role="alert" style={{ padding: '6px 14px', fontSize: 11, color: '#f0b060', overflowWrap: 'anywhere' }}>{visionError}</div>}

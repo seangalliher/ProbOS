@@ -68,6 +68,8 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
   return (
     <div
       data-testid="new-chat-modal"
+      // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape closes New Chat, not the room.
+      onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}
       style={{
         position: 'absolute',
         inset: 0,

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
+import { CONVERSATIONS_LAUNCHER_ID } from '../navigation/host';
 import type { SelfModProposal, BuildProposal, BuildFailureReport, ArchitectProposalView, Agent, ChatAttachment } from '../store/types';
 import { speakResponse, stripMarkdownForSpeech } from '../audio/voice';
 import { startListening, stopListening, isSpeechRecognitionSupported } from '../audio/speechInput';
@@ -1019,6 +1020,7 @@ export function IntentSurface() {
           Hidden while the intent surface is expanded to avoid overlap. */}
       {!active && (
         <button
+          id={CONVERSATIONS_LAUNCHER_ID}
           data-testid="crew-collab-pill"
           onClick={() => useStore.getState().openChats()}
           title="Crew Collaboration — rooms where the crew work tasks"

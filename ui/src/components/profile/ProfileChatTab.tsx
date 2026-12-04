@@ -682,14 +682,16 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       }
       setMicMenuOpen(false);
     };
+    // AD-1308 S2a (S2-D6): capture phase, so this runs before React's root listener; preventDefault
+    // tells the crew room's Escape (AD-1202 overlay hook) that this Escape closed the menu, not the room.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMicMenuOpen(false);
+      if (event.key === 'Escape') { event.preventDefault(); setMicMenuOpen(false); }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [micMenuOpen]);
 
@@ -703,14 +705,15 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       }
       setScreenMenuOpen(false);
     };
+    // AD-1308 S2a (S2-D6): capture + preventDefault, as the mic menu above.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setScreenMenuOpen(false);
+      if (event.key === 'Escape') { event.preventDefault(); setScreenMenuOpen(false); }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [screenMenuOpen]);
 
