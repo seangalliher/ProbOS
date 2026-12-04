@@ -10,7 +10,7 @@ xlsxwriter==3.2.0
 weasyprint==62.3
 reportlab==4.2.5
 # Images
-Pillow==10.4.0
+Pillow==13.0.0
 # Data / tabular
 pandas==2.2.3
 # Markup
