@@ -722,6 +722,8 @@ function viewportFixtures(dms: ViewportDM[]): Issue1369IsolationOptions['fixture
   });
   const fixtures = new Map<string, (request: import('@playwright/test').Request) => unknown>([
     ['GET /api/config/avatars-enabled', () => ({ enabled: false })],
+    // AD-1308 S2b: keep this spec independent of the hearing block (as AD-1202 1a D14); the room now clears the block when it is shown.
+    ['GET /api/hearing/state', () => ({ agents: [], input: null })],
     ['GET /api/threads', list],
     ['GET /api/threads?include_archived=false&limit=100', list],
     ['GET /api/projects?include_archived=false&limit=100', () => ({ projects: [] })],

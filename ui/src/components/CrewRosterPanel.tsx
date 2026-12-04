@@ -10,6 +10,8 @@ import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
 import type { CrewManifestEntry, PresenceState } from '../store/types';
 import { PresenceDot } from './presence/PresenceDot';
+import { Button } from './ui/Button';
+import { IconButton } from './ui/IconButton';
 
 const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -149,7 +151,8 @@ export default function CrewRosterPanel() {
             fontWeight: 700,
           }}>{filtered.length}</span>
         )}
-        <div
+        <IconButton
+          label="Close crew roster"
           onClick={close}
           style={{
             cursor: 'pointer',
@@ -157,7 +160,7 @@ export default function CrewRosterPanel() {
             color: '#8888a0',
             lineHeight: 1,
           }}
-        >x</div>
+        >x</IconButton>
       </div>
 
       {/* Filter chips */}
@@ -221,7 +224,8 @@ function FilterChip({ label, active, onClick, color }: {
   color: string;
 }) {
   return (
-    <div
+    <Button
+      aria-pressed={active}
       onClick={onClick}
       style={{
         padding: '2px 8px',
@@ -235,7 +239,7 @@ function FilterChip({ label, active, onClick, color }: {
         color: active ? color : '#666680',
         border: `1px solid ${active ? `${color}44` : 'rgba(136, 136, 160, 0.15)'}`,
       }}
-    >{label}</div>
+    >{label}</Button>
   );
 }
 
@@ -249,9 +253,12 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
   const rankColor = RANK_COLORS[entry.rank] || '#8888a0';
 
   return (
-    <div
+    <Button
       onClick={onClickProfile}
+      disabled={!entry.agentId}
       style={{
+        width: '100%',
+        textAlign: 'left',
         padding: '5px 14px',
         display: 'flex',
         alignItems: 'center',
@@ -264,7 +271,7 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
       onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
     >
       {/* Department dot */}
-      <div style={{
+      <span style={{
         width: 6,
         height: 6,
         borderRadius: '50%',
@@ -273,19 +280,20 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
       }} />
 
       {/* Name + post */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 11, fontWeight: 600, color: '#e0dcd4', display: 'flex', alignItems: 'center', gap: 6 }}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ fontSize: 11, fontWeight: 600, color: '#e0dcd4', display: 'flex', alignItems: 'center', gap: 6 }}>
           <PresenceDot state={presenceState} size={7} />
           {entry.callsign}
-        </div>
-        <div style={{
+        </span>
+        <span style={{
+          display: 'block',
           fontSize: 9,
           color: '#8888a0',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
-        }}>{entry.post}</div>
-      </div>
+        }}>{entry.post}</span>
+      </span>
 
       {/* Rank badge */}
       <span style={{
@@ -300,20 +308,21 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
       }}>{rankLabel}</span>
 
       {/* Trust bar */}
-      <div style={{
+      <span style={{
         width: 30,
         height: 3,
         borderRadius: 1.5,
         background: 'rgba(136, 136, 160, 0.15)',
         flexShrink: 0,
       }}>
-        <div style={{
+        <span style={{
+          display: 'block',
           width: `${Math.round(entry.trustScore * 100)}%`,
           height: '100%',
           borderRadius: 1.5,
           background: trustColor(entry.trustScore),
         }} />
-      </div>
-    </div>
+      </span>
+    </Button>
   );
 }

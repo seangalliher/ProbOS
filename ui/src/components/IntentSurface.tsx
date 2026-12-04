@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
-import { CONVERSATIONS_LAUNCHER_ID } from '../navigation/host';
 import type { SelfModProposal, BuildProposal, BuildFailureReport, ArchitectProposalView, Agent, ChatAttachment } from '../store/types';
 import { speakResponse, stripMarkdownForSpeech } from '../audio/voice';
 import { startListening, stopListening, isSpeechRecognitionSupported } from '../audio/speechInput';
@@ -28,7 +27,7 @@ import { BridgeLauncher } from './bridge/BridgeLauncher';
 import { buildBridgeStations, useOperationsWorkItemCount } from './bridge/stations';
 import { buildPaletteCommands, buildCrewPaletteCommands, matchPaletteCommands, type PaletteCommand } from './bridge/paletteCommands';
 import { CommandPalette } from './CommandPalette';
-import { ViewSwitcher } from './ViewSwitcher';
+import { ShipNav } from './shell/ShipNav';
 import { deriveBridgeState } from './glass/ContextRibbon';
 import { Diamond, Check, XMark, StatusPending, DiamondOpen, Bullseye, ChevronDown, ChevronRight, Warning, Sparkle } from './icons/Glyphs';
 import { AgentAvatarBadge } from './AgentAvatarBadge';
@@ -1013,34 +1012,8 @@ export function IntentSurface() {
       {/* ── Bridge Panel (AD-325) ── */}
       <BridgePanel open={bridgeOpen} onClose={() => useStore.setState({ bridgeOpen: false })} />
 
-      {/* ── View Switcher (AD-325) ── */}
-      <ViewSwitcher />
-
-      {/* AD-1089: Crew Collaboration pill — front-and-center next to Ask ProbOS.
-          Hidden while the intent surface is expanded to avoid overlap. */}
-      {!active && (
-        <button
-          id={CONVERSATIONS_LAUNCHER_ID}
-          data-testid="crew-collab-pill"
-          onClick={() => useStore.getState().openChats()}
-          title="Crew Collaboration — rooms where the crew work tasks"
-          style={{
-            position: 'fixed', top: 12, left: 12, zIndex: 25,
-            display: 'inline-flex', alignItems: 'center', gap: 6,
-            padding: '6px 12px', borderRadius: 20,
-            border: '1px solid rgba(240,176,96,0.35)', background: 'rgba(20,22,30,0.85)',
-            color: '#f0b060', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-            fontFamily: "'JetBrains Mono', monospace", letterSpacing: 0.5,
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-            strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="6" cy="6" r="2.2" /><path d="M2 13c0-2.2 1.8-3.8 4-3.8s4 1.6 4 3.8" />
-            <path d="M11 5.2a2 2 0 0 1 0 3.6" /><path d="M11.5 9.4c1.8 0 3 1.4 3 3.2" />
-          </svg>
-          Crew
-        </button>
-      )}
+      {/* ── Navigation band (AD-1308 S2b): the stage tabs, the pill's successor and the destinations ── */}
+      <ShipNav />
 
       {/* ── Canvas dim overlay when active ── */}
       {active && (

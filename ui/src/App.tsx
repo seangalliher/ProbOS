@@ -25,7 +25,6 @@ import CrewPersonnelConsole from './components/personnel/CrewPersonnelConsole';
 import NotebooksPanel from './components/NotebooksPanel';
 import ChatsPanel from './components/chats/ChatsPanel';
 import BehavioralMetricsPanel from './components/BehavioralMetricsPanel';
-import CommercialOverlayBadge from './components/CommercialOverlayBadge';
 import SpatialExplorerPanel from './components/SpatialExplorerPanel';
 import KnowledgeBrowserPanel from './components/KnowledgeBrowserPanel';
 import SettingsPanel from './components/settings/SettingsPanel';
@@ -164,12 +163,6 @@ export default function App() {
           other overlay panels above. Still poll-driven; a live-push consumer on
           CAPABILITY_REQUEST_FILED remains the follow-up. */}
       <ApprovalsCenterPanel />
-      {/* AD-944: the commercial-overlay status badge outlived the retired toolbar.
-          It is invisible in the default OSS build (renders null when no overlay is
-          loaded) but must stay mounted. Re-homed to the vacated top-left band. */}
-      <div style={{ position: 'fixed', top: 12, left: 12, zIndex: 25 }}>
-        <CommercialOverlayBadge />
-      </div>
       <WelcomeOverlay />
     </div>
   );
