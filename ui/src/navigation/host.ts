@@ -66,9 +66,13 @@ export function roomMeetingActive(
   return threadId !== undefined && Boolean(state.chatThreads.get(threadId)?.metadata?.meeting_active);
 }
 
+export function roomKeyOf(agentId: string | null, threadId: string | null | undefined): string | null {
+  return agentId === null ? null : `${agentId}\n${threadId ?? ''}`;
+}
+
 export function viewOf(main: HXIState, settings: SettingsState): HostView {
   return {
-    room: main.activeProfileAgent === null ? null : `${main.activeProfileAgent}\n${main.activeProfileThreadId ?? ''}`,
+    room: roomKeyOf(main.activeProfileAgent, main.activeProfileThreadId),
     roomInMeeting: roomMeetingActive(main),
     bridge: main.bridgeOpen,
     conversations: main.chatsOpen,

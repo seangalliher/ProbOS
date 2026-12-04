@@ -218,6 +218,11 @@ function ParticipantAvatarPopout({
     <div
       role="dialog"
       aria-label={`Avatar — ${agentId}`}
+      onKeyDown={(e) => {
+        // AD-1308 S2a (S2-D6): the avatar window is portalled, but React still bubbles its keys to the
+        // crew room. Close only this window.
+        if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); }
+      }}
       style={{
         position: 'fixed',
         left: pos.x,
@@ -569,7 +574,12 @@ function ParticipantAvatarPopout({
 
             {/* Inline revision textarea (expands when Request revision is clicked) */}
             {revisionOpen && !atCap && (
-              <div data-testid="revision-textarea-wrap" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape hides the note (its text is kept), not the avatar window or the room.
+              <div
+                data-testid="revision-textarea-wrap"
+                onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setRevisionOpen(false); } }}
+                style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+              >
                 <textarea
                   data-testid="revision-note"
                   value={revisionNote}

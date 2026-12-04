@@ -301,7 +301,10 @@ export function ProfileWorkTab({ agentId }: Props) {
             }}>From Template</button>
           </>
         ) : (
-          <div style={{ ...cardStyle, background: 'rgba(80,176,160,0.05)', border: '1px solid rgba(80,176,160,0.2)' }}>
+          // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape closes the form, not the room.
+          <div
+            onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setShowCreate(false); } }}
+            style={{ ...cardStyle, background: 'rgba(80,176,160,0.05)', border: '1px solid rgba(80,176,160,0.2)' }}>
             <input
               value={createTitle} onChange={e => setCreateTitle(e.target.value)}
               placeholder="Task title..."
@@ -342,7 +345,15 @@ export function ProfileWorkTab({ agentId }: Props) {
 
       {/* Template picker */}
       {showTemplatePicker && (
-        <div style={{ ...cardStyle, background: 'rgba(144,112,192,0.05)', border: '1px solid rgba(144,112,192,0.2)', marginBottom: 6 }}>
+        // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape goes back or closes the picker, not the room.
+        <div
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented) {
+              e.preventDefault();
+              if (selectedTemplate) setSelectedTemplate(null); else setShowTemplatePicker(false);
+            }
+          }}
+          style={{ ...cardStyle, background: 'rgba(144,112,192,0.05)', border: '1px solid rgba(144,112,192,0.2)', marginBottom: 6 }}>
           {!selectedTemplate ? (
             <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', fontSize: 10 }}>
               {(workTemplates ?? []).map(t => (
