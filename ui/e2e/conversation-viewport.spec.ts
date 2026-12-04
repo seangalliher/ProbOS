@@ -278,7 +278,7 @@ test('baseline: fresh desktop Alpha conversation preserves usable chat and Send'
       await page.getByRole('button', { name: 'Close Bridge', exact: true }).click();
       const roster = page.getByText("SHIP'S COMPLEMENT", { exact: true }).locator('../..');
       await roster.getByText('Alpha', { exact: true }).click();
-      await roster.getByText('x', { exact: true }).click();
+      // AD-1308 S2a (S2-D2): opening a room closes the roster; the roster's own close is no longer needed here.
       await expect(page.getByText("SHIP'S COMPLEMENT", { exact: true })).toHaveCount(0);
       await expect.poll(authority).toMatchObject({
         selectedAgent: 'alpha', activeThreadId: null, activeProfileThreadId: null, alphaThread: null,

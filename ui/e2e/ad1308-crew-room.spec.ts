@@ -212,7 +212,7 @@ test('the palette opens a crew room, focus moves in, and keyboard close returns 
   await expect(composer(page)).toBeFocused();
   expect(await activeProfileAgent(page)).toBe('alpha');
 
-  // Escape does not close the room (S1-D6): the keyboard closes it from the Close control.
+  // AD-1308 S2a: Escape also closes the room (S2-D6); this test closes it from the Close control.
   await page.getByRole('button', { name: 'Close profile', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(room(page)).toHaveCount(0);
@@ -236,7 +236,7 @@ test('a deep link to an unknown agent opens nothing', async ({ page }) => {
   expect(await activeProfileAgent(page)).toBeNull();
 });
 
-test('the opened room stays inside the viewport and Escape in the composer does not close it', async ({ page }, testInfo) => {
+test('the opened room stays inside the viewport and Escape in the composer closes it', async ({ page }, testInfo) => {
   const bar = await openCommandBar(page);
   await bar.pressSequentially('>alp');
   await bar.press('Enter');
@@ -259,12 +259,12 @@ test('the opened room stays inside the viewport and Escape in the composer does 
   expect(measured.rect.right).toBeLessThanOrEqual(measured.viewport.width + tolerance);
   expect(measured.rect.bottom).toBeLessThanOrEqual(measured.viewport.height + tolerance);
 
-  // Escape must land in the composer for "does not close" to mean anything.
+  // AD-1308 S2a (S2-D6): F18 settled; Escape closes the room unless an inner layer took it.
+  // Escape must land in the composer for the close to mean anything.
   await expect(composer(page)).toBeFocused();
   await page.keyboard.press('Escape');
-  await nextFrame(page);
-  await expect(room(page)).toBeVisible();
-  expect(await activeProfileAgent(page)).toBe('alpha');
+  await expect(room(page)).toHaveCount(0);
+  expect(await activeProfileAgent(page)).toBeNull();
 });
 
 test('the legacy #view=agents link still opens the roster', async ({ page }) => {
