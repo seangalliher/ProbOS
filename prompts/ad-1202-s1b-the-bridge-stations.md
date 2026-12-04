@@ -956,7 +956,7 @@ CLAIM (new) no production file in 1b's scope names the room initializers: Grep "
 
 ### 25c. Amendments after the build and its reviews (2026-12-03)
 
-1. D19 and 6.5: Retry's `pending` can never show: `handleOpen` runs `setLoading(true); setMessage(null)` (`BridgeNotifications.tsx`), so Retry unmounts on activation (F41). 6.5 has no Retry case; the campaign extra "Retry is never pending" is an unreachable-path equivalent.
+1. D19 and 6.5: Retry's `pending` can never show: `handleOpen` runs `setLoading(true); setMessage(null)` (`BridgeNotifications.tsx`), so Retry unmounts on activation (F41). 6.5 has no Retry-pending case; the campaign extra "Retry is never pending" is an unreachable-path equivalent.
 2. D20 and 6.7: six pins, not five, find the Shutdown button with `findByText(/SHUTDOWN/i)`; `ApprovalsInBridge.test.tsx:199` was missing from the list. `stations.test.tsx:162` uses `getByText`; the other five use `findByText`.
 3. 6.4-8: "the footer" is the `BridgeShutdown` group mounted by `BridgePanel.tsx`, not a separate element.
 4. Section 5: the Voice select calls `getAvailableVoices()` at mount; before 1b it ran only after a right-click had opened the picker. It is guarded by `voice.ts` returning `[]` without `speechSynthesis`.
