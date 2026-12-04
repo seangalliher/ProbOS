@@ -6,7 +6,7 @@ Once a night the canonical gate runs unselected on main, with its serial `proces
 
 1. At 01:00 the scheduled task starts `D:\ProbOS-worktrees\nightly\scripts\nightly_gate.py` under `pythonw.exe` (no window). That is the **launcher**: it fetches `origin main` in `D:\ProbOS`, checks that commit out detached in `D:\ProbOS-worktrees\nightly`, and re-runs main's own copy of the script with `--stage run`.
 2. The **run stage** re-vouches the last green night if main has not moved since it and no red night came after it. Otherwise it waits for the gate lock (shared with every lane that is a worktree of `D:\ProbOS`), checking every 60 seconds until 05:00, or for at most 4 hours when the night started late, then runs `scripts/run_test_gate.py --serial-process-timing --workers 8` (the count the task passes; without `--workers` the wrapper's default of 12 applies). A full gate with the serial pass takes about 42 minutes at 8 workers.
-3. It records `green`, `red`, `error` or `skipped` (the lock was never free) in `status.json` and appends the same record to `nightly-ledger.jsonl`. A green night keeps a copy of its receipt, manifest, JUnit report and collection artefact.
+3. It records `green`, `red`, `error` or `skipped` (the lock was never free) in `nightly-ledger.jsonl` first, then writes the same record to `status.json`; if that second write fails, the run stage exits 6 and the night is in the ledger only, where `--check-merge` reads it (BF-1038). A green night keeps a copy of its receipt, manifest, JUnit report and collection artefact.
 4. After a **red** night is recorded, the **bisect** looks for the merge that made its failing tests fail (*The automated bisect*, below). The night's record and the merge check never wait for it.
 
 It never pushes, never writes to GitHub and never touches the vessel's data. Busy attempts (the lock taken between the check and the start, or another pytest running) are retried and leave a small refused manifest each in `D:\ProbOS-worktrees\nightly\logs\gates`.
@@ -17,7 +17,7 @@ Read the latest night at any time:
 D:\ProbOS\.venv\Scripts\python.exe D:\ProbOS-worktrees\nightly\scripts\nightly_status.py
 ```
 
-`--check-merge` exits 3 when the last night is red; green, skipped, error and no record exit 0; an unreadable record exits 2. It also prints a `REPORT` line after two skipped or two error nights in a row and a `STALE` line when the last night finished more than 30 hours ago. None of those lines blocks.
+`--check-merge` exits 3 when `status.json` holds a red night, and also when the newest valid line of `nightly-ledger.jsonl` is a red night that started after the night in `status.json` or there is no `status.json` (BF-1038). Otherwise green, skipped, error and no record exit 0. An unreadable `status.json` exits 2 and the ledger is not read; an unreadable ledger is reported and `status.json` decides alone; the ledger never lifts a red `status.json`. It also prints a `REPORT` line after two skipped or two error nights in a row, a `STALE` line when the last night finished more than 30 hours ago, and, with or without `--check-merge`, a `LEDGER AHEAD` line when the ledger's newest night started after the one in `status.json` or there is no `status.json`. None of those lines blocks by itself.
 
 ## Where everything is
 
@@ -111,7 +111,7 @@ A red night means pytest reported failures on main. While the last night is red,
 
 ## The automated bisect
 
-After the run stage records a red night, it bisects (AD-1391 P2a). The red night is recorded first, so `--check-merge` blocks before the bisect starts, and nothing the bisect does changes the night's record or the task's exit code.
+After the run stage records a red night, it bisects (AD-1391 P2a). The red night is recorded first, so `--check-merge` blocks before the bisect starts, and nothing the bisect does changes the night's record or the task's exit code. If `status.json` cannot be written (exit 6), the run stage starts no bisect; `--check-merge` still blocks on the ledger's line (BF-1038), and `--stage bisect` (below) bisects that night, the ledger's newest red one.
 
 1. **Inputs, from the ledger.** The red night's commit is *bad*; the commit of the newest green night before it is *good*; the targets are the red night's failed nodes that are not flake-listed, and the files that hold them.
 2. **Where.** Its own worktree, `D:\ProbOS-worktrees\nightly-bisect`, created detached at the red commit, checked out at each commit it asks and removed at the end (a leftover one is removed first). It never runs in `D:\ProbOS` or in the nightly worktree, and never pushes.

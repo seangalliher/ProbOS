@@ -15,9 +15,14 @@ night. This module owns what it records, and nothing else:
   ``bisect-ledger.jsonl`` beside the ledger (``append_bisect``, ``read_bisects``,
   ``validate_bisect``). Under a red night the command line also prints its newest bisect
   (``bisect_lines``); that never changes the exit code.
-* The command line prints the latest record. With ``--check-merge`` it exits 3 when the last
-  night is red. Green, skipped, error and a missing record do not block (exit 0); a record
-  that cannot be read or is invalid exits 2.
+* The command line prints the latest record. With ``--check-merge`` it exits 3 when
+  ``status.json`` holds a red night. Green, skipped, error and a missing record do not block
+  (exit 0); a record that cannot be read or is invalid exits 2, and the ledger is not read.
+* BF-1038 (#2040): it also reads the ledger's newest valid row (``ledger_ahead``). When that
+  row started after the night in ``status.json``, or there is no ``status.json``, it prints a
+  ``LEDGER AHEAD`` line, and with ``--check-merge`` a red row exits 3 as well. The ledger only
+  adds a block: it never lifts a red ``status.json``, and an unreadable ledger is reported and
+  leaves the decision to ``status.json``.
 
 The record lives on the host, outside every repository and outside the vessel's data: by
 default ``%LOCALAPPDATA%/ProbOS-gate/nightly``, and ``--state-root`` overrides it. Standard
@@ -463,6 +468,29 @@ def last_green(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     return None
 
 
+def ledger_ahead(
+    payload: Mapping[str, Any] | None, rows: Sequence[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """BF-1038 (#2040): the ledger's newest row when ``status.json`` is behind it, else None.
+
+    ``rows`` are ``read_ledger``'s valid rows in file order, so the newest is the last. It is
+    ahead when there is no record (``payload`` is None) or when its ``started_at`` is later than
+    the record's, compared as times. An equal time is the record's own night and an earlier one
+    an older night: the record stands. A time that does not parse is never ahead
+    (``validate_status`` refuses one, so a valid row and record always parse).
+    """
+    if not rows:
+        return None
+    newest = rows[-1]
+    if payload is None:
+        return newest  # no status.json: the ledger's newest night is ahead
+    row_started = _parse_time(newest.get("started_at"))
+    status_started = _parse_time(payload.get("started_at"))
+    if row_started is None or status_started is None:
+        return None
+    return newest if row_started > status_started else None
+
+
 # ---------------------------------------------------------------------------
 # AD-1391 P2a (#1968): the bisect record
 # ---------------------------------------------------------------------------
@@ -726,9 +754,26 @@ def describe(payload: Mapping[str, Any], *, now: datetime) -> list[str]:
     return lines
 
 
+def _ahead_line(
+    path: Path, payload: Mapping[str, Any] | None, ahead: Mapping[str, Any]
+) -> str:
+    """BF-1038 (#2040): the line naming the two files' disagreement; it never blocks by itself."""
+    newest = f"LEDGER AHEAD: the ledger's newest night {ahead['run_id']} ({ahead['verdict']})"
+    if payload is None:
+        return f"{newest}; there is no {path} (see nightly-gate.log)"
+    return (
+        f"{newest} started after the night in {path}, "
+        f"{payload['run_id']} ({payload['verdict']}) (see nightly-gate.log)"
+    )
+
+
 def _say(line: str) -> None:
-    """Print ``line``, writing a character the console's encoding lacks as an escape."""
-    encoding = sys.stdout.encoding or "utf-8"
+    """Print ``line``, writing a character the console's encoding lacks as an escape.
+
+    A writer with no ``encoding`` attribute (an in-process caller's) is taken as UTF-8, as
+    ``bf_corpus._say`` does (#1968 F5, repaired in BF-1038).
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     print(line.encode(encoding, "backslashreplace").decode(encoding))
 
 
@@ -742,7 +787,12 @@ def main(
         description="AD-1391: the nightly full gate's record (--check-merge exits 3 on red)"
     )
     parser.add_argument(
-        "--check-merge", action="store_true", help="exit 3 when the last night is red"
+        "--check-merge",
+        action="store_true",
+        help=(
+            "exit 3 when status.json holds a red night, or when the ledger's newest night is "
+            "red and started after it (or there is no status.json)"
+        ),
     )
     parser.add_argument(
         "--state-root", type=Path, help="default: %%LOCALAPPDATA%%/ProbOS-gate/nightly"
@@ -758,16 +808,32 @@ def main(
         for problem in problems:
             _say(f"NIGHTLY STATUS UNREADABLE: {path}: {problem}")
         return EXIT_UNREADABLE
-    if payload is None:
+    ledger = root / LEDGER_NAME
+    try:
+        rows, _unreadable = read_ledger(ledger)
+    except OSError as exc:  # log-and-degrade: the ledger only adds a block
+        rows = []  # no ledger evidence: status.json decides alone
+        _say(f"nightly: the ledger is unreadable ({ledger}: {exc}); {STATUS_NAME} decides alone")
+    ahead = ledger_ahead(payload, rows)
+    if payload is None and ahead is None:
         _say(f"nightly: no status at {path} (the nightly has not run); not blocking")
         return EXIT_OK
-    for line in describe(payload, now=now or datetime.now(timezone.utc)):
-        _say(line)
-    if payload["verdict"] == "red":
-        for line in _bisect_report(root, payload["run_id"]):
+    if payload is not None:
+        for line in describe(payload, now=now or datetime.now(timezone.utc)):
             _say(line)
-    if args.check_merge and payload["verdict"] == "red":
+        if payload["verdict"] == "red":
+            for line in _bisect_report(root, payload["run_id"]):
+                _say(line)
+    if ahead is not None:
+        _say(_ahead_line(path, payload, ahead))
+    if args.check_merge and payload is not None and payload["verdict"] == "red":
         _say("check-merge: BLOCKED (the last nightly is red)")
+        return EXIT_RED
+    if args.check_merge and ahead is not None and ahead["verdict"] == "red":
+        _say(
+            f"check-merge: BLOCKED (the ledger's newest night {ahead['run_id']} is red "
+            f"and {STATUS_NAME} does not hold it)"
+        )
         return EXIT_RED
     if args.check_merge:
         _say("check-merge: not blocked")

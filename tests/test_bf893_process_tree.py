@@ -654,7 +654,7 @@ async def test_shell_agent_timeout_ends_the_grandchild(tmp_path: Path, spawner: 
 
 @pytest.mark.timeout(90)
 async def test_red_team_rerun_timeout_ends_the_grandchild(
-    tmp_path: Path, spawner: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, spawner: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The red team's re-run ends the grandchild when it times out. Kills M16.
 
@@ -662,13 +662,21 @@ async def test_red_team_rerun_timeout_ends_the_grandchild(
     the grandchild start inside it under gate load; the same start chain failed a 3.0 s window).
     """
     monkeypatch.setattr("probos.agents.red_team._RERUN_TIMEOUT_S", 7.0)
-    # Control: left alone, the grandchild finishes inside the limit and writes its marker.
+    caplog.set_level(logging.DEBUG, logger="probos.agents.red_team")
+    # Control: left alone, the grandchild finishes and writes its marker. It has its own 30 s deadline, not the 7.0 s
+    # limit that the timed phase below tests: the PowerShell, root and grandchild start chain can outlast 7.0 s under
+    # load (#1967, soak 2026-12-03), and an in-time re-run ending well is all the control asserts.
     control_marker = tmp_path / "control"
     control = await asyncio.to_thread(
         RedTeamAgent._run_verify_sync,
         _spawner_command(spawner, control_marker, 1, powershell=_ON_WINDOWS), build_command_env(),
+        time.monotonic() + 30.0,
     )
-    assert control is not None, "control: an in-time re-run timed out or failed"
+    # None is the deadline passing (the timeout path logs nothing: an empty log) or an exception _run_verify_sync
+    # swallowed (its traceback is in the log, at DEBUG).
+    assert control is not None, (
+        f"control: an in-time re-run timed out or failed; log of probos.agents.red_team: {caplog.text!r}"
+    )
     assert control[0] == 0
     assert isinstance(control[1], str)
     assert await asyncio.to_thread(_appears, control_marker, 3), "control: the grandchild never wrote its marker"

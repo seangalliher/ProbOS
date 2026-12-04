@@ -18,6 +18,7 @@ import ast
 import asyncio
 import json
 import threading
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -268,7 +269,10 @@ async def _close_service(service: LongRunService) -> None:
 
 
 @pytest.mark.process_timing(
-    reason="BF-913: the long child must write a beat before the 2.0 s promotion is acknowledged, and another within 0.5 s"
+    reason=(
+        "BF-913: the 2.0 s promotion is acknowledged no earlier than 1.9 s and before the 50-beat child (4.9 s of "
+        "sleeps) ends, and that child writes a further beat within 15 s after the premise checks"
+    )
 )
 async def test_m1_long_run_promotes_keeps_running_and_reports_once(
     tmp_path: Path, conversation_stores: Any,
@@ -277,7 +281,7 @@ async def test_m1_long_run_promotes_keeps_running_and_reports_once(
     thread = threads.create_thread(title="Probe", participants=["conversation-agent"])
     beat_file = tmp_path / "beats.txt"
     # BF-913: promotion at 2.0 s (at 0.6 s two loaded gates found no beat yet, beats_at_ack == 0: #1523 F-194, F-197);
-    # 50 beats, at least 4.9 s of sleeps, keep the child running at the acknowledgement and 0.5 s after it.
+    # 50 beats, at least 4.9 s of sleeps, keep the child running at the acknowledgement and until its next beat.
     runtime = _run_python_runtime(
         scratch=tmp_path / "scratch", max_runtime_seconds=600.0,
         dm_agentic=DmAgenticConfig(enabled=True, promote_to_task_after_seconds=2.0),
@@ -287,19 +291,26 @@ async def test_m1_long_run_promotes_keeps_running_and_reports_once(
     llm = _ScriptedLLM("run_python", {"code": _beats_code(beat_file, 50), "timeout": 400})
     agent = _conversational_agent(runtime, llm)
     try:
+        called_at = time.monotonic()
         ack = await asyncio.wait_for(_conversation(agent, thread.id), timeout=10)
+        acked_after = time.monotonic() - called_at
         beats_at_ack = _beats(beat_file)
+        active_at_ack = service.active_count
         items = await store.list_work_items()
 
-        # (a) Premise: the turn was promoted while the child was mid-run.
+        # (a) Premise: the turn was promoted at the 2.0 s threshold while the long-run service still held the run.
+        # The child's start is not a premise (a loaded gate found no beat at 2.0 s: BF-1030, #1967); (b) waits for
+        # its next beat. 1.9 s is the threshold less 0.1 s: load lengthens a wait and never shortens it, and the
+        # zero-wait promotion of BF-913 row P1 acknowledges within milliseconds.
         assert len(items) == 1
         promoted = items[0]
         assert ack == _ACK_TEMPLATE.format(work_item_id=promoted.id)
-        assert 1 <= beats_at_ack < 50, beats_at_ack
+        assert acked_after >= 1.9, acked_after
+        assert beats_at_ack < 50, beats_at_ack
+        assert active_at_ack == 1, active_at_ack
 
         # (b) Acceptance 3: the child outlives the acknowledgement, on the long-run pool.
-        await asyncio.sleep(0.5)
-        assert _beats(beat_file) > beats_at_ack
+        await _wait_until(lambda: _beats(beat_file) > beats_at_ack, timeout=15)
         assert service.active_count == 1
         assert any(
             worker.name.startswith("probos-long-run") and worker.is_alive()

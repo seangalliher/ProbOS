@@ -340,7 +340,7 @@ def test_the_committed_record_is_valid_canonical_and_holds_the_seed(flake: Modul
 
     assert flake.validate_record(record) == []
     assert text == json.dumps(record, indent=2, ensure_ascii=False) + "\n", "the record is in the writer's format"
-    assert len(entries) == 25 and sum(len(entry["evidence"]) for entry in entries) == 32
+    assert len(entries) == 27 and sum(len(entry["evidence"]) for entry in entries) == 34
     assert [entry["nodeid"] for entry in entries] == sorted(entry["nodeid"] for entry in entries)
     assert all(entry["issue"] is not None for entry in entries if entry["status"] == "open")
     assert record["watch"]["issue"] == 1967 and record["watch"]["required_consecutive_runs"] == 20
