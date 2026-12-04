@@ -641,6 +641,32 @@ def test_the_state_root_defaults_under_localappdata(
     assert ns.main(["--check-merge"], environ={"LOCALAPPDATA": str(tmp_path)}, now=NOW) == 3
 
 
+def test_bf1038_f5_a_writer_without_an_encoding_prints_as_utf_8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #1968 F5 (comment 7400697571), repaired in BF-1038: an in-process caller's writer may have no
+    # ``encoding`` attribute; _say takes it as UTF-8 instead of raising AttributeError.
+    class WriteOnly:
+        def __init__(self) -> None:
+            self.text = ""
+
+        def write(self, text: str) -> int:
+            self.text += text
+            return len(text)
+
+        def flush(self) -> None:
+            return None
+
+    root = tmp_path / "state \u2192"
+    root.mkdir()
+    only = WriteOnly()
+    assert not hasattr(only, "encoding"), "premise: this writer has no encoding attribute"
+    monkeypatch.setattr(sys, "stdout", only)
+    code = ns.main(["--check-merge", "--state-root", str(root)], environ={}, now=NOW)
+    assert code == ns.EXIT_OK
+    assert only.text == f"nightly: no status at {root / ns.STATUS_NAME} (the nightly has not run); not blocking\n"
+
+
 ALLOWED_IMPORTS = frozenset(
     {
         "__future__", "argparse", "collections", "dataclasses", "datetime", "json", "os",
@@ -679,3 +705,207 @@ def test_the_record_has_the_schemas_25_fields() -> None:
     names = tuple(field.name for field in dataclasses.fields(ns.NightlyStatus))
     assert ns.RECORD_FIELDS == names and len(names) == 25
     assert ns.MAP_FIELDS == ("status", "detail", "path", "vouched_at")
+
+
+# BF-1038 (#2040): the merge check reads the ledger's newest row too.
+LATER = "2026-12-02T00:00:00+00:00"
+LATER_ID = "20261202-010000"
+
+
+def _later(factory: Any) -> Any:
+    """``factory``'s night, one day after the default one."""
+    return factory(run_id=LATER_ID, started_at=LATER, finished_at="2026-12-02T04:30:00+00:00")
+
+
+def _record_both(root: Path, *nights: Any) -> None:
+    """Each night as the run stage records it: its ledger line, then status.json."""
+    for night in nights:
+        ns.append_ledger(root / ns.LEDGER_NAME, night)
+        ns.write_status(root / ns.STATUS_NAME, night)
+
+
+def _ledger_only(root: Path, night: Any) -> None:
+    """A night whose status.json write failed: only its ledger line exists."""
+    ns.append_ledger(root / ns.LEDGER_NAME, night)
+
+
+def _ledger_ids(root: Path) -> list[tuple[str, str]]:
+    rows, _bad = ns.read_ledger(root / ns.LEDGER_NAME)
+    return [(row["run_id"], row["verdict"]) for row in rows]
+
+
+def _status_id(root: Path) -> tuple[str, str] | None:
+    payload, problems = ns.read_status(root / ns.STATUS_NAME)
+    assert problems == []
+    return None if payload is None else (payload["run_id"], payload["verdict"])
+
+
+def _run(root: Path, capsys: pytest.CaptureFixture[str], *, check: bool = True) -> tuple[int, str]:
+    arguments = ["--state-root", str(root)] + (["--check-merge"] if check else [])
+    code = ns.main(arguments, environ={}, now=NOW)
+    return code, capsys.readouterr().out
+
+
+def test_bf1038_a_newer_red_ledger_row_blocks_a_stale_green_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _record_both(tmp_path, _status())
+    _ledger_only(tmp_path, _later(_red))
+    assert _ledger_ids(tmp_path) == [("20261201-010000", "green"), (LATER_ID, "red")], "premise"
+    assert _status_id(tmp_path) == ("20261201-010000", "green"), "premise: status.json is behind"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_RED
+    assert f"check-merge: BLOCKED (the ledger's newest night {LATER_ID} is red" in out
+    assert f"LEDGER AHEAD: the ledger's newest night {LATER_ID} (red) started after" in out
+    assert "20261201-010000 (green)" in out and "check-merge: not blocked" not in out
+
+
+def test_bf1038_a_red_ledger_row_without_a_status_blocks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ledger_only(tmp_path, _red())
+    assert _ledger_ids(tmp_path) == [("20261201-010000", "red")], "premise"
+    assert not (tmp_path / ns.STATUS_NAME).exists(), "premise: the first status.json was never written"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_RED
+    assert "check-merge: BLOCKED (the ledger's newest night 20261201-010000 is red" in out
+    assert "LEDGER AHEAD: the ledger's newest night 20261201-010000 (red); there is no" in out
+    assert "(the nightly has not run)" not in out
+
+
+@pytest.mark.parametrize(
+    ("kind", "code", "text"),
+    [
+        pytest.param("green", 0, "check-merge: not blocked", id="green"),
+        pytest.param("skipped", 0, "check-merge: not blocked", id="skipped"),
+        pytest.param("error", 0, "check-merge: not blocked", id="error"),
+        pytest.param("red", 3, "check-merge: BLOCKED (the last nightly is red)", id="red"),
+    ],
+)
+def test_bf1038_agreeing_files_behave_as_today(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str, code: int, text: str
+) -> None:
+    # A guard: it passes on main's code too, and must keep passing.
+    _record_both(tmp_path, WRITERS[kind]())
+    assert _ledger_ids(tmp_path) == [_status_id(tmp_path)], "premise: the two files agree"
+    got, out = _run(tmp_path, capsys)
+    assert got == code and text in out and "LEDGER AHEAD" not in out
+
+
+@pytest.mark.parametrize("kind", ["green", "skipped", "error"])
+def test_bf1038_a_newer_night_that_is_not_red_does_not_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _record_both(tmp_path, _status())
+    _ledger_only(tmp_path, _later(WRITERS[kind]))
+    assert _ledger_ids(tmp_path)[-1] == (LATER_ID, kind), "premise"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_OK and "check-merge: not blocked" in out
+    assert f"LEDGER AHEAD: the ledger's newest night {LATER_ID} ({kind}) started after" in out
+
+
+def test_bf1038_the_ledger_never_lifts_a_red_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _record_both(tmp_path, _red())
+    _ledger_only(tmp_path, _later(_status))
+    assert _status_id(tmp_path) == ("20261201-010000", "red"), "premise"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_RED and "check-merge: BLOCKED (the last nightly is red)" in out
+    assert f"LEDGER AHEAD: the ledger's newest night {LATER_ID} (green) started after" in out
+
+
+def test_bf1038_an_unreadable_ledger_hides_no_red_status_and_never_blocks_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    red_root = tmp_path / "red"
+    ns.write_status(red_root / ns.STATUS_NAME, _red())
+    (red_root / ns.LEDGER_NAME).mkdir()
+    with pytest.raises(OSError):
+        ns.read_ledger(red_root / ns.LEDGER_NAME)  # premise: reading it fails
+    code, out = _run(red_root, capsys)
+    assert code == ns.EXIT_RED and "check-merge: BLOCKED (the last nightly is red)" in out
+    assert "nightly: the ledger is unreadable" in out
+    empty_root = tmp_path / "empty"
+    (empty_root / ns.LEDGER_NAME).mkdir(parents=True)
+    code, out = _run(empty_root, capsys)
+    assert code == ns.EXIT_OK and "nightly: the ledger is unreadable" in out
+    assert "no status at" in out
+
+
+def test_bf1038_an_unreadable_status_still_exits_2_without_the_ledger(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A guard: exit 2 sends the orchestrator to the ledger by hand (Nightly merge freeze).
+    _ledger_only(tmp_path, _later(_red))
+    (tmp_path / ns.STATUS_NAME).write_text("{", encoding="utf-8")
+    assert _ledger_ids(tmp_path) == [(LATER_ID, "red")], "premise"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_UNREADABLE and "NIGHTLY STATUS UNREADABLE" in out
+    assert "LEDGER AHEAD" not in out and "BLOCKED" not in out
+
+
+def test_bf1038_a_torn_last_line_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    torn = json.dumps(_later(_red).payload())[:-20]  # an append in progress, or cut short
+    agree = tmp_path / "agree"
+    _record_both(agree, _status())
+    with (agree / ns.LEDGER_NAME).open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(torn)
+    assert ns.read_ledger(agree / ns.LEDGER_NAME)[1] == 1, "premise: one torn line"
+    code, out = _run(agree, capsys)
+    assert code == ns.EXIT_OK and "LEDGER AHEAD" not in out
+    behind = tmp_path / "behind"
+    _record_both(behind, _status())
+    _ledger_only(behind, _later(_red))
+    with (behind / ns.LEDGER_NAME).open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(torn)
+    rows, bad = ns.read_ledger(behind / ns.LEDGER_NAME)
+    assert bad == 1 and rows[-1]["run_id"] == LATER_ID, "premise: a complete red line, then a torn one"
+    code, out = _run(behind, capsys)
+    assert code == ns.EXIT_RED
+
+
+@pytest.mark.parametrize(
+    "ledger_night",
+    [
+        pytest.param(
+            lambda: _red(run_id="20261130-010000", started_at="2026-11-30T00:00:00+00:00"),
+            id="older",
+        ),
+        pytest.param(_red, id="equal-start"),
+    ],
+)
+def test_bf1038_an_older_or_equal_ledger_row_does_not_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ledger_night: Any
+) -> None:
+    # A guard: the record stands for its own night and for any later one.
+    _ledger_only(tmp_path, ledger_night())
+    ns.write_status(tmp_path / ns.STATUS_NAME, _status())
+    assert _ledger_ids(tmp_path)[-1][1] == "red", "premise: the ledger's only row is red"
+    assert _status_id(tmp_path) == ("20261201-010000", "green"), "premise"
+    code, out = _run(tmp_path, capsys)
+    assert code == ns.EXIT_OK and "LEDGER AHEAD" not in out
+
+
+def test_bf1038_the_plain_print_names_the_disagreement(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _record_both(tmp_path, _status())
+    _ledger_only(tmp_path, _later(_red))
+    code, out = _run(tmp_path, capsys, check=False)
+    assert code == ns.EXIT_OK
+    assert f"LEDGER AHEAD: the ledger's newest night {LATER_ID} (red)" in out
+    assert "check-merge" not in out
+
+
+def test_bf1038_ledger_ahead_orders_by_the_started_instant() -> None:
+    record = _status().payload()
+    assert ns.ledger_ahead(record, []) is None and ns.ledger_ahead(None, []) is None
+    first, second = _red().payload(), _later(_red).payload()
+    assert ns.ledger_ahead(None, [first, second]) is second
+    shifted = {**record, "started_at": "2026-12-01T01:00:00+01:00"}
+    assert shifted["started_at"] > record["started_at"], "premise: its text sorts later"
+    assert ns.ledger_ahead(record, [shifted]) is None  # the same instant in another zone
+    assert ns.ledger_ahead(record, [{**record, "started_at": "not a time"}]) is None

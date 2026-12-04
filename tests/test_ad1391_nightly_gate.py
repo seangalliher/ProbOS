@@ -734,6 +734,56 @@ def test_a_record_that_cannot_be_written_exits_6_and_keeps_the_ledger_row(
     assert "the night could not be recorded" in (state / ng.LOG_NAME).read_text(encoding="utf-8")
 
 
+def test_bf1038_a_red_night_whose_status_write_fails_still_blocks_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # BF-1038 (#2040): the probe's four steps through the real writers and the real retry loop.
+    state = tmp_path / "state"
+    green = _row("green", "20261201-010000", started_at="2026-12-01T01:00:00+01:00",
+                 finished_at="2026-12-01T01:40:00+01:00")
+    red = _row("red", "20261202-010000", started_at="2026-12-02T01:00:00+01:00",
+               finished_at="2026-12-02T01:40:00+01:00")
+    check = ["--check-merge", "--state-root", str(state)]
+    ng.record_night(state, green)
+    assert ns.read_status(state / ns.STATUS_NAME)[0]["run_id"] == green.run_id, "premise 1"
+    assert ns.main(check, environ={}) == ns.EXIT_OK, "premise 1: a green night does not block"
+    capsys.readouterr()
+
+    attempts: list[Path] = []
+    real_write = ns.write_status
+
+    def denied(source: Path, target: Path) -> None:
+        attempts.append(target)
+        raise PermissionError(13, "the replace is denied")
+
+    def write_denied(path: Path, status: Any) -> None:
+        real_write(path, status, replace=denied, sleep=lambda _seconds: None)
+
+    monkeypatch.setattr(ns, "write_status", write_denied)
+    code = ng._record_under_lock(state, lambda: red)
+    assert len(attempts) == ns._REPLACE_ATTEMPTS, "premise 2: write_status's retry loop ran"
+    assert code == ng.EXIT_RECORD_FAILED, "premise 2: the run stage reports exit 6"
+    rows, bad = ns.read_ledger(state / ns.LEDGER_NAME)
+    assert bad == 0 and [(row["run_id"], row["verdict"]) for row in rows] == [
+        (green.run_id, "green"), (red.run_id, "red")
+    ], "premise 2: the ledger holds the red night"
+    assert ns.read_status(state / ns.STATUS_NAME)[0]["run_id"] == green.run_id, "premise 2"
+
+    code = ns.main(check, environ={})  # step 3: main's code exits 0 here
+    out = capsys.readouterr().out
+    assert code == ns.EXIT_RED
+    assert f"check-merge: BLOCKED (the ledger's newest night {red.run_id} is red" in out
+    assert f"LEDGER AHEAD: the ledger's newest night {red.run_id} (red) started after" in out
+
+    monkeypatch.undo()
+    control = tmp_path / "control"  # step 4: both writes succeed
+    ng.record_night(control, green)
+    ng.record_night(control, red)
+    assert ns.main(["--check-merge", "--state-root", str(control)], environ={}) == ns.EXIT_RED
+    out = capsys.readouterr().out
+    assert "check-merge: BLOCKED (the last nightly is red)" in out and "LEDGER AHEAD" not in out
+
+
 def test_without_a_state_root_the_nightly_does_not_start() -> None:
     assert ng.main([], environ={}) == ng.EXIT_USAGE
 
