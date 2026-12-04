@@ -24,6 +24,7 @@ import { roomMeetingActive, roomKeyOf, CONVERSATIONS_LAUNCHER_ID } from '../../n
 import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
+import { Button } from '../ui/Button';
 import { useIndicatorRect } from '../ui/indicatorInset';
 import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
@@ -762,30 +763,30 @@ export function AgentProfilePanel() {
             )}
             </>
           )}
-          <button
+          <IconButton
+            label="Minimize profile"
             onClick={() => useStore.getState().minimizeAgentProfile()}
             style={{
-              background: 'none', border: 'none', color: '#8888a0',
+              color: '#8888a0', textAlign: 'center',
               fontSize: 16, cursor: 'pointer', padding: '0 4px',
               lineHeight: 1,
             }}
             title="Minimize"
-            aria-label="Minimize profile"
           >
             &#x2013;
-          </button>
-          <button
+          </IconButton>
+          <IconButton
+            label="Close profile"
             onClick={() => useStore.getState().closeAgentProfile()}
             style={{
-              background: 'none', border: 'none', color: '#8888a0',
+              color: '#8888a0', textAlign: 'center',
               fontSize: 16, cursor: 'pointer', padding: '0 4px',
               lineHeight: 1,
             }}
             title="Close"
-            aria-label="Close profile"
           >
             &#x2715;
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -821,7 +822,7 @@ export function AgentProfilePanel() {
         borderBottom: '1px solid rgba(255,255,255,0.06)',
       }}>
         {visibleTabs.map(({ key, label }) => (
-          <button
+          <Button
             key={key}
             onClick={() => {
               useStore.getState().setNotificationNavigation(null);
@@ -840,12 +841,13 @@ export function AgentProfilePanel() {
               fontSize: 12,
               fontFamily: "'JetBrains Mono', monospace",
               padding: '8px 0',
+              textAlign: 'center',
               cursor: 'pointer',
               transition: 'color 0.15s, border-color 0.15s',
             }}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
 
