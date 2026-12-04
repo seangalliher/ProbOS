@@ -24,6 +24,8 @@ import { roomMeetingActive, roomKeyOf, CONVERSATIONS_LAUNCHER_ID } from '../../n
 import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
+import { useIndicatorRect } from '../ui/indicatorInset';
+import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
@@ -151,10 +153,7 @@ export function AgentProfilePanel() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const width = Math.min(size.w, viewport.w);
-  const height = Math.min(size.h, viewport.h);
-  const left = Math.max(0, Math.min(viewport.w - width, Number.isFinite(pos.x) ? pos.x : 0));
-  const top = Math.max(0, Math.min(viewport.h - height, Number.isFinite(pos.y) ? pos.y : 0));
+  const { left, top, width, height } = placeRoom({ size, pos, viewport, indicator: useIndicatorRect() });
   const [isResizing, setIsResizing] = useState(false);
   const resizeStart = useRef({ x: 0, y: 0, w: 420, h: 580, left: 0, top: 0 });
   // AD-721: avatar popout state.

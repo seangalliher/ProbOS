@@ -24,6 +24,7 @@ import ToolCertifications from './ToolCertifications';
 import RolePicker from './RolePicker';
 import ClinicalPanel from '../clinical/ClinicalPanel';
 import { closedSurfaceProps } from '../ui/overlay';
+import { TOP_BAND_BOTTOM } from '../shell/topBand';
 
 type ConsoleView = 'roster' | 'skills' | 'tools' | 'roles' | 'clinical';
 
@@ -187,7 +188,7 @@ export default function CrewPersonnelConsole() {
     containerStyle = {
       ...baseChrome,
       position: 'fixed',
-      top: 0, right: 0, bottom: 0,
+      top: TOP_BAND_BOTTOM, right: 0, bottom: 0,
       width: 520,
       borderLeft: '1px solid rgba(240, 176, 96, 0.15)',
       zIndex: 20,
