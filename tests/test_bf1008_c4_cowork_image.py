@@ -13,7 +13,9 @@ What it guards:
 - the cohort's pins: each package in ``FIRST_PATCHED`` is pinned at or above the first release whose advisories
   GitHub reports as patched (#1905 F16);
 - the image's system libraries: the Dockerfile's apt layer installs ``libharfbuzz-subset0``, without which WeasyPrint
-  70.0 logs a WARNING and subsets fonts with fontTools (#1905 C4, R1).
+  70.0 logs a WARNING and subsets fonts with fontTools (#1905 C4, R1);
+- the browser path: the Dockerfile sets ``PLAYWRIGHT_BROWSERS_PATH`` once, to the smoke's ``BROWSERS_PATH``, before
+  root installs Chromium, so the image's user finds the browser (#1905 F17).
 
 Nothing here needs Docker. The smoke script is loaded by path and its runner is driven with planted checks; the
 checks themselves run only inside the built image (the workflow, or the slow test in
@@ -50,7 +52,7 @@ PATHS = ["docker/cowork-base/**", ".github/workflows/cowork-image.yml", "tests/t
 EXPECTED_CHECKS = (
     "pip_check", "pins_installed", "imports", "pillow_roundtrip", "docx_picture", "pptx_picture",
     "openpyxl_image", "pandas_excel", "weasyprint_pdf", "reportlab_image", "lxml_xpath", "bs4_lxml",
-    "jinja2_render", "markdown_convert", "yaml_roundtrip", "requests_prepare", "httpx_request",
+    "jinja2_render", "markdown_convert", "yaml_roundtrip", "requests_prepare", "httpx_request", "chromium_launch",
 )
 SMOKE_RUN = [
     "docker", "run", "--rm", "--pull", "never", "--network", "none",
@@ -65,6 +67,9 @@ FIRST_PATCHED = {"weasyprint": "70.0", "markdown": "3.8.1", "jinja2": "3.1.6", "
 HARFBUZZ_SUBSET = "libharfbuzz-subset0"
 APT_INSTALL = "RUN apt-get update && apt-get install -y --no-install-recommends \\"
 APT_END = "&& rm -rf /var/lib/apt/lists/*"
+# Root installs Playwright's Chromium at build time; the image's user (uid 1500) must find it at run time (#1905 F17).
+BROWSERS_ENV = "ENV PLAYWRIGHT_BROWSERS_PATH="
+CHROMIUM_INSTALL = "RUN python -m playwright install chromium"
 
 Registry = tuple[tuple[str, Callable[[], None]], ...]
 
@@ -135,11 +140,11 @@ def _run(smoke: ModuleType, checks: Registry, probes: Registry) -> tuple[int, li
 # -- S: the smoke script's registry, reader and runner --------------------------------------------------------------
 
 
-def test_the_smoke_declares_the_contracts_checks_and_probe(smoke: ModuleType) -> None:
+def test_the_smoke_declares_the_contracts_checks_and_no_probe(smoke: ModuleType) -> None:
     assert tuple(name for name, _ in smoke.CHECKS) == EXPECTED_CHECKS
-    assert len(smoke.CHECKS) == 17
+    assert len(smoke.CHECKS) == 18
     assert all(callable(check) for _, check in smoke.CHECKS)
-    assert tuple(name for name, _ in smoke.PROBES) == ("chromium_launch",)
+    assert smoke.PROBES == ()
 
 
 def test_the_smoke_imports_only_the_standard_library_at_module_level() -> None:
@@ -314,6 +319,26 @@ def test_the_image_installs_harfbuzz_subset_for_weasyprint() -> None:
     assert not lines[holders[0]].startswith("#"), (
         f"expected {HARFBUZZ_SUBSET} on an install line (WeasyPrint 70.0 logs a WARNING without it), "
         f"found it on a comment line: {lines[holders[0]]!r}"
+    )
+
+
+def test_the_image_sets_the_browser_path_before_installing_chromium(smoke: ModuleType) -> None:
+    lines = [line.strip() for line in (COWORK_DIR / "Dockerfile").read_text(encoding="utf-8").splitlines()]
+    installs = [i for i, line in enumerate(lines) if line.split("&&")[0].strip() == CHROMIUM_INSTALL]
+    setters = [i for i, line in enumerate(lines) if "PLAYWRIGHT_BROWSERS_PATH" in line and not line.startswith("#")]
+    expected = BROWSERS_ENV + smoke.BROWSERS_PATH.as_posix()
+
+    assert len(installs) == 1, f"expected one {CHROMIUM_INSTALL!r} line in the Dockerfile, found {len(installs)}"
+    assert len(setters) == 1, (
+        "expected PLAYWRIGHT_BROWSERS_PATH on exactly one non-comment Dockerfile line, so root installs "
+        f"Chromium where the image's user looks for it (#1905 F17), found it on {len(setters)} lines"
+    )
+    assert lines[setters[0]] == expected, (
+        f"expected {expected!r}, the path the smoke's chromium_launch check requires, found {lines[setters[0]]!r}"
+    )
+    assert setters[0] < installs[0], (
+        f"expected the browser path set before Chromium is installed (line {installs[0] + 1}), found it on line "
+        f"{setters[0] + 1}: root would install the browser under its own cache (#1905 F17)"
     )
 
 
