@@ -1,9 +1,9 @@
 # AD-815d: ProbOS Cowork base image.
 #
 # Provides the default container that AD-815a TaskSessions run in when the
-# operator doesn't override container_image. Pinned version table is in the
-# adjacent README.md; bump pins via a follow-up AD when the upstream cohort
-# has a coherent set of compatible releases.
+# operator doesn't override container_image. The Python cohort's pins are in
+# the adjacent requirements.txt (#1905 F3); a bump is its own change, built and
+# smoke-tested by hand (README.md), when the cohort has a coherent set of releases.
 #
 # Architecture: python:3.12-slim base + non-root user + pre-installed
 # office/PDF/Playwright stack + entrypoint that honors per-session
@@ -38,33 +38,12 @@ RUN useradd --create-home --uid 1500 --shell /bin/bash probos && \
 
 WORKDIR /workspace
 
-# Base Python stack. Version pins are documented in the adjacent README.md
-# (AD-815d-pins). Update the README in lockstep when you bump anything here.
-RUN pip install --no-cache-dir \
-        # Office docs
-        "python-docx==1.1.2" \
-        "openpyxl==3.1.5" \
-        "python-pptx==0.6.23" \
-        "xlsxwriter==3.2.0" \
-        # PDF
-        "weasyprint==62.3" \
-        "reportlab==4.2.5" \
-        # Images
-        "Pillow==10.4.0" \
-        # Data / tabular
-        "pandas==2.2.3" \
-        # Markup
-        "markdown==3.7" \
-        "beautifulsoup4==4.12.3" \
-        "lxml==5.3.0" \
-        "pyyaml==6.0.2" \
-        "jinja2==3.1.4" \
-        # HTTP
-        "httpx==0.28.1" \
-        "requests==2.32.3" \
-        # Playwright (AD-815f) — install browsers in a separate layer
-        # so a Chromium re-pin doesn't invalidate the python deps layer.
-        "playwright==1.47.0"
+# Base Python stack (#1905 F3). The cohort's pins live in requirements.txt beside this file, where
+# Dependabot's pip entry for this directory reads them; this file names no package version. Change a pin
+# there, then rebuild and run the smoke test (README.md). Playwright's Chromium is installed in the next
+# layer, so a Chromium re-pin doesn't invalidate the python deps layer.
+COPY requirements.txt /opt/probos-cowork/requirements.txt
+RUN pip install --no-cache-dir -r /opt/probos-cowork/requirements.txt
 
 # Install Chromium for Playwright. --with-deps not used here because we
 # already apt-installed runtime libs above (keeps the layer deterministic).

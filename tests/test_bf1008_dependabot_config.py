@@ -28,6 +28,9 @@ EXPECTED_ENTRIES = {
     ("uv", "/"): "uv.lock",
     ("npm", "/ui"): "ui/package-lock.json",
     ("npm", "/desktop"): "desktop/package-lock.json",
+    # #1905 F3 and F15: the requirement files outside uv.lock (the cowork image's cohort, the docs site).
+    ("pip", "/docker/cowork-base"): "docker/cowork-base/requirements.txt",
+    ("pip", "/docs"): "docs/requirements.txt",
 }
 # The documented schedule.interval values, less "cron", which needs a cronjob key this file does not allow.
 INTERVALS = frozenset({"daily", "weekly", "monthly", "quarterly", "semiannually", "yearly"})
@@ -198,7 +201,7 @@ def test_the_file_is_version_2_with_only_updates() -> None:
     assert type(config["version"]) is int and config["version"] == 2
 
 
-def test_it_watches_exactly_the_three_lockfile_directories() -> None:
+def test_it_watches_exactly_the_declared_lockfile_directories() -> None:
     pairs = [_where(entry) for entry in _config()["updates"]]
 
     assert len(pairs) == len(set(pairs)) == len(EXPECTED_ENTRIES), pairs
@@ -282,7 +285,9 @@ def test_the_repository_aiohttp_cap_and_ignore_rule_agree() -> None:
     assert aiohttp_ignore_problem(project_requirements(pyproject), uv_entry) is None
     # The aiohttp rule is the only ignore rule: another one is a new decision and needs its own guard here.
     assert [rule.get("dependency-name") for rule in uv_entry.get("ignore") or []] in ([], ["aiohttp"])
-    assert ["ignore" in entry for entry in config["updates"] if entry is not uv_entry] == [False, False]
+    # #1905 C3: checked per entry, not as a fixed-length list, so a new lockfile directory needs no edit here;
+    # test_it_watches_exactly_the_declared_lockfile_directories holds the count.
+    assert not any("ignore" in entry for entry in config["updates"] if entry is not uv_entry)
 
 
 _CAPPED = ["discord.py>=2.0", "aiohttp>=3.9,<3.13"]

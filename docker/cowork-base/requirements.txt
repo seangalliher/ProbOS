@@ -1,0 +1,26 @@
+# docker/cowork-base: the Python cohort the cowork image installs (Dockerfile). #1905 F3 moved these pins
+# here unchanged from the Dockerfile, so Dependabot's pip entry for this directory can read them.
+# A bump is its own change: rebuild the image and run its smoke test (README.md).
+# Office docs
+python-docx==1.1.2
+openpyxl==3.1.5
+python-pptx==0.6.23
+xlsxwriter==3.2.0
+# PDF
+weasyprint==62.3
+reportlab==4.2.5
+# Images
+Pillow==10.4.0
+# Data / tabular
+pandas==2.2.3
+# Markup
+markdown==3.7
+beautifulsoup4==4.12.3
+lxml==5.3.0
+pyyaml==6.0.2
+jinja2==3.1.4
+# HTTP
+httpx==0.28.1
+requests==2.32.3
+# Playwright; its Chromium is installed in a separate layer of the Dockerfile
+playwright==1.47.0

@@ -53,7 +53,7 @@ surface_counts:
   own_models: 232
   owned: 301
   public_names: 314
-canonical_dump_sha256: 729c09f6bec97c663b663cedbc963705ca4581ece78494308f700ae14ae8f710
+canonical_dump_sha256: 7f2cf58db2ef6fe4a00f56a420adab3270b32a5cdcec052bc2f26fa38be067fe
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -2736,7 +2736,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: d51055165ba248fc674a45ffbf772dd2431cc5ab64d3c43067d9b7d354df9ca1
+    schema_sha256: 7677a2989c0eaca6975e8c2e2ea807c302573131c373dd90b17da7639c267a91
     fields:
     - {default: 'False', name: enabled}
     - {default: <required>, has_default_factory: true, name: camera}
@@ -2763,7 +2763,7 @@ models:
     - {default: '30.0', name: idle_watchdog_tick_seconds}
     - {default: '''''', name: captain_avatar_ref}
     - {default: '0.6', name: identity_match_threshold}
-    - {default: 'True', name: identity_resolver_enabled}
+    - {default: 'False', name: identity_resolver_enabled}
     - {default: 'True', name: proactive_observer_enabled}
     - {default: '3', name: proactive_max_emissions}
     - {default: '30.0', name: proactive_dwell_seconds}
@@ -3469,7 +3469,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: a24a78c39aabf4f3e153f55c3ee5b03689e4c2afca7e1ae3e8b8e3099bee8f6d
+    schema_sha256: 3e79a5775e89b768993e1286f3a7a0b866ec3db26bb547ba71f11818cf38a96c
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

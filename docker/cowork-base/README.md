@@ -20,27 +20,12 @@ broadband; subsequent rebuilds reuse layers.
 
 ## Pinned versions (AD-815d-pins)
 
-Update the table and the `Dockerfile` in lockstep when pin-bumping.
-
-| Package        | Version |
-|----------------|---------|
-| python         | 3.12-slim |
-| python-docx    | 1.1.2 |
-| openpyxl       | 3.1.5 |
-| python-pptx    | 0.6.23 |
-| xlsxwriter     | 3.2.0 |
-| weasyprint     | 62.3 |
-| reportlab      | 4.2.5 |
-| Pillow         | 10.4.0 |
-| pandas         | 2.2.3 |
-| markdown       | 3.7 |
-| beautifulsoup4 | 4.12.3 |
-| lxml           | 5.3.0 |
-| pyyaml         | 6.0.2 |
-| jinja2         | 3.1.4 |
-| httpx          | 0.28.1 |
-| requests       | 2.32.3 |
-| playwright     | 1.47.0 |
+The Python cohort is pinned in `requirements.txt` beside the `Dockerfile`, the
+one place to change it (#1905 F3): the `Dockerfile` installs that file, and
+Dependabot's pip entry for this directory reads it. The base image is
+`python:3.12-slim`. A pin bump is its own change: rebuild the image and run the
+smoke test below (or the slow build test in `tests/test_ad815d_cowork_base.py`,
+which runs where Docker is available or with `COWORK_SMOKE=1`).
 
 ## Smoke test
 

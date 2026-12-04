@@ -2212,7 +2212,7 @@ AD-733: visual sensor input from operator-side capture devices.
 | `idle_watchdog_tick_seconds` | `float` | `30.0` | ≥ 5.0, ≤ 300.0 | How often the controller's idle watchdog polls. Default 30s. |
 | `captain_avatar_ref` | `str` | `''` | — | DEPRECATED (AD-742b): SHA-256 of a reference photo of the Captain in AttachmentStore. Use face-embedding enrollment instead. |
 | `identity_match_threshold` | `float` | `0.6` | ≥ 0.0, ≤ 2.0 | Cosine distance threshold for face-embedding identity match. Smaller = stricter. facenet-pytorch VGGFace2-pretrained default: 0.6. Operator-tunable. |
-| `identity_resolver_enabled` | `bool` | `True` | — | AD-742b: use face-embedding identity resolution. False = fall back to AD-733b LLM-prompt path (deprecated, expensive). |
+| `identity_resolver_enabled` | `bool` | `False` | — | AD-742b: use face-embedding identity resolution. Off by default (#1905 F14): turning it on accepts facenet-pytorch weights with no stated licence, trained on VGGFace2, whose download is no longer offered, and biometric processing of the people on camera (THIRD_PARTY_LICENSES.md). False = no face match; the AD-733b LLM-prompt path (deprecated, expensive) runs only when captain_avatar_ref is set. |
 | `proactive_observer_enabled` | `bool` | `True` | — | Allow the agent to proactively surface novel visual scenes in a DM. |
 | `proactive_max_emissions` | `int` | `3` | ≥ 0, ≤ 20 | Maximum proactive vision DMs per session. |
 | `proactive_dwell_seconds` | `float` | `30.0` | ≥ 5.0, ≤ 600.0 | Minimum seconds between consecutive proactive vision DMs. |

@@ -146,8 +146,9 @@ def test_perception_config_identity_match_threshold_default() -> None:
 
 
 def test_perception_config_identity_resolver_enabled_default() -> None:
+    # #1905 F14 (the Captain, 2026-12-02): face identity is opt-in, so the default changed from True to False.
     pc = PerceptionConfig()
-    assert pc.identity_resolver_enabled is True
+    assert pc.identity_resolver_enabled is False
 
 
 # -- 5. Cosine distance helper ------------------------------------------------
