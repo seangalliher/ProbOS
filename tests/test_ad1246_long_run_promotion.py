@@ -271,7 +271,7 @@ async def _close_service(service: LongRunService) -> None:
 @pytest.mark.process_timing(
     reason=(
         "BF-913: the 2.0 s promotion is acknowledged no earlier than 1.9 s and before the 50-beat child (4.9 s of "
-        "sleeps) ends, and that child writes a further beat within 15 s of the acknowledgement"
+        "sleeps) ends, and that child writes a further beat within 15 s after the premise checks"
     )
 )
 async def test_m1_long_run_promotes_keeps_running_and_reports_once(
@@ -295,6 +295,7 @@ async def test_m1_long_run_promotes_keeps_running_and_reports_once(
         ack = await asyncio.wait_for(_conversation(agent, thread.id), timeout=10)
         acked_after = time.monotonic() - called_at
         beats_at_ack = _beats(beat_file)
+        active_at_ack = service.active_count
         items = await store.list_work_items()
 
         # (a) Premise: the turn was promoted at the 2.0 s threshold while the long-run service still held the run.
@@ -306,7 +307,7 @@ async def test_m1_long_run_promotes_keeps_running_and_reports_once(
         assert ack == _ACK_TEMPLATE.format(work_item_id=promoted.id)
         assert acked_after >= 1.9, acked_after
         assert beats_at_ack < 50, beats_at_ack
-        assert service.active_count == 1
+        assert active_at_ack == 1, active_at_ack
 
         # (b) Acceptance 3: the child outlives the acknowledgement, on the long-run pool.
         await _wait_until(lambda: _beats(beat_file) > beats_at_ack, timeout=15)
