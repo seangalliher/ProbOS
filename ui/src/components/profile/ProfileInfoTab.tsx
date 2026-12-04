@@ -678,7 +678,10 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   </button>
                 </div>
                 {showRevisionInput && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                  <div
+                    // AD-1308 S2a (S2-D6): an inner layer of the crew room; Escape hides the note, not the room.
+                    onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setShowRevisionInput(false); } }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
                     <input
                       type="text"
                       maxLength={280}

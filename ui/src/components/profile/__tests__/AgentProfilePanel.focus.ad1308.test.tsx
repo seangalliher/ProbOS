@@ -189,15 +189,17 @@ describe('the crew room focus lifecycle (AD-1308 S1)', () => {
     expect(document.body).toHaveFocus();
   });
 
-  it('Escape inside the room does not close it', async () => {
+  it('Escape inside the room closes it and returns focus to the opener', async () => {
+    // AD-1308 S2a (S2-D6): F18 settled; Escape closes the room unless an inner layer took it.
     const user = userEvent.setup();
     render(<Page />);
+    opener().focus();
     openRoom();
     expect(composer()).toHaveFocus();
     await user.keyboard('{Escape}');
-    expect(useStore.getState().activeProfileAgent).toBe(ALPHA);
-    expect(screen.getByRole('region', { name: 'Alpha' })).toBeInTheDocument();
-    expect(composer()).toHaveFocus();
+    expect(useStore.getState().activeProfileAgent).toBeNull();
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(opener()).toHaveFocus();
   });
 
   it('minimize returns focus to the opener', async () => {
