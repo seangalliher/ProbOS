@@ -60,7 +60,7 @@ SMOKE_RUN = [
 ]
 # The first patched version of the open alerts on docker/cowork-base/requirements.txt, read 2026-12-04 13:18Z
 # (#1905 C4). Each pin slice adds its package; a pin below its floor reopens alerts.
-FIRST_PATCHED = {"weasyprint": "70.0"}
+FIRST_PATCHED = {"weasyprint": "70.0", "markdown": "3.8.1", "jinja2": "3.1.6", "requests": "2.33.0"}
 # WeasyPrint 70.0 logs a WARNING and subsets fonts with fontTools when this library is absent (#1905 C4, R1).
 HARFBUZZ_SUBSET = "libharfbuzz-subset0"
 APT_INSTALL = "RUN apt-get update && apt-get install -y --no-install-recommends \\"
