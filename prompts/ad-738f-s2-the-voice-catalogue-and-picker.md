@@ -507,6 +507,34 @@ Commit per milestone (`Refs #1868.`), explicit paths, never `git add -A`.
 
 Record base tree and each mutated file's sha256; a Builder whose files match does not repeat it.
 
+**Campaign of record (2026-12-04, S2a).** Run on a detached worktree of the code commit `805d7b0c53bb2e25957467e2064f5acc5f923ec7`, tree `ef68cde1f7f6eae8ea8a9040ea5ff7fef61730ba`, the tree the code review found READY (the commits after it change only documents and the generated ledger). Each row is one mutant made of one exact-string edit (each `old` text occurs once in the committed blob), applied to that tree, run once with `pytest tests/test_ad738f_s2_voice_catalogue.py -n 0 -q -p no:randomly` (the unmutated baseline passed all 17 tests), and then restored and hash-verified against the committed blob: 0 restore failures, and the worktree was clean afterwards. The harness first checked that `probos` imports from that worktree. A row counts as killed only when the run fails and every test the table names is among the failures. All 11 rows were killed. The table below lists every test that failed in each row; the extra ones are the same defect seen by a neighbouring case (for A6, r1's Piper control now gets the Kokoro answer and r3 sees the Kokoro keys in the Piper answer). Three mutants are built as follows: A3 replaces the licence argument of the `af_alloy` row (every row passes the `KOKORO_LICENSE` constant); A4 deletes the branch's two lines; A11 removes `or tts.backend != "kokoro"` from the guard of `voice_catalogue_prompt`, because the block's backend gate is in that helper and `cognitive_agent` appends what it returns.
+
+| ID | Failed in the run |
+|---|---|
+| A1 | c1, c2, c3, c4, p2, r1, x1 |
+| A2 | c3 |
+| A3 | c4, r1 |
+| A4 | r1, r2, x1 |
+| A5 | r2 |
+| A6 | r1, r3 |
+| A7 | k2, k3 |
+| A8 | p1 |
+| A9 | p2 |
+| A10 | p3, p4 |
+| A11 | p1, p3 |
+
+**The mutated files**, at `805d7b0c` (the git blob id and the SHA-256 of the committed content, `git cat-file blob 805d7b0c:<path>`).
+
+| File | git blob | sha256 | Rows |
+|---|---|---|---|
+| `src/probos/audio/tts/kokoro_backend.py` | `8075e8523a6f88ef5ea363b779c420a4762d5f50` | `0ea1205afe38b2b2680d81745f198558e9c782effd639c5b0d2df330fa9f3e1b` | A7 |
+| `src/probos/audio/tts/kokoro_catalogue.py` | `f8e927b4701403476465a34daabe4b335d306b14` | `42addaba5371d84106999e60cf01e6744b0919e26015b907e03b77654b09a213` | A1, A2, A3 |
+| `src/probos/cognitive/cognitive_agent.py` | `953e71c5167e9d55a02026470c5bcb1026f3e04e` | `03260aee052b595307e341c0d0c58680d43afb16698c02a8eaeecaa7573428cd` | A10 |
+| `src/probos/routers/avatars.py` | `df2bbc6889ebafd81e20111676e388d8dfe1fca7` | `9c6f3ba3d0a0bb4cefb85adcd232332ad799c2acd87e61b58dd41d6af857a85f` | A4, A5, A6 |
+| `src/probos/voice/proposal.py` | `392fac64b14bc778e9aeadcf47a663737738f7bf` | `4e6da38338187584979bc1fd79dcdf8dab2e660c3ab6c75863085085ef53a199` | A8, A9, A11 |
+
+The row logs, the harness, the spec and its result are on the lane's host, not in the repository; #1868 comment 7427444694 lists them with their size and SHA-256.
+
 ---
 
 # PART B (S2b): the client and the picker
@@ -1232,3 +1260,5 @@ Blind spots: (a) an agent whose `agentType` the client does not know (empty) get
 ## 26. Revision log
 
 **2026-12-04 (`claude-architect`), against `70ba99d1`:** header (Revised by, verified SHA, counts, numbering); D2 (`THIRD_PARTY_LICENSES.md:203`); D8 (52 files, `importOriginal`); D9 (premise re-checked: 1b shipped the corrected comment; 9.6 Bridge verify-only); D10 (F44 filed); new section 3a (License posture, consolidating D2 and THIRD_PARTY `:204`; the draft had no section of that name); 4B (BridgeEnvironment out, 9.1b in); 9.1b new (F48); 9.3/9.4 notes; 9.5 rebuilt on 2b's pair and spec (the draft's open-profile cite was stale); 9.6; 10B.3 (52 files, two mock shapes); 11B (substring filters, `tsc -b`, M2 consumer set); 12 (two audit rows); 13A (line numbers, a diff check); 13B (2b merged, inventory compare, ports); 14-16 rewritten; 17 (moved anchors, top entries); 18 (Part B 1, 4, 6); 19 (S2a now, S2b after S2a and 2b); 20 (properties 7, 8); 21 (rooms); 22; 23 (F44-F48 kept as filed, F48 closed by S2b, F72+); 24 (date, blind spot g); 25 (risks 1, 3-6). No decision reversed; no test case, mutation row or estimated test count changed except the migration count.
+
+**2026-12-04 (orchestrator), S2a build (`805d7b0c`):** section 12's Part A cells filled with the built `file:line` ranges and test ids; section 8A's campaign record added (all 11 mutants killed). No decision, test case, mutation row or estimated count changed.
