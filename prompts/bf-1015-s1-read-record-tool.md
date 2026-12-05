@@ -1124,6 +1124,91 @@ M1 to M19 stand, except that M4's answer and M5's (`R11`) now read against `NO_R
 
 As 6.3, with the new file and the 14 neighbouring files; run the repair's focused tests first. The Windows-only tests run here and skip elsewhere; say in the report which ran and which skipped.
 
+## Section 11: Review round 2 repair (2026-12-05)
+
+Round 2 (a fresh GPT-6.1 Sol Diff Reviewer, 30 minutes, on `dbb4d432`) returned NOT READY: two regressions in the source (one P2 of ordinary reach, one P2 reached only by an injected fault), two P3 regressions in the new tests, and two P3 findings that only an injected fault reaches and that are not regressions. The orchestrator reproduced all six on the build host (`probe_b1015_r2_findings.py`, G: and C: volumes). Nothing in the design changes: Section 10's design stands, and this repair is local to `_canonical_target` and four tests. The next review round reads this delta and the consumers it touches (there are none outside `read_record_tool.py` and its test file).
+
+### 11.1 The findings
+
+- **G1, P2, ordinary, a regression of the second check.** `_canonical_target` passes the canonical path through `_record_path`, which trims outer whitespace and returns the trimmed text. A canonical path that starts with a space (a link to a directory named ` reports`, legal on disk) is therefore read as the DIFFERENT record `reports/x.md`: the store follows the link to ` reports/x.md`, the tool read and named `reports/x.md` (reproduced on G: and C:, both files present). The answer describes and returns an entry other than the link's target. Repair: the second check keeps the canonical path as it is or refuses it (`_record_path(canonical) == canonical`); a refusal is the same `NO_RECORD` as every other refusal.
+- **G2, P2, injected-only, a regression.** The `getattr(self._records, "repo_path", None)` of `_canonical_target` runs outside the fault boundary, so a `repo_path` getter that raises escapes `invoke` as an exception (zero reads, no warning); the first candidate never read `repo_path`. Repair: the getter runs inside its own `try`; a raise is a WARNING with `BF-1015` and the `READ_FAULT` answer.
+- **G3, P3, ordinary, a regression in the tests.** R23's helper says the second request carries the tool's answer and asserts `llm.requests[2]`, the third request. Repair: assert `requests[1]` as well.
+- **G4, P3, injected-only, a regression in the tests.** `_short_name` returns the long name when `GetShortPathNameW` returns 0, so a failed call is read as "this volume makes no 8.3 names" and R29 skips. Repair: fail on a zero return (or a return over the buffer), and skip only after a successful call that returns the long name unchanged.
+- **G5, P3, injected-only, not a regression, RECORDED, not repaired here.** `isinstance(frontmatter, dict)` in `_readable_text` accepts a `dict` subclass whose `get()` raises, and the exception escapes `invoke`. It escapes in the first candidate too. A real store returns a plain `dict`. The reviewer's smallest repair (`type(frontmatter) is dict`) would refuse every entry if the store ever returned a `dict` subclass, so it is not taken inside a review repair.
+- **G6, P3, injected-only, not a regression, RECORDED, not repaired here.** `refuse_undeclared_params` (shared, `tools/protocol.py`) coerces every undeclared key with `str()`, so a key whose `__str__` raises escapes before the parameter check. It escapes in the first candidate too. Tool arguments arrive as JSON, so keys are strings.
+
+### 11.2 Source edit (`src/probos/tools/read_record_tool.py`)
+
+E10, `_canonical_target` whole:
+
+SEARCH:
+```python
+    def _canonical_target(self, path: str) -> str | None:
+        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target fails the shape rules or lies
+        outside the records tree. Raises :class:`_ReadFault` when the store names no root or the path cannot be resolved."""
+        root = getattr(self._records, "repo_path", None)
+        if root is None:
+            logger.warning("BF-1015: the records store names no repo_path; read_record cannot tell where %s leads", path)
+            raise _ReadFault
+        try:
+            base = Path(root).resolve()
+            resolved = (base / path).resolve()
+        except Exception:
+            logger.warning("BF-1015: read_record could not resolve %s", path, exc_info=True)
+            raise _ReadFault from None
+        try:
+            relative = resolved.relative_to(base)
+        except ValueError:
+            return None
+        return _record_path(relative.as_posix())
+```
+REPLACE:
+```python
+    def _canonical_target(self, path: str) -> str | None:
+        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target lies outside the records
+        tree or fails the shape rules. The rules run on the canonical path as it is: they trim outer whitespace, and a
+        trimmed path would name another file. Raises :class:`_ReadFault` when the store names no root or the path cannot
+        be resolved."""
+        try:
+            root = getattr(self._records, "repo_path", None)
+        except Exception:
+            logger.warning("BF-1015: read_record could not read the records store's repo_path", exc_info=True)
+            raise _ReadFault from None
+        if root is None:
+            logger.warning("BF-1015: the records store names no repo_path; read_record cannot tell where %s leads", path)
+            raise _ReadFault
+        try:
+            base = Path(root).resolve()
+            resolved = (base / path).resolve()
+        except Exception:
+            logger.warning("BF-1015: read_record could not resolve %s", path, exc_info=True)
+            raise _ReadFault from None
+        try:
+            relative = resolved.relative_to(base)
+        except ValueError:
+            return None
+        canonical = relative.as_posix()
+        return canonical if _record_path(canonical) == canonical else None
+```
+
+### 11.3 Test edits (`tests/test_bf1015_s1_read_record.py`)
+
+- **R23's helper `_run_repeated`** (G3): assert the expected text is in `llm.requests[1].prompt` as well as `llm.requests[2].prompt`; say in its docstring that the second request carries the first answer and the third carries both.
+- **R28 `test_a_store_with_no_repo_path_answers_with_a_fault_and_is_not_asked`** (G2): add a store whose `repo_path` getter raises `OSError` and whose `read_entry` counts its calls. The answer is `READ_FAULT.format(path=...)`, output None, metadata `{}`, no exception, a WARNING containing `BF-1015`, zero reads, and the answer is not a caller-input error. Keep the existing cases.
+- **New R30 `test_a_canonical_path_the_rules_would_change_is_not_read_as_another_record`** (G1; all platforms): a real directory `root` (the `_PathStore`, which records the paths `read_entry` is asked for, holds a `repo_path`), with `reports/x.md` and a directory named with a leading space (` reports`, `\\?\` extended-length prefix on Windows so the name survives) holding `x.md`, and a directory link `notebooks/Ezri/jl` to ` reports` (the `_linked` helper). Premises asserted in the test: both files exist; the link's canonical relative path is exactly ` reports/x.md` (it starts with a space); a control read through a link to a directory with an ordinary name still reads by the canonical path (R26 covers it, so one line here). The request `notebooks/Ezri/jl/x.md` answers `NO_RECORD.format(path="notebooks/Ezri/jl/x.md")`, output None, and the stub was never asked for `reports/x.md` nor for the spaced path (`stub.paths` holds only what the control read added). The test fails on the previous `return _record_path(relative.as_posix())`.
+- **`_short_name`** (G4): after the `GetShortPathNameW` call, raise `OSError` when it returns 0 or a length above the buffer (no silent fallback to the long name). R29 skips only when the call succeeded and the short name equals the long name.
+
+### 11.4 Mutants added (the campaign of record runs M1 to M31, whose anchors the orchestrator re-points, and these)
+
+| M | Mutant | Killed by |
+|---|---|---|
+| M32 | `_canonical_target` returns `_record_path(canonical)` (the trimmed text) | R30 |
+| M33 | the `getattr` of `repo_path` moves outside its `try` | R28 (the raising-getter case) |
+
+### 11.5 Builder commands
+
+As 6.3: `tests/test_bf1015_s1_read_record.py` first, then the 14 neighbouring files. Windows-only tests run here; say which ran and which skipped.
+
 ## Verified Against Codebase (2026-12-05)
 
 Main `152674fd`. Files that S2 does not touch are identical in the S2 candidate `934a839e` (`git diff 152674fd HEAD --stat` lists 8 files, none below except the S2 block).
