@@ -2,10 +2,11 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 (amendment b1013s2amend1: the helper takes the runtime and reads both stores inside its own `try`; T7 and M10 added; B1 is 9 ids)
+**Amended by:** the orchestrator, after review round 1 (2026-12-05): the history read runs in a worker thread (P2), the lookup-set claim is qualified (P3), T8 and M11 added; B1 is 10 ids.
 **Status:** ready to build.
 **Base:** `origin/main` at `152674fd` (S1 merged, PR #2058), branch `feat/bf-1013-s2-earlier-turn-lookup-20261205`.
 **Dependencies:** S1 (merged). AD-1358 S2's contract (`prompts/ad-1358-s2-lookup-claim-trace.md`) owns the guard; this slice adds one check to the guard's step.
-**Estimated tests:** 1 new file, 7 test functions, 20 cases.
+**Estimated tests:** 1 new file, 8 test functions, 21 cases.
 **Shape:** two commits (C1 code and tests, C2 trackers and ledger pair), one Diff Reviewer round, one receipted broad gate `bf-1013-s2`, one PR with `Refs #1900`. The orchestrator closes #1900 after the merge (section 7). No new number: S2 is a slice of BF-1013.
 
 ## 1. Problem and decision (settled in consult b1013; not reopened)
@@ -22,16 +23,16 @@
 | (a) Rows | One `thread_store.list_messages(thread_id, limit=12, newest=True)` call, which returns the newest 12 rows in ascending order (`threads/__init__.py:1570-1608`; SQL filters `thread_id = ?`, `:1578`). Walk them newest first and keep rows with `role == "agent"` and `author_id == agent_id`. Take the first 3 of those. |
 | (a) The current turn | Not among them. The route appends the agent row only after `pipeline.run()` (`routers/agents.py:3870`, `:3898-3904`). The Captain's row is appended before the run (`:3135-3141`), but the role filter drops it. |
 | (a) Trace | `row.metadata["tool_trace_ref"]` (written by `_build_reply_metadata`, `routers/agents.py:2859-2868`). It must be a str matching `[0-9a-f]{64}`, the content-hash form (`workforce.py:10508`, `promoted_report_delivery.py:113`). Read it with `trace_analysis.load_trace` (`:572-597`, never raises), then take names from `analyse_trace(entries).tools_used` (`:460-556`, never raises). Each entry's `name` comes from `_entry_name`, `:400-409`. |
-| (a) What counts as a lookup | A call, failed or not, to a tool in `ROUTINE_TOOL_IDS \| ELEVATED_TOOL_IDS` (`tools/effect_tiers.py:31-44`), the ship's one table of tools that read. `oracle_query` is in it (`:32`). Failed calls count because the current-turn rule counts attempted calls (`lookup_claim.py:195`). |
+| (a) What counts as a lookup | A call, failed or not, to a tool in `ROUTINE_TOOL_IDS \| ELEVATED_TOOL_IDS` (`tools/effect_tiers.py:31-44`), the effect table's read tools: a tool added to the table counts with no second edit, and an `mcp:` tool (tiered by `filed_call_tier`, `effect_tiers.py:105-114`) is not in it and keeps today's sentence. `oracle_query` is in it (`:32`). Failed calls count because the current-turn rule counts attempted calls (`lookup_claim.py:195`). |
 | (a) Failure | No store, an empty id, a row without a valid ref, or a missing or undecodable blob all answer "no lookup", so the sentence is appended as today. `load_trace` logs DEBUG for a missing blob and WARNING for an undecodable one. Any other exception is caught in the helper, logged as WARNING `BF-1013: ...`, and answers "no lookup". That includes the two store reads: step 4m passes `self.ctx.runtime` and the helper reads `chat_thread_store` (a plain attribute, `runtime.py:802`) and `attachment_store` inside its `try`. The second is a property that builds `FilesystemAttachmentStore` on first use (`runtime.py:2354-2362`, `routers/chat.py:1069-1083`, `mkdir` at `attachments/filesystem_store.py:146`) and can raise more than the `AttributeError` that `getattr(..., None)` absorbs; `_persist_tool_trace` already guards the same read (`agentic_dispatch.py:4736-4751`). Nothing from the helper reaches step 4m's own `except` (`reply_pipeline.py:2505-2510`), which would ship the reply unmarked and lose the AD-1285 write sentence already in `suffix` (T7). |
-| (b) Cost | Nothing when no claim is found: the helper is called only inside `if claim is not None`, after `assess_lookup_claim`. When a claim is found: one SQL query of at most 12 rows and at most 3 blob reads, stopping at the first hit. `list_messages` is synchronous, like the existing `get_thread` calls in this pipeline (`:363`, `:1883`). |
+| (b) Cost | Nothing when no claim is found: the helper is called only inside `if claim is not None`, after `assess_lookup_claim`. When a claim is found: one SQL query of at most 12 rows and at most 3 blob reads, stopping at the first hit. `list_messages` is synchronous, so the helper runs it in a worker thread (`asyncio.to_thread`), as the room and crew-session code read the same store (`room_inputs.py:100`, `crew_session.py:7104`); each call opens its own connection (`threads/__init__.py:271`). |
 | (c) Scope | This thread only (the query's own filter), this agent only (`author_id`), agent rows only (`role`). Only the tool name leaves the helper, and only into the INFO log line. Nothing from a trace enters the reply or the episode. |
 | (d) Where | A new module, `src/probos/cognitive/dm/earlier_lookup.py`, with `earlier_turn_lookup(runtime, *, thread_id, agent_id)`. `lookup_claim.py` and `assess_lookup_claim` do not change, so the S1 signature, every caller and every existing test stay the same. The store access stays out of the runtime-free module (`lookup_claim.py:13`). Passing the runtime rather than two stores is chosen so the guarded reads live in one place; the alternative (guard both reads in step 4m) puts a second `try` in the pipeline step for the same effect. |
 | Paths not affected | The group path (`_escalation_steps`, `reply_pipeline.py:559-571`) carries no tool record (`:556-557`), so `assess_lookup_claim` abstains and the helper never runs. Every existing test runtime is a `SimpleNamespace` without `chat_thread_store` or `attachment_store` (`tests/test_ad1295_tool_success_ledger.py:137-144`), so the helper returns None and their expected outputs do not change. |
 
 **Heavier designs rejected:**
 - **Any call in a recent turn suppresses the sentence.** Rejected: a turn that only posted or wrote cannot be what "the lookup returned" refers to.
-- **A separate list of lookup tool names.** Rejected: it would drift from the effect table, and every tool callable as a read must already appear in that table (`effect_tiers.py:5-6`).
+- **A separate list of lookup tool names.** Rejected: it would drift from the effect table, and a tool added to the table counts with no second edit (an `mcp:` tool is the one kind callable outside the table; it keeps today's sentence).
 - **A time window, or matching the claim to a particular call.** Rejected: the record-decides rule does not need it.
 - **Reading strict-profile traces.** Considered and deferred. Such traces store `tool_digest`, not `name` (`swe_harness/agentic_loop.py:512-566`), and they are opt-in (`config.py:3873-3880`, default `ordinary`). Strict traces therefore show no lookup and keep today's sentence.
 
@@ -63,7 +64,7 @@ Below, `$P` stands for `d:/ProbOS/.venv/Scripts/pytest.exe`.
 
 **Hard stops** (keep the files and report):
 - a precondition fails;
-- B1's failure set is not exactly the 9 ids in section 4;
+- B1's failure set is not exactly the 10 ids in section 4;
 - any test in B2's command other than the new file's turns red;
 - an import cycle appears;
 - a mutant stays green;
@@ -84,9 +85,11 @@ after the guard has found a claim, and leaves the sentence off when it returns a
 logged either way.
 
 Scope: this thread only (``ChatThreadStore.list_messages`` filters on it); rows this agent wrote as an agent; the last
-``EARLIER_TURNS`` of them among the thread's newest ``_MESSAGES_READ`` rows. A row's trace is the AD-1203
-``tool_trace_ref`` the route stores on it, read with ``trace_analysis.load_trace``. A lookup is a call, failed or not,
-to a tool the effect table lists as a read (``LOOKUP_TOOL_IDS``). Only that tool name leaves this module.
+``EARLIER_TURNS`` of them among the thread's newest ``_MESSAGES_READ`` rows. The history read runs in a worker thread:
+``ChatThreadStore`` is synchronous and asks async callers to offload it, as the room code does (``room_inputs.py``).
+A row's trace is the AD-1203 ``tool_trace_ref`` the route stores on it, read with ``trace_analysis.load_trace``. A
+lookup is a call, failed or not, to a tool the effect table lists as a read (``LOOKUP_TOOL_IDS``); a tool outside the
+table, an ``mcp:`` tool for one, is not counted. Only that tool name leaves this module.
 
 Every failure keeps today's behaviour: no store, a store accessor that raises, an empty id, a row without a valid ref,
 a missing or undecodable trace, or any error answers None, so the sentence is appended. The caller passes the runtime,
@@ -98,6 +101,7 @@ Layer: COGNITIVE. Imports the stdlib, ``probos.cognitive.trace_analysis`` and ``
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -110,7 +114,8 @@ __all__ = ["EARLIER_TURNS", "LOOKUP_TOOL_IDS", "earlier_turn_lookup"]
 logger = logging.getLogger(__name__)
 
 #: The tools whose call is a search or lookup: the effect table's routine and elevated sets, each of which reads
-#: (``tools/effect_tiers.py``). A read tool must be listed there to be callable, so it is counted here with no second edit.
+#: (``tools/effect_tiers.py``). A tool added to the table is counted here with no second edit. A tool callable outside
+#: the table (an ``mcp:`` tool, tiered by ``filed_call_tier``) is not in it, so a lookup through one keeps today's sentence.
 LOOKUP_TOOL_IDS: frozenset[str] = ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS
 #: How many of the agent's own replies are looked at, newest first (#1900).
 EARLIER_TURNS = 3
@@ -133,8 +138,8 @@ async def earlier_turn_lookup(runtime: Any, *, thread_id: str, agent_id: str) ->
 
     Reads ``runtime.chat_thread_store`` and ``runtime.attachment_store`` inside its own ``try``: the second is a
     property that builds the filesystem store on first use and can raise more than ``AttributeError``
-    (``runtime.py:2354-2362``). At most one ``list_messages`` call and ``EARLIER_TURNS`` trace reads. Never raises an
-    ``Exception``.
+    (``runtime.py:2354-2362``). At most one ``list_messages`` call, made in a worker thread, and ``EARLIER_TURNS``
+    trace reads. Never raises an ``Exception``.
     """
     if not thread_id or not agent_id:
         return None
@@ -143,7 +148,9 @@ async def earlier_turn_lookup(runtime: Any, *, thread_id: str, agent_id: str) ->
         attachment_store = getattr(runtime, "attachment_store", None)
         if thread_store is None or attachment_store is None:
             return None
-        rows = thread_store.list_messages(thread_id, limit=_MESSAGES_READ, newest=True)
+        rows = await asyncio.to_thread(
+            thread_store.list_messages, thread_id, limit=_MESSAGES_READ, newest=True,
+        )
         replies = [row for row in reversed(rows) if row.role == "agent" and row.author_id == agent_id]
         for row in replies[:EARLIER_TURNS]:
             metadata = row.metadata if type(row.metadata) is dict else {}
@@ -244,7 +251,7 @@ The INFO text avoids the words "lookup-claim check", which S1's tests and `test_
 
 ## 4. C1 tests: new file `tests/test_bf1013_s2_earlier_turn_lookup.py`
 
-The module imports nothing from `earlier_lookup`, so the file collects on the unfixed code. Only T6 imports the new module, inside its function. T1 to T7 are the test functions in file order (T7 is the last).
+The module imports nothing from `earlier_lookup`, so the file collects on the unfixed code. Only T6 imports the new module, inside its function. T1 to T8 are the test functions in file order (T8 is the last).
 
 ```python
 """BF-1013 S2 (#1900): a reply that reports a lookup an earlier turn ran gets no empty-record sentence.
@@ -262,6 +269,7 @@ import asyncio
 import hashlib
 import itertools
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -314,14 +322,16 @@ class _Blobs:
 
 
 class _Threads:
-    """A real ChatThreadStore whose ``list_messages`` calls are recorded."""
+    """A real ChatThreadStore whose ``list_messages`` calls are recorded, with the thread each ran on."""
 
     def __init__(self, store: ChatThreadStore) -> None:
         self.store = store
         self.calls: list[tuple[str, dict]] = []
+        self.threads: list[int] = []
 
     def list_messages(self, thread_id: str, **kwargs):
         self.calls.append((thread_id, kwargs))
+        self.threads.append(threading.get_ident())
         return self.store.list_messages(thread_id, **kwargs)
 
 
@@ -489,6 +499,16 @@ def test_an_attachment_store_that_cannot_be_built_keeps_both_sentences(tmp_path,
     messages = _messages(caplog)
     assert any(m.startswith("BF-1013:") for m in messages)
     assert not any("write-claim guard raised" in m for m in messages)
+
+
+def test_the_history_read_runs_off_the_event_loop_thread(tmp_path) -> None:
+    ctx, threads, _blobs = _turn(tmp_path, [_ASK, _reply("lookup"), _ASK])
+    loop_thread = threading.get_ident()
+
+    asyncio.run(DmReplyPipeline(ctx).step_4m_write_claim_guard())
+
+    assert ctx.response_text == _EZRI, "premise: the read ran and found the earlier lookup"
+    assert len(threads.threads) == 1 and threads.threads[0] != loop_thread
 ```
 
 T7 replaces the runtime with one whose `attachment_store` is a raising property. The key is left out of the keyword arguments because `SimpleNamespace.__init__` cannot set a property that has no setter.
@@ -503,8 +523,9 @@ T7 replaces the runtime with one whose `attachment_store` is a raising property.
 | Another agent's lookup in the thread: sentence | `other-agent` (also `other-thread`, `system-row`) |
 | Unreadable trace: sentence | `missing-blob`, `undecodable-blob`, `ref-not-a-hash`, T5 (thread store raises) |
 | A store accessor that raises (amendment b1013s2amend1): the write sentence and the lookup sentence both kept | T7 (`attachment_store` property raises `OSError`) |
+| The history read must not block the event loop (review round 1, P2) | T8 (the read runs on a worker thread, not the loop's) |
 
-**The 9 ids that must fail on the unfixed code (B1)**, each because the sentence is appended, or because the BF-1013 log or the module is absent:
+**The 10 ids that must fail on the unfixed code (B1)**, each because the sentence is appended, or because the BF-1013 log or the module is absent:
 1. `test_ezri_reporting_the_previous_turns_lookup_gets_no_sentence`
 2. `test_the_sentence_follows_the_agents_recent_replies[three-back]`
 3. `test_the_sentence_follows_the_agents_recent_replies[failed-lookup]`
@@ -514,6 +535,7 @@ T7 replaces the runtime with one whose `attachment_store` is a raising property.
 7. `test_a_failing_thread_store_keeps_todays_sentence` (no `BF-1013:` line)
 8. `test_the_lookup_tools_are_the_effect_tables_reads` (`ModuleNotFoundError`)
 9. `test_an_attachment_store_that_cannot_be_built_keeps_both_sentences` (no `BF-1013:` line; on the unfixed code both sentences are appended because step 4m never reads the store, so only the log assertion fails)
+10. `test_the_history_read_runs_off_the_event_loop_thread` (on the unfixed code the sentence is appended, so the premise assertion fails)
 
 Every other case passes on the unfixed code. These are guards against an over-broad fix, and section 5's mutants turn them red.
 
@@ -524,7 +546,7 @@ All from the worktree root, with `PYTHONPATH` set (section 2).
 | # | Step | Command | Expect |
 |---|---|---|---|
 | B0 | Interpreter premise | section 2 | the worktree path |
-| B1 | Section 4 only (source untouched) | `$P tests/test_bf1013_s2_earlier_turn_lookup.py -q -n 0 -rf` | exactly the 9 ids of section 4 fail |
+| B1 | Section 4 only (source untouched) | `$P tests/test_bf1013_s2_earlier_turn_lookup.py -q -n 0 -rf` | exactly the 10 ids of section 4 fail |
 | B2 | Section 3 | `$P tests/test_bf1013_s2_earlier_turn_lookup.py tests/test_ad1358_s2_lookup_claim.py tests/test_ad1358_s2_a2_repairs.py tests/test_ad1285_write_claim_guard.py tests/test_ad1295_tool_success_ledger.py tests/test_ad726_dm_reply_pipeline.py -q -n 0` | all green; record the summary line |
 | B3 | Mutations: each applied alone, run with `$P tests/test_bf1013_s2_earlier_turn_lookup.py -q -n 0 -rf`, then reverted. Afterwards `git diff --stat` shows only C1's three files. | see the table below | each mutant red, or **stop** |
 | B4 | After revert | B2's command again | green, same counts as B2 |
@@ -542,8 +564,9 @@ All from the worktree root, with `PYTHONPATH` set (section 2).
 | M8 | replace the `except Exception:` body with `raise` | `test_a_failing_thread_store_keeps_todays_sentence`, T7 |
 | M9 | in step 4m, move the `earlier = await earlier_turn_lookup(...)` statement above `claim = assess_lookup_claim(...)` | both `test_a_turn_with_no_claim_to_disclose_reads_nothing` cases |
 | M10 | in `earlier_turn_lookup`, move the line `attachment_store = getattr(runtime, "attachment_store", None)` from inside the `try` to just above `try:` (the store is read outside the helper's guard, as the first draft's step 4m did) | T7 (the `OSError` reaches step 4m's `except`: the reply ships with neither sentence and "write-claim guard raised" is logged) |
+| M11 | in `earlier_turn_lookup`, replace the `await asyncio.to_thread(...)` call by the inline `thread_store.list_messages(...)` | T8 |
 
-B3 is the campaign of record. The base tree is `152674fd`. At B4 the Builder records the `sha256` of `earlier_lookup.py`, `reply_pipeline.py` and the test file. A reviewer whose files have the same hashes does not run the campaign again. If a file differs, rerun the mutants that touch it: M1 to M8 and M10 for `earlier_lookup.py`, M9 for `reply_pipeline.py`, and the mutant of any changed row for the test file.
+B3 is the campaign of record. The base tree is `152674fd`. At B4 the Builder records the `sha256` of `earlier_lookup.py`, `reply_pipeline.py` and the test file. A reviewer whose files have the same hashes does not run the campaign again. If a file differs, rerun the mutants that touch it: M1 to M8, M10 and M11 for `earlier_lookup.py`, M9 for `reply_pipeline.py`, and the mutant of any changed row for the test file.
 
 ## 6. C2 trackers: `PROGRESS.md`, `DECISIONS.md` and the ledger pair
 
@@ -568,8 +591,8 @@ REPLACE:
 
 **BF-1013 S2 (<date>), #1900 -- shipped, slice 2 of 2: a reply that reports an earlier turn's lookup gets no empty-record sentence.**
 - **The change.** Once the AD-1358 guard finds a lookup claim on a turn with an empty tool record, `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`). The helper reads the `tool_trace_ref` of the agent's last three replies in this thread and checks whether any of them called a tool in the effect table's read sets. If one did, the sentence is left off. The AD-1358 warning is still logged, and an INFO line names the tool. Ezri's "The lookup returned the entry's title..." after a turn of two `oracle_query` calls no longer gets the sentence.
-- **Bounds.** Nothing is read without a claim. With a claim: one query of at most 12 rows and at most three trace reads, from this thread and this agent only. Any failure keeps the sentence.
-- **Recorded limit.** A new false lookup claim within three replies of a real lookup goes without the sentence, though the warning records it. Strict-profile traces carry no tool name and keep the sentence.
+- **Bounds.** Nothing is read without a claim. With a claim: one query of at most 12 rows and at most three trace reads, from this thread and this agent only. Any failure keeps the sentence. The query runs in a worker thread.
+- **Recorded limit.** A new false lookup claim within three replies of a real lookup goes without the sentence, though the warning records it. Strict-profile traces carry no tool name and keep the sentence. A lookup made through an `mcp:` tool, which the effect table does not list, keeps the sentence too.
 - **Closes #1900** with S1 (#2058). Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
 
 **BF-1013 S1 (2026-12-04), #1900 -- open, slice 1 of 2: the lookup-claim guard passes over a claim inside a clause about another time.**
@@ -588,9 +611,9 @@ REPLACE:
 
 ### #1900 S2 -- BF-1013: a lookup claim after a recent real lookup selects no disclosure (<date>, #1900)
 
-- *Scope.* `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`) after `assess_lookup_claim` has found a claim. `lookup_claim.py` is unchanged and stays runtime-free. Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
+- *Scope.* `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`) after `assess_lookup_claim` has found a claim. `lookup_claim.py` is unchanged and stays runtime-free. The history read runs in a worker thread, as `ChatThreadStore` asks of async callers. Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
 - *Rule.* A claim gets no sentence when one of this agent's last three replies in this thread has a trace (`tool_trace_ref`) with a call, failed or not, to a tool in `ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS`. The AD-1358 warning is logged either way.
-- *Lookup set.* The effect table, not a list of its own: a read tool must be listed there to be callable, so the set cannot drift. A turn that only wrote or posted does not count.
+- *Lookup set.* The effect table's routine and elevated ids, not a list of its own, so a tool added to the table counts with no second edit. An `mcp:` read tool is tiered by `filed_call_tier` (`tools/effect_tiers.py`) and is not listed in the table, so a lookup made through one keeps the sentence. A turn that only wrote or posted does not count.
 - *Third-person exemption rejected.* It would pass over AD-1358 S2's founding live case ("The Ship's Records search turned up nothing either.").
 - *Recorded limits.* A new false lookup claim within three replies of a real lookup goes without the sentence. It is the record-decides trade-off: a miss costs a true sentence, never a false one. Strict-profile traces record a digest, not a name, so they show no lookup and keep the sentence.
 - *Failure.* No store, an invalid ref, a missing or undecodable trace, or an error keeps today's sentence. The helper never raises into the guard.
@@ -623,13 +646,14 @@ REPLACE:
 **Diff Reviewer, one round on C1 and C2.** The consumers are the route's reply (`routers/agents.py:3870-3904`), the stored episode and the AD ledger test. Properties to verify:
 1. The step 4m diff is confined to Edits 1 to 3. The AD-1358 WARNING call is byte-identical to the base, and `suffix += LOOKUP_DISCLOSURE` is reached on every path where `earlier` is None.
 2. `earlier_turn_lookup` is awaited only inside `if claim is not None`. A turn with no claim, or with a non-empty or incomplete record, makes no store call (T3, M9).
-3. Rows outside this thread, rows by another author and non-agent rows can never decide the outcome. At most one `list_messages` call and at most `EARLIER_TURNS` reads happen per turn.
+3. Rows outside this thread, rows by another author and non-agent rows can never decide the outcome. At most one `list_messages` call and at most `EARLIER_TURNS` reads happen per turn. The history read runs in a worker thread.
 4. No path from the helper raises into step 4m: an `Exception` anywhere in it, including the reads of `runtime.chat_thread_store` and the `runtime.attachment_store` property, returns None with a `BF-1013:` WARNING. Step 4m passes `self.ctx.runtime` and evaluates no store attribute itself, so nothing new in step 4m sits outside the helper's `try`. `CancelledError` is not swallowed.
 5. Nothing read from a trace reaches `response_text`, the episode or a log line, except the one tool name in the INFO line.
 6. `lookup_claim.py`, `assess_lookup_claim`'s signature and every existing test file are byte-identical to the base. The new module imports only the stdlib, `probos.cognitive.trace_analysis` and `probos.tools.effect_tiers`.
 7. T1 runs through `DmReplyPipeline.run()` on an empty record, asserts that premise, and checks the reply, `build_response()`, the stored episode, the kept WARNING and the INFO line.
 8. BF-1013 resolves `shipped` from the S2 PROGRESS head. No commit subject or DECISIONS heading has `BF-1013` as its head token. `gen_ad_ledger.py --check` exits 0.
 9. T7 drives the real `step_4m_write_claim_guard` with a runtime whose `attachment_store` property raises, on a turn where the AD-1285 write sentence and a lookup claim both apply and the previous reply holds a real lookup. It asserts that `response_text` and `write_disclosure_suffix` carry both sentences, that a `BF-1013:` line is logged and that "write-claim guard raised" is not. M10 turns it red.
+10. T8 shows the read runs on a worker thread, not the event loop's thread; M11 turns it red.
 
 **Gate.** Merge the base into the branch first. Then run `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1013-s2 --receipt logs/gates/bf-1013-s2.receipt.json`. The worker count follows **Gate workers**; add `--select` only if **Selected gate status** reads in effect.
 
@@ -638,14 +662,14 @@ REPLACE:
 - Start it before 07:15Z only if the time left exceeds the last canonical receipt's duration plus 20 minutes.
 - Run only one lane's frozen broad gate at a time: the other lane starts no pytest while it runs.
 
-**PR.** Title `#1900 S2: a lookup claim after the agent's recent real lookup gets no empty-record sentence`. The body carries `Refs #1900` (no closing keyword), B1's 9 red ids, B2's summary, B3's mutant record and the receipt. Merge on green CI and `scripts/nightly_status.py --check-merge`.
+**PR.** Title `#1900 S2: a lookup claim after the agent's recent real lookup gets no empty-record sentence`. The body carries `Refs #1900` (no closing keyword), B1's 10 red ids, B2's summary, B3's mutant record and the receipt. Merge on green CI and `scripts/nightly_status.py --check-merge`.
 
 **Closure of #1900 (after the merge).** Post one comment on #1900 linking PR #2058 (S1) and this PR, each with one line saying what it changed. Then close #1900 as completed. If the merge does not happen, #1900 stays open.
 
 ## 8. Acceptance criteria
 
 - [ ] B0 and the other preconditions are recorded.
-- [ ] B1's failure set is exactly the 9 ids.
+- [ ] B1's failure set is exactly the 10 ids.
 - [ ] B2 and B4 are green.
 - [ ] B3 shows every mutant red, with the file hashes recorded.
 - [ ] L1 to L4 are as stated, and BF-1013 resolves `shipped`.
@@ -672,7 +696,7 @@ Blind spots:
 - **Promoted reports** (`turn_promotion.py:1405`, `promoted_report_delivery.py:115`) may also write an agent-authored row with a `tool_trace_ref`. If so, such a row counts as one of the agent's three replies. That is correct: it is the agent's own message, backed by a record.
 - **A main chat whose roster is empty by design** (`threads/__init__.py:128-129`) mixes agents. The `author_id` filter keeps each agent to its own rows, and the 12-row window can leave fewer than three of them. The cost is a true sentence.
 - **Ties in `created_at`**: ordering among identical timestamps is not defined by the query (`:1597-1599`). One reply at the edge of the three may fall in or out, and either way the sentence stays true.
-- **Synchronous SQLite in an async step**: this was already the case at `:363` and `:1883`, and it happens only on turns with a claim.
+- **The history read runs in a worker thread** (review round 1, P2). `ChatThreadStore` is synchronous (`threads/__init__.py:249-250`) and opens a connection per call (`:271`), so `asyncio.to_thread` is safe, as at `room_inputs.py:100`, `crew_session.py:7104` and `tools/conversation_scope.py:23`. Under a held database lock the read waits as long as before, but the event loop stays free (T8).
 - **The attachment store may be built here** (amendment b1013s2amend1). On a claim turn the helper reads the `runtime.attachment_store` property, which builds and caches the filesystem store if nothing has yet. An agentic turn has normally built it already (`_persist_tool_trace` reads it, `agentic_dispatch.py:4737`). If the build raises, the helper answers None and both sentences are kept (T7).
 
 ## 10. Verified Against Codebase (2026-12-04, worktree at `152674fd`)
@@ -737,6 +761,11 @@ Grep 'parent_message_id|branch_ordinal' (whole worktree, prompts excluded)
 - `chat_threads.db` holds 1,426 messages, 757 of them role `agent`. Every one of the 324 agent rows with a `tool_trace_ref` key carries a 64-character lowercase-hex ref whose blob `trace_analysis.load_trace` decodes (324 of 324). The tool names in those traces are effect-table ids: 14 distinct names, 13 in `ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS` and one, `run_python`, not.
 - Replaying the contract's rule (newest 12 rows before the reply, this agent's `role == "agent"` rows, newest first, first three) on the one stored reply that carries the claim sentence (agent id starting `counselo`, thread `e879c64b`; 12 rows in the window, 6 of them this agent's replies): reply 0 holds an `oracle_query` call, so the rule leaves the sentence off. The founding case resolves on the real data.
 - Strict traces are off here: `config/system.yaml:107-115` has `protected_execution.enabled: false`, `profile: ordinary`, `effect_broker_enabled: false`. `_persist_tool_trace` is strict only when `runtime.effect_broker` is set (`agentic_dispatch.py:4698`), and the broker is built only under `enabled`, `strict` and `effect_broker_enabled` (`startup/infrastructure.py:90-106`). The live data directory has no `execution_authority.db`.
+
+**Review round 1 repair (2026-12-05):**
+- P2 (regression, reached under an injected database lock): `earlier_turn_lookup` called the synchronous `thread_store.list_messages` inline on the event loop. Repair: `await asyncio.to_thread(...)` inside the existing `try`. `ChatThreadStore._connect()` opens a new connection per call (`threads/__init__.py:271`), so a worker thread is safe, and 13 existing call sites already do the same for `get_thread`. T8 and M11 added.
+- P3 (false documentation claim): the comment above `LOOKUP_TOOL_IDS`, the "Lookup set" bullet of the S2 DECISIONS entry and this contract said a read tool "must be listed" in the effect table "to be callable", so the set "cannot drift". That is false for `mcp:` tools, which are offered and called outside the table and are tiered by `filed_call_tier` (`effect_tiers.py:105-114`). The wording is qualified in every place; the lookup set is unchanged.
+- Checked by the orchestrator: the reviewer's lock probe (route duration 7.428 s base, 14.834 s candidate) and the MCP probe (`listed=False registered_MCP_filed_call_tier=elevated`).
 
 **Not verified:**
 - #1900's comments: the bridge cannot read issues, and Ezri's sentence is taken from the orchestrator's verbatim quote. The test uses the quote's ASCII `...`.

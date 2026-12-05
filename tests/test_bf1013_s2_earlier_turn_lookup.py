@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import itertools
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -65,14 +66,16 @@ class _Blobs:
 
 
 class _Threads:
-    """A real ChatThreadStore whose ``list_messages`` calls are recorded."""
+    """A real ChatThreadStore whose ``list_messages`` calls are recorded, with the thread each ran on."""
 
     def __init__(self, store: ChatThreadStore) -> None:
         self.store = store
         self.calls: list[tuple[str, dict]] = []
+        self.threads: list[int] = []
 
     def list_messages(self, thread_id: str, **kwargs):
         self.calls.append((thread_id, kwargs))
+        self.threads.append(threading.get_ident())
         return self.store.list_messages(thread_id, **kwargs)
 
 
@@ -240,3 +243,13 @@ def test_an_attachment_store_that_cannot_be_built_keeps_both_sentences(tmp_path,
     messages = _messages(caplog)
     assert any(m.startswith("BF-1013:") for m in messages)
     assert not any("write-claim guard raised" in m for m in messages)
+
+
+def test_the_history_read_runs_off_the_event_loop_thread(tmp_path) -> None:
+    ctx, threads, _blobs = _turn(tmp_path, [_ASK, _reply("lookup"), _ASK])
+    loop_thread = threading.get_ident()
+
+    asyncio.run(DmReplyPipeline(ctx).step_4m_write_claim_guard())
+
+    assert ctx.response_text == _EZRI, "premise: the read ran and found the earlier lookup"
+    assert len(threads.threads) == 1 and threads.threads[0] != loop_thread

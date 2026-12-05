@@ -2,8 +2,8 @@
 
 **BF-1013 S2 (2026-12-05), #1900 -- shipped, slice 2 of 2: a reply that reports an earlier turn's lookup gets no empty-record sentence.**
 - **The change.** Once the AD-1358 guard finds a lookup claim on a turn with an empty tool record, `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`). The helper reads the `tool_trace_ref` of the agent's last three replies in this thread and checks whether any of them called a tool in the effect table's read sets. If one did, the sentence is left off. The AD-1358 warning is still logged, and an INFO line names the tool. Ezri's "The lookup returned the entry's title..." after a turn of two `oracle_query` calls no longer gets the sentence.
-- **Bounds.** Nothing is read without a claim. With a claim: one query of at most 12 rows and at most three trace reads, from this thread and this agent only. Any failure keeps the sentence.
-- **Recorded limit.** A new false lookup claim within three replies of a real lookup goes without the sentence, though the warning records it. Strict-profile traces carry no tool name and keep the sentence.
+- **Bounds.** Nothing is read without a claim. With a claim: one query of at most 12 rows and at most three trace reads, from this thread and this agent only. Any failure keeps the sentence. The query runs in a worker thread.
+- **Recorded limit.** A new false lookup claim within three replies of a real lookup goes without the sentence, though the warning records it. Strict-profile traces carry no tool name and keep the sentence. A lookup made through an `mcp:` tool, which the effect table does not list, keeps the sentence too.
 - **Closes #1900** with S1 (#2058). Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
 
 **BF-1013 S1 (2026-12-04), #1900 -- open, slice 1 of 2: the lookup-claim guard passes over a claim inside a clause about another time.**

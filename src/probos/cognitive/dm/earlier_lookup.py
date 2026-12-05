@@ -8,9 +8,11 @@ after the guard has found a claim, and leaves the sentence off when it returns a
 logged either way.
 
 Scope: this thread only (``ChatThreadStore.list_messages`` filters on it); rows this agent wrote as an agent; the last
-``EARLIER_TURNS`` of them among the thread's newest ``_MESSAGES_READ`` rows. A row's trace is the AD-1203
-``tool_trace_ref`` the route stores on it, read with ``trace_analysis.load_trace``. A lookup is a call, failed or not,
-to a tool the effect table lists as a read (``LOOKUP_TOOL_IDS``). Only that tool name leaves this module.
+``EARLIER_TURNS`` of them among the thread's newest ``_MESSAGES_READ`` rows. The history read runs in a worker thread:
+``ChatThreadStore`` is synchronous and asks async callers to offload it, as the room code does (``room_inputs.py``).
+A row's trace is the AD-1203 ``tool_trace_ref`` the route stores on it, read with ``trace_analysis.load_trace``. A
+lookup is a call, failed or not, to a tool the effect table lists as a read (``LOOKUP_TOOL_IDS``); a tool outside the
+table, an ``mcp:`` tool for one, is not counted. Only that tool name leaves this module.
 
 Every failure keeps today's behaviour: no store, a store accessor that raises, an empty id, a row without a valid ref,
 a missing or undecodable trace, or any error answers None, so the sentence is appended. The caller passes the runtime,
@@ -22,6 +24,7 @@ Layer: COGNITIVE. Imports the stdlib, ``probos.cognitive.trace_analysis`` and ``
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -34,7 +37,8 @@ __all__ = ["EARLIER_TURNS", "LOOKUP_TOOL_IDS", "earlier_turn_lookup"]
 logger = logging.getLogger(__name__)
 
 #: The tools whose call is a search or lookup: the effect table's routine and elevated sets, each of which reads
-#: (``tools/effect_tiers.py``). A read tool must be listed there to be callable, so it is counted here with no second edit.
+#: (``tools/effect_tiers.py``). A tool added to the table is counted here with no second edit. A tool callable outside
+#: the table (an ``mcp:`` tool, tiered by ``filed_call_tier``) is not in it, so a lookup through one keeps today's sentence.
 LOOKUP_TOOL_IDS: frozenset[str] = ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS
 #: How many of the agent's own replies are looked at, newest first (#1900).
 EARLIER_TURNS = 3
@@ -57,8 +61,8 @@ async def earlier_turn_lookup(runtime: Any, *, thread_id: str, agent_id: str) ->
 
     Reads ``runtime.chat_thread_store`` and ``runtime.attachment_store`` inside its own ``try``: the second is a
     property that builds the filesystem store on first use and can raise more than ``AttributeError``
-    (``runtime.py:2354-2362``). At most one ``list_messages`` call and ``EARLIER_TURNS`` trace reads. Never raises an
-    ``Exception``.
+    (``runtime.py:2354-2362``). At most one ``list_messages`` call, made in a worker thread, and ``EARLIER_TURNS``
+    trace reads. Never raises an ``Exception``.
     """
     if not thread_id or not agent_id:
         return None
@@ -67,7 +71,9 @@ async def earlier_turn_lookup(runtime: Any, *, thread_id: str, agent_id: str) ->
         attachment_store = getattr(runtime, "attachment_store", None)
         if thread_store is None or attachment_store is None:
             return None
-        rows = thread_store.list_messages(thread_id, limit=_MESSAGES_READ, newest=True)
+        rows = await asyncio.to_thread(
+            thread_store.list_messages, thread_id, limit=_MESSAGES_READ, newest=True,
+        )
         replies = [row for row in reversed(rows) if row.role == "agent" and row.author_id == agent_id]
         for row in replies[:EARLIER_TURNS]:
             metadata = row.metadata if type(row.metadata) is dict else {}

@@ -12,9 +12,9 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ### #1900 S2 -- BF-1013: a lookup claim after a recent real lookup selects no disclosure (2026-12-05, #1900)
 
-- *Scope.* `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`) after `assess_lookup_claim` has found a claim. `lookup_claim.py` is unchanged and stays runtime-free. Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
+- *Scope.* `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`) after `assess_lookup_claim` has found a claim. `lookup_claim.py` is unchanged and stays runtime-free. The history read runs in a worker thread, as `ChatThreadStore` asks of async callers. Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
 - *Rule.* A claim gets no sentence when one of this agent's last three replies in this thread has a trace (`tool_trace_ref`) with a call, failed or not, to a tool in `ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS`. The AD-1358 warning is logged either way.
-- *Lookup set.* The effect table, not a list of its own: a read tool must be listed there to be callable, so the set cannot drift. A turn that only wrote or posted does not count.
+- *Lookup set.* The effect table's routine and elevated ids, not a list of its own, so a tool added to the table counts with no second edit. An `mcp:` read tool is tiered by `filed_call_tier` (`tools/effect_tiers.py`) and is not listed in the table, so a lookup made through one keeps the sentence. A turn that only wrote or posted does not count.
 - *Third-person exemption rejected.* It would pass over AD-1358 S2's founding live case ("The Ship's Records search turned up nothing either.").
 - *Recorded limits.* A new false lookup claim within three replies of a real lookup goes without the sentence. It is the record-decides trade-off: a miss costs a true sentence, never a false one. Strict-profile traces record a digest, not a name, so they show no lookup and keep the sentence.
 - *Failure.* No store, an invalid ref, a missing or undecodable trace, or an error keeps today's sentence. The helper never raises into the guard.
