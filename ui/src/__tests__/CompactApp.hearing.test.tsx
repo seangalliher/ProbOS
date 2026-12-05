@@ -15,7 +15,7 @@ import { useStore } from '../store/useStore';
 const hoisted = vi.hoisted(() => ({ listeners: new Set<(event: unknown) => void>() }));
 
 vi.mock('../audio/voice', () => ({
-  flushSpeechQueue: vi.fn(), getServerPiperVoices: vi.fn(async () => null), setSpeechPlaybackHold: vi.fn(),
+  flushSpeechQueue: vi.fn(), getServerVoiceCatalogue: vi.fn(async () => null), setSpeechPlaybackHold: vi.fn(),
   speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
   onSpeechEvent: (listener: (event: unknown) => void) => {
     hoisted.listeners.add(listener);

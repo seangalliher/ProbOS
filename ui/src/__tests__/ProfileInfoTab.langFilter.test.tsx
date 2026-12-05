@@ -7,14 +7,14 @@ vi.mock('../audio/voice', () => ({
   flushSpeechQueue: vi.fn(),
   getAvailableVoices: vi.fn(() => []),
   speakResponse: vi.fn(),
-  // AD-718e: ProfileInfoTab calls getServerPiperVoices to load the catalog;
+  // AD-718e: ProfileInfoTab calls getServerVoiceCatalogue to load the catalog;
   // return a mixed-language list so the filter has something to do.
-  getServerPiperVoices: vi.fn(async () => [
+  getServerVoiceCatalogue: vi.fn(async () => ({ backend: 'piper', voices: [
     { name: 'en_US-amy', voice: 'amy', region: 'en_US', lang: 'en', quality: 'medium' },
     { name: 'en_GB-alan', voice: 'alan', region: 'en_GB', lang: 'en', quality: 'medium' },
     { name: 'es_ES-mls', voice: 'mls', region: 'es_ES', lang: 'es', quality: 'medium' },
     { name: 'fr_FR-siwis', voice: 'siwis', region: 'fr_FR', lang: 'fr', quality: 'medium' },
-  ]),
+  ] })),
 }));
 
 vi.mock('../store/useStore', () => {
@@ -72,7 +72,7 @@ const _profileData = (): AgentProfileData =>
   }) as unknown as AgentProfileData;
 
 async function _flush(): Promise<void> {
-  // Allow the getServerPiperVoices() promise to resolve before assertion.
+  // Allow the getServerVoiceCatalogue() promise to resolve before assertion.
   await new Promise(r => setTimeout(r, 0));
   await new Promise(r => setTimeout(r, 0));
 }

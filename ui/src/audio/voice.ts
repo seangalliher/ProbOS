@@ -796,8 +796,10 @@ async function _prepareServerSpeech(
     // AD-738e-1: pass v1 emotion name (resolved server-side) so the TTS
     // endpoint can apply per-emotion prosody. Omit when undefined — server
     // falls back to defaults. BF-291 / AD-738f: pass per-agent voice_name
-    // when set; server resolves against tools/piper/voices/ and falls back
-    // to the configured tts.voice_model on miss. BF-918: ask for the visemes
+    // when set; the server backend resolves it (Piper: a model under
+    // tts.voices_dir, default tools/piper/voices/, else tts.voice_model;
+    // Kokoro: a catalogue id, else the role's or the ship's voice, AD-738f S2).
+    // BF-918: ask for the visemes
     // separately (POST /api/avatars/lipsync), so first audio does not wait for
     // rhubarb.
     const _body: { text: string; defer_visemes: boolean; emotion?: string; voice_name?: string; agent_id?: string } = {
@@ -1251,11 +1253,7 @@ export function getAvailableVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
 }
 
-/** BF-291 / AD-738f: enumerate the server-side Piper voice catalog.
- *  Returns `{name, lang, voice, quality, size_mb}[]` when the runtime
- *  backend is `piper` and any voices are installed; returns `null`
- *  otherwise so the picker can fall back to {@link getAvailableVoices}.
- *  Tier-2 log-and-degrade — never throws. */
+/** BF-291 / AD-738f: one installed Piper voice from GET /api/avatars/tts/voices. */
 export interface PiperVoiceEntry {
   name: string;
   lang: string;
@@ -1263,18 +1261,84 @@ export interface PiperVoiceEntry {
   quality: string;
   size_mb: number;
 }
-export async function getServerPiperVoices(): Promise<PiperVoiceEntry[] | null> {
+
+/** AD-738f S2 (#1868): one Kokoro voice the server can speak, with its licence. */
+export interface KokoroVoiceEntry {
+  name: string;
+  lang: string;
+  gender: 'female' | 'male';
+  grade: string;
+  license: string;
+}
+
+/** AD-738f S2 (#1868): the server's voice list for the profile picker. `null` when the server
+ *  offers none the picker can use: a backend other than `piper` or `kokoro`, Kokoro with server
+ *  TTS off or with no valid voice, a Piper answer that lists no voice, a failed request, or an
+ *  answer that cannot be read as an object; the picker then lists browser voices. A Piper answer
+ *  is BF-291's, as before: it does not depend on `enabled`, and a list of only nameless entries
+ *  is an empty list, not `null`. */
+export type ServerVoiceCatalogue =
+  | { backend: 'piper'; voices: PiperVoiceEntry[] }
+  | {
+      backend: 'kokoro';
+      voices: KokoroVoiceEntry[];
+      current: string;
+      roleVoices: Record<string, string>;
+      licenseNote: string;
+      gradeNote: string;
+    };
+
+const KOKORO_VOICE_ID = /^[ab][fm]_[a-z]+$/;
+
+function _isKokoroEntry(v: unknown): v is KokoroVoiceEntry {
+  if (typeof v !== 'object' || v === null) return false;
+  const e = v as Record<string, unknown>;
+  return typeof e.name === 'string' && KOKORO_VOICE_ID.test(e.name)
+    && (e.lang === 'en-US' || e.lang === 'en-GB')
+    && (e.gender === 'female' || e.gender === 'male')
+    && typeof e.grade === 'string' && /^[A-F][+-]?$/.test(e.grade)
+    && typeof e.license === 'string' && e.license.length > 0 && e.license.length <= 64;
+}
+
+function _catalogueNote(v: unknown): string {
+  return typeof v === 'string' && v.length <= 600 ? v : '';
+}
+
+/** BF-291 / AD-738f S2: one GET of the server's voice list (as before S2). Tier-2
+ *  log-and-degrade: never throws. Piper's branch is BF-291's unchanged. */
+export async function getServerVoiceCatalogue(): Promise<ServerVoiceCatalogue | null> {
   if (typeof fetch !== 'function') return null;
   try {
     const resp = await fetch('/api/avatars/tts/voices', { method: 'GET' });
     if (!resp.ok) return null;
     const data = await resp.json();
-    if (!data || data.backend !== 'piper') return null;
-    const voices = Array.isArray(data.voices) ? data.voices : [];
-    if (voices.length === 0) return null;
-    return voices.filter((v: unknown): v is PiperVoiceEntry =>
-      typeof v === 'object' && v !== null && typeof (v as PiperVoiceEntry).name === 'string'
-    );
+    if (!data || typeof data !== 'object') return null;
+    const voices: unknown[] = Array.isArray(data.voices) ? data.voices : [];
+    if (data.backend === 'piper') {
+      if (voices.length === 0) return null;
+      return {
+        backend: 'piper',
+        voices: voices.filter((v: unknown): v is PiperVoiceEntry =>
+          typeof v === 'object' && v !== null && typeof (v as PiperVoiceEntry).name === 'string'),
+      };
+    }
+    if (data.backend !== 'kokoro' || data.enabled !== true) return null;
+    const kokoro = voices.filter(_isKokoroEntry).map(v => ({
+      name: v.name, lang: v.lang, gender: v.gender, grade: v.grade, license: v.license,
+    }));
+    if (kokoro.length === 0) return null;
+    const roleVoices: Record<string, string> = {};
+    const roles = data.role_voices;
+    if (roles && typeof roles === 'object' && !Array.isArray(roles)) {
+      for (const [role, voice] of Object.entries(roles as Record<string, unknown>)) {
+        if (typeof voice === 'string' && KOKORO_VOICE_ID.test(voice)) roleVoices[role] = voice;
+      }
+    }
+    const current = typeof data.current === 'string' && KOKORO_VOICE_ID.test(data.current) ? data.current : '';
+    return {
+      backend: 'kokoro', voices: kokoro, current, roleVoices,
+      licenseNote: _catalogueNote(data.license_note), gradeNote: _catalogueNote(data.grade_note),
+    };
   } catch {
     return null;
   }

@@ -10,9 +10,9 @@
 | Issue | #1868 (AD-738f), open. S1 merged at `91cb8bfc` (contract `prompts/ad-738f-s1-per-agent-kokoro-voices.md`). S2a PR: `Refs #1868.` S2b PR completes the issue's Design (S1 + S2); the orchestrator closes #1868 after verifying the issue's acceptance, not by keyword. |
 | Cut | **Two parts, one contract.** **Part A (S2a)**: backend only (catalogue module, role-voice table, route branch, proposal prompt, tests, licence record). Merges alone. **Part B (S2b)**: the client and the picker (`voice.ts`, `ProfileInfoTab.tsx`, test-mock migration, Vitest, an isolated browser spec). Needs Part A merged, and AD-1308 slice 2b merged (section 19). |
 | Verified against | `70ba99d10a32b58ae188d816f747d4d51b0a3dc1` (2026-12-04) = `origin/main` `bad0887e7aadc40ad260f8c49207d5c8eb0dd696` (fetched 2026-12-04 20:50Z by the orchestrator) plus AD-1308 slice 2b (`a75d4172`, merge `62fe5240`, ledger `70ba99d1`), not yet on main. `git diff --stat be749176 HEAD` touches **no** Part A file and neither `voice.ts` nor the voice section of `ProfileInfoTab.tsx` (its only hunk is 2a's Escape handler at `:681-684`), so every Part A anchor and every 9.1-9.4 anchor holds byte for byte (section 14). Files "arriving with 2b" are present in this tree and not on main. |
-| Numbering | No new number: AD-738f exists (roadmap row `docs/development/roadmap.md:826`). `ad_ceiling.py` not run (nothing allocated). No BF filed. Follow-ups: F44-F48 are filed in #2034 (body lines 143-159); any new one starts at F72 (section 23). |
+| Numbering | No new number: AD-738f exists (roadmap row `docs/development/roadmap.md:826`). `ad_ceiling.py` not run (nothing allocated). No BF filed. Follow-ups: F44-F48 are filed in #2034 (body lines 143-159); the S2b build added F72 and F73 (section 23). |
 | Line endings | Working copies are CRLF; the blocks below are LF. Match after normalising. Every SEARCH occurs once in its file. All new text is ASCII. |
-| Estimated tests | Part A: 17 new Python (one new file), 0 changed. Part B: 16 new Vitest (two new files), 2 new Playwright (one new spec, one new config pair); **52** Vitest files migrated by a one-key rename (two of them also change the mocked value). 0 removed. Mutation rows: A 11, B 10 (unchanged). |
+| Estimated tests | Part A: 17 new Python (one new file), 0 changed. Part B: 16 new Vitest (two new files), 2 new Playwright (one new spec, one new config pair); **52** Vitest files migrated by a one-key rename (two of them also change the mocked value). 0 removed. Mutation rows: A 11, B 10 (the S2b build added X1 and X2 to 12B at M5; section 26). |
 | Restart | Part A is Python: it takes effect on the vessel only after the Captain restarts it, and only where `tts.backend` is `kokoro`. Part B is UI: it takes effect when the Captain rebuilds `ui/dist`. Nothing changes for a vessel whose `tts.backend` is not `kokoro`. |
 
 ---
@@ -582,8 +582,11 @@ export interface KokoroVoiceEntry {
 }
 
 /** AD-738f S2 (#1868): the server's voice list for the profile picker. `null` when the server
- *  offers none the picker can use (backend `browser`, server TTS off, Piper with no voice
- *  installed, an unreachable or malformed answer); the picker then lists browser voices. */
+ *  offers none the picker can use: a backend other than `piper` or `kokoro`, Kokoro with server
+ *  TTS off or with no valid voice, a Piper answer that lists no voice, a failed request, or an
+ *  answer that cannot be read as an object; the picker then lists browser voices. A Piper answer
+ *  is BF-291's, as before: it does not depend on `enabled`, and a list of only nameless entries
+ *  is an empty list, not `null`. */
 export type ServerVoiceCatalogue =
   | { backend: 'piper'; voices: PiperVoiceEntry[] }
   | {
@@ -665,10 +668,11 @@ REPLACE:
 ```ts
     // falls back to defaults. BF-291 / AD-738f: pass per-agent voice_name
     // when set; the server backend resolves it (Piper: a model under
-    // tools/piper/voices/, else tts.voice_model; Kokoro: a catalogue id, else
-    // the role's or the ship's voice, AD-738f S2). BF-918: ask for the visemes
+    // tts.voices_dir, default tools/piper/voices/, else tts.voice_model;
+    // Kokoro: a catalogue id, else the role's or the ship's voice, AD-738f S2).
+    // BF-918: ask for the visemes
 ```
-Comment only. After the merge the orchestrator ticks F48 in #2034.
+Comment only. After the merge the orchestrator ticks F48 in #2034. (Revised 2026-12-05 after M1 review round 1: the Piper clause names `tts.voices_dir`, which the route and the Piper backend read, with the default; the base text and the first revision said `tools/piper/voices/` only.)
 
 ### 9.2 (M2) `ProfileInfoTab.tsx`: data
 
@@ -704,10 +708,10 @@ import {
 
 /** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
- *  server source is available, and gender/grade/license for Kokoro (AD-738f S2). */
+ *  server source is available, and gender/grade for Kokoro (AD-738f S2). */
 type PickerVoice = {
   name: string; quality?: string; lang?: string;
-  gender?: string; grade?: string; license?: string;
+  gender?: string; grade?: string;
 };
 type KokoroCatalogue = Extract<ServerVoiceCatalogue, { backend: 'kokoro' }>;
 
@@ -759,7 +763,7 @@ REPLACE:
       if (catalogue?.backend === 'kokoro') {
         setKokoro(catalogue);
         setAvailableVoices(catalogue.voices.map(v => ({
-          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade, license: v.license,
+          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade,
         })));
       } else if (catalogue?.backend === 'piper') {
         setAvailableVoices(catalogue.voices.map(v => ({
@@ -785,6 +789,7 @@ After the `persistVoiceProfile` definition's closing `};` (`:136`), add the deri
   const shownKokoroVoice = kokoro === null || storedNotKokoro ? undefined
     : kokoro.voices.find(v => v.name === (storedVoiceName || kokoroFallback));
 ```
+(Revised 2026-12-05, at M2: the picker row type and the effect's Kokoro mapping carry no `license`. The details block reads the licence from the catalogue's own voice (`shownKokoroVoice`, 9.3), so a `license` on the picker row was never read; it is dropped as a leftover of this change. The parser's `KokoroVoiceEntry` keeps `license`.)
 
 ### 9.3 (M2) `ProfileInfoTab.tsx`: the select and its details
 
@@ -877,7 +882,7 @@ Template: 2b's isolated pair and spec, the newest of the lane's shape (present i
 - `ui/playwright.ad738f.config.ts`: a copy of `playwright.ad1308s2b.config.ts` with the same env and default, `testMatch: 'ad738f-voice-picker.spec.ts'`, `outputDir: './test-results/ad738f'`, `webServer.command: 'npm run dev -- --config vite.ad738f.config.ts'`, `reuseExistingServer: false`, and **one** project `{ name: 'w1440', use: { viewport: { width: 1440, height: 1000 }, isMobile: false, hasTouch: false } }`.
 - `ui/e2e/ad738f-voice-picker.spec.ts`, shaped as `ad1308s2b-band.spec.ts`: its `assetPaths` (`:65`), an exact-key `fixtures()` map (`:159-193`), `installIssue1369Isolation` in `beforeEach` with the welcome card dismissed by `localStorage.setItem('hxi_seen_intro', 'true')` (`:213-221`), and the `afterEach` that attaches `deniedHttp`/`deliveries` and asserts `escapedHttp`, `escapedSockets`, `browserErrors` are `[]` (`:223-232`). One crew agent `kira = { ...mkAgent('kira', 'Kira', 'medical'), agentType: 'counselor' }` (`mkAgent` sets `agentType: 'crew'`, `_helpers.ts:34-47`). Fixtures keyed `"<METHOD> <path>"`: 2b's `GET /api/config/avatars-enabled` (`{enabled: false}`), `GET /api/agent/kira/profile` (a profile with `isCrew: true` and `voiceProfile {voice_name: '', pitch: 0.9, rate: 0.95, volume: 0.8, wake_phrase: ''}`), `GET /api/agent/kira/chat/history` (`{memories: []}`), `GET /api/hearing/state` (`{agents: [], input: null}`), `GET /api/recreation/active` (`{game: null}`), `GET /api/avatars/tts/voices`, `GET /api/avatars/tts/status`, `PUT /api/agent/kira/voice-profile` (echo), `POST /api/avatars/tts` (`{backend: 'disabled', audio_attachment_id: null, mime: null, visemes: [], duration_ms: 0}`); add any further key the first run lists in `deniedHttp`, with a one-line reason, as 2b did (`:153-158`). Open the profile with `openEmptyOneToOne(page, 'kira')` (`_helpers.ts:478-485`; e2e is outside the single-entry guard's scan, `singleEntry.guard.ad1308.test.ts:9-12`), then click `getByRole('button', { name: 'Profile', exact: true })` (the tab is a shared `Button` since 2b, `AgentProfilePanel.tsx:824-850`; `agent-telemetry.spec.ts:695` clicks it the same way).
   - **B1** `kokoro: the picker lists the catalogue with licences and the chosen id travels`: voices fixture = the r1 answer (28 voices, `role_voices.counselor = 'af_bella'`), status `{enabled: true, backend: 'kokoro', sentence_pipelining_enabled: false}`. The combobox `Voice selector` has 29 options, the first `Role voice (af_bella)`; `ad738f-voice-details` contains `License: Apache-2.0`; select `bf_emma`; the recorded PUT body has `voice_name: 'bf_emma'` and today's other keys; click **Test**; the recorded `POST /api/avatars/tts` body has `voice_name: 'bf_emma'` and `agent_id: 'kira'`.
-  - **B2** `browser: the picker is as before and Test makes no server request`: voices fixture `{backend: 'browser', current: '', voices: []}`, status `{enabled: true, backend: 'browser', sentence_pipelining_enabled: false}`. The first option reads `(global default)`; no `ad738f-voice-details`; the select has no `aria-describedby`; click **Test**; no delivery and no `deniedHttp` entry keyed `POST /api/avatars/tts`.
+  - **B2** `browser: the picker is as before and Test sends no synthesis request`: voices fixture `{backend: 'browser', current: '', voices: []}`, status `{enabled: true, backend: 'browser', sentence_pipelining_enabled: false}`. The first option reads `(global default)`; no `ad738f-voice-details`; the select has no `aria-describedby`; click **Test**; no delivery and no `deniedHttp` entry keyed `POST /api/avatars/tts`. (Revised 2026-12-05, at M3: the title said "no server request", but Test makes one status probe `GET /api/avatars/tts/status` before it speaks, which the test asserts; the title now says what is asserted.)
   - Both: `escapedHttp`, `escapedSockets` and `browserErrors` are `[]` (the `afterEach`).
 
 ### 9.6 (M4) comments
@@ -908,12 +913,14 @@ Mock `../../../audio/voice` with `getServerVoiceCatalogue: vi.fn()`, `getAvailab
 | P1 | `kokoro lists only catalogue voices with gender, accent and grade` | Options: the default + 4; `bf_emma (female, British English, grade B-)`; `af_heart (female, US English, grade A, ship's voice)`; no `Browser Voice` |
 | P2 | `the empty choice names the role voice, or the ship's voice` | `agentType 'counselor'`: `Role voice (af_bella)`; `agentType 'unknown_role'`: `Ship's voice (af_heart)`; `agentType 'constructor'`: `Ship's voice (af_heart)` |
 | P3 | `the details show the licence and are the select's description` | `aria-describedby` equals the details `id`; text `Kokoro voice af_bella. License: Apache-2.0. Grade A-.` for an empty stored name and role counselor; grade and licence notes present |
-| P4 | `a stored non-Kokoro name shows as what it is` | Stored `Microsoft Aria Online (Natural)`: an option `... (not a Kokoro voice)` is selected; details say `... is not a Kokoro voice: Kokoro ignores it and speaks af_bella.` |
+| P4 | `a stored non-Kokoro name shows as what it is` | Stored `Microsoft Aria Online (Natural)`: an option `... (not a Kokoro voice)` is selected; details say `... is not a Kokoro voice: Kokoro ignores it and speaks af_bella.` The same for a stored `af_unknown` (the shape of a Kokoro id, not in the catalogue; added at M5) |
 | P5 | `choosing a Kokoro voice PUTs it and keeps the other fields` | Change to `bf_emma`: one PUT to `/api/agent/a1/voice-profile`, body `voice_name: 'bf_emma'`, pitch/rate/volume/wake_phrase as stored, `proposal_rationale: ''` |
 | P6 | `without a server catalogue nothing new renders` | Mock returns `null`: `(global default)`, `Browser Voice` listed, no `ad738f-voice-details`, select has no `aria-describedby` |
 | P7 | `piper keeps its quality labels` | Piper catalogue: `en_US-amy-medium (medium)`; no details |
-| P8 | `a proposal naming a non-Kokoro id is marked` | Proposal `voice_name: 'Aria'` -> `ad738f-proposal-not-kokoro`; `'bf_emma'` -> absent |
+| P8 | `a proposal naming a non-Kokoro id is marked` | Proposal `voice_name: 'Aria'` or `'af_unknown'` (the shape of a Kokoro id, not in the catalogue; added at M5) -> `ad738f-proposal-not-kokoro`; `'bf_emma'` -> absent |
 | P9 | `Test auditions the chosen voice through speakResponse` | After choosing `bf_emma`, click **Test**: `speakResponse` called with `('This is how I sound.', expect.objectContaining({ voice_name: 'bf_emma' }), 'a1')` |
+
+(Revised 2026-12-05, at M5: P4 and P8 also use a name with the shape of a Kokoro id that the catalogue does not list (`af_unknown`; the model can invent one and the server ignores it, `kokoro_backend.py:118`). D3 says "not a catalogue id", and two mutants that tested a name's shape instead of catalogue membership (rows X1 and X2 of 12B) survived the nine cases as first built. No case was added: P4 gains a row and P8 a step.)
 
 ### 10B.3 Migration (one key, no assertion changes)
 
@@ -957,6 +964,38 @@ Never `npm run build`, never `--outDir`, never `playwright.config.ts` or a bare 
 | B8 | The stored non-Kokoro option omitted | P4 |
 | B9 | Kokoro option labels drop the grade | P1 |
 | B10 | `persistVoiceProfile` not called on change | P5, B1 |
+| X1 | The proposal mark tests a name's shape (`/^[a-z]{2}_[a-z]+$/`) instead of catalogue membership (added at M5, from M3+M4's review) | P8 |
+| X2 | The stored-name check tests a name's shape instead of catalogue membership (added at M5) | P4 |
+
+**Campaign of record (2026-12-05, S2b).** Run on a detached worktree of the code commit `e0de96e2891fe92b1df50a3336d86c7159f9854f`, tree `82aa060fb43c84783e4deebc8eb528554245f44d`, the tree the M5 review found READY (the commits after it change only documents and the generated ledger; the two mutated files are as M1 and M2 left them, byte for byte). The worktree has its own copy of `ui/node_modules`, not a junction: the browser rows need it. Each row is one exact-string edit (each `old` text occurs once in the committed blob), applied to that tree and run once through the capped runner: rows B1 to B3 with `src/audio/__tests__/voice.catalogue.ad738f.test.ts` (the unmutated baseline passed 7 tests), rows B4 to B10, X1 and X2 with `src/components/profile/__tests__/ProfileInfoTab.kokoroCatalogue.ad738f.test.tsx` (baseline 9 passed), and the browser rows with `npx playwright test -c playwright.ad738f.config.ts --workers=1` (baseline 2 passed, run with no gate running on the host); then the bytes were restored and checked by hash against the committed blob: 0 restore failures, and the worktree was clean afterwards. A row counts as killed only when the run fails and every test the table names is among the failures. All 13 rows were killed, and the same 13 were killed on the M3+M4 tree before M5. X1 and X2, added at M5 from M3+M4's review, survived the first nine cases and are killed by P8 and P4 now. Two more mutants, from M5's review, survive: **X3** (the stored-name check compares names case-insensitively, `v.name.toLowerCase() === storedVoiceName.toLowerCase()`) and **X4** (the proposal mark treats a prefix of a catalogue id as a member, `v.name.startsWith(proposal.voice_name)`). Both are P3, reachable only through a different implementation of the check, and not regressions; they are F72 and F73 (section 23), not repaired here. The table lists every test that failed in each row (a browser row names the spec's test by its title: "B1" and "B2" in the table above are the spec's first and second test).
+
+| ID | Failed in the run |
+|---|---|
+| B1 | V4 |
+| B2 | V3, V5 |
+| B3 | V1 |
+| B4 | P1, P4 |
+| B5 | P2 |
+| B6 | P2 |
+| B7 | P6, P7 |
+| B8 | P4 |
+| B9 | P1 |
+| B10 | P5 |
+| B5 (browser) | the spec's `kokoro: the picker lists the catalogue with licences and the chosen id travels` |
+| B7 (browser) | the spec's `browser: the picker is as before and Test sends no synthesis request` |
+| B10 (browser) | the spec's `kokoro: the picker lists the catalogue with licences and the chosen id travels` |
+| X1 | P8 |
+| X2 | P4 |
+| X3, X4 | none: the run passed (survived) |
+
+**The mutated files**, at `e0de96e2` (the git blob id and the SHA-256 of the committed content, `git cat-file blob e0de96e2:<path>`).
+
+| File | git blob | sha256 | Rows |
+|---|---|---|---|
+| `ui/src/audio/voice.ts` | `90be70aeff8780f8b953f5503161c700ae76f204` | `efeb7b747d733157386f964aac3abc2f7c2f45efeb4efa77925563c690a92397` | B1, B2, B3 |
+| `ui/src/components/profile/ProfileInfoTab.tsx` | `55078909d2ed30839bf8cffde1438511080135c1` | `db564b0a1c6515ebd2393fc5a22f4a2035c69434a930b963c49f8e9f3c934295` | B4 to B10, X1 to X4 |
+
+The row logs, the harness, the specs and their results are on the lane's host, not in the repository; #1868's S2b evidence comment (7433499944) lists them with their size and SHA-256.
 
 ---
 
@@ -970,12 +1009,12 @@ Never `npm run build`, never `--outDir`, never `playwright.config.ts` or a bare 
 | 5A.4 prompt block | Yes, with the module docstring's first line | `voice/proposal.py:1` (docstring), `:20` and `:26-27` (`TYPE_CHECKING`), `voice_catalogue_prompt` at `:152-175`, `__all__` at `:181`; p1, p2 (p3 and p4 use it) |
 | 5A.5 cognitive_agent | Yes | `cognitive_agent.py:7491` and `:7496` (imports), `:7573-7577` (the block); p3, p4 |
 | 5A.6 docstring | Yes | `crew_profile.py:110-112`; none (a docstring) |
-| 9.1 voice.ts | | |
-| 9.1b voice.ts comment (F48) | | |
-| 9.2-9.4 ProfileInfoTab | | |
-| 9.5 browser pair | | |
-| 9.6 comments (Bridge verify-only) | | |
-| 10B.3 migration | | `rg` output, file count |
+| 9.1 voice.ts | Yes (S2b M1, 2026-12-05): the block equals the section's text (`check_s2b.py verify`: byte-equal); the type comment was amended after review round 1 (section 26) | `voice.ts:1256-1345` (`PiperVoiceEntry` `:1257`, `KokoroVoiceEntry` `:1266`, `ServerVoiceCatalogue` `:1280`, `KOKORO_VOICE_ID` `:1291`, `getServerVoiceCatalogue` `:1309`); V1-V7 |
+| 9.1b voice.ts comment (F48) | Yes, with the `tts.voices_dir` wording of the amendment (section 26) | `voice.ts:798-802`; none (a comment) |
+| 9.2-9.4 ProfileInfoTab | Yes, with 9.2's `license` field dropped from the picker row (section 26) | `ProfileInfoTab.tsx:15-24` (`PickerVoice`, `kokoroOptionLabel`), `:89-90` (state, `voiceDetailsId`), `:105-121` (the effect), `:157-164` (`roleVoice`, `kokoroFallback`, `storedNotKokoro`, `shownKokoroVoice`), `:412` (`aria-describedby`), `:423-446` (the options), `:450-465` (the details block), `:644-649` (the proposal mark); P1-P9 |
+| 9.5 browser pair | Yes, with a `beforeAll` warm-up, three fixture keys added after the first run and five reads left denied (section 26) | `ui/e2e/ad738f-voice-picker.spec.ts` (322 lines; the tests at `:268` and `:297`), `ui/playwright.ad738f.config.ts` (40 lines), `ui/vite.ad738f.config.ts` (18 lines); B1, B2 |
+| 9.6 comments (Bridge verify-only) | Yes | `kokoro_backend.py:112`; `BridgeEnvironment.tsx:51` (the D9 comment once, `AD-738f S2 replaces this source` 0 times; the file is not in the diff); none |
+| 10B.3 migration | Yes: 52 files | `git grep -l getServerVoiceCatalogue -- ui/src` lists 56 files (`voice.ts`, `ProfileInfoTab.tsx`, the two new test files and the 52 migrated); `git grep -n getServerPiperVoices -- ui/src` prints nothing |
 
 ## 13. M0 drift checks (fail closed: any miss is a hard stop to the Architect)
 
@@ -1232,8 +1271,10 @@ The PUT and `SetVoiceProfileRequest` (D10, F44); `tts.kokoro.agent_voices` (conf
 | F46 | Piper voices show no licence; the config docstring still promises "a license display in the per-agent voice selector" | `experience.py:1066-1069` (unchanged) | AD-738 Piper follow-up | holds; filed (`:151`) |
 | F47 | No HXI control for `tts.kokoro.agent_voices` | D5 | Only if the Captain asks | holds; filed (`:154`) |
 | F48 | The `voice.ts` comment at `:798-800` describes `voice_name` as a Piper name only | `voice.ts:798-800` (unchanged) | "fold into the next `voice.ts` change" | **closed by S2b 9.1b**; the orchestrator ticks it after merge (`:157`) |
+| F72 | A stored-name check that compared names case-insensitively would pass P4: the picker is case-sensitive like the server (`resolve_voice`: `voice_override in KOKORO_VOICES`), and no case stores `AF_BELLA` | M5 review, hypothesis 1; mutant X3 at `ProfileInfoTab.tsx:162` survives the nine cases (12B campaign record); P3, injected-only | S2b follow-up: an `AF_BELLA` row in P4 | built; to be filed in #2034 at S2b's merge |
+| F73 | A proposal mark that treated a prefix of a catalogue id as a member would pass P8: a proposal `bf_em` would carry no mark although the server ignores it | M5 review, hypothesis 2; mutant X4 at `ProfileInfoTab.tsx:645` survives the nine cases; P3, injected-only | S2b follow-up: a marked `bf_em` step in P8 | built; to be filed in #2034 at S2b's merge |
 
-No new follow-up from this revision. F72 onward is reserved for findings at build (#2034's highest filed is F65; 2b holds F66-F71).
+The S2b build adds F72 and F73 (above), both from M5's review; the orchestrator files them in #2034 at S2b's merge, where it also ticks F48. #2034's highest filed item before them is F71.
 
 ## 24. Prior Art and Blind Spots
 
@@ -1262,3 +1303,5 @@ Blind spots: (a) an agent whose `agentType` the client does not know (empty) get
 **2026-12-04 (`claude-architect`), against `70ba99d1`:** header (Revised by, verified SHA, counts, numbering); D2 (`THIRD_PARTY_LICENSES.md:203`); D8 (52 files, `importOriginal`); D9 (premise re-checked: 1b shipped the corrected comment; 9.6 Bridge verify-only); D10 (F44 filed); new section 3a (License posture, consolidating D2 and THIRD_PARTY `:204`; the draft had no section of that name); 4B (BridgeEnvironment out, 9.1b in); 9.1b new (F48); 9.3/9.4 notes; 9.5 rebuilt on 2b's pair and spec (the draft's open-profile cite was stale); 9.6; 10B.3 (52 files, two mock shapes); 11B (substring filters, `tsc -b`, M2 consumer set); 12 (two audit rows); 13A (line numbers, a diff check); 13B (2b merged, inventory compare, ports); 14-16 rewritten; 17 (moved anchors, top entries); 18 (Part B 1, 4, 6); 19 (S2a now, S2b after S2a and 2b); 20 (properties 7, 8); 21 (rooms); 22; 23 (F44-F48 kept as filed, F48 closed by S2b, F72+); 24 (date, blind spot g); 25 (risks 1, 3-6). No decision reversed; no test case, mutation row or estimated test count changed except the migration count.
 
 **2026-12-04 (orchestrator), S2a build (`805d7b0c`):** section 12's Part A cells filled with the built `file:line` ranges and test ids; section 8A's campaign record added (all 11 mutants killed). No decision, test case, mutation row or estimated count changed.
+
+**2026-12-05 (orchestrator), S2b build (`e0de96e2`):** section 12's Part B cells filled with the built `file:line` ranges and test ids, and 12B's campaign record added (the 13 rows killed; X1 and X2 added and killed; X3 and X4 survive and are F72 and F73). Amendments made during the build, each after a review finding or a Builder note, none reversing a decision: 9.1's type comment (M1 review, round 1: "server TTS off" gives a null catalogue under Kokoro only, while Piper lists its files whatever `enabled` says); 9.1b (M1 review, round 1: Piper resolves a model under `tts.voices_dir`, default `tools/piper/voices/`, not a fixed directory); 9.2 (M2: the picker row has no `license` field, nothing read it); 9.5's B2 title (M3: "Test sends no synthesis request", because Test makes one status read before it speaks); 10B.2's P4 and P8 (M5: a name with a Kokoro id's shape that the catalogue does not list); 12B's rows X1 and X2 (M5). Beyond the contract's text the Builders added: the browser spec's `beforeAll` warm-up (without it a cold Vite cache fails the first test; measured), three fixture keys after the spec's first run (`GET /api/capability-requests/actionable`, `GET /api/skill-requests?status=pending`, `GET /api/wardroom/dms`), five reads left denied (`GET /api/config`, `/api/lessons/status`, `/api/perception/budget`, `/api/system/extensions`, `/api/voice/health`) as 2b does; and in the picker's tests a fourth P2 row, three P4 rows (a fourth at M5), a second P3 step, a no-mark check at the end of P6 and P7, and a third P8 case (a fourth at M5). The Vitest cases are the contract's: V1 to V7 and P1 to P9 (16), and the browser spec has its two tests. The header's numbering and estimated-tests lines follow (F72 and F73; X1 and X2). The record of the reviews, the files and the logs is #1868's S2b evidence comment (7433499944).

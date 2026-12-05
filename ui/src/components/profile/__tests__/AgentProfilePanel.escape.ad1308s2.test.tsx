@@ -22,7 +22,7 @@ import { _defaultDsl } from '../CrewAvatarEditor';
 vi.mock('../../../audio/voice', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../audio/voice')>()),
   flushSpeechQueue: vi.fn(),
-  getServerPiperVoices: vi.fn(async () => null),
+  getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: vi.fn(),
   onSpeechEvent: vi.fn(() => () => {}),
 }));

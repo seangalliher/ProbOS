@@ -8,7 +8,7 @@ import type { Agent, AgentProfileData } from '../store/types';
 
 vi.mock('../audio/voice', () => ({
   getAvailableVoices: () => [],
-  getServerPiperVoices: async () => [],
+  getServerVoiceCatalogue: async () => null,
   speakResponse: vi.fn(),
 }));
 

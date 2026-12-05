@@ -109,7 +109,7 @@ class KokoroBackend:
 
         1. ``voice_override`` when it is a catalogue id (the ``voice_name`` the request carries:
            a crew member's voice profile supplies it, saved or being sampled, set by an AD-718a
-           proposal or a profile edit; under Kokoro the HXI picker lists browser voices); any other
+           proposal or a profile edit; under Kokoro the HXI profile picker lists this catalogue, AD-738f S2); any other
            name (a Piper or browser voice name) is ignored;
         2. the Captain's ``tts.kokoro.agent_voices[agent_type]``;
         3. the built-in ``KOKORO_ROLE_VOICES[agent_type]``;

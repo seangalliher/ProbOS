@@ -1,17 +1,28 @@
 import type { Agent, AgentProfileData } from '../../store/types';
 import { useStore } from '../../store/useStore';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   getAvailableVoices,
-  getServerPiperVoices,
+  getServerVoiceCatalogue,
   speakResponse,
+  type ServerVoiceCatalogue,
   type VoiceProfile,
 } from '../../audio/voice';
 
-/** BF-291: union of browser and Piper voice sources. Both share `.name`
+/** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
- *  server source is available. */
-type PickerVoice = { name: string; quality?: string; lang?: string };
+ *  server source is available, and gender/grade for Kokoro (AD-738f S2). */
+type PickerVoice = {
+  name: string; quality?: string; lang?: string;
+  gender?: string; grade?: string;
+};
+type KokoroCatalogue = Extract<ServerVoiceCatalogue, { backend: 'kokoro' }>;
+
+/** AD-738f S2: `af_bella (female, US English, grade A-)`, the ship's voice marked. */
+function kokoroOptionLabel(v: PickerVoice, ship: string): string {
+  const accent = v.lang === 'en-GB' ? 'British' : 'US';
+  return `${v.name} (${v.gender}, ${accent} English, grade ${v.grade}${v.name === ship ? ", ship's voice" : ''})`;
+}
 
 const TRAIT_LABELS: Record<string, string> = {
   openness: 'Openness',
@@ -74,6 +85,9 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
     wake_phrase: profileData?.voiceProfile?.wake_phrase ?? '',
   });
   const [availableVoices, setAvailableVoices] = useState<PickerVoice[]>([]);
+  // AD-738f S2: the Kokoro catalogue when the server speaks Kokoro; null otherwise.
+  const [kokoro, setKokoro] = useState<KokoroCatalogue | null>(null);
+  const voiceDetailsId = useId();
   // AD-718e: language filter for the voice picker. Empty string = "All".
   const [voiceLangFilter, setVoiceLangFilter] = useState<string>('');
   // AD-718a: agent-authored voice proposal preview state.
@@ -85,14 +99,18 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
   const [showRevisionInput, setShowRevisionInput] = useState<boolean>(false);
   useEffect(() => {
     let cancelled = false;
-    // BF-291: prefer server-side Piper catalog when the runtime backend is
-    // piper; fall back to the browser SpeechSynthesisVoice list (Edge TTS
-    // on Windows) when the backend is browser or unreachable.
+    // BF-291 / AD-738f S2: the server's list when it speaks Piper or Kokoro;
+    // otherwise the browser SpeechSynthesisVoice list (Edge TTS on Windows).
     (async () => {
-      const piper = await getServerPiperVoices();
+      const catalogue = await getServerVoiceCatalogue();
       if (cancelled) return;
-      if (piper !== null) {
-        setAvailableVoices(piper.map(v => ({
+      if (catalogue?.backend === 'kokoro') {
+        setKokoro(catalogue);
+        setAvailableVoices(catalogue.voices.map(v => ({
+          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade,
+        })));
+      } else if (catalogue?.backend === 'piper') {
+        setAvailableVoices(catalogue.voices.map(v => ({
           name: v.name,
           quality: v.quality,
           lang: v.lang,
@@ -134,6 +152,16 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
       })
       .catch(() => {});  // Tier-2 log-and-degrade
   };
+
+  // AD-738f S2: what the empty choice speaks under Kokoro, and whether the stored name is a Kokoro id.
+  const roleVoice = kokoro !== null && Object.prototype.hasOwnProperty.call(kokoro.roleVoices, agent.agentType)
+    ? kokoro.roleVoices[agent.agentType] : undefined;
+  const kokoroFallback = roleVoice ?? (kokoro?.current || '');
+  const storedVoiceName = currentProfile.voice_name ?? '';
+  const storedNotKokoro = kokoro !== null && storedVoiceName !== ''
+    && !kokoro.voices.some(v => v.name === storedVoiceName);
+  const shownKokoroVoice = kokoro === null || storedNotKokoro ? undefined
+    : kokoro.voices.find(v => v.name === (storedVoiceName || kokoroFallback));
 
   // AD-718a: trigger an agent-authored voice proposal. Optional captain note
   // re-runs the LLM with revision context.
@@ -381,6 +409,7 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   persistVoiceProfile(next);
                 }}
                 aria-label="Voice selector"
+                aria-describedby={kokoro !== null ? voiceDetailsId : undefined}
                 style={{
                   flex: 1,
                   background: 'rgba(255,255,255,0.04)',
@@ -391,7 +420,16 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   padding: '4px 6px',
                 }}
               >
-                <option value="" style={{ background: '#1a1a24', color: '#e0dcd4' }}>(global default)</option>
+                <option value="" style={{ background: '#1a1a24', color: '#e0dcd4' }}>
+                  {kokoro === null ? '(global default)'
+                    : roleVoice !== undefined ? `Role voice (${roleVoice})`
+                    : kokoro.current ? `Ship's voice (${kokoro.current})` : "Ship's voice"}
+                </option>
+                {storedNotKokoro && (
+                  <option value={storedVoiceName} style={{ background: '#1a1a24', color: '#e0dcd4' }}>
+                    {`${storedVoiceName} (not a Kokoro voice)`}
+                  </option>
+                )}
                 {availableVoices
                   .filter(v => {
                     if (!voiceLangFilter) return true;
@@ -404,11 +442,27 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                     value={v.name}
                     style={{ background: '#1a1a24', color: '#e0dcd4' }}
                   >
-                    {v.quality ? `${v.name} (${v.quality})` : v.name}
+                    {kokoro !== null ? kokoroOptionLabel(v, kokoro.current)
+                      : v.quality ? `${v.name} (${v.quality})` : v.name}
                   </option>
                 ))}
               </select>
             </label>
+            {kokoro !== null && (
+              <div
+                id={voiceDetailsId}
+                data-testid="ad738f-voice-details"
+                style={{ color: '#8888a0', fontSize: 10, lineHeight: 1.4 }}
+              >
+                {storedNotKokoro ? (
+                  <div>{`${storedVoiceName} is not a Kokoro voice: Kokoro ignores it and speaks ${kokoroFallback || "the ship's voice"}.`}</div>
+                ) : shownKokoroVoice ? (
+                  <div>{`Kokoro voice ${shownKokoroVoice.name}. License: ${shownKokoroVoice.license}. Grade ${shownKokoroVoice.grade}.`}</div>
+                ) : null}
+                {kokoro.gradeNote && <div>{kokoro.gradeNote}</div>}
+                {kokoro.licenseNote && <div>{kokoro.licenseNote}</div>}
+              </div>
+            )}
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ color: '#8888a0', minWidth: 50 }}>Pitch</span>
               <input
@@ -587,6 +641,12 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   <span>{currentProfile.voice_name || '(default)'}</span>
                   <span style={{ color: '#666680' }}> → </span>
                   <span style={{ color: '#f0b060' }}>{proposal.voice_name || '(default)'}</span>
+                  {kokoro !== null && !!proposal.voice_name
+                    && !kokoro.voices.some(v => v.name === proposal.voice_name) && (
+                    <span data-testid="ad738f-proposal-not-kokoro" style={{ color: '#8888a0' }}>
+                      {' (not a Kokoro voice; ignored)'}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span style={{ color: '#8888a0' }}>Pitch: </span>
