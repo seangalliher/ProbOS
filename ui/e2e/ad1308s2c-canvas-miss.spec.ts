@@ -9,12 +9,15 @@ import {
 
 /* AD-1308 slice 2c: what only a real browser can show about a click on empty canvas.
  *
- * jsdom has no picking, so the question that decides the slice's path guard (S2c-D5) is measured here, with real pointer
- * input on the real WebGL canvas. Test S4, the only test at M1, is that measurement: with Canvas.onPointerMissed wired to
- * the bare closeAgentProfile (contract section 9.1: in the working tree for the run, never committed) it plays a pointer
- * matrix at an empty point, each row from a freshly opened room, and records whether the room closed next to what the
- * page itself saw of the gesture. It asserts only the WebGL precondition and the isolation evidence: the matrix is data
- * for the decision, not a verdict. Tests S1 to S3 are added at M3.
+ * jsdom has no picking, so fiber's miss rule, the path guard and real pointer devices are proven here, with real input on
+ * the real WebGL canvas. S1 (mouse projects): a click on empty canvas closes the open room as its Close does and keeps its
+ * unsent text. S2 (mouse projects): a drag, a right click, a right drag and a wheel zoom never close it. S3 (w390-touch): a
+ * tap closes it, a touch drag, an out-and-back drag and a pinch do not. S2 and S3 play their gestures through the matrix
+ * rows below and assert on what the page itself saw, so "stayed open" cannot come from a gesture that never happened, and
+ * each ends with a control that does close the room. Test S4 is the pointer matrix that decided the slice's path guard
+ * (S2c-D5) at M1, against the bare wiring of contract section 9.1 (in the working tree for that run, never committed): it
+ * plays every row at an empty point, each from a freshly opened room, and records whether the room closed next to what
+ * the page saw. It is report-only: it asserts only the WebGL precondition and the isolation evidence.
  *
  * Backend-free, through the isolation helper of the issue-1369 specs (see ad1308s2b-band.spec.ts): it answers a request
  * from an exact `METHOD path?search` fixture below or passes an enumerated app asset to the Vite server, gives
@@ -35,7 +38,7 @@ const betaProfile = { ...telemetry.profile, id: beta.id, callsign: 'Beta', displ
 
 const GRID_PX = 24; // the empty-point scan's pitch
 const REACH_PX = 24; // a point counts only when it and the points this far to each side are empty canvas too
-const FAR_PX = 20; // the far end of an excursion from the empty point (PE and EP go as far as the room is)
+const FAR_PX = 20; // the far end of an excursion from the empty point (PE, EP and XO go as far as the room is)
 const SETTLE_MS = 250; // after a gesture, for a click that follows its release
 
 interface Point {
@@ -55,6 +58,12 @@ interface AppState {
   agents: Map<string, { callsign: string }>;
   hoveredAgent: unknown;
   activeProfileAgent: string | null;
+  activeProfileThreadId: string | null;
+  notificationNavigation: unknown;
+  bridgeOpen: boolean;
+  chatsOpen: boolean;
+  crewManifestOpen: boolean;
+  wardRoomOpen: boolean;
   closeAgentProfile: () => void;
 }
 
@@ -139,8 +148,9 @@ test.beforeAll(async ({ browser }, testInfo) => {
 // (GET /api/config, /api/capability-requests/actionable, /api/skill-requests?status=pending, /api/wardroom/dms,
 // /api/voice/health, /api/system/extensions, /api/perception/budget and /api/lessons/status in the runs so far): they are
 // left unlisted on purpose, the helper records and aborts each as a denied request, and a denial does not fail the test.
-// An empty hearing state and no active game are valid answers that render nothing.
-function fixtures(): Issue1369IsolationOptions['fixtures'] {
+// An empty hearing state and no active game are valid answers that render nothing. Only S1 opens the Bridge, so only S1 adds
+// bridgeReads(): every other test keeps the key set the M1 matrix was measured with.
+function fixtures(withBridge: boolean): Issue1369IsolationOptions['fixtures'] {
   const answer = (body: unknown) => () => body;
   return new Map<string, () => unknown>([
     ['GET /api/config/avatars-enabled', answer({ enabled: false })],
@@ -162,7 +172,22 @@ function fixtures(): Issue1369IsolationOptions['fixtures'] {
         },
       ],
     })],
+    ...(withBridge ? bridgeReads() : []),
   ]);
+}
+
+// What the Bridge reads when S1 opens it at 1440 (BridgePanel.tsx: the faults list, the approvals queues and the direct-message
+// channels), answered empty with the keys and bodies of fixtures() in ad1308s2b-band.spec.ts, so its panels show their empty
+// states and not an error. That spec's work-item reads are not copied: S1 opens neither the Operations section nor a Work
+// Board, and none of its runs asked for one.
+function bridgeReads(): Array<[string, () => unknown]> {
+  const answer = (body: unknown) => () => body;
+  return [
+    ['GET /api/capability-requests/actionable', answer({ view: 'actionable', requests: [] })],
+    ['GET /api/skill-requests?status=pending', answer({ requests: [] })],
+    ['GET /api/faults?limit=50&offset=0', answer({ faults: [], total: 0, limit: 50, offset: 0 })],
+    ['GET /api/wardroom/dms', answer([])],
+  ];
 }
 
 async function attachJson(testInfo: TestInfo, name: string, value: unknown): Promise<void> {
@@ -183,10 +208,10 @@ let isolation: Issue1369IsolationEvidence;
 
 // `page` is requested first so its blank document exists before the init scripts are registered:
 // they read localStorage, which a blank document denies.
-test.beforeEach(async ({ page: _page, context, baseURL }) => {
+test.beforeEach(async ({ page: _page, context, baseURL }, testInfo) => {
   if (!baseURL) throw new Error('The isolated ad1308s2c config must supply baseURL');
   isolation = await installIssue1369Isolation(context, {
-    baseURL, agents: [alpha, beta], generation, assetPaths, fixtures: fixtures(),
+    baseURL, agents: [alpha, beta], generation, assetPaths, fixtures: fixtures(testInfo.title.startsWith('S1 ')),
   });
   // The welcome card covers the whole window on a first visit; every test starts as a returning user.
   await context.addInitScript(() => localStorage.setItem('hxi_seen_intro', 'true'));
@@ -335,6 +360,11 @@ function summarize(log: Sample[]): Seen {
   };
 }
 
+// Whether the page saw an event of this type (named `<type>@<target>` in Seen.events) during the gesture.
+function sawEvent(seen: Seen | null, type: string): boolean {
+  return seen !== null && seen.events.some(event => event.startsWith(`${type}@`));
+}
+
 interface Scan {
   candidates: Point[];
   // How many grid cells passed the canvas and room tests, before the hover check and the cut to the farthest 40.
@@ -346,7 +376,7 @@ interface Scan {
 
 // The grid cells whose centre, and the points REACH_PX to each side of it, are canvas pixels (elementFromPoint is the
 // three.js canvas) outside the open room and an open Bridge: a row that stays within 20 px sideways of the centre (every
-// row but PE and EP, which cross to the room) then stays on the canvas. Farthest from the canvas centre first, where the
+// row but PE, EP and XO, which cross to the room) then stays on the canvas. Farthest from the canvas centre first, where the
 // orbs are not.
 async function scanEmptyCanvas(page: Page): Promise<Scan | null> {
   const roomRect = await rectOf(room(page));
@@ -496,6 +526,24 @@ const mouseRows: RowSpec[] = [
   })),
   { id: 'O20', planned: FAR_PX, net: 0, decides: true, run: ({ page, point }) => mouseDrag(page, [point, at(point, FAR_PX), point]) },
   { id: 'O20-1', planned: FAR_PX, net: 1, decides: true, run: ({ page, point }) => mouseDrag(page, [point, at(point, FAR_PX), at(point, 1)]) },
+  // XO leaves the canvas for the room and comes back before the release: the pointer goes down at the empty point, jumps in ONE
+  // move to the room's body (a sibling panel, outside the canvas wrapper), waits, and jumps back in ONE move. The page's own record
+  // follows it over the room; something that listens on the wrapper alone sees a click that never moved, so a room that closes here
+  // closes through that seam. Where the room has no body point to jump to, the row is not run.
+  {
+    id: 'XO', planned: FAR_PX, net: 0, decides: true,
+    run: async ({ page, point }) => {
+      const over = await bodyPoint(page);
+      if (typeof over === 'string') return over;
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+      await page.mouse.move(over.x, over.y, { steps: 1 });
+      await frames(page, 3);
+      await page.mouse.move(point.x, point.y, { steps: 1 });
+      await frames(page, 2);
+      await page.mouse.up();
+    },
+  },
   { id: 'RC', planned: 0, net: 0, run: ({ page, point }) => page.mouse.click(point.x, point.y, { button: 'right' }) },
   { id: 'RD', planned: FAR_PX, net: 0, decides: true, run: ({ page, point }) => mouseDrag(page, [point, at(point, FAR_PX), point], 'right') },
   { id: 'MC', planned: 0, net: 0, run: ({ page, point }) => page.mouse.click(point.x, point.y, { button: 'middle' }) },
@@ -558,6 +606,8 @@ interface RowRecord {
   note?: string;
 }
 
+const NO_EMPTY_POINT = 'no empty canvas point: no grid cell is canvas clear of the room (and an open Bridge), or an orb is under each one';
+
 const cellOf = (point: Point): Rect => ({
   left: point.x - GRID_PX / 2, top: point.y - GRID_PX / 2, right: point.x + GRID_PX / 2, bottom: point.y + GRID_PX / 2,
 });
@@ -579,7 +629,7 @@ const NO_PATH_EVIDENCE = 'deciding rows without path evidence';
 // drag or a double click can close the room through contextmenu or dblclick, which the final wiring rejects by event type.
 function evidenceOf(row: Pick<RowRecord, 'decides' | 'closed' | 'premiseHeld' | 'seen'>): string[] {
   if (!row.decides || row.closed === null) return [];
-  const clicked = row.seen !== null && row.seen.events.some(event => event.startsWith('click@'));
+  const clicked = sawEvent(row.seen, 'click');
   return [
     ...(row.closed && row.premiseHeld === true && clicked ? [GUARD_EVIDENCE] : []),
     ...(row.closed && !clicked ? [CLOSED_NO_CLICK] : []),
@@ -598,7 +648,7 @@ async function measureRow(page: Page, testInfo: TestInfo, spec: RowSpec): Promis
   if (point === null) {
     return {
       ...base, closed: null, point: null, pointRect: null, after: await activeProfile(page), premiseHeld: null, evidence: [], seen: null,
-      note: 'no empty canvas point: no grid cell is canvas clear of the room (and an open Bridge), or an orb is under each one',
+      note: NO_EMPTY_POINT,
     };
   }
   if (spec.id === 'R0') {
@@ -639,9 +689,8 @@ function matrixSummary(rows: RowRecord[]): string {
   ].join('; ');
 }
 
-test('measurement: the pointer matrix', async ({ page }, testInfo) => {
-  test.setTimeout(300_000);
-  const touch = testInfo.project.use.hasTouch === true;
+// Every test starts here: the app up with its roster in, picking proven possible, and the recorder in the page.
+async function prepare(page: Page): Promise<void> {
   await openApp(page);
   // Fail closed: three renders with WebGL 2, and getContext returns the context the renderer already holds. The renderer
   // is built when the canvas is first measured, which can come after the roster, so the check waits for it.
@@ -650,6 +699,160 @@ test('measurement: the pointer matrix', async ({ page }, testInfo) => {
     return canvas !== null && canvas.getContext('webgl2') !== null;
   }), { message: 'no WebGL: picking cannot be measured', timeout: 15_000 }).toBe(true);
   await installRecorder(page);
+}
+
+const bridgeLauncher = (page: Page): Locator => page.locator('#bridge-launcher');
+const bridgePanel = (page: Page): Locator => page.locator('#bridge-panel');
+const addressHash = (page: Page): Promise<string> => page.evaluate(() => location.hash);
+
+// What the room's Close leaves behind: the room's identity, a pending navigation record and the other surfaces' flags.
+const closeState = (page: Page) => page.evaluate(() => {
+  const state = (window as unknown as AppWindow).__store.getState();
+  return {
+    activeProfileAgent: state.activeProfileAgent,
+    activeProfileThreadId: state.activeProfileThreadId,
+    notificationNavigation: state.notificationNavigation,
+    bridgeOpen: state.bridgeOpen,
+    chatsOpen: state.chatsOpen,
+    crewManifestOpen: state.crewManifestOpen,
+    wardRoomOpen: state.wardRoomOpen,
+  };
+});
+
+// A click on empty canvas as row R0 plays it, with the page's own record that a click reached the canvas. With no empty
+// point the test fails, with the scan's reason.
+async function clickEmptyCanvas(page: Page, what: string): Promise<void> {
+  const { point, scan } = await chooseEmptyPoint(page);
+  if (point === null) throw new Error(`${what}: ${NO_EMPTY_POINT} (${scan.emptyCells} empty cells)`);
+  await clearLog(page);
+  await page.mouse.click(point.x, point.y);
+  await frames(page, 2);
+  expect(sawEvent(summarize(await readLog(page)), 'click'), `${what}: a click reached the canvas`).toBe(true);
+}
+
+// S2 and S3 play the instrument's own rows, picked by id in the matrix's order.
+function pickRows(rows: RowSpec[], ids: string[]): RowSpec[] {
+  const picked = rows.filter(spec => ids.includes(spec.id));
+  if (picked.map(spec => spec.id).join(' ') !== ids.join(' ')) throw new Error(`the matrix does not hold the rows ${ids.join(' ')} in that order`);
+  return picked;
+}
+
+// A row from a freshly opened room, its JSON attached before anything is asserted so a failure leaves its evidence.
+async function playRow(page: Page, testInfo: TestInfo, spec: RowSpec, name = `row-${spec.id}`): Promise<RowRecord> {
+  const record = await measureRow(page, testInfo, spec);
+  await attachJson(testInfo, name, record);
+  return record;
+}
+
+const rowNote = (record: RowRecord): string => (record.note === undefined ? '' : ` (${record.note})`);
+
+type Evidence = Array<[string, (seen: Seen | null) => boolean]>;
+const CLICK_SEEN: Evidence = [['a click reached the canvas', seen => sawEvent(seen, 'click')]];
+const CONTEXTMENU_NO_CLICK: Evidence = [
+  ['a contextmenu reached the canvas', seen => sawEvent(seen, 'contextmenu')],
+  ['no click reached the canvas', seen => !sawEvent(seen, 'click')],
+];
+
+// What the page must have seen for "stayed open" to mean something. R3, R5 and R20 need only their premise: fiber reports a click
+// as a miss only when the rounded distance from where the pointer went down to where it ended is at most 2 px (theirs are 3, 5
+// and 20 px), so it refuses them although the page still sees the click. O20, O20-1 and XO are the rows the guard exists for: a
+// click DID reach the canvas, so the guard, not the absence of a click, kept the room open. RC and RD are the type rule's rows.
+const S2_EVIDENCE: Record<string, Evidence> = {
+  O20: CLICK_SEEN,
+  'O20-1': CLICK_SEEN,
+  XO: CLICK_SEEN,
+  RC: CONTEXTMENU_NO_CLICK,
+  RD: CONTEXTMENU_NO_CLICK,
+  W: [['a wheel event reached the canvas', seen => sawEvent(seen, 'wheel')]],
+};
+
+test('S1 a click on empty canvas closes the room as Close does', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch === true, 'mouse input: the w390-touch project runs S3');
+  await prepare(page);
+  await openAlphaByPalette(page);
+  // The address carries the open room (slice 2a), so its absence after the close is the close's doing.
+  await expect.poll(() => addressHash(page)).toContain('view=crew');
+  await composer(page).fill('unsent words');
+
+  await clickEmptyCanvas(page, 'the canvas click');
+  await expect(room(page)).toHaveCount(0);
+  const viaCanvas = await closeState(page);
+  expect(viaCanvas.activeProfileAgent).toBeNull();
+  await expect.poll(() => addressHash(page)).not.toContain('view=crew');
+
+  await openAlphaByPalette(page);
+  await expect(composer(page)).toHaveValue('unsent words');
+
+  // The room's own Close from the same start. A palette open leaves notificationNavigation null in both reads: that is the case compared.
+  await room(page).getByRole('button', { name: 'Close profile', exact: true }).click();
+  await expect(room(page)).toHaveCount(0);
+  expect(await closeState(page)).toEqual(viaCanvas);
+
+  if (testInfo.project.name === 'w1440') {
+    // At 1440 the Bridge stays open beside the room, so the click that closes the room must leave it open.
+    await bridgeLauncher(page).click();
+    await expect(bridgeLauncher(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(bridgePanel(page)).not.toHaveAttribute('inert');
+    // The panel slides in: its rect is final once it sits at its own width against the right edge.
+    const width = page.viewportSize()?.width ?? 0;
+    await expect.poll(async () => (await rectOf(bridgePanel(page))).left).toBe(width - Math.min(380, width));
+    await openAlphaByPalette(page);
+    expect((await closeState(page)).bridgeOpen, 'the Bridge is open beside the room').toBe(true);
+    await clickEmptyCanvas(page, 'the canvas click beside the Bridge');
+    await expect(room(page)).toHaveCount(0);
+    expect((await closeState(page)).bridgeOpen, 'the canvas click leaves the Bridge open').toBe(true);
+    await expect(bridgeLauncher(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(bridgePanel(page)).not.toHaveAttribute('inert');
+  }
+});
+
+test('S2 a drag, a right click, a right drag and a wheel zoom never close the room', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch === true, 'mouse input: the w390-touch project runs S3');
+  test.setTimeout(300_000);
+  await prepare(page);
+  for (const spec of pickRows(mouseRows, ['R3', 'R5', 'R20', 'O20', 'O20-1', 'XO', 'RC', 'RD', 'W'])) {
+    const record = await playRow(page, testInfo, spec);
+    // XO jumps to a point inside the room: where the room has none (its note says why) the row is reported, and it fails only at 1440.
+    if (spec.id === 'XO' && record.closed === null && record.point !== null && testInfo.project.name !== 'w1440') {
+      await reportOnly(testInfo, 'S2 XO not run', record.note ?? 'no reason recorded');
+      continue;
+    }
+    expect.soft(record.closed, `${spec.id}: the room stays open${rowNote(record)}`).toBe(false);
+    expect.soft(record.after, `${spec.id}: the room is still alpha's`).toBe(alpha.id);
+    if (spec.planned !== undefined) {
+      expect.soft(record.premiseHeld, `${spec.id}: the gesture was completed as planned`).toBe(true);
+    }
+    for (const [what, holds] of S2_EVIDENCE[spec.id] ?? []) {
+      expect.soft(holds(record.seen), `${spec.id}: ${what}`).toBe(true);
+    }
+  }
+  // The control: a plain click at the same kind of point closes a fresh room, so the rows above stayed open with the wiring
+  // alive and the point empty.
+  const control = await playRow(page, testInfo, pickRows(mouseRows, ['R0'])[0], 'row-R0-control');
+  expect(control.closed, `control R0: a click closes a fresh room${rowNote(control)}`).toBe(true);
+});
+
+test('S3 a tap closes the room; a touch drag, an out-and-back drag and a pinch do not', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch !== true, 'touch input: only the w390-touch project has it');
+  test.setTimeout(300_000);
+  await prepare(page);
+  // Chromium emitted no click after any of these three gestures that moved (a 20 px drag, a 20 px out and back, a 14 px pinch),
+  // so they stay open under any wiring and pin the behaviour; the guard's own proof is S2's O20, O20-1 and XO.
+  for (const spec of pickRows(touchRows, ['T-tap', 'T-drag20', 'T-out-back', 'T-pinch'])) {
+    const record = await playRow(page, testInfo, spec);
+    const closes = spec.id === 'T-tap';
+    expect.soft(record.closed, `${spec.id}: ${closes ? 'a tap closes the room' : 'the room stays open'}${rowNote(record)}`).toBe(closes);
+    expect.soft(record.premiseHeld, `${spec.id}: the gesture was completed as planned`).toBe(true);
+  }
+  // The control: a tap closes a fresh room again, so the three that stayed open did so with the wiring alive.
+  const control = await playRow(page, testInfo, pickRows(touchRows, ['T-tap'])[0], 'row-T-tap-control');
+  expect(control.closed, `control T-tap: a tap closes a fresh room again${rowNote(control)}`).toBe(true);
+});
+
+test('measurement: the pointer matrix', async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
+  const touch = testInfo.project.use.hasTouch === true;
+  await prepare(page);
 
   const rows: RowRecord[] = [];
   try {
