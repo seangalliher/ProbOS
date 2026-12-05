@@ -1,6 +1,6 @@
 /* Cognitive Canvas — Three.js WebGL canvas wrapper (Fix 4,7,10) */
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -16,6 +16,7 @@ import { modeGrading } from '../canvas/scene';
 import type { Agent } from '../store/types';
 import { useFleetAvatarTelemetry } from '../avatars/useFleetAvatarTelemetry';
 import { crewRefForInstance } from '../navigation/destinations';
+import { closeRoomOnCanvasMiss, createCanvasGesture } from '../navigation/canvasMiss';
 import { navigate } from '../navigation/navigate';
 
 // Raycaster helper — resolve instanceId to agent (Fix 10). Exported for the AD-1308 S1 path test.
@@ -41,14 +42,9 @@ export function AgentRaycastLayer() {
   const handleClick = useCallback((e: ThreeEvent<MouseEvent>) => {
     // AD-1308 S1: the instance index becomes an identity here, once; the destination never sees an index.
     const ref = crewRefForInstance(agentListRef.current, e.instanceId);
+    // AD-1308 S2c: the empty-space close belongs to the Canvas's onPointerMissed; a hit with no agent for its index does nothing.
     if (ref) {
       navigate(ref);
-    } else {
-      // Click on empty space — close profile if open
-      const store = useStore.getState();
-      if (store.activeProfileAgent) {
-        store.closeAgentProfile();
-      }
     }
     e.stopPropagation();
   }, []);
@@ -66,6 +62,25 @@ export function CognitiveCanvas() {
   const systemMode = useStore((s) => s.systemMode);
   const connected = useStore((s) => s.connected);
   const grading = modeGrading(systemMode);
+  // AD-1308 S2c: what the pointer did since it went down inside the wrapper, so onPointerMissed can tell a click from a drag that came back.
+  const gesture = useMemo(createCanvasGesture, []);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  // OrbitControls follows the pointer on the document, so over the room, the Bridge or the band a drag still orbits the camera: the guard must follow it there too.
+  useEffect(() => {
+    const doc = wrapperRef.current?.ownerDocument;
+    if (!doc) return undefined;
+    const move = (e: PointerEvent) => gesture.move(e);
+    const up = (e: PointerEvent) => gesture.up(e);
+    const cancel = (e: PointerEvent) => gesture.cancel(e);
+    doc.addEventListener('pointermove', move, { capture: true });
+    doc.addEventListener('pointerup', up, { capture: true });
+    doc.addEventListener('pointercancel', cancel, { capture: true });
+    return () => {
+      doc.removeEventListener('pointermove', move, { capture: true });
+      doc.removeEventListener('pointerup', up, { capture: true });
+      doc.removeEventListener('pointercancel', cancel, { capture: true });
+    };
+  }, [gesture]);
 
   // AD-722b-4a: open the fleet telemetry WS for as long as the canvas
   // is mounted. Frames merge into useStore.avatarTelemetry; canvas
@@ -78,7 +93,11 @@ export function CognitiveCanvas() {
   });
 
   return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
+    <div
+      ref={wrapperRef}
+      style={{ position: 'absolute', inset: 0, zIndex: 0 }}
+      onPointerDownCapture={(e) => gesture.down(e)}
+    >
       {/* Disconnected overlay */}
       {!connected && (
         <div style={{
@@ -107,6 +126,7 @@ export function CognitiveCanvas() {
         gl={{ antialias: true, alpha: false, powerPreference: 'high-performance', depth: true, stencil: false }}
         dpr={[1, 2]}
         style={{ background: '#0a0a12' }}
+        onPointerMissed={(event) => closeRoomOnCanvasMiss(event, { store: useStore, gesture })}
         onCreated={({ gl }) => {
           gl.setClearColor(grading.tint);
           gl.toneMapping = THREE.ACESFilmicToneMapping;

@@ -195,18 +195,15 @@ describe('every opener reaches the crew room by identity (AD-1308 S1)', () => {
     expect(stopPropagation).toHaveBeenCalledTimes(1);
   });
 
-  it('orb handler: a click with no instance, or one past the last, closes an open room (unchanged)', () => {
+  it('orb handler: a click with no instance, or one past the last, leaves the room open; the canvas miss owns the empty-space close (AD-1308 S2c)', () => {
     seedStore();
     render(<><AgentRaycastLayer /><AgentProfilePanel /></>);
-    // Handler level only. The real canvas reports a click that hits nothing through Canvas.onPointerMissed, which nothing in ui/src handles
-    // today (pre-existing and unchanged by this slice; recorded in #2034), so this proves the miss branch of the click handler, not the canvas event.
-    // No instance (undefined) and an index past the last instance both take that branch.
+    // The empty-space close is owned by canvasMiss.ad1308s2c.test.ts and CognitiveCanvas.pointerMissed.ad1308s2c.test.tsx; no instance (undefined) and an index past the last both reach the handler with no agent to open.
     for (const miss of [undefined, 2]) {
       clickOrb(1);
       expectAlphaRoom();
       const { stopPropagation } = clickOrb(miss);
-      expect(useStore.getState().activeProfileAgent).toBeNull();
-      expect(screen.queryByRole('region', { name: 'Alpha' })).toBeNull();
+      expectAlphaRoom();
       expect(stopPropagation).toHaveBeenCalledTimes(1);
     }
   });
