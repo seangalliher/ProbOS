@@ -70,6 +70,29 @@ def test_a_lookup_claim_on_a_turn_that_called_no_tool_is_disclosed(reply, phrase
     assert any("AD-1358" in r.getMessage() and phrase in r.getMessage() for r in caplog.records)
 
 
+#: BF-1013 (#1900): a lookup in a clause about another time. The first is Ezri's reply (2026-11-28).
+_ANOTHER_TIME = [
+    pytest.param("\u2026the prepared answers show how I sound when I've checked my records, and the unscripted ones "
+                 "show how I handle a gap in them.", id="ezri-when"),
+    pytest.param("Once I have searched the logs I will tell you.", id="once"),
+]
+
+
+@pytest.mark.parametrize("reply", _ANOTHER_TIME)
+def test_a_lookup_in_a_clause_about_another_time_leaves_the_reply_unchanged(reply, caplog) -> None:
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+    episodic = _CapturingEpisodicMemory()
+    ctx = _ctx_for_turn(_agentic_result([]), reply, runtime=_runtime(episodic=episodic))
+    assert ctx.tool_invocations == ToolInvocations(), "premise: the route rebuilt an empty record, not None"
+
+    asyncio.run(DmReplyPipeline(ctx).run())
+
+    assert ctx.response_text == reply
+    assert DmReplyPipeline(ctx).build_response()["response"] == reply
+    assert episodic.stored[0].outcomes[0]["response"] == reply
+    assert not any("lookup-claim check" in r.getMessage() for r in caplog.records)
+
+
 @pytest.mark.parametrize(("text", "expected"), [
     pytest.param("The Ship's Records search turned up nothing either.", "search turned up", id="records-search"),
     pytest.param("The record I found shows it as a draw.", "record I found", id="record-i-found"),
@@ -81,6 +104,10 @@ def test_a_lookup_claim_on_a_turn_that_called_no_tool_is_disclosed(reply, phrase
     pytest.param("According to my search, you won twice.", "my search", id="according-to"),
     pytest.param("The Ship\u2019s Records search turned up nothing.", "search turned up", id="curly-apostrophe"),
     pytest.param("I\u2019ve searched the archive.", "searched", id="curly-ive"),
+    pytest.param("I've checked my records and found two entries.", "checked my records", id="issue-ive-checked"),
+    pytest.param("I checked the records and found nothing.", "checked the records", id="issue-checked"),
+    pytest.param("Still I checked the records: two entries.", "checked the records", id="still-is-not-till"),
+    pytest.param("Thereafter I searched the archive.", "I searched", id="thereafter-is-not-after"),
 ])
 def test_claim_wording_is_found(text, expected) -> None:
     found = find_lookup_claim(text)
@@ -103,9 +130,31 @@ def test_claim_wording_is_found(text, expected) -> None:
     pytest.param("I searched my memory and found nothing.", id="memory"),
     pytest.param("I checked in with Bones.", id="checked-in"),
     pytest.param("Your search turned up two games.", id="your-search"),
+    pytest.param("\u2026the prepared answers show how I sound when I've checked my records, and the unscripted ones "
+                 "show how I handle a gap in them.", id="when-ezri"),
+    pytest.param("Whenever I've searched the archive, I say so.", id="whenever"),
+    pytest.param("Once I have searched the logs I will tell you.", id="once-issue"),
+    pytest.param("Once I\u2019ve searched the archive, I\u2019ll tell you.", id="once-curly"),
+    pytest.param("After I've looked it up, I'll tell you.", id="after"),
+    pytest.param("I can't say before I've searched the records.", id="before"),
+    pytest.param("I can't say until I've checked the records.", id="until"),
+    pytest.param("Hold on till I've queried the archive.", id="till"),
+    pytest.param("I will tell you as soon as I've searched the logs.", id="as-soon-as"),
+    pytest.param("If I've checked my records, I will say so.", id="if-issue"),
     pytest.param("", id="empty"),
 ])
 def test_wording_that_is_not_a_claim_is_not_found(text) -> None:
+    assert find_lookup_claim(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param("After I've checked the records, I found two entries.", id="after-past"),
+    pytest.param("When I checked the records, I found two entries.", id="when-past"),
+])
+def test_a_past_lookup_in_a_time_clause_is_passed_over(text) -> None:
+    """BF-1013's recorded limit (DECISIONS.md, #1900): the look-back cannot tell a past-tense time clause from a
+    conditional one, so it passes over both, the trade-off ``if`` already makes. The record still decides; a miss
+    costs a true sentence, never a false one."""
     assert find_lookup_claim(text) is None
 
 

@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1900 S1 -- BF-1013: time words before a lookup claim select no disclosure (2026-12-04, #1900)
+
+- *Scope.* `_NOT_A_CLAIM_BEFORE` in `cognitive/dm/lookup_claim.py` gains `when`, `whenever`, `once`, `after`, `before`, `until`, `till` and `as soon as`. Contract `prompts/bf-1013-s1-lookup-claim-conditionals.md`.
+- *Rule kept.* AD-1358 S2: the turn's tool record decides; the wording only selects which turns get the sentence, so the sentence stays true of every turn it is appended to.
+- *Recorded limit.* A past-tense lookup in a time clause ("After I've checked the records, I found two entries.") goes undisclosed, the trade-off `if` already makes. A miss costs a true sentence, never a false one. `as`, `since` and `while` are not added because they can start real claims.
+- *Window.* Kept at 16 characters. The pattern is anchored at the end, so only the last word or phrase must fit, and "as soon as " is 11.
+- *Next.* S2 (a reply reporting an earlier turn's lookup) closes #1900.
+
+### #2029 S4 -- BF-1037: filelock 4.3.0 in uv.lock, a lock-only slice (2026-12-04, #2029)
+
+- *Scope.* Three lines of `uv.lock`. Contract `prompts/bf-1037-s4-filelock.md`.
+- *Version.* The lowest release outside every open filelock alert's range, as batch E of BF-1008 chose 4.2.1. Not the latest: nothing the alerts require. No floor, because filelock is transitive.
+- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly (`_fixes.py:90`), so it does not rely on filelock's default permissions. For an omitted mode, 4.3.0 still creates lock files as 0o666 filtered through the umask and default ACLs (`_core/_state.py:310-312`); it removes group and other write at creation only when its probe of the directory finds no `flock` or cannot tell (`_native/_unix.py:226-233`). `src/` does not import filelock. The F12 row ran again at 4.3.0 on Linux (outcome A, #2029 comment 7429235938).
+- *Reversal.* Revert the lock commit; nothing else depends on it.
+
 ### AD-738f S2 -- the Kokoro catalogue, the profile picker with licences, the proposal prompt (2026-12-04, #1868)
 
 - *Scope.* S2a, built 2026-12-04, Python only: `src/probos/audio/tts/kokoro_catalogue.py` (new, data), `kokoro_role_voices` in `kokoro_backend.py`, the Kokoro branch of `tts_voices` in `routers/avatars.py`, `voice_catalogue_prompt` in `voice/proposal.py` and its one append in `propose_voice_profile`, a docstring in `crew_profile.py`, and `tests/test_ad738f_s2_voice_catalogue.py` (new). S2b, built 2026-12-05, UI only: the client's `getServerVoiceCatalogue` (`ui/src/audio/voice.ts`, renamed from `getServerPiperVoices`, with the 52-file mock rename), the picker in `ui/src/components/profile/ProfileInfoTab.tsx`, the isolated browser spec `ui/e2e/ad738f-voice-picker.spec.ts` with its config pair (port 5201), and the `resolve_voice` docstring in `kokoro_backend.py`. Contract `prompts/ad-738f-s2-the-voice-catalogue-and-picker.md` (the Architect's; the decisions below are its D1 to D10).
