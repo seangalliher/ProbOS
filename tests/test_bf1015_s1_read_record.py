@@ -13,6 +13,7 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -243,6 +244,21 @@ class _NoRootStore:
     async def read_entry(self, *_args: Any, **_kwargs: Any) -> Any:
         self.calls += 1
         return {"frontmatter": {}, "content": "NO-ROOT-BODY"}
+
+
+class _RaisingRootStore:
+    """A store whose ``repo_path`` getter raises: the tool cannot tell where a path leads."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    @property
+    def repo_path(self) -> Path:
+        raise OSError("the records root is unreachable")
+
+    async def read_entry(self, *_args: Any, **_kwargs: Any) -> Any:
+        self.calls += 1
+        return {"frontmatter": {}, "content": "RAISING-ROOT-BODY"}
 
 
 class _ReadingLLM:
@@ -854,7 +870,7 @@ class _RepeatingLLM:
 async def _run_repeated(
     tool_registry: ToolRegistry, permissions: ToolPermissionStore, arguments: dict[str, Any], expected_text: str,
 ) -> Any:
-    """Two identical calls through the real executor; the second request must carry the answer the tool gave."""
+    """Two identical calls through the real executor. The second request carries the first answer and the third carries both."""
     llm = _RepeatingLLM(arguments, 2)
     outcome = await WorkItemAgenticExecutor(llm_client=llm).run(
         agent_id="agent-ezri",
@@ -867,6 +883,7 @@ async def _run_repeated(
         tier="standard",
     )
     assert len(llm.requests) == 3
+    assert expected_text in llm.requests[1].prompt
     assert expected_text in llm.requests[2].prompt
     assert outcome.stopped_reason == "complete"
     return outcome
@@ -1048,6 +1065,46 @@ async def test_the_read_uses_the_canonical_path(tmp_path: Path) -> None:
         assert stub.paths == before
 
 
+def _long_path(path: Path) -> str:
+    """``path`` spelled so a leading-space part survives on Windows (the extended-length prefix); plain elsewhere."""
+    return "\\\\?\\" + str(path) if sys.platform == "win32" else str(path)
+
+
+async def test_a_canonical_path_the_rules_would_change_is_not_read_as_another_record(tmp_path: Path) -> None:
+    module = _read_record_module()
+    root = tmp_path / "spaced-root"
+    spaced = root / " reports"
+    (root / "reports").mkdir(parents=True)
+    (root / "reports" / "x.md").write_text("plain", encoding="utf-8")
+    (root / "notebooks" / "Ezri").mkdir(parents=True)
+    os.makedirs(_long_path(spaced))
+    try:
+        with open(_long_path(spaced / "x.md"), "w", encoding="utf-8") as handle:
+            handle.write("spaced")
+        stub = _PathStore(root)
+        tool = _tool(stub)
+        request = "notebooks/Ezri/jl/x.md"
+
+        with _linked(root / "reports", root / "notebooks" / "Ezri" / "ok"):
+            control = await _read(tool, "notebooks/Ezri/ok/x.md")
+        assert control.error is None
+        assert control.output == _whole(module, "reports/x.md", "PATH-STORE-BODY")
+        assert stub.paths == ["reports/x.md"]
+
+        with _linked(spaced, root / "notebooks" / "Ezri" / "jl"):
+            base = root.resolve()
+            canonical = (base / request).resolve().relative_to(base).as_posix()
+            assert canonical == " reports/x.md", "premise: the link leads to the spaced directory"
+            assert os.path.exists(_long_path(base / "reports" / "x.md"))
+            assert os.path.exists(_long_path(base / " reports" / "x.md"))
+            result = await _read(tool, request)
+        assert result.error == module.NO_RECORD.format(path=request)
+        assert result.output is None
+        assert stub.paths == ["reports/x.md"]
+    finally:
+        shutil.rmtree(_long_path(spaced), ignore_errors=True)
+
+
 class _FarPath:
     """Stands in for ``Path`` in the tool: every request resolves to a canonical path over the length bound."""
 
@@ -1114,6 +1171,17 @@ async def test_a_store_with_no_repo_path_answers_with_a_fault_and_is_not_asked(
     assert result.error == expected
     assert result.output is None and result.metadata == {}
     assert rootless.calls == 0
+    assert not is_caller_input_error("read_record", result.error)
+    assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    raising = _RaisingRootStore()
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = await _read(_tool(raising), request)
+    assert result.error == expected
+    assert result.output is None and result.metadata == {}
+    assert raising.calls == 0
+    assert not is_caller_input_error("read_record", result.error)
     assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
 
     for error in (OSError("the volume went away"), RuntimeError("a loop in the links")):
@@ -1130,12 +1198,15 @@ async def test_a_store_with_no_repo_path_answers_with_a_fault_and_is_not_asked(
 
 
 def _short_name(path: Path) -> str:
-    """The last part of ``path`` as the volume's 8.3 name spells it, or its long name when the volume makes none."""
+    """The last part of ``path`` as the volume's 8.3 name spells it (its long name when the volume makes none).
+    Raises OSError when the call fails, so a failed call is never read as "this volume makes no 8.3 names"."""
     import ctypes
 
     buffer = ctypes.create_unicode_buffer(1024)
     length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024)  # type: ignore[attr-defined]
-    return Path(buffer.value).name if length else path.name
+    if length == 0 or length > 1024:
+        raise OSError(f"GetShortPathNameW failed for {path} (returned {length})")
+    return Path(buffer.value).name
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="8.3 short names are a Windows volume feature")

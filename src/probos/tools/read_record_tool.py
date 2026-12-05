@@ -267,9 +267,15 @@ class ReadRecordTool:
         return reader_id, reader_department
 
     def _canonical_target(self, path: str) -> str | None:
-        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target fails the shape rules or lies
-        outside the records tree. Raises :class:`_ReadFault` when the store names no root or the path cannot be resolved."""
-        root = getattr(self._records, "repo_path", None)
+        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target lies outside the records
+        tree or fails the shape rules. The rules run on the canonical path as it is: they trim outer whitespace, and a
+        trimmed path would name another file. Raises :class:`_ReadFault` when the store names no root or the path cannot
+        be resolved."""
+        try:
+            root = getattr(self._records, "repo_path", None)
+        except Exception:
+            logger.warning("BF-1015: read_record could not read the records store's repo_path", exc_info=True)
+            raise _ReadFault from None
         if root is None:
             logger.warning("BF-1015: the records store names no repo_path; read_record cannot tell where %s leads", path)
             raise _ReadFault
@@ -283,7 +289,8 @@ class ReadRecordTool:
             relative = resolved.relative_to(base)
         except ValueError:
             return None
-        return _record_path(relative.as_posix())
+        canonical = relative.as_posix()
+        return canonical if _record_path(canonical) == canonical else None
 
     async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> tuple[str, str] | None:
         """DD-1, DD-3: (canonical path, text) when this reader may read the entry, else None (one answer for every
