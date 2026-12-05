@@ -28,6 +28,10 @@ from typing import TYPE_CHECKING, Any
 
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.cognitive.dm.earlier_lookup import (  # BF-1013 S2 (#1900)
+    EARLIER_TURNS,
+    earlier_turn_lookup,
+)
 from probos.cognitive.dm.lookup_claim import (  # AD-1358 S2 (#1750)
     LOOKUP_DISCLOSURE,
     assess_lookup_claim,
@@ -2453,6 +2457,9 @@ class DmReplyPipeline:
 
         The write verdict abstains whenever no channel ran; the lookup check
         abstains unless ``ctx.tool_invocations`` is a record with no call.
+        BF-1013 S2 (#1900): a found claim gets no sentence when one of the
+        agent's last three replies in this thread called a lookup tool
+        (``earlier_lookup.py``); the warning is logged either way.
 
         Tier-2 honest-degrade: never raises.
         """
@@ -2497,7 +2504,26 @@ class DmReplyPipeline:
                     self.ctx.chat_thread_id,
                     claim,
                 )
-                suffix += LOOKUP_DISCLOSURE
+                # BF-1013 S2 (#1900): the claim may report an earlier turn's lookup. Asked only
+                # once a claim is found, so a turn without one reads nothing.
+                # The helper reads the stores itself, inside its own try (the
+                # attachment store is a property that can raise).
+                earlier = await earlier_turn_lookup(
+                    self.ctx.runtime,
+                    thread_id=self.ctx.chat_thread_id,
+                    agent_id=self.ctx.agent_id,
+                )
+                if earlier is None:
+                    suffix += LOOKUP_DISCLOSURE
+                else:
+                    logger.info(
+                        "BF-1013: no lookup sentence for agent=%s thread=%s: one of the agent's "
+                        "last %d replies in this thread called %s",
+                        self.ctx.agent_id,
+                        self.ctx.chat_thread_id,
+                        EARLIER_TURNS,
+                        earlier,
+                    )
             if not suffix:
                 return
             self.ctx.response_text = self.ctx.response_text + suffix
