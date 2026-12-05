@@ -7488,10 +7488,12 @@ class CognitiveAgent(BaseAgent):
                 contained YAML anchors/aliases/tags, exceeded depth
                 bounds, failed to parse, or failed bounds validation.
         """
+        from probos.config import TTSConfig
         from probos.crew_profile import VoiceProfile
         from probos.voice.proposal import (
             VoiceProposalError,
             parse_voice_proposal,
+            voice_catalogue_prompt,
         )
 
         if self._llm_client is None:
@@ -7567,6 +7569,11 @@ class CognitiveAgent(BaseAgent):
             "Example: {\"voice_name\": \"\", \"pitch\": 0.95, \"rate\": 0.9, "
             "\"volume\": 0.8, \"wake_phrase\": \"Ezri\", "
             "\"rationale\": \"warm and measured\"}\n"
+        )
+        # AD-738f S2 (#1868): under Kokoro, list the voices this vessel can speak.
+        tts_config = getattr(getattr(runtime, "config", None), "tts", None)
+        system_prompt += voice_catalogue_prompt(
+            tts_config if isinstance(tts_config, TTSConfig) else None,
         )
 
         user_message_parts = [

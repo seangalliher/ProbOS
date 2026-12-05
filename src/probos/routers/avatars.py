@@ -132,9 +132,14 @@ async def tts_voices(
 
     Voice names follow the Piper convention
     ``<lang_country>-<voice>-<quality>`` (e.g. ``en_US-amy-medium``).
+
+    AD-738f S2 (#1868): with ``tts.backend: kokoro`` the answer is the Kokoro catalogue instead
+    (``_kokoro_voices``); every other backend gets the answer above, unchanged.
     """
     cfg = getattr(runtime.config, "tts", None)
     backend = str(getattr(cfg, "backend", "browser")) if cfg is not None else "browser"
+    if cfg is not None and backend == "kokoro":
+        return _kokoro_voices(cfg)
     current = str(getattr(cfg, "voice_model", "")) if cfg is not None else ""
     voices_dir = (
         str(getattr(cfg, "voices_dir", "tools/piper/voices"))
@@ -176,6 +181,34 @@ async def tts_voices(
         "backend": backend,
         "current": current,
         "voices": voices,
+    }
+
+
+def _kokoro_voices(cfg: Any) -> dict[str, Any]:
+    """AD-738f S2 (#1868): the Kokoro catalogue for the HXI picker (``tts.backend: kokoro``).
+
+    The voices the backend can speak (``KOKORO_VOICE_CATALOGUE``, one row per ``KOKORO_VOICES`` id)
+    with gender, accent, VOICES.md grade and licence; the ship's voice (``current``); each role's
+    voice (``role_voices``: the Captain's ``agent_voices`` over the built-in table); and the notes the
+    picker shows. With ``tts.enabled`` false the server speaks nothing, so no voice is listed. No file
+    is read: the catalogue is data.
+    """
+    from probos.audio.tts.kokoro_backend import kokoro_role_voices
+    from probos.audio.tts.kokoro_catalogue import (
+        KOKORO_GRADE_NOTE,
+        KOKORO_LICENSE_NOTE,
+        KOKORO_VOICE_CATALOGUE,
+    )
+
+    enabled = bool(cfg.enabled)
+    return {
+        "backend": "kokoro",
+        "enabled": enabled,
+        "current": cfg.kokoro.voice,
+        "voices": [info.to_dict() for info in KOKORO_VOICE_CATALOGUE.values()] if enabled else [],
+        "role_voices": kokoro_role_voices(cfg.kokoro) if enabled else {},
+        "license_note": KOKORO_LICENSE_NOTE,
+        "grade_note": KOKORO_GRADE_NOTE,
     }
 
 

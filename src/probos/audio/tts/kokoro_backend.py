@@ -70,6 +70,17 @@ KOKORO_ROLE_VOICES: Mapping[str, str] = MappingProxyType({
 })
 
 
+def kokoro_role_voices(config: KokoroTTSConfig) -> dict[str, str]:
+    """AD-738f S2 (#1868): each role's voice when no per-call ``voice_name`` applies.
+
+    ``resolve_voice``'s steps 2 and 3 as a table: the Captain's ``agent_voices`` over the built-in
+    ``KOKORO_ROLE_VOICES`` (a role only the Captain names is included). A role in neither speaks
+    ``config.voice`` (step 4), which callers report separately. A test holds this equal to
+    ``resolve_voice(None, role)`` for every role.
+    """
+    return {**KOKORO_ROLE_VOICES, **config.agent_voices}
+
+
 def kokoro_speed(base: float, emotion: str | None) -> float:
     """BF-1012 (#1899): the base speed times the intent rule's rate, clamped to kokoro-onnx's range.
 
