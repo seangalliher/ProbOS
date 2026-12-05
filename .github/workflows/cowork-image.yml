@@ -59,4 +59,4 @@ jobs:
         run: |
           last="$(tail -n 1 "$RUNNER_TEMP/cowork-smoke.log")"
           echo "last line: $last"
-          test "$last" = "cowork-smoke: 17/17 checks passed"
+          test "$last" = "cowork-smoke: 18/18 checks passed"

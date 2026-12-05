@@ -3,7 +3,9 @@
 .github/workflows/cowork-image.yml and the slow test in tests/test_ad815d_cowork_base.py mount this directory
 read-only at /smoke and run ``python /smoke/cowork_smoke.py`` with no network, through the image's own entrypoint,
 as DockerContainerSandbox runs a TaskSession's command. Each check uses the cohort the way a crew script would,
-across the packages that share Pillow and lxml. Nothing here reaches the network or writes a file.
+across the packages that share Pillow and lxml, and launches Playwright's Chromium as a TaskSession's browser does.
+Nothing here reaches the network. Nothing writes a file except Chromium, whose temporary browser profile lives in
+the container, which both callers remove (--rm).
 
 Every output line starts with "cowork-smoke: ":
     PASS <check> | FAIL <check>: <error> | WARN <check>: <warning> | PROBE <name>: ok | PROBE <name>: failed: <error>
@@ -34,6 +36,9 @@ from typing import TextIO
 PREFIX = "cowork-smoke: "
 # Where the Dockerfile copies the cohort (its COPY line): the image's own copy, so the check reads what was built.
 REQUIREMENTS = Path("/opt/probos-cowork/requirements.txt")
+# Where the Dockerfile's ENV PLAYWRIGHT_BROWSERS_PATH puts Playwright's browsers (#1905 F17): root installs them at
+# build time and the image's user runs them.
+BROWSERS_PATH = Path("/ms-playwright")
 # One module per pin in requirements.txt, in its order.
 IMPORTS = (
     "docx", "openpyxl", "pptx", "xlsxwriter", "weasyprint", "reportlab", "PIL", "pandas",
@@ -309,19 +314,25 @@ def check_httpx_request() -> None:
         raise AssertionError(f"url={request.url}")
 
 
-def probe_chromium_launch() -> None:
+def check_chromium_launch() -> None:
     from playwright.sync_api import sync_playwright
 
+    # Launched as src/probos/task_sessions/browser.py launches it: headless, a new context, a new page, and no other
+    # launch option. The timeouts bound only Playwright's own waits: 30 s to start, 10 s per page step.
     with sync_playwright() as playwright:
+        executable = Path(playwright.chromium.executable_path)
         browser = playwright.chromium.launch(headless=True, timeout=30_000)
         try:
-            page = browser.new_page()
+            page = browser.new_context().new_page()
+            page.set_default_timeout(10_000)
             page.set_content("<p id='x'>cowork smoke</p>")
             text = page.inner_text("#x")
         finally:
             browser.close()
     if text != "cowork smoke":
         raise AssertionError(f"text={text!r}")
+    if not executable.is_relative_to(BROWSERS_PATH):
+        raise AssertionError(f"chromium ran from {executable}, not under {BROWSERS_PATH}")
 
 
 CHECKS: tuple[tuple[str, Check], ...] = (
@@ -342,8 +353,11 @@ CHECKS: tuple[tuple[str, Check], ...] = (
     ("yaml_roundtrip", check_yaml_roundtrip),
     ("requests_prepare", check_requests_prepare),
     ("httpx_request", check_httpx_request),
+    ("chromium_launch", check_chromium_launch),
 )
-PROBES: tuple[tuple[str, Check], ...] = (("chromium_launch", probe_chromium_launch),)
+# None registered: the Chromium launch was the one probe until #1905 F17 made it check 18. The runner keeps the
+# machinery for the next thing the image is not yet required to do.
+PROBES: tuple[tuple[str, Check], ...] = ()
 
 
 def run(checks: Sequence[tuple[str, Check]], probes: Sequence[tuple[str, Check]], out: TextIO) -> int:
