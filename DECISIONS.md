@@ -17,6 +17,22 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly (`_fixes.py:90`), so it does not rely on filelock's default permissions. For an omitted mode, 4.3.0 still creates lock files as 0o666 filtered through the umask and default ACLs (`_core/_state.py:310-312`); it removes group and other write at creation only when its probe of the directory finds no `flock` or cannot tell (`_native/_unix.py:226-233`). `src/` does not import filelock. The F12 row ran again at 4.3.0 on Linux (outcome A, #2029 comment 7429235938).
 - *Reversal.* Revert the lock commit; nothing else depends on it.
 
+### AD-738f S2 -- the Kokoro catalogue, the profile picker with licences, the proposal prompt (2026-12-04, #1868)
+
+- *Scope.* S2a, built 2026-12-04, Python only: `src/probos/audio/tts/kokoro_catalogue.py` (new, data), `kokoro_role_voices` in `kokoro_backend.py`, the Kokoro branch of `tts_voices` in `routers/avatars.py`, `voice_catalogue_prompt` in `voice/proposal.py` and its one append in `propose_voice_profile`, a docstring in `crew_profile.py`, and `tests/test_ad738f_s2_voice_catalogue.py` (new). S2b (the client, the picker with licences and the test-mock migration) is not built. Contract `prompts/ad-738f-s2-the-voice-catalogue-and-picker.md` (the Architect's; the decisions below are its D1 to D10).
+- *D1.* Same route, Kokoro branch first: under `tts.backend: kokoro` the answer is `{backend, enabled, current, voices (28, in the Literal's order), role_voices, license_note, grade_note}`; with `tts.enabled` false it lists nothing; every other backend answers as before; no 404.
+- *D2.* The licence data is a data-only module with one frozen row per voice. Every English voice is `Apache-2.0` (a file of the Apache-2.0 Kokoro-82M release); what the model card does not say (which audio trained which voice) ships as `KOKORO_LICENSE_NOTE`; the grades are VOICES.md's, verbatim.
+- *D3 (S2b).* In the profile's Voice section, Kokoro only: options with gender, accent and grade; the empty choice says what it speaks (the role's voice or the ship's); a details block shows the licence and the notes; a stored name outside the catalogue is shown as "not a Kokoro voice". Under Piper or browser nothing changes.
+- *D4.* No new preview: the existing Test button already sends the chosen voice to `POST /api/avatars/tts`.
+- *D5.* Per agent only: the picker writes the agent's `voice_name`; `tts.kokoro.agent_voices` stays config-only, and the route exposes the resolved `role_voices` read-only.
+- *D6.* No new request on mount: the profile's one `GET /api/avatars/tts/voices` (already made on every backend) is kept; on `browser` the Test button still makes no `POST`.
+- *D7.* The proposal prompt gains the 28-id block only under `tts.enabled` and `backend == "kokoro"` (about 400 input tokens on a Captain-triggered call); every other backend's prompt is unchanged, and so is the parser.
+- *D8 (S2b).* One client call, renamed: `getServerPiperVoices` becomes `getServerVoiceCatalogue`, and every test mock key moves with it (52 files), checked by one mandatory `rg`.
+- *D9.* Not the Bridge control: its Environment voice select sets the browser voice and is unchanged.
+- *D10.* The voice-profile PUT's reset of a stored `language` to `en` is not changed here (F44 on #2034).
+- *The list is data, not the installed files.* The catalogue is listed when Kokoro is not installed, and every sentence then degrades with a warning (F45 on #2034).
+- *The grades are a dated reading.* Test c3 pins VOICES.md as read on 2026-12-03 and re-read on 2026-12-04; a later release's change is a deliberate edit with a new date.
+
 ### #1905 C4 batch 2 -- BF-1008 residual findings F16, F17 and F18: the cowork image's Chromium path, lxml 6.1.0 and its register entries (2026-12-04, #1905)
 
 - *Scope.* `docker/cowork-base/Dockerfile` (one comment line and one `ENV` line before the Chromium install), `docker/cowork-base/smoke/cowork_smoke.py` (the Chromium probe becomes check 18), `.github/workflows/cowork-image.yml` (the total line), the README's Playwright section, one pin line of `docker/cowork-base/requirements.txt`, `tests/test_bf1008_c4_cowork_image.py`, and `THIRD_PARTY_LICENSES.md` (entries for the image's other components, and the last bullet of the HarfBuzz-Subset entry). Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
