@@ -23,7 +23,9 @@ an 8.3 name or a link leads to the file the plain spelling would. Marks (``tools
 answer (``read_record refused: ``), the caller-input errors start ``read_record_invalid:``, so neither counts as a tool
 defect. A read that raised, a store with no ``repo_path`` and a path the OS cannot resolve are the tool's own failures: they
 get :data:`READ_FAULT`, unmarked, so a broken store stays visible to the defect detector. Recorded limit: that answer shows
-only that something at that path failed to read.
+only that something at that path failed to read. One raise is an answer: ENAMETOOLONG from the store's read (Linux and macOS
+cap one part of a path at 255 bytes, and ``Path.exists`` lets the error through) says that no file can carry the name, so it
+gets :data:`NO_RECORD` and no warning.
 
 DD-4 Bounded and stated, as ``read_page`` (BF-889): the text after the frontmatter comes in sections of
 :data:`SECTION_CHARS`; each answer opens with the characters it holds, the total, and the next call or the end. An answer
@@ -37,6 +39,7 @@ DD-6 Read-only: ``ToolPermission.READ``; no write path.
 
 from __future__ import annotations
 
+import errno
 import logging
 import re
 import time
@@ -300,7 +303,9 @@ class ReadRecordTool:
             return None
         try:
             entry = await self._records.read_entry(target, reader_id, reader_department)
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, OSError) and exc.errno == errno.ENAMETOOLONG:
+                return None  # no file can carry a name this long here, so there is no such record
             logger.warning(
                 "BF-1015: read_record could not read %s for reader %r; answered with a fault", target, reader_id,
                 exc_info=True,

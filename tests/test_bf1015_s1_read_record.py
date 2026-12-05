@@ -10,6 +10,7 @@ on the unfixed code and each test fails on its own.
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -46,8 +47,10 @@ _LOGGER = "probos.tools.read_record_tool"
 _EZRI_PATH = "notebooks/Ezri/self-introspection-gap.md"
 _ALL_DEPARTMENTS = ("engineering", "science", "medical", "security", "operations", "bridge")
 _RANKS = ("ensign", "lieutenant", "commander", "senior_officer")
-_LONGEST = "a" * 253 + ".md"
+# 256 characters in all, with no part over 255, so the path reaches the store on every platform.
+_LONGEST = "reports/" + "a" * 245 + ".md"
 _TOO_LONG = "a" * 254 + ".md"
+_LONG_PART = "a" * 253 + ".md"
 
 _BAD_SHAPES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("empty", {"path": ""}),
@@ -544,6 +547,7 @@ async def test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked(st
     "error",
     [
         pytest.param(OSError("the disk went away"), id="os-error"),
+        pytest.param(OSError(errno.EACCES, "Permission denied"), id="os-error-with-another-errno"),
         pytest.param(ValueError("not a path"), id="value-error"),
         pytest.param(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"), id="unicode-decode-error"),
         pytest.param(None, id="a-directory-where-the-file-should-be"),
@@ -572,6 +576,23 @@ async def test_a_read_that_raises_answers_with_a_fault_and_a_warning(
     assert result.metadata == {}
     assert not is_caller_input_error("read_record", result.error)
     assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_name_no_file_can_carry_answers_no_record_and_not_a_fault(
+    store: RecordsStore, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Linux CI, 2026-12-05: one 256-character part passes the shape rule, and Linux and macOS raise ENAMETOOLONG for it."""
+    assert len(_LONG_PART) == 256
+    module = _read_record_module()
+    error = OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG))
+    tool = _tool(_RaisingStore(error, store.repo_path))
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = await _read(tool, _LONG_PART)
+
+    assert result.error == module.NO_RECORD.format(path=_LONG_PART)
+    assert result.output is None
+    assert result.metadata == {}
+    assert not any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
 
 
 async def test_bad_offsets_are_refused_and_past_the_end_is_stated(store: RecordsStore) -> None:
