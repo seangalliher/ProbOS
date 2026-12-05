@@ -14,7 +14,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 - *Scope.* Three lines of `uv.lock`. Contract `prompts/bf-1037-s4-filelock.md`.
 - *Version.* The lowest release outside every open filelock alert's range, as batch E of BF-1008 chose 4.2.1. Not the latest: nothing the alerts require. No floor, because filelock is transitive.
-- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly, so 4.3.0's new default for new lock files (no group or other write) does not reach it; `src/` does not import filelock. The F12 row ran again at 4.3.0 on Linux (outcome A, #2029 comment 7429235938).
+- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly (`_fixes.py:90`), so it does not rely on filelock's default permissions. For an omitted mode, 4.3.0 still creates lock files as 0o666 filtered through the umask and default ACLs (`_core/_state.py:310-312`); it removes group and other write at creation only when its probe of the directory finds no `flock` or cannot tell (`_native/_unix.py:226-233`). `src/` does not import filelock. The F12 row ran again at 4.3.0 on Linux (outcome A, #2029 comment 7429235938).
 - *Reversal.* Revert the lock commit; nothing else depends on it.
 
 ### #1905 C4 batch 2 -- BF-1008 residual findings F16, F17 and F18: the cowork image's Chromium path, lxml 6.1.0 and its register entries (2026-12-04, #1905)
