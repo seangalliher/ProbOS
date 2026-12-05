@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2029 S4 -- BF-1037: filelock 4.3.0 in uv.lock, a lock-only slice (2026-12-04, #2029)
+
+- *Scope.* Three lines of `uv.lock`. Contract `prompts/bf-1037-s4-filelock.md`.
+- *Version.* The lowest release outside every open filelock alert's range, as batch E of BF-1008 chose 4.2.1. Not the latest: nothing the alerts require. No floor, because filelock is transitive.
+- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly, so 4.3.0's new default for new lock files (no group or other write) does not reach it; `src/` does not import filelock. The F12 row ran again at 4.3.0 on Linux (outcome A, #2029 comment 7429235938).
+- *Reversal.* Revert the lock commit; nothing else depends on it.
+
 ### #1905 C4 batch 2 -- BF-1008 residual findings F16, F17 and F18: the cowork image's Chromium path, lxml 6.1.0 and its register entries (2026-12-04, #1905)
 
 - *Scope.* `docker/cowork-base/Dockerfile` (one comment line and one `ENV` line before the Chromium install), `docker/cowork-base/smoke/cowork_smoke.py` (the Chromium probe becomes check 18), `.github/workflows/cowork-image.yml` (the total line), the README's Playwright section, one pin line of `docker/cowork-base/requirements.txt`, `tests/test_bf1008_c4_cowork_image.py`, and `THIRD_PARTY_LICENSES.md` (entries for the image's other components, and the last bullet of the HarfBuzz-Subset entry). Contract `prompts/bf-1008-c4-cowork-image-smoke-and-refresh.md`.
