@@ -9,7 +9,7 @@ vi.mock('../audio/speechInput', () => ({
 }));
 vi.mock('../audio/voice', () => ({
   flushSpeechQueue: vi.fn(),
-  getServerPiperVoices: vi.fn(async () => null),
+  getServerVoiceCatalogue: vi.fn(async () => null),
   onSpeechEvent: vi.fn(() => () => undefined),
 }));
 

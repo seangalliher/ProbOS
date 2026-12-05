@@ -17,7 +17,7 @@ vi.mock('../components/profile/CrewAvatarPopout', () => ({
     <button onClick={() => void onApproveDsl({} as AvatarDSLDict)}>Approve {agentId}</button>,
 }));
 vi.mock('../audio/voice', () => ({
-  getServerPiperVoices: vi.fn(async () => null), getAvailableVoices: vi.fn(() => []), speakResponse: vi.fn(),
+  getServerVoiceCatalogue: vi.fn(async () => null), getAvailableVoices: vi.fn(() => []), speakResponse: vi.fn(),
 }));
 
 import { AgentProfilePanel } from '../components/profile/AgentProfilePanel';

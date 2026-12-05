@@ -11,7 +11,7 @@ import { useStore } from '../store/useStore';
 const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
 const chatMode = vi.hoisted(() => ({ real: false }));
 vi.mock('../audio/voice', () => ({
-  flushSpeechQueue: vi.fn(), getServerPiperVoices: vi.fn(async () => null), setSpeechPlaybackHold: vi.fn(),
+  flushSpeechQueue: vi.fn(), getServerVoiceCatalogue: vi.fn(async () => null), setSpeechPlaybackHold: vi.fn(),
   speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
   onSpeechEvent: vi.fn(() => () => {}),
 }));

@@ -582,8 +582,11 @@ export interface KokoroVoiceEntry {
 }
 
 /** AD-738f S2 (#1868): the server's voice list for the profile picker. `null` when the server
- *  offers none the picker can use (backend `browser`, server TTS off, Piper with no voice
- *  installed, an unreachable or malformed answer); the picker then lists browser voices. */
+ *  offers none the picker can use: a backend other than `piper` or `kokoro`, Kokoro with server
+ *  TTS off or with no valid voice, a Piper answer that lists no voice, a failed request, or an
+ *  answer that cannot be read as an object; the picker then lists browser voices. A Piper answer
+ *  is BF-291's, as before: it does not depend on `enabled`, and a list of only nameless entries
+ *  is an empty list, not `null`. */
 export type ServerVoiceCatalogue =
   | { backend: 'piper'; voices: PiperVoiceEntry[] }
   | {
@@ -665,10 +668,11 @@ REPLACE:
 ```ts
     // falls back to defaults. BF-291 / AD-738f: pass per-agent voice_name
     // when set; the server backend resolves it (Piper: a model under
-    // tools/piper/voices/, else tts.voice_model; Kokoro: a catalogue id, else
-    // the role's or the ship's voice, AD-738f S2). BF-918: ask for the visemes
+    // tts.voices_dir, default tools/piper/voices/, else tts.voice_model;
+    // Kokoro: a catalogue id, else the role's or the ship's voice, AD-738f S2).
+    // BF-918: ask for the visemes
 ```
-Comment only. After the merge the orchestrator ticks F48 in #2034.
+Comment only. After the merge the orchestrator ticks F48 in #2034. (Revised 2026-12-05 after M1 review round 1: the Piper clause names `tts.voices_dir`, which the route and the Piper backend read, with the default; the base text and the first revision said `tools/piper/voices/` only.)
 
 ### 9.2 (M2) `ProfileInfoTab.tsx`: data
 

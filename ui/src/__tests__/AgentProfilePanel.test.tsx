@@ -7,7 +7,7 @@ import { AgentProfilePanel } from '../components/profile/AgentProfilePanel';
 const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
 
 vi.mock('../audio/voice', () => ({
-  flushSpeechQueue: vi.fn(), getServerPiperVoices: vi.fn(async () => null),
+  flushSpeechQueue: vi.fn(), getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
   onSpeechEvent: vi.fn(() => () => {}),
 }));
