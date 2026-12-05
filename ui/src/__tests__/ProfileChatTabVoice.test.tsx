@@ -16,7 +16,7 @@ const { speakResponseMock, startListeningMock, stopListeningMock, supportedRef }
 
 vi.mock('../audio/voice', () => ({
   flushSpeechQueue: vi.fn(),
-  getServerPiperVoices: vi.fn(async () => null),
+  getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: mocks.speakResponseMock,
   stripMarkdownForSpeech: (s: string) => s,
   // AD-718d-1: ModulationIndicator (transitively mounted by ProfileChatTab)

@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 
 vi.mock('../hooks/useWebSocket', () => ({ useWebSocket: () => {} }));
 vi.mock('../audio/voice', () => ({
-  flushSpeechQueue: vi.fn(), getServerPiperVoices: vi.fn(async () => null),
+  flushSpeechQueue: vi.fn(), getServerVoiceCatalogue: vi.fn(async () => null),
   speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
   onSpeechEvent: vi.fn(() => () => {}), prewarmTts: vi.fn(), setSpeechPlaybackHold: vi.fn(),
 }));
