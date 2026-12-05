@@ -5,7 +5,7 @@
  * via a view-mode tab switcher, with a left FilterRail and right BacklinksRail
  * (rail visible only in reader view + selection).
  */
-import { useEffect, useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from '../store/useStore';
 import type { KnowledgeResource } from '../store/useStore';
@@ -16,6 +16,8 @@ import RecordsGraphView from './knowledge/RecordsGraphView';
 import TimelineView from './knowledge/TimelineView';
 import FilterRail from './knowledge/FilterRail';
 import BacklinksRail from './knowledge/BacklinksRail';
+import { navFocusTarget } from './shell/navAnchors';
+import { useOverlayLifecycle } from './ui/overlay';
 
 function ResourceBoundary({ resource, label, children }: { resource: KnowledgeResource; label: string; children: ReactNode }) {
   const state = useStore(store => store.knowledgeBrowserResources[resource]);
@@ -64,14 +66,14 @@ export default function KnowledgeBrowserPanel() {
 
   const triggerRefresh = useCallback(() => { void refresh(); }, [refresh]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, close]);
+  // AD-1308 S3a (S3a-D1, S3a-D2): the one overlay lifecycle. Escape closes Ship's Records only from inside it; no window listener.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget('knowledge'),
+  });
 
   if (!open) return null;
 
@@ -107,6 +109,10 @@ export default function KnowledgeBrowserPanel() {
   return (
     <div
       data-testid="knowledge-browser-panel"
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
       style={{
         position: 'fixed',
         top: 90, left: 90,

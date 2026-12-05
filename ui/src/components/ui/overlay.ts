@@ -15,6 +15,8 @@ export interface OverlayLifecycleOptions {
 export interface OverlayLifecycle {
   /** Attach to the container. */
   onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+  /** Attach to the container beside `onKeyDown`: it hears focus inside a portal of the surface, which a `document` listener cannot place inside it. */
+  onFocus: (event: React.FocusEvent<HTMLElement>) => void;
 }
 
 /** What one open session captured: where focus came from, and the surface it moved into. */
@@ -23,13 +25,16 @@ interface OverlaySession {
   container: HTMLElement | null;
   /** The unmount cleanup has run. If StrictMode replays the effects on a surface that stays, the open effect resumes this session instead of capturing a new opener. */
   ended: boolean;
+  /** The surface was the last to hold focus: set when it takes focus on open, then by every focus move while it is open. */
+  focusInside: boolean;
 }
 
-/** Focus returns only if it is still inside the surface (or on `body`): a user who has already moved into another surface keeps it. */
+/** Focus returns only if it is still inside the surface (or on `body`, if this surface was the last to hold focus): a user who has already moved into another surface keeps it. */
 function restoreFocus(session: OverlaySession, fallbackFocus: (() => HTMLElement | null) | undefined): void {
-  const { opener, container } = session;
+  const { opener, container, focusInside } = session;
   const current = document.activeElement;
-  const holdsFocus = current === null || current === document.body || (container?.contains(current) ?? false);
+  const holdsFocus = (container?.contains(current) ?? false)
+    || ((current === null || current === document.body) && focusInside);
   if (!holdsFocus) return;
   const target = opener !== null && opener.isConnected && opener.closest('[inert]') === null
     ? opener
@@ -86,17 +91,34 @@ export function useOverlayLifecycle({
     }
     const container = containerRef.current;
     const resumed = session.current;
+    let opened: OverlaySession;
     if (resumed !== null && resumed.ended && resumed.container === container) {
       resumed.ended = false;
+      opened = resumed;
     } else {
       const active = document.activeElement;
       const opener = active instanceof HTMLElement && active !== document.body && !container?.contains(active)
         ? active
         : null;
-      session.current = { opener, container, ended: false };
+      opened = { opener, container, ended: false, focusInside: false };
+      session.current = opened;
     }
     // The panel is `position: fixed` and mid-slide: scrolling to it would jump the page.
     (initialFocusRef ?? containerRef).current?.focus({ preventScroll: true });
+    opened.focusInside = container?.contains(document.activeElement) ?? false;
+  }, [open]);
+
+  // While open, a focus move outside the surface ends its claim on focus. `onFocus` runs after this listener (React handles
+  // `focusin` at its root, in the bubble phase), so focus inside a portal of the surface ends with the claim kept.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const onFocusIn = (event: FocusEvent): void => {
+      const live = session.current;
+      if (live === null || live.ended) return;
+      live.focusInside = event.target instanceof Node && (live.container?.contains(event.target) ?? false);
+    };
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => document.removeEventListener('focusin', onFocusIn, true);
   }, [open]);
 
   // Unmount while open: the same rule as closing.
@@ -109,7 +131,12 @@ export function useOverlayLifecycle({
     onClose();
   }, [open, closeOnEscape, onClose]);
 
-  return { onKeyDown };
+  const onFocus = useCallback((): void => {
+    const live = session.current;
+    if (live !== null && !live.ended) live.focusInside = true;
+  }, []);
+
+  return { onKeyDown, onFocus };
 }
 
 /** AD-1308 S3a (F64): focus return for an inner layer whose host stays mounted. When `open` goes from true to false and
