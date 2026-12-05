@@ -112,6 +112,30 @@ export function useOverlayLifecycle({
   return { onKeyDown };
 }
 
+/** AD-1308 S3a (F64): focus return for an inner layer whose host stays mounted. When `open` goes from true to false and
+ *  focus is on `body` (the focused control unmounted with the layer), focus `fallback()`, read at that moment, if it is
+ *  connected and not inside `[inert]`. It never moves focus on open, on unmount, or when focus is elsewhere. */
+export function useFocusReturnOnClose(open: boolean, fallback: () => HTMLElement | null): void {
+  const wasOpen = useRef(open);
+  const latestFallback = useRef(fallback);
+
+  useLayoutEffect(() => {
+    latestFallback.current = fallback;
+  });
+
+  // An effect body, never a cleanup: the body runs after every removal in the commit, so a layer's focused control is gone
+  // and focus already reads as fallen to `body`; a cleanup runs in the mutation phase, before a later sibling's layer goes.
+  useLayoutEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closed) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const target = latestFallback.current();
+    if (target !== null && target.isConnected && target.closest('[inert]') === null) target.focus();
+  }, [open]);
+}
+
 /* Spread on a surface root. A closed surface is `inert` (out of the Tab order
  * and the pointer) and `aria-hidden`. React 19 renders boolean `inert` as
  * `inert=""` and omits it when false; `''` and `'true'` are React 18 idioms
