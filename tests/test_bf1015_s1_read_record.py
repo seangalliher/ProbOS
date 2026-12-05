@@ -1028,6 +1028,15 @@ async def test_the_read_uses_the_canonical_path(tmp_path: Path) -> None:
     assert refused.error == module.NO_RECORD.format(path="notebooks/Ezri/alink/held.md")
     assert stub.paths == ["notebooks/Ezri/sub/y.md"]
 
+    outside = tmp_path / "outside-root"
+    outside.mkdir()
+    (outside / "z.md").write_text("z", encoding="utf-8")
+    with _linked(outside, root / "notebooks" / "Ezri" / "olink"):
+        escaped = await _read(tool, "notebooks/Ezri/olink/z.md")
+    assert escaped.error == module.NO_RECORD.format(path="notebooks/Ezri/olink/z.md")
+    assert escaped.output is None
+    assert stub.paths == ["notebooks/Ezri/sub/y.md"]
+
     if sys.platform == "win32":
         cased = await _read(tool, "NOTEBOOKS/ezri/x.md")
         assert cased.error is None
