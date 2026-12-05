@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**BF-1013 S1 (2026-12-04), #1900 -- open, slice 1 of 2: the lookup-claim guard passes over a claim inside a clause about another time.**
+- **The change.** `_NOT_A_CLAIM_BEFORE` (`cognitive/dm/lookup_claim.py`) gains `when`, `whenever`, `once`, `after`, `before`, `until`, `till` and `as soon as`; the look-back stays 16 characters. Ezri's "how I sound when I've checked my records" no longer gets the empty-record sentence. AD-1358 S2's rule is unchanged: the record decides, the wording only selects.
+- **Recorded limit.** A past-tense lookup in such a clause ("After I've checked the records, I found two entries.") is passed over too, as `if` already does; a named test holds it.
+- **Next.** S2: a reply that reports an earlier turn's lookup. #1900 stays open. Contract `prompts/bf-1013-s1-lookup-claim-conditionals.md`.
+
 **BF-1037 S4 (2026-12-04), #2029 -- uv.lock moves filelock 4.2.1 -> 4.3.0 for Dependabot alerts 524 to 553 (25 low, 5 medium); a lock-only slice; #2029 stays open for tar and dompurify.**
 - **The change.** `uv lock --upgrade-package filelock==4.3.0` with uv 0.10.9: three lines of the one filelock entry (version, sdist, wheel). 4.3.0 is the lowest release outside every open filelock alert's range (alert list at build time). No floor: `pyproject.toml` does not name filelock; huggingface-hub and torch are its dependants in the lock.
 - **Evidence** (#2029 comment 7429235938). On Windows, in a scratch venv synced from the new lock with HF_HOME and TORCH_HOME in a scratch directory: `ml_path_check.py fetch` into an empty cache (the download takes huggingface-hub's lock) and `check` (7 of 7 rows match the unchanged reference). On Linux, from a scratch branch never merged: the ML path workflow (run 47460631819) and #1905's F12 row at 4.3.0 (run 47460589395, outcome A).
