@@ -196,20 +196,23 @@ describe('AD-738f S2b the profile voice picker under Kokoro', () => {
   });
 
   it('P4 a stored non-Kokoro name shows as what it is', async () => {
-    const cases: Array<[ServerVoiceCatalogue, string, string]> = [
-      [KOKORO, 'counselor', 'af_bella'],
-      [KOKORO, 'unknown_role', 'af_heart'],
-      [{ ...KOKORO, current: '' }, 'unknown_role', "the ship's voice"],
+    // `af_unknown` has the shape of a Kokoro id but is not in the catalogue: the server ignores it like a browser name.
+    const cases: Array<[ServerVoiceCatalogue, string, string, string]> = [
+      [KOKORO, 'counselor', 'af_bella', BROWSER_NAME],
+      [KOKORO, 'unknown_role', 'af_heart', BROWSER_NAME],
+      [{ ...KOKORO, current: '' }, 'unknown_role', "the ship's voice", BROWSER_NAME],
+      [KOKORO, 'counselor', 'af_bella', 'af_unknown'],
     ];
-    for (const [catalogue, agentType, speaks] of cases) {
+    for (const [catalogue, agentType, speaks, stored] of cases) {
+      const label = `${agentType} ${stored}`;
       serve(catalogue);
-      const select = await openKokoro(agentType, { voice_name: BROWSER_NAME });
-      expect(optionValues(select).filter(v => v !== BROWSER_NAME), agentType)
+      const select = await openKokoro(agentType, { voice_name: stored });
+      expect(optionValues(select).filter(v => v !== stored), label)
         .toEqual(['', 'af_heart', 'af_bella', 'bf_emma', 'am_liam']);
-      expect(select.value, agentType).toBe(BROWSER_NAME);
-      expect(select.selectedOptions[0]?.textContent, agentType).toBe(`${BROWSER_NAME} (not a Kokoro voice)`);
-      expect(detailsBlock().textContent, agentType)
-        .toContain(`${BROWSER_NAME} is not a Kokoro voice: Kokoro ignores it and speaks ${speaks}.`);
+      expect(select.value, label).toBe(stored);
+      expect(select.selectedOptions[0]?.textContent, label).toBe(`${stored} (not a Kokoro voice)`);
+      expect(detailsBlock().textContent, label)
+        .toContain(`${stored} is not a Kokoro voice: Kokoro ignores it and speaks ${speaks}.`);
       cleanup();
     }
   });
@@ -262,6 +265,12 @@ describe('AD-738f S2b the profile voice picker under Kokoro', () => {
     const marked = within(await propose('Aria')).getByTestId('ad738f-proposal-not-kokoro');
     expect(marked.textContent).toBe(' (not a Kokoro voice; ignored)');
     expect(marked.previousElementSibling?.textContent).toBe('Aria');
+
+    // A name with the shape of a Kokoro id that the catalogue does not list is ignored by the server too.
+    fireEvent.click(screen.getByLabelText('Reject voice proposal'));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Voice proposal preview' })).toBeNull());
+    const lookalike = within(await propose('af_unknown')).getByTestId('ad738f-proposal-not-kokoro');
+    expect(lookalike.previousElementSibling?.textContent).toBe('af_unknown');
 
     for (const unmarked of ['bf_emma', '']) {
       fireEvent.click(screen.getByLabelText('Reject voice proposal'));

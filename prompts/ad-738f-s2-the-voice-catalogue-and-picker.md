@@ -913,12 +913,14 @@ Mock `../../../audio/voice` with `getServerVoiceCatalogue: vi.fn()`, `getAvailab
 | P1 | `kokoro lists only catalogue voices with gender, accent and grade` | Options: the default + 4; `bf_emma (female, British English, grade B-)`; `af_heart (female, US English, grade A, ship's voice)`; no `Browser Voice` |
 | P2 | `the empty choice names the role voice, or the ship's voice` | `agentType 'counselor'`: `Role voice (af_bella)`; `agentType 'unknown_role'`: `Ship's voice (af_heart)`; `agentType 'constructor'`: `Ship's voice (af_heart)` |
 | P3 | `the details show the licence and are the select's description` | `aria-describedby` equals the details `id`; text `Kokoro voice af_bella. License: Apache-2.0. Grade A-.` for an empty stored name and role counselor; grade and licence notes present |
-| P4 | `a stored non-Kokoro name shows as what it is` | Stored `Microsoft Aria Online (Natural)`: an option `... (not a Kokoro voice)` is selected; details say `... is not a Kokoro voice: Kokoro ignores it and speaks af_bella.` |
+| P4 | `a stored non-Kokoro name shows as what it is` | Stored `Microsoft Aria Online (Natural)`: an option `... (not a Kokoro voice)` is selected; details say `... is not a Kokoro voice: Kokoro ignores it and speaks af_bella.` The same for a stored `af_unknown` (the shape of a Kokoro id, not in the catalogue; added at M5) |
 | P5 | `choosing a Kokoro voice PUTs it and keeps the other fields` | Change to `bf_emma`: one PUT to `/api/agent/a1/voice-profile`, body `voice_name: 'bf_emma'`, pitch/rate/volume/wake_phrase as stored, `proposal_rationale: ''` |
 | P6 | `without a server catalogue nothing new renders` | Mock returns `null`: `(global default)`, `Browser Voice` listed, no `ad738f-voice-details`, select has no `aria-describedby` |
 | P7 | `piper keeps its quality labels` | Piper catalogue: `en_US-amy-medium (medium)`; no details |
-| P8 | `a proposal naming a non-Kokoro id is marked` | Proposal `voice_name: 'Aria'` -> `ad738f-proposal-not-kokoro`; `'bf_emma'` -> absent |
+| P8 | `a proposal naming a non-Kokoro id is marked` | Proposal `voice_name: 'Aria'` or `'af_unknown'` (the shape of a Kokoro id, not in the catalogue; added at M5) -> `ad738f-proposal-not-kokoro`; `'bf_emma'` -> absent |
 | P9 | `Test auditions the chosen voice through speakResponse` | After choosing `bf_emma`, click **Test**: `speakResponse` called with `('This is how I sound.', expect.objectContaining({ voice_name: 'bf_emma' }), 'a1')` |
+
+(Revised 2026-12-05, at M5: P4 and P8 also use a name with the shape of a Kokoro id that the catalogue does not list (`af_unknown`; the model can invent one and the server ignores it, `kokoro_backend.py:118`). D3 says "not a catalogue id", and two mutants that tested a name's shape instead of catalogue membership (rows X1 and X2 of 12B) survived the nine cases as first built. No case was added: P4 gains a row and P8 a step.)
 
 ### 10B.3 Migration (one key, no assertion changes)
 
@@ -962,6 +964,8 @@ Never `npm run build`, never `--outDir`, never `playwright.config.ts` or a bare 
 | B8 | The stored non-Kokoro option omitted | P4 |
 | B9 | Kokoro option labels drop the grade | P1 |
 | B10 | `persistVoiceProfile` not called on change | P5, B1 |
+| X1 | The proposal mark tests a name's shape (`/^[a-z]{2}_[a-z]+$/`) instead of catalogue membership (added at M5, from M3+M4's review) | P8 |
+| X2 | The stored-name check tests a name's shape instead of catalogue membership (added at M5) | P4 |
 
 ---
 
