@@ -135,6 +135,32 @@ def _cap_entry(rendered: str) -> str:
     return rendered[:keep] + _ENTRY_ELISION
 
 
+# BF-1015 S1 (#1904): a records entry names its path on its own line after the provenance marker, so the agent can
+# read the whole entry with read_record. Records tier only; a path that is not a printable str of at most
+# _MAX_PATH_LINE_CHARS characters is left out. The marker line is unchanged.
+_MAX_PATH_LINE_CHARS = 256
+
+
+def _record_path_line(envelope: Any) -> str:
+    """``(record path: <path>)`` for a records-tier envelope that carries a usable path, else ""."""
+    tag = getattr(envelope, "tag", None)
+    if getattr(tag, "source_tier", None) != "records":
+        return ""
+    metadata = getattr(tag, "metadata", None)
+    path = metadata.get("path") if isinstance(metadata, dict) else None
+    if type(path) is not str or not path or len(path) > _MAX_PATH_LINE_CHARS or not path.isprintable():
+        return ""
+    return f"(record path: {path})"
+
+
+def _entry_text(envelope: Any) -> str:
+    """The envelope as ``render()`` gives it, with a records entry's path line after its marker (BF-1015 S1)."""
+    line = _record_path_line(envelope)
+    if not line:
+        return envelope.render()
+    return f"{envelope.tag.format_inline()}\n{line}\n{envelope.content}"
+
+
 def _render(envelopes: list[Any]) -> tuple[str, int]:
     """Render the framed, provenance-tagged payload. Returns (text, rendered).
 
@@ -151,7 +177,7 @@ def _render(envelopes: list[Any]) -> tuple[str, int]:
     out = head
     rendered = 0
     for envelope in selected:
-        candidate = f"{out}\n{_cap_entry(envelope.render())}\n"
+        candidate = f"{out}\n{_cap_entry(_entry_text(envelope))}\n"
         # The first entry is always admitted: a header with no entries and no
         # explanation reads as unexplained silence, which is the confabulation
         # shape this framing exists to prevent. ``_cap_entry`` bounds it, and

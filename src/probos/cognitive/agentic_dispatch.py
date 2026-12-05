@@ -152,6 +152,7 @@ _GATED_TOOL_IDS = frozenset(
     {
         "event_log_query", "oracle_query", "publish_finding",
         "discover_work_items", "claim_work_item",
+        "read_record",  # BF-1015 S1
     }
 )
 # AD-1378 S0 and S1: tools offered only by their own block; a persisted grant never adds one. The ids are
@@ -3670,6 +3671,19 @@ class WorkItemAgenticExecutor:
             ):
                 oracle_ids = ["oracle_query"]
 
+        # BF-1015 S1 (#1904): offer the whole-record reader when startup registered it (the oracle_query flag).
+        # Read-only; permission-checked like oracle_query, so a denied agent does not see it.
+        read_record_ids: list[str] = []
+        if registry is not None and registry.get("read_record") is not None:
+            if registry.check_permission(
+                agent_id,
+                "read_record",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                read_record_ids = ["read_record"]
+
         # AD-1140: offer the commons-write tool when startup registered it
         # (default-OFF via config.agentic_tools). It is the write half of Σ —
         # the agent records a finding into Ship's Records so a different agent
@@ -3788,7 +3802,7 @@ class WorkItemAgenticExecutor:
             dict.fromkeys([
                 *granted_ids, *mesh_ids, *mcp_ids, *exec_ids, *skill_ids,
                 *status_ids, *owned_steps_ids, *recall_ids, *interest_ids,
-                *search_ids, *delegate_ids, *event_log_ids, *oracle_ids,
+                *search_ids, *delegate_ids, *event_log_ids, *oracle_ids, *read_record_ids,
                 *publish_ids, *work_pull_ids, *browser_ids, *self_query_ids,
                 *receipt_ids,
                 *synth_ids,

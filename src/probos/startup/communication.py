@@ -129,6 +129,50 @@ def _register_oracle_query_tool(
     )
 
 
+def _register_read_record_tool(
+    *,
+    tool_registry: "ToolRegistry",
+    enabled: bool,
+    records_store: Any,
+    registry: "AgentRegistry",
+    ontology: Any,
+) -> None:
+    """BF-1015 S1 (#1904): register ``read_record`` beside ``oracle_query`` (default-OFF; the same flag).
+
+    The read half of a records search: ``oracle_query`` names a records entry's path and ``read_record`` reads it whole,
+    so one flag offers both. The same six departments and rank grants as ``oracle_query`` (read from ``ensign``
+    upward). The reader resolver is BF-679's
+    :func:`probos.cognitive.oracle_service.make_reader_identity_resolver`, as ``publish_finding`` uses it. Without a
+    records store, an agent registry or an ontology there is nothing to read or no reader to name, so it is skipped.
+    """
+    if (
+        not enabled
+        or records_store is None
+        or registry is None
+        or ontology is None
+        or tool_registry.get("read_record") is not None
+    ):
+        return
+    from probos.cognitive.oracle_service import make_reader_identity_resolver
+    from probos.tools.read_record_tool import ReadRecordTool
+
+    tool_registry.register(
+        ReadRecordTool(
+            records_store=records_store,
+            reader_resolver=make_reader_identity_resolver(registry=registry, ontology=ontology),
+        ),
+        provider="records",
+        tags=["read_record", "records", "knowledge", "read_only"],
+        allowed_departments=("engineering", "science", "medical", "security", "operations", "bridge"),
+        default_permissions={
+            "ensign": "read",
+            "lieutenant": "read",
+            "commander": "read",
+            "senior_officer": "read",
+        },
+    )
+
+
 def _register_publish_finding_tool(
     *,
     tool_registry: "ToolRegistry",
@@ -843,6 +887,13 @@ async def init_communication(
         tool_registry=tool_registry,
         enabled=config.agentic_tools.oracle_query_enabled,
         oracle=oracle,
+    )
+    _register_read_record_tool(  # BF-1015 S1: the read half of the records search, under the same flag
+        tool_registry=tool_registry,
+        enabled=config.agentic_tools.oracle_query_enabled,
+        records_store=records_store,
+        registry=registry,
+        ontology=ontology,
     )
     _register_publish_finding_tool(
         tool_registry=tool_registry,

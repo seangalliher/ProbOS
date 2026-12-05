@@ -76,6 +76,7 @@ PLAN_MODE_TOOL_IDS: frozenset[str] = frozenset({
     "read_owned_steps",
     "recall_artifact",
     "oracle_query",
+    "read_record",  # BF-1015 S1: reads one Ship's Records entry; no write path
     "self_query",
     "message_receipts",
     "discover_work_items",
