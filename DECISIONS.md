@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1904 S1 -- BF-1015: read_record reads one Ship's Records entry whole, by path, in sections (2026-12-05, #1904)
+
+- *Scope.* `tools/read_record_tool.py`; its registrar in `startup/communication.py`; the offer, `_GATED_TOOL_IDS`, `ROUTINE_TOOL_IDS` and `PLAN_MODE_TOOL_IDS`; `oracle_query`'s records path line. Contract `prompts/bf-1015-s1-read-record-tool.md`.
+- *Access.* The tool reads only through `read_entry`, then applies `record_is_readable` at fleet scope, which can only narrow. The reader comes from BF-679's resolver, never from the call. Every refusal, a read that raised included, gets one answer, so the tool reveals no other agent's entries.
+- *Path shape.* Relative, `/`-joined, `.md`, no `:`, no dot part, not under `_archived`. `read_entry` reads `.git/logs/HEAD` as a ship document, and its commit subjects name private notebook topics.
+- *Flag.* `agentic_tools.oracle_query_enabled` registers both tools. The read is the second half of the search.
+- *Section.* 4,000 characters; an answer is at most 5,000, under the loop's shipped 6,000 bound, so the loop never cuts it.
+- *Lookup.* Routine, so `LOOKUP_TOOL_IDS` (BF-1013 S2) counts it with no second edit. No `ACTION_TAGS` entry: that set is the triage vocabulary.
+- *Deferred.* Anvil's read-before-write goes to AD-550's owner (contract Section 8).
+
 ### #1900 S2 -- BF-1013: a lookup claim after a recent real lookup selects no disclosure (2026-12-05, #1900)
 
 - *Scope.* `step_4m_write_claim_guard` asks `earlier_turn_lookup` (`cognitive/dm/earlier_lookup.py`) after `assess_lookup_claim` has found a claim. `lookup_claim.py` is unchanged and stays runtime-free. The history read runs in a worker thread, as `ChatThreadStore` asks of async callers. Contract `prompts/bf-1013-s2-earlier-turn-lookup.md`.
