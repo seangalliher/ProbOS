@@ -581,7 +581,7 @@ async def test_a_read_that_raises_answers_with_a_fault_and_a_warning(
 async def test_a_name_no_file_can_carry_answers_no_record_and_not_a_fault(
     store: RecordsStore, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Linux CI, 2026-12-05: one 256-character part passes the shape rule, and Linux and macOS raise ENAMETOOLONG for it."""
+    """Linux CI, 2026-12-05: one 256-character part passes the shape rule, and Linux raises ENAMETOOLONG for it (Errno 36)."""
     assert len(_LONG_PART) == 256
     module = _read_record_module()
     error = OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG))

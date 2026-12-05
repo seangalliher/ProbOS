@@ -1211,11 +1211,11 @@ As 6.3: `tests/test_bf1015_s1_read_record.py` first, then the 14 neighbouring fi
 
 ## Section 12: Linux CI repair (2026-12-05)
 
-The Windows gate passed twice on `09d61136` (the first run red on an unrelated test, the second green) and the Linux CI of PR #2062 failed one test of this slice: `tests/test_bf1015_s1_read_record.py::test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked`, `python-tests-shard (3)`, 1 failure in 19,573; the other six checks pass. The orchestrator reads that as a boundary fact this contract never stated, not as a design choice. The Architect decided (consult `b1015brake`, the round-three brake, 18:21Z): **Design: holds**; **continue, round four, option B**. The next review round reads this delta and its consumers only: it touches no shared contract (`NO_RECORD`, `READ_FAULT` and `_readable_text` appear nowhere else in `src/`; no store change, no change to the marks protocol, no shape-rule change).
+The Windows gate passed twice on `09d61136` (the first run red on an unrelated test, the second green) and the Linux CI of PR #2062 failed one test of this slice: `tests/test_bf1015_s1_read_record.py::test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked`, `python-tests-shard (3)`, 1 failure in 19,573; five of the seven checks pass (ui-tests, desktop-tests, discord-adapter-tests, python-tests-shard 1 and 2), and the aggregate `python-tests` fails with shard 3. The orchestrator reads that as a boundary fact this contract never stated, not as a design choice. The Architect decided (consult `b1015brake`, the round-three brake, 18:21Z): **Design: holds**; **continue, round four, option B**. The next review round reads this delta and its consumers only: it touches no shared contract (`NO_RECORD`, `READ_FAULT` and `_readable_text` appear nowhere else in `src/`; no store change, no change to the marks protocol, no shape-rule change).
 
 ### 12.1 The finding
 
-- **C1, P2, ordinary reach on Linux and macOS (not on Windows).** The test's `_LONGEST = "a" * 253 + ".md"` is one path part of 256 characters, which the tool's shape rule accepts (at most 256 characters in all). Linux and macOS cap one part at 255 bytes. `RecordsStore.read_entry` calls `file_path.exists()` (`knowledge/records_store.py:1505-1506`), and `pathlib.Path.exists()` ignores only ENOENT, EBADF, ENOTDIR and ELOOP (and three Windows error codes; on the Windows build host `pathlib._IGNORED_ERRNOS` is `[2, 9, 20, 10062]`, 10062 being ELOOP there), so ENAMETOOLONG raises (`OSError: [Errno 36] File name too long`, CI log of job 145768758954). `_readable_text`'s `except Exception` turned it into `READ_FAULT` plus a WARNING with a traceback, where the contract promises `NO_RECORD` for every path that leads to nothing (the module docstring, DD-3). On Windows the same call returns False, so the Windows gate could not see it. The same holds for a non-ASCII part of at most 255 characters and more than 255 UTF-8 bytes. A model that writes such a path would show a store fault and a traceback in the log on a Linux vessel, and two identical calls would count as a tool defect.
+- **C1, P2, ordinary reach on Linux (not on Windows).** The test's `_LONGEST = "a" * 253 + ".md"` is one path part of 256 characters, which the tool's shape rule accepts (at most 256 characters in all). Linux caps one part at 255 bytes (NAME_MAX; the CI run shows Errno 36 for the 256-character part). `RecordsStore.read_entry` calls `file_path.exists()` (`knowledge/records_store.py:1505-1506`), and `pathlib.Path.exists()` ignores only ENOENT, EBADF, ENOTDIR and ELOOP (and three Windows error codes; on the Windows build host `pathlib._IGNORED_ERRNOS` is `[2, 9, 20, 10062]`, 10062 being ELOOP there), so ENAMETOOLONG raises (`OSError: [Errno 36] File name too long`, CI log of job 145768758954). `_readable_text`'s `except Exception` turned it into `READ_FAULT` plus a WARNING with a traceback, where the contract promises `NO_RECORD` for every path that leads to nothing (the module docstring, DD-3). On Windows the same call returns False, so the Windows gate could not see it. A model that writes such a path would show a store fault and a traceback in the log on a Linux vessel, and two identical calls would count as a tool defect.
 
 ### 12.2 Source edit (`src/probos/tools/read_record_tool.py`)
 
@@ -1249,28 +1249,30 @@ REPLACE:
 ```
 (One `except Exception` with the check inside, not a second `except OSError` clause: the warning and the fault stay written once.)
 
-E11c, the module docstring's DD-3 paragraph: after the sentence that ends `only that something at that path failed to read.` add: `One raise is an answer: ENAMETOOLONG from the store's read (Linux and macOS cap one part of a path at 255 bytes, and ``Path.exists`` lets the error through) says that no file can carry the name, so it gets :data:`NO_RECORD` and no warning.` Reflow the lines to the paragraph's width.
+E11c, the module docstring's DD-3 paragraph: after the sentence that ends `only that something at that path failed to read.` add: `One raise is an answer: ENAMETOOLONG from the store's read (Linux caps one part of a path at 255 bytes, NAME_MAX, and ``Path.exists`` lets the error through) says that no file can carry the name, so it gets :data:`NO_RECORD` and no warning.` Reflow the lines to the paragraph's width.
 
 ### 12.3 Test edits (`tests/test_bf1015_s1_read_record.py`)
 
 - **Imports:** `import errno` after `import contextlib`.
 - **`_LONGEST`** (line 49): `"reports/" + "a" * 245 + ".md"`, 256 characters in all with no part over 255, so it reaches the store on every platform. Say so in a comment. `_TOO_LONG` (257 characters, one part) stays: the shape rule refuses it before the store is asked. The assertions of `test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked` need no other change (the length pair `(256, 257)`, the `counting.calls` assertion and the `NO_RECORD` assertion all still hold).
-- **New constant `_LONG_PART = "a" * 253 + ".md"`** (256 characters, one part: accepted by the shape rule, refused by Linux and macOS).
+- **New constant `_LONG_PART = "a" * 253 + ".md"`** (256 characters, one part: accepted by the shape rule, refused by Linux (CI Errno 36)).
 - **New R31 `test_a_name_no_file_can_carry_answers_no_record_and_not_a_fault`** (all platforms; no skip): `_RaisingStore(OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG)), store.repo_path)`; the request is `_LONG_PART`; the answer is `NO_RECORD.format(path=_LONG_PART)`, output None, metadata `{}`, and no WARNING record contains `BF-1015`. The docstring says why (Linux CI, 2026-12-05). The test fails on the previous `except Exception:` (it answers `READ_FAULT`).
 - **`test_a_read_that_raises_answers_with_a_fault_and_a_warning`:** add the case `pytest.param(OSError(errno.EACCES, "Permission denied"), id="os-error-with-another-errno")`, so the narrowness is pinned by an OSError that carries an `errno` as well as by the existing one that carries none.
 - The count becomes 31 test functions and 41 cases (verify with `--collect-only`).
 
-### 12.4 Mutants added (the campaign of record runs M1 to M33 and these)
+### 12.4 Mutants added (the campaign of record runs M1 to M33 and these; M36 and M37 are the orchestrator's)
 
 | M | Mutant | Killed by |
 |---|---|---|
 | M34 | the condition becomes `False` (the clause is dropped) | R31 |
-| M35 | the condition becomes `isinstance(exc, OSError)` (every OSError is "no record") | the `os-error` and `os-error-with-another-errno` fault cases |
+| M35 | the condition becomes `isinstance(exc, OSError)` (every OSError is "no record") | the `os-error` and `os-error-with-another-errno` fault cases (and the directory case) |
+| M36 | the condition becomes `isinstance(exc, OSError) and exc.errno is not None` | the `os-error-with-another-errno` and directory cases of the fault test |
+| M37 | the condition compares `exc.errno == 36` | R31 (red on Windows, where the constant is 38) |
 
 ### 12.5 Considered and deferred
 
 - **A test-only repair** (the multi-part `_LONGEST` and nothing else): rejected. On a Linux vessel a name no file can carry would answer as a store fault with a traceback, noise anyone can trigger.
-- **A part-length rule in the tool** (refuse a part over 255 bytes as `INVALID_PATH`): rejected. It hard-codes a per-file-system limit and moves the accepted boundary, which is a contract change.
+- **A part-length rule in the tool** (refuse a part over Linux's 255-byte NAME_MAX as `INVALID_PATH`): rejected. It hard-codes a per-file-system limit and moves the accepted boundary, which is a contract change.
 - **`RecordsStore.read_entry` mapping ENAMETOOLONG to None:** deferred. It fixes every caller but changes a shared store this slice does not touch, and the next review would read the whole candidate.
 - The recorded P3 findings (G5, G6, F7, F8) and the bf679 flake stay where they are: nothing else is folded into this round.
 
