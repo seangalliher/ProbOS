@@ -1,7 +1,7 @@
 # BF-1037 S4 (#2029): uv.lock moves filelock 4.2.1 -> V (4.3.0 today) for Dependabot alerts 524 to 553, a lock-only slice
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05, amendment 1 (F12 judging at 4.3.x; two cites)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05, amendment 1 (F12 judging at 4.3.x; two cites); amendment 2 (the ledger heading rule: no DECISIONS heading or commit subject starts with `BF-1037`)
 **Status:** ready to build. The Builder's first pytest starts after the speech lane's broad gate ends (about 01:15Z on 2026-12-05, the orchestrator confirms).
 **Base:** `origin/main` at `e569f745`, branch `feat/bf-1037-s4-filelock-20261205`. If main has moved, see section 2's preconditions.
 **Dependencies:** none. The parent contract is `prompts/bf-1037-dependabot-alerts-ui-desktop.md` (S1 merged in PR 2037). This contract owns S4 only.
@@ -123,7 +123,7 @@ Pick the runs whose `headSha` is the recorded commit: one `F12 flock row ...` ru
 
 ## 6. C2: the trackers (`PROGRESS.md`, `DECISIONS.md`, the ledger pair)
 
-Fill `<date>` (the commit date), `<V>`, `<comment>` (section 5's comment id), `<rowrun>` and `<mlrun>` (the two run ids) and `<outcome>`; no other placeholder exists. The entries name only `BF-1037`, `BF-1008` and issue numbers: no `AD-` token, so the ledger reads nothing new.
+Fill `<date>` (the commit date), `<V>`, `<comment>` (section 5's comment id), `<rowrun>` and `<mlrun>` (the two run ids) and `<outcome>`; no other placeholder exists. The entries name `BF-1037`, `BF-1008` and issue numbers. In a body line those tokens are harmless, but a `DECISIONS.md` heading must not start with an `AD-` or `BF-` token: the ledger reads such a heading as that number's shipping record (`gen_ad_ledger.py:207-220`). A commit subject that starts with one counts as shipped too (`:331-335`, `:452`).
 
 **P-T1** (`PROGRESS.md`; SEARCH is lines 1-3 at the base; if main moved, use the newest entry's first line and repeat it in REPLACE):
 
@@ -157,7 +157,7 @@ REPLACE:
 ```
 ## Era V — Civilization (Phases 31-36)
 
-### BF-1037 S4 -- filelock <V> in uv.lock, a lock-only slice (<date>, #2029)
+### #2029 S4 -- BF-1037: filelock <V> in uv.lock, a lock-only slice (<date>, #2029)
 
 - *Scope.* Three lines of `uv.lock`. Contract `prompts/bf-1037-s4-filelock.md`.
 - *Version.* The lowest release outside every open filelock alert's range, as batch E of BF-1008 chose 4.2.1. Not the latest: nothing the alerts require. No floor, because filelock is transitive.
@@ -171,11 +171,11 @@ REPLACE:
 1. `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py`; stage `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json` as written.
 2. `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py --check`: exit 0.
 3. `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1184_ad_ledger.py -q -n 0`: green.
-4. `git diff -- docs/development/open-ads-report.md`: only line-number shifts; the `BF-1037` row (`open-ads-report.md:110` at the base) keeps its status text.
+4. `git diff -- docs/development/open-ads-report.md`: only line-number shifts; the `BF-1037` row (`open-ads-report.md:110` at the base) keeps its status text. It keeps it only because P-T2's heading starts with `#2029`: a `DECISIONS.md` heading that starts with `BF-1037` and has no status keyword is labelled `shipped` (`gen_ad_ledger.py:187-224`), and `classify` rule 3 (`:452`) then ranks BF-1037 shipped while #2029 is still open.
 
 **Commits** (orchestrator; `git diff --cached --stat` before each, stop on an unexpected file with more than 200 deletions):
-- **C1:** `uv.lock` only. `BF-1037 S4: uv.lock moves filelock 4.2.1 to <V> for alerts 524 to 553 (Refs #2029)`.
-- **C2:** `PROGRESS.md`, `DECISIONS.md`, the ledger pair. `BF-1037 S4: the trackers and the ledger pair (Refs #2029)`.
+- **C1:** `uv.lock` only. `#2029 S4: uv.lock moves filelock 4.2.1 to <V> for alerts 524 to 553 (Refs #2029)`.
+- **C2:** `PROGRESS.md`, `DECISIONS.md`, the ledger pair. `#2029 S4: the trackers and the ledger pair (Refs #2029)`.
 
 ## 7. Review, gate, PR and merge (orchestrator)
 
@@ -278,6 +278,11 @@ CLAIM: uv.lock holds one filelock entry
 RUN:   Grep '^name = "filelock"' uv.lock
 FOUND: 1030 only
 HOLDS: yes
+
+CLAIM: a tracker entry that names BF-1037 does not change the ledger
+RUN:   the Builder's L1 to L4 with P-T2's first heading (`### BF-1037 S4 -- filelock ...`); Read scripts/gen_ad_ledger.py:187-224, :282-335, :444-455
+FOUND: the DECISIONS heading flips BF-1037 to shipped (heading probe :210, no status -> "shipped" :217-220, rule 3 :452; open-ads-report.md lines 49, 53 and 150 moved: BF allocated-open 12 -> 11, shipped 649 -> 650). The PROGRESS bold line `**BF-1037 S4 (<date>), #2029 -- ...**` yields only "mentioned", as S1's line does. A commit subject that starts with BF-1037 would also count as shipped on the next write (:331-335); C1 was committed as `#2029 S4: ...` (b11aaa78)
+HOLDS: no for the first heading; yes for the amended heading `### #2029 S4 -- BF-1037: ...` and the `#2029 S4:` commit subjects, by the rule at :210 (the orchestrator re-runs L1 to L4 after this amendment; not yet run)
 ```
 
 ## 11. Prior Art and Blind Spots
