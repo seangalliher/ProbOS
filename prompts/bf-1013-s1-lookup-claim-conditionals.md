@@ -189,6 +189,7 @@ REPLACE:
    - a new `BF-1013` row in "Allocated and open", labelled from the tracker head marked open;
    - BF `allocated-open` 12 to 13 (`:49`) and "60 numbers" to 61 (`:57`);
    - the `git log` provenance line (`:38`);
+   - the BF free-number line (`:160`, "**BF** (377): ..."), which loses 1013 once an authority mentions it (`(376)`, `1013-1029` becomes `1014-1029`); found when the Builder ran the generator, which the bridge could not;
    - line shifts.
    BF `shipped` stays 649 (`:53`), and no `BF-1013` line reads `shipped`. Anything else is a **stop**. BF-1013 is absent from the report at the base: the pinned issue snapshot predates #1900 (`:41`).
 
