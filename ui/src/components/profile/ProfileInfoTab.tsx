@@ -11,10 +11,10 @@ import {
 
 /** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
- *  server source is available, and gender/grade/license for Kokoro (AD-738f S2). */
+ *  server source is available, and gender/grade for Kokoro (AD-738f S2). */
 type PickerVoice = {
   name: string; quality?: string; lang?: string;
-  gender?: string; grade?: string; license?: string;
+  gender?: string; grade?: string;
 };
 type KokoroCatalogue = Extract<ServerVoiceCatalogue, { backend: 'kokoro' }>;
 
@@ -107,7 +107,7 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
       if (catalogue?.backend === 'kokoro') {
         setKokoro(catalogue);
         setAvailableVoices(catalogue.voices.map(v => ({
-          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade, license: v.license,
+          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade,
         })));
       } else if (catalogue?.backend === 'piper') {
         setAvailableVoices(catalogue.voices.map(v => ({
@@ -409,6 +409,7 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   persistVoiceProfile(next);
                 }}
                 aria-label="Voice selector"
+                aria-describedby={kokoro !== null ? voiceDetailsId : undefined}
                 style={{
                   flex: 1,
                   background: 'rgba(255,255,255,0.04)',
@@ -419,7 +420,16 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   padding: '4px 6px',
                 }}
               >
-                <option value="" style={{ background: '#1a1a24', color: '#e0dcd4' }}>(global default)</option>
+                <option value="" style={{ background: '#1a1a24', color: '#e0dcd4' }}>
+                  {kokoro === null ? '(global default)'
+                    : roleVoice !== undefined ? `Role voice (${roleVoice})`
+                    : kokoro.current ? `Ship's voice (${kokoro.current})` : "Ship's voice"}
+                </option>
+                {storedNotKokoro && (
+                  <option value={storedVoiceName} style={{ background: '#1a1a24', color: '#e0dcd4' }}>
+                    {`${storedVoiceName} (not a Kokoro voice)`}
+                  </option>
+                )}
                 {availableVoices
                   .filter(v => {
                     if (!voiceLangFilter) return true;
@@ -432,11 +442,27 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                     value={v.name}
                     style={{ background: '#1a1a24', color: '#e0dcd4' }}
                   >
-                    {v.quality ? `${v.name} (${v.quality})` : v.name}
+                    {kokoro !== null ? kokoroOptionLabel(v, kokoro.current)
+                      : v.quality ? `${v.name} (${v.quality})` : v.name}
                   </option>
                 ))}
               </select>
             </label>
+            {kokoro !== null && (
+              <div
+                id={voiceDetailsId}
+                data-testid="ad738f-voice-details"
+                style={{ color: '#8888a0', fontSize: 10, lineHeight: 1.4 }}
+              >
+                {storedNotKokoro ? (
+                  <div>{`${storedVoiceName} is not a Kokoro voice: Kokoro ignores it and speaks ${kokoroFallback || "the ship's voice"}.`}</div>
+                ) : shownKokoroVoice ? (
+                  <div>{`Kokoro voice ${shownKokoroVoice.name}. License: ${shownKokoroVoice.license}. Grade ${shownKokoroVoice.grade}.`}</div>
+                ) : null}
+                {kokoro.gradeNote && <div>{kokoro.gradeNote}</div>}
+                {kokoro.licenseNote && <div>{kokoro.licenseNote}</div>}
+              </div>
+            )}
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ color: '#8888a0', minWidth: 50 }}>Pitch</span>
               <input
@@ -615,6 +641,12 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   <span>{currentProfile.voice_name || '(default)'}</span>
                   <span style={{ color: '#666680' }}> → </span>
                   <span style={{ color: '#f0b060' }}>{proposal.voice_name || '(default)'}</span>
+                  {kokoro !== null && !!proposal.voice_name
+                    && !kokoro.voices.some(v => v.name === proposal.voice_name) && (
+                    <span data-testid="ad738f-proposal-not-kokoro" style={{ color: '#8888a0' }}>
+                      {' (not a Kokoro voice; ignored)'}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span style={{ color: '#8888a0' }}>Pitch: </span>

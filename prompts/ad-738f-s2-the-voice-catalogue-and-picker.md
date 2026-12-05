@@ -708,10 +708,10 @@ import {
 
 /** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
- *  server source is available, and gender/grade/license for Kokoro (AD-738f S2). */
+ *  server source is available, and gender/grade for Kokoro (AD-738f S2). */
 type PickerVoice = {
   name: string; quality?: string; lang?: string;
-  gender?: string; grade?: string; license?: string;
+  gender?: string; grade?: string;
 };
 type KokoroCatalogue = Extract<ServerVoiceCatalogue, { backend: 'kokoro' }>;
 
@@ -763,7 +763,7 @@ REPLACE:
       if (catalogue?.backend === 'kokoro') {
         setKokoro(catalogue);
         setAvailableVoices(catalogue.voices.map(v => ({
-          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade, license: v.license,
+          name: v.name, lang: v.lang, gender: v.gender, grade: v.grade,
         })));
       } else if (catalogue?.backend === 'piper') {
         setAvailableVoices(catalogue.voices.map(v => ({
@@ -789,6 +789,7 @@ After the `persistVoiceProfile` definition's closing `};` (`:136`), add the deri
   const shownKokoroVoice = kokoro === null || storedNotKokoro ? undefined
     : kokoro.voices.find(v => v.name === (storedVoiceName || kokoroFallback));
 ```
+(Revised 2026-12-05, at M2: the picker row type and the effect's Kokoro mapping carry no `license`. The details block reads the licence from the catalogue's own voice (`shownKokoroVoice`, 9.3), so a `license` on the picker row was never read; it is dropped as a leftover of this change. The parser's `KokoroVoiceEntry` keeps `license`.)
 
 ### 9.3 (M2) `ProfileInfoTab.tsx`: the select and its details
 
