@@ -1,7 +1,7 @@
 # BF-1037 S4 (#2029): uv.lock moves filelock 4.2.1 -> V (4.3.0 today) for Dependabot alerts 524 to 553, a lock-only slice
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-04
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05, amendment 1 (F12 judging at 4.3.x; two cites); amendment 2 (the ledger heading rule: no DECISIONS heading or commit subject starts with `BF-1037`)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05, amendment 1 (F12 judging at 4.3.x; two cites); amendment 2 (the ledger heading rule: no DECISIONS heading or commit subject starts with `BF-1037`); amendment 3 (L4 text, the lock-file mode claim, the trigger statement)
 **Status:** ready to build. The Builder's first pytest starts after the speech lane's broad gate ends (about 01:15Z on 2026-12-05, the orchestrator confirms).
 **Base:** `origin/main` at `e569f745`, branch `feat/bf-1037-s4-filelock-20261205`. If main has moved, see section 2's preconditions.
 **Dependencies:** none. The parent contract is `prompts/bf-1037-dependabot-alerts-ui-desktop.md` (S1 merged in PR 2037). This contract owns S4 only.
@@ -88,7 +88,7 @@ Afterwards: `Remove-Item Env:UV_PROJECT_ENVIRONMENT, Env:HF_HOME, Env:TORCH_HOME
 
 ## 5. Linux evidence (orchestrator, after C1 is committed locally and before C2)
 
-Both runs use one scratch branch, `scratch/bf-1037-s4-linux`: C1 plus the two files of row F12-R1, never opened as a PR, never merged, deleted afterwards. As in C3 (`prompts/bf-1008-c3-chain-poll-pinned-installs-model-register.md:1375`), it carries no `src/` or `tests/` change and is not the work branch, so the gate receipt does not govern its push. Every `push` and `pull_request` trigger on main names only `main` (`ci.yml:4-7`, `ml-path.yml:10-23`), so the push runs the row's workflow alone.
+Both runs use one scratch branch, `scratch/bf-1037-s4-linux`: C1 plus the two files of row F12-R1, never opened as a PR, never merged, deleted afterwards. As in C3 (`prompts/bf-1008-c3-chain-poll-pinned-installs-model-register.md:1375`), it carries no `src/` or `tests/` change and is not the work branch, so the gate receipt does not govern its push. No workflow's `push` or `pull_request` trigger matches `scratch/bf-1037-s4-linux`: `ci.yml:4-7` push and pull_request `[main]`; `ml-path.yml:10-18` pull_request and push `[main]`; `cowork-image.yml:10-17` pull_request `[main]`, push `[main, 'scratch/cowork-image/**']`; `docs.yml:4-5` push `[main]`. So the push runs the row's workflow alone; the run list of 2026-12-05 showed exactly one run for that push.
 
 **Files.** Copy the workflow (`...c3...md:1400-1442`) and the row script (`:1445-1547`) exactly, with only these substitutions:
 - the workflow's `name:` → `F12 flock row, BF-1037 S4 (scratch, never merged)`; its push branch → `'scratch/bf-1037-s4-linux'`;
@@ -161,7 +161,7 @@ REPLACE:
 
 - *Scope.* Three lines of `uv.lock`. Contract `prompts/bf-1037-s4-filelock.md`.
 - *Version.* The lowest release outside every open filelock alert's range, as batch E of BF-1008 chose 4.2.1. Not the latest: nothing the alerts require. No floor, because filelock is transitive.
-- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly, so 4.3.0's new default for new lock files (no group or other write) does not reach it; `src/` does not import filelock. The F12 row ran again at <V> on Linux (outcome <outcome>, #2029 comment <comment>).
+- *Compatibility.* huggingface-hub's `WeakFileLock` passes `mode=0o664` explicitly (`_fixes.py:90`), so it does not rely on filelock's default permissions. For an omitted mode, 4.3.0 still creates lock files as 0o666 filtered through the umask and default ACLs (`_core/_state.py:310-312`); it removes group and other write at creation only when its probe of the directory finds no `flock` or cannot tell (`_native/_unix.py:226-233`). `src/` does not import filelock. The F12 row ran again at <V> on Linux (outcome <outcome>, #2029 comment <comment>).
 - *Reversal.* Revert the lock commit; nothing else depends on it.
 
 ### #1905 C4 batch 2 -- BF-1008 residual findings F16, F17 and F18: the cowork image's Chromium path, lxml 6.1.0 and its register entries (2026-12-04, #1905)
@@ -171,7 +171,7 @@ REPLACE:
 1. `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py`; stage `docs/development/open-ads-report.md` and `docs/development/ad-ledger-snapshot.json` as written.
 2. `d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py --check`: exit 0.
 3. `d:/ProbOS/.venv/Scripts/pytest.exe tests/test_ad1184_ad_ledger.py -q -n 0`: green.
-4. `git diff -- docs/development/open-ads-report.md`: only line-number shifts; the `BF-1037` row (`open-ads-report.md:110` at the base) keeps its status text. It keeps it only because P-T2's heading starts with `#2029`: a `DECISIONS.md` heading that starts with `BF-1037` and has no status keyword is labelled `shipped` (`gen_ad_ledger.py:187-224`), and `classify` rule 3 (`:452`) then ranks BF-1037 shipped while #2029 is still open.
+4. `git diff -- docs/development/open-ads-report.md`: only line-number shifts and the report's own provenance line (`open-ads-report.md:38`: the snapshot's captured_at, head and subject count, rendered by `gen_ad_ledger.py:598-603`); the `BF-1037` row (`open-ads-report.md:110` at the base) keeps its status text; the BF counts 12 and 649 are unchanged. It keeps it only because P-T2's heading starts with `#2029`: a `DECISIONS.md` heading that starts with `BF-1037` and has no status keyword is labelled `shipped` (`gen_ad_ledger.py:187-224`), and `classify` rule 3 (`:452`) then ranks BF-1037 shipped while #2029 is still open.
 
 **Commits** (orchestrator; `git diff --cached --stat` before each, stop on an unexpected file with more than 200 deletions):
 - **C1:** `uv.lock` only. `#2029 S4: uv.lock moves filelock 4.2.1 to <V> for alerts 524 to 553 (Refs #2029)`.
@@ -283,6 +283,11 @@ CLAIM: a tracker entry that names BF-1037 does not change the ledger
 RUN:   the Builder's L1 to L4 with P-T2's first heading (`### BF-1037 S4 -- filelock ...`); Read scripts/gen_ad_ledger.py:187-224, :282-335, :444-455
 FOUND: the DECISIONS heading flips BF-1037 to shipped (heading probe :210, no status -> "shipped" :217-220, rule 3 :452; open-ads-report.md lines 49, 53 and 150 moved: BF allocated-open 12 -> 11, shipped 649 -> 650). The PROGRESS bold line `**BF-1037 S4 (<date>), #2029 -- ...**` yields only "mentioned", as S1's line does. A commit subject that starts with BF-1037 would also count as shipped on the next write (:331-335); C1 was committed as `#2029 S4: ...` (b11aaa78)
 HOLDS: no for the first heading; yes for the amended heading `### #2029 S4 -- BF-1037: ...` and the `#2029 S4:` commit subjects, by the rule at :210 (the orchestrator re-runs L1 to L4 after this amendment; not yet run)
+
+CLAIM: 4.3.0 changed the default mode of every new lock file (no group or other write)
+RUN:   Read in the 4.3.0 wheel filelock/_core/_lock.py:105, :375-380; _core/_state.py:310-312; _native/_unix.py:176-179, :226-233 (_probed_create_mode), :314 (_apply_explicit_mode); huggingface_hub/utils/_fixes.py:90
+FOUND: no; an omitted mode still opens with 0o666 through the umask and default ACLs (_open_mode, _state.py:310-312; 0o664 under umask 002); only the no-flock or unknown-probe case (`missing is not False`) strips group and other write at creation; an explicit mode is applied by os.fchmod after the native lock (:314); huggingface-hub passes mode=0o664
+HOLDS: no (the first text of P-T2 and of section 11 said it)
 ```
 
 ## 11. Prior Art and Blind Spots
@@ -290,7 +295,7 @@ HOLDS: no for the first heading; yes for the amended heading `### #2029 S4 -- BF
 A dependency bump, not a design AD: the external review was the release notes, PyPI and uv's docs (section 9). `docs/research/reference-projects.md` was not examined, because no design is in question.
 
 Record on #2029 or in the trackers; file nothing:
-- **4.3.0's lock-file mode default.** New native lock files exclude group and other writes. huggingface-hub passes `mode=0o664` (`DECISIONS.md:318`) and ProbOS does not call filelock, so nothing changes for the vessel. Recorded in P-T2.
+- **4.3.0's lock-file mode.** The default is unchanged: an omitted mode creates the file as 0o666 through the umask and default ACLs (`_core/_state.py:310-312`); group and other write are removed at creation only when the directory probe finds no `flock` or cannot tell (`_native/_unix.py:226-233`). huggingface-hub passes `mode=0o664` (`DECISIONS.md:318`) and ProbOS does not call filelock, so nothing changes for the vessel. Recorded in P-T2.
 - **4.3.0's soft-fallback rework.** The lock keeps its `UnixFileLock` type during the fallback (PR 1000). This is why the F12 row runs again and why its class, warning text and `after_file` are recorded, not judged (section 5).
 - **4.3.3's Unix symlink fix (2026-12-04).** If an advisory follows, its alerts on `uv.lock` belong to #2029, and a later S4-style slice applies V's rule again. The Captain's host is Windows, and its caches' ACLs list only SYSTEM, Administrators and the one enabled local account (#2029's Reach, `icacls` 2026-12-05).
 - **The vessel's `.venv`** keeps 4.2.1 until the Captain re-syncs. That is ordinary maintenance, not a decision, and is recorded in P-T1's "Not claimed".
