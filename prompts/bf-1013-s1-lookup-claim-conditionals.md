@@ -12,7 +12,7 @@
 - **Defect.** Ezri's reply on a turn with an empty tool record, "...the prepared answers show how I sound when I've checked my records, and the unscripted ones show how I handle a gap in them.", got `LOOKUP_DISCLOSURE` appended. `_CLAIMS` matches "I've checked my records" (`lookup_claim.py:34-45`); `_NOT_A_CLAIM_BEFORE` (`:162-164`) reads only the word directly before the match and knows `if|whether|unless|have|had|did|not|never|n't`, not `when`.
 - **Decision.** Add `whenever`, `when`, `once`, `after`, `before`, `until`, `till` and `as soon as` to `_NOT_A_CLAIM_BEFORE`. The look-back window stays 16. AD-1358 S2's rule stands: the record decides, the wording only selects which turns get a sentence (`lookup_claim.py:3-6`), so a missed match costs a true sentence, never a false one.
 - **Recorded limit.** A past-tense lookup inside one of these clauses ("After I've checked the records, I found two entries.") is passed over too. That is the same trade-off `if` already makes. It gets its own named test (section 4, T4) and a DECISIONS bullet, so it is pinned as a choice, not a side effect.
-- **Words not added**, so that real claims stay found: `as` ("As I checked the records, I found two entries."), `since`, `while`. Each starts a past-tense claim more often than a conditional one.
+- **Words not added**, so that real claims stay found: `as` ("As I checked the records, I found two entries."), `since`, `while`. Each can start a past-tense claim.
 - **Window stays 16.** The pattern is anchored at `\s+$` (`:163`), so the window only has to hold the last word or phrase, its trailing whitespace and one character before it for `\b`. Case: "I will tell you as soon as I've searched the logs.". The 16 characters before "I've" are `" you as soon as "`. `\bas\s+soon\s+as\s+$` matches, and `\b` sees the space before "as". "as soon as " is 11 characters, so 5 spare. Widening to 20 would only help when the phrase plus its whitespace runs past 15 characters (for example `as soon as` then a line break and indentation). No reply in the tests or the issue has that shape, and a miss there appends a true sentence. Mutation M3 (section 5) holds the window at least 11.
 
 **Heavier designs rejected:**
@@ -44,7 +44,7 @@ REPLACE:
 #: the lookup in a clause about another time ("how I sound when I've checked my records", BF-1013, #1900). A
 #: past-tense lookup in such a clause ("After I checked the records, I found two") is passed over too, the
 #: trade-off ``if`` already makes: the wording only selects, so a miss costs a true sentence, never a false one.
-#: ``as``, ``since`` and ``while`` are left out: they start real claims more often than not.
+#: ``as``, ``since`` and ``while`` are left out: they can start real claims.
 _NOT_A_CLAIM_BEFORE = re.compile(
     r"(?:\b(?:if|whether|unless|have|had|did|not|never"
     r"|whenever|when|once|after|before|until|till|as\s+soon\s+as)|n" + _APOS + r"t)\s+$",
@@ -174,7 +174,7 @@ REPLACE:
 
 - *Scope.* `_NOT_A_CLAIM_BEFORE` in `cognitive/dm/lookup_claim.py` gains `when`, `whenever`, `once`, `after`, `before`, `until`, `till` and `as soon as`. Contract `prompts/bf-1013-s1-lookup-claim-conditionals.md`.
 - *Rule kept.* AD-1358 S2: the turn's tool record decides; the wording only selects which turns get the sentence, so the sentence stays true of every turn it is appended to.
-- *Recorded limit.* A past-tense lookup in a time clause ("After I've checked the records, I found two entries.") goes undisclosed, the trade-off `if` already makes. A miss costs a true sentence, never a false one. `as`, `since` and `while` are not added because they start real claims.
+- *Recorded limit.* A past-tense lookup in a time clause ("After I've checked the records, I found two entries.") goes undisclosed, the trade-off `if` already makes. A miss costs a true sentence, never a false one. `as`, `since` and `while` are not added because they can start real claims.
 - *Window.* Kept at 16 characters. The pattern is anchored at the end, so only the last word or phrase must fit, and "as soon as " is 11.
 - *Next.* S2 (a reply reporting an earlier turn's lookup) closes #1900.
 

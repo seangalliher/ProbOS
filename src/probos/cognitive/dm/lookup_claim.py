@@ -162,7 +162,7 @@ def _mask_quoted(text: str) -> str:
 #: the lookup in a clause about another time ("how I sound when I've checked my records", BF-1013, #1900). A
 #: past-tense lookup in such a clause ("After I checked the records, I found two") is passed over too, the
 #: trade-off ``if`` already makes: the wording only selects, so a miss costs a true sentence, never a false one.
-#: ``as``, ``since`` and ``while`` are left out: they start real claims more often than not.
+#: ``as``, ``since`` and ``while`` are left out: they can start real claims.
 _NOT_A_CLAIM_BEFORE = re.compile(
     r"(?:\b(?:if|whether|unless|have|had|did|not|never"
     r"|whenever|when|once|after|before|until|till|as\s+soon\s+as)|n" + _APOS + r"t)\s+$",

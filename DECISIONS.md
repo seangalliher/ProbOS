@@ -14,7 +14,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 - *Scope.* `_NOT_A_CLAIM_BEFORE` in `cognitive/dm/lookup_claim.py` gains `when`, `whenever`, `once`, `after`, `before`, `until`, `till` and `as soon as`. Contract `prompts/bf-1013-s1-lookup-claim-conditionals.md`.
 - *Rule kept.* AD-1358 S2: the turn's tool record decides; the wording only selects which turns get the sentence, so the sentence stays true of every turn it is appended to.
-- *Recorded limit.* A past-tense lookup in a time clause ("After I've checked the records, I found two entries.") goes undisclosed, the trade-off `if` already makes. A miss costs a true sentence, never a false one. `as`, `since` and `while` are not added because they start real claims.
+- *Recorded limit.* A past-tense lookup in a time clause ("After I've checked the records, I found two entries.") goes undisclosed, the trade-off `if` already makes. A miss costs a true sentence, never a false one. `as`, `since` and `while` are not added because they can start real claims.
 - *Window.* Kept at 16 characters. The pattern is anchored at the end, so only the last word or phrase must fit, and "as soon as " is 11.
 - *Next.* S2 (a reply reporting an earlier turn's lookup) closes #1900.
 
