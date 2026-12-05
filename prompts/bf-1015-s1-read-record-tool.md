@@ -1,0 +1,1027 @@
+# BF-1015 S1 (#1904 slice 1 of 3): `read_record`, a read-only DM tool that reads one Ship's Records entry whole, in sections
+
+**Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 -- read-only consult (b1015s1), saved by the orchestrator
+**Status:** Ready to build. **Base:** main `4f7096f3` (BF-1013 S2 merged as PR #2060). **Amended by:** the orchestrator, 2026-12-05: the citations were drafted against main `152674fd` plus the S2 candidate `934a839e` and were checked again on `4f7096f3` before the Builder started (see "Re-verified on main `4f7096f3`" below). The S2-dependent ones are listed in their own block.
+**Number:** this is a slice of BF-1015, so no new number is allocated.
+**Dependencies:** BF-1013 S2 (#1900) merged. That makes `LOOKUP_TOOL_IDS` exist (see the S2-dependent block).
+**Estimated tests:** about 30 new, in `tests/test_bf1015_s1_read_record.py`. One existing pin test is edited.
+
+---
+
+## 1. Problem
+
+A crew member in a DM cannot read one of her own Ship's Records entries in full. Live case, 2026-11-28: Ezri asked for `notebooks/Ezri/self-introspection-gap.md`, which is 1,251 characters. Her `oracle_query` calls returned the entry's first characters only, gave no sign that the text was cut, and gave no path. She then said she had no tool to read a notebook in a DM.
+
+- No agentic tool reads a record by path. Every `read_entry(` caller lives outside `src/probos/tools/` (see Absence Verified, A1).
+- `oracle_query` shows no record path. Its entries render as `format_inline()` plus the content (`cognitive/provenance.py:172-178`, `:197-199`; `tools/oracle_query_tool.py:154`). Only the passive perceive renderer prints the path (`cognitive/oracle_service.py:787-788`), and the agentic tool does not use that renderer. Because of this, Anvil's case ("a records search whose result names the path") cannot be met today.
+- `RecordsStore.read_entry(path, reader_id, reader_department="")` (`knowledge/records_store.py:1490-1531`) already applies the access rules that are wanted here: containment through `_safe_path` (`:1887-1898`), classification, the reader scope, and BF-970's owner-only rule for a frontmatter that did not load (`:1514-1519`).
+
+## 2. Solution
+
+Add `read_record` (`src/probos/tools/read_record_tool.py`), a Tool-protocol class shaped like `OracleQueryTool`.
+
+- It reads one entry by its records-relative path through `read_entry`.
+- It also applies the records search's closed rule (`record_is_readable`), which can only narrow what is read.
+- It returns the text after the frontmatter in sections of 4,000 characters. Each section opens with a header that gives its character range, the total, and either the exact next call or the fact that it reaches the end. This is the same shape `read_page` uses (BF-889).
+
+Registration and offer:
+- It is registered beside `oracle_query` under the same flag, the same six departments and the same rank grants.
+- It is offered through the same department and rank gate (`_GATED_TOOL_IDS`).
+- It is routine in the effect table, so BF-1013 S2 counts it as a lookup with no second edit.
+- It is in the plan-mode read set.
+
+`oracle_query` also changes: a records-tier entry now names its path on the line after its provenance marker, so an agent can pass a search result straight to `read_record`.
+
+**Heavier designs rejected:**
+- *A new `read_record_enabled` flag.* It would add a config field, a profile classification and a second switch for one half of one feature. The read is the second half of the records search, so one flag covers both.
+- *Promoting `web_agents._text_section` / `_parse_offset` to a shared module.* That would edit `agents/utility/web_agents.py` for about 20 lines of logic. The tools layer would otherwise import private names from the agents layer. A local copy is kept, with the provenance noted.
+- *Returning the frontmatter too.* That is more surface (types, sizes, control characters) for metadata. The body is the record. This is recorded as a limit.
+- *A line-window reader (SWE-agent style).* `read_page`'s character offsets are what agents already copy back; one paging vocabulary is simpler.
+
+## 3. Decisions
+
+**(a) Tool contract.**
+- Name: `read_record`.
+- Params:
+  - `path`: str, required, 1 to 256 characters.
+  - `offset`: an int of 0 or more, at most 999,999,999. Also accepted: a string of 1 to 9 digits; an integral float; absent, `None` or blank, which mean 0. A bool, a negative number, other strings, lists and so on are refused with `INVALID_OFFSET`.
+  - Any other key is refused by `refuse_undeclared_params`.
+- Section size: `SECTION_CHARS = 4000`.
+- Whole answer: at most `MAX_OUTPUT_CHARS = 5000`. That is below the agentic loop's shipped per-result bound of 6,000 (`config/system.yaml:2468`), so the loop's own `truncate_tool_output` returns the text unchanged (`agentic_loop.py:235`) and never cuts it silently. The tool also stays below the Oracle tool's own 6,000 cap. If an operator sets the bound below 5,000, the loop's elision marker states the cut. It is not silent, and it is recorded as a limit.
+- Headers:
+  - Whole record: `[read_record: characters 0 to N of N of the record at P. This is the whole record.]`
+  - More to come: `... characters a to b of N ... More follows: call read_record again with the same path and offset=b to read the next section.]`
+  - Last section: `... characters a to N of N ... This section reaches the end of the record.]`
+- An empty record answers with an empty-record header when the offset is 0.
+- An offset greater than 0 and at or past the end gets `PAST_END`.
+
+**(b) Reader.**
+- The reader comes from `context["agent_id"]`, which `ToolRegistry.check_and_invoke` stamps (`tools/registry.py:494`). It is resolved by BF-679's `make_reader_identity_resolver` (`oracle_service.py:85-134`) to the agent's callsign and its ontology department, the same pair `oracle_query`'s records tier and `publish_finding` use.
+- The department is never taken from the call or from the context's `department`. Doing so could widen access beyond what the records search allows.
+- An unresolved agent, a resolver that raises, or a malformed answer from the resolver reads as the anonymous reader `("", "")`, which gets ship and fleet documents only.
+- A resolved reader id equal to `captain` (`read_entry`'s unrestricted reader, `records_store.py:106`) also reads as anonymous. No crew member holds that id, so the check fails closed.
+- After `read_entry`, `record_is_readable(frontmatter, scope="fleet", reader_id=..., reader_department=...)` must also pass. This closes `read_entry`'s one looser case, documented at `records_store.py:195-202`: a `department` document with no `department` field is admitted to a reader who has no department.
+
+**(c) Paths.**
+- Accepted form: records-relative, exactly as `read_entry` and the search print it (`notebooks/Ezri/x.md`).
+- Refused before the store is asked, with `INVALID_PATH`:
+  - a non-str, blank, longer than 256, or not `isprintable()`;
+  - containing `\` or `:` (drives, UNC paths, NTFS streams);
+  - starting with `/`;
+  - an empty part, or any part starting with `.` (covers `..`, `.git`, `.shiprecords.yaml`);
+  - a first part of `_archived` in any case;
+  - not ending in `.md` in any case.
+- Missing file, refused by `read_entry`, refused by the post-check, `_safe_path` `ValueError` (a link escaping the repository), or any exception from the read: all return the same `NO_RECORD` text with the same empty metadata. That way the tool is no existence oracle for another agent's private notebook.
+- The dot-part rule matters. `read_entry` reads `.git/logs/HEAD`, which has no frontmatter, as `ship` (`records_store.py:325-326`). Notebook commits are titled `"{callsign} notebook: {topic_slug}"` (`:1035`), so without the rule any crew member could list every private topic.
+
+**(d) Registration and flag.**
+- `_register_read_record_tool` in `startup/communication.py`, called right after `_register_oracle_query_tool` (`:842-846`).
+- It reuses `agentic_tools.oracle_query_enabled` (`config_models/agentic.py:1033`, default False; `config/system.yaml:672` sets it to true). No field is added, so `check_config_profiles.py` and `check_config_facade.py` see nothing new.
+- It needs `records_store`, `registry` and `ontology`, all three in scope at the call site (`:850-852`); if any is missing, it is not registered.
+- Departments and ranks: the same six departments as `oracle_query`, with read from `ensign` upward.
+- Effect tier: ROUTINE. It reads a store on the ship, and `_safe_path` confines it, not the operator read policy, so it is not in `READ_POLICY_TOOL_IDS`.
+- It is added to the plan-mode set, to `_GATED_TOOL_IDS`, and to an offer block beside `oracle_query`.
+- Prompt and self-knowledge texts:
+  - Every `oracle_query` hit in `sub_tasks/analyze.py` (16), `sub_tasks/query.py`, `cognitive_agent.py` and `action_accounting.py:47` belongs to the AD-696 triage `intended_actions` vocabulary, not the agentic tool set.
+  - `ACTION_TAGS` is pinned equal to that vocabulary (`tests/test_bf934_s3_intended_actions_ledger.py:235`), so `read_record` gets **no** entry there. Adding one would break the pin and mean nothing.
+  - The agentic `oracle_query` description is frozen in the AD-1179 golden, so it is **not** edited either.
+  - The agent learns about the path from `read_record`'s own description and from the new path line.
+
+**(e) Census and pin tests.** See Section 6.2. Only `tests/test_ad1356_s2_tool_effect_table.py` needs an edit. The plan-mode census (`test_ad1156_plan_execute_mode.py:936-950`) picks up the new `read_record_ids = ["read_record"]` block through its regex and stays green only if Section 4 adds the id to `PLAN_MODE_TOOL_IDS`.
+
+**(f) Tests.** See Section 6. Real `RecordsStore` on `tmp_path`, the real resolver, the real registry, the real executor.
+
+**(g) Trackers.** See Section 7.
+
+**(h) Anvil's read-before-write.** See Section 8.
+
+**BF-1013 S2 interplay.** `LOOKUP_TOOL_IDS` is `ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS` (`cognitive/dm/earlier_lookup.py:42`), so adding `read_record` to `ROUTINE_TOOL_IDS` makes an earlier turn's `read_record` call count as a lookup for step 4m with no second edit. Test R21 pins it with one assertion. The this-turn guard (`assess_lookup_claim`, `cognitive/dm/lookup_claim.py:191-200`) already abstains on any attempted call, `read_record` included.
+
+---
+
+## Section 1: New file `src/probos/tools/read_record_tool.py`
+
+```python
+"""BF-1015 S1 (#1904): ``read_record``, one Ship's Records entry read whole, by path, in bounded sections.
+
+A crew member in a DM could search Ship's Records (``oracle_query``) but could not read an entry whole: the search shows
+the first characters of each entry, and no agentic tool read a record by path (#1904; Ezri, 2026-11-28).
+
+DD-1 Access is ``RecordsStore.read_entry``'s: its containment (``_safe_path``), classification rules, reader scope and
+BF-970's rule for a frontmatter that did not load apply unchanged. The tool then applies ``record_is_readable`` (BF-679),
+the records search's rule, to the frontmatter it got back. That rule is never looser than ``read_entry`` and closes the
+one case where ``read_entry`` is looser: a ``department`` document with no ``department`` field, read by a reader with no
+department. The tool reads nothing ``read_entry`` refuses.
+
+DD-2 The reader is the calling agent as BF-679's resolver names it: its callsign and ontology department, as
+``oracle_query``'s records tier and ``publish_finding`` resolve it. An agent the resolver cannot name, and one it names
+``captain`` (``read_entry``'s unrestricted reader, which no crew member is), read as the anonymous reader: ship and fleet
+documents only. The department never comes from the call.
+
+DD-3 One answer for no record: a path naming no file, a document the reader may not read, a path ``_safe_path`` refuses
+and a read that raised all get :data:`NO_RECORD`, so the tool does not tell an agent whether another agent's private entry
+exists. A path of the wrong shape is refused before the store is asked (:func:`_record_path`).
+
+DD-4 Bounded and stated, as ``read_page`` (BF-889): the text after the frontmatter comes in sections of
+:data:`SECTION_CHARS`; each answer opens with the characters it holds, the total, and the next call or the end. An answer
+is at most :data:`MAX_OUTPUT_CHARS`, below the agentic loop's shipped per-result bound (6,000), so the loop never cuts it.
+``_parse_offset`` mirrors ``agents/utility/web_agents._parse_offset`` (the tools layer does not import the agents layer).
+
+DD-5 Every string this module authors is checked against ``decomposer._CAPABILITY_GAP_RE`` in the tests.
+
+DD-6 Read-only: ``ToolPermission.READ``; no write path.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from collections.abc import Callable
+from typing import Any
+
+from probos.knowledge.records_store import record_is_readable
+from probos.tools.protocol import ToolResult, ToolType, refuse_undeclared_params
+
+logger = logging.getLogger(__name__)
+
+TOOL_ID = "read_record"
+#: Characters of record text per answer. With the longest header it fits MAX_OUTPUT_CHARS (a test computes it).
+SECTION_CHARS = 4000
+#: An answer at most. Below ``agentic_loop.tool_result_max_chars`` as shipped (6,000; a test reads system.yaml).
+MAX_OUTPUT_CHARS = 5000
+MAX_PATH_CHARS = 256
+_MAX_OFFSET = 999_999_999
+_OFFSET_RE = re.compile(r"[0-9]{1,9}")
+#: ``read_entry``'s unrestricted reader id (``records_store._UNRESTRICTED_READER``; a test holds the two equal).
+_UNRESTRICTED_READER = "captain"
+_ANONYMOUS: tuple[str, str] = ("", "")
+
+ReaderResolver = Callable[[str], tuple[str, str]]
+
+_HEADER_WHOLE = "[read_record: characters 0 to {total} of {total} of the record at {path}. This is the whole record.]"
+_HEADER_MORE = (
+    "[read_record: characters {start} to {end} of {total} of the record at {path}. More follows: call read_record "
+    "again with the same path and offset={end} to read the next section.]"
+)
+_HEADER_END = (
+    "[read_record: characters {start} to {end} of {total} of the record at {path}. This section reaches the end of "
+    "the record.]"
+)
+_HEADER_EMPTY = "[read_record: the record at {path} has no text after its frontmatter (0 characters).]"
+
+NO_RECORD = (
+    "read_record: no record at {path} is open to you. The path is relative to Ship's Records, as an oracle_query "
+    "entry names it (for example notebooks/<callsign>/<topic>.md). Check it, or search with oracle_query."
+)
+INVALID_PATH = (
+    "read_record: path must name one Ship's Records entry relative to the records root: parts joined by /, ending "
+    "in .md, with no ':' and no part that starts with a dot, and nothing under _archived. For example "
+    "notebooks/<callsign>/<topic>.md, as an oracle_query entry names it."
+)
+INVALID_OFFSET = "read_record: offset must be a whole number of 0 or more. Leave it out to read from the start."
+PAST_END = (
+    "read_record: offset={offset} is at or past the end of the record at {path} ({total} characters). Use an "
+    "offset from the last section's header, or leave it out to read from the start."
+)
+
+
+def _record_path(raw: object) -> str | None:
+    """The records-relative path ``raw`` names, or None when its shape is refused (DD-3)."""
+    if type(raw) is not str:
+        return None
+    path = raw.strip()
+    if not path or len(path) > MAX_PATH_CHARS or not path.isprintable():
+        return None
+    if "\\" in path or ":" in path or path.startswith("/"):
+        return None
+    parts = path.split("/")
+    if any(not part or part.startswith(".") for part in parts):
+        return None
+    if parts[0].lower() == "_archived" or not path.lower().endswith(".md"):
+        return None
+    return path
+
+
+def _parse_offset(raw: object) -> int | None:
+    """``offset`` in characters, >= 0; absent or blank is 0; anything else that is not a whole number is None."""
+    if raw is None:
+        return 0
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if 0 <= raw <= _MAX_OFFSET else None
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() and 0 <= raw <= _MAX_OFFSET else None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return 0
+        if _OFFSET_RE.fullmatch(stripped):
+            return int(stripped)
+    return None
+
+
+def _header(path: str, start: int, end: int, total: int) -> str:
+    if total == 0:
+        return _HEADER_EMPTY.format(path=path)
+    if start == 0 and end >= total:
+        return _HEADER_WHOLE.format(path=path, total=total)
+    if end < total:
+        return _HEADER_MORE.format(path=path, start=start, end=end, total=total)
+    return _HEADER_END.format(path=path, start=start, end=end, total=total)
+
+
+def _elapsed(started: float) -> float:
+    return (time.monotonic() - started) * 1000.0
+
+
+class ReadRecordTool:
+    """Read-only, sectioned read of one Ship's Records entry. Satisfies the AD-423a ``Tool`` protocol structurally.
+
+    Constructed with the records store and BF-679's reader resolver (constructor injection), as ``PublishFindingTool``.
+    """
+
+    def __init__(self, *, records_store: Any, reader_resolver: ReaderResolver) -> None:
+        self._records = records_store
+        self._resolve_reader = reader_resolver
+
+    @property
+    def tool_id(self) -> str:
+        return TOOL_ID
+
+    @property
+    def name(self) -> str:
+        return "Read Record"
+
+    @property
+    def tool_type(self) -> ToolType:
+        return ToolType.INFRA_SERVICE
+
+    @property
+    def description(self) -> str:
+        return (
+            "Read one Ship's Records entry whole, by its path relative to the records root, for example "
+            "notebooks/<callsign>/<topic>.md. An oracle_query entry from Ship's Records names its path. Read-only. "
+            f"Text comes back in sections of {SECTION_CHARS:,} characters; each section opens with a line giving the "
+            "characters it holds and the total, and either the call for the next section or that it is the end. "
+            "You read what Ship's Records lets you read: your own entries, your department's, and the ship's."
+        )
+
+    @property
+    def input_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["path"],
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": MAX_PATH_CHARS,
+                    "description": "The entry's path relative to Ship's Records, e.g. notebooks/<callsign>/<topic>.md.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Where to start, in characters of the entry's text; take it from the last header.",
+                },
+            },
+        }
+
+    @property
+    def output_schema(self) -> dict[str, Any]:
+        return {
+            "type": "string",
+            "description": "A header line giving the section's characters and the total, then the section's text.",
+        }
+
+    async def invoke(self, params: dict[str, Any], context: dict[str, Any] | None = None) -> ToolResult:
+        started = time.monotonic()
+        undeclared = refuse_undeclared_params(self, params)
+        if undeclared is not None:
+            return undeclared
+        raw = params if type(params) is dict else {}
+        path = _record_path(raw.get("path"))
+        if path is None:
+            return ToolResult(error=INVALID_PATH, duration_ms=_elapsed(started))
+        offset = _parse_offset(raw.get("offset"))
+        if offset is None:
+            return ToolResult(error=INVALID_OFFSET, duration_ms=_elapsed(started))
+        reader_id, reader_department = self._reader(context)
+        text = await self._readable_text(path, reader_id, reader_department)
+        if text is None:
+            return ToolResult(error=NO_RECORD.format(path=path), duration_ms=_elapsed(started))
+        total = len(text)
+        if offset > 0 and offset >= total:
+            return ToolResult(
+                error=PAST_END.format(offset=offset, path=path, total=total), duration_ms=_elapsed(started),
+            )
+        end = min(offset + SECTION_CHARS, total)
+        header = _header(path, offset, end, total)
+        output = f"{header}\n\n{text[offset:end]}" if total else header
+        return ToolResult(
+            output=output, duration_ms=_elapsed(started), metadata={"start": offset, "end": end, "total": total},
+        )
+
+    def _reader(self, context: Any) -> tuple[str, str]:
+        """DD-2: (reader_id, reader_department) for the calling agent; the anonymous reader when it cannot be named."""
+        agent_id = context.get("agent_id") if type(context) is dict else None
+        if type(agent_id) is not str or not agent_id:
+            return _ANONYMOUS
+        try:
+            resolved = self._resolve_reader(agent_id)
+        except Exception:
+            logger.warning(
+                "BF-1015: records reader resolution raised for agent %s; read_record reads as the anonymous reader",
+                agent_id, exc_info=True,
+            )
+            return _ANONYMOUS
+        if type(resolved) is not tuple or len(resolved) != 2:
+            return _ANONYMOUS
+        reader_id, reader_department = resolved
+        if type(reader_id) is not str or type(reader_department) is not str or not reader_id:
+            return _ANONYMOUS
+        if reader_id == _UNRESTRICTED_READER:
+            logger.warning(
+                "BF-1015: agent %s resolved to the unrestricted records reader; read_record reads as the anonymous "
+                "reader", agent_id,
+            )
+            return _ANONYMOUS
+        return reader_id, reader_department
+
+    async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> str | None:
+        """DD-1, DD-3: the entry's text when this reader may read it, else None (one answer for every refusal)."""
+        try:
+            entry = await self._records.read_entry(path, reader_id, reader_department)
+        except Exception:
+            logger.warning(
+                "BF-1015: read_record could not read %s for reader %r; answered as no record", path, reader_id,
+                exc_info=True,
+            )
+            return None
+        if type(entry) is not dict:
+            return None
+        frontmatter = entry.get("frontmatter")
+        content = entry.get("content")
+        if not isinstance(frontmatter, dict) or type(content) is not str:
+            return None
+        if not record_is_readable(
+            frontmatter, scope="fleet", reader_id=reader_id, reader_department=reader_department,
+        ):
+            return None
+        return content
+```
+
+## Section 2: Registration (`src/probos/startup/communication.py`) and the flag's comments
+
+2a. Insert the registrar between `_register_oracle_query_tool` and `_register_publish_finding_tool`:
+
+SEARCH:
+```python
+        default_permissions={
+            "ensign": "read",
+            "lieutenant": "read",
+            "commander": "read",
+            "senior_officer": "read",
+        },
+    )
+
+
+def _register_publish_finding_tool(
+```
+REPLACE:
+```python
+        default_permissions={
+            "ensign": "read",
+            "lieutenant": "read",
+            "commander": "read",
+            "senior_officer": "read",
+        },
+    )
+
+
+def _register_read_record_tool(
+    *,
+    tool_registry: "ToolRegistry",
+    enabled: bool,
+    records_store: Any,
+    registry: "AgentRegistry",
+    ontology: Any,
+) -> None:
+    """BF-1015 S1 (#1904): register ``read_record`` beside ``oracle_query`` (default-OFF; the same flag).
+
+    The read half of a records search: ``oracle_query`` names a records entry's path and ``read_record`` reads it whole,
+    so one flag offers both. The same six departments and rank grants as ``oracle_query`` (read from ``ensign``
+    upward). The reader resolver is BF-679's
+    :func:`probos.cognitive.oracle_service.make_reader_identity_resolver`, as ``publish_finding`` uses it. Without a
+    records store, an agent registry or an ontology there is nothing to read or no reader to name, so it is skipped.
+    """
+    if (
+        not enabled
+        or records_store is None
+        or registry is None
+        or ontology is None
+        or tool_registry.get("read_record") is not None
+    ):
+        return
+    from probos.cognitive.oracle_service import make_reader_identity_resolver
+    from probos.tools.read_record_tool import ReadRecordTool
+
+    tool_registry.register(
+        ReadRecordTool(
+            records_store=records_store,
+            reader_resolver=make_reader_identity_resolver(registry=registry, ontology=ontology),
+        ),
+        provider="records",
+        tags=["read_record", "records", "knowledge", "read_only"],
+        allowed_departments=("engineering", "science", "medical", "security", "operations", "bridge"),
+        default_permissions={
+            "ensign": "read",
+            "lieutenant": "read",
+            "commander": "read",
+            "senior_officer": "read",
+        },
+    )
+
+
+def _register_publish_finding_tool(
+```
+(The SEARCH anchor also occurs inside `_register_event_log_query_tool`? No. That function grants `"ensign": "none"` (`:75-80`), so the anchor is unique because it ends with the `def _register_publish_finding_tool(` line.)
+
+2b. Call site:
+
+SEARCH:
+```python
+    _register_oracle_query_tool(
+        tool_registry=tool_registry,
+        enabled=config.agentic_tools.oracle_query_enabled,
+        oracle=oracle,
+    )
+```
+REPLACE:
+```python
+    _register_oracle_query_tool(
+        tool_registry=tool_registry,
+        enabled=config.agentic_tools.oracle_query_enabled,
+        oracle=oracle,
+    )
+    _register_read_record_tool(  # BF-1015 S1: the read half of the records search, under the same flag
+        tool_registry=tool_registry,
+        enabled=config.agentic_tools.oracle_query_enabled,
+        records_store=records_store,
+        registry=registry,
+        ontology=ontology,
+    )
+```
+
+2c. `src/probos/config_models/agentic.py:1033`. This changes a comment only; the field is unchanged.
+
+SEARCH: `    oracle_query_enabled: bool = False  # AD-1139`
+REPLACE: `    oracle_query_enabled: bool = False  # AD-1139; also registers read_record (BF-1015 S1)`
+
+2d. `config/system.yaml`. This adds a comment only, with no value change.
+
+SEARCH:
+```yaml
+  # carried inline so results arrive explained rather than just appearing.
+  oracle_query_enabled: true
+```
+REPLACE:
+```yaml
+  # carried inline so results arrive explained rather than just appearing.
+  # BF-1015 S1: the same flag registers read_record, which reads one entry whole by path.
+  oracle_query_enabled: true
+```
+
+## Section 3: The offer and the gate (`src/probos/cognitive/agentic_dispatch.py`)
+
+3a. `_GATED_TOOL_IDS` (`:151-156`):
+
+SEARCH:
+```python
+_GATED_TOOL_IDS = frozenset(
+    {
+        "event_log_query", "oracle_query", "publish_finding",
+        "discover_work_items", "claim_work_item",
+    }
+)
+```
+REPLACE:
+```python
+_GATED_TOOL_IDS = frozenset(
+    {
+        "event_log_query", "oracle_query", "publish_finding",
+        "discover_work_items", "claim_work_item",
+        "read_record",  # BF-1015 S1
+    }
+)
+```
+
+3b. Offer block, after the `oracle_query` block (`:3662-3671`):
+
+SEARCH:
+```python
+        oracle_ids: list[str] = []
+        if registry is not None and registry.get("oracle_query") is not None:
+            if registry.check_permission(
+                agent_id,
+                "oracle_query",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                oracle_ids = ["oracle_query"]
+```
+REPLACE:
+```python
+        oracle_ids: list[str] = []
+        if registry is not None and registry.get("oracle_query") is not None:
+            if registry.check_permission(
+                agent_id,
+                "oracle_query",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                oracle_ids = ["oracle_query"]
+
+        # BF-1015 S1 (#1904): offer the whole-record reader when startup registered it (the oracle_query flag).
+        # Read-only; permission-checked like oracle_query, so a denied agent does not see it.
+        read_record_ids: list[str] = []
+        if registry is not None and registry.get("read_record") is not None:
+            if registry.check_permission(
+                agent_id,
+                "read_record",
+                ToolPermission.READ,
+                agent_department=department,
+                agent_rank=rank,
+            ):
+                read_record_ids = ["read_record"]
+```
+
+3c. The offered list (`:3791`):
+
+SEARCH: `                *search_ids, *delegate_ids, *event_log_ids, *oracle_ids,`
+REPLACE: `                *search_ids, *delegate_ids, *event_log_ids, *oracle_ids, *read_record_ids,`
+
+## Section 4: Effect table and plan-mode set
+
+4a. `src/probos/tools/effect_tiers.py:29-35`:
+
+SEARCH:
+```python
+#: Routine: each reads and stays on the ship. The ten tools agent work called directly before
+#: AD-1356 S2, and three code readers.
+ROUTINE_TOOL_IDS: Final[frozenset[str]] = frozenset({
+    "event_log_query", "oracle_query", "self_query", "search_capabilities", "use_skill",
+    "work_item_status", "read_owned_steps", "recall_artifact", "message_receipts", "load_tools",
+    "codebase_query", "codebase_read_source", "read_file",
+})
+```
+REPLACE:
+```python
+#: Routine: each reads and stays on the ship. The ten tools agent work called directly before
+#: AD-1356 S2, three code readers, and read_record (BF-1015 S1: one Ship's Records entry, through
+#: ``RecordsStore.read_entry``, confined by the store and not by the read policy).
+ROUTINE_TOOL_IDS: Final[frozenset[str]] = frozenset({
+    "event_log_query", "oracle_query", "self_query", "search_capabilities", "use_skill",
+    "work_item_status", "read_owned_steps", "recall_artifact", "message_receipts", "load_tools",
+    "codebase_query", "codebase_read_source", "read_file",
+    "read_record",
+})
+```
+
+4b. `src/probos/cognitive/agent_mode.py:76-83`:
+
+SEARCH:
+```python
+    "recall_artifact",
+    "oracle_query",
+    "self_query",
+```
+REPLACE:
+```python
+    "recall_artifact",
+    "oracle_query",
+    "read_record",  # BF-1015 S1: reads one Ship's Records entry; no write path
+    "self_query",
+```
+
+## Section 5: `oracle_query` names a records entry's path (`src/probos/tools/oracle_query_tool.py`)
+
+5a. Insert the helpers after `_cap_entry`:
+
+SEARCH:
+```python
+    if len(rendered) <= _MAX_ENTRY_CHARS:
+        return rendered
+    keep = _MAX_ENTRY_CHARS - len(_ENTRY_ELISION)
+    return rendered[:keep] + _ENTRY_ELISION
+```
+REPLACE:
+```python
+    if len(rendered) <= _MAX_ENTRY_CHARS:
+        return rendered
+    keep = _MAX_ENTRY_CHARS - len(_ENTRY_ELISION)
+    return rendered[:keep] + _ENTRY_ELISION
+
+
+# BF-1015 S1 (#1904): a records entry names its path on its own line after the provenance marker, so the agent can
+# read the whole entry with read_record. Records tier only; a path that is not a printable str of at most
+# _MAX_PATH_LINE_CHARS characters is left out. The marker line is unchanged.
+_MAX_PATH_LINE_CHARS = 256
+
+
+def _record_path_line(envelope: Any) -> str:
+    """``(record path: <path>)`` for a records-tier envelope that carries a usable path, else ""."""
+    tag = getattr(envelope, "tag", None)
+    if getattr(tag, "source_tier", None) != "records":
+        return ""
+    metadata = getattr(tag, "metadata", None)
+    path = metadata.get("path") if isinstance(metadata, dict) else None
+    if type(path) is not str or not path or len(path) > _MAX_PATH_LINE_CHARS or not path.isprintable():
+        return ""
+    return f"(record path: {path})"
+
+
+def _entry_text(envelope: Any) -> str:
+    """The envelope as ``render()`` gives it, with a records entry's path line after its marker (BF-1015 S1)."""
+    line = _record_path_line(envelope)
+    if not line:
+        return envelope.render()
+    return f"{envelope.tag.format_inline()}\n{line}\n{envelope.content}"
+```
+
+5b. In `_render`:
+
+SEARCH: `        candidate = f"{out}\n{_cap_entry(envelope.render())}\n"`
+REPLACE: `        candidate = f"{out}\n{_cap_entry(_entry_text(envelope))}\n"`
+
+Do NOT edit `OracleQueryTool.description` (frozen in `tests/fixtures/ad1179_tool_definition_golden.json`) or `_ORACLE_DISPOSITION`.
+
+## Section 6: Tests
+
+### 6.1 New file `tests/test_bf1015_s1_read_record.py`
+
+Fixtures:
+- A real `RecordsStore(RecordsConfig(repo_path=str(tmp_path / "ship-records"), auto_commit=False))` with `await store.initialize()`, as `tests/test_bf949_notebook_reader_identity.py:48-51` builds it.
+- A real resolver: `make_reader_identity_resolver(registry=_FakeRegistry([...]), ontology=_FakeOntology({...}))`, with the fakes imported from `tests.test_bf679_oracle_records_reader_identity`. Agents:
+
+| Agent id | Callsign | Type | Department |
+|---|---|---|---|
+| `agent-ezri` | Ezri | counselor | medical |
+| `agent-bravo` | Bravo | engineer | engineering |
+| `agent-zephyr` | Zephyr | scientist | science |
+| `agent-anvil` | Anvil | engineer | engineering |
+| `agent-drift` | Drift | drifter | none (ontology returns None) |
+| `agent-cap` | captain | sentinel | science |
+
+- Import `probos.tools.read_record_tool` inside a helper (not at module top), so the file collects on the unfixed code and each test fails on its own.
+- A body passed to `write_notebook` must have no leading or trailing whitespace, because `_load_document` strips the body (`records_store.py:328`). Each test asserts the premise `read_entry(...)["content"] == body` as the owner.
+
+| # | Test | Asserts |
+|---|---|---|
+| R1 | `test_ezri_reads_her_1251_character_entry_whole_in_one_call` | `notebooks/Ezri/self-introspection-gap.md`, private, body exactly 1,251 chars ending `EZRI-TAIL`. Output == `_HEADER_WHOLE` formatted + `"\n\n"` + body; metadata `{"start": 0, "end": 1251, "total": 1251}`. |
+| R2 | `test_a_long_entry_walks_to_the_end_by_the_offsets_its_headers_give` | Body of 9,500 chars of position-coded text. Follow `offset=(\d+)` from each header: 3 calls, headers MORE, MORE, END with exact numbers 0-4000, 4000-8000, 8000-9500; concatenated sections == body. |
+| R3 | `test_a_digit_string_offset_reads_the_same_section` | `"4000"` and `4000.0` give the same output as `4000`. |
+| R4 | `test_another_agents_private_notebook_answers_as_a_missing_path` | Zephyr reads `notebooks/Bravo/reactor-notes.md` (premise: Bravo reads it, and it holds a secret) and `notebooks/Bravo/absent.md`. Each error == `NO_RECORD.format(path=...)`; metadata == `{}`; the secret is in no output, error or log record. |
+| R5 | `test_a_department_document_is_refused_to_another_department` | `write_entry(author="Carol", path="reports/eng-brief.md", classification="department", department="engineering")`: Bravo (engineering) reads it; Zephyr (science) gets `NO_RECORD`. Also: Zephyr's context carries `department="engineering"` and is still refused (the department comes only from the resolver). |
+| R6 | `test_a_reader_with_no_department_gets_no_department_document_without_a_department_field` | `reports/loose.md`, classification department, no department field. Premise: `read_entry("reports/loose.md", "Drift", "")` returns it. `read_record` as `agent-drift` gets `NO_RECORD`. |
+| R7 | `test_an_unparsed_frontmatter_is_private_to_its_owner` | Raw file `notebooks/Bravo/broken.md` with frontmatter `key: [unclosed`. Premise: `records_store._load_document(raw)[2] is True`. Zephyr gets `NO_RECORD`; Bravo reads the body whole. |
+| R8 | `test_an_agent_resolved_to_the_unrestricted_reader_reads_as_anonymous` | `agent-cap` (resolves to `captain`): Bravo's private notebook gets `NO_RECORD`; a `ship` report is read. WARNING logged. |
+| R9 | `test_an_unresolvable_caller_reads_as_anonymous` | Context `None`, `{}`, `{"agent_id": ""}`, an unknown id, a resolver that raises, and one returning `"x"` or `("a", None)`: Ezri's private entry gets `NO_RECORD` and a ship report is read. |
+| R10 | `test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked` | Counting wrapper store. Each of `""`, `"  "`, `"/etc/passwd"`, `"C:/Windows/win.ini"`, `"\\\\srv\\share\\x.md"`, `"notebooks\\Ezri\\x.md"`, `"../out.md"`, `"notebooks/../../x.md"`, `"./notebooks/x.md"`, `".git/logs/HEAD"`, `"notebooks/.drafts/x.md"` (that file exists, with no frontmatter), `"_archived/notebooks/Ezri/x.md"`, `"_ARCHIVED/x.md"`, `"notebooks/Ezri/x.yaml"`, `"notebooks/Ezri/x.md:s"`, `"notebooks//x.md"`, `"notebooks/Ezri/"`, `"a"*253+".md"` (257 chars), `"notebooks/Ezri/x\n.md"`, `42`, `None`, `["notebooks/x.md"]`, missing key: error == `INVALID_PATH`, and `read_entry` call count == 0. A valid 256-char path is asked of the store. |
+| R11 | `test_a_read_that_raises_answers_as_no_record` | A store whose `read_entry` raises `OSError`, `ValueError` or `UnicodeDecodeError`, and a real store where `notebooks/Ezri/dir.md` is a directory: `NO_RECORD`, no exception, and a WARNING containing `BF-1015`. |
+| R12 | `test_bad_offsets_are_refused_and_past_the_end_is_stated` | `-1`, `True`, `1.5`, `"abc"`, `"-5"`, `"1e3"`, `[4000]`, `10**10`, `float("inf")` give `INVALID_OFFSET`. On Ezri's entry, `1251` and `5000` give `PAST_END` with total 1251. On an empty-body entry, offset 0 gives the `_HEADER_EMPTY` output and offset 1 gives `PAST_END`. |
+| R13 | `test_an_undeclared_parameter_is_refused` | `{"path": ..., "limit": 10}` returns `refuse_undeclared_params`'s error and the store is not asked. |
+| R14 | `test_every_answer_fits_the_loops_bound_untouched` | `yaml.safe_load(config/system.yaml)["agentic_loop"]["tool_result_max_chars"] >= MAX_OUTPUT_CHARS`. The longest header (`_HEADER_MORE` with a 256-char path and 9-digit numbers) + 2 + `SECTION_CHARS` <= `MAX_OUTPUT_CHARS`. A real MORE section at a 256-char path has `len <= MAX_OUTPUT_CHARS`, and `truncate_tool_output(out, max_chars=6000) is out`. |
+| R15 | `test_authored_strings_do_not_read_as_a_capability_gap` | Every header, error, description and schema description, formatted with a sample path, has `_CAPABILITY_GAP_RE.search(...) is None`. |
+| R16 | `test_registration_needs_the_flag_a_store_a_registry_and_an_ontology` | Real `ToolRegistry` plus `ToolPermissionStore`. `enabled=False`, and each of `records_store` / `registry` / `ontology` set to None, leave `get("read_record") is None`. Enabled with all three: registered once (a second call is a no-op); `check_permission(..., READ)` is True for the six departments x four ranks and False for `hospitality`. `AgenticToolsConfig().oracle_query_enabled is False`. |
+| R17 | `test_the_loop_offers_read_record_and_the_entry_reaches_the_next_turn` | `WorkItemAgenticExecutor` with `_agentic_runtime` (from `tests.test_ad1139_oracle_query_tool`) and a scripted LLM that calls `read_record` with Ezri's path, as `agent-ezri`, department medical, rank ensign. `"read_record"` is in the offered names; `EZRI-TAIL` is in `llm.requests[1].prompt`; `denied_tools == []`. This test crosses the seam. |
+| R18 | `test_a_captain_grant_does_not_route_around_the_department_gate` | As `test_ad1139...:694-725`, with a grant of `read_record` to `civilian-1` in `hospitality`: `llm.requests[0].tools == []`. |
+| R19 | `test_oracle_query_names_a_records_entrys_path_on_its_own_line` | `OracleQueryTool` over a scripted Oracle. A records result with `metadata={"path": "notebooks/Ezri/x.md"}` renders the marker line unchanged, then `(record path: notebooks/Ezri/x.md)`, then the content. An archive result with a `path` key gets no line. A records path that is non-str, `""`, 257 chars, or holds `\n` gets no line. `_entry_text(e).replace(line + "\n", "", 1) == e.render()`. |
+| R20 | `test_anvil_finds_his_entry_by_search_and_reads_it_whole_in_the_same_turn` | Real `RecordsStore` holding Anvil's 2,000-char private notebook about `plasma conduit resonance`, ending `ANVIL-TAIL`. Real `OracleService(records_store=store, reader_identity_resolver=resolver)` (`test_bf679...:156-168`). `OracleQueryTool(...).invoke({"query": "plasma conduit resonance", "kind": "records"}, {"agent_id": "agent-anvil"})`: premise `ANVIL-TAIL` not in the output; parse `(record path: (\S+))`; `read_record` with that path, same context, returns the whole body including `ANVIL-TAIL`. |
+| R21 | `test_read_record_is_a_routine_lookup_and_a_plan_mode_read` | `tool_tier("read_record", reads_confined=False) == TIER_ROUTINE`; `"read_record"` is in `PLAN_MODE_TOOL_IDS`, `_GATED_TOOL_IDS` and `LOOKUP_TOOL_IDS` (imported inside the test from `probos.cognitive.dm.earlier_lookup`). |
+| R22 | `test_the_unrestricted_reader_id_matches_the_store` | `read_record_tool._UNRESTRICTED_READER == records_store._UNRESTRICTED_READER`. |
+
+**B1, on the unfixed code:**
+- R1-R18 and R20-R22 fail with `ModuleNotFoundError: probos.tools.read_record_tool`, raised from the in-test import.
+- R19 fails its assertion: no path line.
+- The edited ET1 (6.2) fails its assertion.
+- R6's and R7's premises pass on the base. Their refusals are what fail.
+
+**Mutation table.** The Builder runs it once, against the final tree, and records it as the campaign of record: the base sha and the sha256 of each of the 5 source files. Every mutant must be killed by the named test.
+
+| M | Mutant | Killed by |
+|---|---|---|
+| M1 | Delete the `record_is_readable` post-check | R6 |
+| M2 | Delete the `_UNRESTRICTED_READER` branch | R8 |
+| M3 | Take `reader_department` from `context["department"]` | R5 (second half) |
+| M4 | Return a distinct error when `read_entry` returns None | R4 |
+| M5 | Remove the `try` around `read_entry` | R11 |
+| M6 | Drop the dot-part rule | R10 (`.drafts`) |
+| M7 | Drop the `_archived` rule | R10 |
+| M8 | `end = min(offset + SECTION_CHARS - 1, total)` | R2 |
+| M9 | Header next offset `end + 1` | R2 |
+| M10 | `offset > total` instead of `>=` | R12 |
+| M11 | Clamp negative offsets to 0 | R12 |
+| M12 | Accept bool as int | R12 |
+| M13 | `SECTION_CHARS = 8000` | R14 |
+| M14 | Remove `read_record` from `ROUTINE_TOOL_IDS` | R21, ET1 |
+| M15 | Remove it from `PLAN_MODE_TOOL_IDS` | R21, `test_ad1156...:936` |
+| M16 | Remove it from `_GATED_TOOL_IDS` | R18, R21 |
+| M17 | Path line for any tier | R19 |
+| M18 | Path appended to the marker line | R19, `test_bf950...:_entry_marker` users |
+| M19 | Registrar ignores `enabled` | R16 |
+
+### 6.2 Edits to existing tests
+
+- `tests/test_ad1356_s2_tool_effect_table.py`:
+  - Add `RECORD_READER = frozenset({"read_record"})  # BF-1015 S1` after `BEFORE_S2` (`:40-43`).
+  - `:98`: `assert ROUTINE_TOOL_IDS == BEFORE_S2 | CODE_READERS | RECORD_READER`.
+  - `:102`: `assert routine_tool_ids(reads_confined=False) == BEFORE_S2 | {"codebase_query"} | RECORD_READER`.
+  - In the ET1 docstring, replace "and three code readers;" with "three code readers and read_record (BF-1015 S1);".
+  - ET2 (`:122`) holds unchanged once Section 4b lands.
+- No other test file is edited. These still hold, checked by search:
+  - `test_ad1156_plan_execute_mode.py:948` (the census reads the new offer block, and the id is in `PLAN_MODE_TOOL_IDS`);
+  - `test_ad1347_s3_execution.py:587-588`;
+  - `test_ad1356_s4_who_decides.py:106-109`;
+  - `test_ad1140_publish_finding.py:1115-1116` (subset);
+  - `test_ad1378_s0_synth_tool.py:380-381` and `test_ad1378_s1_hearing_tool.py:1254` (they assert their own ids are absent);
+  - `test_bf1013_s2_earlier_turn_lookup.py:217` (an equality of sets, unchanged);
+  - `test_ad1179_tool_schema_golden.py:48-75` (a fixed set that lists none of the tools added after it, for example `message_receipts`).
+
+### 6.3 Builder commands (PowerShell, from the worktree root)
+
+```
+$env:PYTHONPATH = (Join-Path (Get-Location) 'src')
+d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1015_s1_read_record.py -v -n 0
+d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1356_s2_tool_effect_table.py tests/test_ad1356_s4_who_decides.py tests/test_ad1156_plan_execute_mode.py tests/test_ad1347_s3_execution.py tests/test_ad1139_oracle_query_tool.py tests/test_bf950_oracle_result_age.py tests/test_ad1141_crew_loop_sigma.py tests/test_ad1341_s2_inherited_label.py tests/test_bf679_oracle_records_reader_identity.py tests/test_ad1140_publish_finding.py tests/test_ad1153_browser_agentic_loop.py tests/test_ad1179_tool_schema_golden.py tests/test_bf1013_s2_earlier_turn_lookup.py tests/test_bf934_s3_intended_actions_ledger.py -q -n 0
+```
+- Print no environment variable other than this one.
+- Run no broad gate.
+- Do not commit.
+
+## Section 7: Trackers
+
+- **PROGRESS.md**, a new head at the top. The first 120 characters must not contain shipped, closed, landed or staged.
+  ```
+  **BF-1015 S1 (<date>), #1904 -- open, slice 1 of 3: a crew member can read one Ship's Records entry whole with read_record.**
+  - **The change.** A read-only agentic tool, `read_record` (`tools/read_record_tool.py`), reads one entry by its records-relative path through `RecordsStore.read_entry`, in sections of 4,000 characters. Each section opens with its range, the total and the next call. It is registered beside `oracle_query` under the same flag, departments and rank grants. It is routine in the effect table, so BF-1013 S2 counts it as a lookup, and it is in the plan-mode read set. `oracle_query` now names a records entry's path on the line after its marker.
+  - **Access.** `read_entry`'s checks, plus the records search's closed rule for a department document with no department field. A missing path and a refused one get the same answer. The reader is the agent's callsign and ontology department; an agent that cannot be resolved reads as the anonymous reader.
+  - **Recorded limits.** The frontmatter is not shown. Paths under `_archived` or a dot-directory, and non-`.md` files, are refused. A record that changes between section reads shifts its offsets. A loop bound set below 5,000 characters cuts a section, with the loop's marker.
+  - **Next.** S2: cut notices on the records search. S3: finishing a paged read. Contract `prompts/bf-1015-s1-read-record-tool.md`.
+  ```
+- **DECISIONS.md**, at the top of Era V, above `### #1900 S2`:
+  ```
+  ### #1904 S1 -- BF-1015: read_record reads one Ship's Records entry whole, by path, in sections (<date>, #1904)
+
+  - *Scope.* `tools/read_record_tool.py`; its registrar in `startup/communication.py`; the offer, `_GATED_TOOL_IDS`, `ROUTINE_TOOL_IDS` and `PLAN_MODE_TOOL_IDS`; `oracle_query`'s records path line. Contract `prompts/bf-1015-s1-read-record-tool.md`.
+  - *Access.* The tool reads only through `read_entry`, then applies `record_is_readable` at fleet scope, which can only narrow. The reader comes from BF-679's resolver, never from the call. Every refusal, a read that raised included, gets one answer, so the tool reveals no other agent's entries.
+  - *Path shape.* Relative, `/`-joined, `.md`, no `:`, no dot part, not under `_archived`. `read_entry` reads `.git/logs/HEAD` as a ship document, and its commit subjects name private notebook topics.
+  - *Flag.* `agentic_tools.oracle_query_enabled` registers both tools. The read is the second half of the search.
+  - *Section.* 4,000 characters; an answer is at most 5,000, under the loop's shipped 6,000 bound, so the loop never cuts it.
+  - *Lookup.* Routine, so `LOOKUP_TOOL_IDS` (BF-1013 S2) counts it with no second edit. No `ACTION_TAGS` entry: that set is the triage vocabulary.
+  - *Deferred.* Anvil's read-before-write goes to AD-550's owner (contract Section 8).
+  ```
+- **Commit subject** (the orchestrator commits): `#1904 S1: read_record reads one Ship's Records entry whole, in sections`.
+- **PR title**: `#1904 S1: read_record, a DM tool that reads one Ship's Records entry whole`.
+- No AD- or BF- token in any subject or title. ASCII only.
+- **Ledger pair**: run `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py` (not `--online`) after the tracker edits. The expected diff:
+  - `docs/development/ad-ledger-snapshot.json` changes its `git` header (`captured_at`, `head`, `subject_count`) only, with no BF-1015 token;
+  - `docs/development/open-ads-report.md` gains BF-1015 among the allocated-open rows ("a tracker head marks it open");
+  - no other row changes state.
+
+  If BF-1015 shows as shipped, a tracker head carries a shipping word or a BF token leads the DECISIONS heading. Fix the text, not the generator.
+- **roadmap.md**: no row. Neither BF-1013 slice added one; the issue is the tracker.
+
+**Window.**
+- Only one lane's frozen broad gate runs at a time. The gate lock is shared by every lane that is a worktree of `D:\ProbOS` (`docs/development/nightly-gate.md:8`).
+- No broad gate starts in a nightly window. The nightly run stage holds or waits on that lock from its start until 05:00 local (`nightly-gate.md:7-8`).
+- The orchestrator runs `scripts/run_test_gate.py --preflight-only` and the receipted broad gate. The Builder runs focused tests only.
+
+## Section 8: Note for AD-550's owner (Anvil's read-before-write, deferred; no design)
+
+Anvil (2026-11-28) proposed that a write to an existing notebook entry first shows the writer the entry's current content, so that the writer revises it rather than overwriting it blind. S1 makes the read possible: `read_record` reads an agent's own entry whole. It changes no write path. Whether a notebook write (the `[NOTEBOOK]` path through `write_notebook`, and AD-550's similarity and dedup gate in `check_notebook_similarity`) should require or offer that read first is for AD-550's owner to decide.
+
+## What This Does NOT Change
+
+- `RecordsStore.read_entry`, `record_is_readable`, `_safe_path`, BF-970's unparsed gate and the records search are all unchanged.
+- The 200-character records snippet and its missing notice: that is S2 (Fixes 1 and 3).
+- `[READ_NOTEBOOK]`'s 500-character cap and `read_page`'s first-section stop: that is S3.
+- The HTTP route `routers/records.py:100` (`read_record`, the Captain's and HXI's GET) is untouched. Its name and the tool id coincide; they do not collide, because route functions are not tool ids.
+- `ACTION_TAGS`, the AD-696 `oracle_query` intended action, `oracle_query`'s description and disposition, and `PARALLEL_SAFE_TOOL_IDS` are unchanged.
+- No config field is added, and no event type.
+- `cognitive/dm/earlier_lookup.py`, `lookup_claim.py` and `reply_pipeline.py` are unchanged.
+
+## Acceptance Criteria
+
+1. Ezri, in a DM, reads `notebooks/Ezri/self-introspection-gap.md` whole in one `read_record` call, with a header that says it is the whole record (R1, R17).
+2. Another agent's private notebook gets the same answer as a missing path (R4). Department, unparsed-frontmatter and no-department cases are refused as specified (R5-R7).
+3. An agent finds its entry through `oracle_query` (whose result names the path) and reads it whole in the same turn (R20).
+4. Every section states its range and total, and the next call or the end. No answer exceeds 5,000 characters (R2, R14).
+5. `read_record` is routine, a plan-mode read, gated, and in `LOOKUP_TOOL_IDS` (R21).
+6. The tool is not registered when the flag is off or no store, registry or ontology is wired (R16).
+7. B1 holds, every mutant in 6.1 is killed, and the focused commands in 6.3 pass.
+8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## Verified Against Codebase (2026-12-05)
+
+Main `152674fd`. Files that S2 does not touch are identical in the S2 candidate `934a839e` (`git diff 152674fd HEAD --stat` lists 8 files, none below except the S2 block).
+
+```
+src/probos/tools/oracle_query_tool.py
+  72-73: _MAX_ENTRY_CHARS = 1200 / _MAX_OUTPUT_CHARS = 6000
+  125:   def _cap_entry(rendered: str) -> str:
+  132-135: if len(rendered) <= _MAX_ENTRY_CHARS: ... return rendered[:keep] + _ENTRY_ELISION
+  154:   candidate = f"{out}\n{_cap_entry(envelope.render())}\n"
+  368-372: truncate_tool_output(text, max_chars=_MAX_OUTPUT_CHARS)
+src/probos/cognitive/provenance.py
+  166-178: def format_inline(self) -> str: ... marker = f"[source:{self.source_tier} relevance:..."
+  197-199: def render(self) -> str: return f"{self.tag.format_inline()}\n{self.content}"
+src/probos/cognitive/oracle_service.py
+  85:   def make_reader_identity_resolver(
+  123:  callsign = getattr(agent, "callsign", "") or agent_type
+  129:  resolved = ontology.get_agent_department(agent_type)
+  787-788: if "path" in r.metadata and r.metadata["path"]: meta_parts.append(r.metadata["path"])   (passive renderer)
+  1106-1112: source_tier="records", ... metadata={"path": r.get("path", ""), ...}
+  1157-1158: metadata={"path": metadata.get("path", ""), ...}
+src/probos/knowledge/records_store.py
+  44-54:  _SUBDIRS (... "bills", "consultations", "_archived")
+  73-78:  _CLASSIFICATION_LEVELS private 0, department 1, ship 2, fleet 3
+  106:    _UNRESTRICTED_READER = "captain"
+  153:    def record_is_readable(
+  195-202: One deliberate departure from ``read_entry``: a ``department`` record that carries no ``department`` ...
+  221-224: return bool(reader_department) and reader_department == frontmatter.get("department", "")
+  325-326: if block is None: return {}, raw, False
+  328:    return frontmatter, rest.strip(), unparsed
+  450:    if rel_path.startswith("_archived/"):
+  1029:   path = f"notebooks/{callsign}/{topic_slug}.md"
+  1035:   message=f"{callsign} notebook: {topic_slug}",
+  1490-1495: async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> dict | None:
+  1505:   file_path = self._safe_path(path)
+  1509:   raw = file_path.read_text(encoding="utf-8")
+  1527:   if doc_class == "department" and reader_department != doc_dept and reader_id != doc_author:
+  1531:   return {"frontmatter": frontmatter, "content": content, "path": path}
+  1887-1898: def _safe_path ... raise ValueError(f"Path traversal denied: {user_path!r}")
+src/probos/startup/communication.py
+  29:     from probos.substrate.registry import AgentRegistry
+  84-129: def _register_oracle_query_tool( ... six departments ... "ensign": "read" ...
+  132:    def _register_publish_finding_tool(
+  173:    from probos.cognitive.oracle_service import make_reader_identity_resolver
+  842-846: _register_oracle_query_tool(tool_registry=..., enabled=config.agentic_tools.oracle_query_enabled, oracle=oracle,)
+  850-852: records_store=records_store, registry=registry, ontology=ontology,
+src/probos/config_models/agentic.py
+  1033:   oracle_query_enabled: bool = False  # AD-1139
+config/system.yaml
+  669-672: # AD-1139: agents can READ ... oracle_query_enabled: true
+  2446:   agentic_loop:
+  2468:   tool_result_max_chars: 6000
+src/probos/config.py
+  3030-3032: tool_result_max_chars: int = Field(default=0, ge=0,
+src/probos/cognitive/swe_harness/agentic_loop.py
+  211:    def truncate_tool_output(
+  235-236: if max_chars <= 0 or len(text) <= max_chars: return text
+src/probos/cognitive/agentic_dispatch.py
+  151-156: _GATED_TOOL_IDS = frozenset({"event_log_query", "oracle_query", "publish_finding", ...})
+  3662-3671: oracle_ids ... registry.check_permission(agent_id, "oracle_query", ToolPermission.READ, ...)
+  3787-3797: tool_ids = list(dict.fromkeys([... *event_log_ids, *oracle_ids, ...]))
+  4230-4236: _context.update({"agent_id": agent_id, "department": department, "rank": rank, ...})
+src/probos/tools/registry.py
+  362:    async def check_and_invoke(
+  494:    ctx["agent_id"] = agent_id
+src/probos/tools/protocol.py
+  81-91:  class ToolResult: output / error / duration_ms / metadata
+  196:    def refuse_undeclared_params(tool: Any, params: Any) -> ToolResult | None:
+src/probos/tools/effect_tiers.py
+  29-35:  ROUTINE_TOOL_IDS ... "codebase_query", "codebase_read_source", "read_file",
+  39:     READ_POLICY_TOOL_IDS = frozenset({"codebase_read_source", "read_file"})
+  47:     def tool_tier(tool_id: object, *, reads_confined: bool) -> str:
+src/probos/cognitive/agent_mode.py
+  68-83:  PLAN_MODE_TOOL_IDS ... "recall_artifact", "oracle_query", "self_query", ...
+src/probos/agents/utility/web_agents.py
+  121:    _SECTION_CHARS = 8000
+  139-147: _SECTION_HEADER_MORE / _SECTION_HEADER_END
+  218-242: def _parse_offset(raw: object) -> int | None:
+  709-715: if offset >= len(text): ... "is at or past the end of the page text"
+src/probos/cognitive/action_accounting.py
+  36-49:  ACTION_TAGS ... "oracle_query": ActionTag(how="a lookup run between triage and COMPOSE (AD-696)"),
+src/probos/cognitive/dm/lookup_claim.py
+  191-200: def assess_lookup_claim ... if type(invocations) is not ToolInvocations or invocations.attempted or invocations.succeeded: return None
+src/probos/cognitive/decomposer.py
+  52-59:  _CAPABILITY_GAP_RE = re.compile(
+src/probos/routers/records.py
+  100:    async def read_record(          (HTTP route; not a tool id)
+  136-145: entry = await store.read_entry(path, reader_id=reader) ... "Not found or access denied"
+tests/test_ad1356_s2_tool_effect_table.py   40-43 BEFORE_S2; 98; 102; 122
+tests/test_ad1156_plan_execute_mode.py      81-84 _WITHHELD; 936-950 census (regex r'_ids = \["([a-z_]+)"\]')
+tests/test_ad1347_s3_execution.py           587-588
+tests/test_ad1356_s4_who_decides.py         105-109
+tests/test_ad1140_publish_finding.py        1115-1116
+tests/test_ad1139_oracle_query_tool.py      56-59 marker regex; 86-117 _ScriptedLLM/_NoToolLLM; 231-256 _agentic_runtime; 694-725; 729-761
+tests/test_bf950_oracle_result_age.py       55-59 _entry_marker (first line after "\n[source:")
+tests/test_bf679_oracle_records_reader_identity.py  115-143 fakes; 156-168 _oracle(...)
+tests/test_bf949_notebook_reader_identity.py        48-51 _store
+tests/test_ad1179_tool_schema_golden.py     48-75 EXPECTED_TOOL_IDS
+tests/test_bf934_s3_intended_actions_ledger.py      235 assert offered == set(accounting.ACTION_TAGS) ...
+scripts/gen_ad_ledger.py   130-131 status regexes; 207-220 DECISIONS heading must start with AD-/BF- after markup to count
+docs/development/nightly-gate.md   7-8 launcher at 01:00; run stage waits on the shared gate lock until 05:00
+```
+
+### S2-dependent citations (check these again on the new main; S2 = BF-1013 S2, #1900)
+
+```
+src/probos/cognitive/dm/earlier_lookup.py
+  33:  from probos.tools.effect_tiers import ELEVATED_TOOL_IDS, ROUTINE_TOOL_IDS
+  42:  LOOKUP_TOOL_IDS: frozenset[str] = ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS
+  51-56: _lookup_in_trace: for name in analyse_trace(entries).tools_used: if name in LOOKUP_TOOL_IDS
+src/probos/cognitive/dm/reply_pipeline.py
+  2511-2517: earlier = await earlier_turn_lookup(...); if earlier is None: suffix += LOOKUP_DISCLOSURE
+tests/test_bf1013_s2_earlier_turn_lookup.py
+  217: assert LOOKUP_TOOL_IDS == ROUTINE_TOOL_IDS | ELEVATED_TOOL_IDS
+```
+
+If S2 is parked instead of merged:
+- `earlier_lookup.py` does not exist, R21's `LOOKUP_TOOL_IDS` assertion must be removed, and the premise "a tool added to the effect table counts as a lookup with no second edit" no longer holds.
+- `read_record` would still count for the this-turn guard (`lookup_claim.py:195`, main), but not for an earlier turn.
+- Re-decide before building.
+
+## Re-verified on main `4f7096f3` (2026-12-05, the orchestrator)
+
+BF-1013 S2 merged as PR #2060 (merge `4f7096f3`, tree `0f889ee8`). Run on that tree before the Builder starts:
+
+- `git diff --name-only 934a839e 4f7096f3` (the consult's tree to the new main): 66 paths. 59 are under `ui/`, 2 are the ledger pair, 2 are under `prompts/`, 1 is `src/probos/audio/tts/kokoro_backend.py` (one docstring line), and `PROGRESS.md` and `DECISIONS.md` hold the S2 and AD-738f S2b entries. No source or test file this contract cites changed.
+- A check script read the contract's own code blocks against the base tree: all 11 SEARCH/REPLACE blocks of Sections 2 to 5 match exactly once in their files at `4f7096f3` and apply in order; every edited `.py` file compiles; `config/system.yaml` loads and `agentic_tools.oracle_query_enabled` is true; Section 1's code block parses (270 lines).
+- The S2-dependent block above holds at the same lines: `earlier_lookup.py:33`, `:42`, `:51-56`; `reply_pipeline.py:2511-2517`; `tests/test_bf1013_s2_earlier_turn_lookup.py:217`.
+- Trackers (Section 7): `PROGRESS.md` line 3 is the BF-1013 S2 head, so the new head goes above it; `DECISIONS.md` line 13 is `### #1900 S2`, the first entry of Era V, so the new entry goes above it.
+- Consumers of the effect table, by `Grep "ROUTINE_TOOL_IDS|routine_tool_ids|direct_tool_ids|ELEVATED_TOOL_IDS|tool_tier\("` over `src/`: `tools/effect_tiers.py` (the table), `cognitive/dm/earlier_lookup.py` (BF-1013 S2) and `agent_work_runner.py:632`. The last one passes `direct_tool_ids(...)` to `ToolCallConfinement`, so with the default settings (routine tier `auto`) an agent-work run that is offered `read_record` calls it directly, as it does `oracle_query`. The offer is the same machinery for both: `WorkItemAgenticExecutor` and the offer block are in `agentic_dispatch.py` (`:2534`, `:3662-3791`). ET1 pins the table's routine set, which `direct_tool_ids` derives from.
+- The `"oracle_query"` literals in `src/`, by `Grep`: `action_accounting.py:47` and `cognitive_agent.py:6564` (the AD-696 triage vocabulary, excluded by Section 3(d)), and the sites Sections 2 to 4 edit (`agentic_dispatch.py:153`, `:3663-3671`; `agent_mode.py:78`; `startup/communication.py:101`, `:110`; `effect_tiers.py:32`). None other.
+
+## Absence Verified (2026-12-05)
+
+```
+A1 CLAIM: no agentic tool reads a Ship's Records entry by path
+   RUN:   Grep "\.read_entry\(" src/probos
+   FOUND: commands_gap.py:60, diagnostic_context.py:414, backlinks.py:273, archive_promotion.py:315,372, semantic.py:767,
+          dreaming.py:983,1130, proactive.py:2929,3011,4029, recreation/history.py:198, violin/practice_record.py:547,580,
+          routers/gaps.py:30, routers/records.py:136
+   HOLDS: yes -- none under src/probos/tools/
+A2 CLAIM: no tool id "read_record" exists
+   RUN:   Grep "read_record" src/probos ; tests
+   FOUND: routers/records.py:100 (HTTP route fn), diagnostic_context.py:406 (_read_record_excerpt), violin/lesson.py:509
+          (_read_record), records_git_reading (read_records_git); tests/test_ad1145_provo_projection.py (route)
+   HOLDS: yes -- no tool, registry or effect-table id
+A3 CLAIM: oracle_query's output names no record path
+   RUN:   Read provenance.py:166-199, oracle_query_tool.py:138-167
+   FOUND: render() = format_inline() + "\n" + content; format_inline carries tier, relevance, age only
+   HOLDS: yes -- only the passive renderer (oracle_service.py:787-788) prints a path
+A4 CLAIM: no test enumerates read_entry callers or holds an exact registered-tool count that a new registrar breaks
+   RUN:   Grep "READ_ENTRY|read_entry_callers|\"read_entry\"" tests ; Grep "_register_oracle_query_tool|_register_publish_finding_tool" tests
+   FOUND: test_bf966 (_PATHS names the method), test_ad1358_s1 / test_bf932 (spies); registrar users: sigma_rig, ad1139,
+          ad1140, ad1141, ad1341_s2 -- each calls the registrars it needs and never _register_read_record_tool
+   HOLDS: yes
+A5 CLAIM: ACTION_TAGS needs no read_record entry
+   RUN:   Grep "ACTION_TAGS" tests
+   FOUND: test_bf934_s3_intended_actions_ledger.py:235 pins set(accounting.ACTION_TAGS) to the analyze prompts' tags
+   HOLDS: yes -- read_record is not a triage tag
+A6 CLAIM: no BF-1013 / BF-1015 roadmap row exists
+   RUN:   Grep "BF-1013" docs/development ; Grep "BF-1015" PROGRESS.md DECISIONS.md docs/development/*
+   FOUND: open-ads-report.md:308 (BF-1013 only); no BF-1015 anywhere
+   HOLDS: yes
+A7 CLAIM: no admission census test covers a read-only records tool
+   RUN:   Glob tests/*census*.py ; Grep "oracle_query|records_store|tools/" in them
+   FOUND: test_ad1346_admission_file_write_census.py:61 (_RECORDS, writes only)
+   HOLDS: yes
+```
+
+## Prior Art and Blind Spots
+
+**Internal.**
+- BF-889 `read_page` sections (`web_agents.py:117-242`): **absorbed**. Same header shape and offset semantics, so agents copy `offset=` back the same way.
+- AD-1361 (`prompts/ad-1361-tool-results-state-the-whole-and-refusals-name-the-next-action.md`): **absorbed**. Every section states the whole, and every refusal names the next action.
+- BF-679 resolver and `record_is_readable`: **absorbed** (DD-1, DD-2).
+- `routers/records.py:136-145` "Not found or access denied": **absorbed** as one answer for missing or denied.
+- AD-725 `dm_targeted_lookup` (one-shot search): **considered**. It is the non-agentic path and stays untouched.
+
+**External.** Date used: 2026-12-05; one bounded search.
+- MCP reference filesystem server `read_text_file` (`path` plus `head` or `tail`; whole file otherwise): **adapted**. A whole read by default is kept, but character sections replace head and tail, because the loop bounds by characters and the middle of a record must be reachable.
+- SWE-agent's windowed viewer and OpenCode's truncate-and-save, both already in `docs/research/reference-projects.md`: **rejected** for line windows and spill files. The record already is a file, and an offset reads it.
+- Reference-projects rows: none re-reviewed. Whether any listed project is overdue was not checked in this read-only run (considered, deferred).
+
+**Blind spots settled here:**
+1. `.git/logs/HEAD` through `read_entry` would list private notebook topics (dot-part rule).
+2. `read_entry`'s empty-department looseness (post-check).
+3. A decode error or a directory path that answered differently would be an existence oracle (one answer).
+4. NTFS stream paths (`:` refused).
+5. A crew member resolved to `captain` (anonymous).
+6. The loop's own cut of an oversized section (5,000 cap).
+7. The search gave no path (Section 5).
+
+**Considered, deferred:**
+- Showing the frontmatter.
+- Reading `_archived` entries.
+- A record edited between section reads (offsets shift; each header states the current total).
+- Spoofed header text inside a body (the real header is always first).
+- The HTTP route's 400-versus-404 split on a `UnicodeDecodeError` (`routers/records.py:139-145`), a possible existence signal on the Captain's route. Outside this slice; the orchestrator should file it.
