@@ -58,8 +58,10 @@ extras: [...]` line that the runtime parses into
 
 ## AD-815f — Playwright usage
 
-Chromium is pre-installed at build time. Inside a TaskSession the agent
-can:
+Chromium is pre-installed at build time, under `/ms-playwright`
+(`PLAYWRIGHT_BROWSERS_PATH`, #1905 F17), where the image's `probos` user
+finds it; the smoke test's `chromium_launch` check launches it. Inside a
+TaskSession the agent can:
 
 ```python
 from playwright.sync_api import sync_playwright

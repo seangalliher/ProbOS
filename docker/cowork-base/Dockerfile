@@ -47,6 +47,8 @@ RUN pip install --no-cache-dir -r /opt/probos-cowork/requirements.txt
 
 # Install Chromium for Playwright. --with-deps not used here because we
 # already apt-installed runtime libs above (keeps the layer deterministic).
+# #1905 F17: root installs it here, so it goes where the image's user (probos, uid 1500) looks for it at run time.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN python -m playwright install chromium
 
 USER probos
