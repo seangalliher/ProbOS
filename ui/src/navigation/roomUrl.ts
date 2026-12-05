@@ -24,9 +24,9 @@ function unhash(hash: string): string {
   return hash.startsWith('#') ? hash.slice(1) : hash;
 }
 
-/** A segment's key as a reader sees it, lowercased. */
+/** A segment's key as a reader sees it. */
 function keyOf(segment: string, first: boolean): string {
-  return (new URLSearchParams(first ? segment : `&${segment}`).keys().next().value ?? '').toLowerCase();
+  return new URLSearchParams(first ? segment : `&${segment}`).keys().next().value ?? '';
 }
 
 function isEmptyHash(hash: string): boolean {
@@ -62,10 +62,9 @@ export function hashHasCrewView(hash: string): boolean {
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-/** An id the address can carry: slice 1's link rule, well-formed UTF-16 (encodeURIComponent throws on a lone surrogate), and no `compact` or `desktop` that entryRoute.ts would read as a shell hint (F15).
- * The word is looked for in the ENCODED id, because that is what the hash holds and what entryRoute.ts lowercases; an encoded byte can start the word (`%C2%ACompact`). */
+/** An id the address can carry: slice 1's link rule and well-formed UTF-16 (encodeURIComponent throws on a lone surrogate): every well-formed id; the entry reader routes on keys (S3b-D1). */
 export function isLinkableCrewId(id: string): boolean {
-  return validCrewLinkId(id) && !LONE_SURROGATE.test(id) && !/compact|desktop/i.test(encodeURIComponent(id));
+  return validCrewLinkId(id) && !LONE_SURROGATE.test(id);
 }
 
 /** The id of the open 1:1 crew room. A group room (a thread override) has no link in 2a (S2-D10). */

@@ -76,10 +76,11 @@ describe('crewHash', () => {
     expect(crewHash('#view=agents', 'a1')).toBe('#view=crew&agent=a1');
     expect(crewHash('#x=1&view=agents&y=2', 'a1')).toBe('#x=1&y=2&view=crew&agent=a1');
     expect(crewHash('#view=crew&agent=a1', 'a2')).toBe('#view=crew&agent=a2');
-    // The key is read as the reader decodes it, and in any case: an escaped or upper-case key is replaced, never left to shadow the new one.
+    // The key is read as the reader decodes it: an escaped key is replaced (a reader decodes it); an upper-case key is another key for every reader, so it is kept.
     expect(crewHash('#%76iew=crew&%61gent=a1', 'a2')).toBe('#view=crew&agent=a2');
     expect(parseCrewDeepLink(crewHash('#%76iew=crew&%61gent=a1', 'a2'))).toEqual({ kind: 'crew', agentId: 'a2' });
-    expect(crewHash('#VIEW=agents&desktop', 'a1')).toBe('#desktop&view=crew&agent=a1');
+    // AD-1308 S3b (F60): keyOf reads a key exactly, as every reader does.
+    expect(crewHash('#VIEW=agents&desktop', 'a1')).toBe('#VIEW=agents&desktop&view=crew&agent=a1');
     expect(parseCrewDeepLink(crewHash('#VIEW=agents&desktop', 'a1'))).toEqual({ kind: 'crew', agentId: 'a1' });
     // A `?view` that is not first is another key than `view`, so it stays.
     expect(crewHash('#desktop&?view=wardroom&view=crew&agent=a1', 'a2')).toBe('#desktop&?view=wardroom&view=crew&agent=a2');
@@ -129,22 +130,20 @@ describe('crewHash', () => {
 });
 
 describe('isLinkableCrewId and buildCrewRoomLink', () => {
-  it('6.2-7 rejects ids containing compact or desktop in any case, and ids failing the link rule', () => {
-    for (const id of ['compact', 'desktop', 'Desktop-1', 'my-COMPACT', 'xdesktopx', 'a-Compact', '\u00ACompact', '\u00CDesktop', 'x\u00ADESKTOP', ',ompact', '=esktop']) {
-      expect(isLinkableCrewId(id), id).toBe(false);
-    }
+  it('6.2-7 rejects ids failing the link rule, and accepts ids holding compact or desktop (F61)', () => {
     for (const id of ['', ' a1', 'a1 ', 'a\u0000b', 'a\nb', 'a'.repeat(129), 'a\uD800', '\uDC00a', 'a\uD800b', 'a\uDC00', '😀\uDE00']) {
       expect(isLinkableCrewId(id), JSON.stringify(id).slice(0, 24)).toBe(false);
     }
-    for (const id of ['a1', 'a b', 'a'.repeat(128), 'comp', 'desk-top', 'compa-ct', 'a😀', '\u00ACompac', '\u00CDesk', 'é']) {
+    for (const id of ['a1', 'a b', 'a'.repeat(128), 'comp', 'desk-top', 'compa-ct', 'a😀', '\u00ACompac', '\u00CDesk', 'é',
+      'compact', 'desktop', 'Desktop-1', 'my-COMPACT', 'xdesktopx', 'a-Compact', '\u00ACompact', '\u00CDesktop', 'x\u00ADESKTOP', ',ompact', '=esktop']) {
       expect(isLinkableCrewId(id), id.slice(0, 24)).toBe(true);
       expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent(id)}`, true), id).toBe('mobile');
     }
-    // The entry router reads the ENCODED hash, so the gate tests the encoded id: the C of %AC starts `compact`; the escapes of `,` and `=` (%2C, %3D) end in C and D, so a gate that spares reserved characters (encodeURI) would let these two ids through.
-    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('\u00ACompact')}`, true)).toBe('compact');
-    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('\u00CDesktop')}`, true)).toBe('desktop');
-    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent(',ompact')}`, true)).toBe('compact');
-    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('=esktop')}`, true)).toBe('desktop');
+    // AD-1308 S3b (S3-D4, F15/F61): the entry reader routes on keys, never values. These four lines pinned the substring router's fault.
+    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('\u00ACompact')}`, true)).toBe('mobile');
+    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('\u00CDesktop')}`, true)).toBe('mobile');
+    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent(',ompact')}`, true)).toBe('mobile');
+    expect(resolveEntryTarget(`#view=crew&agent=${encodeURIComponent('=esktop')}`, true)).toBe('mobile');
   });
 
   it('6.2-8 buildCrewRoomLink gives origin + pathname + #view=crew&agent=<id>, or null', () => {
@@ -156,7 +155,8 @@ describe('isLinkableCrewId and buildCrewRoomLink', () => {
       .toEqual({ kind: 'crew', agentId: 'a b' });
     expect(buildCrewRoomLink({ origin: 'http://192.168.1.5:5173', pathname: '/' }, 'a1'))
       .toBe('http://192.168.1.5:5173/#view=crew&agent=a1');
-    expect(buildCrewRoomLink(loc, 'my-desktop-1')).toBeNull();
+    // AD-1308 S3b (F61): every well-formed id has a link.
+    expect(buildCrewRoomLink(loc, 'my-desktop-1')).toBe('https://probos.example:8443/hxi/#view=crew&agent=my-desktop-1');
     expect(buildCrewRoomLink(loc, '')).toBeNull();
     // An ill-formed id has no link, and building one does not throw.
     expect(buildCrewRoomLink(loc, 'a\uD800')).toBeNull();
@@ -242,12 +242,13 @@ describe('installRoomUrlSync', () => {
     const room = makeRoomStore({ agent: 'a1', thread: null });
     installSync(url, room);
 
-    room.set({ activeProfileAgent: 'my-desktop-1' });
+    // AD-1308 S3b (F61): ids holding compact or desktop are linkable now; these ids fail the link rule.
+    room.set({ activeProfileAgent: 'a'.repeat(129) });
     expect(url.urls()).toEqual(['/hxi/?q=1']);
     expect(url.location.hash).toBe('');
 
     // With no crew link to strip, an unlinkable id writes nothing at all.
-    for (const id of ['compact-7', 'a'.repeat(129), ' padded']) {
+    for (const id of ['a\uD800', 'a'.repeat(129), ' padded']) {
       const bare = makeUrl('#desktop');
       const bareRoom = makeRoomStore();
       installSync(bare, bareRoom);
@@ -304,12 +305,17 @@ describe('installHashNavigation and onCrewLinkOutcome', () => {
     expect(apply).toHaveBeenCalledTimes(2);
   });
 
-  it('6.2-14 unknown_agent strips the crew keys; opened changes nothing', () => {
+  it('6.2-14 unknown_agent strips the crew keys; opened and unavailable change nothing', () => {
     const url = makeUrl('#desktop&view=crew&agent=ghost');
     const report = onCrewLinkOutcome(url.deps);
 
     report('opened');
     expect(url.history.replaceState).not.toHaveBeenCalled();
+
+    // AD-1308 S3b-D4: an unavailable read keeps the link, so a later hashchange or reload can retry.
+    report('unavailable');
+    expect(url.history.replaceState).not.toHaveBeenCalled();
+    expect(url.location.hash).toBe('#desktop&view=crew&agent=ghost');
 
     report('unknown_agent');
     expect(url.urls()).toEqual(['/hxi/?q=1#desktop']);

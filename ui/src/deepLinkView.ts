@@ -43,7 +43,7 @@ export const VIEW_TARGETS: readonly ViewTarget[] = [
  * Returns `null` for empty/absent/unknown values (e.g. `''`, `'#'`,
  * `'#compact'`, `'#view='`, `'#view=bogus'`, `'#view=canvas'`). A combined
  * `'#compact&view=system'` resolves to `'system'` so a compact hint and a view
- * hint coexist without breaking `main.tsx`'s `includes('compact')` check.
+ * hint coexist; the entry reader routes on the `compact` key, S3b-D1.
  */
 export function parseViewTarget(hash: string): ViewTarget | null {
   const stripped = hash.startsWith('#') ? hash.slice(1) : hash;
