@@ -5,17 +5,17 @@
  * with no canvas, no panels, no top nav. The intent is parity with the
  * Microsoft Copilot / Claude Chat surface: just messages and an input.
  *
- * Selected at runtime when `location.hash` includes `#compact`. The Yeo
+ * Selected at runtime by a `compact` key in the hash (`#compact`). The Yeo
  * Electron host loads `${RUNTIME_URL}/#compact` by default; the in-page
  * "Open full HXI" link clears the hash and reloads.
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useStore } from './store/useStore';
 import { ProfileChatTab } from './components/profile/ProfileChatTab';
 import { YeoStarterChips } from './components/YeoStarterChips';
 import { YeoEmptyGreeting } from './components/YeoEmptyGreeting';
-import { ThreadSidebar, loadSidebarCollapsed } from './components/sidebar/ThreadSidebar';
+import { SIDEBAR_CREW_ID, ThreadSidebar, loadSidebarCollapsed } from './components/sidebar/ThreadSidebar';
 import { ArtifactDrawer } from './components/artifacts/ArtifactDrawer';
 import type { ArtifactOpenRequest } from './components/artifacts/ArtifactCard';
 import { isWorkspaceRoom } from './components/workspace/isWorkspaceRoom';
@@ -25,6 +25,9 @@ import { startVoiceActivity, stopVoiceActivity } from './audio/voiceActivity';
 import { speechMicGuard } from './audio/speechMicGuard';
 import { useHearingLifecycle } from './components/perception/useHearingLifecycle';
 import { useSettingsStore } from './store/useSettingsStore';
+import { NewChatModal } from './components/chats/NewChatModal';
+import { conversationAgentOf, createShellPresenter, installConversationShellReaders } from './navigation/conversationShell';
+import { DestinationPresenterContext } from './navigation/presenterContext';
 
 const AMBER = '#f0b060';
 const DIM = '#8888a0';
@@ -76,13 +79,10 @@ export default function CompactApp(): ReactElement {
   // Fall back to Yeo when no thread is active (cold-start parity).
   const activeThreadId = useStore((s) => s.activeThreadId);
   const chatThreads = useStore((s) => s.chatThreads);
-  const derivedAgentId = useMemo(() => {
-    if (activeThreadId) {
-      const t = chatThreads.get(activeThreadId);
-      if (t && t.participants.length > 0) return t.participants[0];
-    }
-    return yeoId;
-  }, [activeThreadId, chatThreads, yeoId]);
+  const derivedAgentId = useMemo(
+    () => conversationAgentOf(activeThreadId, chatThreads, yeoId),
+    [activeThreadId, chatThreads, yeoId],
+  );
 
   const artifactThreadId = useStore(state => derivedAgentId
     ? resolveProfileThreadId(activeThreadId ?? undefined, state.activeProfileThreadId, state.threadIdByAgent, derivedAgentId)
@@ -150,7 +150,25 @@ export default function CompactApp(): ReactElement {
     return () => window.clearTimeout(t);
   }, [yeoId]);
 
+  // AD-1308 S3b: this shell's own selection and presenter. A crew link (boot or hashchange) and the Crew picker select a
+  // conversation here and never open the desktop quarters; a pick in the sidebar wins over a presentation in flight.
+  const selectConversation = useCallback((threadId: string) => {
+    useStore.getState().setActiveThread(threadId);
+    queueMicrotask(() => conversationRef.current?.querySelector<HTMLInputElement>('input[placeholder="Message..."]')?.focus());
+  }, []);
+  const presenter = useMemo(
+    () => createShellPresenter({ store: useStore, select: selectConversation }),
+    [selectConversation],
+  );
+  useEffect(
+    () => installConversationShellReaders({ target: window, location: window.location, store: useStore, presenter }),
+    [presenter],
+  );
+  useEffect(() => () => presenter.cancel(), [presenter]);
+  const [crewPickerOpen, setCrewPickerOpen] = useState(false);
+
   return (
+    <DestinationPresenterContext.Provider value={presenter.present}>
     <div
       style={{
         position: 'fixed',
@@ -214,12 +232,13 @@ export default function CompactApp(): ReactElement {
         <ThreadSidebar
           initialCollapsed={loadSidebarCollapsed()}
           onThreadSelected={(threadId) => {
-            useStore.getState().setActiveThread(threadId);
-            queueMicrotask(() => conversationRef.current?.querySelector<HTMLInputElement>('input[placeholder="Message..."]')?.focus());
+            presenter.cancel();
+            selectConversation(threadId);
           }}
+          onCrew={() => setCrewPickerOpen(true)}
           activeThreadId={activeThreadId}
         />
-        <div ref={conversationRef} data-testid="compact-conversation" style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex', position: 'relative' }}>
+        <div ref={conversationRef} data-testid="compact-conversation" data-agent-id={derivedAgentId ?? ''} data-thread-id={activeThreadId ?? ''} style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex', position: 'relative' }}>
         <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {derivedAgentId ? (
           <>
@@ -259,7 +278,11 @@ export default function CompactApp(): ReactElement {
           onOpenConsumed={handleArtifactOpenConsumed}
         />}
         </div>
+        {crewPickerOpen && (
+          <NewChatModal onClose={() => { setCrewPickerOpen(false); document.getElementById(SIDEBAR_CREW_ID)?.focus(); }} />
+        )}
       </div>
     </div>
+    </DestinationPresenterContext.Provider>
   );
 }

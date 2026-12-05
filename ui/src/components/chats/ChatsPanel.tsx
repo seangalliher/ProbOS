@@ -27,6 +27,7 @@ import { AgentAvatarBadge } from '../AgentAvatarBadge';
 import { UserPlus, Close } from '../icons/Glyphs';
 import { listThreads, addParticipant, getThread, repairRoomSummaries } from '../sidebar/threadApi';
 import { NewChatModal } from './NewChatModal';
+import { subscribeThreadCreated } from './createdThreads';
 import {
   CAPTAIN_PARTICIPANT_ID,
   COLOR_ACTIVE,
@@ -236,6 +237,12 @@ export default function ChatsPanel(): ReactElement | null {
       summaryPendingRef.current = false;
     };
   }, [open, refreshSummaries]);
+
+  // A room created from any New chat mount joins the open snapshot; a closed list refetches when it next opens.
+  useEffect(() => {
+    if (!open) return;
+    return subscribeThreadCreated((t) => setThreads((prev) => (prev.some((p) => p.id === t.id) ? prev : [t, ...prev])));
+  }, [open]);
 
   useEffect(() => {
     if (open && liveRepairEpoch > 0) void refreshSummaries();

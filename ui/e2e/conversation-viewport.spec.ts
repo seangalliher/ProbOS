@@ -1137,7 +1137,10 @@ for (const host of taskHosts) {
             await expect.poll(writes).toHaveLength(1);
             await expect(page.getByTestId('new-chat-modal')).toHaveCount(0);
             await expect(page.getByTestId('chats-panel')).toHaveCount(0);
-            await expect.poll(authority).toMatchObject({ profileThread: fixture.roomId, room: { id: fixture.roomId, participants: ['yeo', 'alpha'] }, bindings: {} });
+            // AD-1308 S3b (S3-D2, S3b-D5): Compact and Mobile present the new room in their conversation pane through their own presenter and never write the desktop quarters' state.
+            await expect.poll(authority).toMatchObject(host.compact || host.mobile
+              ? { profileThread: null, activeThread: fixture.roomId, room: { id: fixture.roomId, participants: ['yeo', 'alpha'] }, bindings: {} }
+              : { profileThread: fixture.roomId, room: { id: fixture.roomId, participants: ['yeo', 'alpha'] }, bindings: {} });
             await expect(page.getByTestId('group-chat-title')).toHaveText('Yeo, Alpha');
             await expect(transcript).toContainText('Group persisted row 23:');
             await expect(rail).toHaveAttribute('data-collapsed', 'true');
