@@ -1,7 +1,7 @@
 # BF-1015 S1 (#1904 slice 1 of 3): `read_record`, a read-only DM tool that reads one Ship's Records entry whole, in sections
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 -- read-only consult (b1015s1), saved by the orchestrator
-**Status:** Ready to build. **Base:** main `4f7096f3` (BF-1013 S2 merged as PR #2060). **Amended by:** the orchestrator, 2026-12-05: the citations were drafted against main `152674fd` plus the S2 candidate `934a839e` and were checked again on `4f7096f3` before the Builder started (see "Re-verified on main `4f7096f3`" below). The S2-dependent ones are listed in their own block.
+**Status:** Ready to build. **Base:** main `4f7096f3` (BF-1013 S2 merged as PR #2060). **Amended by:** the orchestrator, 2026-12-05: the citations were drafted against main `152674fd` plus the S2 candidate `934a839e` and were checked again on `4f7096f3` before the Builder started (see "Re-verified on main `4f7096f3`" below). The S2-dependent ones are listed in their own block. Amended again after review round 1 (Section 10, decided by the Architect in consult b1015r1): Section 10 supersedes Sections 1, 6.1 and 7 where they differ.
 **Number:** this is a slice of BF-1015, so no new number is allocated.
 **Dependencies:** BF-1013 S2 (#1900) merged. That makes `LOOKUP_TOOL_IDS` exist (see the S2-dependent block).
 **Estimated tests:** about 30 new, in `tests/test_bf1015_s1_read_record.py`. One existing pin test is edited.
@@ -826,6 +826,303 @@ Anvil (2026-11-28) proposed that a write to an existing notebook entry first sho
 6. The tool is not registered when the flag is off or no store, registry or ontology is wired (R16).
 7. B1 holds, every mutant in 6.1 is killed, and the focused commands in 6.3 pass.
 8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+
+## Section 10: Review round 1 repair (2026-12-05)
+
+Round 1 of the review (a GPT-6.1 Sol Diff Reviewer, 55 minutes) returned NOT READY: three P2 findings of ordinary reach and one size finding. The orchestrator reproduced each one on the build host (probe `probe_b1015_r1_findings.py`), and the Architect decided the repair (consult b1015r1, 2026-12-05). Section 1's code block is the BASE text: every SEARCH below matches the file as the first source commit (C1) built it. The repair is local to `src/probos/tools/read_record_tool.py`, `tests/test_bf1015_s1_read_record.py` and the tracker texts; the store, `tools/protocol.py`, registration, the offer and the effect table do not change. The next review round reads this delta and, whole, `read_record_tool.py` (F1 reroutes the read path).
+
+### 10.1 The findings (all reproduced first-hand)
+
+- **F1, the shape rules guard the spelling, not the file read.** Windows maps other spellings to the same file. `_archived./notebooks/Ezri/held.md`, `_ARCHIVED./...`, `_archived /...`, `_archived../...` and `_archived.../...` returned the archived body to its owner (on G: and on C:); `_ARCHI~1/...` did on C:, where the volume makes 8.3 names; a junction inside the records tree to a dot directory returned that directory's frontmatter-less file, which the store treats as `ship`. The plain spellings were refused. `RecordsStore.read_entry` resolves the path (`_safe_path`) and gates an unparsed frontmatter on the RESOLVED target (`records_store.py` near line 1517); the tool's own rules did not.
+- **F2, the refusals read as tool defects.** `tools/protocol.py:94-116`: a `ToolResult.error` that starts with `<tool_id>_invalid:` (the caller's input was wrong) or `<tool_id> refused: ` (the policy answered as designed) is skipped by `fault_report.detect_tool_defect` and `fault_detection.collect_tool_fault_batch`. `NO_RECORD`, `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END` and the shared undeclared-parameter text carried neither mark. Through the real `WorkItemAgenticExecutor`, two identical calls for a missing path gave `ToolDefect(tool_id='read_record', count=2)`, whether the run completed or hit `max_iterations`.
+- **F3, an answer over the bound.** `refuse_undeclared_params` echoes every unknown key name: one 6,001-character key gave a 6,060-character error, over `MAX_OUTPUT_CHARS`. R14 never reached that branch.
+- **F4, size.** `or path.startswith("/")` in `_record_path` is redundant with the empty-part rule (a leading slash makes an empty first part). Mutant X8 of the build run was equivalent.
+
+### 10.2 Decisions (the Architect's, consult b1015r1)
+
+1. **F1, Option A** (ranked A > C > B > D). After the lexical rules pass, the tool resolves the target itself: `root = Path(repo_path).resolve()`, `relative = (root / path).resolve().relative_to(root)`, and applies `_record_path` AGAIN to `relative.as_posix()` (so the length bound applies to the canonical form too: an 8.3 expansion can grow past 256 characters). It READS by the canonical path and prints the canonical path in the header, the next-call hint and `PAST_END`. `NO_RECORD` and `INVALID_PATH` keep printing the caller's spelling. A refusal after resolution (the canonical shape fails, or `relative_to` raises `ValueError`) answers `NO_RECORD`, the same answer whether the file exists. An `OSError`, `RuntimeError` or other failure of `resolve()`, and a store with no `repo_path` (read as `getattr(store, "repo_path", None)`, never `_repo_path`), answer `READ_FAULT` with a WARNING (fail closed). Rejected: B (a store API for a rule that lives only in the tool: the store refuses `_archived` nowhere), C (lexical canonicalisation only: it misses links and whatever alias rule is not listed), D (any agent can type `_archived./`).
+2. **F2.** `NO_RECORD` starts `read_record refused: ` (the policy answered: missing, refused by the store, refused by the post-check, refused after resolution). `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END` and the new `UNKNOWN_PARAMETER` start `read_record_invalid: `. A read that raised, a resolve failure and a missing `repo_path` carry NO mark: they are the tool's own failure (`protocol.py:99-103`: the refusal mark is "never for its own failure"), so a broken store stays visible to the defect detector. Their answer is `READ_FAULT`. DD-3 changes accordingly (10.3, E1): the fault answer differs from `NO_RECORD`, so it shows that something at that path failed to read, never the author, classification or content. Recorded limit.
+3. **F3.** No echo. `refuse_undeclared_params` is used only to DETECT; the answer is the fixed `UNKNOWN_PARAMETER`. The shared helper is not changed; its echo is considered and deferred (noted in the PR).
+4. **F4.** Delete the redundant guard; a test keeps `/notebooks/a.md` refused through the empty-part rule.
+5. **Recorded limits** (PROGRESS and DECISIONS): every call re-reads and re-parses the whole entry on the event loop (`read_entry`, as for `oracle_query`'s records tier), so paging through an N-character entry reads about N squared over 4,000 characters; `resolve()` adds a few blocking system calls; a link made between the tool's resolution and the store's is not caught (it needs an operator-made link inside the records tree).
+
+### 10.3 Source edits (`src/probos/tools/read_record_tool.py`), in order
+
+E1, the DD-3 paragraph of the module docstring:
+
+SEARCH:
+```python
+DD-3 One answer for no record: a path naming no file, a document the reader may not read, a path ``_safe_path`` refuses
+and a read that raised all get :data:`NO_RECORD`, so the tool does not tell an agent whether another agent's private entry
+exists. A path of the wrong shape is refused before the store is asked (:func:`_record_path`).
+```
+REPLACE:
+```python
+DD-3 One answer for no record: a path naming no file, a document the reader may not read, and a path whose target on disk
+fails the shape rules again or lies outside the records tree all get :data:`NO_RECORD`, so the tool does not tell an agent
+whether another agent's private entry exists. A path of the wrong shape is refused before the store is asked
+(:func:`_record_path`), and the same rules run a second time on the canonical target the OS resolves the path to
+(:meth:`ReadRecordTool._canonical_target`): the first pass guards the spelling, the second the file, because a trailing dot,
+an 8.3 name or a link leads to the file the plain spelling would. Marks (``tools/protocol.py``): :data:`NO_RECORD` is a policy
+answer (``read_record refused: ``), the caller-input errors start ``read_record_invalid:``, so neither counts as a tool
+defect. A read that raised, a store with no ``repo_path`` and a path the OS cannot resolve are the tool's own failures: they
+get :data:`READ_FAULT`, unmarked, so a broken store stays visible to the defect detector. Recorded limit: that answer shows
+only that something at that path failed to read.
+```
+
+E2, the imports:
+
+SEARCH:
+```python
+from collections.abc import Callable
+from typing import Any
+```
+REPLACE:
+```python
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+```
+
+E3, the answers (marked texts, the new `UNKNOWN_PARAMETER` and `READ_FAULT`):
+
+SEARCH:
+```python
+NO_RECORD = (
+    "read_record: no record at {path} is open to you. The path is relative to Ship's Records, as an oracle_query "
+    "entry names it (for example notebooks/<callsign>/<topic>.md). Check it, or search with oracle_query."
+)
+INVALID_PATH = (
+    "read_record: path must name one Ship's Records entry relative to the records root: parts joined by /, ending "
+    "in .md, with no ':' and no part that starts with a dot, and nothing under _archived. For example "
+    "notebooks/<callsign>/<topic>.md, as an oracle_query entry names it."
+)
+INVALID_OFFSET = "read_record: offset must be a whole number of 0 or more. Leave it out to read from the start."
+PAST_END = (
+    "read_record: offset={offset} is at or past the end of the record at {path} ({total} characters). Use an "
+    "offset from the last section's header, or leave it out to read from the start."
+)
+```
+REPLACE:
+```python
+# tools/protocol.py: a result that starts with ``read_record_invalid:`` (the caller's input was wrong) or
+# ``read_record refused: `` (the policy answered as designed) is not counted as a tool defect. READ_FAULT has neither mark.
+NO_RECORD = (
+    "read_record refused: no record at {path} is open to you. The path is relative to Ship's Records, as an "
+    "oracle_query entry names it (for example notebooks/<callsign>/<topic>.md). Check it, or search with oracle_query."
+)
+INVALID_PATH = (
+    "read_record_invalid: path must name one Ship's Records entry relative to the records root: parts joined by /, "
+    "ending in .md, with no ':' and no part that starts with a dot, and nothing under _archived. For example "
+    "notebooks/<callsign>/<topic>.md, as an oracle_query entry names it."
+)
+INVALID_OFFSET = "read_record_invalid: offset must be a whole number of 0 or more. Leave it out to read from the start."
+UNKNOWN_PARAMETER = "read_record_invalid: this tool takes only path and offset; remove any other parameter."
+PAST_END = (
+    "read_record_invalid: offset={offset} is at or past the end of the record at {path} ({total} characters). Use an "
+    "offset from the last section's header, or leave it out to read from the start."
+)
+READ_FAULT = "read_record: Ship's Records could not read {path} just now; this is a fault, not an answer about the record."
+```
+
+E4, F4, the redundant guard:
+
+SEARCH:
+```python
+    if "\\" in path or ":" in path or path.startswith("/"):
+        return None
+```
+REPLACE:
+```python
+    if "\\" in path or ":" in path:
+        return None
+```
+
+E5, the private exception, before the tool class:
+
+SEARCH:
+```python
+def _elapsed(started: float) -> float:
+    return (time.monotonic() - started) * 1000.0
+```
+REPLACE:
+```python
+def _elapsed(started: float) -> float:
+    return (time.monotonic() - started) * 1000.0
+
+
+class _ReadFault(Exception):
+    """The tool's own reading failed, which is not an answer about the record: the caller gets READ_FAULT (DD-3)."""
+```
+
+E6, `invoke`:
+
+SEARCH:
+```python
+        started = time.monotonic()
+        undeclared = refuse_undeclared_params(self, params)
+        if undeclared is not None:
+            return undeclared
+        raw = params if type(params) is dict else {}
+```
+REPLACE:
+```python
+        started = time.monotonic()
+        if refuse_undeclared_params(self, params) is not None:
+            return ToolResult(error=UNKNOWN_PARAMETER, duration_ms=_elapsed(started))
+        raw = params if type(params) is dict else {}
+```
+
+E7, `invoke`, the read and the answers that name the path:
+
+SEARCH:
+```python
+        text = await self._readable_text(path, reader_id, reader_department)
+        if text is None:
+            return ToolResult(error=NO_RECORD.format(path=path), duration_ms=_elapsed(started))
+        total = len(text)
+        if offset > 0 and offset >= total:
+            return ToolResult(
+                error=PAST_END.format(offset=offset, path=path, total=total), duration_ms=_elapsed(started),
+            )
+        end = min(offset + SECTION_CHARS, total)
+        header = _header(path, offset, end, total)
+```
+REPLACE:
+```python
+        try:
+            found = await self._readable_text(path, reader_id, reader_department)
+        except _ReadFault:
+            return ToolResult(error=READ_FAULT.format(path=path), duration_ms=_elapsed(started))
+        if found is None:
+            return ToolResult(error=NO_RECORD.format(path=path), duration_ms=_elapsed(started))
+        canonical, text = found
+        total = len(text)
+        if offset > 0 and offset >= total:
+            return ToolResult(
+                error=PAST_END.format(offset=offset, path=canonical, total=total), duration_ms=_elapsed(started),
+            )
+        end = min(offset + SECTION_CHARS, total)
+        header = _header(canonical, offset, end, total)
+```
+
+E8, `_readable_text`, with the canonical-target step before it:
+
+SEARCH:
+```python
+    async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> str | None:
+        """DD-1, DD-3: the entry's text when this reader may read it, else None (one answer for every refusal)."""
+        try:
+            entry = await self._records.read_entry(path, reader_id, reader_department)
+        except Exception:
+            logger.warning(
+                "BF-1015: read_record could not read %s for reader %r; answered as no record", path, reader_id,
+                exc_info=True,
+            )
+            return None
+```
+REPLACE:
+```python
+    def _canonical_target(self, path: str) -> str | None:
+        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target fails the shape rules or lies
+        outside the records tree. Raises :class:`_ReadFault` when the store names no root or the path cannot be resolved."""
+        root = getattr(self._records, "repo_path", None)
+        if root is None:
+            logger.warning("BF-1015: the records store names no repo_path; read_record cannot tell where %s leads", path)
+            raise _ReadFault
+        try:
+            base = Path(root).resolve()
+            resolved = (base / path).resolve()
+        except Exception:
+            logger.warning("BF-1015: read_record could not resolve %s", path, exc_info=True)
+            raise _ReadFault from None
+        try:
+            relative = resolved.relative_to(base)
+        except ValueError:
+            return None
+        return _record_path(relative.as_posix())
+
+    async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> tuple[str, str] | None:
+        """DD-1, DD-3: (canonical path, text) when this reader may read the entry, else None (one answer for every
+        refusal). Raises :class:`_ReadFault` when the tool's own reading fails."""
+        target = self._canonical_target(path)
+        if target is None:
+            return None
+        try:
+            entry = await self._records.read_entry(target, reader_id, reader_department)
+        except Exception:
+            logger.warning(
+                "BF-1015: read_record could not read %s for reader %r; answered with a fault", target, reader_id,
+                exc_info=True,
+            )
+            raise _ReadFault from None
+```
+
+E9, the end of `_readable_text`:
+
+SEARCH:
+```python
+        ):
+            return None
+        return content
+```
+REPLACE:
+```python
+        ):
+            return None
+        return target, content
+```
+
+### 10.4 Test edits (`tests/test_bf1015_s1_read_record.py`)
+
+Edit the stubs first: the stub stores that take a valid path (`_CountingStore`, `_RaisingStore`, `_EntryStore`) get a `repo_path` property that returns a real directory (a `tmp_path` child), so the second check can resolve; a stub used to prove a missing `repo_path` has none. Edits to existing functions:
+
+- R10 (`test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked`): add the row `"/notebooks/a.md"` (refused through the empty-part rule alone, with the `startswith("/")` guard gone). The valid 256-character row is asked of the stub with the CANONICAL path (assert the path the stub received).
+- R11 becomes `test_a_read_that_raises_answers_with_a_fault_and_a_warning`: for the stores that raise `OSError`, `ValueError` or `UnicodeDecodeError`, and the real store where `notebooks/Ezri/dir.md` is a directory: `error == READ_FAULT.format(path=...)`, metadata `{}`, no exception, a WARNING containing `BF-1015`, and `READ_FAULT` is not a caller-input error (`is_caller_input_error("read_record", ...)` is False).
+- R13 (`test_an_undeclared_parameter_is_refused`): the answer is `UNKNOWN_PARAMETER` (not the shared helper's text); the store is not asked; ADD the bound branch: one 6,001-character undeclared key gives an error of at most `MAX_OUTPUT_CHARS` characters in which the key does not appear; and each name in `declared_params(tool)` (`path`, `offset`) appears in `UNKNOWN_PARAMETER`, so the text cannot drift from the schema.
+- R15 (`test_authored_strings_do_not_read_as_a_capability_gap`): add the formatted `READ_FAULT`, `UNKNOWN_PARAMETER` and the marked `NO_RECORD`, `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END`.
+
+New functions (each imports `probos.tools.read_record_tool` inside a helper, as the rest of the file does):
+
+- R23 `test_refusals_and_caller_errors_are_not_counted_as_tool_defects`: `is_caller_input_error("read_record", text)` is True for `NO_RECORD`, `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END` (each formatted) and `UNKNOWN_PARAMETER`, False for `READ_FAULT`; then through the real `WorkItemAgenticExecutor` (the pattern of R17, a scripted LLM that repeats one call twice, then answers): two identical calls for a missing path, two for a bad offset (`-1`) and two past the end give `outcome.tool_defect is None`; the POSITIVE CONTROL, two identical calls against a store whose `read_entry` raises, give `outcome.tool_defect.tool_id == "read_record"` and `count == 2`.
+- R24 `test_a_trailing_dot_or_space_does_not_lead_past_the_archive_rule` (`skipif(sys.platform != "win32")`): a real file `_archived/notebooks/Ezri/held.md` (private, author Ezri); premises: the owner reads it through the store, and the plain spelling is refused by the tool. Each of `_archived./notebooks/Ezri/held.md`, `_ARCHIVED./...`, `_archived /...`, `_archived../...`, `_archived.../...` answers `NO_RECORD.format(path=<that spelling>)`; so does `_archived./notebooks/Ezri/missing.md` (the same answer whether the file exists).
+- R25 `test_a_link_to_a_refused_target_is_refused` (all platforms: `_winapi.CreateJunction` on Windows, `os.symlink` elsewhere; `pytest.skip` on `OSError`, never fail; remove the link in a `finally`): a link `notebooks/Ezri/jlink` to `.drafts` (holding a frontmatter-less `x.md`): `notebooks/Ezri/jlink/x.md` answers `NO_RECORD`; a link to the `_archived/notebooks/Ezri` directory answers `NO_RECORD`; a link to an allowed directory reads, and the header names the canonical (target) path.
+- R26 `test_the_read_uses_the_canonical_path` (the stub that records the path it receives; real directories; a link or, on Windows, a case variant such as `NOTEBOOKS/ezri/x.md`): the stub receives the canonical path, `_archived./` and link cases never reach it, and the header names the canonical path.
+- R27 `test_a_canonical_path_over_the_bound_is_refused`: stand in for `Path` in `read_record_tool` (monkeypatch) so that `resolve()` returns a canonical path of more than `MAX_PATH_CHARS` characters under the base while the request is short: `NO_RECORD` and `read_entry` is never called.
+- R28 `test_a_store_with_no_repo_path_answers_with_a_fault_and_is_not_asked`: a stub with no `repo_path`: a valid path answers `READ_FAULT.format(path=...)`, `read_entry` is never called, a WARNING contains `BF-1015`; and a stand-in whose `resolve()` raises `OSError` answers the same.
+- R29 `test_an_8_3_short_name_leads_to_the_same_answer` (Windows only; skip when the volume makes no 8.3 names, i.e. `GetShortPathNameW` through `ctypes` returns the long name): the short spelling of the `_archived` directory is refused; the short spelling of an allowed `notebooks/Ezri/<a name longer than 8.3>.md` reads, and the header names the long canonical path. Build the request from the short name the OS returns.
+
+### 10.5 Mutants added (the Builder runs the campaign of record once, against the final tree, M1 to M19 and these)
+
+| M | Mutant | Killed by |
+|---|---|---|
+| M20 | `_canonical_target` returns `path` unchanged (no second check) | R25, R24 (Windows) |
+| M21 | `read_entry` is asked with the caller's `path`, not `target` | R26 |
+| M22 | the second check applies every rule but the length bound | R27 |
+| M23 | a refusal after resolution raises `_ReadFault` instead of returning None | R24 or R25 (the `NO_RECORD` answer) |
+| M24 | a store with no `repo_path` is read as `path` (fail open) | R28 |
+| M25 | `READ_FAULT` starts `read_record refused: ` | R23 (the positive control) |
+| M26 | `NO_RECORD` starts `read_record: ` (the mark removed) | R23 |
+| M27 | `PAST_END` loses its `_invalid` mark | R23 |
+| M28 | the undeclared-parameter branch returns the shared helper's text | R13 |
+| M29 | `_readable_text` returns the caller's `path`, not `target`, with the text | R26 |
+
+M1 to M19 stand, except that M4's answer and M5's (`R11`) now read against `NO_RECORD` and `READ_FAULT` as 10.2 says, and `X8` is gone with its guard.
+
+### 10.6 Tracker edits (`PROGRESS.md`, `DECISIONS.md`; the ledger pair is regenerated only if `gen_ad_ledger.py --check` asks)
+
+- PROGRESS, the "Access." bullet: after "A missing path and a refused one get the same answer" add "(`read_record refused: ...`, which the defect detector does not count); a read that raised gets a fault text of its own, so a broken store stays visible". The "Recorded limits." bullet gains: "The path rules run again on the file the OS resolves the path to, so a trailing dot, an 8.3 name or a link meets the same refusal as the plain spelling; a link made between the tool's resolution and the store's is not caught. Every call re-reads and re-parses the whole entry on the event loop, so paging through an N-character entry reads about N squared over 4,000 characters. The fault text shows that something at a path failed to read." The "Tests." bullet: 28 test functions (state the case count the Builder measures).
+- DECISIONS: the "Access." bullet becomes "... Every refusal gets one answer, so the tool reveals no other agent's entries; a read that raised, a store with no `repo_path` and a path the OS cannot resolve get a fault answer with no mark, because they are the tool's own failure and the defect detector must see a broken store (it shows only that something at that path failed to read)."; the "Path shape." bullet gains "After the shape rules the tool resolves the target (`repo_path`) and applies them again to the canonical path, which it reads and prints (review round 1: `_archived./...` read an archived entry)."; a new bullet "*Marks.* `NO_RECORD` starts `read_record refused: `; `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END` and the undeclared-parameter answer start `read_record_invalid: ` (`tools/protocol.py`), so none counts as a tool defect. The undeclared-parameter answer names no key; the shared helper's unbounded echo is considered and deferred."
+
+### 10.7 Acceptance additions
+
+9. Two identical missing-path, bad-offset or past-end calls leave `outcome.tool_defect` None; two identical calls against a store that raises set it (R23).
+10. No spelling or link of a refused path (a trailing dot or space, an 8.3 name, a junction or symlink) reads what the plain spelling could not (R24, R25, R29), and the file read and named in the header is the canonical one (R26).
+11. Every answer is at most 5,000 characters, the undeclared-parameter branch included (R13).
+
+### 10.8 Builder commands
+
+As 6.3, with the new file and the 14 neighbouring files; run the repair's focused tests first. The Windows-only tests run here and skip elsewhere; say in the report which ran and which skipped.
 
 ## Verified Against Codebase (2026-12-05)
 
