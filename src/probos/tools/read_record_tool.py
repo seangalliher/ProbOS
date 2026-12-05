@@ -14,9 +14,16 @@ DD-2 The reader is the calling agent as BF-679's resolver names it: its callsign
 ``captain`` (``read_entry``'s unrestricted reader, which no crew member is), read as the anonymous reader: ship and fleet
 documents only. The department never comes from the call.
 
-DD-3 One answer for no record: a path naming no file, a document the reader may not read, a path ``_safe_path`` refuses
-and a read that raised all get :data:`NO_RECORD`, so the tool does not tell an agent whether another agent's private entry
-exists. A path of the wrong shape is refused before the store is asked (:func:`_record_path`).
+DD-3 One answer for no record: a path naming no file, a document the reader may not read, and a path whose target on disk
+fails the shape rules again or lies outside the records tree all get :data:`NO_RECORD`, so the tool does not tell an agent
+whether another agent's private entry exists. A path of the wrong shape is refused before the store is asked
+(:func:`_record_path`), and the same rules run a second time on the canonical target the OS resolves the path to
+(:meth:`ReadRecordTool._canonical_target`): the first pass guards the spelling, the second the file, because a trailing dot,
+an 8.3 name or a link leads to the file the plain spelling would. Marks (``tools/protocol.py``): :data:`NO_RECORD` is a policy
+answer (``read_record refused: ``), the caller-input errors start ``read_record_invalid:``, so neither counts as a tool
+defect. A read that raised, a store with no ``repo_path`` and a path the OS cannot resolve are the tool's own failures: they
+get :data:`READ_FAULT`, unmarked, so a broken store stays visible to the defect detector. Recorded limit: that answer shows
+only that something at that path failed to read.
 
 DD-4 Bounded and stated, as ``read_page`` (BF-889): the text after the frontmatter comes in sections of
 :data:`SECTION_CHARS`; each answer opens with the characters it holds, the total, and the next call or the end. An answer
@@ -34,6 +41,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from probos.knowledge.records_store import record_is_readable
@@ -66,20 +74,24 @@ _HEADER_END = (
 )
 _HEADER_EMPTY = "[read_record: the record at {path} has no text after its frontmatter (0 characters).]"
 
+# tools/protocol.py: a result that starts with ``read_record_invalid:`` (the caller's input was wrong) or
+# ``read_record refused: `` (the policy answered as designed) is not counted as a tool defect. READ_FAULT has neither mark.
 NO_RECORD = (
-    "read_record: no record at {path} is open to you. The path is relative to Ship's Records, as an oracle_query "
-    "entry names it (for example notebooks/<callsign>/<topic>.md). Check it, or search with oracle_query."
+    "read_record refused: no record at {path} is open to you. The path is relative to Ship's Records, as an "
+    "oracle_query entry names it (for example notebooks/<callsign>/<topic>.md). Check it, or search with oracle_query."
 )
 INVALID_PATH = (
-    "read_record: path must name one Ship's Records entry relative to the records root: parts joined by /, ending "
-    "in .md, with no ':' and no part that starts with a dot, and nothing under _archived. For example "
+    "read_record_invalid: path must name one Ship's Records entry relative to the records root: parts joined by /, "
+    "ending in .md, with no ':' and no part that starts with a dot, and nothing under _archived. For example "
     "notebooks/<callsign>/<topic>.md, as an oracle_query entry names it."
 )
-INVALID_OFFSET = "read_record: offset must be a whole number of 0 or more. Leave it out to read from the start."
+INVALID_OFFSET = "read_record_invalid: offset must be a whole number of 0 or more. Leave it out to read from the start."
+UNKNOWN_PARAMETER = "read_record_invalid: this tool takes only path and offset; remove any other parameter."
 PAST_END = (
-    "read_record: offset={offset} is at or past the end of the record at {path} ({total} characters). Use an "
+    "read_record_invalid: offset={offset} is at or past the end of the record at {path} ({total} characters). Use an "
     "offset from the last section's header, or leave it out to read from the start."
 )
+READ_FAULT = "read_record: Ship's Records could not read {path} just now; this is a fault, not an answer about the record."
 
 
 def _record_path(raw: object) -> str | None:
@@ -89,7 +101,7 @@ def _record_path(raw: object) -> str | None:
     path = raw.strip()
     if not path or len(path) > MAX_PATH_CHARS or not path.isprintable():
         return None
-    if "\\" in path or ":" in path or path.startswith("/"):
+    if "\\" in path or ":" in path:
         return None
     parts = path.split("/")
     if any(not part or part.startswith(".") for part in parts):
@@ -130,6 +142,10 @@ def _header(path: str, start: int, end: int, total: int) -> str:
 
 def _elapsed(started: float) -> float:
     return (time.monotonic() - started) * 1000.0
+
+
+class _ReadFault(Exception):
+    """The tool's own reading failed, which is not an answer about the record: the caller gets READ_FAULT (DD-3)."""
 
 
 class ReadRecordTool:
@@ -195,9 +211,8 @@ class ReadRecordTool:
 
     async def invoke(self, params: dict[str, Any], context: dict[str, Any] | None = None) -> ToolResult:
         started = time.monotonic()
-        undeclared = refuse_undeclared_params(self, params)
-        if undeclared is not None:
-            return undeclared
+        if refuse_undeclared_params(self, params) is not None:
+            return ToolResult(error=UNKNOWN_PARAMETER, duration_ms=_elapsed(started))
         raw = params if type(params) is dict else {}
         path = _record_path(raw.get("path"))
         if path is None:
@@ -206,16 +221,20 @@ class ReadRecordTool:
         if offset is None:
             return ToolResult(error=INVALID_OFFSET, duration_ms=_elapsed(started))
         reader_id, reader_department = self._reader(context)
-        text = await self._readable_text(path, reader_id, reader_department)
-        if text is None:
+        try:
+            found = await self._readable_text(path, reader_id, reader_department)
+        except _ReadFault:
+            return ToolResult(error=READ_FAULT.format(path=path), duration_ms=_elapsed(started))
+        if found is None:
             return ToolResult(error=NO_RECORD.format(path=path), duration_ms=_elapsed(started))
+        canonical, text = found
         total = len(text)
         if offset > 0 and offset >= total:
             return ToolResult(
-                error=PAST_END.format(offset=offset, path=path, total=total), duration_ms=_elapsed(started),
+                error=PAST_END.format(offset=offset, path=canonical, total=total), duration_ms=_elapsed(started),
             )
         end = min(offset + SECTION_CHARS, total)
-        header = _header(path, offset, end, total)
+        header = _header(canonical, offset, end, total)
         output = f"{header}\n\n{text[offset:end]}" if total else header
         return ToolResult(
             output=output, duration_ms=_elapsed(started), metadata={"start": offset, "end": end, "total": total},
@@ -247,16 +266,39 @@ class ReadRecordTool:
             return _ANONYMOUS
         return reader_id, reader_department
 
-    async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> str | None:
-        """DD-1, DD-3: the entry's text when this reader may read it, else None (one answer for every refusal)."""
+    def _canonical_target(self, path: str) -> str | None:
+        """DD-3: the records-relative path ``path`` leads to on disk, or None when that target fails the shape rules or lies
+        outside the records tree. Raises :class:`_ReadFault` when the store names no root or the path cannot be resolved."""
+        root = getattr(self._records, "repo_path", None)
+        if root is None:
+            logger.warning("BF-1015: the records store names no repo_path; read_record cannot tell where %s leads", path)
+            raise _ReadFault
         try:
-            entry = await self._records.read_entry(path, reader_id, reader_department)
+            base = Path(root).resolve()
+            resolved = (base / path).resolve()
+        except Exception:
+            logger.warning("BF-1015: read_record could not resolve %s", path, exc_info=True)
+            raise _ReadFault from None
+        try:
+            relative = resolved.relative_to(base)
+        except ValueError:
+            return None
+        return _record_path(relative.as_posix())
+
+    async def _readable_text(self, path: str, reader_id: str, reader_department: str) -> tuple[str, str] | None:
+        """DD-1, DD-3: (canonical path, text) when this reader may read the entry, else None (one answer for every
+        refusal). Raises :class:`_ReadFault` when the tool's own reading fails."""
+        target = self._canonical_target(path)
+        if target is None:
+            return None
+        try:
+            entry = await self._records.read_entry(target, reader_id, reader_department)
         except Exception:
             logger.warning(
-                "BF-1015: read_record could not read %s for reader %r; answered as no record", path, reader_id,
+                "BF-1015: read_record could not read %s for reader %r; answered with a fault", target, reader_id,
                 exc_info=True,
             )
-            return None
+            raise _ReadFault from None
         if type(entry) is not dict:
             return None
         frontmatter = entry.get("frontmatter")
@@ -267,4 +309,4 @@ class ReadRecordTool:
             frontmatter, scope="fleet", reader_id=reader_id, reader_department=reader_department,
         ):
             return None
-        return content
+        return target, content

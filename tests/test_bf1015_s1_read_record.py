@@ -9,8 +9,11 @@ on the unfixed code and each test fails on its own.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +33,7 @@ from probos.knowledge.records_store import RecordsStore
 from probos.tools.effect_tiers import TIER_ROUTINE, tool_tier
 from probos.tools.oracle_query_tool import OracleQueryTool
 from probos.tools.permissions import ToolPermissionStore
-from probos.tools.protocol import ToolPermission, refuse_undeclared_params
+from probos.tools.protocol import ToolPermission, declared_params, is_caller_input_error, refuse_undeclared_params
 from probos.tools.registry import ToolRegistry
 from probos.types import LLMResponse
 from tests.test_ad1139_oracle_query_tool import _NoToolLLM, _RecordingOracle, _agentic_runtime, _result
@@ -49,6 +52,7 @@ _BAD_SHAPES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("empty", {"path": ""}),
     ("blank", {"path": "  "}),
     ("absolute", {"path": "/etc/passwd"}),
+    ("leading slash", {"path": "/notebooks/a.md"}),
     ("drive", {"path": "C:/Windows/win.ini"}),
     ("unc", {"path": "\\\\srv\\share\\x.md"}),
     ("backslashes", {"path": "notebooks\\Ezri\\x.md"}),
@@ -188,14 +192,19 @@ class _CountingStore:
         self._store = store
         self.calls: list[tuple[str, str, str]] = []
 
+    @property
+    def repo_path(self) -> Path:
+        return self._store.repo_path
+
     async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> Any:
         self.calls.append((path, reader_id, reader_department))
         return await self._store.read_entry(path, reader_id, reader_department)
 
 
 class _RaisingStore:
-    def __init__(self, error: Exception) -> None:
+    def __init__(self, error: Exception, repo_path: Path) -> None:
         self._error = error
+        self.repo_path = repo_path
 
     async def read_entry(self, *_args: Any, **_kwargs: Any) -> Any:
         raise self._error
@@ -204,11 +213,36 @@ class _RaisingStore:
 class _EntryStore:
     """Answers every path with one unclassified entry, so a path no file system could hold can be read."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, repo_path: Path) -> None:
         self._text = text
+        self.repo_path = repo_path
 
     async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> dict[str, Any]:
         return {"frontmatter": {}, "content": self._text, "path": path}
+
+
+class _PathStore:
+    """What ``read_entry`` was asked, with a real ``repo_path`` and one unclassified entry for every path."""
+
+    def __init__(self, repo_path: Path, text: str = "PATH-STORE-BODY") -> None:
+        self.repo_path = repo_path
+        self._text = text
+        self.paths: list[str] = []
+
+    async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> dict[str, Any]:
+        self.paths.append(path)
+        return {"frontmatter": {}, "content": self._text, "path": path}
+
+
+class _NoRootStore:
+    """A store with no ``repo_path``: the tool cannot tell where a path leads."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def read_entry(self, *_args: Any, **_kwargs: Any) -> Any:
+        self.calls += 1
+        return {"frontmatter": {}, "content": "NO-ROOT-BODY"}
 
 
 class _ReadingLLM:
@@ -485,6 +519,7 @@ async def test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked(st
 
     longest = await _read(tool, _LONGEST, "agent-zephyr")
 
+    # The valid 256-character path reaches the store as the canonical path, which for a plain name is the path itself.
     assert counting.calls == [(_LONGEST, "Zephyr", "science")]
     assert longest.error == module.NO_RECORD.format(path=_LONGEST)
 
@@ -498,7 +533,7 @@ async def test_a_path_of_the_wrong_shape_is_refused_before_the_store_is_asked(st
         pytest.param(None, id="a-directory-where-the-file-should-be"),
     ],
 )
-async def test_a_read_that_raises_answers_as_no_record(
+async def test_a_read_that_raises_answers_with_a_fault_and_a_warning(
     store: RecordsStore, caplog: pytest.LogCaptureFixture, error: Exception | None,
 ) -> None:
     path = "notebooks/Ezri/dir.md"
@@ -508,15 +543,18 @@ async def test_a_read_that_raises_answers_as_no_record(
             await store.read_entry(path, "Ezri", "medical")
         records: Any = store
     else:
-        records = _RaisingStore(error)
+        records = _RaisingStore(error, store.repo_path)
 
     module = _read_record_module()
     tool = _tool(records)
     with caplog.at_level(logging.WARNING, logger=_LOGGER):
         result = await _read(tool, path)
 
-    assert result.error == module.NO_RECORD.format(path=path)
+    assert result.error == module.READ_FAULT.format(path=path)
+    assert result.error != module.NO_RECORD.format(path=path)
     assert result.output is None
+    assert result.metadata == {}
+    assert not is_caller_input_error("read_record", result.error)
     assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
 
 
@@ -549,6 +587,7 @@ async def test_bad_offsets_are_refused_and_past_the_end_is_stated(store: Records
 
 
 async def test_an_undeclared_parameter_is_refused(store: RecordsStore) -> None:
+    module = _read_record_module()
     body = "EZRI-NOTE: the introspection gap."
     await store.write_notebook("Ezri", "self-introspection-gap", body, department="medical")
     await _owner_reads(store, _EZRI_PATH, "Ezri", "medical", body)
@@ -556,19 +595,31 @@ async def test_an_undeclared_parameter_is_refused(store: RecordsStore) -> None:
     counting = _CountingStore(store)
     tool = _tool(counting)
     params = {"path": _EZRI_PATH, "limit": 10}
-    expected = refuse_undeclared_params(tool, params)
-    assert expected is not None and expected.error
+    shared = refuse_undeclared_params(tool, params)
+    assert shared is not None and shared.error and "limit" in shared.error
 
     refused = await tool.invoke(params, {"agent_id": "agent-ezri"})
 
-    assert refused.error == expected.error
+    assert refused.error == module.UNKNOWN_PARAMETER
+    assert refused.error != shared.error
     assert refused.output is None
+    assert counting.calls == []
+    for name in declared_params(tool):
+        assert name in module.UNKNOWN_PARAMETER
+    assert set(declared_params(tool)) == {"path", "offset"}
+
+    long_key = "k" * 6001
+    bounded = await tool.invoke({"path": _EZRI_PATH, long_key: 1}, {"agent_id": "agent-ezri"})
+
+    assert bounded.error is not None and len(bounded.error) <= module.MAX_OUTPUT_CHARS
+    assert long_key not in bounded.error
+    assert bounded.error == module.UNKNOWN_PARAMETER
     assert counting.calls == []
     plain = await _read(tool, _EZRI_PATH)
     assert plain.error is None and len(counting.calls) == 1
 
 
-async def test_every_answer_fits_the_loops_bound_untouched() -> None:
+async def test_every_answer_fits_the_loops_bound_untouched(tmp_path: Path) -> None:
     module = _read_record_module()
     loop_config = yaml.safe_load((_REPO_ROOT / "config" / "system.yaml").read_text("utf-8"))["agentic_loop"]
     max_chars = loop_config["tool_result_max_chars"]
@@ -580,7 +631,7 @@ async def test_every_answer_fits_the_loops_bound_untouched() -> None:
 
     path = "notebooks/Ezri/" + "a" * (256 - len("notebooks/Ezri/") - len(".md")) + ".md"
     assert len(path) == 256
-    tool = _tool(_EntryStore(_position_text(9500)))
+    tool = _tool(_EntryStore(_position_text(9500), tmp_path))
     result = await _read(tool, path)
 
     assert result.error is None
@@ -599,6 +650,8 @@ def test_authored_strings_do_not_read_as_a_capability_gap() -> None:
         "end header": module._HEADER_END.format(start=8000, end=9500, total=9500, path=path),
         "empty header": module._HEADER_EMPTY.format(path=path),
         "no record": module.NO_RECORD.format(path=path),
+        "read fault": module.READ_FAULT.format(path=path),
+        "unknown parameter": module.UNKNOWN_PARAMETER,
         "invalid path": module.INVALID_PATH,
         "invalid offset": module.INVALID_OFFSET,
         "past end": module.PAST_END.format(offset=5000, path=path, total=1251),
@@ -777,3 +830,338 @@ def test_the_unrestricted_reader_id_matches_the_store() -> None:
     module = _read_record_module()
 
     assert module._UNRESTRICTED_READER == records_module._UNRESTRICTED_READER
+
+
+# --- Review round 1 repair: marks (F2), the canonical target (F1) and the bound (F3) ---------------------------------
+
+
+class _RepeatingLLM:
+    """The same ``read_record`` call ``calls`` times, then a final answer; ``requests`` holds every request sent."""
+
+    def __init__(self, arguments: dict[str, Any], calls: int) -> None:
+        self._arguments = arguments
+        self._calls = calls
+        self.requests: list[Any] = []
+
+    async def complete(self, request: Any, **_kwargs: object) -> LLMResponse:
+        self.requests.append(request)
+        if len(self.requests) <= self._calls:
+            call = ToolCallRequest(name="read_record", arguments=self._arguments, id=f"read-record-{len(self.requests)}")
+            return LLMResponse(content="", tokens_used=1, content_blocks=[ToolUseBlock(tool_call=call)])
+        return LLMResponse(content="done", tokens_used=1, content_blocks=[TextBlock(text="done")])
+
+
+async def _run_repeated(
+    tool_registry: ToolRegistry, permissions: ToolPermissionStore, arguments: dict[str, Any], expected_text: str,
+) -> Any:
+    """Two identical calls through the real executor; the second request must carry the answer the tool gave."""
+    llm = _RepeatingLLM(arguments, 2)
+    outcome = await WorkItemAgenticExecutor(llm_client=llm).run(
+        agent_id="agent-ezri",
+        instructions="Read the entry.",
+        task_text="Read the entry named in the task.",
+        runtime=_agentic_runtime(tool_registry=tool_registry, permission_store=permissions),
+        department="medical",
+        rank="ensign",
+        max_iterations=3,
+        tier="standard",
+    )
+    assert len(llm.requests) == 3
+    assert expected_text in llm.requests[2].prompt
+    assert outcome.stopped_reason == "complete"
+    return outcome
+
+
+async def test_refusals_and_caller_errors_are_not_counted_as_tool_defects(
+    store: RecordsStore, permissions: ToolPermissionStore,
+) -> None:
+    module = _read_record_module()
+    path = _EZRI_PATH
+    for label, text in (
+        ("no record", module.NO_RECORD.format(path=path)),
+        ("invalid path", module.INVALID_PATH),
+        ("invalid offset", module.INVALID_OFFSET),
+        ("past end", module.PAST_END.format(offset=5000, path=path, total=1251)),
+        ("unknown parameter", module.UNKNOWN_PARAMETER),
+    ):
+        assert is_caller_input_error("read_record", text), label
+    assert not is_caller_input_error("read_record", module.READ_FAULT.format(path=path))
+
+    body = _text("Ezri's note on the introspection gap.", 1251, "EZRI-TAIL")
+    await store.write_notebook("Ezri", "self-introspection-gap", body, department="medical")
+    await _owner_reads(store, _EZRI_PATH, "Ezri", "medical", body)
+    tool_registry = _registered(store, permissions)
+
+    for label, arguments, mark in (
+        ("a missing path", {"path": "notebooks/Ezri/absent.md"}, "read_record refused: "),
+        ("a bad offset", {"path": _EZRI_PATH, "offset": -1}, "read_record_invalid: "),
+        ("an offset past the end", {"path": _EZRI_PATH, "offset": 5000}, "read_record_invalid: "),
+    ):
+        outcome = await _run_repeated(tool_registry, permissions, arguments, mark)
+        assert outcome.tool_defect is None, label
+
+    # The positive control: a store that raises is the tool's own failure, and the detector still sees it.
+    broken = _registered(_RaisingStore(OSError("the disk went away"), store.repo_path), permissions)
+    outcome = await _run_repeated(
+        broken, permissions, {"path": "notebooks/Ezri/absent.md"}, module.READ_FAULT.format(path="notebooks/Ezri/absent.md"),
+    )
+    assert outcome.tool_defect is not None
+    assert outcome.tool_defect.tool_id == "read_record"
+    assert outcome.tool_defect.count == 2
+
+
+def _held_archived_entry(store: RecordsStore) -> str:
+    """A private entry of Ezri's under ``_archived``, which the owner reads through the store (the premise)."""
+    path = "_archived/notebooks/Ezri/held.md"
+    directory = store.repo_path / "_archived" / "notebooks" / "Ezri"
+    directory.mkdir(parents=True)
+    (directory / "held.md").write_text("---\nauthor: Ezri\nclassification: private\n---\nHELD-BODY", encoding="utf-8")
+    return path
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows maps a trailing dot or space on a part to the same file")
+async def test_a_trailing_dot_or_space_does_not_lead_past_the_archive_rule(store: RecordsStore) -> None:
+    held = _held_archived_entry(store)
+    owner = await store.read_entry(held, "Ezri", "medical")
+    assert owner is not None and owner["content"] == "HELD-BODY"
+    module = _read_record_module()
+    counting = _CountingStore(store)
+    tool = _tool(counting)
+    plain = await _read(tool, held)
+    assert plain.error == module.INVALID_PATH
+
+    spellings = (
+        "_archived./notebooks/Ezri/held.md",
+        "_ARCHIVED./notebooks/Ezri/held.md",
+        "_archived /notebooks/Ezri/held.md",
+        "_archived../notebooks/Ezri/held.md",
+        "_archived.../notebooks/Ezri/held.md",
+        "_archived./notebooks/Ezri/missing.md",
+    )
+    leaked = await store.read_entry(spellings[0], "Ezri", "medical")
+    assert leaked is not None and leaked["content"] == "HELD-BODY", "premise: the store follows the spelling to the file"
+    for spelling in spellings:
+        result = await _read(tool, spelling)
+        assert result.error == module.NO_RECORD.format(path=spelling), spelling
+        assert result.output is None and result.metadata == {}, spelling
+    assert counting.calls == []
+
+
+@contextlib.contextmanager
+def _linked(target: Path, link: Path) -> Any:
+    """A directory link ``link`` to ``target`` (a junction on Windows, a symlink elsewhere); skips where none can be made."""
+    try:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"cannot make a directory link here: {exc}")
+    try:
+        yield
+    finally:
+        if sys.platform == "win32":
+            os.rmdir(link)
+        else:
+            os.unlink(link)
+
+
+async def test_a_link_to_a_refused_target_is_refused(store: RecordsStore) -> None:
+    module = _read_record_module()
+    owner_dir = store.repo_path / "notebooks" / "Ezri"
+    owner_dir.mkdir(parents=True)
+    drafts = store.repo_path / ".drafts"
+    drafts.mkdir()
+    (drafts / "x.md").write_text("DOT-BODY-NO-FRONTMATTER", encoding="utf-8")
+    _held_archived_entry(store)
+    allowed_body = "ALLOWED-BODY: a ship report under a linked directory."
+    await store.write_entry(
+        author="Carol", path="reports/real/r.md", content=allowed_body, message="allowed", classification="ship",
+    )
+    counting = _CountingStore(store)
+    tool = _tool(counting)
+
+    with _linked(drafts, owner_dir / "jlink"):
+        through = "notebooks/Ezri/jlink/x.md"
+        dotted = await store.read_entry(through, "Zephyr", "science")
+        assert dotted is not None and dotted["content"] == "DOT-BODY-NO-FRONTMATTER", "premise: the store follows the link"
+        result = await _read(tool, through)
+        assert result.error == module.NO_RECORD.format(path=through)
+        assert result.output is None
+    with _linked(store.repo_path / "_archived" / "notebooks" / "Ezri", owner_dir / "alink"):
+        through = "notebooks/Ezri/alink/held.md"
+        archived = await store.read_entry(through, "Ezri", "medical")
+        assert archived is not None and archived["content"] == "HELD-BODY", "premise: the store follows the link"
+        result = await _read(tool, through)
+        assert result.error == module.NO_RECORD.format(path=through)
+        assert result.output is None
+    assert counting.calls == []
+
+    with _linked(store.repo_path / "reports" / "real", owner_dir / "rlink"):
+        result = await _read(tool, "notebooks/Ezri/rlink/r.md")
+        assert result.error is None
+        assert result.output == _whole(module, "reports/real/r.md", allowed_body)
+        assert counting.calls == [("reports/real/r.md", "Ezri", "medical")]
+
+
+async def test_the_read_uses_the_canonical_path(tmp_path: Path) -> None:
+    module = _read_record_module()
+    root = tmp_path / "canonical-root"
+    (root / "notebooks" / "Ezri" / "sub").mkdir(parents=True)
+    (root / "notebooks" / "Ezri" / "x.md").write_text("x", encoding="utf-8")
+    (root / "notebooks" / "Ezri" / "sub" / "y.md").write_text("y", encoding="utf-8")
+    (root / "_archived" / "notebooks" / "Ezri").mkdir(parents=True)
+    (root / "_archived" / "notebooks" / "Ezri" / "held.md").write_text("held", encoding="utf-8")
+    stub = _PathStore(root, text="STUB-BODY")
+    tool = _tool(stub)
+
+    with _linked(root / "notebooks" / "Ezri" / "sub", root / "notebooks" / "Ezri" / "lnk"):
+        result = await _read(tool, "notebooks/Ezri/lnk/y.md")
+    assert stub.paths == ["notebooks/Ezri/sub/y.md"]
+    assert result.error is None
+    assert result.output == _whole(module, "notebooks/Ezri/sub/y.md", "STUB-BODY")
+
+    with _linked(root / "_archived" / "notebooks" / "Ezri", root / "notebooks" / "Ezri" / "alink"):
+        refused = await _read(tool, "notebooks/Ezri/alink/held.md")
+    assert refused.error == module.NO_RECORD.format(path="notebooks/Ezri/alink/held.md")
+    assert stub.paths == ["notebooks/Ezri/sub/y.md"]
+
+    if sys.platform == "win32":
+        cased = await _read(tool, "NOTEBOOKS/ezri/x.md")
+        assert cased.error is None
+        assert stub.paths[-1] == "notebooks/Ezri/x.md"
+        assert cased.output == _whole(module, "notebooks/Ezri/x.md", "STUB-BODY")
+        before = list(stub.paths)
+        dotted = await _read(tool, "_archived./notebooks/Ezri/held.md")
+        assert dotted.error == module.NO_RECORD.format(path="_archived./notebooks/Ezri/held.md")
+        assert stub.paths == before
+
+
+class _FarPath:
+    """Stands in for ``Path`` in the tool: every request resolves to a canonical path over the length bound."""
+
+    def __init__(self, *_parts: object) -> None:
+        pass
+
+    def resolve(self) -> _FarPath:
+        return self
+
+    def __truediv__(self, _other: object) -> _FarTarget:
+        return _FarTarget()
+
+
+class _FarTarget:
+    def resolve(self) -> _FarTarget:
+        return self
+
+    def relative_to(self, _base: object) -> Any:
+        from pathlib import PurePosixPath
+
+        return PurePosixPath("notebooks/Ezri/" + "a" * 250 + ".md")
+
+
+async def test_a_canonical_path_over_the_bound_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _read_record_module()
+    assert len("notebooks/Ezri/" + "a" * 250 + ".md") > module.MAX_PATH_CHARS
+    stub = _PathStore(tmp_path)
+    tool = _tool(stub)
+    request = "notebooks/Ezri/x.md"
+
+    control = await _read(tool, request)
+    assert control.error is None and stub.paths == [request]
+
+    monkeypatch.setattr(module, "Path", _FarPath)
+    result = await _read(tool, request)
+
+    assert result.error == module.NO_RECORD.format(path=request)
+    assert result.output is None
+    assert stub.paths == [request]
+
+
+class _FailingPath:
+    """Stands in for ``Path`` in the tool: the OS cannot resolve anything."""
+
+    def __init__(self, *_parts: object) -> None:
+        pass
+
+    def resolve(self) -> Any:
+        raise self.error
+
+    error: Exception = OSError("the volume went away")
+
+
+async def test_a_store_with_no_repo_path_answers_with_a_fault_and_is_not_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    module = _read_record_module()
+    request = "notebooks/Ezri/x.md"
+    expected = module.READ_FAULT.format(path=request)
+
+    rootless = _NoRootStore()
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        result = await _read(_tool(rootless), request)
+    assert result.error == expected
+    assert result.output is None and result.metadata == {}
+    assert rootless.calls == 0
+    assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records)
+
+    for error in (OSError("the volume went away"), RuntimeError("a loop in the links")):
+        caplog.clear()
+        stub = _PathStore(tmp_path)
+        failing = type("_Failing", (_FailingPath,), {"error": error})
+        monkeypatch.setattr(module, "Path", failing)
+        with caplog.at_level(logging.WARNING, logger=_LOGGER):
+            failed = await _read(_tool(stub), request)
+        assert failed.error == expected, error
+        assert failed.output is None and stub.paths == [], error
+        assert not is_caller_input_error("read_record", failed.error)
+        assert any(r.levelno == logging.WARNING and "BF-1015" in r.getMessage() for r in caplog.records), error
+
+
+def _short_name(path: Path) -> str:
+    """The last part of ``path`` as the volume's 8.3 name spells it, or its long name when the volume makes none."""
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024)  # type: ignore[attr-defined]
+    return Path(buffer.value).name if length else path.name
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="8.3 short names are a Windows volume feature")
+async def test_an_8_3_short_name_leads_to_the_same_answer(store: RecordsStore) -> None:
+    module = _read_record_module()
+    held = _held_archived_entry(store)
+    archived_dir = store.repo_path / "_archived"
+    if _short_name(archived_dir).lower() == "_archived":
+        pytest.skip("this volume makes no 8.3 short names")
+    long_name = "a-name-longer-than-eight-three"
+    body = "SHORT-NAME-BODY: an allowed entry read by its 8.3 spelling."
+    await store.write_notebook("Ezri", long_name, body, department="medical")
+    allowed = f"notebooks/Ezri/{long_name}.md"
+    await _owner_reads(store, allowed, "Ezri", "medical", body)
+
+    def short_spelling(relative: str) -> str:
+        current, parts = store.repo_path, []
+        for part in relative.split("/"):
+            current = current / part
+            parts.append(_short_name(current))
+        return "/".join(parts)
+
+    counting = _CountingStore(store)
+    tool = _tool(counting)
+    short_held = short_spelling(held)
+    assert short_held.lower() != held.lower(), "premise: the spelling differs from the plain one"
+    owner = await store.read_entry(short_held, "Ezri", "medical")
+    assert owner is not None and owner["content"] == "HELD-BODY", "premise: the store follows the short name"
+    refused = await _read(tool, short_held)
+    assert refused.error == module.NO_RECORD.format(path=short_held)
+    assert counting.calls == []
+
+    short_allowed = short_spelling(allowed)
+    assert short_allowed.lower() != allowed.lower()
+    result = await _read(tool, short_allowed)
+    assert result.error is None
+    assert result.output == _whole(module, allowed, body)
+    assert counting.calls == [(allowed, "Ezri", "medical")]
