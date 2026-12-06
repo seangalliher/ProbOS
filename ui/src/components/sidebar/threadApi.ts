@@ -583,6 +583,32 @@ export async function getThread(
   }
 }
 
+/** AD-1308 S3d (S3-D11): what the server says about one thread. */
+export type ThreadPresence =
+  | { kind: 'found'; thread: AD791aChatThreadView }
+  | { kind: 'missing' }       // 404
+  | { kind: 'unavailable' };  // any other status, a rejection, an abort, or a malformed answer
+
+/**
+ * AD-1308 S3d (S3d-D2): one GET /api/threads/{id}, as getThread sends it, but telling a thread the server does not
+ * have (404) from one it could not be asked about. A 200 whose body is a thread with the same id and a participant
+ * list is `found`; every other answer is `unavailable`. Never throws.
+ */
+export async function readThreadPresence(threadId: string, signal?: AbortSignal): Promise<ThreadPresence> {
+  try {
+    const url = `/api/threads/${encodeURIComponent(threadId)}`;
+    const res = signal === undefined ? await fetch(url) : await fetch(url, { signal });
+    if (res.status === 404) return { kind: 'missing' };
+    if (res.status !== 200) return { kind: 'unavailable' };
+    const data: unknown = await res.json();
+    return isRecord(data) && data.id === threadId && isStringArray(data.participants)
+      ? { kind: 'found', thread: data as unknown as AD791aChatThreadView }
+      : { kind: 'unavailable' };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+}
+
 /**
  * AD-1058: get-or-create the canonical default 1:1 thread for a crew agent
  * WITHOUT sending a message — lets the HXI start a call from a fresh chat. The

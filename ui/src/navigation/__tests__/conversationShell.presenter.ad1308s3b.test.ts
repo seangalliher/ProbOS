@@ -392,4 +392,42 @@ describe('createShellPresenter', () => {
     expect(shell.deferred()(alpha)).toBe('opened');
     expect(select.mock.calls).toEqual([['alpha-dm'], ['alpha-dm'], ['alpha-dm']]);
   });
+
+  it('6.4-12 current() is a guard that is true until the next present or cancel; a later guard is true again; a deferred() presenter is unavailable exactly when its guard is false', () => {
+    select.mockClear();
+    read.mockReset();
+    seed({
+      threadIdByAgent: new Map([['alpha', 'alpha-dm']]),
+      chatThreads: new Map([['alpha-dm', thread('alpha-dm', ['alpha'])]]),
+    });
+    const shell = createShellPresenter(deps());
+
+    // Nothing happens between taking a guard and asking it: it holds, however often it is asked.
+    const untouched = shell.current();
+    expect(untouched()).toBe(true);
+    expect(untouched()).toBe(true);
+
+    const afterCancel = shell.current();
+    shell.cancel();
+    expect(afterCancel()).toBe(false);
+    expect(untouched()).toBe(false);
+
+    // A guard taken after that is true again, and so is the presenter made with it.
+    const afterPresent = shell.current();
+    const presenter = shell.deferred();
+    expect(afterPresent()).toBe(true);
+    expect(shell.present(alpha)).toBe('opened');
+    expect(afterPresent()).toBe(false);
+    expect(presenter(alpha)).toBe('unavailable');
+    expect(select.mock.calls).toEqual([['alpha-dm']]);
+
+    // While its guard holds a deferred() presenter presents (and that present is the next one, so the guard then falls).
+    const held = shell.current();
+    const live = shell.deferred();
+    expect(held()).toBe(true);
+    expect(live(alpha)).toBe('opened');
+    expect(select.mock.calls).toEqual([['alpha-dm'], ['alpha-dm']]);
+    expect(held()).toBe(false);
+    expect(shell.current()()).toBe(true);
+  });
 });

@@ -11,7 +11,7 @@
  */
 import { applyDeepLinkView } from '../deepLinkView';
 import type { HXIState } from '../store/useStore';
-import { applyCrewDeepLink, validCrewLinkId, type DestinationOutcome } from './destinations';
+import { applyCrewDeepLink, isLinkableId, type DestinationOutcome } from './destinations';
 
 type StoreHook = typeof import('../store/useStore').useStore;
 type SettingsHook = typeof import('../store/useSettingsStore').useSettingsStore;
@@ -60,12 +60,10 @@ export function hashHasCrewView(hash: string): boolean {
   return new URLSearchParams(unhash(hash)).get('view')?.toLowerCase() === 'crew';
 }
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+export { isLinkableId };
 
 /** An id the address can carry: slice 1's link rule and well-formed UTF-16 (encodeURIComponent throws on a lone surrogate): every well-formed id; the entry reader routes on keys (S3b-D1). */
-export function isLinkableCrewId(id: string): boolean {
-  return validCrewLinkId(id) && !LONE_SURROGATE.test(id);
-}
+export const isLinkableCrewId = isLinkableId;
 
 /** The id of the open 1:1 crew room. A group room (a thread override) has no link in 2a (S2-D10). */
 export function crewRoomIdOf(state: Pick<HXIState, 'activeProfileAgent' | 'activeProfileThreadId'>): string | null {

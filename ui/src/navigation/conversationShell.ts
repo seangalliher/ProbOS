@@ -7,7 +7,7 @@
  */
 import type { AD791aChatThreadView } from '../store/useStore';
 import { getOrCreateAgentThread } from '../components/sidebar/threadApi';
-import { applyCrewDeepLink, type DestinationOutcome, type DestinationPresenter, type DestinationRef } from './destinations';
+import { applyCrewDeepLink, validRoomId, type DestinationOutcome, type DestinationPresenter, type DestinationRef } from './destinations';
 import { installHashNavigation } from './roomUrl';
 
 type StoreHook = typeof import('../store/useStore').useStore;
@@ -26,8 +26,9 @@ export interface ConversationShellDeps {
  *
  * `crew`: an agent the roster lacks is `unknown_agent` (no request). A hydrated 1:1 thread is selected at once;
  * otherwise the server's default thread is read once and, if it answered, hydrated and selected; a failed or
- * rejected read is `unavailable` and nothing is written. `room`: its thread is selected at once. An aborted signal
- * never selects or writes.
+ * rejected read is `unavailable` and nothing is written. `room`: a room whose ids are outside validRoomId's domain is
+ * `invalid` (nothing is selected); any other has its thread selected at once. `wardroom`: `unavailable` (this shell
+ * has no Ward Room). An aborted signal never selects or writes.
  */
 export function presentInConversationShell(
   ref: DestinationRef,
@@ -38,8 +39,12 @@ export function presentInConversationShell(
   const state = deps.store.getState();
   switch (ref.kind) {
     case 'room':
+      if (!validRoomId(ref.hostId) || !validRoomId(ref.threadId)) return 'invalid';
       deps.select(ref.threadId);
       return 'opened';
+    case 'wardroom':
+      // this shell has no Ward Room
+      return 'unavailable';
     case 'crew': {
       const agentId = ref.agentId;
       if (!state.agents.has(agentId)) return 'unknown_agent';
@@ -68,8 +73,8 @@ export function presentInConversationShell(
   }
 }
 
-/** `deferred()` is the presenter for one application of a link, which may wait for the roster: it presents only while no `present` or `cancel` has happened since it was made. */
-export interface ShellPresenter { present: DestinationPresenter; cancel(): void; deferred(): DestinationPresenter }
+/** `deferred()` is the presenter for one application of a link, which may wait for the roster: it presents only while the guard of `current()` taken when it was made still holds. `current()` returns a guard that is true until the next `present` or `cancel`. */
+export interface ShellPresenter { present: DestinationPresenter; cancel(): void; deferred(): DestinationPresenter; current(): () => boolean }
 
 /** Latest wins: each `present` aborts the one in flight; an outer signal aborts this one too; `cancel` aborts any. Each `present` and each `cancel` also advances an epoch that voids every `deferred()` presenter made before it. */
 export function createShellPresenter(deps: ConversationShellDeps): ShellPresenter {
@@ -99,11 +104,15 @@ export function createShellPresenter(deps: ConversationShellDeps): ShellPresente
     }
     return outcome.finally(finish);
   };
-  const deferred = (): DestinationPresenter => {
+  const current = (): (() => boolean) => {
     const made = epoch;
-    return (ref, outer) => (epoch === made ? present(ref, outer) : 'unavailable');
+    return () => epoch === made;
   };
-  return { present, cancel, deferred };
+  const deferred = (): DestinationPresenter => {
+    const isCurrent = current();
+    return (ref, outer) => (isCurrent() ? present(ref, outer) : 'unavailable');
+  };
+  return { present, cancel, deferred, current };
 }
 
 /** S3b-D9: the boot crew link and each hashchange's, each through its own `presenter.deferred()`. Reads only: no history write, no other view. */
