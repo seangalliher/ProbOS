@@ -10,7 +10,7 @@
 
 ## 1. Problem
 
-`BridgeAlertService._should_emit` (`src/probos/bridge_alerts.py:125-140`) stamps `self._last_detected[dedup_key] = now` (:129) and then calls `self._is_suppressed(dedup_key)` (:131). For a key in `_resolved`, `_is_suppressed` measures `gap = now - last_det` with `last_det = self._last_detected.get(dedup_key, resolved_at)` (:169-172). After the stamp at :129 that gap is 0, so `gap < self._resolve_clean_period` (:173) holds and the call returns False. A key marked done with `resolve_alert` (:187-190) therefore stays held for the run through `_should_emit`. That contradicts `resolve_alert`'s docstring, "Re-fires only after a clean detection period" (:188). The 26 `self._should_emit(` call sites in `bridge_alerts.py` route the 17 `check_*` producers through this path.
+`BridgeAlertService._should_emit` (`src/probos/bridge_alerts.py:125-140`) stamps `self._last_detected[dedup_key] = now` (:129) and then calls `self._is_suppressed(dedup_key)` (:131). For a key in `_resolved`, `_is_suppressed` measures `gap = now - last_det` with `last_det = self._last_detected.get(dedup_key, resolved_at)` (:169-172). After the stamp at :129 that gap is 0, so `gap < self._resolve_clean_period` (:173) holds and the call returns False. A key marked done with `resolve_alert` (:187-190) therefore stays held for the run through `_should_emit`. That contradicts `resolve_alert`'s docstring, "Re-fires only after a clean detection period" (:188). The 26 `self._should_emit(` call sites in `bridge_alerts.py` route the 16 `check_*` producers through this path.
 
 The test that should catch it, `test_resolve_refires_after_clean_period` (`tests/test_ad580_alert_feedback.py:113-131`), asserts `_is_suppressed` and not `_should_emit`. Its docstring (:117-120) says that is because `_should_emit` stamps first.
 
@@ -28,8 +28,8 @@ Rejected:
 - **D1, check, then stamp.** Use the three lines from the issue. `_is_suppressed` is unchanged.
 - **D2, one probe per service.** A `_should_emit` call stamps even when it returns False, so a second probe on one service measures its gap from the first probe. Tests probe each offset (29.0, 30.0 against a period of 30.0) on a fresh service through `_AROUND_THE_PERIOD`. `_Clock` starts at 1000.0, so `1030.0 - 1000.0 == 30.0` and the key is released at the period (`<` at :173).
 - **D3, the gap counts from the last detection.** `last_det` can predate `resolved_at`. A key marked done after a quiet spell longer than `resolve_clean_period` goes out on its next detection. Before this BF, `_should_emit` held it, while `is_suppressed` (BF-1009) already released it. This is the meaning `resolve_alert`'s docstring states and the one `test_bf1009_records_history_alert.py:397-416` pins (detection at t0, marked done at t0+600, raised again at t0+3600). N2 pins it for `_should_emit`.
-- **D4, the cooldown applies after a release.** The release deletes `_resolved[k]` (:177). The call then meets the cooldown on `_recent` (:133-135) as a key never marked done does. `_recent[k]` is written in a call that stamps `_last_detected[k]` with the same `now`, so when `cooldown_seconds <= resolve_clean_period` (defaults 300 and 3600, `config_models/emergence.py:111,114`) the cooldown has expired by the release. With a longer cooldown the first detection after the release is held by the cooldown, and the key is no longer marked done (N3).
-- **D5, BF-1009.** `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 (the "D3, resolution and recurrence" bullet of its `DECISIONS.md` entry; line 406 at `dbd517d2`, line 441 at `3c9766dd`) are unchanged. The `is_suppressed` docstring's causal clause ("records a detection before it checks") is reworded. Its effect still holds for a producer that asks `_should_emit` more often than once per clean period. The watch's recheck interval is 600 s (`records_history_watch.py:50`) against a 3600 s default period, so the watch keeps asking `is_suppressed` first.
+- **D4, the cooldown applies after a release.** The release deletes `_resolved[k]` (:177). The call then meets the cooldown on `_recent` (:133-135) as a key never marked done does. `_should_emit` and `_is_suppressed` each read the clock once, `_is_suppressed` a moment after `_should_emit`: the stamp and the cooldown use the first read and the gap that decides the release uses the later one. `_recent[k]` is written in a call that stamps `_last_detected[k]` with the same first read, so with the defaults (300 and 3600, `config_models/emergence.py:111,114`) the cooldown has expired by the release. A cooldown above the period holds the first detection after the release, and the key is no longer marked done (N3); a cooldown equal to the period can do so too, by the microseconds between the two reads.
+- **D5, BF-1009.** `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 (the "D3, resolution and recurrence" bullet of its `DECISIONS.md` entry; line 406 at `dbd517d2`, line 441 at `3c9766dd`) are unchanged. The `is_suppressed` docstring's causal clause ("records a detection before it checks") is reworded. Its effect still holds for a producer that asks `_should_emit` on each recheck, while each gap that `_is_suppressed` measures stays below the clean period. The watch's recheck interval is 600 s (`records_history_watch.py:50`) against a 3600 s default period, so the watch keeps asking `is_suppressed` first.
 - **D6, BF-1017.** This slice changes no dedup key, no thread and no line of `_is_suppressed`. S2 attaches its state to the release in `_is_suppressed`.
 
 ## Section 1: `src/probos/bridge_alerts.py`
@@ -73,9 +73,9 @@ REPLACE:
 ```python
         Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection on each call,
         suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
-        condition, at an interval shorter than ``resolve_clean_period``, keeps a resolved key suppressed for as long
-        as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this first and
-        calls its ``check_*`` only when the key would fire.
+        condition keeps a resolved key suppressed for as long as each gap that ``_is_suppressed`` measures, from
+        the previous detection, stays below ``resolve_clean_period``. A producer that keeps its own state
+        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when the key would fire.
 ```
 
 ## Section 2: `tests/test_ad580_alert_feedback.py`
@@ -282,7 +282,7 @@ d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad580_alert_feedback.py 
 ## What This Does NOT Change
 
 - `_is_suppressed`, `is_suppressed`'s code, `list_suppressed`, `find_matching_keys`, `dismiss_alert`, `resolve_alert`, `mute_alert`, `unmute_alert`, the cooldown and the prune in `_should_emit`.
-- The 17 `check_*` producers, their dedup keys, `RecordsHistoryWatch`, `commands_alert.py`, `routers/system.py`.
+- The 16 `check_*` producers, their dedup keys, `RecordsHistoryWatch`, `commands_alert.py`, `routers/system.py`.
 - Persistence of suppression state (S4), keys and threads (S2, S3).
 - Config fields, events, standing orders. The records `DECISIONS.md:411`, `PROGRESS.md:245`, `decisions-era-4-evolution.md:3118`, `prompts/bf-1009-records-history-alert.md` and `prompts/archive/ad-580-alert-resolution-feedback.md:71` (line numbers at `dbd517d2`; the two tracker files have grown since) are left as written.
 
@@ -381,4 +381,8 @@ Re-run the five anchor greps above, `Grep "_last_detected" src/probos/bridge_ale
 - Blind spots, recorded:
   - A producer that detects less often than once per clean period while its condition lasts gets D3's immediate release.
   - Suppression state is in memory until S4.
-  - Two clock reads (:127, :152): the stamp uses the first and the gap the second.
+  - Two clock reads (:127, :152): the stamp uses the first and the gap the second, so a gap within microseconds of the period can fall on either side of it.
+
+## Review round 1 amendment (2026-12-06)
+
+One P3 finding, text only, ordinary reach, no size finding. The `is_suppressed` docstring said that rechecks "at an interval shorter than `resolve_clean_period`" keep a marked-done key suppressed, and D4 said that with `cooldown_seconds <= resolve_clean_period` the cooldown has expired by the release. Both assumed one clock read. `_should_emit` reads the clock first and `_is_suppressed` a moment later, and the release gap uses the later read: with detection stamps 29.9999995 s apart and a period of 30 s, the key is released; with a cooldown of 30 s the first detection after that release is held by the cooldown (checked by an injected clock that advances 1 microsecond per read). The repair is text only: the docstring now says "as long as each gap that `_is_suppressed` measures, from the previous detection, stays below `resolve_clean_period`", Section 1b's REPLACE text equals it, D4 and the D5 effect sentence say the same, and the DECISIONS line follows. `_should_emit` and D1 are unchanged. The producer count is corrected from 17 to 16: `bridge_alerts.py` has 16 `check_*` methods holding the 26 call sites (counted by AST).

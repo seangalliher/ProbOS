@@ -15,7 +15,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Scope.* `bridge_alerts.py`: `_should_emit` asks `_is_suppressed` before it records the detection, and one clause of the `is_suppressed` docstring. Tests in `tests/test_ad580_alert_feedback.py`. Contract `prompts/bf-1024-resolved-key-refires.md`.
 - *D1, check, then stamp.* The stamp is written whatever the answer, so detection inside the clean period restarts it. Rejected: stamping only when not suppressed; anchoring the period at the later of the marking and the last detection, against which `test_bf1009_records_history_alert.py:397-416` pins.
 - *D3, the gap counts from the last detection.* A key marked done after a quiet spell longer than `resolve_clean_period` goes out on its next detection, as `is_suppressed` (BF-1009) answers.
-- *D4, the cooldown applies after a release.* With cooldown_seconds <= resolve_clean_period (defaults 300 and 3600) it has expired by the release.
+- *D4, the cooldown applies after a release.* The release clears the marked-done state, and the call then meets the cooldown on `_recent` as a key never marked done does, measured from the call's first clock read. With the defaults (300 and 3600) it has expired by the release; a cooldown at or above the period can still hold the first detection after it.
 - *BF-1009.* `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 are unchanged; the watch still asks `is_suppressed` first (its 600 s recheck is shorter than the period). BF-1009's "Found, not changed" item is this BF.
 - *Supersedes.* AD-580's design note on where `_should_emit` records the detection (`decisions-era-4-evolution.md:3118`); that record is not edited.
 - *Reversal.* Revert the commit.

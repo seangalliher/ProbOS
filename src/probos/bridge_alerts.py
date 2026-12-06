@@ -207,9 +207,9 @@ class BridgeAlertService:
 
         Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection on each call,
         suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
-        condition, at an interval shorter than ``resolve_clean_period``, keeps a resolved key suppressed for as long
-        as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this first and
-        calls its ``check_*`` only when the key would fire.
+        condition keeps a resolved key suppressed for as long as each gap that ``_is_suppressed`` measures, from
+        the previous detection, stays below ``resolve_clean_period``. A producer that keeps its own state
+        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when the key would fire.
         """
         return self._is_suppressed(dedup_key)
 
