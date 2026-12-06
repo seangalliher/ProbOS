@@ -44,12 +44,14 @@ describe('clearanceBelow', () => {
 });
 
 describe('placeRoom', () => {
+  // S3c 4.5 (P7): the input names the side the rect is cleared from, so `indicator: X` is now `above: [X]` and
+  // `indicator: null` is `above: []`. Values and expectations are unchanged.
   it('6.3-3 placeRoom at 390 with the block at 44..96 on the right puts the room\'s top at 104 when pos.y is 0', () => {
     const viewport = { w: 390, h: 844 };
     const size = { w: 420, h: 580 };
     const pos = { x: 0, y: 0 };
     expect(legacyClamp(size, pos, viewport).top).toBe(0);
-    expect(placeRoom({ size, pos, viewport, indicator: BLOCK_RIGHT_390 })).toEqual({ left: 0, top: 104, width: 390, height: 580 });
+    expect(placeRoom({ size, pos, viewport, above: [BLOCK_RIGHT_390] })).toEqual({ left: 0, top: 104, width: 390, height: 580 });
   });
 
   it('6.3-4 placeRoom keeps pos.y when it is already below the block', () => {
@@ -57,14 +59,14 @@ describe('placeRoom', () => {
     const size = { w: 420, h: 580 };
     const pos = { x: 0, y: 200 };
     expect(legacyClamp(size, pos, viewport).top).toBe(200);
-    expect(placeRoom({ size, pos, viewport, indicator: BLOCK_RIGHT_390 })).toEqual({ left: 0, top: 200, width: 390, height: 580 });
+    expect(placeRoom({ size, pos, viewport, above: [BLOCK_RIGHT_390] })).toEqual({ left: 0, top: 200, width: 390, height: 580 });
   });
 
   it('6.3-5 placeRoom shrinks the height so the room ends at the viewport bottom', () => {
     const viewport = { w: 390, h: 600 };
     const size = { w: 420, h: 580 };
     expect(legacyClamp(size, { x: 0, y: 0 }, viewport).height).toBe(580);
-    const placed = placeRoom({ size, pos: { x: 0, y: 0 }, viewport, indicator: BLOCK_RIGHT_390 });
+    const placed = placeRoom({ size, pos: { x: 0, y: 0 }, viewport, above: [BLOCK_RIGHT_390] });
     expect(placed.top).toBe(104);
     expect(placed.height).toBe(496);
     expect(placed.top + placed.height).toBe(viewport.h);
@@ -81,7 +83,7 @@ describe('placeRoom', () => {
     for (const { size, pos, want } of cases) {
       const legacy = legacyClamp(size, pos, viewport);
       expect(legacy).toEqual(want);
-      expect(placeRoom({ size, pos, viewport, indicator: null })).toEqual(legacy);
+      expect(placeRoom({ size, pos, viewport, above: [] })).toEqual(legacy);
     }
   });
 
@@ -91,14 +93,14 @@ describe('placeRoom', () => {
     const pos = { x: 100, y: 100 };
     const block: IndicatorRect = { top: 44, bottom: 96, left: 1000, right: 1432 };
     expect(block.left).toBeGreaterThanOrEqual(pos.x + size.w);
-    expect(placeRoom({ size, pos, viewport, indicator: block })).toEqual(legacyClamp(size, pos, viewport));
+    expect(placeRoom({ size, pos, viewport, above: [block] })).toEqual(legacyClamp(size, pos, viewport));
   });
 
   it('6.3-8 width and left are unchanged by the block', () => {
     const viewport = { w: 390, h: 844 };
     const size = { w: 420, h: 580 };
-    const without = placeRoom({ size, pos: { x: 30, y: 0 }, viewport, indicator: null });
-    const withBlock = placeRoom({ size, pos: { x: 30, y: 0 }, viewport, indicator: BLOCK_RIGHT_390 });
+    const without = placeRoom({ size, pos: { x: 30, y: 0 }, viewport, above: [] });
+    const withBlock = placeRoom({ size, pos: { x: 30, y: 0 }, viewport, above: [BLOCK_RIGHT_390] });
     expect(withBlock.top).not.toBe(without.top);
     expect(withBlock.width).toBe(without.width);
     expect(withBlock.left).toBe(without.left);
@@ -112,8 +114,8 @@ describe('placeRoom', () => {
     expect(legacy).toEqual({ left: 1000, top: 100, width: 420, height: 580 });
     const block = (bottom: number): IndicatorRect => ({ top: 44, bottom, left: 1052, right: 1432 });
     expect(block(0).left).toBeLessThan(legacy.left + legacy.width);
-    expect(placeRoom({ size, pos, viewport, indicator: block(992) })).toEqual(legacy);
-    expect(placeRoom({ size, pos, viewport, indicator: block(872) })).toEqual({ left: 1000, top: 880, width: 420, height: 120 });
-    expect(placeRoom({ size, pos, viewport, indicator: block(873) })).toEqual(legacy);
+    expect(placeRoom({ size, pos, viewport, above: [block(992)] })).toEqual(legacy);
+    expect(placeRoom({ size, pos, viewport, above: [block(872)] })).toEqual({ left: 1000, top: 880, width: 420, height: 120 });
+    expect(placeRoom({ size, pos, viewport, above: [block(873)] })).toEqual(legacy);
   });
 });

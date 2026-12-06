@@ -18,7 +18,7 @@ import { HxiApprovalFocus } from './approvals/HxiApprovalFocus';
 import { Button } from './ui/Button';
 import { Disclosure } from './ui/Disclosure';
 import { IconButton } from './ui/IconButton';
-import { clearanceBelow, useIndicatorRect } from './ui/indicatorInset';
+import { clearanceAboveAll, clearanceBelowAll, edgeRects, useInsets, type InsetProducer } from './ui/indicatorInset';
 import { closedSurfaceProps, useOverlayLifecycle } from './ui/overlay';
 import { color, motion, z } from './ui/tokens';
 import { BRIDGE_LAUNCHER_ID, BRIDGE_PANEL_ID } from './bridge/BridgeLauncher';
@@ -259,6 +259,10 @@ function ApprovalRow({ approval, onOpen }: { approval: PendingApproval; onOpen: 
   );
 }
 
+// The Bridge clears the privacy indicators, not the band or BRIDGE: its header starts at top 0, so clearing them from the
+// scroll area would uncover nothing (AD-1308 S3c-D8).
+const BRIDGE_CLEARS: readonly InsetProducer[] = ['hearing', 'camera'];
+
 export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => void }): React.JSX.Element {
   const faultReports = useFaultReports(open);
   const faultsKnown = faultReports.resource.status === 'ready' || faultReports.resource.status === 'empty';
@@ -275,8 +279,9 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
   const wasOpen = useRef(open);
   const panelRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const indicator = useIndicatorRect();
+  const insets = useInsets();
   const [vw, setVw] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   useEffect(() => {
     const onResize = () => setVw({ w: window.innerWidth, h: window.innerHeight });
@@ -284,17 +289,26 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
     return () => window.removeEventListener('resize', onResize);
   }, []);
   const [headerBottom, setHeaderBottom] = useState(0);
-  // AD-1308 S2b-D7: the scroll area starts below the hearing block when the block overlaps the panel and at
-  // least MIN_CLEARED_HEIGHT of viewport remains below it (else it overlaps as before 2b). The header's bottom is
-  // read when the panel opens or the block changes, and again whenever the header's size changes.
+  const [footerHeight, setFooterHeight] = useState(0);
+  // AD-1308 S2b-D7, S3c-D8, S3c-D9: the scroll area starts below the top-edge rects, and the column (the scroll area and the
+  // SHUTDOWN footer) ends above the bottom-edge rects, of the hearing block and the camera indicators that overlap the panel,
+  // when at least MIN_CLEARED_HEIGHT of viewport remains for the scroll area between them (else it overlaps as before 2b); both
+  // floors count the footer's height. The header's bottom and the footer's height are read when the panel opens or the insets
+  // change, and again whenever either's size changes.
   useLayoutEffect(() => {
     setHeaderBottom(headerRef.current?.getBoundingClientRect().bottom ?? 0);
-  }, [open, indicator]);
+    setFooterHeight(footerRef.current?.getBoundingClientRect().height ?? 0);
+  }, [open, insets]);
   useEffect(() => {
-    const el = headerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => setHeaderBottom(el.getBoundingClientRect().bottom));
-    observer.observe(el);
+    const header = headerRef.current;
+    const footer = footerRef.current;
+    if ((!header && !footer) || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setHeaderBottom(header?.getBoundingClientRect().bottom ?? 0);
+      setFooterHeight(footer?.getBoundingClientRect().height ?? 0);
+    });
+    if (footer) observer.observe(footer);
+    if (header) observer.observe(header);
     return () => observer.disconnect();
   }, []);
   const headingId = useId();
@@ -362,6 +376,14 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
 
   const allUnread = (notifications ?? []).filter(n => !n.acknowledged).length;
 
+  const span = { left: vw.w - Math.min(380, vw.w), right: vw.w };
+  const topClear = open
+    ? clearanceBelowAll(edgeRects(insets, 'top', BRIDGE_CLEARS), { ...span, bottom: vw.h - footerHeight }, headerBottom)
+    : 0;
+  const bottomClear = open
+    ? clearanceAboveAll(edgeRects(insets, 'bottom', BRIDGE_CLEARS), { ...span, top: headerBottom + topClear + footerHeight }, vw.h)
+    : 0;
+
   return (
     <div
       ref={panelRef}
@@ -388,6 +410,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
         flexDirection: 'column',
         fontFamily: "'JetBrains Mono', monospace",
         pointerEvents: open ? 'auto' : 'none',
+        paddingBottom: bottomClear,
       }}
     >
       {/* BF-724: one focus-ring rule for every control this panel made
@@ -447,9 +470,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
         data-testid="bridge-scroll"
         style={{
           flex: 1, overflowY: 'auto', overflowX: 'hidden',
-          marginTop: open
-            ? clearanceBelow(indicator, { left: vw.w - Math.min(380, vw.w), right: vw.w, bottom: vw.h }, headerBottom)
-            : 0,
+          marginTop: topClear,
         }}
       >
         {/* ── APPROVALS — ABOVE the stations, deliberately (BF-716, HXI #9).
@@ -586,7 +607,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
       </div>
 
       {/* SHUTDOWN — fixed at bottom, outside scroll area */}
-      <div style={{
+      <div ref={footerRef} data-testid="bridge-footer" style={{
         padding: '8px 12px',
         borderTop: '1px solid rgba(255,255,255,0.08)',
         background: 'rgba(10, 10, 18, 0.95)',

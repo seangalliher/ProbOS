@@ -619,12 +619,13 @@ describe('where it sits', () => {
     await renderReady();
     const region = await screen.findByRole('region', { name: 'Hearing' });
     expect(region).toHaveAttribute('data-corner', 'tr');
-    // Top-right keeps one step clear of the BRIDGE toggle, so nothing live and only a camera live are both 44.
+    // Top-right keeps one step clear of the BRIDGE toggle, so with nothing live the block is at 44.
     expect(region).toHaveStyle({ position: 'fixed', top: '44px', right: '8px', zIndex: '999' });
     act(() => { useCameraStore.setState({ active: true }); });
-    expect(region).toHaveStyle({ top: '44px', right: '8px' });
-    act(() => { useScreenStore.setState({ active: true }); });
+    // F32 branch (S3c-D11): CAMERA LIVE now starts at 44 in the top corners, so the block steps below it.
     expect(region).toHaveStyle({ top: '80px', right: '8px' });
+    act(() => { useScreenStore.setState({ active: true }); });
+    expect(region).toHaveStyle({ top: '116px', right: '8px' });
   });
 
   it('clears_the_bridge_toggle_in_the_top_right_corner', async () => {
@@ -644,7 +645,8 @@ describe('where it sits', () => {
     await renderReady();
     const region = await screen.findByRole('region', { name: 'Hearing' });
     // The Crew button sits at the top-left (y=12 to 40 in Chrome); the BRIDGE toggle at the top-right.
-    const tops: Array<[boolean, boolean, string]> = [[false, false, '44px'], [true, false, '44px'], [false, true, '80px'], [true, true, '80px']];
+    // F32 branch (S3c-D11): CAMERA LIVE now starts at 44 in the top corners, so the block steps below it.
+    const tops: Array<[boolean, boolean, string]> = [[false, false, '44px'], [true, false, '80px'], [false, true, '116px'], [true, true, '116px']];
     for (const corner of ['tl', 'tr'] as const) {
       act(() => { useCameraStore.setState({ indicatorCorner: corner }); });
       for (const [camera, screenLive, top] of tops) {
@@ -670,17 +672,19 @@ describe('where it sits', () => {
     await renderReady();
     const region = await screen.findByRole('region', { name: 'Hearing' });
     // CameraLiveIndicator draws SCREEN LIVE 36 px below the corner whether or not the camera is live.
+    // F32 branch (S3c-D11): CAMERA LIVE now starts at 44 in the top corners, so the block steps below it.
     act(() => { useScreenStore.setState({ active: true }); });
-    expect(region).toHaveStyle({ top: '80px' });
+    expect(region).toHaveStyle({ top: '116px' });
     act(() => { useCameraStore.setState({ active: true }); });
-    expect(region).toHaveStyle({ top: '80px' });
+    expect(region).toHaveStyle({ top: '116px' });
     act(() => { useScreenStore.setState({ active: false }); });
-    expect(region).toHaveStyle({ top: '44px' });
+    expect(region).toHaveStyle({ top: '80px' });
   });
 
+  // F32 branch (S3c-D11): CAMERA LIVE now starts at 44 in the top corners, so the block steps below it (80 in tl and tr).
   it.each([
-    ['tl', { top: '44px', left: '8px' }, { top: '44px', left: '8px' }],
-    ['tr', { top: '44px', right: '8px' }, { top: '44px', right: '8px' }],
+    ['tl', { top: '44px', left: '8px' }, { top: '80px', left: '8px' }],
+    ['tr', { top: '44px', right: '8px' }, { top: '80px', right: '8px' }],
     ['bl', { bottom: '8px', left: '8px' }, { bottom: '44px', left: '8px' }],
     ['br', { bottom: '8px', right: '8px' }, { bottom: '44px', right: '8px' }],
   ] as const)('follows the camera indicator corner %s', async (corner, plain, stacked) => {

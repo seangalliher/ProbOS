@@ -26,11 +26,12 @@ const COLOURS_ALREADY_IN_THE_TREE = [
 
 describe('AD-1202 1a design tokens', () => {
   it("z-layers keep today's order and values", () => {
+    // S3c-D7 (P11): `menu` is new, between `overlay` and `modal`; every other value is unchanged.
     expect(z).toEqual({
-      hud: 20, launcher: 25, bridge: 26, room: 27, overlay: 30, modal: 40,
+      hud: 20, launcher: 25, bridge: 26, room: 27, overlay: 30, menu: 35, modal: 40,
       welcome: 100, ambient: 200, cameraPreview: 998, indicator: 999,
     });
-    const ordered = [z.hud, z.launcher, z.bridge, z.room, z.overlay, z.modal];
+    const ordered = [z.hud, z.launcher, z.bridge, z.room, z.overlay, z.menu, z.modal];
     expect(ordered).toEqual([...ordered].sort((a, b) => a - b));
     expect(new Set(ordered).size).toBe(ordered.length);
   });

@@ -117,6 +117,7 @@ describe('#1373 local profile viewport geometry', () => {
   let originalWidth: PropertyDescriptor | undefined;
   let originalHeight: PropertyDescriptor | undefined;
   let originalSize: string | null;
+  let originalVersionedSize: string | null;
 
   function setViewport(width: number, height: number): void {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
@@ -149,6 +150,9 @@ describe('#1373 local profile viewport geometry', () => {
     originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
     originalHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
     originalSize = localStorage.getItem('hxi_profile_panel_size');
+    // AD-1308 S3c (P8): a versioned size left by an earlier case's mount would win over the legacy size this case seeds (S3c-D2).
+    originalVersionedSize = localStorage.getItem('probos.room.size.v1');
+    localStorage.removeItem('probos.room.size.v1');
     setViewport(900, 1000);
     useStore.setState({
       activeProfileAgent: HOST, activeProfileThreadId: 'g1',
@@ -169,6 +173,8 @@ describe('#1373 local profile viewport geometry', () => {
     if (originalHeight) Object.defineProperty(window, 'innerHeight', originalHeight);
     if (originalSize === null) localStorage.removeItem('hxi_profile_panel_size');
     else localStorage.setItem('hxi_profile_panel_size', originalSize);
+    if (originalVersionedSize === null) localStorage.removeItem('probos.room.size.v1');
+    else localStorage.setItem('probos.room.size.v1', originalVersionedSize);
     vi.restoreAllMocks();
   });
 
@@ -342,6 +348,9 @@ describe('AD-954a thread-keyed group surface', () => {
     const originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
     const originalHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
     const originalSize = localStorage.getItem('hxi_profile_panel_size');
+    // AD-1308 S3c (P8): a versioned size left by an earlier case's mount would win over the legacy size seeded below (S3c-D2).
+    const originalVersionedSize = localStorage.getItem('probos.room.size.v1');
+    localStorage.removeItem('probos.room.size.v1');
     const preferredSize = JSON.stringify({ w: 820, h: 760 });
     const navigation = {
       requestId: Symbol('viewport-regression'), generation: null,
@@ -386,6 +395,8 @@ describe('AD-954a thread-keyed group surface', () => {
       if (originalHeight) Object.defineProperty(window, 'innerHeight', originalHeight);
       if (originalSize === null) localStorage.removeItem('hxi_profile_panel_size');
       else localStorage.setItem('hxi_profile_panel_size', originalSize);
+      if (originalVersionedSize === null) localStorage.removeItem('probos.room.size.v1');
+      else localStorage.setItem('probos.room.size.v1', originalVersionedSize);
     }
   });
 

@@ -1,11 +1,11 @@
 /**
  * AD-562: Ship's Records Knowledge Browser — host panel.
  *
- * 800×640 floating panel hosting four sub-views (List/Reader/Graph/Timeline)
+ * Floating panel (800×640 at most, fitted to the window: AD-1308 S3c, F74) hosting four sub-views (List/Reader/Graph/Timeline)
  * via a view-mode tab switcher, with a left FilterRail and right BacklinksRail
  * (rail visible only in reader view + selection).
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from '../store/useStore';
 import type { KnowledgeResource } from '../store/useStore';
@@ -16,6 +16,7 @@ import RecordsGraphView from './knowledge/RecordsGraphView';
 import TimelineView from './knowledge/TimelineView';
 import FilterRail from './knowledge/FilterRail';
 import BacklinksRail from './knowledge/BacklinksRail';
+import { recordsRect } from './knowledge/recordsRect';
 import { navFocusTarget } from './shell/navAnchors';
 import { useOverlayLifecycle } from './ui/overlay';
 
@@ -51,6 +52,11 @@ function ResourceBoundary({ resource, label, children }: { resource: KnowledgeRe
   );
 }
 
+const readViewport = (): { w: number; h: number } => ({
+  w: Number.isFinite(window.innerWidth) ? window.innerWidth : 0,
+  h: Number.isFinite(window.innerHeight) ? window.innerHeight : 0,
+});
+
 export default function KnowledgeBrowserPanel() {
   const open = useStore(s => s.knowledgeBrowserOpen);
   const close = useStore(s => s.closeKnowledgeBrowser);
@@ -74,6 +80,14 @@ export default function KnowledgeBrowserPanel() {
     containerRef: rootRef,
     fallbackFocus: () => navFocusTarget('knowledge'),
   });
+
+  // AD-1308 S3c (S3c-D13, F74): Ship's Records fits the window. Above the early return so the hook order does not change when it opens.
+  const [viewport, setViewport] = useState(readViewport);
+  useEffect(() => {
+    const onResize = (): void => setViewport(readViewport());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   if (!open) return null;
 
@@ -115,8 +129,7 @@ export default function KnowledgeBrowserPanel() {
       onFocus={lifecycle.onFocus}
       style={{
         position: 'fixed',
-        top: 90, left: 90,
-        width: 800, height: 640,
+        ...recordsRect(viewport),
         zIndex: 30,
         background: 'rgba(10,10,18,0.85)',
         backdropFilter: 'blur(8px)',
@@ -132,6 +145,8 @@ export default function KnowledgeBrowserPanel() {
     >
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        // The header wraps so Close stays inside a narrow window (S3c F74).
+        flexWrap: 'wrap', rowGap: 6,
         padding: '10px 14px', borderBottom: '1px solid rgba(240,176,96,0.10)',
       }}>
         <div style={{ color: '#f0b060', fontWeight: 700, letterSpacing: 2, fontSize: 11 }}>
