@@ -738,7 +738,7 @@ class TestRecordsStoreSearch:
 
         assert rows
         for row in rows:
-            assert set(row) == {"path", "frontmatter", "score", "snippet"}
+            assert set(row) == {"path", "frontmatter", "score", "snippet", "content_chars"}  # BF-1015 S2: the body's length, for the cut notice
 
     async def test_empty_repository_returns_nothing(self, records) -> None:
         assert await records.search("reactor", scope="ship", reader_id="alice") == []

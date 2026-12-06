@@ -1122,6 +1122,10 @@ def _notebook_block_lines(nb_content: Mapping[str, Any]) -> list[str]:
     revision = nb_content.get("revision")
     if revision is not None:
         attributes += f' revision="{revision}"'
+    # BF-1015 S2 (#1904): a read-back shorter than its entry says so, after the text (proactive._read_back_cut_notice).
+    notice = nb_content.get("cut_notice")
+    if type(notice) is str and notice:
+        return [f"<notebook {attributes}>", nb_content["snippet"], notice, "</notebook>"]
     return [f"<notebook {attributes}>", nb_content["snippet"], "</notebook>"]
 
 

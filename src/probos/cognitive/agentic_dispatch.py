@@ -92,6 +92,7 @@ from probos.tools.executor import (
     wire_durable_tool_records,
     wire_secret_masked_event,
 )
+from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY  # BF-1015 S2 (#1904)
 from probos.tools.protocol import (
     ToolPermission,
     ToolResult,
@@ -4247,6 +4248,10 @@ class WorkItemAgenticExecutor:
                 "department": department,
                 "rank": rank,
                 "thread_id": thread_id,
+                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run's first offer
+                # shows its definition (offered_names, filled by _build_tools above). A tool AD-1189 withheld cannot
+                # run until load_tools loads it, and a later load does not set this key.
+                RECORD_READER_OFFERED_KEY: "read_record" in offered_names,
             }
         )
         if owned_steps_turn_id is not None:

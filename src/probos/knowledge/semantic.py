@@ -19,6 +19,7 @@ from typing import Any
 
 from probos.knowledge.records_store import (
     FRONTMATTER_UNPARSED_KEY,  # BF-940 slice 4 (L19): owned by the store
+    SEARCH_SNIPPET_CHARS,  # BF-1015 S2 (#1904): owned by the store
     _CLASSIFICATION_LEVELS,
     _IDENTITY_GATED_CLASSIFICATIONS,  # BF-679: owned by the store
     _UNRESTRICTED_READER,  # BF-679: owned by the store
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # AD-1138: Ship's Records semantic index tuning.
 _RECORD_DOC_CHARS = 4000          # Body text embedded per record.
-_RECORD_SNIPPET_CHARS = 200       # Mirrors RecordsStore.search's snippet width.
+_RECORD_SNIPPET_CHARS = SEARCH_SNIPPET_CHARS  # BF-1015 S2: the store's width, one constant (the Oracle relies on it)
 _RECORD_FRONTMATTER_CHARS = 4000  # Cap on the serialised frontmatter sidecar.
 _RECORDS_BACKFILL_LIMIT = 500     # Bound on a single backfill pass.
 

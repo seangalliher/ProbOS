@@ -483,7 +483,7 @@ class TestOracleTier2:
         for r in results:
             assert r.source_tier == "records"
             assert r.provenance == "[ship's records]"
-            assert set(r.metadata) == {"path", "frontmatter"}
+            assert set(r.metadata) == {"path", "frontmatter", "content_chars"}  # BF-1015 S2
             assert isinstance(r.metadata["frontmatter"], dict)
             assert 0.0 <= r.score <= 1.0
 

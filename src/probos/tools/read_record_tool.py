@@ -114,6 +114,15 @@ def _record_path(raw: object) -> str | None:
     return path
 
 
+def record_path_accepted(raw: object) -> bool:
+    """BF-1015 S2 (#1904): True when this tool accepts ``raw``, exactly as given, as its ``path`` (DD-3).
+
+    oracle_query's cut notice names read_record only for such a path, so the call it suggests is not refused for
+    the path's shape. A path accepted only after stripping is refused here: the notice prints it unstripped.
+    """
+    return type(raw) is str and _record_path(raw) == raw
+
+
 def _parse_offset(raw: object) -> int | None:
     """``offset`` in characters, >= 0; absent or blank is 0; anything else that is not a whole number is None."""
     if raw is None:
