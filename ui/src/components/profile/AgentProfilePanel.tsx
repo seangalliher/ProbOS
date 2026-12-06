@@ -25,7 +25,7 @@ import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
 import { Button } from '../ui/Button';
-import { useIndicatorRect } from '../ui/indicatorInset';
+import { edgeRects, useInsets, type InsetProducer } from '../ui/indicatorInset';
 import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
 import { ROOM_SIZE, readPresentation, writePresentation, type RoomSize } from '../../layout/presentationState';
@@ -50,6 +50,9 @@ const DEPT_COLORS: Record<string, string> = {
   security: '#d05050',
   bridge: '#d0a030',
 };
+
+// What the quarters start below: the band, BRIDGE and the top-edge privacy indicators (AD-1308 S3c-D5, S3c-D6).
+const ROOM_ABOVE: readonly InsetProducer[] = ['band', 'launcher', 'hearing', 'camera'];
 
 function readViewport(): { w: number; h: number } {
   return {
@@ -143,7 +146,8 @@ export function AgentProfilePanel() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const { left, top, width, height } = placeRoom({ size, pos, viewport, indicator: useIndicatorRect() });
+  const insets = useInsets();
+  const { left, top, width, height } = placeRoom({ size, pos, viewport, above: edgeRects(insets, 'top', ROOM_ABOVE) });
   const [isResizing, setIsResizing] = useState(false);
   const resizeStart = useRef({ x: 0, y: 0, w: 420, h: 580, left: 0, top: 0 });
   // AD-721: avatar popout state.

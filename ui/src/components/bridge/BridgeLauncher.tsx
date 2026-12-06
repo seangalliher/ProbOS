@@ -1,4 +1,7 @@
+import { useRef } from 'react';
+
 import { Button } from '../ui/Button';
+import { useInsetProducer } from '../ui/indicatorInset';
 import { font, motion, z } from '../ui/tokens';
 
 export const BRIDGE_PANEL_ID = 'bridge-panel';
@@ -17,8 +20,12 @@ export function BridgeLauncher({ open, badgeCount, onToggle }: {
   badgeCount: number;
   onToggle: () => void;
 }): React.JSX.Element {
+  const ref = useRef<HTMLButtonElement>(null);
+  // The toggle's rect, for the quarters to start below it (AD-1308 S3c-D6).
+  useInsetProducer('launcher', 'top', () => [ref.current]);
   return (
     <Button
+      ref={ref}
       id={BRIDGE_LAUNCHER_ID}
       aria-expanded={open}
       aria-controls={BRIDGE_PANEL_ID}

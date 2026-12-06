@@ -10,6 +10,7 @@ import CommercialOverlayBadge from '../CommercialOverlayBadge';
 import { ChevronDown } from '../icons/Glyphs';
 import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
+import { useInsetProducer } from '../ui/indicatorInset';
 import { color, font, z } from '../ui/tokens';
 import { ViewSwitcher, useStageFallback } from '../ViewSwitcher';
 import { NAV_MORE_ID, navItemId } from './navAnchors';
@@ -41,6 +42,8 @@ export const ShipNav = memo(function ShipNav(): React.JSX.Element {
   const listId = useId();
   const wide = width >= SHIP_NAV_WIDE_MIN;
   const listShown = !wide && listOpen;
+  // The band's rect, for the quarters to start below it (AD-1308 S3c-D4, S3c-D5).
+  useInsetProducer('band', 'top', () => [rootRef.current]);
 
   useEffect(() => {
     const onResize = (): void => {
@@ -112,7 +115,9 @@ export const ShipNav = memo(function ShipNav(): React.JSX.Element {
       data-testid="ship-nav"
       onKeyDown={onKeyDown}
       style={{
-        position: 'fixed', top: 12, left: 12, zIndex: z.launcher,
+        position: 'fixed', top: 12, left: 12,
+        // While the Navigate list is shown the nav paints above the room and Records (AD-1308 S3c-D7).
+        zIndex: listShown ? z.menu : z.launcher,
         display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap',
         maxWidth: 'calc(100vw - 120px)',
       }}

@@ -5,8 +5,11 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BridgePanel } from '../BridgePanel';
-import { publishIndicatorRect } from '../ui/indicatorInset';
+import { INSET_PRODUCERS, publishInset, type IndicatorRect } from '../ui/indicatorInset';
 import { useStore } from '../../store/useStore';
+
+// S3c-D4 (P5): the single-value API is gone; the hearing producer's top edge is what 2b published.
+const publishIndicatorRect = (rect: IndicatorRect | null): void => publishInset('hearing', rect && { edge: 'top', rect });
 
 const DEFAULT_HEADER_BOTTOM = 48;
 // The stubbed header rect reads this at call time; a case may change it, beforeEach resets it.
@@ -22,7 +25,7 @@ beforeEach(() => {
   originalWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('no backend')));
   useStore.setState({ pendingApprovals: [], bridgeOpen: true } as never);
-  publishIndicatorRect(null);
+  INSET_PRODUCERS.forEach((p) => publishInset(p, null));
   const original = HTMLElement.prototype.getBoundingClientRect;
   rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     return this.getAttribute('data-testid') === 'bridge-header'
@@ -36,7 +39,7 @@ afterEach(() => {
   if (originalWidth) Object.defineProperty(window, 'innerWidth', originalWidth);
   rectSpy?.mockRestore();
   rectSpy = undefined;
-  publishIndicatorRect(null);
+  INSET_PRODUCERS.forEach((p) => publishInset(p, null));
   vi.unstubAllGlobals();
   useStore.getState().cancelPendingApprovals();
   useStore.setState(useStore.getInitialState(), true);
