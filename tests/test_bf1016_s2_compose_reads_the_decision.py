@@ -143,6 +143,33 @@ class TestComposeSilence:
     def test_control_these_answers_read_as_before(self, said, expected) -> None:
         assert _should_short_circuit([_analyze({"intended_actions": said})]) is expected
 
+    @pytest.mark.parametrize(
+        "earlier", [["silent"], "silent", ["Silent"], "silent,"],
+        ids=["list", "string", "list-capital", "string-trailing-comma"],
+    )
+    @pytest.mark.parametrize(
+        "latest", [{"intended_actions": ["proposal", "ward_room_post"]}, {"contribution_assessment": "RESPOND"}],
+        ids=["latest-acts", "latest-without-field"],
+    )
+    def test_a_later_decision_outranks_an_earlier_silence(self, earlier, latest) -> None:
+        assert _should_short_circuit([_analyze({"intended_actions": earlier}), _analyze(latest)]) is False
+
+    @pytest.mark.parametrize(
+        "steps",
+        [
+            [_analyze({"intended_actions": ["Silent"]}), _analyze({"intended_actions": ["proposal"]}, success=False)],
+            [_analyze({"intended_actions": ["Silent"]}), _analyze({})],
+            [_analyze({"intended_actions": ["proposal"]}), _analyze({"intended_actions": ["Silent"]})],
+        ],
+        ids=["failed-latest-skipped", "empty-latest-skipped", "latest-silence"],
+    )
+    def test_control_the_decision_of_record_is_silent(self, steps) -> None:
+        assert _should_short_circuit(steps) is True
+
+    @pytest.mark.parametrize("flag", ["_from_captain", "_was_mentioned", "_is_dm"])
+    def test_control_a_social_obligation_still_outranks_the_silence(self, flag) -> None:
+        assert _should_short_circuit([_analyze({"intended_actions": ["Silent"]})], {flag: True}) is False
+
 
 class TestComposeBillets:
     @SAID

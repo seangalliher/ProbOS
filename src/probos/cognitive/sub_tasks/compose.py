@@ -22,7 +22,6 @@ from probos.cognitive.sub_task import (
     SubTaskSpec,
     SubTaskType,
     decided_actions,
-    normalise_intended_actions,
     resolve_chain_priority,
 )
 from probos.cognitive.sub_tasks import AD646B_DEDICATED_KEYS
@@ -43,15 +42,16 @@ def _should_short_circuit(prior_results: list[SubTaskResult], context: dict | No
     # BF-186 + BF-187: Social obligation overrides SILENT
     if context and (context.get("_from_captain") or context.get("_was_mentioned") or context.get("_is_dm")):
         return False
+    # AD-643a: intended_actions silence, read once from the decision the routing records (BF-1016):
+    # a later ANALYZE's decision outranks an earlier ANALYZE's silence.
+    if decided_actions(prior_results) == ["silent"]:
+        return True
     for pr in reversed(prior_results):
         if pr.sub_task_type == SubTaskType.ANALYZE and pr.success and pr.result:
             r = pr.result
             if r.get("contribution_assessment") == "SILENT":
                 return True
             if r.get("should_respond") is False:
-                return True
-            # AD-643a: Also check intended_actions, read by the routing's rule (BF-1016)
-            if normalise_intended_actions(r.get("intended_actions")) == ["silent"]:
                 return True
     return False
 

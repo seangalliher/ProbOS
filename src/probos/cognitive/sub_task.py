@@ -115,11 +115,12 @@ def normalise_intended_actions(raw: object) -> list[str]:
 
 
 def decided_actions(results: Sequence[SubTaskResult]) -> list[str]:
-    """The decision of the latest successful ANALYZE in *results*, normalised, or ``[]``.
+    """The normalised decision of the latest successful ANALYZE with a non-empty result, or ``[]``.
 
-    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets read it, so both
-    read one decision by one rule. A latest ANALYZE without ``intended_actions`` gives ``[]``;
-    an earlier ANALYZE is not consulted.
+    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets and silent check
+    read it, so both read one decision by one rule. A failed ANALYZE, or one whose result is
+    empty, is skipped and an earlier one decides; the deciding ANALYZE without
+    ``intended_actions`` gives ``[]``, and no ANALYZE before it is consulted.
     """
     for step in reversed(results):
         if step.sub_task_type == SubTaskType.ANALYZE and step.success and step.result:

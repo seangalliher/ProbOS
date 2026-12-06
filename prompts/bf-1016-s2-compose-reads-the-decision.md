@@ -72,11 +72,12 @@ def normalise_intended_actions(raw: object) -> list[str]:
 
 
 def decided_actions(results: Sequence[SubTaskResult]) -> list[str]:
-    """The decision of the latest successful ANALYZE in *results*, normalised, or ``[]``.
+    """The normalised decision of the latest successful ANALYZE with a non-empty result, or ``[]``.
 
-    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets read it, so both
-    read one decision by one rule. A latest ANALYZE without ``intended_actions`` gives ``[]``;
-    an earlier ANALYZE is not consulted.
+    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets and silent check
+    read it, so both read one decision by one rule. A failed ANALYZE, or one whose result is
+    empty, is skipped and an earlier one decides; the deciding ANALYZE without
+    ``intended_actions`` gives ``[]``, and no ANALYZE before it is consulted.
     """
     for step in reversed(results):
         if step.sub_task_type == SubTaskType.ANALYZE and step.success and step.result:
@@ -528,6 +529,30 @@ Builder rules:
 - **roadmap.md:** no row.
 - **Ledger pair:** `scripts/gen_ad_ledger.py` (not `--online`). Expected: `ad-ledger-snapshot.json` changes its `git` header; no row changes state.
 - **Commit subject** (the orchestrator commits): `#1907 S2: compose reads the normalised decision`. The batched PR says `Refs #1907`.
+
+## Section 6: round 1 repair (2026-12-06)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06
+
+Review round 1 (NOT READY) found two things.
+
+1. **The silent check read every ANALYZE by the rule.** `_should_short_circuit` tested each successful non-empty ANALYZE, so an earlier ANALYZE's `["Silent"]` or `"silent,"` outranked a later decision. The routing reads only the decision of record (`cognitive_agent.py:6556`, `:6579`). Repair: compose tests the intended-actions silence once, as `decided_actions(prior_results) == ["silent"]`, after the social-obligation guard. `contribution_assessment` and `should_respond` are still read per ANALYZE. This block supersedes Section 3's silent-check REPLACE and Decision (d)'s wording. The import of `normalise_intended_actions` in compose.py goes, because it is unused.
+   - Behaviour change, recorded: in a chain with two or more ANALYZE steps, an earlier exact `["silent"]` or `"silent"` no longer outranks a later successful non-empty ANALYZE that decides otherwise. src builds no such chain. Phase 2a holds the triage's ANALYZE only, and the fallback full chain starts fresh (`cognitive_agent.py:6570-6571`).
+   - Known limit, out of scope: an earlier ANALYZE's `contribution_assessment == "SILENT"` or `should_respond is False` still outranks a later decision. Neither the issue nor this slice touches them, and src cannot reach the case.
+2. **`decided_actions`'s docstring** now says "the latest successful ANALYZE with a non-empty result", in src and in Section 1's block.
+
+New cases in `TestComposeSilence`: S1 `test_a_later_decision_outranks_an_earlier_silence` (8), S2 `test_control_the_decision_of_record_is_silent` (3), S3 `test_control_a_social_obligation_still_outranks_the_silence` (3). B1 on `4b54ab10`: S1 fails (8, `True is False`); S2 and S3 pass (controls).
+
+Mutants: M8 is retired, because its anchor is gone. Added:
+
+| M | File | Mutant | Killed by |
+|---|---|---|---|
+| M11 | compose.py | `            if r.get("should_respond") is False:` -> `            if r.get("should_respond") is False or r.get("intended_actions") == ["silent"]:` | S1 `latest-acts-list`, `latest-without-field-list` |
+| M12 | compose.py | `    if decided_actions(prior_results) == ["silent"]:` -> `    if decided_actions(prior_results[:1]) == ["silent"]:` | S1 (8), S2 `latest-silence` |
+| M13 | compose.py | same anchor -> `    if "silent" in decided_actions(prior_results):` | C2 `list-with-action`, `string-with-action` |
+| M14 | compose.py | same anchor -> `    if False:` | C1 (2), S2 (3) |
+
+compose.py and sub_task.py changed after the campaign of record, so M1 to M7, M9 and M11 to M14 are rerun. Acceptance criterion 4 reads "M1 to M7 and M9 to M14". Section 5's DECISIONS line on the silent check reads as amended in DECISIONS.md.
 
 ## What This Does NOT Change
 

@@ -15,7 +15,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Scope.* `cognitive/sub_task.py` (normalise_intended_actions, decided_actions), `cognitive/cognitive_agent.py` (_extract_intended_actions calls decided_actions) and `cognitive/sub_tasks/compose.py` (four reads). Contract `prompts/bf-1016-s2-compose-reads-the-decision.md`.
 - *compose reads its prior results, not the observation key.* On phase 2a the latest ANALYZE there is the triage's (S1's seeds; execute_steps exclude ANALYZE), so compose's list equals observation["_intended_actions"] by construction. The key was rejected as compose's source: the no-decision fallback sets it to [] and then runs a full chain whose own ANALYZE decides.
 - *The rule lives in sub_task.py,* beside SubTaskResult, which compose and the agent import already. action_accounting.intended_tags is the ledger's filter (dedupe, registry tags, comma strings unsplit) and is unchanged.
-- *The silent check reads by the rule too,* so ["Silent"] or "silent," short-circuits compose on an external or fallback chain, as the routing's own silent check does.
+- *The silent check reads the decision of record,* decided_actions(prior_results) == ["silent"], the routing's own test, so ["Silent"] or "silent," short-circuits compose on an external or fallback chain, and a later ANALYZE's decision outranks an earlier ANALYZE's intended_actions silence (only a caller-supplied chain has two ANALYZE steps). contribution_assessment and should_respond are still read per ANALYZE, unchanged.
 - *Not changed.* evaluate.py (it reads composition_brief), the ledger, decision_billet, the routing.
 
 ### #1907 S1 -- BF-1016: a routed chain think decides once; phase 2 runs on the triage's results (2026-12-06, #1907)
