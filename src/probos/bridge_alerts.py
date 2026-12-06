@@ -60,7 +60,8 @@ class _DivergenceStanding:
 
     Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
     ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
-    thread of the advisory, set when ``record_divergence_post`` learns that its post went out.
+    thread of the advisory: an update's record starts with the thread of the record it replaces, and
+    ``record_divergence_post`` sets it to the thread the post went into.
     """
 
     departments: tuple[str, ...]

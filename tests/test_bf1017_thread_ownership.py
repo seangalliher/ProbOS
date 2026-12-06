@@ -27,6 +27,7 @@ from tests.test_bf1009_records_history_alert import _EventLog, _real_router
 from tests.test_bf1017_divergence_standing import KEY_AK, ROWS_1909, _Clock, _detection
 
 TITLE = "[ADVISORY] Cross-Department Divergence"
+_GATE_WAIT = 5.0  # seconds a test waits on the gate double before it fails
 UPDATE_FROM_013 = " [update: similarity was 0.13 at the last raise]"
 UPDATE_FROM_040 = " [update: similarity was 0.40 at the last raise]"
 
@@ -458,10 +459,13 @@ async def test_loop_a_detection_while_the_first_post_is_awaited_opens_no_second_
     loop = _loop(BridgeAlertService(cooldown_seconds=0.0, clock=clock), router)
 
     first = asyncio.create_task(loop._emit_divergence_bridge_alert(_ak(0.13)))
-    await ward_room.thread_entered.wait()
-    clock.advance(10.0)
-    await loop._emit_divergence_bridge_alert(_ak(0.13))
-    ward_room.thread_gate.set()
+    try:
+        await asyncio.wait_for(ward_room.thread_entered.wait(), timeout=_GATE_WAIT)
+        clock.advance(10.0)
+        # A detection that opened a second thread would wait at the gate too: it fails here as a timeout, not a hang.
+        await asyncio.wait_for(loop._emit_divergence_bridge_alert(_ak(0.13)), timeout=_GATE_WAIT)
+    finally:
+        ward_room.thread_gate.set()
     await first
     assert list(ward_room.threads) == ["thread-1"]
     clock.advance(10.0)

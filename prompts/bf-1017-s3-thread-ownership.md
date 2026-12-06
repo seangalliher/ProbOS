@@ -1,7 +1,7 @@
 # BF-1017 S3 (#1909): a divergence advisory keeps its Ward Room thread; its updates are posts in it
 
 **Drafted by:** claude-architect (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (bf1017d), saved by the orchestrator
-**Status:** Ready to build on S2 (`6d3d368c`). Re-verify the anchors in "Check again at build time" against S2's final head.
+**Status:** Built on S2 (head `e4686a06` when built; drafted on `6d3d368c`). The anchors of "Check again at build time" were re-matched at the build head.
 **Number:** BF-1017 (#1909), already allocated; this slice allocates none. Slice S3 of the BF-1017/BF-1024 wave (S1 BF-1024; S2 key and standing rule; S3 this; gate 1 = S1+S2+S3; S4 persistence, its own gate).
 **Dependencies:** S2 (`_DivergenceStanding`, `check_divergence`), BF-1009 (`deliver_bridge_alert` returns bool; `_bridge_alert_thread_stored`), BF-691/BF-712 (injected clock).
 **Estimated tests:** 1 new file, 19 functions (25 cases). Tests changed knowingly in 4 files.
@@ -68,7 +68,8 @@ REPLACE:
 ```python
     Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
     ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
-    thread of the advisory, set when ``record_divergence_post`` learns that its post went out.
+    thread of the advisory: an update's record starts with the thread of the record it replaces, and
+    ``record_divergence_post`` sets it to the thread the post went into.
     """
 
     departments: tuple[str, ...]
@@ -492,6 +493,7 @@ from tests.test_bf1009_records_history_alert import _EventLog, _real_router
 from tests.test_bf1017_divergence_standing import KEY_AK, ROWS_1909, _Clock, _detection
 
 TITLE = "[ADVISORY] Cross-Department Divergence"
+_GATE_WAIT = 5.0  # seconds a test waits on the gate double before it fails
 UPDATE_FROM_013 = " [update: similarity was 0.13 at the last raise]"
 UPDATE_FROM_040 = " [update: similarity was 0.40 at the last raise]"
 
@@ -923,10 +925,13 @@ async def test_loop_a_detection_while_the_first_post_is_awaited_opens_no_second_
     loop = _loop(BridgeAlertService(cooldown_seconds=0.0, clock=clock), router)
 
     first = asyncio.create_task(loop._emit_divergence_bridge_alert(_ak(0.13)))
-    await ward_room.thread_entered.wait()
-    clock.advance(10.0)
-    await loop._emit_divergence_bridge_alert(_ak(0.13))
-    ward_room.thread_gate.set()
+    try:
+        await asyncio.wait_for(ward_room.thread_entered.wait(), timeout=_GATE_WAIT)
+        clock.advance(10.0)
+        # A detection that opened a second thread would wait at the gate too: it fails here as a timeout, not a hang.
+        await asyncio.wait_for(loop._emit_divergence_bridge_alert(_ak(0.13)), timeout=_GATE_WAIT)
+    finally:
+        ward_room.thread_gate.set()
     await first
     assert list(ward_room.threads) == ["thread-1"]
     clock.advance(10.0)
@@ -1082,12 +1087,12 @@ B1 = Sections 4 and 5 applied; Sections 1-3 not applied. File: `tests/test_bf101
 
 | Id | Test | On the base source |
 |---|---|---|
-| R1 | `test_router_a_new_alert_opens_a_thread_and_returns_its_id` | TypeError: `BridgeAlert` got an unexpected keyword `thread_id` (in `_alert`) |
-| R2 | `test_router_an_update_is_a_post_in_its_thread` | TypeError (`_alert`) |
-| R3a-b | `test_router_a_thread_that_refuses_the_update_gives_way_to_a_new_thread[missing, locked]` | TypeError (`_alert`) |
-| R4a-b | `test_router_an_update_stored_before_its_post_raised_counts_as_posted[runtime_error, value_error]` | TypeError (`_alert`) |
-| R5a-b | `test_router_an_update_that_fails_posts_nothing[post, count]` | TypeError (`_alert`) |
-| R6 | `test_router_a_thread_stored_before_create_thread_raised_returns_its_id` | TypeError (`_alert`) |
+| R1 | `test_router_a_new_alert_opens_a_thread_and_returns_its_id` | AttributeError: `WardRoomRouter` has no `post_bridge_alert` (the lookup comes before the arguments, so `_alert` is not reached) |
+| R2 | `test_router_an_update_is_a_post_in_its_thread` | AttributeError (`post_bridge_alert`) |
+| R3a-b | `test_router_a_thread_that_refuses_the_update_gives_way_to_a_new_thread[missing, locked]` | AttributeError (`post_bridge_alert`) |
+| R4a-b | `test_router_an_update_stored_before_its_post_raised_counts_as_posted[runtime_error, value_error]` | AttributeError (`post_bridge_alert`) |
+| R5a-b | `test_router_an_update_that_fails_posts_nothing[post, count]` | AttributeError (`post_bridge_alert`) |
+| R6 | `test_router_a_thread_stored_before_create_thread_raised_returns_its_id` | AttributeError (`post_bridge_alert`) |
 | S1a-c | `test_service_an_update_carries_the_thread_of_its_advisory[similarity, departments, standing]` | AttributeError: `BridgeAlert` has no `thread_id` |
 | S2 | `test_service_a_first_raise_that_was_not_posted_leaves_no_record` | AttributeError: no `record_divergence_post` |
 | S3 | `test_service_an_update_that_was_not_posted_puts_back_the_record_it_replaced` | AttributeError: no `record_divergence_post` |
@@ -1263,6 +1268,8 @@ HOLDS: yes
 - **Line endings:** the working-tree files are CRLF (Grep `\r$` on `ward_room_router.py`: 1308); the blocks are LF.
 
 **Rechecked by the orchestrator at build time (2026-12-06, HEAD `e4686a06`, S2's repaired head on S1's `87914e03`).** The 8 SEARCH blocks of Sections 1 to 3 and the 4 of Section 5 each match exactly once at that head, and the files take the replacements and parse (checked by script; S2's repairs did not touch `bridge_alerts.py`, `ward_room_router.py`, `proactive.py` or S2's `_CountingRouter`). The new test file of Section 4 parses, is ASCII and holds 19 test functions. Every one of the 40 `BridgeAlert(` constructions in `src` and `tests` starts with the keyword `id=`, so a last field cannot shift an argument, and no code reads the dataclass's fields generically (the `asdict`, `fields(`, `vars(`, `__dict__` and `to_dict()` hits in files that mention `BridgeAlert` belong to other types). The "Verified Against Codebase" lines below were read at `6d3d368c`. Two sentences were made conditional after S2's review (D7's "raises again" and Acceptance Criterion 3's "goes out past the cooldown"), and the tracker templates of Section 7 gain a Limits bullet and a conditional Retry bullet; the entries in `PROGRESS.md` and `DECISIONS.md` equal them.
+
+**Found after the build, before review (2026-12-06).** (1) The mutation run showed that E4 hangs instead of failing when the standing record is written only after the post (the alternative rejected in Section 2): the second detection then opens a thread and waits at the gate that the test opens only afterwards, so pytest's 180 s timeout killed the run. The waits of E4 are now bounded by `_GATE_WAIT` (5 s), and the gate opens in a `finally`, so the same fault fails with a `TimeoutError` at the second detection. (2) Table 6.1's R rows named a `TypeError` at `_alert`; on the base source the lookup `router.post_bridge_alert` fails first, with an `AttributeError`. (3) The docstring of `_DivergenceStanding` said that `thread_id` is set when `record_divergence_post` learns that the post went out; an update's record starts with the thread of the record it replaces, and the docstring now says so. Sections 1a and 4 equal the code again.
 
 ## Prior Art and Blind Spots
 
