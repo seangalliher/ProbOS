@@ -821,4 +821,28 @@ describe('MobileShell as a conversation shell (AD-1308 S3b)', () => {
     expect(useStore.getState().activeThreadId).toBeNull();
     expect(shown()).toEqual({ agent: 'yeo', thread: '' });
   });
+
+  it('6.10-19 the header label is one line cut with an ellipsis, and the controls keep their size', async () => {
+    const longTitle = 'Alpha, Beta, Gamma, Delta, Epsilon, Zeta';
+    useStore.setState({
+      agents: roster(),
+      chatThreads: new Map([['long-1', mkThread('long-1', ['alpha', 'beta'], longTitle)]]),
+    });
+    installNetwork();
+    const user = userEvent.setup();
+    render(<MobileShell />);
+    await user.click(screen.getByTestId('thread-row-long-1'));
+    // Premise: the long title is the header's label.
+    expect(header()).toBe(longTitle);
+
+    // jsdom has no layout: this pins the CSS contract; the browser spec measures the pixels.
+    const label = screen.getByTestId('mobile-view-toggle').previousElementSibling as HTMLElement;
+    expect(label.style.minWidth).toBe('0px');
+    expect(label.style.overflow).toBe('hidden');
+    expect(label.style.textOverflow).toBe('ellipsis');
+    expect(label.style.whiteSpace).toBe('nowrap');
+    expect(label.getAttribute('title')).toBe(longTitle);
+    expect(screen.getByTestId('mobile-view-toggle').style.flexShrink).toBe('0');
+    expect(screen.getByRole('button', { name: 'FULL HXI' }).style.flexShrink).toBe('0');
+  });
 });

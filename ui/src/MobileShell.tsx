@@ -208,10 +208,11 @@ export default function MobileShell(): ReactElement {
       <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center',
         justifyContent: 'space-between', padding: '8px 12px',
         borderBottom: '1px solid rgba(240, 176, 96, 0.15)', background: 'rgba(10, 10, 18, 0.92)' }}>
-        <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1 }}>{label}</span>
+        <span title={label} style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1,
+          minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
         <div data-testid="mobile-view-toggle" role="group" aria-label="Chat or mesh view"
           style={{ display: 'flex', border: '1px solid rgba(240, 176, 96, 0.3)',
-            borderRadius: 4, overflow: 'hidden' }}>
+            borderRadius: 4, overflow: 'hidden', flexShrink: 0 }}>
           <button type="button" data-testid="mobile-toggle-chat" aria-pressed={view === 'chat'}
             onClick={() => setView('chat')}
             style={{ background: view === 'chat' ? 'rgba(240, 176, 96, 0.15)' : 'transparent',
@@ -230,7 +231,7 @@ export default function MobileShell(): ReactElement {
         <button type="button" onClick={switchToFullHxi} title="Switch to the full HXI experience"
           style={{ background: 'transparent', border: '1px solid rgba(240, 176, 96, 0.3)',
             color: AMBER, fontFamily: 'inherit', fontSize: 10, letterSpacing: 1.2,
-            padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>
+            padding: '4px 10px', borderRadius: 4, cursor: 'pointer', flexShrink: 0 }}>
           FULL HXI
         </button>
       </div>
