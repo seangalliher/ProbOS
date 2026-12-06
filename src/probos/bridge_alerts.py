@@ -61,7 +61,7 @@ class _DivergenceStanding:
     Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
     ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
     thread of the advisory: an update's record starts with the thread of the record it replaces, and
-    ``record_divergence_post`` sets it to the thread the post went into.
+    ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
     """
 
     departments: tuple[str, ...]
@@ -827,8 +827,8 @@ class BridgeAlertService:
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
         """BF-1017 S3 (#1909): keep or undo the standing record that ``check_divergence`` wrote for ``alert``.
 
-        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned: the thread the alert went into, the empty
-        string for a post whose thread id could not be read, or None when nothing was posted. A string: the raise's
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
+        id of the thread it counts the alert as posted in, or the empty string): the raise's
         record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
         replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
         record is still the key's record, the record it replaced is put back unchanged, or the key's record is

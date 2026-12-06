@@ -15,10 +15,10 @@ On S2's head, an update of a standing divergence advisory goes out as a new aler
 
 ## 2. Solution
 
-- `WardRoomRouter.post_bridge_alert(alert) -> str | None` posts the alert and returns its thread's id. `deliver_bridge_alert` returns whether that id is set.
+- `WardRoomRouter.post_bridge_alert(alert) -> str | None` posts the alert and returns the id of the thread it counts the alert as posted in, or None. `deliver_bridge_alert` returns whether the result is not None.
 - An alert with a `thread_id` is an update: `create_post` into that thread. A thread that refuses the post (missing or locked) gives way to a new thread.
 - `BridgeAlert` gains `thread_id` (last field). `_DivergenceStanding` gains `thread_id`. `check_divergence` gives an update the record's thread.
-- `BridgeAlertService.record_divergence_post(alert, thread_id)` keeps the raise's record with the thread. When nothing was posted, it gives the raise's predecessor to any in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record.
+- `BridgeAlertService.record_divergence_post(alert, thread_id)` keeps the raise's record with the thread. With None, it gives the raise's predecessor to any in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record.
 - `_emit_divergence_bridge_alert` posts through `post_bridge_alert`, reports the outcome, and logs a failure at WARNING.
 
 Rejected:
@@ -30,15 +30,15 @@ Rejected:
 
 ## 3. Decisions
 
-- **D1, the id travels as a return value.** `post_bridge_alert` returns the id of the thread the alert is in. When `create_thread` returns no string `id` (None, or an object without one), it logs a WARNING, sends the notification, writes the audit row and returns the empty string; `deliver_bridge_alert` returns True for it, as the base did. Callers of `deliver_bridge_alert` and `BridgeAlertDelivery` (`records_history_watch.py:65-68`) are unchanged. The `'bridge_alert'` audit row moves with the body into `post_bridge_alert` (pin 5b).
+- **D1, the id travels as a return value.** `post_bridge_alert` returns the id of the thread it counts the alert as posted in (the update's thread, the `id` that `create_thread` returned, or the thread `_bridge_alert_thread_stored` found, D4), or None. When the return of `create_thread` has no `id` attribute, or one that is not a non-empty string, it logs a WARNING, continues to the notification step and the audit row as for a posted alert, and returns the empty string; `deliver_bridge_alert` returns True for it, as the base did. An `id` read that raises another error than `AttributeError` propagates (recorded limit, review round 2; `WardRoomThread.id` is a dataclass field, `ward_room/models.py:27`). Callers of `deliver_bridge_alert` and `BridgeAlertDelivery` (`records_history_watch.py:65-68`) are unchanged. The `'bridge_alert'` audit row moves with the body into `post_bridge_alert` (pin 5b).
 - **D2, an update.** `create_post(thread_id=alert.thread_id, author_id="captain", body=alert.detail, author_callsign="Ship's Computer")`, with no parent. The Captain notification and the audit row are kept for an update.
 - **D3, a post that raises.** `MessageStore.create_post` raises `ValueError` before its commit (`messages.py:167-190`; commit `:244`) and can raise after it (`:247-324`). `_post_bridge_alert_update` calls `count_posts_by_author(thread_id, "captain")` before the post and again after a raise:
   - A higher count returns "posted".
   - Otherwise a `ValueError` returns "refused", and `post_bridge_alert` calls `create_thread`.
   - Any other error returns "failed", as does a count that raises; `post_bridge_alert` then returns `None`.
-  - Recorded limit (review round 1, F3). When the second count raises, the post's outcome is unknown, and "failed" is returned, as BF-1009's `_bridge_alert_thread_stored` returns None for a lookup that raises. The producer then calls `record_divergence_post(alert, None)`. If `create_post` had committed, the next raise against the restored record calls `create_post` into the same thread again. This rule keeps an unconfirmed update eligible for a retry. The reverse rule would keep the record for a post that may not exist, and that update would not reach the Captain.
+  - Recorded limit (review round 1, F3; reworded in round 2). When the second count raises, the post's outcome is unknown, and "failed" is returned, as BF-1009's `_bridge_alert_thread_stored` returns None for a lookup that raises. `post_bridge_alert` returns None, and the producer calls `record_divergence_post(alert, None)`, also when `create_post` had committed; a later update can then post into the same thread again. Rejected: keeping the raise's record, with its thread, for a post that may not exist.
   - Inherited (F4, follow-up). `create_post` runs its INSERT before its commit, and the counts read on the same connection, so an INSERT whose later statement or commit raised is counted.
-- **D4, the stored thread.** `_bridge_alert_thread_stored` returns the id of the first thread `list_threads` returns that matches BF-1009's rule (author, title, `created_at >= since`), or `None`.
+- **D4, the stored thread.** `_bridge_alert_thread_stored` returns the id of the first thread `list_threads` returns that matches BF-1009's rule (author, title, `created_at >= since`), or `None` when none matches. `list_threads` orders pinned threads first, then by `last_activity` descending (`ward_room/threads.py:252-259`). Divergence advisories share one title, so the first match can be another advisory's thread, whether or not this call stored one (recorded limit).
 - **D5, the record.** `check_divergence` writes the record at the raise, as S2 does.
   - The new record takes the old record's `thread_id` when the reason is "similarity", "departments" or "standing". It takes `None` for "new" and for a key with no record.
   - It files `(raised, replaced)` under the alert's id in `_divergence_in_flight`.
@@ -47,9 +47,9 @@ Rejected:
   - With `None`, it first gives `replaced` to every other entry in `_divergence_in_flight` whose predecessor is `raised`. Then, only if the key's current record is `raised`, it puts `replaced` back unchanged, or deletes the key when `replaced` is `None`.
   - A record that `resolve_alert` dropped, or that a later raise replaced, stays as it is.
   - No clock is read.
-- **D7, the retry.** `_should_emit` stamps `_recent` for every detection it passes (`bridge_alerts.py:191` at `847bcd0b`): a raise whose post fails, and a detection that the standing rule then holds. After `record_divergence_post(alert, None)`, `check_divergence` judges a detection against the key's record (the restored one, or none) only when `_should_emit` passes it: `_is_suppressed` returns False, and at least `cooldown_seconds` have passed since the latest `_recent` stamp. The clock read for that judgement is `check_divergence`'s `now` (`:786`).
-- **D8, the producer.** It calls `record_divergence_post` once per alert, after `post_bridge_alert` returns or raises `Exception`. A `CancelledError` propagates with no call. The raise's record stays the key's record with the thread it had, and its entry stays in `_divergence_in_flight`. `check_divergence` judges the next detection that `_should_emit` passes against that record, so the standing rule holds an unchanged repeat with no post made (limit; S4 does not change it).
-- **D9, a detection while the post is awaited.** `check_divergence` judges it against the raise's record. `raise_reason` returns None for a detection with an unchanged similarity, department set and age inside the standing period; `check_divergence` then stamps `last_detected` and returns no alert (E4). For a detection that `raise_reason` raises while the first post is awaited (a similarity outside the band, a changed department set, or an elapsed standing period), `check_divergence` gives the alert the record's `thread_id` at that moment. While a first post is awaited that is None, and `post_bridge_alert` calls `create_thread` for the alert (limit).
+- **D7, the retry.** `_should_emit` stamps `_recent` for every detection it passes (`bridge_alerts.py:191` at `847bcd0b`): a raise whose post fails, and a detection that the standing rule then holds. After `record_divergence_post(alert, None)`, `check_divergence` judges a detection against the key's current record only when `_should_emit` passes it: `_is_suppressed` returns False, and at least `cooldown_seconds` have passed since the latest `_recent` stamp. The clock read for that judgement is `check_divergence`'s `now` (`:786`).
+- **D8, the producer.** It calls `record_divergence_post` once per alert, after `post_bridge_alert` returns or raises `Exception`. A `CancelledError` propagates with no call: the alert's entry stays in `_divergence_in_flight`, and the record its raise replaced is not put back. While the cancelled raise's record is the key's record, `check_divergence` judges against it each detection that `_should_emit` passes, and returns no alert for one that `raise_reason` holds against it, although the cancelled post may not have been made (limit; S4 does not change it).
+- **D9, a detection while the post is awaited.** `check_divergence` judges it against the key's current record: the one last set by `check_divergence` (`bridge_alerts.py:808`) or `record_divergence_post` (`:855`), or none after `record_divergence_post` (`:853`) or `resolve_alert` (`:246`) deleted it (line numbers as of this slice). `raise_reason` returns None for a detection with an unchanged similarity, department set and age inside the standing period; `check_divergence` then stamps `last_detected` and returns no alert (E4). For a detection that `raise_reason` raises while the first post is awaited (a similarity outside the band, a changed department set, or an elapsed standing period), `check_divergence` gives the alert the record's `thread_id` at that moment. For a record that started with no thread id, that is None while the record's post is awaited, and `post_bridge_alert` treats the alert as a new one (limit).
 - **D10, test doubles.** The `__new__` doubles of `BridgeAlertService` (`test_ad583f`, `test_ad583g`, `test_social_verification`, `_bare` in `test_ad1270a`) and of `WardRoomRouter` (`test_ad616`, `test_ad654a`, `test_bf193`, `test_bf602`, `test_bf771`) do not reach the new methods (Absence Verified). No class-level default is added.
 
 ## Section 1: `src/probos/bridge_alerts.py`
@@ -72,7 +72,7 @@ REPLACE:
     Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
     ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
     thread of the advisory: an update's record starts with the thread of the record it replaces, and
-    ``record_divergence_post`` sets it to the thread the post went into.
+    ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
     """
 
     departments: tuple[str, ...]
@@ -178,8 +178,8 @@ REPLACE:
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
         """BF-1017 S3 (#1909): keep or undo the standing record that ``check_divergence`` wrote for ``alert``.
 
-        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned: the thread the alert went into, the empty
-        string for a post whose thread id could not be read, or None when nothing was posted. A string: the raise's
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
+        id of the thread it counts the alert as posted in, or the empty string): the raise's
         record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
         replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
         record is still the key's record, the record it replaced is put back unchanged, or the key's record is
@@ -276,26 +276,30 @@ REPLACE:
     async def deliver_bridge_alert(self, alert: Any) -> bool:
         """Post a Bridge Alert to the Ward Room and optionally notify the Captain.
 
-        BF-1009: True when the alert was posted and False when it was not. BF-1017 S3 (#1909): ``post_bridge_alert``
-        posts it and returns its thread's id; this method keeps the bool that ``BridgeAlertDelivery`` and the
-        other callers read.
+        BF-1009: True when the alert counts as posted and False when it does not. BF-1017 S3 (#1909):
+        ``post_bridge_alert`` posts it and returns a thread id or None; this method keeps the bool that
+        ``BridgeAlertDelivery`` and the other callers read.
         """
         return await self.post_bridge_alert(alert) is not None
 
     async def post_bridge_alert(self, alert: Any) -> str | None:
-        """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return its thread's id.
+        """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return a thread id or None.
 
-        BF-1009: None when the alert was not posted (no Ward Room, no suitable channel, or a failed post, each
-        logged). A failed Captain notification or audit row after the post is logged, and the thread's id is
+        BF-1009: None when the alert is not counted as posted (no Ward Room, no suitable channel, or a failed post,
+        each logged). A failed Captain notification or audit row after the post is logged, and the thread's id is
         returned. A channel lookup that raises propagates; nothing has been posted then. A ``create_thread`` that
         raises is looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event and
         its checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
 
-        BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, posted into that thread
-        (``_post_bridge_alert_update``). When the thread refuses the post, ``create_thread`` is called for the update,
-        and its outcome is returned as for a new alert. A ``create_thread`` that returns no string ``id`` (None, or an
-        object without one) is logged at WARNING and counts as posted: the notification and the audit row follow, and
-        the empty string is returned, which ``deliver_bridge_alert`` reports as True and which names no thread.
+        BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, and ``_post_bridge_alert_update`` is called
+        with that id. When the thread refuses the post, ``create_thread`` is called for the update, and its outcome
+        is returned as for a new alert. The id returned is the update's thread, the ``id`` that ``create_thread``
+        returned, or the thread that ``_bridge_alert_thread_stored`` found, which can be another advisory's. A
+        ``create_thread`` return without an ``id`` attribute, or with one that is not a non-empty string, is logged
+        at WARNING and counts as posted: the notification step and the audit row follow, and the empty string is
+        returned, which ``deliver_bridge_alert`` reports as True and which names no thread. An ``id`` read that
+        raises another error than ``AttributeError`` propagates (a recorded S3 limit; ``WardRoomThread.id`` is a
+        dataclass field, so only an injected Ward Room returns such an object).
         """
         from probos.bridge_alerts import AlertSeverity
 
@@ -380,15 +384,15 @@ REPLACE:
         return thread_id
 
     async def _bridge_alert_thread_stored(self, channel_id: str, title: str, since: float) -> str | None:
-        """BF-1009: the id of the thread a ``create_thread`` that raised had stored first, or None.
+        """BF-1009: the id of the first thread that matches a ``create_thread`` that raised, or None.
 
         ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
         guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
         thread is one in the channel by the Captain's id, with this title, created at or after ``since``; BF-1017 S3
-        takes the first such thread that ``list_threads`` returns. Every divergence advisory has one title, so when
-        this call stored no thread, another advisory's thread created since ``since`` is returned as this alert's
-        (a recorded S3 limit). A lookup that raises counts as not stored, and the caller asks again, as it did
-        before this check.
+        takes the first such thread in the order ``list_threads`` returns (pinned first, then latest activity), and
+        None when no thread it returns matches. Every divergence advisory has one title, so the first match can be
+        another advisory's thread, whether or not this call stored one (a recorded S3 limit). A lookup that raises
+        counts as not stored, and the caller asks again, as it did before this check.
         """
         try:
             threads = await self._ward_room.list_threads(channel_id)
@@ -408,8 +412,8 @@ REPLACE:
         ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed", as is a count
         that raises, and the caller returns None. A second count that raises leaves the post's outcome unknown and
         returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a recorded S3
-        limit: the producer's next raise against the restored record calls ``create_post`` into this thread again,
-        also when this post was committed).
+        limit: the producer then reports None also for a committed post, and a later update can post into this
+        thread again).
         """
         try:
             before = await self._ward_room.count_posts_by_author(thread_id, "captain")
@@ -468,8 +472,8 @@ REPLACE:
     async def _emit_divergence_bridge_alert(self, conv_result: dict) -> None:
         """AD-554: Create and deliver a divergence BridgeAlert.
 
-        BF-1017 S3 (#1909): ``post_bridge_alert`` returns the thread the alert went into (None when nothing was
-        posted), and ``record_divergence_post`` keeps or undoes the standing record that the raise wrote.
+        BF-1017 S3 (#1909): ``post_bridge_alert`` returns the id of the thread it counts the alert as posted in, or
+        None, and ``record_divergence_post`` keeps or undoes the standing record that the raise wrote.
         """
         rt = self._runtime
         if not rt or not hasattr(rt, 'bridge_alerts') or not rt.bridge_alerts:
@@ -1238,24 +1242,24 @@ Changed pins on the base source (B1b):
 - **PROGRESS.md.** A new head goes above the current line 3. Its first 120 characters must not contain shipped, closed, landed or staged.
   ```
   **BF-1017 S3 (<date>), #1909 -- open, slice 3 of 4: a divergence advisory keeps its Ward Room thread; its updates are posts in it.**
-  - **The change.** `WardRoomRouter.post_bridge_alert` posts a Bridge Alert and returns its thread's id, or the empty string when `create_thread` returned no readable id; `deliver_bridge_alert` returns whether the result is not None. An alert with a `thread_id` is posted into that thread; for a missing or locked thread the router calls `create_thread`. `check_divergence` gives an update the thread of its standing record. `record_divergence_post` keeps the record with the thread the post went into; when nothing was posted, it gives the raise's predecessor to any in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record. `_emit_divergence_bridge_alert` posts through `post_bridge_alert` and logs a failure at WARNING.
+  - **The change.** `WardRoomRouter.post_bridge_alert` posts a Bridge Alert and returns the id of the thread it counts the alert as posted in, the empty string when the return of `create_thread` has no `id` attribute or one that is not a non-empty string, or None; `deliver_bridge_alert` returns whether the result is not None. An alert with a `thread_id` is an update for that thread; the router calls `create_thread` for it when the thread refuses the post (missing or locked). `check_divergence` gives an update the thread of its standing record. `record_divergence_post` keeps the record with the returned thread id; with None, it gives the raise's predecessor to any in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record. `_emit_divergence_bridge_alert` posts through `post_bridge_alert` and logs a failure at WARNING.
   - **Unchanged.** `_should_emit`, `_is_suppressed`, `BridgeAlertDelivery`, and the callers of `deliver_bridge_alert`.
   - **Tests.** `tests/test_bf1017_thread_ownership.py`: 23 functions, 32 cases; six through the proactive loop, four of them over a real Ward Room. Changed knowingly: the AD-576 divergence delivery test, the AD-1195 freeze row, the BF-1009 stored-thread namespace, S2's `_CountingRouter`.
-  - **Limits.** A Captain post in the thread between the router's two counts reads as a stored update. A second count that raises after `create_post` raised returns "failed", and the producer reports None, also for a committed post; the next raise against the restored record calls `create_post` into that thread again. When `create_thread` raises, `_bridge_alert_thread_stored` returns the first Captain thread with the alert's title created since the call. Divergence advisories share one title, so when this alert stored no thread, another advisory's thread can become this record's thread. A detection that the standing rule raises while the first post is awaited carries no thread id, and the router calls `create_thread` for it. A cancelled post leaves its in-flight entry and the raise's record, and the standing rule judges the next detection against that record. `_post_bridge_alert_update` posts into the record's thread whatever its channel's archived flag; the router reaches it only after `get_channel_by_type` or `get_channel_by_department` returns a channel that is not archived. Records and threads are not linked across a restart until S4.
+  - **Limits.** A Captain post in the thread between the router's two counts reads as a stored update. A second count that raises after `create_post` raised returns "failed", and the producer reports None, also for a committed post; a later update can then post into that thread again. When `create_thread` raises, `_bridge_alert_thread_stored` returns the id of the first thread in `list_threads` order (pinned, then latest activity) by the Captain with the alert's title created since the call, or None when none matches. Divergence advisories share one title, so that first match can be another advisory's thread, whether or not this call stored one, and the record then takes it as its thread. A detection that the standing rule raises against a record that started with no thread id, while that record's post is awaited, carries no thread id, and the router treats it as a new alert. A cancelled post leaves its in-flight entry, and the record its raise replaced is not put back; while the cancelled raise's record is the key's record, `check_divergence` returns no alert for a detection that `raise_reason` holds against it, although the cancelled post may not have been made. An `id` read on the return of `create_thread` that raises another error than `AttributeError` propagates from `post_bridge_alert` (an injected Ward Room only). `_post_bridge_alert_update` posts into the record's thread whatever its channel's archived flag; the router reaches it only after `get_channel_by_type` or `get_channel_by_department` returns a channel that is not archived. Records and threads are not linked across a restart until S4.
   - **Next.** S4 (persistence), then the wave's follow-up issue. Contract `prompts/bf-1017-s3-thread-ownership.md`.
   ```
 - **DECISIONS.md.** Above the first `### ` heading (`:13` at S2's head):
   ```
   ### #1909 S3 -- BF-1017: a divergence advisory keeps its Ward Room thread (<date>, #1909)
 
-  - *Scope.* `ward_room_router.py`: `post_bridge_alert` returns the thread's id, `_post_bridge_alert_update`, and `_bridge_alert_thread_stored` returns the stored thread's id; `deliver_bridge_alert` returns `post_bridge_alert(...) is not None`. `bridge_alerts.py`: `BridgeAlert.thread_id` (last field), `_DivergenceStanding.thread_id`, `record_divergence_post`, `_divergence_in_flight`. `proactive.py`: `_emit_divergence_bridge_alert`. Contract `prompts/bf-1017-s3-thread-ownership.md`.
-  - *The id is a return value.* Rejected: the router writing it onto the alert, which would turn a second delivery of one alert into an update. A `create_thread` that returns no readable `id` counts as posted; `post_bridge_alert` returns the empty string, and the record keeps no thread.
+  - *Scope.* `ward_room_router.py`: `post_bridge_alert` returns a thread id or None, `_post_bridge_alert_update`, and `_bridge_alert_thread_stored` returns a matching thread's id or None; `deliver_bridge_alert` returns `post_bridge_alert(...) is not None`. `bridge_alerts.py`: `BridgeAlert.thread_id` (last field), `_DivergenceStanding.thread_id`, `record_divergence_post`, `_divergence_in_flight`. `proactive.py`: `_emit_divergence_bridge_alert`. Contract `prompts/bf-1017-s3-thread-ownership.md`.
+  - *The id is a return value.* Rejected: the router writing it onto the alert, which would turn a second delivery of one alert into an update. A `create_thread` return without an `id` attribute, or with one that is not a non-empty string, counts as posted; `post_bridge_alert` returns the empty string, and the record keeps no thread. An `id` read that raises another error than `AttributeError` propagates (an injected Ward Room only).
   - *An update.* `create_post` into the record's thread as "captain", callsign "Ship's Computer"; the Captain notification and the audit row are kept. After a raise, a higher count of the Captain's posts in the thread is posted; else a `ValueError` (missing or locked thread) is followed by a `create_thread` call, and another error posts nothing.
-  - *The record.* Written at the raise, as in S2. `record_divergence_post` keeps it with the thread. When nothing was posted, it gives the raise's predecessor to every in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record. With that record in place the standing rule holds an unchanged repeat detection while the post is awaited, so bf1017a's pending-key set is not added.
-  - *Retry.* After a raise that was not posted, `check_divergence` judges a detection against the restored record (none for a first raise) when `_should_emit` passes it: no AD-580 suppression, and `cooldown_seconds` since the latest `_recent` stamp, which every passed detection writes, a held one included.
-  - *Unknown outcome.* A second count that raises returns "failed", by BF-1009's rule for a lookup that raises: an unconfirmed update stays eligible for a retry, at the cost of a possible second post in the same thread.
-  - *Limits.* A Captain post in the thread between the router's two counts reads as a stored update. A second count that raises after `create_post` raised returns "failed", and the producer reports None, also for a committed post; the next raise against the restored record calls `create_post` into that thread again. When `create_thread` raises, `_bridge_alert_thread_stored` returns the first Captain thread with the alert's title created since the call. Divergence advisories share one title, so when this alert stored no thread, another advisory's thread can become this record's thread. A detection that the standing rule raises while the first post is awaited carries no thread id, and the router calls `create_thread` for it. A cancelled post leaves its in-flight entry and the raise's record, and the standing rule judges the next detection against that record. `_post_bridge_alert_update` posts into the record's thread whatever its channel's archived flag; the router reaches it only after `get_channel_by_type` or `get_channel_by_department` returns a channel that is not archived. Records and threads are not linked across a restart until S4.
-  - *Follow-ups.* The wave's follow-up issue: store writes counted before their commit; a receipt for Ward Room writes; cancelled posts under S4; updates into an archived channel's thread.
+  - *The record.* Written at the raise, as in S2. `record_divergence_post` keeps it with the thread. With a report of None, it gives the raise's predecessor to every in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record. With that record in place the standing rule holds an unchanged repeat detection while the post is awaited, so bf1017a's pending-key set is not added.
+  - *Retry.* A report of None puts back the record the raise replaced (none for a first raise) when the raise's record is still the key's record. `check_divergence` judges a detection against the key's current record only when `_should_emit` passes it: no AD-580 suppression, and `cooldown_seconds` since the latest `_recent` stamp, which every passed detection writes, a held one included.
+  - *Unknown outcome.* A second count that raises returns "failed", by BF-1009's rule for a lookup that raises, and the producer reports None also for a committed post, so a later update can post into the same thread again. Rejected: keeping the raise's record, with its thread, for a post that may not exist.
+  - *Limits.* A Captain post in the thread between the router's two counts reads as a stored update. A second count that raises after `create_post` raised returns "failed", and the producer reports None, also for a committed post; a later update can then post into that thread again. When `create_thread` raises, `_bridge_alert_thread_stored` returns the id of the first thread in `list_threads` order (pinned, then latest activity) by the Captain with the alert's title created since the call, or None when none matches. Divergence advisories share one title, so that first match can be another advisory's thread, whether or not this call stored one, and the record then takes it as its thread. A detection that the standing rule raises against a record that started with no thread id, while that record's post is awaited, carries no thread id, and the router treats it as a new alert. A cancelled post leaves its in-flight entry, and the record its raise replaced is not put back; while the cancelled raise's record is the key's record, `check_divergence` returns no alert for a detection that `raise_reason` holds against it, although the cancelled post may not have been made. An `id` read on the return of `create_thread` that raises another error than `AttributeError` propagates from `post_bridge_alert` (an injected Ward Room only). `_post_bridge_alert_update` posts into the record's thread whatever its channel's archived flag; the router reaches it only after `get_channel_by_type` or `get_channel_by_department` returns a channel that is not archived. Records and threads are not linked across a restart until S4.
+  - *Follow-ups.* The wave's follow-up issue: store writes counted before their commit; a receipt for Ward Room writes; cancelled posts under S4; updates into an archived channel's thread; the first-match order of the stored-thread lookup; an `id` read that raises on the return of `create_thread`; the `list(...)` copy in `record_divergence_post`.
   - *Reversal.* Revert the commit.
   ```
 - **roadmap.md.** No row (Grep `BF-1017|BF-1024` in `docs/development/roadmap.md`: 0); #1909 is the tracker.
@@ -1277,9 +1281,9 @@ Changed pins on the base source (B1b):
 ## Acceptance Criteria
 
 1. An update is a post in its advisory's thread, through the loop over a real Ward Room (E1, E5) and at the router (R2).
-2. For a refused update the router calls `create_thread`, and the record keeps the new thread's id (R3, E3). A stored post after a raise counts as posted (R4). A failed post posts nothing (R5). A `create_thread` with no readable id counts as posted, and the record keeps no thread (R7, S8).
-3. A raise that was not posted, reported while its record is still the key's record, puts back the record it replaced. An in-flight raise that named it as predecessor takes its predecessor (S2, S3, S9, S10). A detection that `_should_emit` passes (no AD-580 suppression, `cooldown_seconds` since the latest `_recent` stamp) is then judged against the restored record (E2, P1). A lapse and a recurrence after `resolve_alert` raise an alert with no thread id (S4, S5).
-4. A repeat that the standing rule holds while the first post is awaited opens no thread (E4). A detection that the standing rule raises meanwhile carries no thread id (D9, limit).
+2. For a refused update the router calls `create_thread`, and the record keeps the new thread's id (R3, E3). A stored post after a raise counts as posted (R4). A failed post posts nothing (R5). A `create_thread` return without an `id` attribute, or with one that is not a non-empty string, counts as posted, and the record keeps no thread (R7, S8).
+3. A raise reported with None while its record is still the key's record puts back the record it replaced. An in-flight raise that named it as predecessor takes its predecessor (S2, S3, S9, S10). `check_divergence` judges a detection that `_should_emit` passes (no AD-580 suppression, `cooldown_seconds` since the latest `_recent` stamp) against the key's current record, the restored one in E2 and P1. A lapse and a recurrence after `resolve_alert` raise an alert with no thread id (S4, S5).
+4. A repeat that the standing rule holds while the first post is awaited opens no thread (E4). A detection that the standing rule raises against a record that started with no thread id, while that record's post is awaited, carries no thread id (D9, limit).
 5. `deliver_bridge_alert` returns True or False as before (R1, R5, 6.2).
 6. B1 holds: 32 failed. The mutation table is killed.
 7. 6.2 stays green; 6.3 is named in the PR.
@@ -1379,7 +1383,9 @@ HOLDS: yes
 
 **Found after the build, before review (2026-12-06).** (1) The mutation run showed that E4 hangs instead of failing when the standing record is written only after the post (the alternative rejected in Section 2): the second detection then opens a thread and waits at the gate that the test opens only afterwards, so pytest's 180 s timeout killed the run. The waits of E4 are now bounded by `_GATE_WAIT` (5 s), and the gate opens in a `finally`, so the same fault fails with a `TimeoutError` at the second detection. (2) Table 6.1's R rows named a `TypeError` at `_alert`; on the base source the lookup `router.post_bridge_alert` fails first, with an `AttributeError`. (3) The docstring of `_DivergenceStanding` said that `thread_id` is set when `record_divergence_post` learns that the post went out; an update's record starts with the thread of the record it replaces, and the docstring now says so. Sections 1a and 4 equal the code again.
 
-**Found in review round 1 (2026-12-06, bf1017f).** (1) A `create_thread` return without a string `id` raised AttributeError at the id read. The router now logs it, sends the notification, writes the audit row and returns the empty string, which the record stores as None (D1, D6; R7, S8). (2) A failed raise that a later raise had replaced stayed that later raise's predecessor. `record_divergence_post` now gives the failed raise's predecessor to such entries before its current-record check (D6; S9, S10). (3) A second count that raises is recorded as a limit under BF-1009's rule (D3). (4) D7, D8, D9, Acceptance 3 and 4, the trackers and the docstrings now name the conditions (suppression, the cooldown from the latest `_recent` stamp, the standing rule), and E2 and E4 are renamed. (5) The Limits text states the title lookup, the cancellation and the archived-channel consequences.
+**Found in review round 1 (2026-12-06, bf1017f).** (1) A `create_thread` return without a string `id` raised AttributeError at the id read. The router now logs it, continues to the notification step and the audit row, and returns the empty string, which the record stores as None (D1, D6; R7, S8). (2) A failed raise that a later raise had replaced stayed that later raise's predecessor. `record_divergence_post` now gives the failed raise's predecessor to such entries before its current-record check (D6; S9, S10). (3) A second count that raises is recorded as a limit under BF-1009's rule (D3). (4) D7, D8, D9, Acceptance 3 and 4, the trackers and the docstrings now name the conditions (suppression, the cooldown from the latest `_recent` stamp, the standing rule), and E2 and E4 are renamed. (5) The Limits text states the title lookup, the cancellation and the archived-channel consequences.
+
+**Found in review round 2 (2026-12-06, bf1017g).** (1) Three sentences of the round-1 text promised an outcome that a path breaks: a later lapsed raise against the restored record calls `create_thread`, not `create_post` (D3); with a later raise, the key's record is that raise's, not the cancelled one (D8); and with no matching thread `_bridge_alert_thread_stored` returns None (D4). The same kind of sentence was also repaired in D1, D7, D9, the Solution summary, Acceptance 2 to 4, the docstrings of `deliver_bridge_alert`, `post_bridge_alert`, `_bridge_alert_thread_stored`, `_post_bridge_alert_update`, `_DivergenceStanding`, `record_divergence_post` and `_emit_divergence_bridge_alert`, the tracker templates and the blind spots; each now names what the code calls, returns or stamps. `list_threads` returns pinned threads first, then by latest activity, so the first match can be another advisory's thread also when this call stored one. (2) An `id` read on the return of `create_thread` that raises another error than `AttributeError` propagates from `post_bridge_alert`; `WardRoomThread.id` is a dataclass field, so only an injected Ward Room reaches it. Recorded (D1, Limits, blind spots, follow-up). (3) The `list(...)` copy in `record_divergence_post` is not needed; recorded as a follow-up under the round-2 size rule. Only docstrings changed in `src`; the line count of `bridge_alerts.py` is unchanged.
 
 ## Prior Art and Blind Spots
 
@@ -1389,9 +1395,10 @@ HOLDS: yes
 - **`docs/research/reference-projects.md`.** No row concerns alerting (Grep `alert|incident|slack|pagerduty`: 0); overdue rows were not examined (date used 2026-12-06).
 - **Blind spots.**
   - A Captain post in the thread between the router's two counts reads as a stored update (D3).
-  - A second count that raises returns "failed" for an outcome that is unknown (D3, BF-1009's rule); a committed post can be posted again by the next raise.
-  - `_bridge_alert_thread_stored` takes the first Captain thread with the title created since the call (D4). Divergence advisories share one title, so when this alert stored no thread, another advisory's thread can be returned and kept as this record's thread.
-  - A D3 trigger while the first post is awaited carries no thread id (D9).
-  - A `CancelledError` while the post is awaited leaves its entry in `_divergence_in_flight` and the raise's record as the key's record (D8). Direct callers of `check_divergence` (tests) leave entries too.
+  - A second count that raises returns "failed" for an outcome that is unknown (D3, BF-1009's rule); the producer reports None also for a committed post, and a later update can post into the same thread again.
+  - `_bridge_alert_thread_stored` takes the first match in `list_threads` order, or None (D4). Divergence advisories share one title, so the first match can be another advisory's thread, whether or not this call stored one, and the record takes it as its thread.
+  - A D3 trigger against a record that started with no thread id, while that record's post is awaited, carries no thread id (D9).
+  - A `CancelledError` while the post is awaited leaves its entry in `_divergence_in_flight`, and the record its raise replaced is not put back (D8). Direct callers of `check_divergence` (tests) leave entries too.
+  - An `id` read on the return of `create_thread` that raises another error than `AttributeError` propagates from `post_bridge_alert`: no notification step, no audit row, and the producer reports None for a thread that `create_thread` returned (D1). `WardRoomThread.id` is a dataclass field (`ward_room/models.py:27`), so only an injected Ward Room reaches it (review round 2, recorded).
   - An update is posted into its thread whatever the archived flag of the thread's channel (`messages.py:171-178`). Routing excludes archived channels (`channels.py:354`), and `post_bridge_alert` returns None before the update when no routing channel is found.
   - Records and threads are not linked across a restart until S4.

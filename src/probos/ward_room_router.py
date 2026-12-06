@@ -1203,26 +1203,30 @@ class WardRoomRouter:
     async def deliver_bridge_alert(self, alert: Any) -> bool:
         """Post a Bridge Alert to the Ward Room and optionally notify the Captain.
 
-        BF-1009: True when the alert was posted and False when it was not. BF-1017 S3 (#1909): ``post_bridge_alert``
-        posts it and returns its thread's id; this method keeps the bool that ``BridgeAlertDelivery`` and the
-        other callers read.
+        BF-1009: True when the alert counts as posted and False when it does not. BF-1017 S3 (#1909):
+        ``post_bridge_alert`` posts it and returns a thread id or None; this method keeps the bool that
+        ``BridgeAlertDelivery`` and the other callers read.
         """
         return await self.post_bridge_alert(alert) is not None
 
     async def post_bridge_alert(self, alert: Any) -> str | None:
-        """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return its thread's id.
+        """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return a thread id or None.
 
-        BF-1009: None when the alert was not posted (no Ward Room, no suitable channel, or a failed post, each
-        logged). A failed Captain notification or audit row after the post is logged, and the thread's id is
+        BF-1009: None when the alert is not counted as posted (no Ward Room, no suitable channel, or a failed post,
+        each logged). A failed Captain notification or audit row after the post is logged, and the thread's id is
         returned. A channel lookup that raises propagates; nothing has been posted then. A ``create_thread`` that
         raises is looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event and
         its checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
 
-        BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, posted into that thread
-        (``_post_bridge_alert_update``). When the thread refuses the post, ``create_thread`` is called for the update,
-        and its outcome is returned as for a new alert. A ``create_thread`` that returns no string ``id`` (None, or an
-        object without one) is logged at WARNING and counts as posted: the notification and the audit row follow, and
-        the empty string is returned, which ``deliver_bridge_alert`` reports as True and which names no thread.
+        BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, and ``_post_bridge_alert_update`` is called
+        with that id. When the thread refuses the post, ``create_thread`` is called for the update, and its outcome
+        is returned as for a new alert. The id returned is the update's thread, the ``id`` that ``create_thread``
+        returned, or the thread that ``_bridge_alert_thread_stored`` found, which can be another advisory's. A
+        ``create_thread`` return without an ``id`` attribute, or with one that is not a non-empty string, is logged
+        at WARNING and counts as posted: the notification step and the audit row follow, and the empty string is
+        returned, which ``deliver_bridge_alert`` reports as True and which names no thread. An ``id`` read that
+        raises another error than ``AttributeError`` propagates (a recorded S3 limit; ``WardRoomThread.id`` is a
+        dataclass field, so only an injected Ward Room returns such an object).
         """
         from probos.bridge_alerts import AlertSeverity
 
@@ -1305,15 +1309,15 @@ class WardRoomRouter:
         return thread_id
 
     async def _bridge_alert_thread_stored(self, channel_id: str, title: str, since: float) -> str | None:
-        """BF-1009: the id of the thread a ``create_thread`` that raised had stored first, or None.
+        """BF-1009: the id of the first thread that matches a ``create_thread`` that raised, or None.
 
         ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
         guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
         thread is one in the channel by the Captain's id, with this title, created at or after ``since``; BF-1017 S3
-        takes the first such thread that ``list_threads`` returns. Every divergence advisory has one title, so when
-        this call stored no thread, another advisory's thread created since ``since`` is returned as this alert's
-        (a recorded S3 limit). A lookup that raises counts as not stored, and the caller asks again, as it did
-        before this check.
+        takes the first such thread in the order ``list_threads`` returns (pinned first, then latest activity), and
+        None when no thread it returns matches. Every divergence advisory has one title, so the first match can be
+        another advisory's thread, whether or not this call stored one (a recorded S3 limit). A lookup that raises
+        counts as not stored, and the caller asks again, as it did before this check.
         """
         try:
             threads = await self._ward_room.list_threads(channel_id)
@@ -1333,8 +1337,8 @@ class WardRoomRouter:
         ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed", as is a count
         that raises, and the caller returns None. A second count that raises leaves the post's outcome unknown and
         returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a recorded S3
-        limit: the producer's next raise against the restored record calls ``create_post`` into this thread again,
-        also when this post was committed).
+        limit: the producer then reports None also for a committed post, and a later update can post into this
+        thread again).
         """
         try:
             before = await self._ward_room.count_posts_by_author(thread_id, "captain")

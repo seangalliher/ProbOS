@@ -4132,8 +4132,8 @@ class ProactiveCognitiveLoop:
     async def _emit_divergence_bridge_alert(self, conv_result: dict) -> None:
         """AD-554: Create and deliver a divergence BridgeAlert.
 
-        BF-1017 S3 (#1909): ``post_bridge_alert`` returns the thread the alert went into (None when nothing was
-        posted), and ``record_divergence_post`` keeps or undoes the standing record that the raise wrote.
+        BF-1017 S3 (#1909): ``post_bridge_alert`` returns the id of the thread it counts the alert as posted in, or
+        None, and ``record_divergence_post`` keeps or undoes the standing record that the raise wrote.
         """
         rt = self._runtime
         if not rt or not hasattr(rt, 'bridge_alerts') or not rt.bridge_alerts:
