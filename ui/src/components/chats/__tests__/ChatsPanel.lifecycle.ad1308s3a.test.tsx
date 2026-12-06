@@ -148,4 +148,11 @@ describe('Conversations on the one lifecycle (AD-1308 S3a)', () => {
     expect(useStore.getState().chatsOpen).toBe(false);
     expect(launcher).toHaveFocus();
   });
+
+  it('6.12-1 the Conversations root draws no browser focus ring (outline none)', async () => {
+    const { panel } = await openFromOpener();
+    // Premise: the root is the element the lifecycle focused, so the pin sits on the box that would draw the ring.
+    expect(panel).toHaveFocus();
+    expect(panel.style.outline).toBe('none');
+  });
 });

@@ -409,6 +409,8 @@ export default function ChatsPanel(): ReactElement | null {
         WebkitBackdropFilter: 'blur(12px)',
         border: '1px solid rgba(240, 176, 96, 0.25)',
         borderRadius: 8,
+        // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+        outline: 'none',
         display: 'flex',
         flexDirection: 'column',
         fontFamily: "'JetBrains Mono', monospace",

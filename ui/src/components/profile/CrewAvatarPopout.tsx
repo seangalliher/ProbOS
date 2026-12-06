@@ -252,6 +252,8 @@ function ParticipantAvatarPopout({
         border: '1px solid rgba(240, 176, 96, 0.2)',
         borderRadius: 12,
         boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+        // takes focus only as a closed layer's fallback; the controls inside keep their own ring (S3a R4)
+        outline: 'none',
         zIndex: 1000,
         display: 'flex',
         flexDirection: 'column',

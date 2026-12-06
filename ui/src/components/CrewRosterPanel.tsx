@@ -130,6 +130,8 @@ export default function CrewRosterPanel() {
       border: '1px solid rgba(240, 176, 96, 0.2)',
       borderRadius: 12,
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+      // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+      outline: 'none',
       fontFamily: "'JetBrains Mono', monospace",
       color: '#e0dcd4',
       display: 'flex',

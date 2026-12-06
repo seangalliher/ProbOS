@@ -123,6 +123,8 @@ export default function KnowledgeBrowserPanel() {
         WebkitBackdropFilter: 'blur(8px)',
         border: '1px solid rgba(240,176,96,0.15)',
         borderRadius: 8,
+        // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+        outline: 'none',
         display: 'flex', flexDirection: 'column',
         color: '#cccce0',
         fontFamily: "'JetBrains Mono', monospace",

@@ -176,4 +176,21 @@ describe('the Ward Room on the one lifecycle (AD-1308 S3a)', () => {
     expect(useStore.getState().wardRoomOpen).toBe(false);
     expect(launcher).toHaveFocus();
   });
+
+  it('6.12-3 the Ward Room root draws no browser focus ring in docked, floating and maximized mode (outline none)', () => {
+    for (const mode of ['docked', 'floating', 'maximized'] as const) {
+      seed();
+      useStore.setState({ wardRoomDisplayMode: mode });
+      render(<WardRoomPanel />);
+      const root = screen.getByTestId('wardroom-panel');
+      expect(root).toHaveAttribute('data-mode', mode);
+
+      setOpen(true);
+
+      // Premise: the root is the element the lifecycle focused, so the pin sits on the box that would draw the ring.
+      expect(root).toHaveFocus();
+      expect(root.style.outline, `${mode} root`).toBe('none');
+      cleanup();
+    }
+  });
 });

@@ -171,4 +171,15 @@ describe('the crew roster on the one lifecycle (AD-1308 S3a)', () => {
     expect(elsewhere).toHaveFocus();
     expect(opener).not.toHaveFocus();
   });
+
+  it('6.12-2 the Crew root draws no browser focus ring (outline none)', () => {
+    seed();
+    render(<CrewRosterPanel />);
+    openRoster();
+
+    const root = screen.getByTestId('crew-roster-panel');
+    // Premise: the root is the element the lifecycle focused, so the pin sits on the box that would draw the ring.
+    expect(root).toHaveFocus();
+    expect(root.style.outline).toBe('none');
+  });
 });

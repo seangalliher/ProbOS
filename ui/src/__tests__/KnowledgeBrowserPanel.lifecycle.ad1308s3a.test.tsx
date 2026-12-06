@@ -146,4 +146,14 @@ describe("Ship's Records on the one lifecycle (AD-1308 S3a)", () => {
       cleanup();
     }
   });
+
+  it("6.12-4 the Ship's Records root draws no browser focus ring (outline none)", () => {
+    render(<KnowledgeBrowserPanel />);
+    openRecords();
+
+    const root = screen.getByTestId('knowledge-browser-panel');
+    // Premise: the root is the element the lifecycle focused, so the pin sits on the box that would draw the ring.
+    expect(root).toHaveFocus();
+    expect(root.style.outline).toBe('none');
+  });
 });

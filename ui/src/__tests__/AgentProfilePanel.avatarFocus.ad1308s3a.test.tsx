@@ -109,4 +109,17 @@ describe('AD-1308 S3a 6.10: focus held in the avatar window counts as focus in t
     expect(opener.isConnected).toBe(true);
     expect(opener).toHaveFocus();
   });
+
+  it('6.12-5 the avatar window root draws no browser focus ring (outline none)', async () => {
+    const user = userEvent.setup();
+    render(<AgentProfilePanel />);
+    await user.click(await screen.findByRole('button', { name: 'Show avatar' }));
+    const avatar = screen.getByRole('dialog', { name: `Avatar \u2014 ${AGENT_ID}` });
+
+    // Premise: the window root is the box that takes focus (tabindex -1) when an inner layer closes with its button disabled.
+    expect(avatar).toHaveAttribute('tabindex', '-1');
+    act(() => avatar.focus());
+    expect(avatar).toHaveFocus();
+    expect(avatar.style.outline).toBe('none');
+  });
 });

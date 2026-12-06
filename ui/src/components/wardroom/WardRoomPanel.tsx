@@ -225,6 +225,8 @@ export function WardRoomPanel() {
     background: 'rgba(10, 10, 18, 0.92)',
     backdropFilter: 'blur(16px)',
     WebkitBackdropFilter: 'blur(16px)',
+    // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+    outline: 'none',
     display: 'flex',
     flexDirection: 'column' as const,
     fontFamily: "'JetBrains Mono', monospace",
