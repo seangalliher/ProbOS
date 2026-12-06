@@ -9,6 +9,11 @@
 // `Map`s cannot cross `page.evaluate` as Maps, so every helper passes plain
 // arrays and rebuilds the `Map` INSIDE the evaluate (useStore stores `agents`
 // and `chatThreads` as `Map`s). No live backend (:18900); no real-data mutation.
+//
+// AD-1308 S3d: a fixture of `installIssue1369Isolation` normally returns a plain value, answered as 200 JSON (or a
+// text/plain `Response`). It may also return `fixtureStatus(status, json)`, answered with that status and JSON body (a
+// 404, say), or `fixtureAbort(errorCode)`, which aborts the request with that Playwright error code. Both are recorded
+// in `evidence.deliveries`; every other answer takes the path it always took.
 import type { BrowserContext, Page, Request } from '@playwright/test';
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -98,6 +103,30 @@ export function mkMessage(
 ): MessageFixture {
   return { id, thread_id: threadId, author_id: authorId, role, body, created_at: createdAt, metadata: {} };
 }
+
+// The brand that tells a `fixtureStatus` or `fixtureAbort` answer from a plain value: a JSON body cannot carry a symbol.
+const FIXTURE_OUTCOME: unique symbol = Symbol('fixtureOutcome');
+
+export interface FixtureStatus { readonly [FIXTURE_OUTCOME]: 'status'; readonly status: number; readonly json: unknown }
+export interface FixtureAbort {
+  readonly [FIXTURE_OUTCOME]: 'abort';
+  readonly errorCode: 'connectionrefused' | 'failed' | 'timedout';
+}
+
+/** A fixture answer fulfilled with this status and JSON body, as the server would send it (a 404, say). */
+export function fixtureStatus(status: number, json: unknown): FixtureStatus {
+  return { [FIXTURE_OUTCOME]: 'status', status, json };
+}
+
+/** A fixture answer that aborts the request with this Playwright error code. */
+export function fixtureAbort(errorCode: FixtureAbort['errorCode']): FixtureAbort {
+  return { [FIXTURE_OUTCOME]: 'abort', errorCode };
+}
+
+const isFixtureStatus = (value: unknown): value is FixtureStatus =>
+  typeof value === 'object' && value !== null && (value as FixtureStatus)[FIXTURE_OUTCOME] === 'status';
+const isFixtureAbort = (value: unknown): value is FixtureAbort =>
+  typeof value === 'object' && value !== null && (value as FixtureAbort)[FIXTURE_OUTCOME] === 'abort';
 
 export interface Issue1369IsolationOptions {
   baseURL: string;
@@ -195,6 +224,18 @@ export async function installIssue1369Isolation(
       const fixture = options.fixtures.get(key);
       if (fixture) {
         const response = await fixture(request);
+        if (isFixtureStatus(response)) {
+          allowedRequests.add(request);
+          // Playwright adds the JSON content type only for a truthy body, and null, false, 0 and '' are JSON too.
+          await route.fulfill({ status: response.status, contentType: 'application/json', json: response.json });
+          evidence.deliveries.push({ key, body, response: { status: response.status, json: response.json } });
+          return;
+        }
+        if (isFixtureAbort(response)) {
+          evidence.deliveries.push({ key, body, response: { aborted: response.errorCode } });
+          await route.abort(response.errorCode);
+          return;
+        }
         const textResponse = response instanceof Response;
         if (response !== undefined && (!textResponse || (request.method() === 'GET'
           && response.status === 200 && response.headers.get('content-type') === 'text/plain'))) {
