@@ -231,10 +231,16 @@ export function installAddressReaders(deps: UrlDeps & {
 }): () => void {
   const applyLinks = (hash: string): (() => void) => {
     const crew = applyCrewDeepLink(hash, { store: deps.store }, onLinkOutcome(deps, hash));
+    // The sync rewrites the address on every room change, so the link stays current only while the address still names its thread.
+    const linkThread = parseRoomDeepLink(hash)?.threadId;
     // The wrapper reads the threadApi binding when a room link is read, not at every application.
     const room = applyRoomDeepLink(
       hash,
-      { store: deps.store, readThreadPresence: (threadId, signal) => readThreadPresence(threadId, signal) },
+      {
+        store: deps.store,
+        readThreadPresence: (threadId, signal) => readThreadPresence(threadId, signal),
+        isCurrent: () => parseRoomDeepLink(deps.location.hash)?.threadId === linkThread,
+      },
       onLinkOutcome(deps, hash),
     );
     return () => {

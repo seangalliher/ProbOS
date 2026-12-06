@@ -405,18 +405,27 @@ const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(re
 function wireApp(hash: string) {
   const url = makeUrl(hash);
   const room = makeRoomStore();
+  const setChatThread = vi.fn();
+  const openGroupChatThread = vi.fn((hostId: string, threadId: string): void => {
+    room.set({ activeProfileAgent: hostId, activeProfileThreadId: threadId });
+  });
   const store = {
     ...room.store,
-    getState: () => ({ ...room.store.getState(), agents: new Map([['a1', { isCrew: true }]]) }),
+    getState: () => ({
+      ...room.store.getState(),
+      agents: new Map([['a1', { isCrew: true }]]),
+      setChatThread,
+      openGroupChatThread,
+    }),
   } as unknown as ReaderDeps['store'];
-  const waiting: Array<{ url: string; consumed: boolean; answer(status: number): void }> = [];
+  const waiting: Array<{ url: string; consumed: boolean; answer(status: number, body?: unknown): void }> = [];
   const fetchStub = vi.fn((requested: string) => new Promise<unknown>((resolve) => {
     const read = {
       url: requested,
       consumed: false,
-      answer: (status: number) => resolve({
+      answer: (status: number, body: unknown = {}) => resolve({
         get status() { read.consumed = true; return status; },
-        json: async () => ({}),
+        json: async () => body,
       }),
     };
     waiting.push(read);
@@ -431,7 +440,7 @@ function wireApp(hash: string) {
     ...url.deps, target, store, settings: {} as unknown as ReaderDeps['settings'],
   }));
   stoppers.push(installRoomUrlSync({ ...url.deps, store } as unknown as SyncDeps));
-  return { url, room, waiting, fire: (): void => { for (const listener of [...listeners]) listener(); } };
+  return { url, room, waiting, fire: (): void => { for (const listener of [...listeners]) listener(); }, setChatThread, openGroupChatThread };
 }
 
 describe('the address readers and the sync together', () => {
@@ -506,5 +515,63 @@ describe('the address readers and the sync together', () => {
     expect(control.waiting[0].consumed).toBe(true);
     expect(control.url.location.hash).toBe('#desktop');
     expect(control.url.urls()[control.url.urls().length - 1]).toBe('/hxi/?q=1#desktop');
+  });
+
+  const typedThread = '#desktop&view=room&thread=room-t';
+  const roomT = { id: 'room-t', title: 'T', participants: ['captain', 'a1'], created_at: 1, last_active_at: 2 };
+
+  it('6.2-19 a typed link to an existing room whose answer arrives after the Captain opened other rooms, and came back to the one that was open, opens nothing and leaves that room\'s address in place', async () => {
+    const opened = '#desktop&view=room&thread=room-a';
+    const pair = (app: ReturnType<typeof wireApp>) => {
+      const { activeProfileAgent, activeProfileThreadId } = app.room.store.getState();
+      return [activeProfileAgent, activeProfileThreadId];
+    };
+    const app = wireApp('#desktop');
+    app.room.set({ activeProfileAgent: 'a1', activeProfileThreadId: 'room-a' });
+    expect(app.url.location.hash).toBe(opened);
+    app.url.location.hash = typedThread;
+    app.fire();
+    // The premise: the hashchange started exactly one read, and its pair is room-a's.
+    expect(app.waiting.map((read) => read.url)).toEqual(['/api/threads/room-t']);
+    const atStart = pair(app);
+
+    app.room.set({ activeProfileAgent: 'a1', activeProfileThreadId: 'room-b' });
+    app.room.set({ activeProfileAgent: 'a1', activeProfileThreadId: 'room-a' });
+    // The premises: the pair is the read's again (the pair alone cannot tell), and the sync wrote room-a, room-b, room-a.
+    expect(pair(app)).toEqual(atStart);
+    expect(app.url.urls()).toEqual([
+      `/hxi/?q=1${opened}`,
+      '/hxi/?q=1#desktop&view=room&thread=room-b',
+      `/hxi/?q=1${opened}`,
+    ]);
+    const writes = app.url.history.replaceState.mock.calls.length;
+
+    app.waiting[0].answer(200, roomT);
+    await settle();
+    expect(app.waiting[0].consumed).toBe(true);
+    expect(app.setChatThread).not.toHaveBeenCalled();
+    expect(app.openGroupChatThread).not.toHaveBeenCalled();
+    expect(pair(app)).toEqual(atStart);
+    expect(app.url.location.hash).toBe(opened);
+    expect(app.url.history.replaceState).toHaveBeenCalledTimes(writes);
+  });
+
+  it('6.2-20 the control: with no other room opened, the same typed link and answer open that room', async () => {
+    const app = wireApp('#desktop');
+    app.room.set({ activeProfileAgent: 'a1', activeProfileThreadId: 'room-a' });
+    app.url.location.hash = typedThread;
+    app.fire();
+    expect(app.waiting.map((read) => read.url)).toEqual(['/api/threads/room-t']);
+
+    app.waiting[0].answer(200, roomT);
+    await settle();
+    expect(app.waiting[0].consumed).toBe(true);
+    expect(app.setChatThread).toHaveBeenCalledTimes(1);
+    expect(app.setChatThread.mock.calls[0][0]).toMatchObject({ id: 'room-t' });
+    expect(app.openGroupChatThread).toHaveBeenCalledTimes(1);
+    expect(app.openGroupChatThread).toHaveBeenCalledWith('a1', 'room-t');
+    const { activeProfileAgent, activeProfileThreadId } = app.room.store.getState();
+    expect([activeProfileAgent, activeProfileThreadId]).toEqual(['a1', 'room-t']);
+    expect(app.url.location.hash).toBe(typedThread);
   });
 });

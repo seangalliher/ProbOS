@@ -226,7 +226,7 @@ function decideOnceOnRoster(
 /** AD-1308 S3d: the deps of a room link: the store, and the server's answer for one thread, injected so tests and the shells choose it. */
 export interface RoomLinkDeps extends DestinationDeps {
   readThreadPresence: (threadId: string, signal?: AbortSignal) => Promise<ThreadPresence>;
-  /** Optional because the full App has no epoch (its identity pair does that job); a shell passes the currentness it captured at this application. */
+  /** Optional: the full App passes one bound to the address (a room link is current while the address still names its thread), a shell passes the epoch it captured at this application; the open-room pair is a further check, never the only one. */
   isCurrent?: () => boolean;
 }
 
