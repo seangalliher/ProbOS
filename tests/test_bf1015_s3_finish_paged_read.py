@@ -329,22 +329,12 @@ def test_the_description_teaches_the_rule_and_matches_the_reader() -> None:  # H
 
 
 def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -> None:  # H8
-    from probos.agents.utility.web_agents import (
-        _SECTION_HEADER_MORE_FETCH_CUT,
-        _SECTION_HEADER_STOP,
-        _SECTION_HEADER_STOP_FETCH_CUT,
-    )
-
     text = "x" * 100_000
     cut = FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)
 
     more = _section_header(_text_section(text, 0), cut)
     stop = _section_header(_text_section(text, 56_000), cut)
     end = _section_header(_text_section(text, 96_000), cut)
-    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
-    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
-    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
-
     for header in (more, stop):
         assert "of 100000 of the text retrieved. " in header
         assert "The fetch limit cut the source, so the page goes on past it." in header
@@ -357,6 +347,16 @@ def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -
         "read up to character 64000 of the 100000 retrieved, in sections, from summaries, "
         "that the page goes on, and ask whether to read on from offset=64000." in stop
     )
+    # Imported after the cut checks, so they run without the cut constants.
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+    )
+
+    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
+    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
+    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
 
     plain = FetchOutcome(body="x")
     assert _section_header(_text_section(text, 56_000), plain) == _SECTION_HEADER_STOP.format(
@@ -458,10 +458,12 @@ async def test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header(
     outcome = await _run(monkeypatch, store, 100_000, llm, agent=agent, **VESSEL)
 
     assert [c.get("offset") for c in llm.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
-    # Imported after the offsets, so on the base source L5 fails there.
+    assert len(llm.headers) == 8
+    for header in llm.headers:
+        assert "The fetch limit cut the source, so the page goes on past it." in header
+    # Imported after the cut checks, so they run without the cut constants.
     from probos.agents.utility.web_agents import _SECTION_HEADER_MORE_FETCH_CUT, _SECTION_HEADER_STOP_FETCH_CUT
 
-    assert len(llm.headers) == 8
     for k, header in enumerate(llm.headers[:7]):
         assert header == _SECTION_HEADER_MORE_FETCH_CUT.format(start=8000 * k, end=8000 * (k + 1), total=100_000)
     stop = _SECTION_HEADER_STOP_FETCH_CUT.format(start=56_000, end=64_000, total=100_000)

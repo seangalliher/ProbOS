@@ -129,7 +129,7 @@ _READ_ON_SECTIONS = 8
 #: A section that leaves more to read and reaches or crosses a multiple of this many characters is
 #: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
 #: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
-#: start and end (_is_stopping_point).
+#: start, end and total (_is_stopping_point).
 _STOP_EVERY_CHARS = _READ_ON_SECTIONS * _SECTION_CHARS
 
 #: Said to the summarising model when it holds one section of a longer text.

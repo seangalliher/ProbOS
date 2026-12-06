@@ -119,7 +119,7 @@ _READ_ON_SECTIONS = 8
 #: A section that leaves more to read and reaches or crosses a multiple of this many characters is
 #: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
 #: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
-#: start and end (_is_stopping_point).
+#: start, end and total (_is_stopping_point).
 _STOP_EVERY_CHARS = _READ_ON_SECTIONS * _SECTION_CHARS
 
 #: Said to the summarising model when it holds one section of a longer text.
@@ -320,7 +320,7 @@ L1 to L4 cross the producer-to-model seam with real objects: the real `PageReade
 - H7 fails its equality.
 - L1 fails: the description is not `DESC` (the reads themselves complete).
 - L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).
-- H8 fails at its in-test import. L5 fails its offsets (13 reads).
+- H8 fails at its first cut check. L5 fails its offsets (13 reads).
 - L4 fails: the header lacks the rule.
 - L2 passes (the premise).
 - The edited pin (3.3) fails its equality on the base.
@@ -576,7 +576,7 @@ The contract was drafted on main `a59f5781`. This branch is stacked on BF-1015 S
 
 ## Section 10: Round-1 repair (2026-12-06)
 
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult b1015s3r1, saved by the orchestrator. Blocks are against committed head `19f5e006`. Section 4's tracker drafts are the round-0 text; the committed trackers take 10.4.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult b1015s3r1, saved by the orchestrator. Blocks are against committed head `19f5e006`. Section 4's tracker drafts are the round-0 text; the committed trackers take 10.4. Round 2 (consult b1015s3r2) edited S1, T7, T9, C11, B1 and 10.5 in place.
 
 **Decision.** Finding 1: option B (cut variants of the more and stop headers). Findings 2, 3, 4 and 6: text. Finding 5: a test reordering. Finding 7: a deletion.
 
@@ -594,7 +594,7 @@ REPLACE:
 #: A section that leaves more to read and reaches or crosses a multiple of this many characters is
 #: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
 #: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
-#: start and end (_is_stopping_point).
+#: start, end and total (_is_stopping_point).
 ```
 
 **S2 (finding 1, after `:187`)**
@@ -791,22 +791,12 @@ REPLACE:
 
 
 def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -> None:  # H8
-    from probos.agents.utility.web_agents import (
-        _SECTION_HEADER_MORE_FETCH_CUT,
-        _SECTION_HEADER_STOP,
-        _SECTION_HEADER_STOP_FETCH_CUT,
-    )
-
     text = "x" * 100_000
     cut = FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)
 
     more = _section_header(_text_section(text, 0), cut)
     stop = _section_header(_text_section(text, 56_000), cut)
     end = _section_header(_text_section(text, 96_000), cut)
-    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
-    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
-    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
-
     for header in (more, stop):
         assert "of 100000 of the text retrieved. " in header
         assert "The fetch limit cut the source, so the page goes on past it." in header
@@ -819,6 +809,16 @@ def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -
         "read up to character 64000 of the 100000 retrieved, in sections, from summaries, "
         "that the page goes on, and ask whether to read on from offset=64000." in stop
     )
+    # Imported after the cut checks, so they run without the cut constants.
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+    )
+
+    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
+    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
+    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
 
     plain = FetchOutcome(body="x")
     assert _section_header(_text_section(text, 56_000), plain) == _SECTION_HEADER_STOP.format(
@@ -881,10 +881,12 @@ async def test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header(
     outcome = await _run(monkeypatch, store, 100_000, llm, agent=agent, **VESSEL)
 
     assert [c.get("offset") for c in llm.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
-    # Imported after the offsets, so on the base source L5 fails there.
+    assert len(llm.headers) == 8
+    for header in llm.headers:
+        assert "The fetch limit cut the source, so the page goes on past it." in header
+    # Imported after the cut checks, so they run without the cut constants.
     from probos.agents.utility.web_agents import _SECTION_HEADER_MORE_FETCH_CUT, _SECTION_HEADER_STOP_FETCH_CUT
 
-    assert len(llm.headers) == 8
     for k, header in enumerate(llm.headers[:7]):
         assert header == _SECTION_HEADER_MORE_FETCH_CUT.format(start=8000 * k, end=8000 * (k + 1), total=100_000)
     stop = _SECTION_HEADER_STOP_FETCH_CUT.format(start=56_000, end=64_000, total=100_000)
@@ -957,7 +959,7 @@ Nothing in the loop forces a second read. |
 **C11 (finding 5, B1, `:319`).** SEARCH `- L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).` REPLACE:
 ```
 - L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).
-- H8 fails at its in-test import. L5 fails its offsets (13 reads).
+- H8 fails at its first cut check. L5 fails its offsets (13 reads).
 ```
 
 **C12 (mutants, `:338-339`).** SEARCH `| M11 | `_section_header` never returns STOP | H2, L3 |` REPLACE `| M11 | `_is_stopping_point` returns False | H2, L3, L5 |`. SEARCH `| M12 | STOP says "you cannot read further in this turn" | H5 |` REPLACE:
@@ -1004,9 +1006,9 @@ Ledger pair: rerun `scripts/gen_ad_ledger.py` (not `--online`) after P1 to P3 an
 |---|---|---|---|
 | H5 | ImportError (in-test import) | ImportError (`_SECTION_HEADER_MORE_FETCH_CUT`) | pass |
 | H7 | AssertionError at `description == DESC` | pass | pass |
-| H8 | ImportError | ImportError | pass |
+| H8 | AssertionError at the first cut check | AssertionError at the first cut check | pass |
 | L3 | AssertionError at the run-1 offsets (13 reads) | pass | pass |
-| L5 | AssertionError at the offsets (13 reads) | ImportError after the offsets pass | pass |
+| L5 | AssertionError at the offsets (13 reads) | AssertionError at the cut sentence | pass |
 | H1-H4, H6, L1, L2 (x2), L4 | as round 0 | pass | pass |
 
 ### 10.6 Verified Against Codebase (2026-12-06, head `19f5e006`)
