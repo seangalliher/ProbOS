@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1024 (2026-12-06), #1958 -- open: a Bridge alert key marked done goes out again on its first detection a clean period after the last one.**
+- **The change.** `BridgeAlertService._should_emit` asks whether the key is suppressed, then records the detection, then returns. It recorded first, so the clean-period gap read 0 and a key marked done stayed held for the run through `_should_emit`.
+- **Unchanged.** Detection inside the clean period keeps the key held. Dismiss, mute and the cooldown behave as before. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.
+- **Tests.** `tests/test_ad580_alert_feedback.py`: `test_resolve_refires_after_clean_period` asserts the emission at the period and not one second before (changed knowingly); `TestMarkedDoneKeyGoesOutAgain` adds four tests, one through `check_night_orders_escalation`.
+- **Next.** S2 (BF-1017). Contract `prompts/bf-1024-resolved-key-refires.md`.
+
 **BF-1016 S2 (2026-12-06), #1907 -- open, slice 2 of 2: compose reads the decision the routing records, by the routing's rule.**
 - **The change.** sub_task.py gains normalise_intended_actions and decided_actions (AD-643a's rule, moved from CognitiveAgent._extract_intended_actions, which now calls it). COMPOSE's proposal billet, both speak_freely register sites and its silent check read them, so "Proposal", "Speak_Freely" or a comma string gets the billet the declared row implies.
 - **Unchanged.** _extract_intended_actions's result for each input it accepts, the declared row, decision_billet, the settlement, evaluate.py.

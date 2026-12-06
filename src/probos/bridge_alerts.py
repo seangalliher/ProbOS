@@ -125,10 +125,13 @@ class BridgeAlertService:
     def _should_emit(self, dedup_key: str) -> bool:
         """Check dedup cache. Returns True if alert should fire."""
         now = self._clock()
+        # AD-580: Check suppression before time-based dedup.
+        # BF-1024: and before recording this detection, so a key marked done measures its clean
+        # period from the previous detection. The stamp below is written whatever the answer.
+        suppressed = self._is_suppressed(dedup_key)
         # AD-580: Always track detection timestamp (independent of emission)
         self._last_detected[dedup_key] = now
-        # AD-580: Check suppression before time-based dedup
-        if self._is_suppressed(dedup_key):
+        if suppressed:
             return False
         last = self._recent.get(dedup_key)
         if last is not None and now - last < self._cooldown:
@@ -202,10 +205,11 @@ class BridgeAlertService:
     def is_suppressed(self, dedup_key: str) -> bool:
         """BF-1009: whether AD-580 suppresses ``dedup_key`` now, without recording a detection.
 
-        Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection before it
-        checks, so a producer that asks it on every recheck of a lasting condition keeps a resolved key suppressed
-        for as long as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this
-        first and calls its ``check_*`` only when the key would fire.
+        Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection on each call,
+        suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
+        condition, at an interval shorter than ``resolve_clean_period``, keeps a resolved key suppressed for as long
+        as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this first and
+        calls its ``check_*`` only when the key would fire.
         """
         return self._is_suppressed(dedup_key)
 
