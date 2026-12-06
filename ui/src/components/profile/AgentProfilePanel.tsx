@@ -53,6 +53,8 @@ const DEPT_COLORS: Record<string, string> = {
 
 // What the quarters start below: the band, BRIDGE and the top-edge privacy indicators (AD-1308 S3c-D5, S3c-D6).
 const ROOM_ABOVE: readonly InsetProducer[] = ['band', 'launcher', 'hearing', 'camera'];
+// What the quarters end above: the bottom-edge privacy indicators (F68, S3c-D9).
+const ROOM_BELOW: readonly InsetProducer[] = ['hearing', 'camera'];
 
 function readViewport(): { w: number; h: number } {
   return {
@@ -147,7 +149,9 @@ export function AgentProfilePanel() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
   const insets = useInsets();
-  const { left, top, width, height } = placeRoom({ size, pos, viewport, above: edgeRects(insets, 'top', ROOM_ABOVE) });
+  const { left, top, width, height } = placeRoom({
+    size, pos, viewport, above: edgeRects(insets, 'top', ROOM_ABOVE), below: edgeRects(insets, 'bottom', ROOM_BELOW),
+  });
   const [isResizing, setIsResizing] = useState(false);
   const resizeStart = useRef({ x: 0, y: 0, w: 420, h: 580, left: 0, top: 0 });
   // AD-721: avatar popout state.

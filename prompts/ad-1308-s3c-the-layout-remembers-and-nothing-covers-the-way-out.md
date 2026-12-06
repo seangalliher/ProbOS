@@ -70,7 +70,7 @@ Heavier designs rejected:
 
 | # | Decision | Reason |
 |---|---|---|
-| S3c-D1 | **No split (Architect).** The drafting count is 75 named cases (section 6), under the plan's threshold of 80. If a round-three brake splits the slice, the cut is 3c1 = M2, M3 and F69 (the module keeps it) and 3c2 = M4's F68, F71 and F32 with their spec tests L4 to L6. | The plan's rule (section 4.2). F69 lives in the module rewrite that 3c1 needs, so moving it costs nothing. |
+| S3c-D1 | **No split (Architect).** The drafting count is 75 named cases (section 6), under the plan's threshold of 80; the M4a round-1 repair added four (6.5-10, 6.5-11, 6.8-6, 6.8-7), 79 in all, still under it. If a round-three brake splits the slice, the cut is 3c1 = M2, M3 and F69 (the module keeps it) and 3c2 = M4's F68, F71 and F32 with their spec tests L4 to L6. | The plan's rule (section 4.2). F69 lives in the module rewrite that 3c1 needs, so moving it costs nothing. |
 | S3c-D2 | **Read and write rules (Architect, within S3-D7).** Read: a valid value under `key` wins. Otherwise a valid legacy value is returned and copied to `key`. Otherwise the fallback is returned. An **invalid** value under `key` counts as absent. A valid `key` value wins over a different legacy value. Write: validate first. Only a valid value is written: `key`, then `legacyKey`, as identical JSON (`{"w":…,"h":…}`). Returns `true` when both writes succeed. Never throws. Storage errors are ignored: this is the swallow tier, because losing a layout preference leaves the in-memory size and no user data. `PRESENTATION_KEYS` lists every spec, for the future reset (F81). | S3-D7's expand phase. The limitation: after a rollback and a re-upgrade, a size changed on the older build is ignored, because `key` is still valid. It costs one resize and is removed by the contract phase (F119). Preferring the legacy value whenever the two differ would make the versioned key carry no authority during the whole expand phase. |
 | S3c-D3 | **A stored size outside S3-D7's range is not restored (Architect, behaviour change).** The resize handle writes `min(available, max(320, …))` (`AgentProfilePanel.tsx:326-330`), so a value below 280x200 is written when less space than that remains. Under S3-D7 such a value is invalid: it is neither restored nor written, and the quarters open at the default (clamped to the viewport). | S3-D7's bounds are binding. A room under 280 px wide is narrower than #1369's 280 px transcript minimum. F120 records it. |
 | S3c-D4 | **Named producers with an edge, and the single-value API removed (Architect).** Section 4.3. `getInsets()` returns the same object until something changes (it is `useSyncExternalStore`'s snapshot). The 2b tests keep their assertions through local adapters (5.5, pins P5 and P6). | The plan's "named producers" (4.2). With an API kept only for tests, production would have two ways to publish the same thing. |
@@ -78,8 +78,8 @@ Heavier designs rejected:
 | S3c-D6 | **BRIDGE is a producer too (Architect).** `BridgeLauncher` publishes as `launcher`, and the room clears it like the band. | The same clamp lets a full-height room at the right cover BRIDGE without the user asking. The plan's Captain sentence promises "Crew, Conversations and the rest are always visible". It costs one hook call. |
 | S3c-D7 | **While the Navigate list is open, the nav paints at `z.menu` (35) (Architect).** A new token between `overlay` (30) and `modal` (40). When the list is closed, the nav stays at `z.launcher`. | Below 900 px the band's places live in that list. A full-height room at 44 (`z.room`) would otherwise paint over it, and so would Ship's Records at 390 px (`z.overlay`). A menu opened from a launcher paints above the place it was opened over. Pin P11. |
 | S3c-D8 | **The Bridge clears the indicators, not the band or BRIDGE.** Its top and bottom clearances use the `hearing` and `camera` producers only. | The Bridge's header starts at `top: 0`, so clearing the band from its scroll area would uncover nothing. The Bridge covering the band below about 600 px is recorded as F118 and measured report-only (L1). |
-| S3c-D9 | **F68.** The hearing block publishes in every corner, with edge `top` in `tl`/`tr` and `bottom` in `bl`/`br`. The room shortens so that it ends 8 px above an overlapping bottom rect. The Bridge's scroll area gets the twin `marginBottom`. Both keep the `MIN_CLEARED_HEIGHT` floor: if less than 120 px would remain, nothing is cleared (as 2b). | S3-D10, and the plan's "both consumers clear it from the bottom". The room shrinks rather than moves, as with a top clearance, and its stored size is unchanged. |
-| S3c-D10 | **F71.** While the list is shown, it opens `calc(100% + ${4 + shift}px)` below the nav. `shift = clearanceBelowAll(top rects of hearing and camera, { left: nav.left, right: nav.left + max(180, listWidth), bottom: innerHeight }, nav.bottom + 4)`. With `shift` 0 the style string is exactly today's `calc(100% + 4px)`. | The fix text of F71: "open the list clear of a published block, as the Bridge and the room do". |
+| S3c-D9 | **F68.** The hearing block publishes in every corner, with edge `top` in `tl`/`tr` and `bottom` in `bl`/`br`. The room shortens so that it ends 8 px above an overlapping bottom rect. The Bridge's column gets the twin as `paddingBottom` on the panel root, so the column ends 8 px above the block: the SHUTDOWN footer's bottom edge is there, and the scroll area ends above the footer. The footer is not covered, and its height F is counted by both of the Bridge's floors (M4a round 1, A2). Both keep the `MIN_CLEARED_HEIGHT` floor: if less than 120 px would remain, nothing is cleared (as 2b). | S3-D10, and the plan's "both consumers clear it from the bottom". The room shrinks rather than moves, as with a top clearance, and its stored size is unchanged. The first draft put the margin on the scroll area only: that subtracted the footer twice and left SHUTDOWN, a way out, under a z 999 block. |
+| S3c-D10 | **F71.** While the list is shown, it opens `calc(100% + ${4 + shift}px)` below the nav. `shift = clearanceBelowAll(top rects of hearing and camera, { left: nav.left, right: nav.left + max(180, listWidth), bottom: innerHeight }, nav.bottom + 4)`. With `shift` 0 the style string is exactly today's `calc(100% + 4px)`. The span's `bottom` is the tracked viewport `height` (state, set on every resize). The open list is `box-sizing: border-box` with `maxHeight = max(0, height - (nav.bottom + 4 + shift) - 4)` and `overflowY: auto`, so its last control can be scrolled into view, with or without a shift, whenever `maxHeight` is at least that control's height plus the list's 10 px of border and padding (34 px for a button at the 24 px `size.minTarget` floor); below that no claim is made (M4a round 1, A1 and A3; round 3, N3). | The fix text of F71: "open the list clear of a published block, as the Bridge and the room do". The first draft left the list unbounded: a shift accepted by the 120 px floor could put its lower controls below the window, and a height-only resize left the shift stale. |
 | S3c-D11 | **F32 is measured first (M1), then fixed (Architect: the plan's mechanism does not fix it).** Publishing the camera's rect moves nothing on top of BRIDGE: the launcher reads no inset. If M1 confirms the cover: in `tl` and `tr` the camera indicator starts at `top: 44` and the screen indicator at 80 (one `STACK_STEP` down, as the hearing block, UH1), and the bottom corners are unchanged. The two indicators publish their union as `camera` (edge by corner), so the room, the Bridge and the Navigate list clear them. In the top corners the hearing block steps one further down: none 44, camera 80, screen or both 116. If M1 does not confirm it, nothing in 4.4's camera rows is built: UH-F6 is answered "measured, not reproduced", 6.9 and pins P1 to P4 are dropped, and L6 asserts the measured state. | UH-F6's own repair text ("start the camera and screen indicators below the navigation band too"). The indicators stay above everything (z 999), in the same corner, 36 px lower. No privacy signal is hidden. |
 | S3c-D12 | **The camera fixture is the store, not a camera (Architect).** The isolated harness denies `getUserMedia` (`e2e/_helpers.ts:147-155`), so no real stream can start. The spec imports `/src/store/useCameraStore.ts` and `/src/store/useScreenStore.ts` in `page.evaluate`, as `consulted-evidence.spec.ts:286` does for `useStore`. These are allowed app assets (`_helpers.ts:213-223`; 3a's `assetPaths` includes `src`). It then sets `active`. The indicator reads nothing else to render (`CameraLiveIndicator.tsx:48-103`). Every use asserts that the indicator is visible with the expected `data-corner`, so a second module instance fails loudly rather than passing vacuously. | Answers the request's decision 2. The visible-indicator check is the guard 3b's build notes asked for (item 5: "so that it cannot pass vacuously"). |
 | S3c-D13 | **F74.** `recordsRect({ w, h })`: `width = min(800, max(0, w - 16))`, `left = max(8, min(90, w - width - 8))`, `top = 90`, `height = min(640, max(0, h - 98))`. At 1440x1000 that is (90, 90, 800, 640), today's rect. Records updates on `resize`. Its top never moves, so it never meets the band. | "Bounded to the viewport". Section 26 drift 8: the roster the plan names as the model is not itself bounded. |
@@ -186,16 +186,17 @@ With no rects, the result equals 2b's (6.6-7). The header comment says what is c
 ### 4.6 `components/BridgePanel.tsx`
 
 - `:279` becomes `const insets = useInsets();`, and `:292`'s dependency becomes `[open, insets]`.
-- `:450-452`: with `span = { left: vw.w - Math.min(380, vw.w), right: vw.w }`, `topClear = clearanceBelowAll(edgeRects(insets, 'top', BRIDGE_CLEARS), { ...span, bottom: vw.h }, headerBottom)` and `bottomClear = clearanceAboveAll(edgeRects(insets, 'bottom', BRIDGE_CLEARS), { ...span, top: headerBottom + topClear }, vw.h)`. Both are 0 while closed. The scroll area gets `marginTop: topClear, marginBottom: bottomClear`.
+- `:450-452`: with `span = { left: vw.w - Math.min(380, vw.w), right: vw.w }` and `F` the SHUTDOWN footer's height, `topClear = clearanceBelowAll(edgeRects(insets, 'top', BRIDGE_CLEARS), { ...span, bottom: vw.h - F }, headerBottom)` and `bottomClear = clearanceAboveAll(edgeRects(insets, 'bottom', BRIDGE_CLEARS), { ...span, top: headerBottom + topClear + F }, vw.h)`. Both are 0 while closed. The scroll area gets `marginTop: topClear`; the panel root gets `paddingBottom: bottomClear` (the baseline `vw.h` is right because the root spans the viewport). So the footer ends 8 px above the block, and the scroll area, the flex-1 space between the header and the footer, is at least `MIN_CLEARED_HEIGHT` tall whenever a clearance is applied. `F` is measured from a `footerRef` (the existing footer `div`, now `data-testid="bridge-footer"`, style unchanged) in the same layout effect and the same resize observer as `headerBottom`, with the same dependencies; it does not depend on either clearance, so there is no feedback. The top floor's `- F` is the same double subtraction in the other direction (it came in with 2b). (M4a round 1, A2.)
 - `BRIDGE_CLEARS = ['hearing', 'camera']` (S3c-D8). The comment at `:287-289` names both edges.
 
 ### 4.7 `components/shell/ShipNav.tsx` (the list, F71, and the z, S3c-D7)
 
 - `LIST_GAP = 4`, `LIST_MIN_WIDTH = 180` (module constants; `minWidth` at `:144` uses the second). Add `listRef` on the `ul`.
-- `const insets = useInsets();` and `const [listShift, setListShift] = useState(0);`. A `useLayoutEffect` keyed on `[listShown, insets, width]`:
-  - when not shown, `setListShift(0)`;
-  - otherwise it reads the nav's and the list's rects and sets `listShift` per S3c-D10, with `LIST_CLEARS = ['hearing', 'camera']`.
-- The list's `top` is `` `calc(100% + ${LIST_GAP + listShift}px)` ``.
+- `const insets = useInsets();`, `const [height, setHeight] = useState(readHeight)` beside `width` (`readHeight` is `readWidth`'s twin: the finite, non-negative `window.innerHeight`; the resize handler sets both; the rule that closes the list at 900 px or wider is unchanged), `const [listShift, setListShift] = useState(0);` and `const [listMaxHeight, setListMaxHeight] = useState<number | undefined>(undefined);`. A `useLayoutEffect` keyed on `[listShown, insets, width, height]`:
+  - when not shown, `setListShift(0)` and `setListMaxHeight(undefined)`;
+  - otherwise it reads the nav's and the list's rects, sets `listShift` per S3c-D10 (the span's bottom is `height`), with `LIST_CLEARS = ['hearing', 'camera']`, and sets `listMaxHeight = max(0, height - (nav.bottom + LIST_GAP + shift) - LIST_GAP)`.
+  - Neither state is a dependency: both are this effect's outputs, and the nav's rect, which the effect reads, depends on neither (the list is absolutely positioned). (M4a round 1, A1 and A3.)
+- The list's `top` is `` `calc(100% + ${LIST_GAP + listShift}px)` ``; its style gains `boxSizing: 'border-box', maxHeight: listMaxHeight, overflowY: 'auto', overflowX: 'hidden'` (`ui/index.html:14` already resets every element to `border-box`; the inline value makes `maxHeight` the outer height whatever the reset does).
 - The nav's `zIndex` is `listShown ? z.menu : z.launcher`.
 - Unchanged: 3a's ids (`navItemId`, `NAV_MORE_ID`, `:84`, `:130`), Escape, outside clicks, widths and the badge.
 
@@ -305,7 +306,7 @@ Each file restores everything it touches: the store, `innerWidth` and `innerHeig
 3. `with no rendered element it publishes null; unmount publishes null; a re-render publishes null at no point (count the notifications)`.
 4. `a non-finite measured rect publishes absence`.
 
-### 6.5 `src/components/shell/__tests__/ShipNav.inset.ad1308s3c.test.tsx` (9)
+### 6.5 `src/components/shell/__tests__/ShipNav.inset.ad1308s3c.test.tsx` (11)
 1. `the band publishes the nav's rect as band, edge top, and clears it on unmount`.
 2. `opening the Navigate list does not change the published band rect`.
 3. `BRIDGE publishes its rect as launcher, edge top` (renders `BridgeLauncher` alone).
@@ -315,6 +316,8 @@ Each file restores everything it touches: the store, `innerWidth` and `innerHeig
 7. `a shift that would leave less than MIN_CLEARED_HEIGHT keeps calc(100% + 4px)`.
 8. `the open list follows a rect published while it is open, and clears a camera rect like a hearing rect`.
 9. `the band's and BRIDGE's own rects do not move the list`.
+10. `the shown list is bounded to the window and scrolls: maxHeight = innerHeight - (nav.bottom + 4 + shift) - 4` (nav bottom 36, list 180 wide, `innerHeight` 360, a top hearing rect with bottom 200 over the span: `top` `calc(100% + 172px)`, `maxHeight` `148px`, `overflowY` `auto`, `boxSizing` `border-box`; with no rect `calc(100% + 4px)` and `316px`). Added by M4a round 1 (A1).
+11. `a height-only resize while the list is open re-runs the clearance` (nav bottom 36, hearing bottom 144, `innerHeight` 260: `calc(100% + 4px)` and `216px`, the shift of 112 refused because 108 px would remain; then `innerHeight` 800 and a `resize` event: `calc(100% + 116px)` and `644px`). Added by M4a round 1 (A3).
 
 ### 6.6 `src/components/profile/__tests__/roomPlacement.clearance.ad1308s3c.test.ts` (12)
 1. `a room overlapping the band starts at band.bottom + 8 and is that much shorter; the size argument is not mutated`.
@@ -336,12 +339,14 @@ Each file restores everything it touches: the store, `innerWidth` and `innerHeig
 3. `unmount publishes null in a bottom corner`.
 4. `a bottom-corner block that renders nothing publishes null`.
 
-### 6.8 `src/components/__tests__/BridgePanel.edges.ad1308s3c.test.tsx` (5)
-1. `a bottom rect over the open panel gives the scroll area marginBottom = innerHeight - (rect.top - 8)`.
-2. `a bottom rect clear of the panel horizontally gives marginBottom 0`.
-3. `marginBottom is 0 when less than MIN_CLEARED_HEIGHT would remain below the cleared top`.
-4. `top and bottom rects together set both margins`.
-5. `band and launcher rects move neither margin; a camera top rect is cleared like the hearing rect`.
+### 6.8 `src/components/__tests__/BridgePanel.edges.ad1308s3c.test.tsx` (7)
+1. `a bottom rect over the open panel gives the panel root paddingBottom = innerHeight - (rect.top - 8), and the scroll area no marginBottom`.
+2. `a bottom rect clear of the panel horizontally gives paddingBottom 0`.
+3. `paddingBottom is 0 when less than MIN_CLEARED_HEIGHT would remain for the scroll area between the cleared top and the footer`.
+4. `top and bottom rects together set marginTop on the scroll area and paddingBottom on the root`.
+5. `band and launcher rects move neither the margin nor the padding; a camera top rect is cleared like the hearing rect`.
+6. `the bottom floor counts the footer` (header bottom 60, `bridge-footer` stubbed at height 50, `innerHeight` 800: a bottom rect at top 237 gives `paddingBottom` 0px, at top 238 gives 570px; the old formula accepts 237). Added by M4a round 1 (A2).
+7. `the top floor counts the footer` (same stubs: a top rect at bottom 623 gives `marginTop` 0px, at bottom 622 gives 570px). Added by M4a round 1 (A2).
 
 ### 6.9 `src/components/perception/__tests__/CameraLiveIndicator.inset.ad1308s3c.test.tsx` (5; F32 branch only)
 1. `in tl and tr CAMERA LIVE starts at 44 and SCREEN LIVE at 80`.
@@ -360,11 +365,11 @@ Each file restores everything it touches: the store, `innerWidth` and `innerHeig
 
 ### 6.11 `src/__tests__/layoutCrossing.ad1308s3c.test.tsx` (4, crossing; real components, rect stubs only)
 1. `an oversized legacy size, the real ShipNav and the real quarters: the size migrates, the band publishes, and the room starts below the band`.
-2. `the real hearing block in bl and the real Bridge: the Bridge's scroll area ends above the block`.
+2. `the real hearing block in bl and the real Bridge: the Bridge's column (scroll area and SHUTDOWN footer) ends above the block` (asserts the root's `paddingBottom`).
 3. `the real hearing block in tl and the real ShipNav below 900 px: the open list starts below the block`.
 4. `F32 branch: the real CameraLiveIndicator live in tr, the real hearing block and the quarters: the room starts below the lowest of band, camera and hearing`. Without the F32 branch, this case renders the hearing block and BRIDGE instead.
 
-**Count:** 12 + 6 + 8 + 4 + 9 + 12 + 4 + 5 + 5 + 6 + 4 = **75** (70 without 6.9).
+**Count:** 12 + 6 + 8 + 4 + 11 + 12 + 4 + 7 + 5 + 6 + 4 = **79** (74 without 6.9); 75 and 70 at the first draft, before the M4a round-1 repair added 6.5-10, 6.5-11, 6.8-6 and 6.8-7.
 
 ---
 
@@ -431,13 +436,14 @@ The corner is seeded with `localStorage.setItem('probos.camera.indicator_corner'
   - At w1440 the panel is (90, 90, 800, 640) within 1 px.
 - **L4. `a bottom-corner hearing block covers neither the Bridge's last row nor the composer`.**
   - Corner `bl`, then `br`, with `hearingCrew`.
-  - Open the Bridge. Where the block overlaps `bridge-scroll` horizontally, `bridge-scroll`'s bottom is at most the block's top.
+  - Open the Bridge. Where the block overlaps `bridge-scroll` horizontally, `bridge-scroll`'s bottom is at most the block's top. The same for `bridge-footer`: its bottom is at most the block's top, and its SHUTDOWN button passes a centre hit test (M4a round 1, A2).
   - Open Alpha with `{2400,1600}`: where the block overlaps the room horizontally, the composer (`input[placeholder="Message..."]`) and `Resize panel` lie above the block's top, and the composer passes a centre hit test.
   - Report which corner and width overlapped.
 - **L5. `a top-left hearing block does not cover the open Navigate list`** (w390 and w768; skipped at w1440 by design).
   - Corner `tl`, `hearingCrew`. Open Navigate.
   - The list's top is at least the block's bottom + 8 - 1, and every list item passes a centre hit test.
   - The assertion must not pass vacuously: first assert that the block's box intersects the list's horizontal span.
+  - Two short-window phases run first, on the same test (M4a round 1, A1 and A3). **Refusal and resize:** measure the block's bottom `Bb` with the list closed. Set the viewport height to `Bb + 108` and open Navigate: assert that the shift was refused (the list's top is less than `Bb`, so the phase cannot pass vacuously) and that the list's box bottom is at most the window's height. Then, without closing the list, set the viewport back to the project's height: the assertions above run on that same open list, which proves that a height-only resize re-runs the clearance. **Overflow:** with the list closed again, put the main viewer off the canvas (choose Work), so that the list also holds the View tabs and is taller than the space left. Set the viewport height to `Bb + 8 + 130` (the shift is accepted: 130 px remain, over the 120 floor) and open Navigate: assert that the list's top is at least `Bb + 8 - 1`, that its box bottom is at most the window's height, that its `scrollHeight` exceeds its `clientHeight` (the premise: the content overflows its bound, which a list without `maxHeight` would let out of the window), and that its last row's control, scrolled into view, lies inside the window and passes a centre hit test, all before the viewport is restored.
 - **L6. `a live camera indicator covers neither BRIDGE nor the band, and the hearing block sits below it`.**
   - Corners `tr` and `tl`, camera and screen live (S3c-D12), `hearingCrew`.
   - BRIDGE and every band control pass a centre hit test.
@@ -484,7 +490,7 @@ Run everything from `ui/` in the build worktree. Never use `D:\ProbOS\ui`, never
 | M1 | Section 1 | `npx playwright test -c playwright.ad1308s3c.config.ts` (L0 only, three runs) at the base `ui/src`. Post the report on #1363 and state "F32 confirmed" or "not confirmed" against L0's rule. **M4's F32 rows are built only on "confirmed".** |
 | M2 | Section 2 | 6.1, 6.2; `AgentProfilePanel.threadKeyed.test.tsx` (P8), `AgentProfilePanel.avatarPlacement.test.tsx` and `AgentTelemetry.issue1370.test.tsx` (P9), every other `AgentProfilePanel.*.test.tsx` |
 | M3 | Section 3 | 6.3, 6.4, 6.5-1 to 6.5-4, 6.6-1 to 6.6-7, 6.10, 6.11-1; `roomPlacement.ad1308s2b.test.ts` (P7), `BridgePanel.clearance.ad1308s2b.test.tsx` (P5), `HearingStatus.inset.ad1308s2b.test.tsx` (P6), `HearingStatus.test.tsx`, `tokens.test.ts` (P11), `ShipNav.ad1308s2b.test.tsx`, `navAnchors.ad1308s3a.test.tsx`, `BridgeShell.ad1202.test.tsx`, `Ad562KnowledgeBrowserPanel.test.tsx`, `KnowledgeBrowserPanel.lifecycle.ad1308s3a.test.tsx`, `AgentProfilePanel.*.test.tsx`, `App.bf710.test.tsx` |
-| M4 | Section 4 | 6.5-5 to 6.5-9, 6.6-8 to 6.6-12, 6.7, 6.8, 6.9 (F32), 6.11-2 to 6.11-4; `HearingStatus.test.tsx` (P1 to P4 with F32), `HearingStatus.inset.ad1308s2b.test.tsx`, `CameraLiveIndicator*.test.tsx` (five files, unchanged), `BridgePanel.clearance.ad1308s2b.test.tsx`, `roomPlacement.ad1308s2b.test.ts`, `ShipNav.ad1308s2b.test.tsx`, `escapeLayers.ad1308s3a.test.tsx` |
+| M4 | Section 4 | 6.5-5 to 6.5-11, 6.6-8 to 6.6-12, 6.7, 6.8, 6.9 (F32), 6.11-2 to 6.11-4; `HearingStatus.test.tsx` (P1 to P4 with F32), `HearingStatus.inset.ad1308s2b.test.tsx`, `CameraLiveIndicator*.test.tsx` (five files, unchanged), `BridgePanel.clearance.ad1308s2b.test.tsx`, `roomPlacement.ad1308s2b.test.ts`, `ShipNav.ad1308s2b.test.tsx`, `escapeLayers.ad1308s3a.test.tsx` |
 | M5 | Section 5 | `npx playwright test -c playwright.ad1308s3c.config.ts` (21 runs). Then, on the final code: `ad1308s3b`, `ad1308s3a`, `ad1308s2c`, `ad1308s2b`, `ad1308s2`, `ad1308`, `ad1202`, `ad1207`, `issue1369` (P10). Then section 14's browser mutants, and `npm run build` into the build worktree's `ui/dist` only. |
 
 ---
@@ -514,7 +520,7 @@ Run everything from `ui/` in the build worktree. Never use `D:\ProbOS\ui`, never
 | 19 | `BridgeLauncher.tsx` | the producer removed | 6.5-3 |
 | 20 | `roomPlacement.ts` | only the first `above` rect is cleared | 6.6-5 |
 | 21 | same | `below` ignored | 6.6-8, 6.6-12 |
-| 22 | `BridgePanel.tsx` | no `marginBottom` | 6.8-1, 6.11-2 |
+| 22 | `BridgePanel.tsx` | no `paddingBottom` on the panel root | 6.8-1, 6.11-2 |
 | 23 | same | the Bridge also clears `band` | 6.8-5 |
 | 24 | `HearingStatus.tsx` | a bottom corner publishes null (2b's rule) | 6.7-1, 6.11-2 |
 | 25 | same | the edge is always `top` | 6.7-2 |
@@ -523,6 +529,10 @@ Run everything from `ui/` in the build worktree. Never use `D:\ProbOS\ui`, never
 | 28 | `HearingStatus.tsx` (F32) | `stackOffset` not stepped for the camera | 6.9-5 |
 | 29 | `recordsRect.ts` | width not bounded | 6.10-2, 6.10-3 |
 | 30 | `KnowledgeBrowserPanel.tsx` | no resize listener | 6.10-6 |
+| 31 | `BridgePanel.tsx` | the bottom floor without `footerHeight` | 6.8-6 |
+| 32 | same | the top floor without `footerHeight` | 6.8-7 |
+| 33 | `ShipNav.tsx` | no `maxHeight` on the list | 6.5-10 |
+| 34 | same | `height` missing from the effect's dependencies, or not set on resize | 6.5-11 |
 | B1 | `ShipNav.tsx` | the band producer removed | L1 |
 | B2 | same | `zIndex` stays `z.launcher` | L1 at w390 and w768 |
 | B3 | `presentationState.ts` | no legacy write | L2 |
@@ -530,8 +540,10 @@ Run everything from `ui/` in the build worktree. Never use `D:\ProbOS\ui`, never
 | B5 | `HearingStatus.tsx` | bottom corners publish null | L4 |
 | B6 | `ShipNav.tsx` | the list ignores the insets | L5 |
 | B7 | `CameraLiveIndicator.tsx` (F32) | top corners back to `top: 8` | L6 |
+| B8 | `BridgePanel.tsx` | the M4a round-1 shape: `marginBottom` on the scroll area instead of `paddingBottom` on the root | L4 (the footer assertion) |
+| B9 | `ShipNav.tsx` | `height` missing from the effect's dependencies | L5 after the resize phase at w390 and w768 |
 
-Rows 26 to 28 and B7 run only on the F32 branch. Every browser row names the projects where it must fail. A row that survives is either explained as an equivalent (with the evidence) or becomes a pin.
+Rows 26 to 28 and B7 run only on the F32 branch. Rows 31 to 34, B8 and B9 were added by the M4a round-1 repair. Every browser row names the projects where it must fail. A row that survives is either explained as an equivalent (with the evidence) or becomes a pin.
 
 ---
 
@@ -542,8 +554,8 @@ Rows 26 to 28 and B7 run only on the F32 branch. Every browser row names the pro
 | 1 harness and measure | M1 | L0 report on #1363; the F32 verdict |
 | 2 versioned key | M2 | 6.1 (12), 6.2 (6), P8, P9; rows 1 to 8 |
 | 3 module, band, BRIDGE, room, Records | M3 | 6.3 (8), 6.4 (4), 6.5-1 to 4, 6.6-1 to 7, 6.10 (6), 6.11-1; P5, P6, P7, P10, P11; rows 9 to 20, 29, 30 |
-| 4 indicators | M4 | 6.5-5 to 9, 6.6-8 to 12, 6.7 (4), 6.8 (5), 6.9 (5, F32), 6.11-2 to 4; P1 to P4 (F32); rows 21 to 28 |
-| 5 browser | M5 | 21 runs; nine other configs; B1 to B7 |
+| 4 indicators | M4 | 6.5-5 to 11, 6.6-8 to 12, 6.7 (4), 6.8 (7), 6.9 (5, F32), 6.11-2 to 4; P1 to P4 (F32); rows 21 to 28, 31 to 34 |
+| 5 browser | M5 | 21 runs; nine other configs; B1 to B9 |
 
 ---
 
@@ -581,7 +593,7 @@ Rows 26 to 28 and B7 run only on the F32 branch. Every browser row names the pro
 4. An oversized saved room leaves every band control, BRIDGE and every Navigate item hit-testable (L1).
 5. The saved size survives a reload, and the legacy key holds the latest size (L2).
 6. Records' ✕ is on screen at 390, 768 and 1440 (L3).
-7. No bottom-corner block covers the Bridge's scroll area or the composer (L4). No top-left block covers the open list (L5). No camera indicator covers BRIDGE or the band (L6).
+7. No bottom-corner block covers the Bridge's scroll area, its SHUTDOWN footer or the composer (L4). No top-left block covers the open list, and the open list's last control can be scrolled into view in a short window (L5). No camera indicator covers BRIDGE or the band (L6).
 8. Every mutant of section 14 fails a named test, or its survival is explained.
 9. `npm run build` writes only the build worktree's `ui/dist`. `scripts/gen_ad_ledger.py --check` passes.
 10. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.

@@ -1,19 +1,30 @@
-/* AD-1308 S3c M3a (6.11-1): the real navigation band and the real quarters. A legacy size larger than the window migrates to the
- * versioned key, the band publishes its rect, and the room starts below the band (S3c-D5). The stores and both components are
- * real; the quarters' heavy children are stubbed as AgentProfilePanel.size.ad1308s3c.test.tsx stubs them, and the only
- * geometry stub is the band's rect, scoped by data-testid as HearingStatus.inset.ad1308s2b.test.tsx does. The rest of the
- * crossing (the hearing block with the Bridge and the list, the camera) is M4's. Every case puts back the stub, the stores
- * (the store and the lessons store), the window size, localStorage and every producer. */
-import { cleanup, render, screen } from '@testing-library/react';
+/* AD-1308 S3c M3a (6.11-1) and M4a (6.11-2, 6.11-3): the real navigation band, the real quarters, the real hearing block and the
+ * real Bridge. A legacy size larger than the window migrates to the versioned key, the band publishes its rect, and the room
+ * starts below the band (S3c-D5); a hearing block at the bottom ends the Bridge's column above it (F68), and one at the top
+ * left opens the Navigate list below it (F71). The stores and the components are real; the quarters' heavy children are
+ * stubbed as AgentProfilePanel.size.ad1308s3c.test.tsx stubs them, and the only geometry stub is the rects of the band, the block
+ * and the Bridge's header, scoped by data-testid as HearingStatus.inset.ad1308s2b.test.tsx does. The camera is F32's. Every
+ * case puts back the stub, the stores (the store, the lessons store, the hearing, camera and screen stores), the window size,
+ * localStorage and every producer. */
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { startHearingLink } from '../audio/hearingLink';
+import { BridgePanel } from '../components/BridgePanel';
+import HearingStatus from '../components/perception/HearingStatus';
 import { AgentProfilePanel } from '../components/profile/AgentProfilePanel';
 import { ShipNav } from '../components/shell/ShipNav';
 import { INSET_PRODUCERS, getInsets, publishInset, type IndicatorRect } from '../components/ui/indicatorInset';
+import { useCameraStore } from '../store/useCameraStore';
+import { resetHearingStoreForTests } from '../store/useHearingStore';
 import { resetLessonsStoreForTests } from '../store/useLessonsStore';
+import { useScreenStore } from '../store/useScreenStore';
 import type { Agent } from '../store/types';
 import { useStore, type AD791aChatThreadView } from '../store/useStore';
+import { fixtures, installRoutes } from './helpers/ad1378Routes';
+
+vi.mock('../audio/hearingLink', () => ({ startHearingLink: vi.fn() }));
 
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
@@ -165,5 +176,78 @@ describe('the layout crossing (AD-1308 S3c)', () => {
     expect(panel.style.width).toBe('1440px');
     expect(panel.style.top).toBe(`${BAND.bottom + 8}px`);
     expect(panel.style.height).toBe(`${1000 - (BAND.bottom + 8)}px`);
+  });
+});
+
+describe('the hearing block and what it clears (AD-1308 S3c-D9, S3c-D10)', () => {
+  const STATE = 'GET /api/hearing/state';
+  let stubbed: Record<string, IndicatorRect> = {};
+
+  beforeEach(() => {
+    stubbed = {};
+    resetHearingStoreForTests();
+    useCameraStore.setState({ active: false, indicatorCorner: 'tr' });
+    useScreenStore.setState({ active: false });
+    vi.mocked(startHearingLink).mockReset().mockReturnValue(vi.fn());
+    // This describe's rects, by data-testid, in place of the band-only stub of the hooks above (the fallback is jsdom's zero rect).
+    rectSpy?.mockImplementation(function (this: HTMLElement) {
+      const rect = stubbed[this.getAttribute('data-testid') ?? ''];
+      return rect
+        ? { ...rect, x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top, toJSON: () => ({}) } as DOMRect
+        : Element.prototype.getBoundingClientRect.call(this);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetHearingStoreForTests();
+    useCameraStore.setState(useCameraStore.getInitialState(), true);
+    useScreenStore.setState(useScreenStore.getInitialState(), true);
+  });
+
+  it('6.11-2 the real hearing block in bl and the real Bridge: the Bridge\'s column (scroll area and SHUTDOWN footer) ends above the block', async () => {
+    setViewport(390, 844);
+    const block: IndicatorRect = { top: 700, bottom: 836, left: 8, right: 382 };
+    stubbed = { 'hearing-status': block, 'bridge-header': { top: 0, bottom: 48, left: 10, right: 390 } };
+    useCameraStore.setState({ indicatorCorner: 'bl' });
+    installRoutes({ [STATE]: { body: fixtures.hearingState } });
+
+    render(<><BridgePanel open={true} onClose={() => {}} /><HearingStatus /></>);
+    const scroll = screen.getByTestId('bridge-scroll');
+    const panel = screen.getByTestId('bridge-panel');
+    expect(getInsets().hearing).toBeUndefined();
+    expect(panel.style.paddingBottom).toBe('0px');
+
+    const region = await screen.findByTestId('hearing-status');
+    expect(region).toHaveAttribute('data-corner', 'bl');
+    expect(getInsets().hearing).toEqual({ edge: 'bottom', rect: block });
+    expect(panel.style.paddingBottom).toBe(`${844 - (block.top - 8)}px`);
+    expect(panel.style.paddingBottom).toBe('152px');
+    expect(scroll.style.marginBottom).toBe('');
+    expect(scroll.style.marginTop).toBe('0px');
+  });
+
+  it('6.11-3 the real hearing block in tl and the real ShipNav below 900 px: the open list starts below the block', async () => {
+    setViewport(390, 844);
+    const nav: IndicatorRect = { top: 12, bottom: 36, left: 12, right: 330 };
+    const block: IndicatorRect = { top: 44, bottom: 166, left: 8, right: 166 };
+    stubbed = { 'ship-nav': nav, 'hearing-status': block };
+    useCameraStore.setState({ indicatorCorner: 'tl' });
+    installRoutes({ [STATE]: { body: fixtures.hearingState } });
+
+    render(<><ShipNav /><HearingStatus /></>);
+    const region = await screen.findByTestId('hearing-status');
+    expect(region).toHaveAttribute('data-corner', 'tl');
+    expect(getInsets().hearing).toEqual({ edge: 'top', rect: block });
+
+    const navigation = screen.getByTestId('ship-nav');
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Navigate' }));
+    const list = navigation.querySelector('ul');
+    expect(list).not.toBeNull();
+    const shift = block.bottom + 8 - (nav.bottom + 4);
+    expect(shift).toBe(134);
+    expect(list?.style.top).toBe(`calc(100% + ${4 + shift}px)`);
+    // In the window the list starts 8 px below the block.
+    expect(nav.bottom + 4 + shift).toBe(block.bottom + 8);
   });
 });

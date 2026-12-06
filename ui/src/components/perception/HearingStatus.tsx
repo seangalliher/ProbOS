@@ -3,7 +3,9 @@
  * A sibling of CameraLiveIndicator in the same corner stack (the camera's corner, stacked below each
  * live camera or screen indicator), and for the same reason: it is a privacy indicator, so it sits above
  * the rest of the HXI. In either top corner it starts one step down, clear of the navigation band: the
- * BRIDGE toggle at `top: 12`, `right: 12` and the Crew button at the top left. It shows, for each crew
+ * BRIDGE toggle at `top: 12`, `right: 12` and the Crew button at the top left. In every corner it publishes
+ * its measured rect (edge `top` in the top corners, `bottom` in the bottom ones), so the Bridge, the room
+ * and the Navigate list start clear of it, or end above it. It shows, for each crew
  * member whose hearing the vessel reports: whether hearing is on or muted (with the Captain's Mute/Unmute
  * button), or that it has not been read yet; a SEPARATE, more prominent indicator while her
  * input is open right now ("on" means she may listen, the indicator means she is listening); and what the
@@ -162,9 +164,10 @@ export default function HearingStatus() {
   const speech = useHearingStore((s) => s.speech);
   const regionRef = useRef<HTMLDivElement>(null);
 
-  // AD-1308 S2b-D6, S3c-D4: publish the measured rect of a top-corner block as `hearing` (nothing when no block renders or it
-  // sits at the bottom) so the Bridge and the room clear it. Above the early return below, so every render reaches it.
-  useInsetProducer('hearing', 'top', () => (corner === 'tl' || corner === 'tr' ? [regionRef.current] : []));
+  // AD-1308 S2b-D6, S3c-D4, S3c-D9: publish the measured rect of the block as `hearing` in every corner (nothing when no block
+  // renders): edge `top` in a top corner and `bottom` in a bottom one, so the Bridge, the room and the Navigate list clear it.
+  // Above the early return below, so every render reaches it.
+  useInsetProducer('hearing', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [regionRef.current]);
 
   // Hearing unavailable (or not read yet) hides the hearing block; the speech line stays.
   const showHearing = status === 'ready' || status === 'error';

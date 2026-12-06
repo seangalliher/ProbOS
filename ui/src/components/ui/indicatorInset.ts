@@ -1,6 +1,7 @@
 /* AD-1308 S2b (S2b-D6), S3c (S3c-D4): what sits over the layout publishes its measured rect here, under its own name and
  * with an edge, so the Bridge and the crew member's quarters can start clear of it. An entry on the `top` edge is cleared
- * from above (content starts below it), one on the `bottom` edge from below (content ends above it).
+ * from above (content starts below it), one on the `bottom` edge from below (content ends above it). The hearing block in a
+ * bottom corner is published too, under the edge `bottom` (F68), as one in a top corner is under `top`.
  * One external store, one entry per producer; a rect with a non-finite field is refused and stored as absence (F69). */
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 
