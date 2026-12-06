@@ -4,7 +4,9 @@ import { WardRoomThreadList } from './WardRoomThreadList';
 import { WardRoomThreadDetail } from './WardRoomThreadDetail';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { ArrowRight, ArrowLeft, Close, Dock, Undock, Maximize, Restore } from '../icons/Glyphs';
-import { closedSurfaceProps } from '../ui/overlay';
+import { closedSurfaceProps, useOverlayLifecycle } from '../ui/overlay';
+import { IconButton } from '../ui/IconButton';
+import { navFocusTarget } from '../shell/navAnchors';
 import { TOP_BAND_BOTTOM } from '../shell/topBand';
 
 /** AD-485/BF-054/BF-080: DM Activity Log — chronological feed with navigation */
@@ -125,6 +127,16 @@ export function WardRoomPanel() {
   const dragOffset = useRef({ x: 0, y: 0 });
   const resizeStart = useRef({ x: 0, y: 0, w: 0, h: 0 });
 
+  // AD-1308 S3a (S3a-D1): the one overlay lifecycle on a panel that stays mounted. The root takes focus on open, Escape from inside
+  // closes, focus goes back to the opener or to Conversations, where the Ward Room's group threads are listed.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget(null),
+  });
+
   // Drag (floating only) — mirror AgentProfilePanel's add-on-down /
   // remove-on-up listener discipline (no always-on global listeners).
   const onHeaderMouseDown = useCallback((e: React.MouseEvent) => {
@@ -213,6 +225,8 @@ export function WardRoomPanel() {
     background: 'rgba(10, 10, 18, 0.92)',
     backdropFilter: 'blur(16px)',
     WebkitBackdropFilter: 'blur(16px)',
+    // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+    outline: 'none',
     display: 'flex',
     flexDirection: 'column' as const,
     fontFamily: "'JetBrains Mono', monospace",
@@ -264,7 +278,16 @@ export function WardRoomPanel() {
   }
 
   return (
-    <div data-testid="wardroom-panel" data-mode={displayMode} style={containerStyle} {...closedSurfaceProps(open)}>
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
+      data-testid="wardroom-panel"
+      data-mode={displayMode}
+      style={containerStyle}
+      {...closedSurfaceProps(open)}
+    >
       {/* Header (drag handle in floating mode) */}
       <div
         onMouseDown={onHeaderMouseDown}
@@ -314,9 +337,16 @@ export function WardRoomPanel() {
               {displayMode === 'maximized' ? <Restore size={15} /> : <Maximize size={15} />}
             </span>
           )}
-          <span onClick={onClose} onMouseDown={e => e.stopPropagation()} style={{
-            cursor: 'pointer', color: '#8888a0', fontSize: 16, lineHeight: 1, display: 'flex',
-          }}><Close size={16} /></span>
+          <IconButton
+            label="Close Ward Room"
+            onClick={onClose}
+            onMouseDown={e => e.stopPropagation()}
+            style={{
+              cursor: 'pointer', color: '#8888a0', fontSize: 16, lineHeight: 1, display: 'flex',
+              // Button's reset start-aligns flex content; the glyph stays centred in its 24 px target.
+              alignItems: 'center', justifyContent: 'center',
+            }}
+          ><Close size={16} /></IconButton>
         </div>
       </div>
 

@@ -152,7 +152,8 @@ describe('KnowledgeBrowserPanel (AD-562)', () => {
     vi.spyOn(global, 'fetch').mockImplementation(() => Promise.resolve(jsonResp({ documents: [] })));
     useStore.setState({ knowledgeBrowserOpen: true });
     render(<KnowledgeBrowserPanel />);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    // AD-1308 S3a (S3a-D2): Escape closes Ship's Records from inside it, as every other place; a window-wide Escape no longer does.
+    fireEvent.keyDown(screen.getByTestId('knowledge-browser-panel'), { key: 'Escape' });
     expect(useStore.getState().knowledgeBrowserOpen).toBe(false);
   });
 
@@ -412,6 +413,8 @@ describe('KnowledgeBrowserPanel (AD-562)', () => {
     let hanging = false;
     const fetchMock = mockReads(() => hanging ? late.promise : undefined);
     await openPanel('x.md');
+    // Focus on open makes jsdom queue a 0 ms selectionchange timer; flush it so the count below is request timers only.
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     hanging = true;
     fetchMock.mockClear();
     let refresh!: Promise<void>;
