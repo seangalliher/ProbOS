@@ -38,6 +38,7 @@ let originalState: ReturnType<typeof useStore.getState>;
 let originalWidth: PropertyDescriptor | undefined;
 let originalHeight: PropertyDescriptor | undefined;
 let originalSize: string | null;
+let originalVersionedSize: string | null;
 
 function setViewport(width: number, height: number): void {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
@@ -80,6 +81,9 @@ beforeEach(() => {
   originalHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
   originalSize = localStorage.getItem('hxi_profile_panel_size');
   localStorage.removeItem('hxi_profile_panel_size');
+  // AD-1308 S3c (P9): a versioned size left by an earlier case's mount would win over the legacy size (S3c-D2).
+  originalVersionedSize = localStorage.getItem('probos.room.size.v1');
+  localStorage.removeItem('probos.room.size.v1');
   if (!(Element.prototype as any).scrollIntoView) {
     (Element.prototype as any).scrollIntoView = vi.fn();
   }
@@ -107,6 +111,8 @@ afterEach(() => {
   restoreViewport('innerHeight', originalHeight);
   if (originalSize === null) localStorage.removeItem('hxi_profile_panel_size');
   else localStorage.setItem('hxi_profile_panel_size', originalSize);
+  if (originalVersionedSize === null) localStorage.removeItem('probos.room.size.v1');
+  else localStorage.setItem('probos.room.size.v1', originalVersionedSize);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

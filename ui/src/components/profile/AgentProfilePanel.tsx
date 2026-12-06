@@ -28,6 +28,7 @@ import { Button } from '../ui/Button';
 import { useIndicatorRect } from '../ui/indicatorInset';
 import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
+import { ROOM_SIZE, readPresentation, writePresentation, type RoomSize } from '../../layout/presentationState';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
 
@@ -134,20 +135,8 @@ export function AgentProfilePanel() {
   const [isDragging, setIsDragging] = useState(false);
   // Resizable panel state — persisted in localStorage so the captain's
   // preferred chat-window size survives reloads.
-  const [size, setSize] = useState<{ w: number; h: number }>(() => {
-    try {
-      const stored = localStorage.getItem('hxi_profile_panel_size');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && Number.isFinite(parsed.w) && parsed.w > 0
-          && Number.isFinite(parsed.h) && parsed.h > 0) return { w: parsed.w, h: parsed.h };
-      }
-    } catch (_e) { /* fall through to default */ }
-    return { w: 420, h: 580 };
-  });
-  useEffect(() => {
-    localStorage.setItem('hxi_profile_panel_size', JSON.stringify(size));
-  }, [size]);
+  const [size, setSize] = useState<RoomSize>(() => readPresentation(ROOM_SIZE));
+  useEffect(() => { writePresentation(ROOM_SIZE, size); }, [size]);
   const [viewport, setViewport] = useState(readViewport);
   useEffect(() => {
     const onResize = () => setViewport(readViewport());
