@@ -23,7 +23,7 @@ from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
 from probos.cognitive.oracle_service import OracleResult, _fuse_record_results
 from probos.cognitive.provenance import ProvenanceEnvelope
 from probos.cognitive.swe_harness.tool_call import ToolCallRequest
-from probos.knowledge.records_store import RecordsStore
+from probos.knowledge.records_store import RecordsStore, record_is_readable
 from probos.knowledge.semantic import SemanticKnowledgeLayer
 from probos.startup.communication import _register_oracle_query_tool, _register_read_record_tool
 from probos.tools.oracle_query_tool import OracleQueryTool
@@ -239,9 +239,11 @@ async def test_the_semantic_path_counts_the_body_with_no_new_index_field(store: 
     assert sorted(reads.paths) == sorted([_EZRI_PATH, _B150_PATH])  # round 1: every hit is read once, short or long
 
 
-async def test_a_semantic_hit_whose_record_cannot_be_read_has_no_total(
+async def test_a_raised_read_keeps_the_hit_without_a_total_and_a_gone_record_is_dropped(
     store: RecordsStore, layer: Any, caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """A read that raises keeps the hit with an unknown total and logs a WARNING; a record that is gone is dropped;
+    a records result with no count renders "the record may be longer"."""
     store.set_semantic_indexer(layer)
     await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
 
@@ -556,6 +558,17 @@ async def test_a_semantic_hit_the_reader_may_no_longer_read_is_dropped(store: Re
     )
     assert [(r.metadata["path"], r.metadata["content_chars"]) for r in unwired] == [(_EZRI_PATH, None)]  # no store
 
+    # Round 2: a reader in a department note's department who is not its author still finds it (both rules admit).
+    store.set_semantic_indexer(layer)
+    ward = _text("Ward note on the introspection gap.", 1251, "WARD-TAIL")
+    await store.write_notebook("Ezri", "ward-note", ward, department="medical", classification="department")
+    same_department = await oracle._query_records_semantic(
+        "introspection gap", k=5, reader_id="Bones", reader_department="medical",
+    )
+    assert [(r.metadata["path"], r.metadata["content_chars"]) for r in same_department] == [
+        ("notebooks/Ezri/ward-note.md", 1251),
+    ]
+
 
 async def test_a_stale_short_semantic_row_gets_the_current_total(store: RecordsStore, layer: Any) -> None:
     """Round 1 (F5): a row indexed at 150 characters, then the record rewritten to 1,251 while the update was lost."""
@@ -697,3 +710,72 @@ def test_the_notice_names_read_record_only_for_a_path_read_record_accepts() -> N
     module = _read_record_module()
     for path in [*accepted, *refused, TOO_LONG]:
         assert record_path_accepted(path) is (module._record_path(path) == path), path  # read_record's own rule
+
+
+_SCOPE_PATH = "notebooks/Ezri/scope.md"
+
+
+@pytest.mark.parametrize(
+    ("rewrite", "agent_id", "reader_id", "reader_department", "author_sees"),
+    [
+        # (a) A department note with no department field: read_entry admits a reader with no department (empty equals
+        # empty); the keyword rule admits only the author (records_store.py, record_is_readable's docstring).
+        pytest.param("department", "agent-drift", "Drift", "", [(_SCOPE_PATH, 1251)], id="department-no-field"),
+        # (b) A fleet note: read_entry admits every reader; the keyword rule refuses it at the Oracle's scope (ship),
+        # its author included, because the scope level is checked first.
+        pytest.param("fleet", "agent-zephyr", "Zephyr", "science", [], id="fleet"),
+        # (c) A frontmatter that is a YAML list: read_entry returns it to the Captain; the keyword axis withholds it.
+        pytest.param("list", "captain", "captain", "", None, id="non-mapping-frontmatter"),
+    ],
+)
+async def test_a_semantic_hit_is_shown_only_if_the_keyword_rule_admits_the_record_now(
+    store: RecordsStore, layer: Any, rewrite: str, agent_id: str, reader_id: str, reader_department: str,
+    author_sees: list[tuple[str, int]] | None,
+) -> None:
+    """Round 2 (R2-F1): indexed as ship-readable, then rewritten while the best-effort index update was lost."""
+    from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY
+
+    store.set_semantic_indexer(layer)
+    await store.write_notebook("Ezri", "scope", EZRI, department="", classification="ship")
+    store.set_semantic_indexer(None)  # the index update of the next write is lost (the documented failure mode)
+    if rewrite == "list":
+        (store.repo_path / _SCOPE_PATH).write_text("---\n- a\n- b\n---\n" + EZRI + "\n", encoding="utf-8")
+    else:
+        await store.write_notebook("Ezri", "scope", EZRI, department="", classification=rewrite)
+
+    rows = await layer.search(
+        "introspection gap", types=["records"], limit=5, include_episodes=False,
+        records_scope="ship", reader_id=reader_id, reader_department=reader_department,
+    )
+    assert [row["metadata"]["path"] for row in rows] == [_SCOPE_PATH]  # premise: the stale row admits the reader
+    entry = await store.read_entry(_SCOPE_PATH, reader_id, reader_department)
+    assert type(entry) is dict  # premise: read_entry admits the reader now
+    frontmatter = entry["frontmatter"]
+    assert type(frontmatter) is not dict or not record_is_readable(
+        frontmatter, scope="ship", reader_id=reader_id, reader_department=reader_department,
+    )  # premise: the keyword search's rule refuses it now
+    assert await store.search(
+        "introspection gap", scope="ship", reader_id=reader_id, reader_department=reader_department,
+    ) == []  # premise: so the keyword axis does not list it
+
+    oracle = _oracle(records_store=store, semantic_layer=layer, enabled=True, resolver=_resolver())
+    assert await oracle._query_records_semantic(
+        "introspection gap", k=5, reader_id=reader_id, reader_department=reader_department,
+    ) == []
+    assert await oracle._query_records(
+        "introspection gap", k=3, reader_id=reader_id, reader_department=reader_department,
+    ) == []
+
+    # The chain the probe walked: oracle_query, with read_record offered, neither lists the record nor points at it.
+    searched = await OracleQueryTool(oracle=oracle).invoke(
+        {"query": "introspection gap", "kind": "records"}, {"agent_id": agent_id, RECORD_READER_OFFERED_KEY: True},
+    )
+    assert searched.error is None
+    assert searched.metadata["candidate_count"] == 0
+    assert _SCOPE_PATH not in searched.output
+
+    if author_sees is not None:
+        own = await oracle._query_records_semantic(
+            "introspection gap", k=5, reader_id="Ezri", reader_department="",
+        )
+        assert [(r.metadata["path"], r.metadata["content_chars"]) for r in own] == author_sees
