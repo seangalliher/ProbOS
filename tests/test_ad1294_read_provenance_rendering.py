@@ -96,13 +96,13 @@ def _row(*, author: str, path: str, snippet: str, score: float = 0.9) -> dict[st
 def _oracle_with(rows: list[dict[str, Any]]) -> OracleService:
     """An OracleService with only the semantic layer wired.
 
-    ``__new__`` bypasses a constructor that needs the whole runtime; the three
-    attributes below are the only ones the paths under test read.
+    ``__new__`` sets only the three attributes below, the only ones the paths
+    under test read (``OracleService()`` itself takes no required argument).
     """
     svc = OracleService.__new__(OracleService)
     svc._semantic_layer = _FakeSemanticLayer(rows)
     svc._match_reason_enabled = False
-    svc._records_store = None  # BF-1015 S2: the semantic conversion passes the store to _semantic_body_chars before it decides to count
+    svc._records_store = None  # BF-1015 S2: no store, so the semantic conversion reads nothing and keeps each hit
     return svc
 
 

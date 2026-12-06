@@ -3028,7 +3028,9 @@ class ProactiveCognitiveLoop:
                         top = search_results[0]
                         # BF-950: dated, as the index line beside it is.
                         result["notebook_content"] = _notebook_read_back(
-                            top.get("path", "").split("/")[-1].replace(".md", ""),
+                            # BF-1015 S2 round 1: one ".md" off the end, so the topic is the file's own name and
+                            # a [READ_NOTEBOOK] tag offered for it queues a read of that same file.
+                            top.get("path", "").split("/")[-1].removesuffix(".md"),
                             top.get("snippet", "")[:300],
                             top.get("frontmatter"),
                             total_chars=top.get(CONTENT_CHARS_KEY),  # BF-1015 S2

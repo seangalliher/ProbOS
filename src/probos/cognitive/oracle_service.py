@@ -22,7 +22,6 @@ from probos.cognitive.episodic import reciprocal_rank_fusion  # AD-979c / BF-684
 from probos.knowledge.archive_store import LABEL_THIS_CREW, inheritance_label  # AD-1341 S2
 from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
     CONTENT_CHARS_KEY,
-    SEARCH_SNIPPET_CHARS,
     snippet_cut_text,
 )
 from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_service)
@@ -217,6 +216,7 @@ def _fuse_record_results(
 
     by_path: dict[str, OracleResult] = {}
     best_score: dict[str, float] = {}
+    known_chars: dict[str, int] = {}  # BF-1015 S2: a body length an axis counted, by path
     rankings: list[list[str]] = []
 
     for axis in (semantic, keyword):
@@ -233,6 +233,11 @@ def _fuse_record_results(
             # First writer wins the payload: the semantic axis carries the
             # frontmatter sidecar, which is richer than the keyword snippet.
             by_path.setdefault(path, result)
+            # BF-1015 S2 (#1904): keep a body length either axis counted for this path. The keyword axis is read
+            # second, so its count wins when both counted; each is the record's length at this query.
+            counted = _body_chars((result.metadata or {}).get(CONTENT_CHARS_KEY))
+            if counted is not None:
+                known_chars[path] = counted
         rankings.append(ranking)
 
     fused: list[OracleResult] = []
@@ -240,11 +245,21 @@ def _fuse_record_results(
         source = by_path.get(path)
         if source is None:
             continue
+        metadata = source.metadata
+        counted = known_chars.get(path)
+        if (
+            counted is not None
+            and isinstance(metadata, dict)
+            and _body_chars(metadata.get(CONTENT_CHARS_KEY)) != counted
+        ):
+            # BF-1015 S2: the payload's axis did not count the body, or counted it differently. A copy carries the
+            # count, so the input result is not changed.
+            metadata = {**metadata, CONTENT_CHARS_KEY: counted}
         fused.append(OracleResult(
             source_tier=source.source_tier,
             content=source.content,
             score=best_score.get(path, source.score),
-            metadata=source.metadata,
+            metadata=metadata,
             provenance=source.provenance,
         ))
         if len(fused) >= k:
@@ -257,27 +272,24 @@ def _body_chars(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
-async def _semantic_body_chars(
+async def _semantic_hit_body(
     records_store: Any,
     path: Any,
-    snippet: Any,
     *,
     reader_id: str,
     reader_department: str,
-) -> int | None:
-    """BF-1015 S2 (#1904): the length of a semantic hit's record body, for its cut notice.
+) -> tuple[bool, int | None]:
+    """BF-1015 S2 (#1904): whether a semantic hit is shown, and its record body's length for the cut notice.
 
-    The index row holds the body's first ``SEARCH_SNIPPET_CHARS`` characters and not its length, and rows already
-    indexed are kept as they are. A shorter snippet is the whole body, so its length is the answer with no read.
-    Otherwise the entry is read once, as this reader, through ``read_entry`` (the rules the search applies). A
-    missing, refused or failed read gives None, and the notice then says the record may be longer.
+    The index row holds neither, and it can be stale: its best-effort update can fail after the record is
+    rewritten (a narrower classification, a longer body). So each hit is read once, as this reader, through
+    ``read_entry``, the access decision read_record also applies. ``read_entry`` giving None (the reader may not
+    read the record now, or it is gone) drops the hit: ``(False, None)``. A read that raises keeps the hit with no
+    total and logs a WARNING. A hit with no store or no usable path cannot be read and is kept with no total.
+    Otherwise ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed from the read.
     """
-    if type(snippet) is not str:
-        return None
-    if len(snippet) < SEARCH_SNIPPET_CHARS:
-        return len(snippet)
     if records_store is None or type(path) is not str or not path:
-        return None
+        return True, None
     try:
         entry = await records_store.read_entry(path, reader_id=reader_id, reader_department=reader_department)
     except Exception:
@@ -285,9 +297,11 @@ async def _semantic_body_chars(
             "BF-1015 S2: could not read record %s to count its length; its cut notice gives no total",
             path, exc_info=True,
         )
-        return None
+        return True, None
+    if entry is None:
+        return False, None
     content = entry.get("content") if type(entry) is dict else None
-    return len(content) if type(content) is str else None
+    return True, (len(content) if type(content) is str else None)
 
 # Small inline stopword set — keeps _extract_entity_tokens self-contained
 # (no nltk / no external corpus). Lowercase only.
@@ -1201,11 +1215,14 @@ class OracleService:
             metadata = r.get("metadata") or {}
             score = float(r.get("score", 0.0) or 0.0)
             content = metadata.get("snippet", "") or (r.get("document", "") or "")
-            # BF-1015 S2 (#1904): the body's length, for the cut notice; the index row does not hold it.
-            body_chars = await _semantic_body_chars(
-                self._records_store, metadata.get("path", ""), metadata.get("snippet", ""),
+            # BF-1015 S2 (#1904): the reader's current access decision and the body's length. The index row holds
+            # neither and may be stale, so a hit the reader may not read now (or whose record is gone) is not shown.
+            shown, body_chars = await _semantic_hit_body(
+                self._records_store, metadata.get("path", ""),
                 reader_id=reader_id, reader_department=reader_department,
             )
+            if not shown:
+                continue
             results.append(OracleResult(
                 source_tier="records",
                 content=content,

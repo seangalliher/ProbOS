@@ -47,6 +47,7 @@ from typing import Any
 
 from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
 from probos.tools.protocol import ToolResult, ToolType
+from probos.tools.read_record_tool import record_path_accepted  # BF-1015 S2 round 1
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +142,9 @@ def _cap_entry(rendered: str) -> str:
 # _MAX_PATH_LINE_CHARS characters is left out. The marker line is unchanged.
 _MAX_PATH_LINE_CHARS = 256
 
-#: BF-1015 S2 (#1904): the agentic executor sets this context key to True when the run offers read_record
-#: (cognitive/agentic_dispatch.py, the run's context), so a cut notice names that tool only where it can be called.
+#: BF-1015 S2 (#1904): the agentic executor sets this context key to True when the run's first offer shows
+#: read_record's definition (cognitive/agentic_dispatch.py, the run's context), so a cut notice names that tool only
+#: where it can be called.
 RECORD_READER_OFFERED_KEY = "read_record_offered"
 _CUT_NOTICE = "[snippet: {counts}]"
 _CUT_NOTICE_READ = "[snippet: {counts}; read the whole record with read_record path={path}]"
@@ -169,7 +171,8 @@ def _record_path_line(envelope: Any) -> str:
 def _cut_notice(envelope: Any, *, record_reader: bool) -> str:
     """BF-1015 S2: ``[snippet: ...]`` for a records-tier entry whose content is a cut of its record, else "".
 
-    It names read_record and the path only when the run offers read_record and the path is usable.
+    It names read_record and the path only when the run offers read_record and read_record accepts the path as
+    printed (``record_path_accepted``); otherwise it is the plain count notice.
     """
     tag = getattr(envelope, "tag", None)
     if getattr(tag, "source_tier", None) != "records":
@@ -180,7 +183,8 @@ def _cut_notice(envelope: Any, *, record_reader: bool) -> str:
     if not counts:
         return ""
     path = _record_path(envelope)
-    if record_reader and path:
+    # Round 1: read_record's own shape check, so the call the notice suggests is not refused for the path's shape.
+    if record_reader and record_path_accepted(path):
         return _CUT_NOTICE_READ.format(counts=counts, path=path)
     return _CUT_NOTICE.format(counts=counts)
 

@@ -4248,8 +4248,10 @@ class WorkItemAgenticExecutor:
                 "department": department,
                 "rank": rank,
                 "thread_id": thread_id,
-                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run offers it.
-                RECORD_READER_OFFERED_KEY: "read_record" in tool_ids,
+                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run's first offer
+                # shows its definition (offered_names, filled by _build_tools above). A tool AD-1189 withheld cannot
+                # run until load_tools loads it, and a later load does not set this key.
+                RECORD_READER_OFFERED_KEY: "read_record" in offered_names,
             }
         )
         if owned_steps_turn_id is not None:
