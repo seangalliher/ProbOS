@@ -1,7 +1,7 @@
 # BF-1015 S2 (#1904 slice 2 of 3): a Ship's Records snippet that was cut says so, and `[READ_NOTEBOOK]` returns a normal entry whole
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 -- read-only consult (b1015s2ro), saved by the orchestrator
-**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet). Review round 1 (2026-12-06) found one P1 and four ordinary-reach P2 defects in the candidate `aa5199fb`; Section 10 repairs them and supersedes the parts of Sections 2 to 9 that its first paragraph names. Review round 2 (2026-12-06) found one P1 of ordinary reach in the candidate `d186da29` (the semantic hit check omitted the keyword search's own admission rule) and a P2 that the Architect classed as operator-only reach; Section 11 repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names. Review round 3 (2026-12-06) found three P3 overclaims in the text of Section 11 and the trackers, and no runtime defect, in the candidate `87b20881`; Section 12 (the last section) narrows every such claim to what the code does and withdraws the sentences its first paragraph names.
+**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet). Review round 1 (2026-12-06) found one P1 and four ordinary-reach P2 defects in the candidate `aa5199fb`; Section 10 repairs them and supersedes the parts of Sections 2 to 9 that its first paragraph names. Review round 2 (2026-12-06) found one P1 of ordinary reach in the candidate `d186da29` (the semantic hit check omitted the keyword search's own admission rule) and a P2 that the Architect classed as operator-only reach; Section 11 repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names. Review round 3 (2026-12-06) found three P3 overclaims in the text of Section 11 and the trackers, and no runtime defect, in the candidate `87b20881`; Section 12 narrows every such claim to what the code does and withdraws the sentences its first paragraph names. Review round 4 (2026-12-06) found two P3 overclaims in Section 12's own text, and no runtime defect, in the candidate `b7f20ce1`; Section 13 (the last section) withdraws them and narrows one sentence of 11.7.
 **Number:** a slice of BF-1015. No new number is allocated.
 **Dependencies:** S1 merged: `read_record`, `_record_path_line` and `_entry_text` in `tools/oracle_query_tool.py`, and the `read_record` offer block in `cognitive/agentic_dispatch.py`.
 **Estimated tests:** 14 new test functions (about 22 cases) in `tests/test_bf1015_s2_cut_notices.py`; after Section 10, 19 functions and 24 cases; after Section 11, 20 functions and 27 cases. Two existing pin tests get edits.
@@ -2001,7 +2001,7 @@ After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
 | A fleet note at ship scope, author and Captain included | Pinned: C20 (b). The Captain is covered by the same scope-first line. |
 | A frontmatter that is not a mapping, read by the Captain | Pinned: C20 (c). |
 | A same-department reader who is not the author | Pinned: C15 addition (kills M35). |
-| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Corrected in round 3. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the result is `read_entry`'s verdict. That equals the keyword axis's verdict only when both sides read the block with the same loader. Under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. |
+| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Corrected in round 3. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the result is `read_entry`'s verdict. It can differ from the keyword axis's verdict where the two loaders read the block differently: under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. Narrowed in round 4 (13.0 D12). |
 | A raise inside `record_is_readable` | It never raises on a dict (`effective_classification` and `_author_identity` never raise; `==` on SafeLoader values). Were it to raise, `_query_records` falls back to the keyword axis (`oracle_service.py:1127-1133`), which is fail-closed. |
 | Cost | No new I/O: the frontmatter comes from the same read. |
 | A rewrite between the read and the render | Not a gap: the decision is the state at query time, as on the keyword axis. |
@@ -2100,7 +2100,7 @@ One further sentence is read with round 2's rule: 10.0's "so a hit is dropped on
 | D6 (R3-F1, P3) | Correct the claim. The limit is recorded as follow-up 10; no source change. | Since round 1 (F3), the notice names `read_record` only for a path that `record_path_accepted` admits, and C19 holds that predicate equal to `read_record`'s `_record_path`. Such a hit gets the count notice with no pointer. |
 | D7 (R3-F2, P3, injected-only) | Correct the claims and the 11.7 row. The limit is recorded as follow-up 9. | Shown by `test_bf940_s4_unparsed_frontmatter.py:452-472` (L11). The predicate inherits `read_entry`'s loader. The repair neither adds nor removes this difference. |
 | D8 (R3-F3, P3) | Correct 11.9. | `_query_records_semantic` reads only the rows the layer returns, so at most k reads, and none on an empty result. |
-| D9 | Amend follow-up 7 to cover a literal `agent_id == "captain"`. | `oracle_service.py:579-580` returns the unrestricted reader before any resolution. `read_record` resolves the reader and demotes a captain result to the anonymous reader (`read_record_tool.py:273-278`). |
+| D9 | Amend follow-up 7 to cover a literal `agent_id == "captain"`. | Restated in round 4 as two cases: see 12.8 item 7 and 13.0 D10. |
 
 ### 12.1 Source edits (SEARCH/REPLACE against `87b20881`; each SEARCH matches once; comments and docstring only)
 
@@ -2239,7 +2239,7 @@ REPLACE:
 
   becomes
 
-  `A hit is not shown when its record is gone, when read_entry refuses the reader, or when the frontmatter read_entry loaded is not a mapping or record_is_readable refuses it at the Oracle's ship scope (a department note with no department field read from outside it, a fleet note). This narrows an exposure older than S2 (a stale index row, left by a failed best-effort index update, showed text the record's current classification withholds); it does not make the two searches admit the same records. Follow-ups: a read that raises keeps the hit; the keyword search loads frontmatter with libyaml where it is installed and read_entry with PyYAML, so a frontmatter the two read differently can be admitted by one search only (BF-940 L11); a record behind a link made inside the records tree after indexing can be found by the semantic search and named in the notice, and read_record refuses it; an agent whose id or callsign is captain is the Oracle's unrestricted reader but read_record's anonymous one; a kept path that read_record's path check refuses (a dot-prefixed part) gets the count notice and no read_record pointer.`
+  `A hit is not shown when its record is gone, when read_entry refuses the reader, or when the frontmatter read_entry loaded is not a mapping or record_is_readable refuses it at the Oracle's ship scope (a department note with no department field read from outside it, a fleet note). This narrows an exposure older than S2 (a stale index row, left by a failed best-effort index update, showed text the record's current classification withholds); it does not make the two searches admit the same records. Follow-ups: a read that raises keeps the hit; the keyword search loads frontmatter with libyaml where it is installed and read_entry with PyYAML, so a frontmatter the two read differently can be admitted by one search only (BF-940 L11); a record behind a link made inside the records tree after indexing can be found by the semantic search and named in the notice, and read_record refuses it; the Oracle can read an agent whose id is captain, or whose callsign resolves to captain, as the unrestricted reader, and read_record never does; a kept path that read_record's path check refuses (a dot-prefixed part) gets the count notice and no read_record pointer.`
 
 **DECISIONS.md, line 16 (three substrings).**
 - `or that the keyword search's own rule (record_is_readable at scope ship, for this reader) refuses,` becomes `or whose frontmatter, as read_entry loaded it, the keyword search's own rule (record_is_readable at scope ship, for this reader) refuses,`
@@ -2255,7 +2255,10 @@ After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
 ### 12.8 Follow-ups (amending 11.8; same consolidated issue)
 
 7. **(Amended.) The `captain` reader (P3, older than S2; reach unverified).**
-   - Defect: the Oracle reads as the unrestricted reader both an agent whose callsign resolves to `captain` and a literal `agent_id == "captain"`. It returns before any resolution (`oracle_service.py:579-580`). `read_record` resolves first and demotes a `captain` result to the anonymous reader (`read_record_tool.py:273-278`). Both Oracle axes can therefore show such a caller records the notice points at and `read_record` refuses.
+   - Defect, in two cases. The Oracle can read each as the unrestricted reader `captain`. `read_record` never reads as `captain`: every return of its `_reader` is the anonymous reader or a resolved reader other than `captain` (`read_record_tool.py:255-279`, at `b7f20ce1`).
+     - (a) A literal `agent_id == "captain"`. The Oracle honours it with no registry lookup (`oracle_service.py:582-583` at `b7f20ce1`; `:579-580` at `87b20881`). `read_record` passes the id to its resolver and reads as the result. That is the registered agent's callsign (or its agent type when it has none, `oracle_service.py:100`), or the anonymous reader when the resolver cannot name the id, raises, or returns `captain`.
+     - (b) An agent whose registered callsign (or, with none, agent type) is `captain`. With the resolver attached (`runtime.py:3563-3573`), the Oracle reads it as `captain` (`oracle_service.py:594-618`). `read_record` uses the same resolver (`startup/communication.py:162`) and demotes that result to the anonymous reader (`read_record_tool.py:273-278`).
+     - In either case, both Oracle axes can show the caller a record that the notice points at and `read_record` refuses.
    - Smallest repair: demote on the agent-tool path only (`OracleQueryTool`, the way S1 does). `GET /oracle?agent_id=captain` is the Captain's own surface and keeps its reach (`oracle_service.py:85-87`).
 9. **R3-F2: the two YAML loaders (P3, injected-only reach, older than S2 for the keyword/read_entry split).**
    - Defect: the keyword search loads frontmatter with `_RECORDS_YAML_LOADER`, which is CSafeLoader when libyaml is installed (`records_store.py:304`, `:357-369`). `read_entry` uses `yaml.SafeLoader` (`:403`). A block the two read differently can be admitted on one axis only. Example: in BF-940 L11 (`tests/test_bf940_s4_unparsed_frontmatter.py:452-472`), the directory owner's `read_entry` gives `{}` and is admitted, while the keyword search withholds the note. A stale row can therefore stay visible on the semantic axis.
@@ -2263,7 +2266,7 @@ After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
    - Reach: a hand-edited frontmatter (for example, a tab after a key) on a host with libyaml.
    - Smallest repair: a public `RecordsStore` method that returns the keyword search's admission verdict for one path, using its loader passes. `_semantic_hit_body` would call it instead of re-deriving the verdict from `read_entry`'s frontmatter. Alternative: settle BF-940's loader choice so the two readers share one loader.
 10. **R3-F1: paths read_record's shape rule refuses (P3; the claim is corrected, the behaviour is as designed in round 1).**
-    - Defect: a hit whose path has a dot-prefixed part (for example `notebooks/Ezri/.note.md`), or any other shape `_record_path` refuses (`read_record_tool.py:107-113`), survives `read_entry` and `record_is_readable`. It is shown with the count notice and no `read_record` pointer, so the agent has no tool to read it whole.
+    - Defect: a hit whose path has a dot-prefixed part (for example `notebooks/Ezri/.note.md`), or any other shape `_record_path` refuses (`read_record_tool.py:107-113`), survives `read_entry` and `record_is_readable`. It is shown with the count notice and no `read_record` pointer.
     - Reach: ordinary if the store writes such a slug. `write_notebook` forms the path from `topic_slug` at `records_store.py:1053`; the orchestrator reports one such note on the vessel.
     - Smallest repair: decide in one place. Either `write_notebook` refuses a dot-prefixed or otherwise read_record-refused slug at write time, or DD-3 admits a dot-prefixed file name under `notebooks/`. The second is a security-relevant shape change and needs its own review.
 
@@ -2318,4 +2321,212 @@ FOUND: :917, :937 (already withdrawn by Section 11), :929 (read with round 2's r
        :1958 (fresh rows; BF-679 filter parity, true for store-written rows), :1984, :1988, :2000, :2030, plus
        unrelated hits (:664 always names, :1280/:1288 every hit is read, :1656/:1660 reach)
 HOLDS: yes
+```
+
+---
+
+## Section 13: Round-4 repair (2026-12-06)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (b1015s2r4brake), appended by the orchestrator.
+
+This section applies to the committed candidate `b7f20ce1` (tree `f961e1b8`). It changes text only: the contract and `PROGRESS.md`. No source, test or `DECISIONS.md` line changes, and Sections 1 to 12 otherwise stand. Apply the blocks below to the committed text before this section is appended: each SEARCH matches once in the committed text, and once this section is appended its own blocks would match a second time.
+
+One sentence is read with round 2's rule and not edited: 10.5's bullet "Only `None` from `read_entry` drops a hit". After round 2, a dict read whose frontmatter is not a mapping, or that `record_is_readable` refuses, also drops the hit (11.0 D1).
+
+### 13.0 Decisions
+
+| Item | Decision | Reason |
+|---|---|---|
+| D10 (R4-F2, P3, injected-only) | State the `captain` reader as two separate cases in 12.8 item 7. Point 12.0 D9 to that item. In the PROGRESS text (12.6 and the live line 5), say only that the Oracle can read such an agent as the unrestricted reader and that read_record never does. | An agent's id and callsign are independent. The Oracle honours a literal id `captain` with no lookup (`oracle_service.py:582-583`). It reads a resolved `captain` only when the resolver is attached (`:585-618`; attached at `runtime.py:3563-3573`). `read_record` always resolves and never returns `captain` as its reader (`read_record_tool.py:255-279`). |
+| D11 (R4-F1, P3, ordinary) | Delete "so the agent has no tool to read it whole" from 12.8 item 10. The contract makes no claim about whether any other reader can reach such a file. | That depends on the deployment: a relocated `records.repo_path` with empty `read_roots` lets `FileReaderAgent` read it (the reviewer's evidence). |
+| D12 (sweep) | Narrow 11.7's unparsed-frontmatter row: the two verdicts "can differ where the loaders read the block differently". This replaces "equals ... only when both sides read the block with the same loader". | The old sentence claims necessity: equal verdicts imply the same loader. With different loaders, most blocks still get equal verdicts. |
+
+### 13.1 Contract edits (`prompts/bf-1015-s2-cut-notices.md`, against `b7f20ce1`)
+
+**K7. Header, the end of line 4.**
+
+SEARCH:
+```text
+Section 12 (the last section) narrows every such claim to what the code does and withdraws the sentences its first paragraph names.
+**Number:** a slice of BF-1015. No new number is allocated.
+```
+REPLACE:
+```text
+Section 12 narrows every such claim to what the code does and withdraws the sentences its first paragraph names. Review round 4 (2026-12-06) found two P3 overclaims in Section 12's own text, and no runtime defect, in the candidate `b7f20ce1`; Section 13 (the last section) withdraws them and narrows one sentence of 11.7.
+**Number:** a slice of BF-1015. No new number is allocated.
+```
+
+**K8. 12.0, the D9 row.**
+
+SEARCH:
+```text
+| D9 | Amend follow-up 7 to cover a literal `agent_id == "captain"`. | `oracle_service.py:579-580` returns the unrestricted reader before any resolution. `read_record` resolves the reader and demotes a captain result to the anonymous reader (`read_record_tool.py:273-278`). |
+```
+REPLACE:
+```text
+| D9 | Amend follow-up 7 to cover a literal `agent_id == "captain"`. | Restated in round 4 as two cases: see 12.8 item 7 and 13.0 D10. |
+```
+
+**K9. 12.6, the PROGRESS.md line 5 text.**
+
+SEARCH:
+```text
+an agent whose id or callsign is captain is the Oracle's unrestricted reader but read_record's anonymous one;
+```
+REPLACE:
+```text
+the Oracle can read an agent whose id is captain, or whose callsign resolves to captain, as the unrestricted reader, and read_record never does;
+```
+
+**K10. 12.8 item 7, the Defect bullet.**
+
+SEARCH:
+```text
+   - Defect: the Oracle reads as the unrestricted reader both an agent whose callsign resolves to `captain` and a literal `agent_id == "captain"`. It returns before any resolution (`oracle_service.py:579-580`). `read_record` resolves first and demotes a `captain` result to the anonymous reader (`read_record_tool.py:273-278`). Both Oracle axes can therefore show such a caller records the notice points at and `read_record` refuses.
+```
+REPLACE:
+```text
+   - Defect, in two cases. The Oracle can read each as the unrestricted reader `captain`. `read_record` never reads as `captain`: every return of its `_reader` is the anonymous reader or a resolved reader other than `captain` (`read_record_tool.py:255-279`, at `b7f20ce1`).
+     - (a) A literal `agent_id == "captain"`. The Oracle honours it with no registry lookup (`oracle_service.py:582-583` at `b7f20ce1`; `:579-580` at `87b20881`). `read_record` passes the id to its resolver and reads as the result. That is the registered agent's callsign (or its agent type when it has none, `oracle_service.py:100`), or the anonymous reader when the resolver cannot name the id, raises, or returns `captain`.
+     - (b) An agent whose registered callsign (or, with none, agent type) is `captain`. With the resolver attached (`runtime.py:3563-3573`), the Oracle reads it as `captain` (`oracle_service.py:594-618`). `read_record` uses the same resolver (`startup/communication.py:162`) and demotes that result to the anonymous reader (`read_record_tool.py:273-278`).
+     - In either case, both Oracle axes can show the caller a record that the notice points at and `read_record` refuses.
+```
+
+**K11. 12.8 item 10, the Defect bullet.**
+
+SEARCH:
+```text
+It is shown with the count notice and no `read_record` pointer, so the agent has no tool to read it whole.
+```
+REPLACE:
+```text
+It is shown with the count notice and no `read_record` pointer.
+```
+
+**K12. 11.7, the unparsed-frontmatter row (the live row, not 12.2 K5's record of it).**
+
+SEARCH:
+```text
+That equals the keyword axis's verdict only when both sides read the block with the same loader. Under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. |
+| A raise inside `record_is_readable` |
+```
+REPLACE:
+```text
+It can differ from the keyword axis's verdict where the two loaders read the block differently: under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. Narrowed in round 4 (13.0 D12). |
+| A raise inside `record_is_readable` |
+```
+
+### 13.2 Tracker edit (substring replacement; matches once)
+
+**P1. PROGRESS.md, line 5.**
+
+SEARCH:
+```text
+an agent whose id or callsign is captain is the Oracle's unrestricted reader but read_record's anonymous one;
+```
+REPLACE:
+```text
+the Oracle can read an agent whose id is captain, or whose callsign resolves to captain, as the unrestricted reader, and read_record never does;
+```
+
+DECISIONS.md line 16 and the 12.6 PR-body sentence keep "an agent whose id or callsign is captain" as a label in a list of limits. Neither says what read_record does, so neither changes.
+
+After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
+
+### 13.3 Claims sweep (round 4)
+
+The words searched were `no tool`, `cannot`, `can't`, `only`, `always`, `anonymous`, `unrestricted`, `no other`, `none` and `any`. The places were contract Sections 10 to 12, `PROGRESS.md:3-6`, `DECISIONS.md:15-20`, and the `_semantic_hit_body` docstring and comment (`oracle_service.py:283-315`). Hits in code blocks, `Any` type hints, `None` return values, test bodies and mutant rows are omitted: they make no claim in prose.
+
+| Place | Hit | Verdict |
+|---|---|---|
+| PROGRESS:4 | "shows a hit only if read_entry ... admits" | Holds. This is the mechanism (`oracle_service.py:307-319`). |
+| PROGRESS:4 | "naming read_record only when the run's first offer shows it and read_record's path check accepts" | Holds (`offered_names`; C19 holds `record_path_accepted` equal to `_record_path`). |
+| PROGRESS:5 | "admitted by one search only" | Holds (BF-940 L11). |
+| PROGRESS:5 | "id or callsign is captain ... unrestricted ... anonymous" | R4-F2. Replaced by P1. |
+| PROGRESS:5 | "no read_record pointer" | Holds. This is the mechanism, with no claim about other readers. |
+| PROGRESS:3, :6 | No hit. | -- |
+| DECISIONS:16 | "one axis only"; "at most k reads"; "id or callsign is captain" | Hold: L11; D8; a label only. |
+| DECISIONS:17 | "only when callable"; "callers cannot inject it (extras allowlist)"; "never names a tool" | Hold: `agentic_dispatch.py:123`, `:2989-2991`; the passive suffix holds no tool name (C7). |
+| DECISIONS:18 | "runs no tool loop" | Holds (A2 Absence Verified; `cognitive_agent.py:4891-4895`). |
+| DECISIONS:15, :19, :20 | No hit. | -- |
+| Docstring and comment `:283-315` | No hit. Neither mentions `captain` or read_record's reader. | Holds. The only read_record clause, "a kept hit is not checked against read_record's path rule" (`:292-293`), is accurate. |
+| 10.0 :917 | "the same check read_record applies" | Withdrawn by the 11 preamble (:1705). |
+| 10.0 :920 | "the notice never names a tool the model cannot call" | Holds. The flag is the first offer's `offered_names`. The claim is about calling read_record, not about its answer. |
+| 10.0 :922 | "always the file's own name" | Holds (`removesuffix`; `[\w-]+` slugs). |
+| 10.0 :929 | "dropped only when ..." | Read with round 2's rule (12 preamble). |
+| 10.5 :1614 | "Only None from read_entry drops a hit" | Read with round 2's rule (13 preamble). |
+| 10.8 :1656, :1660 | "Reach: none in production ... always set the key / always hold str paths" | Hold as round 1 verified them. Unchanged since, and not re-verified here. |
+| 11.0 :1716, 11.8 :2019 | "No shipped code makes a link inside the records tree" | Holds for symlinks and junctions. Grep of `src/probos` finds none created, only hard-link `os.link` calls. Scoped to shipped code, not deployment-wide. See below. |
+| 11.7 :2004 | "equals ... only when both sides read the block with the same loader" | Overclaim. Narrowed by K12. |
+| 11.7 :2008, 11.8 :2022 | "non-Captain reader" | Holds (`records_store.py:1537`). |
+| 11.8 :2026 | "reads that agent as anonymous"; "Both axes therefore show" | Superseded by 12.8 item 7 (amended again by K10). |
+| 11.9 :2034, :2039 | "none when the layer returns no row"; "no method is added to any class" | Hold (D8; the round-2 diff). |
+| 12 :2086 | "text only ... No executable line changes" | Holds (AST-equal check of the round-3 delta). |
+| 12.0 :2099-:2102 | "shown only when"; "names read_record only for a path"; "reads only the rows ... none on an empty result" | Hold. |
+| 12.0 :2103 | "before any resolution" | R4-F2. Replaced by K8. |
+| 12.3 :2228-:2229 | "only docstring and comment lines"; "rerun that mutant only" | Instructions. Hold. |
+| 12.6 :2242 | the captain sentence | R4-F2. Replaced by K9. |
+| 12.6 :2247, :2251 | "one axis only"; "shown only when"; captain label | Hold. |
+| 12.8 :2258 | "before any resolution", both cases merged | R4-F2. Replaced by K10. |
+| 12.8 :2259-:2261 | "agent-tool path only" (a proposal); "injected-only" (a label); "one axis only" | Hold. |
+| 12.8 :2262 | "that reader can read the record through read_entry" | Holds. It is a statement about `read_entry`, not about any tool. |
+| 12.8 :2266 | "any other shape `_record_path` refuses" | Holds (`read_record_tool.py:107-113`). |
+| 12.8 :2266 | "no tool to read it whole" | R4-F1. Deleted by K11. |
+| 12 Verified :2289-:2296 | "anonymous", "unrestricted" | Hold: citations at `87b20881`. |
+
+### 13.4 Tests, B1 and mutation
+
+- No test or source change. `oracle_service.py` keeps its `b7f20ce1` sha256.
+- B1 is unchanged: 20 functions, 27 cases.
+- The campaign of record stands with no rerun.
+
+### 13.5 What this repair does not change
+
+- Every executable line, every test, `DECISIONS.md`, and the PR-body sentence's captain label.
+- Follow-up 7's smallest repair (demote on `OracleQueryTool`'s path) and follow-up 10's.
+
+**Builder commands.**
+1. Apply K7 to K12 and P1 to the committed text, in order, before appending this section.
+2. Append this section.
+3. Run `scripts/gen_ad_ledger.py`.
+4. Confirm that `git diff b7f20ce1 --stat` lists only the contract, `PROGRESS.md`, `docs/development/ad-ledger-snapshot.json` and `docs/development/open-ads-report.md`.
+
+No pytest run is needed: no source line changes. The Builder does not commit.
+
+### Verified Against Codebase (2026-12-06, `b7f20ce1`)
+
+```
+oracle_service.py:90-100     make_reader_identity_resolver; resolves to agent.callsign or agent.agent_type (:100)
+oracle_service.py:580-583    empty -> anonymous; agent_id == "captain" -> unrestricted, no registry lookup
+oracle_service.py:585-618    no resolver -> anonymous; raise or bad shape -> anonymous; else the resolved tuple
+runtime.py:3563-3573         the Oracle's resolver is attached at runtime
+startup/communication.py:156-163  ReadRecordTool gets the same make_reader_identity_resolver
+read_record_tool.py:255-279  _reader: anonymous at :259, :267, :269, :272, :278; :279 returns a non-captain reader
+read_record_tool.py:235, :314, :330  _reader feeds read_entry and record_is_readable
+records_store.py:106, :1537  "captain" is the unrestricted reader in read_entry
+agentic_dispatch.py:123, :2989-2991  extras allowlist (DECISIONS:17)
+oracle_service.py:283-296, :312-315  docstring and comment; no captain or read_record reader text
+```
+
+### Absence Verified (2026-12-06)
+
+```
+CLAIM: read_record never reads as captain
+RUN:   Read read_record_tool.py:255-279 (the whole _reader); Grep "_reader\(|read_entry\(|reader_id=" read_record_tool.py
+FOUND: returns :259/:267/:269/:272/:278 _ANONYMOUS; :279 after :273 excludes captain; used at :235 -> :314, :330
+HOLDS: yes
+CLAIM: the S2 docstring and comment say nothing about read_record's reader identity
+RUN:   Grep -i "read_record|captain" src/probos/cognitive/oracle_service.py
+FOUND: :85, :87 (constant), :293 (path rule), :576 (resolver docstring, Captain surfaces)
+HOLDS: yes
+CLAIM: the two withdrawn sentences appear only where K9-K11 and P1 edit them
+RUN:   Grep "callsign is captain|no tool to read" over *.md
+FOUND: PROGRESS.md:5; contract :2242, :2266; labels kept at DECISIONS.md:16, contract :2247, :2251;
+       bf-1015-s1 contract :13 (Ezri's quote, unrelated)
+HOLDS: yes
+CLAIM: no ProbOS code creates a symlink or junction
+RUN:   Grep "symlink_to|os\.symlink|mklink|CreateJunction|hardlink_to|os\.link\(" src/probos
+FOUND: os.link at records_snapshot.py:119, backup.py:740, file_access.py:1059/:1061 (hard links);
+       "mklink" only as a cmd builtin name in command_policy.py:126, command_gate.py:172
+HOLDS: for symlinks and junctions, yes; hard links were not examined
 ```
