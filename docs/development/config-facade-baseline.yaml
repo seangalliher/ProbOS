@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1906
-  field_definitions: 1907
+  canonical_dump_leaves: 1908
+  field_definitions: 1909
   incidental: 13
   own_models: 232
   owned: 301
   public_names: 314
-canonical_dump_sha256: 7f2cf58db2ef6fe4a00f56a420adab3270b32a5cdcec052bc2f26fa38be067fe
+canonical_dump_sha256: 1f66c5a12f7e48c9433a2ee65cf26cbb6125b0288be720c95b2f6543639f9f1c
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -848,7 +848,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 82910bdb21b2ea9ff2f72f345c78f94babc2914b4431ad4b17a2ea1c8d8e3def
+    schema_sha256: 07083d23489ba3b1cccaa7a90ba6fa47ee8d9197e62421214e951789eeaa13a1
     fields:
     - {default: 'False', name: enabled}
     - {default: '300', name: cooldown_seconds}
@@ -856,6 +856,8 @@ models:
     - {default: '0.25', name: trust_drop_alert_threshold}
     - {default: '3600.0', name: resolve_clean_period}
     - {default: '14400.0', name: default_dismiss_duration}
+    - {default: '0.15', name: divergence_similarity_band}
+    - {default: '86400.0', name: divergence_standing_period}
   BridgeConfig:
     qualname: BridgeConfig
     bases:
@@ -3469,7 +3471,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3e79a5775e89b768993e1286f3a7a0b866ec3db26bb547ba71f11818cf38a96c
+    schema_sha256: 7ab3aa6c3358bb150cc5ce10fb94d457a3e667fb37a71bc175d5d07105d02577
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

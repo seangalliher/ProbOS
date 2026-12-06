@@ -116,13 +116,13 @@ MODEL_TO_PATH: dict[str, str] = {
 }
 
 #: Numeric bounds (Ge/Gt/Le/Lt) declared per model. Pinning the exact count is
-#: what keeps the case below non-vacuous: twenty-one of the twenty-seven carry
+#: what keeps the case below non-vacuous: twenty of the twenty-seven carry
 #: no bound at all, so "at least zero were checked" would pass even if a model
 #: that DOES carry bounds silently lost every one.
 EXPECTED_BOUND_COUNTS: dict[str, int] = {
     "AgentTierConfig": 0,
     "BehavioralMetricsConfig": 0,
-    "BridgeAlertConfig": 0,
+    "BridgeAlertConfig": 3,  # BF-1017 S2 (#1909): the band's gt and le, the standing period's gt
     "BridgeConfig": 0,
     "ClinicalTelemetryConfig": 0,
     "CognitiveJournalConfig": 0,
@@ -185,7 +185,10 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgentTierConfig': {   'crew_
                              'trust_drop_threshold': 0.15,
                              'trust_drop_alert_threshold': 0.25,
                              'resolve_clean_period': 3600.0,
-                             'default_dismiss_duration': 14400.0},
+                             'default_dismiss_duration': 14400.0,
+                             # BF-1017 S2 (#1909): added after the move.
+                             'divergence_similarity_band': 0.15,
+                             'divergence_standing_period': 86400.0},
     'BridgeConfig': {   'enabled': True,
                         'min_cross_cycle_episodes': 5,
                         'novelty_threshold': 0.3},
@@ -562,8 +565,9 @@ def test_every_declared_bound_is_still_enforced(name: str) -> None:
 def test_the_bound_table_is_exhaustive_and_not_all_zero() -> None:
     """Premise on both halves: exhaustive, and not trivially satisfiable."""
     assert set(EXPECTED_BOUND_COUNTS) == set(MOVED_MODELS)
-    assert sum(EXPECTED_BOUND_COUNTS.values()) == 20
+    assert sum(EXPECTED_BOUND_COUNTS.values()) == 23  # BF-1017 S2 (#1909): 20 -> 23
     assert sorted(n for n, c in EXPECTED_BOUND_COUNTS.items() if c) == [
+        "BridgeAlertConfig",
         "EmergenceCollectorConfig",
         "GroundTruthConfig",
         "InfodynamicConfig",

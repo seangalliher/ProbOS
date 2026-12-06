@@ -54,6 +54,44 @@ def _score_text(value: Any) -> str:
     return "?"
 
 
+@dataclass
+class _DivergenceStanding:
+    """BF-1017 (#1909): the standing advisory of one divergence key, in memory (S4 persists it).
+
+    Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
+    ``last_detected`` is the last detection that reached the rule.
+    """
+
+    departments: tuple[str, ...]
+    similarity: float
+    raised_at: float
+    last_detected: float
+
+    def raise_reason(
+        self, now: float, similarity: float, departments: tuple[str, ...], band: float, standing_period: float
+    ) -> str | None:
+        """Why a detection past the cooldown raises again, or None to hold it (BF-1017 D3)."""
+        if now - self.last_detected >= standing_period:
+            return "new"
+        if abs(similarity - self.similarity) > band:
+            return "similarity"
+        if departments != self.departments:
+            return "departments"
+        if now - self.raised_at >= standing_period:
+            return "standing"
+        return None
+
+    def update_note(self, reason: str) -> str:
+        """The clause an update's detail ends with; empty for a new advisory."""
+        if reason == "similarity":
+            return f" [update: similarity was {self.similarity:.2f} at the last raise]"
+        if reason == "departments":
+            return f" [update: departments were {', '.join(self.departments)}]"
+        if reason == "standing":
+            return " [update: still standing]"
+        return ""
+
+
 class AlertSeverity(str, Enum):
     """Bridge Alert severity levels."""
     INFO = "info"          # Department channel, no Captain notification
@@ -100,6 +138,8 @@ class BridgeAlertService:
         default_dismiss_duration: float = 14400.0,
         *,
         clock: Callable[[], float] = time.monotonic,
+        divergence_similarity_band: float = 0.15,
+        divergence_standing_period: float = 86400.0,
     ) -> None:
         # BF-691/BF-712: every suppression decision here is a comparison against
         # elapsed time. Tests previously drove it by sleeping past a 20ms clean
@@ -121,6 +161,11 @@ class BridgeAlertService:
         self._resolved: dict[str, float] = {}    # dedup_key -> resolved-at monotonic timestamp
         self._muted: set[str] = set()            # permanently muted keys
         self._last_detected: dict[str, float] = {}  # dedup_key -> last detection monotonic timestamp
+
+        # BF-1017 (#1909): one standing divergence advisory per key (check_divergence; resolve_alert ends it).
+        self._divergence_band = divergence_similarity_band
+        self._divergence_standing_period = divergence_standing_period
+        self._divergence_standing: dict[str, _DivergenceStanding] = {}
 
     def _should_emit(self, dedup_key: str) -> bool:
         """Check dedup cache. Returns True if alert should fire."""
@@ -190,6 +235,8 @@ class BridgeAlertService:
     def resolve_alert(self, dedup_key: str) -> None:
         """Mark an alert as resolved. Re-fires only after a clean detection period."""
         self._resolved[dedup_key] = self._clock()
+        # BF-1017: a key marked done loses its standing divergence advisory; its next raise opens a new one.
+        self._divergence_standing.pop(dedup_key, None)
         logger.info("Alert resolved: %s", dedup_key)
 
     def mute_alert(self, dedup_key: str) -> None:
@@ -723,26 +770,44 @@ class BridgeAlertService:
         similarity = divergence_data.get("divergence_similarity", 0.0)
         # BF-124: Agent-pair-aware dedup — same pair + same topic suppressed,
         # but new topics for the same pair or new pairs on same topic still fire
-        _pair = ":".join(sorted(agents[:2])) if len(agents) >= 2 else "unknown"
-        key = f"divergence:{_pair}:{topic}"
+        # BF-1017 (#1909, D2): the key names every agent of the detection. For two agents it is BF-124's key.
+        _agents = ":".join(sorted(set(agents))) if len(agents) >= 2 else "unknown"
+        key = f"divergence:{_agents}:{topic}"
 
-        if self._should_emit(key):
-            a = BridgeAlert(
-                id=str(uuid.uuid4()),
-                severity=AlertSeverity.ADVISORY,
-                source="notebook_monitor",
-                alert_type="divergence_detected",
-                title="Cross-Department Divergence",
-                detail=(
-                    f"{', '.join(agents)} from {', '.join(departments)} "
-                    f"reached different conclusions on {topic} "
-                    f"(similarity={similarity:.2f})"
-                ),
-                department=None,
-                dedup_key=key,
+        if not self._should_emit(key):
+            return alerts
+        # BF-1017 (D3): past AD-580 and the cooldown, a key with a standing record raises again for a reason.
+        now = self._clock()
+        depts = tuple(sorted(set(departments)))
+        detail = (
+            f"{', '.join(agents)} from {', '.join(departments)} "
+            f"reached different conclusions on {topic} "
+            f"(similarity={similarity:.2f})"
+        )
+        record = self._divergence_standing.get(key)
+        if record is not None:
+            reason = record.raise_reason(
+                now, similarity, depts, self._divergence_band, self._divergence_standing_period
             )
-            self._record(a)
-            alerts.append(a)
+            if reason is None:
+                record.last_detected = now
+                return alerts
+            detail += record.update_note(reason)
+        self._divergence_standing[key] = _DivergenceStanding(
+            departments=depts, similarity=similarity, raised_at=now, last_detected=now
+        )
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ADVISORY,
+            source="notebook_monitor",
+            alert_type="divergence_detected",
+            title="Cross-Department Divergence",
+            detail=detail,
+            department=None,
+            dedup_key=key,
+        )
+        self._record(a)
+        alerts.append(a)
         return alerts
 
     def check_notebook_quality(self, quality_snapshot: dict) -> list[BridgeAlert]:

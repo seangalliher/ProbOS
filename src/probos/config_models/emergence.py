@@ -113,6 +113,20 @@ class BridgeAlertConfig(BaseModel):
     trust_drop_alert_threshold: float = 0.25  # Trust drop triggering alert
     resolve_clean_period: float = 3600.0       # AD-580: seconds before resolved alert can re-fire
     default_dismiss_duration: float = 14400.0  # AD-580: default dismiss duration (4 hours)
+    # BF-1017 (#1909): one standing divergence advisory per key (bridge_alerts.check_divergence).
+    divergence_similarity_band: float = Field(
+        default=0.15,
+        gt=0.0,
+        le=1.0,
+        description="BF-1017: a standing divergence key raises again when its similarity moves more than this "
+        "from the similarity at its last raise",
+    )
+    divergence_standing_period: float = Field(
+        default=86400.0,
+        gt=0.0,
+        description="BF-1017: seconds. A standing divergence key raises a reminder this long after its last raise; "
+        "a key with no detection for this long starts a new advisory",
+    )
 
 
 class EmergenceCollectorConfig(BaseModel):

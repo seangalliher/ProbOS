@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1017 S2 (2026-12-06), #1909 -- open, slice 2 of 4: one standing divergence advisory per agent set and topic, in memory.**
+- **The change.** `check_divergence` keys on the sorted agent set and the topic (for two agents, BF-124's key). Past the cooldown, a key with a standing record raises again when its similarity moved more than `divergence_similarity_band` (0.15) from the last raise, its department set changed, or `divergence_standing_period` (86400 s) passed since the last raise; a record with no detection for that period lapses. `resolve_alert` drops the key's record. Until S3 an update goes out as a new alert whose detail ends with an "[update: ...]" note.
+- **Unchanged.** `_should_emit`, `_is_suppressed`, dismiss, mute, the cooldown and the other producers.
+- **Tests.** `tests/test_bf1017_divergence_standing.py`: 14 functions, 17 cases, one through the proactive loop. Pins changed knowingly: the emergence-model dump and bound table, the facade field count (1907 -> 1909), the AD-1152 default-off pops.
+- **Next.** S3 (thread ownership); S2 reaches main only with S3, which writes the record after a delivered post. Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.
+
 **BF-1024 (2026-12-06), #1958 -- open: a Bridge alert key marked done measures its clean period from its previous detection.**
 - **The change.** `BridgeAlertService._should_emit` asks `_is_suppressed` (mute, dismissal, or marked done within `resolve_clean_period` of the previous detection, or of the marking if there is none) before it stamps the detection; it stamps whatever the answer, then applies the cooldown to a key that is not suppressed. It stamped first, so `_is_suppressed` measured the clean-period gap from the stamp that the call had just written.
 - **Unchanged.** The stamp is still written on every call, whatever the answer. `_is_suppressed`, the cooldown check and the prune are unchanged code. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.

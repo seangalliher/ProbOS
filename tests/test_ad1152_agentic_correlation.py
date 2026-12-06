@@ -378,6 +378,9 @@ async def _off_observation(
     # BF-932's loop-stall threshold (1.0 s; 0 starts no sampler) was added after this capture too. The sampler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["system"].pop("loop_stall_warn_seconds") == 1.0
+    # BF-1017 S2 (#1909) adds the divergence advisory's band and standing period after this capture.
+    assert config["bridge_alerts"].pop("divergence_similarity_band") == 0.15
+    assert config["bridge_alerts"].pop("divergence_standing_period") == 86400.0
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

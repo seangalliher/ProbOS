@@ -939,6 +939,8 @@ bridge_alerts:
   trust_drop_alert_threshold: 0.25
   resolve_clean_period: 3600.0
   default_dismiss_duration: 14400.0
+  divergence_similarity_band: 0.15
+  divergence_standing_period: 86400.0
 firewall:
   enabled: true
   scan_trust_threshold: 0.65
