@@ -1030,7 +1030,7 @@ class AgenticToolsConfig(BaseModel):  # AD-1072
     delegation_max_depth: int = Field(default=1, ge=0, le=3)
     delegation_max_iterations: int = Field(default=5, ge=1, le=25)
     delegation_tier: str = "standard"
-    oracle_query_enabled: bool = False  # AD-1139
+    oracle_query_enabled: bool = False  # AD-1139; also registers read_record (BF-1015 S1)
     publish_finding_enabled: bool = False  # AD-1140
     publish_finding_max_per_hour: int = Field(default=12, ge=1, le=100)
     publish_finding_max_content_chars: int = Field(default=4000, ge=200, le=20000)

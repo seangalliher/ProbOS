@@ -41,6 +41,7 @@ BEFORE_S2 = frozenset({
     "event_log_query", "oracle_query", "self_query", "search_capabilities", "use_skill",
     "work_item_status", "read_owned_steps", "recall_artifact", "message_receipts", "load_tools",
 })
+RECORD_READER = frozenset({"read_record"})  # BF-1015 S1
 
 
 class _Index:
@@ -88,18 +89,18 @@ def _notes(tmp_path: Path) -> Path:
 
 # ET1
 def test_the_table_pins_each_tier_and_anything_it_does_not_list_is_critical() -> None:
-    """Routine: the ten tools agent work called directly before S2, and three code readers; the two path readers are
+    """Routine: the ten tools agent work called directly before S2, three code readers and read_record (BF-1015 S1); the two path readers are
     routine only while reads are confined. Elevated: find_mcp_tool, the three web reads and list_files. Anything else
     is critical: a tool the table does not list, an MCP tool, a str subclass and an id that is not a str."""
 
     class _Named(str):
         pass
 
-    assert ROUTINE_TOOL_IDS == BEFORE_S2 | CODE_READERS
+    assert ROUTINE_TOOL_IDS == BEFORE_S2 | CODE_READERS | RECORD_READER
     assert READ_POLICY_TOOL_IDS == {"codebase_read_source", "read_file"}
     assert ELEVATED_TOOL_IDS == {"find_mcp_tool", "web_search", "read_page", "http_fetch", "list_files"}
     assert routine_tool_ids(reads_confined=True) == ROUTINE_TOOL_IDS
-    assert routine_tool_ids(reads_confined=False) == BEFORE_S2 | {"codebase_query"}
+    assert routine_tool_ids(reads_confined=False) == BEFORE_S2 | {"codebase_query"} | RECORD_READER
     for tool_id in ROUTINE_TOOL_IDS:
         assert tool_tier(tool_id, reads_confined=True) == TIER_ROUTINE, tool_id
     for tool_id in READ_POLICY_TOOL_IDS:

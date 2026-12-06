@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1904 S1 -- BF-1015: read_record reads one Ship's Records entry whole, by path, in sections (2026-12-05, #1904)
+
+- *Scope.* `tools/read_record_tool.py`; its registrar in `startup/communication.py`; the offer, `_GATED_TOOL_IDS`, `ROUTINE_TOOL_IDS` and `PLAN_MODE_TOOL_IDS`; `oracle_query`'s records path line. Contract `prompts/bf-1015-s1-read-record-tool.md`.
+- *Access.* The tool reads only through `read_entry`, then applies `record_is_readable` at fleet scope, which can only narrow. The reader comes from BF-679's resolver, never from the call. Every refusal gets one answer, so the tool reveals no other agent's entries. A read that raised, a store with no readable `repo_path` and a path the OS cannot resolve get a fault answer with no mark, because they are the tool's own failure and the defect detector must see a broken store; it shows only that something at that path failed to read.
+- *Path shape.* Relative, `/`-joined, `.md`, no `:`, no dot part, not under `_archived`. `read_entry` reads `.git/logs/HEAD` as a ship document, and its commit subjects name private notebook topics. After these rules the tool resolves the target (`repo_path`) and applies them again to the canonical path, which it reads and prints (review round 1: `_archived./...`, an 8.3 name and a link read what the plain spelling could not). The canonical path is kept exactly or refused: the rules trim outer whitespace, and a trimmed path would name another file (review round 2: a link to a directory named with a leading space).
+- *Marks.* `NO_RECORD` starts `read_record refused: `; `INVALID_PATH`, `INVALID_OFFSET`, `PAST_END` and the undeclared-parameter answer start `read_record_invalid: ` (`tools/protocol.py`), so none counts as a tool defect. The undeclared-parameter answer names no key; the shared helper's unbounded echo is considered and deferred.
+- *Names the platform refuses.* A store read that raises `ENAMETOOLONG` (Linux caps one path part at 255 bytes, and `Path.exists` lets the error through; Windows answers False) is `NO_RECORD`, with no warning: no file can carry that name. Every other raising read keeps the fault. The Linux CI of the pull request found it (the Windows gate could not); the Architect decided it (consult b1015brake). A change in `RecordsStore.read_entry`, which would fix every caller, is considered and deferred.
+- *Flag.* `agentic_tools.oracle_query_enabled` registers both tools. The read is the second half of the search.
+- *Section.* 4,000 characters; an answer is at most 5,000, under the loop's shipped 6,000 bound, so the loop never cuts it.
+- *Lookup.* Routine, so `LOOKUP_TOOL_IDS` (BF-1013 S2) counts it with no second edit. No `ACTION_TAGS` entry: that set is the triage vocabulary.
+- *Deferred.* Anvil's read-before-write goes to AD-550's owner (contract Section 8).
+
 ### AD-1308 slice 2c -- a click on empty canvas dismisses the crew room; the guard watches the document (2026-12-05, #1363)
 
 - *Scope.* `ui/src/navigation/canvasMiss.ts` (new); `components/CognitiveCanvas.tsx` (the Canvas's `onPointerMissed`, the guard's wiring, the orb handler's old empty-space branch removed); the isolated spec pair `playwright.ad1308s2c.config.ts` and `vite.ad1308s2c.config.ts` with `e2e/ad1308s2c-canvas-miss.spec.ts`; slice 1's orb-handler case. UI only. Contract `prompts/ad-1308-s2c-a-click-on-empty-canvas-closes-the-room.md` (the S2c-D numbers below are the contract's own).
