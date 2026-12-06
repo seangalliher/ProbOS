@@ -2014,7 +2014,19 @@ _MESH_TOOL_SPECS: list[tuple[str, str, str, str, dict[str, Any]]] = [
         "read_page",
         "read_page",
         "Read Page",
-        "Fetch a web page by URL and return a summary of its text. A long page is read in sections of 8,000 characters: the result then starts with a note giving the next offset, and calling read_page again with that offset reads the next section.",
+        # BF-1015 S3 (#1904): when to read on, the stopping point, and what a section is. The figures mirror
+        # web_agents._SECTION_CHARS and _READ_ON_SECTIONS (this layer does not import the agents layer); a
+        # test holds them equal.
+        (
+            "Fetch a web page by URL and return a summary of its text. A long page is read in sections of 8,000 "
+            "characters: the result then starts with a note giving the next offset, and calling read_page again "
+            "with that offset reads the next section. When you are asked to read, review, summarise or compare "
+            "a page, read every section in the same turn, following each note's offset, to the end or to a "
+            "section whose note says to stop (a stopping point comes at most every 8 sections, 64,000 "
+            "characters). Stop sooner only when the part you have read answers the question, and then say how "
+            "far you read. Each section comes back as a summary, not as its text: when you report on a page "
+            "read in sections, say that you read it in sections, from summaries, not word for word."
+        ),
         {
             "type": "object",
             "properties": {
