@@ -31,13 +31,13 @@ Rejected:
 
 ## 3. Decisions
 
-- **D1, the interpreter is handed down, with a default.** `python` is `Path | str | None` on `capture_command`, `capture_map`, `CaptureHook` and `default_map_hook`, and is a required keyword on the private `_capture_pass`. `None` means `console_interpreter(sys.executable)` in `capture_command`. A given value is used as given. Under `python.exe`, `str(console_interpreter(sys.executable)) == sys.executable`, so every existing caller's argv is unchanged. `select_tests` does not load `nightly_gate`; T3 pins `console_interpreter` to `nightly_gate.default_python`.
+- **D1, the interpreter is handed down, with a default.** `python` is `Path | str | None` on `capture_command`, `capture_map`, `CaptureHook` and `default_map_hook`, and is a required keyword on the private `_capture_pass`. `None` means `console_interpreter(sys.executable)` in `capture_command`. A given value is used as given. Under `python.exe`, `str(console_interpreter(sys.executable)) == sys.executable`, so a caller that gives no `python` keeps the argv it had; a `python` that is given, such as the nightly's `--python` (D4), is the interpreter the pass uses. `select_tests` does not load `nightly_gate`; T3 pins `console_interpreter` to `nightly_gate.default_python`.
 - **D2, the supervisor.**
   - Its interpreter is `console_interpreter(getattr(sys, "_base_executable", "") or sys.executable)`, with `-I` as before.
   - On Windows its flags are `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`, the pair `SystemRunner.run_pytest` uses (`nightly_gate.py:303`).
   - With `CREATE_NO_WINDOW` a console interpreter gets a hidden console and no window. The supervisor's `Popen` passes no creation flags (`_gate_process_supervisor.py:197-204`), so the pass and the supervisor's `taskkill` (:16-23) attach to that hidden console.
   - Unchanged: the Job object, assigned to the handle after creation (`run_test_gate.py:425-429`); the release order (:2649-2662); `end_pass_tree` (:2543-2562), reached from `finally` (:2673-2674); `_parent_is_alive` (`_gate_process_supervisor.py:48`); the POSIX branch (`start_new_session`).
-  - For a caller with a console, the argv is unchanged, and the supervisor gets its own hidden console where it shared the caller's before. Output already goes to the pass log. Nothing in `scripts/` sends a console control event (Absence Verified).
+  - For a caller that runs under `python.exe` and gives no `python`, both argv lists are unchanged, and on Windows the supervisor gets its own hidden console where it shared the caller's before. Output already goes to the pass log. Nothing in `scripts/` sends a console control event (Absence Verified).
 - **D3, the capture changes, the test does not.** D15 names a spawn by its program's base name. `NON_PYTHON_PROGRAMS` (:461) excludes neither `python` nor `pythonw` (:2744). `capture_environment` (:2464-2510) chooses no interpreter. The test keeps `python`.
 - **D4, explicit `python` from the nightly.** `NightOptions.python` is `args.python or default_python(sys.executable)` (:1468): the wrapper's interpreter. The capture's passes run pytest under the same file the wrapper runs.
 - **D5, night 1 (2026-12-05).**
@@ -68,10 +68,11 @@ REPLACE:
 ```python
 def console_interpreter(executable: str | Path) -> Path:
     """``python.exe`` beside ``executable`` when its name is ``pythonw.exe`` (any
-    case), else ``executable``. BF-1045: ``pythonw.exe`` has no console, and a
-    pass run under it spawns ``pythonw.exe`` wherever a test spawns
-    ``sys.executable``. ``nightly_gate.default_python`` applies the same rule (a
-    test pins the two together); this module does not load ``nightly_gate``."""
+    case), else ``executable``. BF-1045: a process started under ``pythonw.exe``
+    may have no console, and a pass run under it spawns ``pythonw.exe`` wherever
+    a test spawns ``sys.executable``. ``nightly_gate.default_python`` applies the
+    same rule (a test pins the two together); this module does not load
+    ``nightly_gate``."""
     path = Path(executable)
     return path.with_name("python.exe") if path.name.lower() == "pythonw.exe" else path
 
@@ -357,7 +358,7 @@ REPLACE:
     assert not any(item.startswith("--dist") for item in second)
 
 
-# BF-1045 (#2087): the interpreter each pass's pytest and its supervisor run under. Fake paths only: nothing starts.
+# BF-1045 (#2087): the interpreter each pass's pytest and its supervisor run under.
 
 
 def test_the_pass_command_runs_under_the_given_python(tmp_path: Path) -> None:
@@ -776,15 +777,16 @@ A run counts as the night 1 failure when it exits nonzero and its output holds `
 - **On the committed code (105b0d1b):** the same three results; the focused command of 7.3 over 14 test files, 1228 passed and 2 skipped (the selector's two tests that need the shipped gate's collection artifact); the ledger check and the gate preflight pass.
 - **Proof of pass 2 (7.5), from pythonw.exe, on detached worktrees.** The control at base main (a4c1a012), with the harness as first written (9 of the 20 files listed): pass 1 exit 0, pass 2 exit 1 with `test_an_installed_hook_records_its_start_opens_and_spawns` failed on `('_winapi.CreateProcess', 'pythonw') != ('_winapi.CreateProcess', 'python')`, `python_passed` false, no map. The build head (105b0d1b) with the corrected harness (20 files, 97 marked tests): `python` is the nightly's python.exe, pass 1 exit 0 (2112 passed, 2 skipped), pass 2 exit 0 (95 passed, 2 skipped; night 2 had 1 failed, 94 passed, 2 skipped), `errors` empty, a map of 896,458 bytes. The process sampler saw each pass's supervisor on the base python.exe with `-I` and the pass command on the nightly's python.exe.
 - **The harness of 7.6 as first drafted** listed the marked files without the checkout's `src` on PYTHONPATH, so 42 modules failed to import and 9 of the 20 files were listed. It is corrected in 7.6.
+- **Review round 1 (2026-12-06, `gpt-6.1-sol` on the committed head d4079649; NOT READY, five findings, all P3; the orchestrator confirmed each against the code).** F1 (ordinary reach): the claim that both argv lists are unchanged was unconditional; an explicit `python` (the nightly's `--python`, D4) changes the pass's interpreter, and what keeps both argv lists is the interpreter, not a console. D1, D2, the PR text, Acceptance 2 and both tracker entries now say "under python.exe, with no `python` given". F2 (ordinary reach): the `console_interpreter` docstring said that `pythonw.exe` has no console; the reviewer's probe, a real venv `pythonw.exe` started with DETACHED_PROCESS, reported one (the orchestrator did not rerun it: the repair only hedges a claim that nothing in the change depends on), so the docstring (block 1a) now says that a process started under it may have none. F3 (ordinary reach): `capture_command` builds pytest's argv and starts nothing; the PROGRESS entry and its template now say that it puts the interpreter first in pytest's argv. F4 (ordinary reach, size): the comment sentence "Fake paths only: nothing starts." is deleted from block 5a and the test file, because the tests that use `planted_repo` initialise a Git repository. F5 (injected-only reach): the `Path` conversions of `console_interpreter` (`select_tests.py` at the three argv sites) write a forward-slash string such as `G:/fake/base/python.exe` as `G:\fake\base\python.exe`; an actual Windows `sys.executable` is already in that spelling, and the reviewer's launches with slash and dot spellings returned canonical interpreter paths with their bytes preserved. F5 is recorded on #2087 and not repaired here. The repair changes two docstring and comment texts and prose only: the AST of `scripts/select_tests.py` and of `tests/test_ad1391_map_capture.py`, docstrings removed, equals the committed one, and each file equals the emit of the contract's blocks.
 
 ## Section 8: Trackers
 
 - **PROGRESS.md**: a new head above the current line 3. Its first 120 characters must not contain shipped, closed, landed or staged.
   ```
   **BF-1045 (<date>), #2087 -- open: the test map capture runs its passes under the wrapper's interpreter, python.exe by default, without a window.**
-  - **The change.** `select_tests.capture_command` starts pytest under the `python` it is given, else under `console_interpreter(sys.executable)` (python.exe beside a pythonw.exe). `run_capture_pass` starts the supervisor under `console_interpreter` of the base interpreter, with CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP on Windows. `nightly_gate.main` hands `NightOptions.python` to `default_map_hook`, `CaptureHook` and `capture_map`.
+  - **The change.** `select_tests.capture_command` puts the `python` it is given, else `console_interpreter(sys.executable)` (python.exe beside a pythonw.exe), first in pytest's argv. `run_capture_pass` starts the supervisor under `console_interpreter` of the base interpreter, with CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP on Windows. `nightly_gate.main` hands `NightOptions.python` to `default_map_hook`, `CaptureHook` and `capture_map`.
   - **Why.** Under the task, the passes ran under pythonw.exe, so pass 2's `test_an_installed_hook_records_its_start_opens_and_spawns` recorded the spawn `pythonw` and failed (night 2026-12-06).
-  - **Unchanged.** Under python.exe both argv lists are as before. The audit hook, the spawn rule (S2b D15), the Job object, the POSIX branch, the CLI `--capture-map`.
+  - **Unchanged.** Under python.exe, with no `python` given, both argv lists are as before. The audit hook, the spawn rule (S2b D15), the Job object, the POSIX branch, the CLI `--capture-map`.
   - **Tests.** `tests/test_ad1391_map_capture.py` (nine new, two changed knowingly) and `tests/test_ad1391_nightly_gate.py` (one new).
   - **Next.** The next scheduled night's map outcome, recorded on #1968. Night 1's PermissionError: a test-side race on the TEMP volume, repaired as BF-1046 (#2088) in the same batch. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
   ```
@@ -794,7 +796,7 @@ A run counts as the night 1 failure when it exits nonzero and its output holds `
 
   - *Scope.* `scripts/select_tests.py` (console_interpreter; `python` on capture_command, _capture_pass and capture_map; the supervisor's interpreter and flags), `scripts/testmap_store.py` (CaptureHook `python`), `scripts/nightly_gate.py` (default_map_hook(python); main passes NightOptions.python), `docs/development/nightly-gate.md`. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
   - *D1.* The nightly hands down the wrapper's interpreter; a caller that passes none gets console_interpreter(sys.executable). select_tests does not load nightly_gate; a test pins console_interpreter to nightly_gate.default_python.
-  - *D2.* The supervisor runs on console_interpreter of sys._base_executable (else sys.executable) with -I, and on Windows with CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. Job object, end_pass_tree, the supervisor's taskkill and its parent watch are unchanged; POSIX is unchanged. A caller with a console keeps its argv; the supervisor now has its own hidden console.
+  - *D2.* The supervisor runs on console_interpreter of sys._base_executable (else sys.executable) with -I, and on Windows with CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. Job object, end_pass_tree, the supervisor's taskkill and its parent watch are unchanged; POSIX is unchanged. Under python.exe, with no `python` given, both argv lists are as before; on Windows the supervisor now has its own hidden console.
   - *D3.* The capture changes and the test keeps "python" (the Captain's ruling of 2026-12-06).
   - *D5, night 1.* Measured 2026-12-06: the TEMP volume, not the interpreter (C: 57-101 failed opens per 32,000, G: 0-3); the release-file barrier's one-shot open is a test defect, filed and repaired as BF-1046 (#2088) in the same batch.
   - *Rejected.* Accepting pythonw in the test; computing the interpreter only inside select_tests; nightly_gate.default_python calling into select_tests.
@@ -805,7 +807,7 @@ A run counts as the night 1 failure when it exits nonzero and its output holds `
 - **Commit subject** (the orchestrator commits): `#2087: the test map capture runs its passes under the console interpreter`. It has no AD- or BF- token. ASCII.
 - **PR text:**
   - The 7.4 paragraph, then the 7.5 figures (control and proof) and the stress table of 7.7.
-  - Then: "A caller with a console keeps both argv lists; its supervisor now starts with CREATE_NO_WINDOW and has its own hidden console."
+  - Then: "A caller that runs under python.exe and gives no `python` keeps both argv lists; on Windows its supervisor now starts with CREATE_NO_WINDOW and has its own hidden console."
   - The PR body cites #2087, #2088 and #1968 with `Refs`.
   - #2087 is marked done by the orchestrator after the first scheduled green night after the merge whose census shows both passes with `exit_code` 0 and whose `status.json` records a captured map, recorded on #1968 and #2087.
 
@@ -820,7 +822,7 @@ A run counts as the night 1 failure when it exits nonzero and its output holds `
 ## Acceptance Criteria
 
 1. Under the task, each pass's pytest runs under `NightOptions.python` and the supervisor under `console_interpreter` of the base interpreter, started with CREATE_NO_WINDOW (T1, T4a, T5, T6 to T10).
-2. Under `python.exe`, both argv lists equal the base source's (T2b, T4b).
+2. Under `python.exe`, with no `python` given, both argv lists equal the base source's (T2b, T4b).
 3. B1 holds (14 failed, 3 passed); mutants M1 to M14 are killed; the 7.3 focused command passes.
 4. The 7.5 proof shows the control's pass 2 with the node failed and the build head's pass 2 with `exit_code` 0, before the merge.
 5. Night 1 is classified by the measurement of 2026-12-06 (7.7) and filed as BF-1046 (#2088), as D5 says.

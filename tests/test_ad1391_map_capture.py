@@ -950,7 +950,7 @@ def test_the_two_pass_commands(tmp_path: Path) -> None:
     assert not any(item.startswith("--dist") for item in second)
 
 
-# BF-1045 (#2087): the interpreter each pass's pytest and its supervisor run under. Fake paths only: nothing starts.
+# BF-1045 (#2087): the interpreter each pass's pytest and its supervisor run under.
 
 
 def test_the_pass_command_runs_under_the_given_python(tmp_path: Path) -> None:

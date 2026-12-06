@@ -2512,10 +2512,11 @@ def capture_environment(
 
 def console_interpreter(executable: str | Path) -> Path:
     """``python.exe`` beside ``executable`` when its name is ``pythonw.exe`` (any
-    case), else ``executable``. BF-1045: ``pythonw.exe`` has no console, and a
-    pass run under it spawns ``pythonw.exe`` wherever a test spawns
-    ``sys.executable``. ``nightly_gate.default_python`` applies the same rule (a
-    test pins the two together); this module does not load ``nightly_gate``."""
+    case), else ``executable``. BF-1045: a process started under ``pythonw.exe``
+    may have no console, and a pass run under it spawns ``pythonw.exe`` wherever
+    a test spawns ``sys.executable``. ``nightly_gate.default_python`` applies the
+    same rule (a test pins the two together); this module does not load
+    ``nightly_gate``."""
     path = Path(executable)
     return path.with_name("python.exe") if path.name.lower() == "pythonw.exe" else path
 
