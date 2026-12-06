@@ -5,14 +5,48 @@
  * hydration, with one log for every write and selection so a case can assert their order. The server's answer is the
  * real readThreadPresence over a stubbed `fetch` that each case answers when it chooses, so the read is in flight for
  * exactly as long as the case needs. Every case that expects silence first shows that the read was asked, answered and
- * consumed, and ends by showing that the same wiring does select a room the server has.
+ * consumed, and ends by showing that the same wiring does select a room the server has. Cases 6.7-6 and 6.7-7 render the
+ * real CompactApp and MobileShell on the real store, with ProfileChatTab a stub that shows the agent and thread it was
+ * given and the sockets, settings and audio stubbed as the shells' own suites stub them.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import CompactApp from '../../CompactApp';
+import MobileShell from '../../MobileShell';
 import type { DestinationOutcome, DestinationRef } from '../destinations';
 import { createShellPresenter, installConversationShellReaders, type ShellPresenter } from '../conversationShell';
 import type { Agent } from '../../store/types';
-import type { AD791aChatThreadView } from '../../store/useStore';
+import { useStore, type AD791aChatThreadView } from '../../store/useStore';
+
+vi.mock('../../audio/voice', () => ({
+  flushSpeechQueue: vi.fn(), getServerVoiceCatalogue: vi.fn(async () => null), setSpeechPlaybackHold: vi.fn(),
+  speakResponse: vi.fn(), stripMarkdownForSpeech: (text: string) => text,
+  onSpeechEvent: vi.fn(() => () => {}),
+}));
+vi.mock('../../audio/speechInput', () => ({ isSpeechRecognitionSupported: () => false, startListening: vi.fn() }));
+vi.mock('../../hooks/useWebSocket', () => ({ useWebSocket: () => {} }));
+vi.mock('../../hooks/useCameraStream', () => ({ stopCameraStream: vi.fn() }));
+vi.mock('../../audio/voiceActivity', () => ({
+  startVoiceActivity: vi.fn(),
+  stopVoiceActivity: vi.fn(),
+  subscribePcm: vi.fn(() => () => {}),
+}));
+vi.mock('../../store/useSettingsStore', () => ({
+  useSettingsStore: Object.assign(
+    (sel: (state: unknown) => unknown) => sel({ snapshot: null, loadSnapshot: async () => {} }),
+    { getState: () => ({ snapshot: null, loadSnapshot: async () => {} }) },
+  ),
+}));
+vi.mock('../../components/profile/ProfileChatTab', () => ({
+  ProfileChatTab: (props: { agentId: string; threadId?: string }) => (
+    <div data-testid="profile-chat-stub" data-agent-id={props.agentId} data-thread-id={props.threadId ?? ''} />
+  ),
+}));
+vi.mock('../../components/YeoStarterChips', () => ({ YeoStarterChips: () => null }));
+vi.mock('../../components/YeoEmptyGreeting', () => ({ YeoEmptyGreeting: () => null }));
+
+const HOME = window.location.href;
 
 type StoreHook = typeof import('../../store/useStore').useStore;
 
@@ -31,7 +65,7 @@ function thread(id: string, participants: string[]): AD791aChatThreadView {
   return { id, title: '', participants, created_at: 0, last_active_at: 0, metadata: {} };
 }
 
-/** A thread the server answers with: every required field of the view and a non-empty metadata payload (no optional field), so a hydration of anything less cannot equal it. */
+/** A thread the server answers with: every required field of the view and a non-empty metadata payload, so a hydration of anything less cannot equal it. */
 function answeredThread(id: string, participants: string[]): AD791aChatThreadView {
   return { id, title: 'Bridge watch', participants, created_at: 1700000000, last_active_at: 1700000900, metadata: { topic: 'watch' } };
 }
@@ -361,5 +395,115 @@ describe('installConversationShellReaders: room links', () => {
     expect(h.presented).toEqual([]);
     h.stop();
     await expectControlSelects();
+  });
+});
+
+/** A bare fetch-like answer with status 200, as the shells' own suites give: the presence read needs the status and the body. */
+function answer(body: unknown): Response {
+  return { ok: true, status: 200, redirected: false, json: async () => body } as unknown as Response;
+}
+
+/** Every request is recorded as `METHOD path`; a route answers from the table, anything else is a 404. */
+function installNetwork(routes: Record<string, () => Response>) {
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input), 'http://localhost/');
+    const key = `${init?.method ?? 'GET'} ${url.pathname}${url.search}`;
+    requests.push(key);
+    return routes[key]?.() ?? new Response('{}', { status: 404 });
+  }));
+  return { count: (key: string): number => requests.filter((request) => request === key).length };
+}
+
+const shownIn = (testId: string) => {
+  const pane = screen.getByTestId(testId);
+  return { agent: pane.getAttribute('data-agent-id'), thread: pane.getAttribute('data-thread-id') };
+};
+const stubShows = () => {
+  const stub = screen.getByTestId('profile-chat-stub');
+  return { agent: stub.getAttribute('data-agent-id'), thread: stub.getAttribute('data-thread-id') };
+};
+/** Mobile's header label: the span before the CHAT / MESH toggle. */
+const header = (): string => screen.getByTestId('mobile-view-toggle').previousElementSibling?.textContent ?? '';
+const quarters = () => {
+  const { activeProfileAgent, activeProfileThreadId } = useStore.getState();
+  return { activeProfileAgent, activeProfileThreadId };
+};
+
+describe('the shells render a room link', () => {
+  let storeBefore: ReturnType<typeof useStore.getState>;
+  let storageBefore: Array<[string, string]>;
+
+  beforeEach(() => {
+    storageBefore = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key !== null) storageBefore.push([key, localStorage.getItem(key) ?? '']);
+    }
+    localStorage.clear();
+    storeBefore = useStore.getState();
+    useStore.setState({
+      agents: roster(['alpha', 'beta']), chatThreads: new Map(), activeThreadId: null, threadIdByAgent: new Map(),
+      activeProfileAgent: null, activeProfileThreadId: null, agentConversations: new Map(),
+      threadMessages: new Map(), chatsOpen: false,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, '', HOME);
+    useStore.setState({
+      agents: storeBefore.agents,
+      chatThreads: storeBefore.chatThreads,
+      activeThreadId: storeBefore.activeThreadId,
+      threadIdByAgent: storeBefore.threadIdByAgent,
+      activeProfileAgent: storeBefore.activeProfileAgent,
+      activeProfileThreadId: storeBefore.activeProfileThreadId,
+      agentConversations: storeBefore.agentConversations,
+      threadMessages: storeBefore.threadMessages,
+      chatsOpen: storeBefore.chatsOpen,
+    });
+    localStorage.clear();
+    for (const [key, value] of storageBefore) localStorage.setItem(key, value);
+  });
+
+  it('6.7-6 Compact: #compact&view=room&thread=room-ab shows room-ab in compact-conversation, and activeProfileAgent and activeProfileThreadId stay null', async () => {
+    const answered = answeredThread('room-ab', ['alpha', 'beta']);
+    const net = installNetwork({ 'GET /api/threads/room-ab': () => answer(structuredClone(answered)) });
+    window.history.replaceState(null, '', '#compact&view=room&thread=room-ab');
+    render(<CompactApp />);
+    // The roster is there, so the link's read starts at mount, and the pane has no thread until the server answers.
+    expect(net.count('GET /api/threads/room-ab')).toBe(1);
+    expect(shownIn('compact-conversation').thread).toBe('');
+
+    await act(async () => { await settle(); });
+    await waitFor(() => expect(shownIn('compact-conversation')).toEqual({ agent: 'alpha', thread: 'room-ab' }));
+    expect(stubShows()).toEqual({ agent: 'alpha', thread: 'room-ab' });
+    expect(net.count('GET /api/threads/room-ab')).toBe(1);
+    // The server's copy is hydrated and selected as the conversation; no quarters open and nothing is written to the address.
+    expect(useStore.getState().chatThreads.get('room-ab')).toEqual(answered);
+    expect(useStore.getState().activeThreadId).toBe('room-ab');
+    expect(quarters()).toEqual({ activeProfileAgent: null, activeProfileThreadId: null });
+    expect(window.location.hash).toBe('#compact&view=room&thread=room-ab');
+  });
+
+  it('6.7-7 Mobile: #view=room&thread=room-ab on a PADD shows room-ab in mobile-conversation under its title', async () => {
+    const answered = answeredThread('room-ab', ['alpha', 'beta']);
+    const net = installNetwork({ 'GET /api/threads/room-ab': () => answer(structuredClone(answered)) });
+    window.history.replaceState(null, '', '#view=room&thread=room-ab');
+    render(<MobileShell />);
+    // The roster is there, so the link's read starts at mount, and the pane has no thread (and the header not the room's title) until the server answers.
+    expect(net.count('GET /api/threads/room-ab')).toBe(1);
+    expect(shownIn('mobile-conversation').thread).toBe('');
+    expect(header()).not.toBe(answered.title);
+
+    await act(async () => { await settle(); });
+    await waitFor(() => expect(shownIn('mobile-conversation')).toEqual({ agent: 'alpha', thread: 'room-ab' }));
+    expect(stubShows()).toEqual({ agent: 'alpha', thread: 'room-ab' });
+    expect(header()).toBe(answered.title);
+    expect(net.count('GET /api/threads/room-ab')).toBe(1);
+    expect(useStore.getState().chatThreads.get('room-ab')).toEqual(answered);
+    expect(quarters()).toEqual({ activeProfileAgent: null, activeProfileThreadId: null });
+    expect(window.location.hash).toBe('#view=room&thread=room-ab');
   });
 });

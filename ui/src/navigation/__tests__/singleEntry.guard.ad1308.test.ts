@@ -1,7 +1,7 @@
 /**
  * AD-1308 S1 (M3): the single-entry guard. Outside the store and the destination module, no production source reads or
- * calls the two initializers that open the crew room (`openAgentProfile`, `openGroupChatThread`): every opener goes
- * through `navigate()`. A new bypass fails here with its file and line.
+ * calls the three initializers that open the crew room and the Ward Room (`openAgentProfile`, `openGroupChatThread`,
+ * `openWardRoom`): every opener goes through the destination model. A new bypass fails here with its file and line.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -14,8 +14,8 @@ const sources = import.meta.glob<string>(
 // Exactly two files may name the initializers: the store that defines them and the module that calls them.
 const ALLOWLIST = ['/src/store/useStore.ts', '/src/navigation/destinations.ts'];
 
-const MEMBER_READ = /\.(openAgentProfile|openGroupChatThread)\b/;
-const BARE_CALL = /\b(openAgentProfile|openGroupChatThread)\s*(\?\.)?\(/;
+const MEMBER_READ = /\.(openAgentProfile|openGroupChatThread|openWardRoom)\b/;
+const BARE_CALL = /\b(openAgentProfile|openGroupChatThread|openWardRoom)\s*(\?\.)?\(/;
 
 /** A comment becomes blanks of the same shape, so a match keeps its line number. */
 function stripComments(source: string): string {
@@ -31,7 +31,9 @@ function offences(file: string, source: string): string[] {
 }
 
 describe('the single entry to the crew room (AD-1308 S1)', () => {
-  it('outside store/useStore.ts and navigation/destinations.ts, no source reads .openAgentProfile or .openGroupChatThread or calls either by bare name', () => {
+  // AD-1308 S3d (P6, S3d-D9): the Ward Room has one entry too, so openWardRoom is policed like the two crew initializers.
+  // A strengthening: stations.tsx and deepLinkView.ts now go through the destination model, and the allowlist is unchanged.
+  it('outside store/useStore.ts and navigation/destinations.ts, no source reads .openAgentProfile, .openGroupChatThread or .openWardRoom or calls any of them by bare name', () => {
     const files = Object.keys(sources);
     // The probe's own premise: the scan found the code it polices, and its detector fires on real source.
     expect(files).toEqual(expect.arrayContaining([
@@ -54,6 +56,7 @@ describe('the single entry to the crew room (AD-1308 S1)', () => {
     expect(offences('f.ts', 'openAgentProfile?.(id);')).toHaveLength(1);
     expect(offences('f.ts', 'const open = useStore((s) => s.openAgentProfile);')).toHaveLength(1);
     expect(offences('f.ts', 'useStore.getState().openGroupChatThread(a, b);')).toHaveLength(1);
+    expect(offences('f.ts', 'void useStore.getState().openWardRoom();')).toHaveLength(1);
   });
 
   it('self-test: the detector ignores the names inside comments', () => {
