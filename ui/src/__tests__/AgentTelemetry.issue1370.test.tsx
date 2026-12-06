@@ -71,6 +71,7 @@ interface PendingRead {
 let reads: PendingRead[];
 let visibility: PropertyDescriptor | undefined;
 let savedSize: string | null;
+let savedVersionedSize: string | null;
 
 async function flush(): Promise<void> {
   await act(async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); });
@@ -105,6 +106,9 @@ beforeEach(() => {
   visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   savedSize = localStorage.getItem('hxi_profile_panel_size');
+  // AD-1308 S3c (P9): a versioned size left by an earlier case's mount would win over the legacy size (S3c-D2).
+  savedVersionedSize = localStorage.getItem('probos.room.size.v1');
+  localStorage.removeItem('probos.room.size.v1');
   reads = [];
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
@@ -127,6 +131,8 @@ afterEach(() => {
   else Reflect.deleteProperty(document, 'visibilityState');
   if (savedSize === null) localStorage.removeItem('hxi_profile_panel_size');
   else localStorage.setItem('hxi_profile_panel_size', savedSize);
+  if (savedVersionedSize === null) localStorage.removeItem('probos.room.size.v1');
+  else localStorage.setItem('probos.room.size.v1', savedVersionedSize);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

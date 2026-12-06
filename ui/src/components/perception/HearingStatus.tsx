@@ -3,19 +3,21 @@
  * A sibling of CameraLiveIndicator in the same corner stack (the camera's corner, stacked below each
  * live camera or screen indicator), and for the same reason: it is a privacy indicator, so it sits above
  * the rest of the HXI. In either top corner it starts one step down, clear of the navigation band: the
- * BRIDGE toggle at `top: 12`, `right: 12` and the Crew button at the top left. It shows, for each crew
+ * BRIDGE toggle at `top: 12`, `right: 12` and the Crew button at the top left. In every corner it publishes
+ * its measured rect (edge `top` in the top corners, `bottom` in the bottom ones), so the Bridge, the room
+ * and the Navigate list start clear of it, or end above it. It shows, for each crew
  * member whose hearing the vessel reports: whether hearing is on or muted (with the Captain's Mute/Unmute
  * button), or that it has not been read yet; a SEPARATE, more prominent indicator while her
  * input is open right now ("on" means she may listen, the indicator means she is listening); and what the
  * speech microphone opened. Every state shown is the server's: a GET, an event, or the answer to a
  * mute route. 503 `hearing_unavailable` (hearing disabled) hides the hearing block entirely. */
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 
 import { speechMicName, speechRefusalText } from '../../audio/speechMicGuard';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
 import { useHearingStore, type HearingAgent } from '../../store/useHearingStore';
 import { useScreenStore } from '../../store/useScreenStore';
-import { publishIndicatorRect } from '../ui/indicatorInset';
+import { useInsetProducer } from '../ui/indicatorInset';
 import { HearingMuteButton } from './HearingMuteButton';
 import { useHearingLifecycle } from './useHearingLifecycle';
 
@@ -34,13 +36,12 @@ const CORNER_STYLES: Record<IndicatorCorner, CSSProperties> = {
 };
 
 /** The camera indicator sits in the corner and the screen indicator STACK_STEP below it, whether or not the
- *  camera is live (CameraLiveIndicator.tsx:110-120). This block clears both: two steps when a screen is
- *  live, one when only a camera is, none otherwise. In both top corners it always starts at least one
- *  step down, so it never covers the navigation band: the BRIDGE toggle fixed at `top: 12`, `right: 12`
- *  (IntentSurface.tsx) and the Crew button at the top left (y=12 to 40). */
+ *  camera is live (CameraLiveIndicator.tsx, `screenCornerStyle`). This block clears both: two steps when a screen
+ *  is live, one when only a camera is, none otherwise. In both top corners the camera indicators themselves start
+ *  one step down, below the navigation band and the BRIDGE toggle (S3c-D11, F32), so the block steps one further. */
 function stackOffset(corner: IndicatorCorner, cameraActive: boolean, screenActive: boolean): number {
   const slots = screenActive ? 2 : cameraActive ? 1 : 0;
-  return STACK_STEP * Math.max(slots, corner === 'tl' || corner === 'tr' ? 1 : 0);
+  return STACK_STEP * (slots + (corner === 'tl' || corner === 'tr' ? 1 : 0));
 }
 
 function placement(corner: IndicatorCorner, offset: number): CSSProperties {
@@ -162,25 +163,10 @@ export default function HearingStatus() {
   const speech = useHearingStore((s) => s.speech);
   const regionRef = useRef<HTMLDivElement>(null);
 
-  // AD-1308 S2b-D6: publish the measured rect of a top-corner block (null when nothing renders or it sits at the bottom) so the Bridge and the room clear it.
-  useLayoutEffect(() => {
-    const measure = () => {
-      const el = regionRef.current;
-      if (!el || (corner !== 'tl' && corner !== 'tr')) { publishIndicatorRect(null); return; }
-      const r = el.getBoundingClientRect();
-      publishIndicatorRect({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
-    };
-    measure();
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    if (observer && regionRef.current) observer.observe(regionRef.current);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  });
-  // Unmount only: a re-render's cleanup must not publish null, or every subscriber would be notified twice.
-  useLayoutEffect(() => () => publishIndicatorRect(null), []);
+  // AD-1308 S2b-D6, S3c-D4, S3c-D9: publish the measured rect of the block as `hearing` in every corner (nothing when no block
+  // renders): edge `top` in a top corner and `bottom` in a bottom one, so the Bridge, the room and the Navigate list clear it.
+  // Above the early return below, so every render reaches it.
+  useInsetProducer('hearing', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [regionRef.current]);
 
   // Hearing unavailable (or not read yet) hides the hearing block; the speech line stays.
   const showHearing = status === 'ready' || status === 'error';

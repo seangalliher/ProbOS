@@ -25,9 +25,10 @@ import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
 import { Button } from '../ui/Button';
-import { useIndicatorRect } from '../ui/indicatorInset';
+import { edgeRects, useInsets, type InsetProducer } from '../ui/indicatorInset';
 import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
+import { ROOM_SIZE, readPresentation, writePresentation, type RoomSize } from '../../layout/presentationState';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
 
@@ -49,6 +50,11 @@ const DEPT_COLORS: Record<string, string> = {
   security: '#d05050',
   bridge: '#d0a030',
 };
+
+// What the quarters start below: the band, BRIDGE and the top-edge privacy indicators (AD-1308 S3c-D5, S3c-D6).
+const ROOM_ABOVE: readonly InsetProducer[] = ['band', 'launcher', 'hearing', 'camera'];
+// What the quarters end above: the bottom-edge privacy indicators (F68, S3c-D9).
+const ROOM_BELOW: readonly InsetProducer[] = ['hearing', 'camera'];
 
 function readViewport(): { w: number; h: number } {
   return {
@@ -134,27 +140,18 @@ export function AgentProfilePanel() {
   const [isDragging, setIsDragging] = useState(false);
   // Resizable panel state — persisted in localStorage so the captain's
   // preferred chat-window size survives reloads.
-  const [size, setSize] = useState<{ w: number; h: number }>(() => {
-    try {
-      const stored = localStorage.getItem('hxi_profile_panel_size');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && Number.isFinite(parsed.w) && parsed.w > 0
-          && Number.isFinite(parsed.h) && parsed.h > 0) return { w: parsed.w, h: parsed.h };
-      }
-    } catch (_e) { /* fall through to default */ }
-    return { w: 420, h: 580 };
-  });
-  useEffect(() => {
-    localStorage.setItem('hxi_profile_panel_size', JSON.stringify(size));
-  }, [size]);
+  const [size, setSize] = useState<RoomSize>(() => readPresentation(ROOM_SIZE));
+  useEffect(() => { writePresentation(ROOM_SIZE, size); }, [size]);
   const [viewport, setViewport] = useState(readViewport);
   useEffect(() => {
     const onResize = () => setViewport(readViewport());
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const { left, top, width, height } = placeRoom({ size, pos, viewport, indicator: useIndicatorRect() });
+  const insets = useInsets();
+  const { left, top, width, height } = placeRoom({
+    size, pos, viewport, above: edgeRects(insets, 'top', ROOM_ABOVE), below: edgeRects(insets, 'bottom', ROOM_BELOW),
+  });
   const [isResizing, setIsResizing] = useState(false);
   const resizeStart = useRef({ x: 0, y: 0, w: 420, h: 580, left: 0, top: 0 });
   // AD-721: avatar popout state.

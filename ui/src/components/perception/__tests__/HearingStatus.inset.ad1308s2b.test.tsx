@@ -15,10 +15,17 @@ import { useCameraStore } from '../../../store/useCameraStore';
 import { resetHearingStoreForTests, useHearingStore } from '../../../store/useHearingStore';
 import { useScreenStore } from '../../../store/useScreenStore';
 import { useStore } from '../../../store/useStore';
-import { getIndicatorRect, publishIndicatorRect } from '../../ui/indicatorInset';
+import { INSET_PRODUCERS, getInsets, publishInset, type IndicatorRect } from '../../ui/indicatorInset';
 import HearingStatus from '../HearingStatus';
 
 vi.mock('../../../audio/hearingLink', () => ({ startHearingLink: vi.fn() }));
+
+// S3c-D4 (P6): the single-value API is gone. These adapters read and write the hearing producer's top edge, which is what 2b published.
+const publishIndicatorRect = (rect: IndicatorRect | null): void => publishInset('hearing', rect && { edge: 'top', rect });
+const getIndicatorRect = (): IndicatorRect | null => {
+  const entry = getInsets().hearing;
+  return entry?.edge === 'top' ? entry.rect : null;
+};
 
 const STATE = 'GET /api/hearing/state';
 const REGION_RECT = { top: 44, bottom: 96, left: 700, right: 1432 };
@@ -41,7 +48,7 @@ beforeEach(() => {
   useScreenStore.setState({ active: false });
   useStore.setState({ connected: false, liveGeneration: null, liveSequence: 0, liveRepairEpoch: 0 });
   vi.mocked(startHearingLink).mockReset().mockReturnValue(vi.fn());
-  publishIndicatorRect(null);
+  INSET_PRODUCERS.forEach((p) => publishInset(p, null));
 });
 
 afterEach(() => {
@@ -52,7 +59,7 @@ afterEach(() => {
   useCameraStore.setState(useCameraStore.getInitialState(), true);
   useScreenStore.setState(useScreenStore.getInitialState(), true);
   useStore.setState(useStore.getInitialState(), true);
-  publishIndicatorRect(null);
+  INSET_PRODUCERS.forEach((p) => publishInset(p, null));
   const installed = routes;
   routes = undefined;
   uninstallRoutes(installed);
@@ -98,6 +105,7 @@ describe('the hearing block publishes its rect (S2b-D6)', () => {
     render(<HearingStatus />);
     const region = await screen.findByTestId('hearing-status');
     expect(region).toHaveAttribute('data-corner', 'bl');
+    // After S3c (F68) a bottom block publishes under edge `bottom` (6.7-1); this adapter reads the top edge, so null is still right.
     expect(getIndicatorRect()).toBeNull();
     act(() => useCameraStore.setState({ indicatorCorner: 'tr' }));
     expect(region).toHaveAttribute('data-corner', 'tr');

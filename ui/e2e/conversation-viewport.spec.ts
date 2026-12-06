@@ -1480,8 +1480,15 @@ for (const host of conversationHosts) {
               const profile = drawer.locator('../../..');
               await expect.poll(async () => {
                 const box = await profile.boundingBox();
+                // AD-1308 S3c (P10): an oversized room overlaps the band and BRIDGE, so it starts 8 px below the lower of them and
+                // is that much shorter (S3c-D5, S3c-D6); the clean room sits at y 100 and is unaffected.
+                const nav = storage === 'clean' ? null : await page.locator('nav[aria-label="Ship navigation"]').boundingBox();
+                const launcher = storage === 'clean' ? null : await page.locator('#bridge-launcher').boundingBox();
+                if (storage !== 'clean' && (nav === null || launcher === null)) return false;
+                const clear = nav !== null && launcher !== null ? Math.max(nav.y + nav.height, launcher.y + launcher.height) + 8 : 0;
                 return box !== null && Math.abs(box.width - Math.min(storage === 'clean' ? 420 : 2400, current.width)) <= 1
-                  && Math.abs(box.height - Math.min(storage === 'clean' ? 580 : 1600, current.height)) <= 1
+                  && Math.abs(box.height - (Math.min(storage === 'clean' ? 580 : 1600, current.height) - clear)) <= 1
+                  && (storage === 'clean' || Math.abs(box.y - clear) <= 1)
                   && box.x >= 0 && box.y >= 0 && box.x + box.width <= current.width && box.y + box.height <= current.height;
               }, { message: `${stage}: profile restores preferred size within viewport` }).toBe(true);
               measurements[`${stage}-profile`] = await bounds(profile);

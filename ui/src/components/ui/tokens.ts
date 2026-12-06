@@ -27,7 +27,9 @@ export const font = {
 export const size = { minTarget: 24 } as const;          // WCAG 2.2 SC 2.5.8 (AA)
 
 export const z = {
-  hud: 20, launcher: 25, bridge: 26, room: 27, overlay: 30, modal: 40,
+  hud: 20, launcher: 25, bridge: 26, room: 27, overlay: 30,
+  menu: 35,  // a disclosure menu opened from a launcher, while open (AD-1308 S3c-D7)
+  modal: 40,
   welcome: 100, ambient: 200, cameraPreview: 998,
   indicator: 999,  // privacy indicators: CameraLiveIndicator and HearingStatus
 } as const;
