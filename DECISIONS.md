@@ -18,7 +18,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *End of a record.* `resolve_alert` drops it; between marking done and the release `_is_suppressed` holds each detection. Dismissal and mute leave it.
 - *Consequence for dismissal.* After a dismissal expires, a detection inside the band is held until a trigger of D3 fires; before this change the next detection past the cooldown raised the advisory again.
 - *Delivery.* The record is written before delivery. S3 reports the post's outcome back to it; S2 is pushed with S3.
-- *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword passes every test (mutant M16), and review reads it.
+- *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword survives the S2 mutation campaign (mutant M16), and review reads it.
 - *Reversal.* Revert the commit.
 
 ### #1958 -- BF-1024: a Bridge alert key marked done measures its clean period from its previous detection (2026-12-06, #1958)

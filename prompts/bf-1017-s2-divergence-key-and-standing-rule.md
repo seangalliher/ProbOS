@@ -697,7 +697,7 @@ Changed pins on the base source (B1b):
   - *End of a record.* `resolve_alert` drops it; between marking done and the release `_is_suppressed` holds each detection. Dismissal and mute leave it.
   - *Consequence for dismissal.* After a dismissal expires, a detection inside the band is held until a trigger of D3 fires; before this change the next detection past the cooldown raised the advisory again.
   - *Delivery.* The record is written before delivery. S3 reports the post's outcome back to it; S2 is pushed with S3.
-  - *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword passes every test (mutant M16), and review reads it.
+  - *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword survives the S2 mutation campaign (mutant M16), and review reads it.
   - *Reversal.* Revert the commit.
   ```
 - **roadmap.md.** No row; #1909 is the tracker.
@@ -811,7 +811,7 @@ HOLDS: yes
   - Unbounded record growth (D8, S4).
   - Records lost on restart (S4).
   - After a dismissal expires, a detection inside the band is held until a trigger of D3 fires (D6).
-  - The startup wiring of the two config fields has no test: dropping a keyword at `communication.py` passes every test (mutant M16), and review reads the block.
+  - The startup wiring of the two config fields has no test: dropping a keyword at `communication.py` survives the S2 mutation campaign (mutant M16), and review reads the block.
   - The lapse and the standing reminder count detections that reach the rule (D3), so a detection that AD-580's checks or the cooldown stop does not restart the lapse.
   - Divergence similarity lies below 0.3 (`divergence_threshold`), so a band of 0.15 is half the range. The PR calibration tests it.
   - A callsign or topic-slug change makes a new key.
@@ -823,3 +823,5 @@ HOLDS: yes
 1. The texts for `divergence_standing_period` (the config description and `config-reference.md`, the PROGRESS and DECISIONS entries, the Solution, D3, Section 2 and the test module docstring of Section 6) said that a record with no detection for the period lapses and that a key raises a reminder that long after its last raise. The rule counts only the detections that `_should_emit` passes. With a period of 60 s, a cooldown of 300 s and a detection every 30 s, the key raised a new advisory at 0, 300, 600 and 900 s; with a period of 1000 s, the reminder came at 1200 s, the first detection that reached the rule after 1000 s (probe run on this head). The texts now say so, and the generated reference and the two schema digests of the facade baseline (BridgeAlertConfig, SystemConfig) were regenerated.
 2. The PROGRESS and DECISIONS entries omitted the delivery-failure, growth, wiring-test and dismissal limits. They now carry a Limits bullet, and the blind spots above carry the wiring and dismissal limits. D7 and the entries say that S3 reports the post's outcome back to the record, in place of "writes it after a delivered post" (consult bf1017d).
 3. N2's cell in table 8.1 named the base key as `divergence:Anvil:Keiko:...`. It is `divergence:Anvil:Meridian:...`, the first two agents as listed, sorted. The test is unchanged apart from the last sentence of its module docstring.
+
+**Round 2.** One P3 finding, ordinary reach, a regression of round 1's wording; no size finding and no code change. The Limits bullet of `DECISIONS.md` (and its template in Section 9) and a blind spot said that a dropped startup keyword "passes every test (mutant M16)". The campaign runs the tests named for each row, not the full suite, so the three copies now say that the mutant survives the S2 mutation campaign.
