@@ -1,7 +1,7 @@
 # BF-1015 S2 (#1904 slice 2 of 3): a Ship's Records snippet that was cut says so, and `[READ_NOTEBOOK]` returns a normal entry whole
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 -- read-only consult (b1015s2ro), saved by the orchestrator
-**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet). Review round 1 (2026-12-06) found one P1 and four ordinary-reach P2 defects in the candidate `aa5199fb`; Section 10 repairs them and supersedes the parts of Sections 2 to 9 that its first paragraph names. Review round 2 (2026-12-06) found one P1 of ordinary reach in the candidate `d186da29` (the semantic hit check omitted the keyword search's own admission rule) and a P2 that the Architect classed as operator-only reach; Section 11 (the last section) repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names.
+**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet). Review round 1 (2026-12-06) found one P1 and four ordinary-reach P2 defects in the candidate `aa5199fb`; Section 10 repairs them and supersedes the parts of Sections 2 to 9 that its first paragraph names. Review round 2 (2026-12-06) found one P1 of ordinary reach in the candidate `d186da29` (the semantic hit check omitted the keyword search's own admission rule) and a P2 that the Architect classed as operator-only reach; Section 11 repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names. Review round 3 (2026-12-06) found three P3 overclaims in the text of Section 11 and the trackers, and no runtime defect, in the candidate `87b20881`; Section 12 (the last section) narrows every such claim to what the code does and withdraws the sentences its first paragraph names.
 **Number:** a slice of BF-1015. No new number is allocated.
 **Dependencies:** S1 merged: `read_record`, `_record_path_line` and `_entry_text` in `tools/oracle_query_tool.py`, and the `read_record` offer block in `cognitive/agentic_dispatch.py`.
 **Estimated tests:** 14 new test functions (about 22 cases) in `tests/test_bf1015_s2_cut_notices.py`; after Section 10, 19 functions and 24 cases; after Section 11, 20 functions and 27 cases. Two existing pin tests get edits.
@@ -1712,7 +1712,7 @@ This section applies to the committed candidate `d186da29` (tree `2fa0cb78`). It
 |---|---|---|
 | D1 (R2-F1, P1, ordinary) | Repair, with your proposal amended in one respect. A read that returns a dict is checked against the keyword search's own rule: `record_is_readable(frontmatter, scope=_RECORDS_QUERY_SCOPE, reader_id, reader_department)`. If that rule refuses, the hit is dropped. **Amendment:** a frontmatter that is missing or is not a mapping is also dropped, not kept. A read that returns a non-dict (a test double) keeps the hit with no total. A read that raises still keeps it. | This is the rule the keyword axis applies (`records_store.py:515-521`), and it withholds a non-mapping frontmatter for every reader (`:496-501`); `read_record` refuses one too (`read_record_tool.py:327`). By search, no double on this path returns a dict (11.5), so the amendment drops nothing a test relies on. |
 | D1: the fleet case | Dropping a currently-fleet record at the Oracle's ship scope is right, for the author and the Captain as well (the rule checks the scope level first, `records_store.py:209`). | A fresh index row gives the same answer: the index filter excludes fleet at ship scope (`test_ad1138...:507-516`). The keyword axis refuses it too. This is scope parity, not an access exposure, so the docs do not call it one. |
-| D1: what the docs may claim | On a record's current state, the semantic axis shows nothing that the keyword axis's rule withholds. Every hit kept is also readable by `read_record` (read_entry admits the same reader, and ship-scope admission implies fleet-scope admission). Three exceptions are recorded: a read that raises, a record behind a link, and an agent whose callsign is `captain` (11.8). The "exposure older than S2" sentence stays, narrowed to "except where the read raises". | 11.6 quotes the exact text. |
+| D1: what the docs may claim | Withdrawn in round 3; see 12.0 D5. The docs state the mechanism: `read_entry` as this reader, a mapping frontmatter, and `record_is_readable` at ship scope on that frontmatter. They list the limits in 12.8 and make no parity, `read_record`-reachability or exact-cost claim. | 12.6 gives the exact text. |
 | D2 (R2-F3) | Record, P3, operator-only reach (not ordinary). | No shipped code makes a link inside the records tree. It must be made after indexing. Before S2 the hit was shown the same way, so S2 adds only a pointer, and `read_record` refuses it with S1's policy answer. A complete repair is BF-958 parity on the semantic route; that is its own slice (11.8 item 5). |
 | D3 (R2-F4, P3, regression) | Rename C6 to `test_a_raised_read_keeps_the_hit_without_a_total_and_a_gone_record_is_dropped`, with a docstring naming its three parts (T10). | The name now says what the test pins. |
 | D3 (R2-F5, P3, injected only) | Correct the 10.5 sentence (11.5). | The behaviour is already right; only the text was wrong. |
@@ -1757,6 +1757,8 @@ REPLACE:
     logs a WARNING. A hit with no store or no usable path, or a read that is not a dict (a test double), is kept
     with no total. Otherwise ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed.
 ```
+
+Round 3: E14 (12.1) replaces this docstring. Its clause "so the two axes admit the same records on their current state" is withdrawn.
 
 **E13. The same file: the decision (`:301-304`).**
 
@@ -1987,6 +1989,8 @@ Lines 17 to 19 stay as they are. Line 17 says "shape check", which is accurate.
 
 **PR body sentence:** `A semantic records hit is shown only when read_entry, read now as the same reader, returns it and the keyword search's own rule (record_is_readable at the Oracle's ship scope) admits its current frontmatter; every hit kept is one read_record can read, except a read that raises, a record behind a link inside the records tree, and an agent whose callsign resolves to "captain" (follow-ups).`
 
+Round 3: 12.6 replaces the DECISIONS text and the PR-body sentence above. Their claims that the two axes admit the same records, and that every kept hit is one read_record can read, are withdrawn.
+
 After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
 
 ### 11.7 Neighbouring gaps (D4): pinned or recorded
@@ -1997,7 +2001,7 @@ After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
 | A fleet note at ship scope, author and Captain included | Pinned: C20 (b). The Captain is covered by the same scope-first line. |
 | A frontmatter that is not a mapping, read by the Captain | Pinned: C20 (c). |
 | A same-department reader who is not the author | Pinned: C15 addition (kills M35). |
-| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Holds by construction. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the AND is `read_entry`'s verdict, which equals the keyword axis's stand-in verdict (`:509-514`). No test is added: BF-940 S4 pins `read_entry`. |
+| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Corrected in round 3. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the result is `read_entry`'s verdict. That equals the keyword axis's verdict only when both sides read the block with the same loader. Under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. |
 | A raise inside `record_is_readable` | It never raises on a dict (`effective_classification` and `_author_identity` never raise; `==` on SafeLoader values). Were it to raise, `_query_records` falls back to the keyword axis (`oracle_service.py:1127-1133`), which is fail-closed. |
 | Cost | No new I/O: the frontmatter comes from the same read. |
 | A rewrite between the read and the render | Not a gap: the decision is the state at query time, as on the keyword axis. |
@@ -2027,7 +2031,7 @@ After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
 
 - `read_record`, `records_store.py`, `semantic.py`, the index rows and the filter.
 - The keyword axis.
-- Fusion and its totals (still exactly k extra reads).
+- Fusion and its totals. The semantic axis still reads each row it returns once: at most k reads a query, none when the layer returns no row. Round 2 adds no read.
 - The offer flag and `record_path_accepted`.
 - The notice wording, the 4,000 bound and the pull topic.
 - The rule that a raised read keeps the hit.
@@ -2070,5 +2074,248 @@ CLAIM: no read_entry double that returns a dict reaches the Oracle's semantic pa
 RUN:   Grep "read_entry = AsyncMock|read_entry\.return_value|def read_entry\(" tests/; then
        Grep "OracleService\(|semantic_layer=" over each hit's file
 FOUND: no OracleService or semantic_layer= in any of those files outside test_bf1015_s2 (_ReadCounter wraps the real store)
+HOLDS: yes
+```
+
+---
+
+## Section 12: Round-3 repair (2026-12-06)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (b1015s2r3brake), appended by the orchestrator.
+
+This section applies to the committed candidate `87b20881` (tree `91d478a5`). It changes text only: one docstring, one comment, the contract and the trackers. No executable line changes. Sections 1 to 11 otherwise stand.
+
+It withdraws three kinds of claim wherever they appear:
+- that the two axes admit the same records;
+- that every kept hit is readable by `read_record`;
+- that the semantic axis makes exactly k reads.
+
+One further sentence is read with round 2's rule: 10.0's "so a hit is dropped only when the row is stale or the file is gone". After round 2, a hit is also dropped when the frontmatter `read_entry` loaded is not a mapping, or when `record_is_readable` refuses it (11.0 D1).
+
+### 12.0 Decisions
+
+| Item | Decision | Reason |
+|---|---|---|
+| D5 (the doc rule) | Each doc states the mechanism and no equivalence. A semantic hit is shown only when `read_entry`, as this reader, returns a dict whose frontmatter is a mapping that `record_is_readable` admits at the Oracle's scope (ship) for this reader. No doc says the axes admit the same records, says every kept hit is readable by `read_record`, or gives an exact read count. | The code enforces the mechanism (`oracle_service.py:305-316`). It does not enforce parity: the keyword search loads with `_RECORDS_YAML_LOADER` (`records_store.py:304`), while `read_entry` loads with `yaml.SafeLoader` (`:403`). It does not enforce `read_record` reachability either, because `read_record_tool.py:110` refuses a dot-prefixed part. |
+| D6 (R3-F1, P3) | Correct the claim. The limit is recorded as follow-up 10; no source change. | Since round 1 (F3), the notice names `read_record` only for a path that `record_path_accepted` admits, and C19 holds that predicate equal to `read_record`'s `_record_path`. Such a hit gets the count notice with no pointer. |
+| D7 (R3-F2, P3, injected-only) | Correct the claims and the 11.7 row. The limit is recorded as follow-up 9. | Shown by `test_bf940_s4_unparsed_frontmatter.py:452-472` (L11). The predicate inherits `read_entry`'s loader. The repair neither adds nor removes this difference. |
+| D8 (R3-F3, P3) | Correct 11.9. | `_query_records_semantic` reads only the rows the layer returns, so at most k reads, and none on an empty result. |
+| D9 | Amend follow-up 7 to cover a literal `agent_id == "captain"`. | `oracle_service.py:579-580` returns the unrestricted reader before any resolution. `read_record` resolves the reader and demotes a captain result to the anonymous reader (`read_record_tool.py:273-278`). |
+
+### 12.1 Source edits (SEARCH/REPLACE against `87b20881`; each SEARCH matches once; comments and docstring only)
+
+**E14. `src/probos/cognitive/oracle_service.py`: the `_semantic_hit_body` docstring (`:288-293`).**
+
+SEARCH:
+```python
+    hit: ``(False, None)``. Round 2: so does a read whose frontmatter is not a mapping, or whose current frontmatter
+    the keyword search's own rule refuses (``record_is_readable`` at ``_RECORDS_QUERY_SCOPE`` for this reader; it
+    is stricter than ``read_entry`` for a department record with no department field and for a fleet record), so
+    the two axes admit the same records on their current state. A read that raises keeps the hit with no total and
+    logs a WARNING. A hit with no store or no usable path, or a read that is not a dict (a test double), is kept
+    with no total. Otherwise ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed.
+```
+REPLACE:
+```python
+    hit: ``(False, None)``. Round 2: so does a read whose frontmatter is not a mapping, or whose frontmatter, as
+    ``read_entry`` loaded it, ``record_is_readable`` refuses at ``_RECORDS_QUERY_SCOPE`` for this reader: the rule
+    the keyword search applies to the frontmatter it loads, stricter than ``read_entry`` for a department record
+    with no department field and for a fleet record. Round 3: this does not make the two searches agree where
+    their YAML loaders read a frontmatter differently (BF-940 L11), and a kept hit is not checked against
+    read_record's path rule. A read that raises keeps the hit with no total and logs a WARNING. A hit with no
+    store or no usable path, or a read that is not a dict (a test double), is kept with no total. Otherwise
+    ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed.
+```
+
+**E15. The same file: the comment above the check (`:310-312`).**
+
+SEARCH:
+```python
+    # Round 2 (R2-F1): the keyword search's own admission rule, on the record as it is now, for this reader at the
+    # Oracle's scope (records_store._search_records applies it). It is stricter than read_entry for a department note
+    # with no department field and for a fleet note, and a frontmatter that is not a mapping is withheld there too.
+```
+REPLACE:
+```python
+    # Round 2 (R2-F1): the keyword search's own admission rule, applied to the frontmatter read_entry loaded, for
+    # this reader at the Oracle's scope (records_store._search_records applies it to the frontmatter it loads).
+    # It is stricter than read_entry for a department note with no department field and for a fleet note, and a
+    # frontmatter that is not a mapping is withheld there too.
+```
+
+No other source file changes.
+
+### 12.2 Contract edits (`prompts/bf-1015-s2-cut-notices.md`, against `87b20881`)
+
+**K1. Header, line 4.**
+
+SEARCH:
+```text
+Section 11 (the last section) repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names.
+```
+REPLACE:
+```text
+Section 11 repairs the P1, records the P2, and supersedes the parts of Section 10 that its first paragraph names. Review round 3 (2026-12-06) found three P3 overclaims in the text of Section 11 and the trackers, and no runtime defect, in the candidate `87b20881`; Section 12 (the last section) narrows every such claim to what the code does and withdraws the sentences its first paragraph names.
+```
+
+**K2. 11.0, the D1 docs row (line 1715).**
+
+SEARCH:
+```text
+| D1: what the docs may claim | On a record's current state, the semantic axis shows nothing that the keyword axis's rule withholds. Every hit kept is also readable by `read_record` (read_entry admits the same reader, and ship-scope admission implies fleet-scope admission). Three exceptions are recorded: a read that raises, a record behind a link, and an agent whose callsign is `captain` (11.8). The "exposure older than S2" sentence stays, narrowed to "except where the read raises". | 11.6 quotes the exact text. |
+```
+REPLACE:
+```text
+| D1: what the docs may claim | Withdrawn in round 3; see 12.0 D5. The docs state the mechanism: `read_entry` as this reader, a mapping frontmatter, and `record_is_readable` at ship scope on that frontmatter. They list the limits in 12.8 and make no parity, `read_record`-reachability or exact-cost claim. | 12.6 gives the exact text. |
+```
+
+**K3. A note after E12 (before the E13 heading).**
+
+SEARCH:
+```text
+**E13. The same file: the decision (`:301-304`).**
+```
+REPLACE:
+```text
+Round 3: E14 (12.1) replaces this docstring. Its clause "so the two axes admit the same records on their current state" is withdrawn.
+
+**E13. The same file: the decision (`:301-304`).**
+```
+
+**K4. 11.6, a note after the PR-body sentence.**
+
+SEARCH:
+```text
+After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
+
+### 11.7 Neighbouring gaps (D4): pinned or recorded
+```
+REPLACE:
+```text
+Round 3: 12.6 replaces the DECISIONS text and the PR-body sentence above. Their claims that the two axes admit the same records, and that every kept hit is one read_record can read, are withdrawn.
+
+After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
+
+### 11.7 Neighbouring gaps (D4): pinned or recorded
+```
+
+**K5. 11.7, the unparsed-frontmatter row (line 2000).**
+
+SEARCH:
+```text
+| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Holds by construction. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the AND is `read_entry`'s verdict, which equals the keyword axis's stand-in verdict (`:509-514`). No test is added: BF-940 S4 pins `read_entry`. |
+```
+REPLACE:
+```text
+| An unparsed frontmatter (YAML refuses it, or it nests too deep) | Corrected in round 3. `read_entry` gates on `_unparsed_gate` of the resolved path (`records_store.py:1540-1552`) and returns `{}`. `record_is_readable({})` admits at ship, so the result is `read_entry`'s verdict. That equals the keyword axis's verdict only when both sides read the block with the same loader. Under libyaml (`records_store.py:304`), a block PyYAML refuses but libyaml parses can be withheld by the keyword search and admitted here (BF-940 L11, `tests/test_bf940_s4_unparsed_frontmatter.py:452-472`). Recorded: 12.8 item 9. No test is added. |
+```
+
+**K6. 11.9, the fusion bullet (line 2030).**
+
+SEARCH:
+```text
+- Fusion and its totals (still exactly k extra reads).
+```
+REPLACE:
+```text
+- Fusion and its totals. The semantic axis still reads each row it returns once: at most k reads a query, none when the layer returns no row. Round 2 adds no read.
+```
+
+### 12.3 Tests, B1 and mutation
+
+- No test changes. Grep shows no test that scans the edited docstring or comment text.
+- B1 is unchanged: 20 functions, 27 cases.
+- `oracle_service.py` gets a new sha256. Record it, and confirm with `git diff 87b20881 -- src/probos/cognitive/oracle_service.py` that only docstring and comment lines changed.
+- The campaign of record (M1 to M36) stands with no rerun. The exception is a mutant whose SEARCH anchor includes a line E14 or E15 edits: re-anchor it and rerun that mutant only.
+
+### 12.6 Trackers (substring replacements; each matches once)
+
+**PROGRESS.md, line 4.**
+- `shows a hit only if that reader may read the record now and the keyword search's own rule (record_is_readable at the Oracle's scope) admits the record as it is now, and fusion` becomes `shows a hit only if read_entry, read as that reader, returns the record and record_is_readable (the keyword search's rule, at the Oracle's ship scope) admits the frontmatter that read loaded, and fusion`
+- `naming read_record only when the run's first offer shows it and read_record accepts the path;` becomes `naming read_record only when the run's first offer shows it and read_record's path check accepts the path;`
+
+**PROGRESS.md, line 5.**
+- `A hit whose record is gone, that the reader may no longer read, or that the keyword search's rule now withholds (a department note with no department field from a reader outside it, a fleet note at the Oracle's ship scope, a frontmatter that is not a mapping) is not shown. This ends, except where the read raises, an exposure older than S2: a stale index row, left by a failed best-effort index update, showed text the record's current classification withholds. A record behind a link made inside the records tree after indexing can still be found by the semantic search and named in the notice, and read_record refuses it (a follow-up).`
+
+  becomes
+
+  `A hit is not shown when its record is gone, when read_entry refuses the reader, or when the frontmatter read_entry loaded is not a mapping or record_is_readable refuses it at the Oracle's ship scope (a department note with no department field read from outside it, a fleet note). This narrows an exposure older than S2 (a stale index row, left by a failed best-effort index update, showed text the record's current classification withholds); it does not make the two searches admit the same records. Follow-ups: a read that raises keeps the hit; the keyword search loads frontmatter with libyaml where it is installed and read_entry with PyYAML, so a frontmatter the two read differently can be admitted by one search only (BF-940 L11); a record behind a link made inside the records tree after indexing can be found by the semantic search and named in the notice, and read_record refuses it; an agent whose id or callsign is captain is the Oracle's unrestricted reader but read_record's anonymous one; a kept path that read_record's path check refuses (a dot-prefixed part) gets the count notice and no read_record pointer.`
+
+**DECISIONS.md, line 16 (three substrings).**
+- `or that the keyword search's own rule (record_is_readable at scope ship, for this reader) refuses,` becomes `or whose frontmatter, as read_entry loaded it, the keyword search's own rule (record_is_readable at scope ship, for this reader) refuses,`
+- `The two axes then admit the same records on their current state, and this ends an exposure older than S2 except where the read raises.` becomes `This narrows an exposure older than S2; it does not make the two axes admit the same records.`
+- `A record behind a link inside the records tree is outside this parity (BF-958; a follow-up).` becomes `Recorded limits (round 3 of review; follow-ups): a read that raises keeps the hit; the keyword search loads frontmatter with libyaml where installed and read_entry with PyYAML, so a frontmatter they read differently can be admitted on one axis only (BF-940 L11); a record behind a link inside the records tree (BF-958); an agent whose id or callsign is captain; a kept path that read_record's path check refuses (a dot-prefixed part) gets the count notice without the read_record pointer.`
+
+Lines 17 to 20 stay as they are. In particular, "(at most k reads a query)" on line 16 stays.
+
+**PR body (replaces the 11.6 sentence):** `A semantic records hit is shown only when read_entry, read now as the same reader, returns it and record_is_readable (the keyword search's rule, at the Oracle's ship scope) admits the frontmatter that read loaded. This narrows an exposure older than S2; it is not a promise that the two searches, or read_record, admit the same records. Recorded follow-ups: a read that raises; a frontmatter the libyaml and PyYAML loaders read differently (BF-940 L11); a record behind a link inside the records tree; an agent whose id or callsign is captain; a path read_record's path check refuses, which is shown without the pointer. Cost: at most k reads a query from the semantic axis, one per returned row.`
+
+After the edits, run `scripts/gen_ad_ledger.py` as in Section 9.
+
+### 12.8 Follow-ups (amending 11.8; same consolidated issue)
+
+7. **(Amended.) The `captain` reader (P3, older than S2; reach unverified).**
+   - Defect: the Oracle reads as the unrestricted reader both an agent whose callsign resolves to `captain` and a literal `agent_id == "captain"`. It returns before any resolution (`oracle_service.py:579-580`). `read_record` resolves first and demotes a `captain` result to the anonymous reader (`read_record_tool.py:273-278`). Both Oracle axes can therefore show such a caller records the notice points at and `read_record` refuses.
+   - Smallest repair: demote on the agent-tool path only (`OracleQueryTool`, the way S1 does). `GET /oracle?agent_id=captain` is the Captain's own surface and keeps its reach (`oracle_service.py:85-87`).
+9. **R3-F2: the two YAML loaders (P3, injected-only reach, older than S2 for the keyword/read_entry split).**
+   - Defect: the keyword search loads frontmatter with `_RECORDS_YAML_LOADER`, which is CSafeLoader when libyaml is installed (`records_store.py:304`, `:357-369`). `read_entry` uses `yaml.SafeLoader` (`:403`). A block the two read differently can be admitted on one axis only. Example: in BF-940 L11 (`tests/test_bf940_s4_unparsed_frontmatter.py:452-472`), the directory owner's `read_entry` gives `{}` and is admitted, while the keyword search withholds the note. A stale row can therefore stay visible on the semantic axis.
+   - Not an access exposure beyond `read_entry`'s own decision: that reader can read the record through `read_entry`.
+   - Reach: a hand-edited frontmatter (for example, a tab after a key) on a host with libyaml.
+   - Smallest repair: a public `RecordsStore` method that returns the keyword search's admission verdict for one path, using its loader passes. `_semantic_hit_body` would call it instead of re-deriving the verdict from `read_entry`'s frontmatter. Alternative: settle BF-940's loader choice so the two readers share one loader.
+10. **R3-F1: paths read_record's shape rule refuses (P3; the claim is corrected, the behaviour is as designed in round 1).**
+    - Defect: a hit whose path has a dot-prefixed part (for example `notebooks/Ezri/.note.md`), or any other shape `_record_path` refuses (`read_record_tool.py:107-113`), survives `read_entry` and `record_is_readable`. It is shown with the count notice and no `read_record` pointer, so the agent has no tool to read it whole.
+    - Reach: ordinary if the store writes such a slug. `write_notebook` forms the path from `topic_slug` at `records_store.py:1053`; the orchestrator reports one such note on the vessel.
+    - Smallest repair: decide in one place. Either `write_notebook` refuses a dot-prefixed or otherwise read_record-refused slug at write time, or DD-3 admits a dot-prefixed file name under `notebooks/`. The second is a security-relevant shape change and needs its own review.
+
+### 12.9 What this repair does not change
+
+- Every executable line: `_semantic_hit_body`'s logic, `read_record`, `records_store.py`, `semantic.py`, the keyword axis, fusion, the notice, the offer flag and `record_path_accepted`.
+- The tests, B1, and the mutation results (except a re-anchor under 12.3).
+
+**Builder commands.**
+1. Apply E14 and E15, K1 to K6, and the 12.6 tracker edits.
+2. Run `scripts/gen_ad_ledger.py`.
+3. Run `pytest tests/test_bf1015_s2_cut_notices.py -q -n 0`, as a smoke check that the docstring edit left the module importable.
+4. Run `scripts/check_architecture_principles.py`; it must report `layer-import=0`.
+
+The Builder does not commit.
+
+### Verified Against Codebase (2026-12-06, `87b20881`)
+
+```
+oracle_service.py:283-294   _semantic_hit_body docstring; :288-293 the E14 anchor ("the two axes admit the same records", :291)
+oracle_service.py:305-316   entry None -> drop; non-dict -> keep; non-mapping or record_is_readable refuses -> drop
+oracle_service.py:310-312   the E15 anchor ("on the record as it is now", :310)
+oracle_service.py:85-87     _RECORDS_UNRESTRICTED_READER = "captain"; the Captain's GET /oracle surface
+oracle_service.py:577-580   empty -> anonymous; agent_id == "captain" -> unrestricted, before resolution
+records_store.py:208-225    record_is_readable: scope first; captain/None reader; author; department needs a department
+records_store.py:304        _RECORDS_YAML_LOADER = CSafeLoader if libyaml else SafeLoader
+records_store.py:403        load_frontmatter(block)  # read_entry's reading (yaml.SafeLoader)
+records_store.py:1053       path = f"notebooks/{callsign}/{topic_slug}.md"
+read_record_tool.py:107-113 _record_path refuses "\\", ":", an empty or dot-prefixed part, _archived, non-.md
+read_record_tool.py:273-278 a resolved captain reader -> anonymous
+tests/test_bf940_s4_unparsed_frontmatter.py:452-472  L11: owner's read_entry {} vs keyword search under libyaml
+DECISIONS.md:16             "The two axes then admit the same records ...", "outside this parity (BF-958; a follow-up)."
+PROGRESS.md:4-5             the two sentences 12.6 replaces
+contract :4, :1715, :1741, :1988-1992, :2000, :2030  K1-K6 anchors
+```
+
+### Absence Verified (2026-12-06)
+
+```
+CLAIM: no other S2 source comment or docstring claims parity, reachability or an exact count
+RUN:   Grep "same records|parity|readable by|as it is now|exactly k" over oracle_service, oracle_query_tool,
+       read_record_tool, agentic_dispatch, proactive, cognitive_agent
+FOUND: oracle_service.py:291, :310 (both edited here); cognitive_agent.py:4524 and proactive.py:2197 (unrelated, older)
+HOLDS: yes
+CLAIM: no test scans the edited text
+RUN:   Grep "two axes admit|keyword search's own admission rule|the access decision read_record also applies" tests/
+FOUND: none
+HOLDS: yes
+CLAIM: the contract's remaining parity/count sentences are the ones K2-K6 edit
+RUN:   Grep -i "same records|parity|exactly k|every hit|readable by|k extra|ends an? exposure|by construction" contract
+FOUND: :917, :937 (already withdrawn by Section 11), :929 (read with round 2's rule per 12 preamble), :1715, :1756,
+       :1958 (fresh rows; BF-679 filter parity, true for store-written rows), :1984, :1988, :2000, :2030, plus
+       unrelated hits (:664 always names, :1280/:1288 every hit is read, :1656/:1660 reach)
 HOLDS: yes
 ```
