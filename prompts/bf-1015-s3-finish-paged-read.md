@@ -4,7 +4,7 @@
 **Status:** Ready to build. **Base:** BF-1015 S2's candidate head `d186da29` (S2 is in review; this branch is stacked on it, and the two slices are one batch under the orchestrator's batching rule). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted on main `a59f5781` (S1 merged as PR #2062, tree `949cd798`) for a build after S2 merges; see "Re-verified on the S2 candidate head" at the end. S2 does not touch `web_agents.py`. S2 does touch `agentic_dispatch.py` (an import and one context key, away from the site S3 edits), so S3's `agentic_dispatch.py` citations are listed in their own block under Verified Against Codebase; their line numbers are one higher after S2's import at `:95`.
 **Number:** a slice of BF-1015. No new number is allocated.
 **Dependencies:** BF-889 (paged `read_page`), AD-1208 (tier-1 steps not counted while a DM turn is armed). Neither is changed.
-**Estimated tests:** 11 new test functions (about 14 cases) in `tests/test_bf1015_s3_finish_paged_read.py`. One existing pin test is edited.
+**Estimated tests:** 13 test functions (14 cases; 11 and 12 at round 0) in `tests/test_bf1015_s3_finish_paged_read.py`. One existing pin test is edited.
 
 ---
 
@@ -28,8 +28,9 @@ Ezri's thread shows the same pattern three times (2026-10-30, 11-04 and 11-28). 
 
 1. **The finish rule is stated in the description and in each "more" header.** Asked to read, review, summarise or compare the page, the agent reads on now, in this turn, to the end or to a section that says to stop. It stops sooner only when the part it has read answers the question, and then it says how far it read. It also says how far it read if `read_page` is not among its tools (the AD-869 `[MESH]` path, `cognitive/dm/reply_pipeline.py:117-119`, `:1594-1596`, which has no tool loop).
 2. **A stateless stopping point every 8 sections.** A section that leaves more to read and reaches or crosses a multiple of 64,000 characters (8 x 8,000) gets a new header, `_SECTION_HEADER_STOP`. It says to read no further this turn, to say how far the read went (in sections, from summaries), and to ask whether to read on from the stated offset.
-   - From offset 0, or from any offset a header gave, this is exactly every 8 sections.
-   - From any other start it comes within 8 sections.
+   - From offset 0, or from the offset a stop header gave, the next one is 8 sections on.
+   - From another start, such as a more header's offset on a read that began unaligned, it comes within 8 sections (H3).
+   - On a page the fetch limit cut, the more and stop headers count the text retrieved and say the page goes on past it (Section 10).
    - A later turn that reads on from the stated offset meets its next stopping point 8 sections later. No state is kept.
 3. **Fix 5 is said in every header.** Every section header ends its facts with "Each section comes back as a summary, not as its text." The end header, the fetch-cut end header and the stop header tell the reply to say the page was read "in sections, from summaries". So does the description.
 4. **No loop, executor, config or allowlist change.** AD-1208's `max_total_iterations` and `token_budget` stay the hard backstops.
@@ -76,11 +77,10 @@ DESC = "Fetch a web page by URL and return a summary of its text. A long page is
   - The Done-when page (5 sections) fits with 3 sections to spare.
   - The earlier outline's figure of 200k to 280k tokens for 12 sections left out the s x n(n+1)/2 term, the tool results that are re-sent.
 - **Compaction does not run.** At n = 8 in the high case, the last call's context is about 23,000 + 8 x 1,500 = 35,000 tokens, below `compaction_threshold_tokens: 60000` (`system.yaml:532`).
-- **Outside the budget.** The 8 summariser calls are not counted (`config_models/agentic.py:745-747`). Each sends one section of 8,000 characters (about 2,000 tokens) plus instructions.
-- **Lowest trust (0.5x, 250,000 tokens).**
-  - In the high case the budget binds at n = 8 (261,000).
-  - n = 7 fits: 8 x 23,000 + 28 x 1,500 = 226,000.
-  - The turn then stops with AD-1208's own notice. Recorded, not changed.
+- **Outside the budget.** The page reader's summariser calls are not counted (`config_models/agentic.py:745-747`). Each sends one section of 8,000 characters (about 2,000 tokens) plus instructions. The default fleet declares two page readers (`startup/agent_fleet.py:103`), each subscribed to the bus (`agent_onboarding.py:231`); the round-1 reviewer's default-fleet probe counted 16 summariser `complete()` calls for 8 reads. Those are invocations; provider round trips were not measured.
+- **Lowest trust (0.5x, 250,000 tokens), high case.**
+  - After the 8th call (the request for section 8) the estimate is 226,000 (8 x 23,000 + 28 x 1,500), below the budget, so the 8th read runs.
+  - The 9th call, the reply after the stop header, takes it to 261,000. While the turn is armed, a response with no tool call and non-empty text completes past the budget (`swe_harness/agentic_loop.py:2108-2119`); a response with a tool call pending stops with `token_budget` (`:2115-2127`). Recorded, not changed.
 
 **(c) Fix 5: where it is said.**
 - **Every header** (more, stop, end, fetch-cut end) contains `_SECTION_IS_SUMMARY = "Each section comes back as a summary, not as its text."`.
@@ -117,8 +117,9 @@ _SECTION_CHARS = 8000
 #: Mirrored in the read_page description (cognitive/agentic_dispatch.py); a test holds the two equal.
 _READ_ON_SECTIONS = 8
 #: A section that leaves more to read and reaches or crosses a multiple of this many characters is
-#: a stopping point: every 8 sections from offset 0 or from any offset a header gave, and within 8
-#: sections from any other start. Stateless, so a later turn that reads on meets the next one 8 on.
+#: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
+#: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
+#: start and end (_is_stopping_point).
 _STOP_EVERY_CHARS = _READ_ON_SECTIONS * _SECTION_CHARS
 
 #: Said to the summarising model when it holds one section of a longer text.
@@ -188,7 +189,7 @@ _SECTION_HEADER_END_FETCH_CUT = (
     "in sections, from summaries, and that the page goes on past it.]"
 )
 ```
-Note: adjacent string literals join at parse time, before `+`, so each template is one `str`. Lengths with every field at 9 digits (Builder: H5 measures them; these are the drafter's counts): MORE 488 + 4 x 9 = 524; STOP 409 + 7 x 9 = 472; END 262 + 3 x 9 = 289; FETCH_CUT 374 + 3 x 9 = 401. All are at or under 600.
+Note: adjacent string literals join at parse time, before `+`, so each template is one `str`. H5 formats each header with its fields at 9 digits and checks it is at most 600 characters. Measured in round 1: MORE 523, STOP 472, END 289, FETCH_CUT 402.
 
 ### 1c. The stopping point (`:206-215`)
 
@@ -277,7 +278,7 @@ The joined literal must equal `DESC` (Decision a) character for character. H7 ch
   - `tokens = re.findall(r"P(\d{8})\.", prompt + "\n" + (system_prompt or ""))`.
   - `content = f"SUMMARY P{tokens[0]} to P{tokens[-1]}"`, or `"SUMMARY none"`.
   - So a section from 8,000 is summarised as `SUMMARY P00008000 to P00015990` (the last token starts at 16,000 - 10).
-- `_PageBus(agent)`: `async def broadcast(self, message, **_kw)` appends the message to `self.messages` and returns `[r]` for `r = await agent.handle_intent(message)`, or `[]` when `r` is None. `_MeshIntentTool.invoke` (`agentic_dispatch.py:1652-1665`) calls it.
+- `_PageBus(agent)`: `async def broadcast(self, message, **_kw)` returns `[r]` for `r = await agent.handle_intent(message)`, or `[]` when `r` is None. `_MeshIntentTool.invoke` (`agentic_dispatch.py:1652-1665`) calls it.
 - `_PagingLLM(url, *, mode="whole", start=None)`: the model. It records `requests` and the `calls` it makes (argument dicts). `_HEADER_RE = re.compile(r"\[read_page section: [^\]]*\]")`. On each request:
   - No header in `request.prompt` yet: call `read_page` with `{"url": url}`, plus `"offset": start` when `start` is not None.
   - Otherwise let `last` be the last header match.
@@ -302,13 +303,15 @@ Lengths used below:
 | H2 | `test_from_offset_0_a_stopping_point_falls_every_eight_sections` | A 200,000-character text, walked from offset 0 by `_text_section` / `_section_header` (outcome `FetchOutcome(body="x")`) to the end, 25 sections. The stop header is on exactly the sections ending 64,000, 128,000 and 192,000. The end header is on the 25th (192,000 to 200,000). Every other section has the more header. 21 + 3 + 1 = 25. |
 | H3 | `test_from_any_start_a_stopping_point_comes_within_eight_sections` | For every `start in range(0, 128_001, 500)` (257 starts) on a 300,000-character text: count sections from `start`, following `section.end`, until the first stop header. Let `n` be that count. Then `n == -(-(64_000 - start % 64_000) // 8_000)` and `1 <= n <= 8`. Examples: 0 gives 8; 500 gives 8; 56,000 gives 1; 60,000 gives 1; 64,000 gives 8. Stated once: from a multiple of 64,000 it is exactly 8; nothing is ever more than 8. |
 | H4 | `test_the_end_wins_over_a_stopping_point` | 64,000 characters: the section 56,000 to 64,000 has the **end** header and `_is_stopping_point` is False. 64,001 characters: that section has the stop header with `offset=64000 `, and 64,000 to 64,001 has the end header. 64,000 characters with `FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)`: that section has the fetch-cut header. |
-| H5 | `test_every_header_says_a_section_is_a_summary_and_stays_short` | Each of MORE, STOP, END and FETCH_CUT, formatted with `start=999_991_999, end=999_999_999, total=999_999_999` (9 digits, the most `_OFFSET_RE` allows). Each contains `_SECTION_IS_SUMMARY`, has `_CAPABILITY_GAP_RE.search(...) is None`, and has `len(...) <= 600`. `_MESH_READ_RENDER_MAX_CHARS - 600 >= 900` (1,500 - 600 = 900). STOP, END and FETCH_CUT contain `"in sections, from summaries"`. MORE and STOP contain `"offset=999999999 "` (BF-889's regex needs the space). END and FETCH_CUT contain no `"offset="`. FETCH_CUT does not contain `"reaches the end of the page text"`. |
+| H5 | `test_every_header_says_a_section_is_a_summary_and_stays_short` | Each of MORE, STOP, END, FETCH_CUT, MORE_FETCH_CUT and STOP_FETCH_CUT, formatted with `start=999_991_999, end=999_999_999, total=999_999_999` (9 digits, the most `_OFFSET_RE` allows). Each contains `_SECTION_IS_SUMMARY`, has `_CAPABILITY_GAP_RE.search(...) is None`, and has `len(...) <= 600`. `_MESH_READ_RENDER_MAX_CHARS - 600 >= 900` (1,500 - 600 = 900). STOP, STOP_FETCH_CUT, END and FETCH_CUT contain `"in sections, from summaries"`. MORE, STOP, MORE_FETCH_CUT and STOP_FETCH_CUT contain `"offset=999999999 "` (BF-889's regex needs the space). END and FETCH_CUT contain no `"offset="`. FETCH_CUT does not contain `"reaches the end of the page text"`. |
 | H6 | `test_the_more_and_stop_headers_carry_the_rule` | MORE (fields 0/8000/33000) contains `"Asked to read, review, summarise or compare the page? Then read on now, in this turn, to the end or to a section that says to stop."` and `"Stop sooner only when the part you have read answers the question, and then say how far you read;"` and `"read_page is not among your tools now."`. STOP (56000/64000/100000) contains `"read no further in this turn"`, `"read up to character 64000 of 100000, in sections, from summaries"` and `"ask whether to read on from offset=64000."`. |
 | H7 | `test_the_description_teaches_the_rule_and_matches_the_reader` | The `read_page` spec's description `== DESC`. Drift checks: `f"sections of {_SECTION_CHARS:,} characters"` is in it, and so is `f"at most every {_READ_ON_SECTIONS} sections, {_STOP_EVERY_CHARS:,} characters"`. `_SECTION_IS_SUMMARY[:-1]` and `"in sections, from summaries"` are in it. `_CAPABILITY_GAP_RE.search(DESC) is None`. |
+| H8 | `test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end` | 100,000 characters, `FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)`: 0 to 8,000 gets MORE_FETCH_CUT, 56,000 to 64,000 gets STOP_FETCH_CUT, 96,000 to 100,000 gets END_FETCH_CUT. MORE and STOP cut contain "of 100000 of the text retrieved. " and "The fetch limit cut the source, so the page goes on past it.", and not "of the page text". STOP cut asks to say "read up to character 64000 of the 100000 retrieved, in sections, from summaries, that the page goes on". With `FetchOutcome(body="x")` the 56,000 section gets STOP. |
 | L1 | `test_asked_to_read_a_33000_character_page_the_agent_reads_every_section_in_one_turn` | Premise: `html_to_text(_page(33_000)) == _coded(33_000)`. If it fails, stop and report; do not change the arithmetic. `_run(..., 33_000, _PagingLLM(_URL), **VESSEL)`. The offered `read_page` definition (by `d["function"]["name"]` in `llm.requests[0].tools`) has description `== DESC`. `[c.get("offset") for c in llm.calls] == [None, 8000, 16000, 24000, 32000]`. For k in 1..5, `llm.requests[k].prompt` contains `f"SUMMARY P{8000*(k-1):08d} to P{min(8000*k, 33000) - 10:08d}"`. Headers 1 to 4 that the model saw contain the H6 MORE sentence. The 5th header `== _SECTION_HEADER_END.format(start=32000, end=33000, total=33000)`. `outcome.stopped_reason == "complete"`; `len(llm.requests) == 6` (5 reads + 1 reply); `outcome.iterations == 6` (premise: AD-1190's count equals the requests; if not, report). `outcome.final_text` is that END header. |
 | L2 | `test_read_page_steps_do_not_count_while_the_turn_is_armed` (parametrised `armed` True/False) | `max_iterations=1`, on the 33,000-character page. Armed (`token_budget=500_000, max_total_iterations=50`): `"complete"`, 6 requests, 5 reads. Unarmed: `stopped_reason == "max_iterations"`, 1 request, 1 read. Passes on the base: it is the premise S3's bound rests on (AD-1208). |
 | L3 | `test_a_longer_page_stops_at_the_stopping_point_and_a_later_turn_reads_on` | 100,000 characters. **Run 1** `_PagingLLM(_URL)`, VESSEL: the offsets are `[None, 8000, ..., 56000]` (8 calls). `len(llm.requests) == 9`. `outcome.final_text == _SECTION_HEADER_STOP.format(start=56000, end=64000, total=100000)`. No call has an offset of 64,000 or more. **Run 2** (a new executor run, a new `_PagingLLM(_URL, start=64_000)`, the same agent): the offsets are `[64000, 72000, 80000, 88000, 96000]`, the last header is END for 96,000 to 100,000, `"complete"`, 6 requests. Arithmetic: 100,000 - 64,000 = 36,000 = 4 x 8,000 + 4,000, so 5 sections, ending before the next stopping point at 128,000. |
 | L4 | `test_a_question_answered_by_the_first_section_stops_early` | `_PagingLLM(_URL, mode="part")`, 33,000 characters, VESSEL: 1 read, `"complete"`, 2 requests. `llm.requests[1].prompt` contains `"Stop sooner only when the part you have read answers the question"`. Nothing in the loop forces a second read. |
+| L5 | `test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header` | 100,000 characters, the reader's fetch `truncated=True, total_bytes=2_000_000`, VESSEL: offsets `[None, 8000, ..., 56000]`; headers 1 to 7 equal MORE_FETCH_CUT, header 8 and `final_text` equal STOP_FETCH_CUT for 56,000 to 64,000; `"complete"`, 9 requests. |
 
 L1 to L4 cross the producer-to-model seam with real objects: the real `PageReaderAgent` (perceive, decide, act, header), the real mesh adapter and its description, the real `ToolRegistry`, executor and `AgenticLoop`. Only the fetch, the two LLMs and the bus are stubbed.
 
@@ -317,6 +320,7 @@ L1 to L4 cross the producer-to-model seam with real objects: the real `PageReade
 - H7 fails its equality.
 - L1 fails: the description is not `DESC` (the reads themselves complete).
 - L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).
+- H8 fails at its in-test import. L5 fails its offsets (13 reads).
 - L4 fails: the header lacks the rule.
 - L2 passes (the premise).
 - The edited pin (3.3) fails its equality on the base.
@@ -335,8 +339,13 @@ L1 to L4 cross the producer-to-model seam with real objects: the real `PageReade
 | M8 | STOP asks to read on from `offset={start}` | H6, L3 |
 | M9 | The description put back to BF-889's text | H7, L1 |
 | M10 | The description says "every 10 sections, 80,000 characters" | H7 |
-| M11 | `_section_header` never returns STOP | H2, L3 |
+| M11 | `_is_stopping_point` returns False | H2, L3, L5 |
 | M12 | STOP says "you cannot read further in this turn" | H5 |
+| M13 | `_section_header`'s stop branch returns STOP when `outcome.truncated` | H8, L5 |
+| M14 | `_section_header`'s more branch returns MORE when `outcome.truncated` | H8, L5 |
+| M15 | MORE_FETCH_CUT says "of the page text." for "of the text retrieved." | H8 |
+| M16 | STOP_FETCH_CUT without "that the page goes on, " | H8 |
+| M17 | STOP_FETCH_CUT says "you cannot read further in this turn" | H5 |
 
 ### 3.2 What the new file does not do
 
@@ -376,7 +385,7 @@ d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf889_read_page_sections
   **BF-1015 S3 (<date>), #1904 -- open, slice 3 of 3: an agent asked to read a long web page reads every section in one turn and says it read summaries.**
   - **The change.** read_page's description and its section headers say when to read on: asked to read, review, summarise or compare the page, the agent reads on in the same turn to the end or to a stopping point, and stops sooner only when part of the page answers the question, saying how far it read. Every header says a section is a summary; the end and stop headers ask the reply to say the page was read in sections, from summaries.
   - **The bound.** A stopping point every 8 sections (64,000 characters) from offset 0, stateless; its header asks before reading on and gives the offset. Set against AD-1208's armed turn: 9 of 50 iterations, an estimated 163k-261k tokens of the 500,000 neutral budget.
-  - **Recorded limits.** The model must follow the text; AD-1208's ceilings stay the backstop. A response that requests sections ahead of their headers can pass a stopping point. At the lowest trust the worst case binds near section 8. An unarmed vessel counts each read step (the default max_iterations is 5). The description adds about 110 tokens to every agentic call. read_record and the [MESH] usage hint are unchanged.
+  - **Recorded limits.** The model must follow the text; AD-1208's ceilings stay the backstop. A response that requests sections ahead of their headers can pass a stopping point. At the lowest trust the high-case estimate passes the 250,000 budget on the reply after section 8; AD-1208 completes an armed turn's reply that has text past the budget. An unarmed vessel counts each read step (the default max_iterations is 5). The read_page description grows from 238 to 757 characters, an estimated 130 tokens on each agentic call that offers read_page. read_record and the [MESH] usage hint are unchanged.
   - **Tests.** `tests/test_bf1015_s3_finish_paged_read.py`: the real page reader, mesh adapter, registry and executor read a 33,000-character page in one turn (5 sections), stop a 100,000-character page at 64,000 and read on in a later turn.
   - **Next.** #1904 stays open for the issue's last Done-when line: the Captain repeats the read with Ezri. Contract `prompts/bf-1015-s3-finish-paged-read.md`.
   ```
@@ -548,9 +557,9 @@ HOLDS: to re-check: `git diff <main-before-S2> <new-main> --stat` must not list 
 - **Blind spots.**
   1. *Batched offsets.* The offsets are predictable, so a model may request several sections in one response and pass a stopping point inside it. AD-1208 F-5 bounds concurrency, not count. Recorded. AD-1208's ceilings bound it.
   2. *The [MESH] path* has no tool loop. The more header's "say so too if read_page is not among your tools now" keeps the synthesis from promising a read it cannot make. Its 1,500-character render keeps at least 900 characters for the summary (H5).
-  3. *An unaligned start* meets its stopping point sooner (as few as 1 section, H3). It is never later than 8 sections. Offsets that headers give are aligned.
+  3. *An unaligned start* meets its stopping point within 8 sections (H3; as few as 1). From the offset a stop header gives, the next one is 8 sections on (H3 at 64,000 and 64,500); a more header's offset on a read that began unaligned can meet it sooner (from 8,500: 7, H3).
   4. *Zero-config and unarmed vessels.* DM agentic is off by default, and with it on the default `max_iterations` is 5 with no budget. Each read step counts, so 5 sections use every step and the reply waits for AD-1164's continuation. Not S3's to change.
-  5. *Cost on every agentic call.* The longer description adds about 420 characters (about 110 tokens) to each call that offers `read_page`. Accepted, because it is the rule's only carrier outside the headers.
+  5. *Cost on each agentic call that offers `read_page`.* The description grows from 238 to 757 characters (+519, measured in round 1; an estimated 130 tokens at four characters a token). Accepted, because it is the rule's only carrier outside the headers.
   6. *What discards a correct result.* The AD-1148 bound (6,000 characters) keeps the head of a result, and the header is at the head. The 1,500-character chat render also keeps the head. Neither can cut the rule.
 
 ---
@@ -563,3 +572,461 @@ The contract was drafted on main `a59f5781`. This branch is stacked on BF-1015 S
 - **S2's files.** `git diff --numstat a59f5781 d186da29` lists no path under `src/probos/agents/` and no S3 test file. Its `agentic_dispatch.py` entry is `+5/-0` (the import at `:95` and the context key near `:4254`), so every `agentic_dispatch.py` line citation in this contract is one higher, and the anchor text of Section 2's block is unchanged.
 - **Trackers.** Section 4's tracker edits are applied on the head the batch has when S3 is frozen (S2's final head), because both slices edit `PROGRESS.md`, `DECISIONS.md` and the ledger pair. The S2 head in `PROGRESS.md` line 3 is the one Section 4 says to put the S3 head above.
 
+---
+
+## Section 10: Round-1 repair (2026-12-06)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult b1015s3r1, saved by the orchestrator. Blocks are against committed head `19f5e006`. Section 4's tracker drafts are the round-0 text; the committed trackers take 10.4.
+
+**Decision.** Finding 1: option B (cut variants of the more and stop headers). Findings 2, 3, 4 and 6: text. Finding 5: a test reordering. Finding 7: a deletion.
+
+### 10.1 Source: `src/probos/agents/utility/web_agents.py`
+
+**S1 (finding 2, `:129-131`)**
+SEARCH:
+```python
+#: A section that leaves more to read and reaches or crosses a multiple of this many characters is
+#: a stopping point: every 8 sections from offset 0 or from any offset a header gave, and within 8
+#: sections from any other start. Stateless, so a later turn that reads on meets the next one 8 on.
+```
+REPLACE:
+```python
+#: A section that leaves more to read and reaches or crosses a multiple of this many characters is
+#: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
+#: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
+#: start and end (_is_stopping_point).
+```
+
+**S2 (finding 1, after `:187`)**
+SEARCH:
+```python
+    + " When your reply covers the page, say that you read the retrieved part "
+    "in sections, from summaries, and that the page goes on past it.]"
+)
+
+_OFFSET_RE = re.compile(r"[0-9]{1,9}")
+```
+REPLACE:
+```python
+    + " When your reply covers the page, say that you read the retrieved part "
+    "in sections, from summaries, and that the page goes on past it.]"
+)
+#: BF-1015 S3 round 1 (#1904): on a page the fetch limit cut, ``{total}`` counts the text retrieved.
+#: These two say so, and that the page goes on past it; ``_section_header`` picks them when
+#: ``outcome.truncated``. BF-889's opening up to "of {total} " and the "offset={end} " text are kept.
+_SECTION_HEADER_MORE_FETCH_CUT = (
+    "[read_page section: characters {start} to {end} of {total} of the text "
+    "retrieved. The fetch limit cut the source, so the page goes on past it. "
+    "More follows: call read_page again with the same url and "
+    "offset={end} to read the next section. Asked to read, review, summarise "
+    "or compare the page? Then read on now, in this turn, to the end or to a "
+    "section that says to stop. Stop sooner only when the part you have read "
+    "answers the question, and then say how far you read; say so too if "
+    "read_page is not among your tools now. " + _SECTION_IS_SUMMARY + "]"
+)
+_SECTION_HEADER_STOP_FETCH_CUT = (
+    "[read_page section: characters {start} to {end} of {total} of the text "
+    "retrieved. The fetch limit cut the source, so the page goes on past it. "
+    "More follows: call read_page again with the same url and "
+    "offset={end} to read the next section. This section is a stopping point: "
+    "read no further in this turn. Reply with what you have read, say that you "
+    "read up to character {end} of the {total} retrieved, in sections, from "
+    "summaries, that the page goes on, and ask whether to read on from "
+    "offset={end}. " + _SECTION_IS_SUMMARY + "]"
+)
+
+_OFFSET_RE = re.compile(r"[0-9]{1,9}")
+```
+
+**S3 (finding 1, `:256-259`)**
+SEARCH:
+```python
+    if not section.reaches_end:
+        if _is_stopping_point(section):
+            return _SECTION_HEADER_STOP.format(**fields)
+        return _SECTION_HEADER_MORE.format(**fields)
+```
+REPLACE:
+```python
+    if not section.reaches_end:
+        if _is_stopping_point(section):
+            if outcome.truncated:
+                return _SECTION_HEADER_STOP_FETCH_CUT.format(**fields)
+            return _SECTION_HEADER_STOP.format(**fields)
+        if outcome.truncated:
+            return _SECTION_HEADER_MORE_FETCH_CUT.format(**fields)
+        return _SECTION_HEADER_MORE.format(**fields)
+```
+
+### 10.2 Tests: `tests/test_bf1015_s3_finish_paged_read.py`
+
+**T1 (docstring, `:3-4`).** SEARCH `Section 3. H1-H7 pin` REPLACE `Section 3. H1-H8 pin`; SEARCH `read_page description. L1-L4 cross` REPLACE `read_page description. L1-L5 cross`.
+
+**T2 (docstring, `:6-7`).** SEARCH `so L1-L4 prove the plumbing` REPLACE `so L1-L5 prove the plumbing`.
+
+**T3 (finding 7, `:90-95`)**
+SEARCH:
+```python
+        self._agent = agent
+        self.messages: list[Any] = []
+
+    async def broadcast(self, message: Any, **_kw: Any) -> list[Any]:
+        self.messages.append(message)
+        result = await self._agent.handle_intent(message)
+```
+REPLACE:
+```python
+        self._agent = agent
+
+    async def broadcast(self, message: Any, **_kw: Any) -> list[Any]:
+        result = await self._agent.handle_intent(message)
+```
+
+**T4 (`_reader`, `:139-141`)**
+SEARCH:
+```python
+def _reader(monkeypatch: pytest.MonkeyPatch, n: int) -> PageReaderAgent:
+    """A real PageReaderAgent over an n-character page, summarising each section with ``_SectionSummariser``."""
+    agent = _agent(PageReaderAgent, monkeypatch, FetchOutcome(body=_page(n), status_code=200))
+```
+REPLACE:
+```python
+def _reader(monkeypatch: pytest.MonkeyPatch, n: int, **fetch: Any) -> PageReaderAgent:
+    """A real PageReaderAgent over an n-character page, summarising each section with ``_SectionSummariser``.
+
+    ``fetch`` adds ``FetchOutcome`` fields: L5 passes ``truncated`` and ``total_bytes`` for a page the fetch limit cut.
+    """
+    agent = _agent(PageReaderAgent, monkeypatch, FetchOutcome(body=_page(n), status_code=200, **fetch))
+```
+
+**T5 (H5, `:271-288`)**
+SEARCH:
+```python
+def test_every_header_says_a_section_is_a_summary_and_stays_short() -> None:  # H5
+    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP, _SECTION_IS_SUMMARY
+
+    fields = {"start": 999_991_999, "end": 999_999_999, "total": 999_999_999}  # 9 digits: the most _OFFSET_RE allows
+    more = _SECTION_HEADER_MORE.format(**fields)
+    stop = _SECTION_HEADER_STOP.format(**fields)
+    end = _SECTION_HEADER_END.format(**fields)
+    fetch_cut = _SECTION_HEADER_END_FETCH_CUT.format(**fields)
+
+    for header in (more, stop, end, fetch_cut):
+        assert _SECTION_IS_SUMMARY in header
+        assert _CAPABILITY_GAP_RE.search(header) is None, header
+        assert len(header) <= 600
+    assert _MESH_READ_RENDER_MAX_CHARS - 600 >= 900  # the chat render keeps 900 or more characters of the summary
+    for header in (stop, end, fetch_cut):
+        assert "in sections, from summaries" in header
+    for header in (more, stop):
+        assert "offset=999999999 " in header  # BF-889's regex needs the space after the offset
+```
+REPLACE:
+```python
+def test_every_header_says_a_section_is_a_summary_and_stays_short() -> None:  # H5
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+        _SECTION_IS_SUMMARY,
+    )
+
+    fields = {"start": 999_991_999, "end": 999_999_999, "total": 999_999_999}  # 9 digits: the most _OFFSET_RE allows
+    more = _SECTION_HEADER_MORE.format(**fields)
+    stop = _SECTION_HEADER_STOP.format(**fields)
+    end = _SECTION_HEADER_END.format(**fields)
+    fetch_cut = _SECTION_HEADER_END_FETCH_CUT.format(**fields)
+    more_cut = _SECTION_HEADER_MORE_FETCH_CUT.format(**fields)
+    stop_cut = _SECTION_HEADER_STOP_FETCH_CUT.format(**fields)
+
+    for header in (more, stop, end, fetch_cut, more_cut, stop_cut):
+        assert _SECTION_IS_SUMMARY in header
+        assert _CAPABILITY_GAP_RE.search(header) is None, header
+        assert len(header) <= 600
+    assert _MESH_READ_RENDER_MAX_CHARS - 600 >= 900  # the chat render keeps 900 or more characters of the summary
+    for header in (stop, end, fetch_cut, stop_cut):
+        assert "in sections, from summaries" in header
+    for header in (more, stop, more_cut, stop_cut):
+        assert "offset=999999999 " in header  # BF-889's regex needs the space after the offset
+```
+
+**T6 (finding 5, H7, `:308-315`)**
+SEARCH:
+```python
+def test_the_description_teaches_the_rule_and_matches_the_reader() -> None:  # H7
+    from probos.agents.utility.web_agents import _READ_ON_SECTIONS, _SECTION_IS_SUMMARY, _STOP_EVERY_CHARS
+
+    descriptions = {tool_id: description for tool_id, _intent, _name, description, _schema in _MESH_TOOL_SPECS}
+    description = descriptions["read_page"]
+
+    assert description == DESC
+    assert f"sections of {_SECTION_CHARS:,} characters" in description
+```
+REPLACE:
+```python
+def test_the_description_teaches_the_rule_and_matches_the_reader() -> None:  # H7
+    descriptions = {tool_id: description for tool_id, _intent, _name, description, _schema in _MESH_TOOL_SPECS}
+    description = descriptions["read_page"]
+
+    assert description == DESC
+    # Imported after the equality, so on the base source H7 fails there (round 1).
+    from probos.agents.utility.web_agents import _READ_ON_SECTIONS, _SECTION_IS_SUMMARY, _STOP_EVERY_CHARS
+
+    assert f"sections of {_SECTION_CHARS:,} characters" in description
+```
+
+**T7 (new H8, after H7, `:318-322`)**
+SEARCH:
+```python
+    assert "in sections, from summaries" in description
+    assert _CAPABILITY_GAP_RE.search(DESC) is None
+
+
+# -- L: the producer-to-model seam,
+```
+REPLACE:
+```python
+    assert "in sections, from summaries" in description
+    assert _CAPABILITY_GAP_RE.search(DESC) is None
+
+
+def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -> None:  # H8
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+    )
+
+    text = "x" * 100_000
+    cut = FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)
+
+    more = _section_header(_text_section(text, 0), cut)
+    stop = _section_header(_text_section(text, 56_000), cut)
+    end = _section_header(_text_section(text, 96_000), cut)
+    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
+    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
+    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
+
+    for header in (more, stop):
+        assert "of 100000 of the text retrieved. " in header
+        assert "The fetch limit cut the source, so the page goes on past it." in header
+        assert "of the page text" not in header
+    assert _READ_ON_SENTENCE in more
+    assert "offset=8000 to read the next section" in more
+    assert "stopping point" not in more
+    assert "This section is a stopping point: read no further in this turn." in stop
+    assert (
+        "read up to character 64000 of the 100000 retrieved, in sections, from summaries, "
+        "that the page goes on, and ask whether to read on from offset=64000." in stop
+    )
+
+    plain = FetchOutcome(body="x")
+    assert _section_header(_text_section(text, 56_000), plain) == _SECTION_HEADER_STOP.format(
+        start=56000, end=64000, total=100000
+    )
+
+
+# -- L: the producer-to-model seam,
+```
+
+**T8 (finding 5, L3, `:367-377`)**
+SEARCH:
+```python
+) -> None:  # L3
+    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP
+
+    agent = _reader(monkeypatch, 100_000)  # 100,000 = 12 x 8,000 + 4,000
+
+    # Run 1: the read starts at 0 and the header at 56,000 to 64,000 says to stop.
+    first = _PagingLLM(_URL)
+    outcome = await _run(monkeypatch, store, 100_000, first, agent=agent, **VESSEL)
+
+    assert [c.get("offset") for c in first.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
+    assert len(first.requests) == 9
+```
+REPLACE:
+```python
+) -> None:  # L3
+    agent = _reader(monkeypatch, 100_000)  # 100,000 = 12 x 8,000 + 4,000
+
+    # Run 1: the read starts at 0 and the header at 56,000 to 64,000 says to stop.
+    first = _PagingLLM(_URL)
+    outcome = await _run(monkeypatch, store, 100_000, first, agent=agent, **VESSEL)
+
+    assert [c.get("offset") for c in first.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
+    # Imported after the offsets, so on the base source L3 fails there (round 1).
+    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP
+
+    assert len(first.requests) == 9
+```
+
+**T9 (new L5, end of file, after `:402-403`)**
+SEARCH:
+```python
+    assert len(llm.requests) == 2
+    assert "Stop sooner only when the part you have read answers the question" in llm.requests[1].prompt
+```
+REPLACE:
+```python
+    assert len(llm.requests) == 2
+    assert "Stop sooner only when the part you have read answers the question" in llm.requests[1].prompt
+
+
+async def test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header(
+    monkeypatch: pytest.MonkeyPatch, store: ToolPermissionStore,
+) -> None:  # L5
+    agent = _reader(monkeypatch, 100_000, truncated=True, total_bytes=2_000_000)
+    llm = _PagingLLM(_URL)
+
+    outcome = await _run(monkeypatch, store, 100_000, llm, agent=agent, **VESSEL)
+
+    assert [c.get("offset") for c in llm.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
+    # Imported after the offsets, so on the base source L5 fails there.
+    from probos.agents.utility.web_agents import _SECTION_HEADER_MORE_FETCH_CUT, _SECTION_HEADER_STOP_FETCH_CUT
+
+    assert len(llm.headers) == 8
+    for k, header in enumerate(llm.headers[:7]):
+        assert header == _SECTION_HEADER_MORE_FETCH_CUT.format(start=8000 * k, end=8000 * (k + 1), total=100_000)
+    stop = _SECTION_HEADER_STOP_FETCH_CUT.format(start=56_000, end=64_000, total=100_000)
+    assert llm.headers[7] == stop
+    assert outcome.final_text == stop
+    assert outcome.stopped_reason == "complete"
+    assert len(llm.requests) == 9
+```
+
+The file ends with 13 functions and 14 cases (L2 has two).
+
+### 10.3 Contract text (this file)
+
+**C1 (`:7`).** SEARCH `**Estimated tests:** 11 new test functions (about 14 cases) in` REPLACE `**Estimated tests:** 13 test functions (14 cases; 11 and 12 at round 0) in`.
+
+**C2 (`:31-32`)**
+SEARCH:
+```
+   - From offset 0, or from any offset a header gave, this is exactly every 8 sections.
+   - From any other start it comes within 8 sections.
+```
+REPLACE:
+```
+   - From offset 0, or from the offset a stop header gave, the next one is 8 sections on.
+   - From another start, such as a more header's offset on a read that began unaligned, it comes within 8 sections (H3).
+   - On a page the fetch limit cut, the more and stop headers count the text retrieved and say the page goes on past it (Section 10).
+```
+
+**C3 (finding 4, `:79`)**
+SEARCH: `- **Outside the budget.** The 8 summariser calls are not counted (`config_models/agentic.py:745-747`). Each sends one section of 8,000 characters (about 2,000 tokens) plus instructions.`
+REPLACE: `- **Outside the budget.** The page reader's summariser calls are not counted (`config_models/agentic.py:745-747`). Each sends one section of 8,000 characters (about 2,000 tokens) plus instructions. The default fleet declares two page readers (`startup/agent_fleet.py:103`), each subscribed to the bus (`agent_onboarding.py:231`); the round-1 reviewer's default-fleet probe counted 16 summariser `complete()` calls for 8 reads. Those are invocations; provider round trips were not measured.`
+
+**C4 (finding 3, `:80-83`)**
+SEARCH:
+```
+- **Lowest trust (0.5x, 250,000 tokens).**
+  - In the high case the budget binds at n = 8 (261,000).
+  - n = 7 fits: 8 x 23,000 + 28 x 1,500 = 226,000.
+  - The turn then stops with AD-1208's own notice. Recorded, not changed.
+```
+REPLACE:
+```
+- **Lowest trust (0.5x, 250,000 tokens), high case.**
+  - After the 8th call (the request for section 8) the estimate is 226,000 (8 x 23,000 + 28 x 1,500), below the budget, so the 8th read runs.
+  - The 9th call, the reply after the stop header, takes it to 261,000. While the turn is armed, a response with no tool call and non-empty text completes past the budget (`swe_harness/agentic_loop.py:2108-2119`); a response with a tool call pending stops with `token_budget` (`:2115-2127`). Recorded, not changed.
+```
+
+**C5 (`:119-121`, Section 1a's copy of the comment).** Same SEARCH and REPLACE as S1.
+
+**C6 (finding 6, `:191`)**
+SEARCH: `Lengths with every field at 9 digits (Builder: H5 measures them; these are the drafter's counts): MORE 488 + 4 x 9 = 524; STOP 409 + 7 x 9 = 472; END 262 + 3 x 9 = 289; FETCH_CUT 374 + 3 x 9 = 401. All are at or under 600.`
+REPLACE: `H5 formats each header with its fields at 9 digits and checks it is at most 600 characters. Measured in round 1: MORE 523, STOP 472, END 289, FETCH_CUT 402.`
+
+**C7 (finding 7, `:280`).** SEARCH `` `async def broadcast(self, message, **_kw)` appends the message to `self.messages` and returns `` REPLACE `` `async def broadcast(self, message, **_kw)` returns ``.
+
+**C8 (H5 row, `:305`).** SEARCH `Each of MORE, STOP, END and FETCH_CUT, formatted with` REPLACE `Each of MORE, STOP, END, FETCH_CUT, MORE_FETCH_CUT and STOP_FETCH_CUT, formatted with`. SEARCH `STOP, END and FETCH_CUT contain `"in sections, from summaries"`. MORE and STOP contain` REPLACE `STOP, STOP_FETCH_CUT, END and FETCH_CUT contain `"in sections, from summaries"`. MORE, STOP, MORE_FETCH_CUT and STOP_FETCH_CUT contain`.
+
+**C9 (H8 row, before the L1 row, `:308`).** SEARCH `| L1 | `test_asked_to_read_a_33000_character_page` REPLACE:
+```
+| H8 | `test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end` | 100,000 characters, `FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)`: 0 to 8,000 gets MORE_FETCH_CUT, 56,000 to 64,000 gets STOP_FETCH_CUT, 96,000 to 100,000 gets END_FETCH_CUT. MORE and STOP cut contain "of 100000 of the text retrieved. " and "The fetch limit cut the source, so the page goes on past it.", and not "of the page text". STOP cut asks to say "read up to character 64000 of the 100000 retrieved, in sections, from summaries, that the page goes on". With `FetchOutcome(body="x")` the 56,000 section gets STOP. |
+| L1 | `test_asked_to_read_a_33000_character_page
+```
+
+**C10 (L5 row, after the L4 row, `:311`).** SEARCH `Nothing in the loop forces a second read. |` REPLACE:
+```
+Nothing in the loop forces a second read. |
+| L5 | `test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header` | 100,000 characters, the reader's fetch `truncated=True, total_bytes=2_000_000`, VESSEL: offsets `[None, 8000, ..., 56000]`; headers 1 to 7 equal MORE_FETCH_CUT, header 8 and `final_text` equal STOP_FETCH_CUT for 56,000 to 64,000; `"complete"`, 9 requests. |
+```
+
+**C11 (finding 5, B1, `:319`).** SEARCH `- L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).` REPLACE:
+```
+- L3 fails: there is no stopping point, so run 1 reads 13 sections (100,000 = 12 x 8,000 + 4,000).
+- H8 fails at its in-test import. L5 fails its offsets (13 reads).
+```
+
+**C12 (mutants, `:338-339`).** SEARCH `| M11 | `_section_header` never returns STOP | H2, L3 |` REPLACE `| M11 | `_is_stopping_point` returns False | H2, L3, L5 |`. SEARCH `| M12 | STOP says "you cannot read further in this turn" | H5 |` REPLACE:
+```
+| M12 | STOP says "you cannot read further in this turn" | H5 |
+| M13 | `_section_header`'s stop branch returns STOP when `outcome.truncated` | H8, L5 |
+| M14 | `_section_header`'s more branch returns MORE when `outcome.truncated` | H8, L5 |
+| M15 | MORE_FETCH_CUT says "of the page text." for "of the text retrieved." | H8 |
+| M16 | STOP_FETCH_CUT without "that the page goes on, " | H8 |
+| M17 | STOP_FETCH_CUT says "you cannot read further in this turn" | H5 |
+```
+
+**C13 (`:379`, Section 4's PROGRESS draft).** The two pairs of P2.
+
+**C14 (finding 2, `:551`).** SEARCH `3. *An unaligned start* meets its stopping point sooner (as few as 1 section, H3). It is never later than 8 sections. Offsets that headers give are aligned.` REPLACE `3. *An unaligned start* meets its stopping point within 8 sections (H3; as few as 1). From the offset a stop header gives, the next one is 8 sections on (H3 at 64,000 and 64,500); a more header's offset on a read that began unaligned can meet it sooner (from 8,500: 7, H3).`
+
+**C15 (finding 6, `:553`).** SEARCH `5. *Cost on every agentic call.* The longer description adds about 420 characters (about 110 tokens) to each call that offers `read_page`.` REPLACE `5. *Cost on each agentic call that offers `read_page`.* The description grows from 238 to 757 characters (+519, measured in round 1; an estimated 130 tokens at four characters a token).`
+
+### 10.4 Trackers
+
+**P1 (`PROGRESS.md:4`).** SEARCH `the end and stop headers ask the reply to say the page was read in sections, from summaries.` REPLACE `the end and stop headers ask the reply to say the page was read in sections, from summaries. On a page the fetch limit cut, the more and stop headers count the text retrieved and say the page goes on past it.`
+
+**P2 (`PROGRESS.md:6`).** SEARCH `At the lowest trust the worst case binds near section 8.` REPLACE `At the lowest trust the high-case estimate passes the 250,000 budget on the reply after section 8; AD-1208 completes an armed turn's reply that has text past the budget.` SEARCH `The description adds about 110 tokens to every agentic call.` REPLACE `The read_page description grows from 238 to 757 characters, an estimated 130 tokens on each agentic call that offers read_page.`
+
+**P3 (`PROGRESS.md:7`).** SEARCH `stop a 100,000-character page at 64,000 and read on in a later turn.` REPLACE `stop a 100,000-character page at 64,000 and read on in a later turn, and stop a page the fetch limit cut at 64,000 with that fact in the stop header.`
+
+**D1 (`DECISIONS.md:18`).** SEARCH `- *Fix 5 at the point of use.* The headers and the description say a section is a summary; no standing order is edited.` REPLACE:
+```
+- *Fix 5 at the point of use.* The headers and the description say a section is a summary; no standing order is edited.
+- *A cut page says so before its end.* On a page the fetch limit cut, the more and stop headers count the text retrieved and say the page goes on past it (`_section_header`). The summariser's input carries BF-807's notice (`_with_truncation_notice`); the header is the text that instructs the reply.
+```
+
+Ledger pair: rerun `scripts/gen_ad_ledger.py` (not `--online`) after P1 to P3 and D1; expected diff as in Section 4.
+
+### 10.5 Campaign and checks (after the host frees)
+
+- **Rerun:** M1 to M8, M11 and M12, because `web_agents.py` changes (the line 324 rule), plus M13 to M17. M9 and M10 touch `agentic_dispatch.py`, which is unchanged, so they are not rerun. Record the new campaign of record with the base sha and both source sha256s.
+- **Focused tests:** Section 3.4's two pytest commands.
+- **Figure checks (no pytest):**
+  - `d:/ProbOS/.venv/Scripts/python.exe -c "import probos.agents.utility.web_agents as w; f=dict(start=999991999,end=999999999,total=999999999); print([len(getattr(w,n).format(**f)) for n in ('_SECTION_HEADER_MORE','_SECTION_HEADER_STOP','_SECTION_HEADER_END','_SECTION_HEADER_END_FETCH_CUT','_SECTION_HEADER_MORE_FETCH_CUT','_SECTION_HEADER_STOP_FETCH_CUT')])"`. Expected `[523, 472, 289, 402, 589, 575]`: the first four are the reviewer's measurement, the last two the drafter's count. Above 600 is a hard stop.
+  - `d:/ProbOS/.venv/Scripts/python.exe -c "from probos.cognitive.agentic_dispatch import _MESH_TOOL_SPECS as s; print([len(d) for t,_i,_n,d,_s in s if t=='read_page'])"`. Expected `[757]`. If it differs, the Builder reports the figure and C15 and P2 take it.
+
+| Test | Base source (S2 head; S3 not applied) | Committed `19f5e006` + 10.2 only | Repaired head |
+|---|---|---|---|
+| H5 | ImportError (in-test import) | ImportError (`_SECTION_HEADER_MORE_FETCH_CUT`) | pass |
+| H7 | AssertionError at `description == DESC` | pass | pass |
+| H8 | ImportError | ImportError | pass |
+| L3 | AssertionError at the run-1 offsets (13 reads) | pass | pass |
+| L5 | AssertionError at the offsets (13 reads) | ImportError after the offsets pass | pass |
+| H1-H4, H6, L1, L2 (x2), L4 | as round 0 | pass | pass |
+
+### 10.6 Verified Against Codebase (2026-12-06, head `19f5e006`)
+
+```
+web_agents.py:72      truncated: bool = False
+web_agents.py:129-131 the stopping-point comment (S1)
+web_agents.py:146-149 header prepended: "the summary is model output and may drop the note"
+web_agents.py:180-187 _SECTION_HEADER_END_FETCH_CUT
+web_agents.py:241-248 _is_stopping_point
+web_agents.py:251-262 _section_header; :260 outcome.truncated read on the END branch
+web_agents.py:764,767 _with_truncation_notice into the summariser input; _section_header(section, outcome)
+agentic_loop.py:2108-2127 armed completion past budget / token_budget stop
+agent_fleet.py:103    ("page_reader", "page_reader", 2)
+agent_onboarding.py:231 self._intent_bus.subscribe(
+agentic.py:745-747    "calls, and model calls a tool makes itself (read_page, ..." not counted
+reply_pipeline.py:119,1588-1596 _MESH_READ_RENDER_MAX_CHARS = 1500; render cut
+decomposer.py:52-59   _CAPABILITY_GAP_RE
+test_bf889_read_page_sections.py:468,560,588,627 prefix checks end at "of " / "of 5 "
+test_bf889_read_page_sections.py:499-502,650-655 truncated reads reach END_FETCH_CUT
+test_bf807_truncation_reaches_readers.py: rg '\["result"\]|startswith|More follows' -> no match
+PROGRESS.md:4,6,7; DECISIONS.md:18
+```

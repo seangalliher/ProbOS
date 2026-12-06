@@ -16,6 +16,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Bound in the header, not the loop.* A section that reaches or crosses a multiple of 64,000 characters without reaching the end tells the agent to stop and ask. It is stateless and needs no counter in AD-1208's loop; max_total_iterations and token_budget stay the backstops.
 - *8, not 10 or 12.* tokens(n) = (n+1)B + s n(n+1)/2: the high case for 8 is 261,000 of 500,000; for 10 it is 335,500 and for 12 it is 416,000.
 - *Fix 5 at the point of use.* The headers and the description say a section is a summary; no standing order is edited.
+- *A cut page says so before its end.* On a page the fetch limit cut, the more and stop headers count the text retrieved and say the page goes on past it (`_section_header`). The summariser's input carries BF-807's notice (`_with_truncation_notice`); the header is the text that instructs the reply.
 - *Not changed.* PARALLEL_SAFE_TOOL_IDS, read_record, section size, per-section summaries, the [MESH] usage hint.
 
 ### #1904 S2 -- BF-1015: a cut Ship's Records snippet says so; [READ_NOTEBOOK] reads back 4,000 characters (2026-12-06, #1904)

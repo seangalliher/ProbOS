@@ -1,9 +1,9 @@
 """BF-1015 S3 (#1904): a paged read_page finishes in one turn, with a stopping point every 8 sections.
 
-Contract: prompts/bf-1015-s3-finish-paged-read.md, Section 3. H1-H7 pin the reader's bound, its headers and the
-read_page description. L1-L4 cross the producer-to-model seam with real objects (``PageReaderAgent``, the mesh adapter
+Contract: prompts/bf-1015-s3-finish-paged-read.md, Section 3. H1-H8 pin the reader's bound, its headers and the
+read_page description. L1-L5 cross the producer-to-model seam with real objects (``PageReaderAgent``, the mesh adapter
 and its description, ``ToolRegistry``, ``WorkItemAgenticExecutor``, the agentic loop); only the fetch, the two LLMs and
-the bus are stubbed. The scripted model obeys the text it is shown, so L1-L4 prove the plumbing (the rule reaches the
+the bus are stubbed. The scripted model obeys the text it is shown, so L1-L5 prove the plumbing (the rule reaches the
 model; offsets, iterations), not a model's judgement; that is the live run's. Every name S3 adds is imported inside
 the test that uses it, so the file collects on the base source and each test fails there on its own. L2 is the
 exception: it pins AD-1208's premise (read steps are uncounted while the turn is armed) and passes on both.
@@ -88,10 +88,8 @@ class _PageBus:
 
     def __init__(self, agent: PageReaderAgent) -> None:
         self._agent = agent
-        self.messages: list[Any] = []
 
     async def broadcast(self, message: Any, **_kw: Any) -> list[Any]:
-        self.messages.append(message)
         result = await self._agent.handle_intent(message)
         return [] if result is None else [result]
 
@@ -136,9 +134,12 @@ class _PagingLLM:
         return LLMResponse(content=last, tokens_used=1, content_blocks=[TextBlock(text=last)])
 
 
-def _reader(monkeypatch: pytest.MonkeyPatch, n: int) -> PageReaderAgent:
-    """A real PageReaderAgent over an n-character page, summarising each section with ``_SectionSummariser``."""
-    agent = _agent(PageReaderAgent, monkeypatch, FetchOutcome(body=_page(n), status_code=200))
+def _reader(monkeypatch: pytest.MonkeyPatch, n: int, **fetch: Any) -> PageReaderAgent:
+    """A real PageReaderAgent over an n-character page, summarising each section with ``_SectionSummariser``.
+
+    ``fetch`` adds ``FetchOutcome`` fields: L5 passes ``truncated`` and ``total_bytes`` for a page the fetch limit cut.
+    """
+    agent = _agent(PageReaderAgent, monkeypatch, FetchOutcome(body=_page(n), status_code=200, **fetch))
     agent._llm_client = _SectionSummariser()
     return agent
 
@@ -269,22 +270,29 @@ def test_the_end_wins_over_a_stopping_point() -> None:  # H4
 
 
 def test_every_header_says_a_section_is_a_summary_and_stays_short() -> None:  # H5
-    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP, _SECTION_IS_SUMMARY
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+        _SECTION_IS_SUMMARY,
+    )
 
     fields = {"start": 999_991_999, "end": 999_999_999, "total": 999_999_999}  # 9 digits: the most _OFFSET_RE allows
     more = _SECTION_HEADER_MORE.format(**fields)
     stop = _SECTION_HEADER_STOP.format(**fields)
     end = _SECTION_HEADER_END.format(**fields)
     fetch_cut = _SECTION_HEADER_END_FETCH_CUT.format(**fields)
+    more_cut = _SECTION_HEADER_MORE_FETCH_CUT.format(**fields)
+    stop_cut = _SECTION_HEADER_STOP_FETCH_CUT.format(**fields)
 
-    for header in (more, stop, end, fetch_cut):
+    for header in (more, stop, end, fetch_cut, more_cut, stop_cut):
         assert _SECTION_IS_SUMMARY in header
         assert _CAPABILITY_GAP_RE.search(header) is None, header
         assert len(header) <= 600
     assert _MESH_READ_RENDER_MAX_CHARS - 600 >= 900  # the chat render keeps 900 or more characters of the summary
-    for header in (stop, end, fetch_cut):
+    for header in (stop, end, fetch_cut, stop_cut):
         assert "in sections, from summaries" in header
-    for header in (more, stop):
+    for header in (more, stop, more_cut, stop_cut):
         assert "offset=999999999 " in header  # BF-889's regex needs the space after the offset
     for header in (end, fetch_cut):
         assert "offset=" not in header
@@ -306,17 +314,54 @@ def test_the_more_and_stop_headers_carry_the_rule() -> None:  # H6
 
 
 def test_the_description_teaches_the_rule_and_matches_the_reader() -> None:  # H7
-    from probos.agents.utility.web_agents import _READ_ON_SECTIONS, _SECTION_IS_SUMMARY, _STOP_EVERY_CHARS
-
     descriptions = {tool_id: description for tool_id, _intent, _name, description, _schema in _MESH_TOOL_SPECS}
     description = descriptions["read_page"]
 
     assert description == DESC
+    # Imported after the equality, so on the base source H7 fails there (round 1).
+    from probos.agents.utility.web_agents import _READ_ON_SECTIONS, _SECTION_IS_SUMMARY, _STOP_EVERY_CHARS
+
     assert f"sections of {_SECTION_CHARS:,} characters" in description
     assert f"at most every {_READ_ON_SECTIONS} sections, {_STOP_EVERY_CHARS:,} characters" in description
     assert _SECTION_IS_SUMMARY[:-1] in description
     assert "in sections, from summaries" in description
     assert _CAPABILITY_GAP_RE.search(DESC) is None
+
+
+def test_a_page_the_fetch_limit_cut_counts_the_text_retrieved_before_the_end() -> None:  # H8
+    from probos.agents.utility.web_agents import (
+        _SECTION_HEADER_MORE_FETCH_CUT,
+        _SECTION_HEADER_STOP,
+        _SECTION_HEADER_STOP_FETCH_CUT,
+    )
+
+    text = "x" * 100_000
+    cut = FetchOutcome(body="x", truncated=True, total_bytes=2_000_000)
+
+    more = _section_header(_text_section(text, 0), cut)
+    stop = _section_header(_text_section(text, 56_000), cut)
+    end = _section_header(_text_section(text, 96_000), cut)
+    assert more == _SECTION_HEADER_MORE_FETCH_CUT.format(start=0, end=8000, total=100000)
+    assert stop == _SECTION_HEADER_STOP_FETCH_CUT.format(start=56000, end=64000, total=100000)
+    assert end == _SECTION_HEADER_END_FETCH_CUT.format(start=96000, end=100000, total=100000)
+
+    for header in (more, stop):
+        assert "of 100000 of the text retrieved. " in header
+        assert "The fetch limit cut the source, so the page goes on past it." in header
+        assert "of the page text" not in header
+    assert _READ_ON_SENTENCE in more
+    assert "offset=8000 to read the next section" in more
+    assert "stopping point" not in more
+    assert "This section is a stopping point: read no further in this turn." in stop
+    assert (
+        "read up to character 64000 of the 100000 retrieved, in sections, from summaries, "
+        "that the page goes on, and ask whether to read on from offset=64000." in stop
+    )
+
+    plain = FetchOutcome(body="x")
+    assert _section_header(_text_section(text, 56_000), plain) == _SECTION_HEADER_STOP.format(
+        start=56000, end=64000, total=100000
+    )
 
 
 # -- L: the producer-to-model seam, with the real reader, adapter, registry, executor and loop --------------------
@@ -365,8 +410,6 @@ async def test_read_page_steps_do_not_count_while_the_turn_is_armed(
 async def test_a_longer_page_stops_at_the_stopping_point_and_a_later_turn_reads_on(
     monkeypatch: pytest.MonkeyPatch, store: ToolPermissionStore,
 ) -> None:  # L3
-    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP
-
     agent = _reader(monkeypatch, 100_000)  # 100,000 = 12 x 8,000 + 4,000
 
     # Run 1: the read starts at 0 and the header at 56,000 to 64,000 says to stop.
@@ -374,6 +417,9 @@ async def test_a_longer_page_stops_at_the_stopping_point_and_a_later_turn_reads_
     outcome = await _run(monkeypatch, store, 100_000, first, agent=agent, **VESSEL)
 
     assert [c.get("offset") for c in first.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
+    # Imported after the offsets, so on the base source L3 fails there (round 1).
+    from probos.agents.utility.web_agents import _SECTION_HEADER_STOP
+
     assert len(first.requests) == 9
     assert outcome.final_text == _SECTION_HEADER_STOP.format(start=56000, end=64000, total=100000)
     assert all((c.get("offset") or 0) < 64_000 for c in first.calls)
@@ -401,3 +447,25 @@ async def test_a_question_answered_by_the_first_section_stops_early(
     assert outcome.stopped_reason == "complete"
     assert len(llm.requests) == 2
     assert "Stop sooner only when the part you have read answers the question" in llm.requests[1].prompt
+
+
+async def test_a_long_page_the_fetch_limit_cut_stops_with_the_cut_in_the_header(
+    monkeypatch: pytest.MonkeyPatch, store: ToolPermissionStore,
+) -> None:  # L5
+    agent = _reader(monkeypatch, 100_000, truncated=True, total_bytes=2_000_000)
+    llm = _PagingLLM(_URL)
+
+    outcome = await _run(monkeypatch, store, 100_000, llm, agent=agent, **VESSEL)
+
+    assert [c.get("offset") for c in llm.calls] == [None, 8000, 16000, 24000, 32000, 40000, 48000, 56000]
+    # Imported after the offsets, so on the base source L5 fails there.
+    from probos.agents.utility.web_agents import _SECTION_HEADER_MORE_FETCH_CUT, _SECTION_HEADER_STOP_FETCH_CUT
+
+    assert len(llm.headers) == 8
+    for k, header in enumerate(llm.headers[:7]):
+        assert header == _SECTION_HEADER_MORE_FETCH_CUT.format(start=8000 * k, end=8000 * (k + 1), total=100_000)
+    stop = _SECTION_HEADER_STOP_FETCH_CUT.format(start=56_000, end=64_000, total=100_000)
+    assert llm.headers[7] == stop
+    assert outcome.final_text == stop
+    assert outcome.stopped_reason == "complete"
+    assert len(llm.requests) == 9
