@@ -462,7 +462,8 @@ class TestAlertDelivery:
             SimpleNamespace(author_id="captain", title="[ALERT] Another alert", created_at=later),
             SimpleNamespace(author_id="crew-1", title=title, created_at=later),
         ]
-        stored = [SimpleNamespace(author_id="captain", title=title, created_at=later)] if lookup == "stored" else []
+        # BF-1017 S3 (#1909): the lookup returns the stored thread's id.
+        stored = [SimpleNamespace(id="thread-stored", author_id="captain", title=title, created_at=later)] if lookup == "stored" else []
         ward_room, event_log, notify_fn = _bf1009_ward_room(), MagicMock(spec=EventLog), MagicMock()
         event_log.log = AsyncMock()
         ward_room.create_thread = AsyncMock(side_effect=RuntimeError("the thread-created listener failed"))

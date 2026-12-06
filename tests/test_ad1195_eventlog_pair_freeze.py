@@ -131,7 +131,8 @@ _DYNAMIC_SITES: frozenset[tuple[str, str, str, str]] = frozenset({
     ('src/probos/dream_adapter.py', 'DreamAdapter._event_log_emergent', "'emergent'", 'pattern.pattern_type'),
     ('src/probos/substrate/durable_events.py', 'DurableEventRouter._write', 'ROUTED_CATEGORY', 'record.event'),
     ('src/probos/substrate/durable_events.py', 'DurableEventRouter._write_marker', 'ROUTED_CATEGORY', 'DROP_MARKER_EVENT'),
-    ('src/probos/ward_room_router.py', 'WardRoomRouter.deliver_bridge_alert', "'bridge_alert'", 'alert.alert_type'),
+    # BF-1017 S3 (#1909): the audit row moved with the post into post_bridge_alert; deliver_bridge_alert wraps it.
+    ('src/probos/ward_room_router.py', 'WardRoomRouter.post_bridge_alert', "'bridge_alert'", 'alert.alert_type'),
 })
 
 

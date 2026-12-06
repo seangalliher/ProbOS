@@ -512,16 +512,22 @@ class TestBF117ConvergenceAlertFix:
 
     @pytest.mark.asyncio
     async def test_divergence_bridge_alert_uses_correct_attributes(self):
-        """_emit_divergence_bridge_alert uses public bridge_alerts + ward_room_router."""
+        """_emit_divergence_bridge_alert uses public bridge_alerts + ward_room_router.
+
+        BF-1017 S3 (#1909): it posts through post_bridge_alert and reports the thread to record_divergence_post.
+        """
         loop, rt = _make_loop()
         mock_alert = MagicMock()
         rt.bridge_alerts.check_divergence = MagicMock(return_value=[mock_alert])
+        rt.ward_room_router.post_bridge_alert = AsyncMock(return_value="thread-1")
 
         conv_result = {"topic": "test", "agents": ["a1", "a2"]}
         await loop._emit_divergence_bridge_alert(conv_result)
 
         rt.bridge_alerts.check_divergence.assert_called_once_with(conv_result)
-        rt.ward_room_router.deliver_bridge_alert.assert_called_once_with(mock_alert)
+        rt.ward_room_router.post_bridge_alert.assert_awaited_once_with(mock_alert)
+        rt.bridge_alerts.record_divergence_post.assert_called_once_with(mock_alert, "thread-1")
+        rt.ward_room_router.deliver_bridge_alert.assert_not_called()
 
 
 # ── Integration ──
