@@ -11,7 +11,7 @@
 - **The change.** In `tests/test_ad1328_s1_shell_oracle.py` the `_RELEASED_PROBE` child calls open() in one loop: FileNotFoundError and PermissionError read as not released yet; after a PermissionError the child exits, with the error on stderr, once `_RELEASE_READ_S` (5 s) has passed since its first one; its `wait_s` deadline is unchanged. `_released_probe_command` builds the child's argv.
 - **Why.** On night 1 (2026-12-05) capture pass 1 failed this test: a probe's single open() of the just-published release file raised PermissionError [Errno 13] (TEMP on C:), and the night recorded no map.
 - **Unchanged.** `_publish`, `_abandon`, the test's assertions, probe and round counts, timeouts; no production code.
-- **Tests.** Three new: two Windows-only (a briefly unreadable release, one that stays unreadable), one on every host (a release that never appears).
+- **Tests.** Three new: two Windows-only (a briefly unreadable release, one that stays unreadable), one on every host (a release that never appears). Each carries `process_timing`, so the nightly runs them in its serial pass.
 - **Evidence.** P1 before 31 failed opens in 32,000, after 0 failed opens in 32,000 (2,237 sharing violations absorbed by the retry); P2 control 0 of 8 runs failed (the sitting did not reproduce night 1), proof 0 of 20.
 - **Next.** The next scheduled night's map, recorded on #1968, #2087 and #2088. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
 

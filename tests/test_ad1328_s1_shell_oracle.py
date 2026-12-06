@@ -15,8 +15,8 @@ and, where the row says so, the argv the real shell hands the probe (``live``). 
 * ``test_probes_started_at_once_each_leave_their_record``: probes released at one instant against one log path each
   leave their record (#1820 bf-983 F1: each probe appends to its own ``<log>.<pid>``);
 * the released-probe child (BF-1046, #2088): on Windows, a release path whose open() raises PermissionError reads as
-  not released yet, and one that keeps raising it ends the child after its read argument; on every host, a child
-  whose release never appears ends at its own deadline.
+  not released yet, and one that keeps raising it ends the child after its read argument, or at its own deadline if
+  that comes first; on every host, a child whose release never appears ends at its own deadline.
 
 A live row that fails is a finding for the Architect (the expectations are authored from each shell's documented
 grammar): the failure prints the observed argv lists, and no row is ever edited, xfailed or weakened to make it pass.
@@ -764,14 +764,17 @@ def _spawn_released(
 
 
 @_WINDOWS_ONLY
+@pytest.mark.process_timing(
+    reason="8 real children must be ready within 20 s of their start and exit within 10 s of their release"
+)
 def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): ``_CONCURRENT_PROBES`` children start while a directory stands at the release path. Once every
     ready file exists and ``_UNREADABLE_HOLD_S`` has passed, the test asserts every child is still running, removes the
     directory and publishes the release. Every child exits 0 within ``_PROBE_FINISH_S`` and every probe writes its
     marker. Each child's ``read_s`` is ``_PROBE_WAIT_S``, its ``wait_s``: its ``read_by`` is set after its deadline,
     so a child that meets only refusals exits at that deadline and no shorter read bound applies. On the base source
-    each child exits 1 at its first open() with PermissionError, and a premise assertion names its returncode and
-    stderr."""
+    a child whose first open() comes while the directory stands exits 1 with PermissionError, and the premise
+    assertion names its returncode and stderr."""
     release_file = tmp_path / "barrier" / "release"
     release_file.mkdir(parents=True)
     barrier = release_file.parent
@@ -804,6 +807,9 @@ def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path)
 
 
 @_WINDOWS_ONLY
+@pytest.mark.process_timing(
+    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+)
 def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): one child starts with ``read_s`` 0.5 and ``wait_s`` 20 while a directory stands at the release
     path for the whole test. The child exits within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with
@@ -832,6 +838,9 @@ def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     assert not (tmp_path / "ran.p0").exists(), "the probe ran without a release"
 
 
+@pytest.mark.process_timing(
+    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+)
 def test_a_probe_never_released_ends_by_its_own_deadline(tmp_path: Path) -> None:
     """BF-1046 (#2088), on every host: one child starts with ``wait_s`` 0.5 and no file at the release path. It exits
     within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with "not released within 0.5 s" on stderr, and

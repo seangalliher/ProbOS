@@ -4,7 +4,7 @@
 **Status:** Ready to build from main after the Bridge alert wave merges, in one batch with BF-1045 (#2087): one gate, one PR, its own commit and review. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1046 (#2088), already allocated.
 **Dependencies:** none in code. BF-1045's six files and this item's file are disjoint.
-**Estimated tests:** 3 new test functions in `tests/test_ad1328_s1_shell_oracle.py` (2 Windows-only, 1 on every host); 1 existing test's argv gains one argument.
+**Estimated tests:** 3 new test functions in `tests/test_ad1328_s1_shell_oracle.py` (2 Windows-only, 1 on every host; each marked `process_timing`, D8); 1 existing test's argv gains one argument.
 
 ---
 
@@ -34,6 +34,7 @@ Rejected:
 - **D5, one sleep remains.** T1 sleeps `_UNREADABLE_HOLD_S` (0.5 s) after the last ready file, because the child writes nothing at its first refused `open()`. A child that reaches its `open()` only after the publish still passes. The mutant kills marked "T1" need at least one child to have reached its `open()` within that sleep. T2 also kills each of them, and T2 has no such dependency.
 - **D6.** The child's `import os` is deleted; after D1 nothing in the child uses it.
 - **D7, T1 has no read bound shorter than its deadline.** T1 passes `read_s` = `_PROBE_WAIT_S`, its `wait_s`, so each child's `read_by` is set after its deadline. A T1 child that meets only refusals, for however long the ready files take within `_PROBE_READY_S`, exits at its `wait_s` deadline, the exit a round-test child that is never released takes. T2 pins the read bound (0.5 s).
+- **D8, the three tests are marked `process_timing` (review round 1, 2026-12-06; from the reviewer's P2, no design choice: the repo's standard names the case).** Each waits on real children inside a wall-clock bound (ready within `_PROBE_READY_S`, exit within `_PROBE_FINISH_S`), which is the case the marker names (`pyproject.toml` markers; Testing Standards, BF-1030). The mark carries a literal `reason=`, as `tests/test_bf1030_process_timing_marker.py` requires. The AD-1391 nightly's wrapper and its capture run marked tests in a serial pass; a per-change gate and CI run them in place. The existing test keeps no mark: its body is unchanged here.
 
 ## Section 1: `tests/test_ad1328_s1_shell_oracle.py`
 
@@ -51,8 +52,8 @@ REPLACE:
 * ``test_probes_started_at_once_each_leave_their_record``: probes released at one instant against one log path each
   leave their record (#1820 bf-983 F1: each probe appends to its own ``<log>.<pid>``);
 * the released-probe child (BF-1046, #2088): on Windows, a release path whose open() raises PermissionError reads as
-  not released yet, and one that keeps raising it ends the child after its read argument; on every host, a child
-  whose release never appears ends at its own deadline.
+  not released yet, and one that keeps raising it ends the child after its read argument, or at its own deadline if
+  that comes first; on every host, a child whose release never appears ends at its own deadline.
 ```
 
 ### 1b. The comment above `_RELEASED_PROBE` (approximately :543-544)
@@ -246,14 +247,17 @@ def _spawn_released(
 
 
 @_WINDOWS_ONLY
+@pytest.mark.process_timing(
+    reason="8 real children must be ready within 20 s of their start and exit within 10 s of their release"
+)
 def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): ``_CONCURRENT_PROBES`` children start while a directory stands at the release path. Once every
     ready file exists and ``_UNREADABLE_HOLD_S`` has passed, the test asserts every child is still running, removes the
     directory and publishes the release. Every child exits 0 within ``_PROBE_FINISH_S`` and every probe writes its
     marker. Each child's ``read_s`` is ``_PROBE_WAIT_S``, its ``wait_s``: its ``read_by`` is set after its deadline,
     so a child that meets only refusals exits at that deadline and no shorter read bound applies. On the base source
-    each child exits 1 at its first open() with PermissionError, and a premise assertion names its returncode and
-    stderr."""
+    a child whose first open() comes while the directory stands exits 1 with PermissionError, and the premise
+    assertion names its returncode and stderr."""
     release_file = tmp_path / "barrier" / "release"
     release_file.mkdir(parents=True)
     barrier = release_file.parent
@@ -286,6 +290,9 @@ def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path)
 
 
 @_WINDOWS_ONLY
+@pytest.mark.process_timing(
+    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+)
 def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): one child starts with ``read_s`` 0.5 and ``wait_s`` 20 while a directory stands at the release
     path for the whole test. The child exits within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with
@@ -314,6 +321,9 @@ def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     assert not (tmp_path / "ran.p0").exists(), "the probe ran without a release"
 
 
+@pytest.mark.process_timing(
+    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+)
 def test_a_probe_never_released_ends_by_its_own_deadline(tmp_path: Path) -> None:
     """BF-1046 (#2088), on every host: one child starts with ``wait_s`` 0.5 and no file at the release path. It exits
     within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with "not released within 0.5 s" on stderr, and
@@ -534,7 +544,7 @@ except Exception as exc:  # recorded: pythonw.exe keeps no traceback
   - **The change.** In `tests/test_ad1328_s1_shell_oracle.py` the `_RELEASED_PROBE` child calls open() in one loop: FileNotFoundError and PermissionError read as not released yet; after a PermissionError the child exits, with the error on stderr, once `_RELEASE_READ_S` (5 s) has passed since its first one; its `wait_s` deadline is unchanged. `_released_probe_command` builds the child's argv.
   - **Why.** On night 1 (2026-12-05) capture pass 1 failed this test: a probe's single open() of the just-published release file raised PermissionError [Errno 13] (TEMP on C:), and the night recorded no map.
   - **Unchanged.** `_publish`, `_abandon`, the test's assertions, probe and round counts, timeouts; no production code.
-  - **Tests.** Three new: two Windows-only (a briefly unreadable release, one that stays unreadable), one on every host (a release that never appears).
+  - **Tests.** Three new: two Windows-only (a briefly unreadable release, one that stays unreadable), one on every host (a release that never appears). Each carries `process_timing`, so the nightly runs them in its serial pass.
   - **Evidence.** P1 <before line>, <after line>; P2 control <n of 8>, proof <n of 20>.
   - **Next.** The next scheduled night's map, recorded on #1968, #2087 and #2088. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
   ```
@@ -545,6 +555,7 @@ except Exception as exc:  # recorded: pythonw.exe keeps no traceback
   - *Scope.* `tests/test_ad1328_s1_shell_oracle.py` only: the `_RELEASED_PROBE` child's wait and read, `_RELEASE_READ_S`, `_released_probe_command`, three tests. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
   - *D1.* The child's open() is its wait: FileNotFoundError and PermissionError read as not released yet. After a PermissionError the child exits once `_RELEASE_READ_S` has passed since its first one; after either, once `wait_s` has passed.
   - *D2.* The retry runs on every platform: open() reported night 1's error with errno 13 and no winerror, so the child does not filter on winerror.
+  - *D8.* The three new tests carry `process_timing` (each waits on real children inside a wall-clock bound; BF-1030): the nightly's wrapper and capture run them in the serial pass.
   - *Rejected.* Moving the nightly's TEMP to another volume; folding this into BF-1045; retrying the parent's os.replace (night 1's error is the child's).
   - *Reversal.* Revert the commit.
   ```
@@ -557,7 +568,7 @@ except Exception as exc:  # recorded: pythonw.exe keeps no traceback
 ## What This Does NOT Change
 
 - Production code, `scripts/`, docs, the oracle JSON and the argv probe at `_PROBE_PATH`.
-- `_publish`, `_abandon`, `_probe_stderr`, the existing test's body except its argv (1f), its assertions, `_CONCURRENT_PROBES`, `_CONCURRENT_ROUNDS`, and every `_PROBE_*` timeout.
+- `_publish`, `_abandon`, `_probe_stderr`, the existing test's body except its argv (1f), its assertions and its lack of a `process_timing` mark, `_CONCURRENT_PROBES`, `_CONCURRENT_ROUNDS`, and every `_PROBE_*` timeout.
 - The nightly's TEMP, the capture, BF-1045's files, `docs/development/gate-flake-record.json`.
 
 ## Acceptance Criteria
@@ -566,8 +577,9 @@ except Exception as exc:  # recorded: pythonw.exe keeps no traceback
 2. B1 on Windows: 2 failed (T1, T2) and 2 passed (T3, E). After the edit, the 2.3 commands pass.
 3. M1 to M8 are each killed by the tests named in 2.2 on Windows.
 4. P1: `after` shows `failed 0` with the sitting discriminating (2.4). P2: the proof shows 0 non-zero runs in 20. Both are recorded on #2088 and in the PR before the merge.
-5. The next scheduled night after the merge records a map, recorded on #1968, #2087 and #2088.
-6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
+5. T1, T2 and T3 each carry `@pytest.mark.process_timing(reason=...)` with a literal reason (D8): `tests/test_bf1030_process_timing_marker.py` passes, and `-m process_timing` collects exactly these three tests of the file.
+6. The next scheduled night after the merge records a map, recorded on #1968, #2087 and #2088.
+7. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## Verified Against Codebase (2026-12-06, HEAD `3c9766dd`, clean)
 
@@ -609,7 +621,7 @@ CLAIM: no other test opens a file once after an exists-poll in the same shape
 RUN:   Grep "release_file|while not os\.path\.exists\(" tests/
 FOUND: test_ad1378_s0_host_client.py:179 and test_ad1137_quickstart_chain.py:52, both poll existence and open nothing after
 HOLDS: yes
-CLAIM: the test file carries no process_timing marker (the node runs in capture pass 1)
+CLAIM: at the base, the test file carries no process_timing marker (the existing node runs in capture pass 1; D8 marks the three new tests)
 RUN:   Grep "process_timing" tests/test_ad1328_s1_shell_oracle.py
 FOUND: no match
 HOLDS: yes
@@ -625,13 +637,16 @@ HOLDS: yes
 - The Bridge alert wave's merge leaves the file unchanged (`git diff 3c9766dd <base> -- tests/test_ad1328_s1_shell_oracle.py` is empty).
 - The PROGRESS head line and the DECISIONS first `### ` heading at the base (after BF-1045's entries if those come first).
 - After the edit: `Grep "sys.argv\[1:7\]"` gives two matches (the child's unpacking and the helper's docstring), and `Grep "_released_probe_command\("` gives 3 matches: 1 def, 2 calls (block 1f and `_spawn_released`).
+- After the edit: `Grep "process_timing"` in the test file gives 3 matches, each followed by a literal `reason=` (D8), and `pytest --collect-only -q -m process_timing tests/test_ad1328_s1_shell_oracle.py` lists T1, T2 and T3 only.
 
 **Rechecked by the orchestrator (2026-12-06, at main a4c1a012, then on the committed test at 58f7dc96).** The seven blocks apply once each. B1 (blocks 1a, 1b and 1d to 1g, not 1c; a scratch copy of the base): T1 and T2 fail with the reasons of table 2.1 (the probe's traceback is night 1's: `File "<string>", line 13, in <module>` and `PermissionError: [Errno 13]`), T3 and E pass. Control (all seven blocks): 4 passed. Each of M1 to M8 is killed by the tests named for it, on the oracle emit and on the committed blob. The whole test file: 129 passed, 54 skipped (the POSIX live rows). P1 (one sitting, `python.exe`, scratch on C:): before, 31 failed opens in 32,000; after, 0 failed opens in 32,000 and 2,237 sharing violations absorbed by the retry. P2: the harness of 2.6 as first drafted did not write the coverage rc file, so its runs ended at once; with the correction, 8 runs at base main and 20 at the build head all passed. The control did not reproduce night 1 in that sitting, so P2 is recorded as a smoke run of the node under pythonw.exe in the capture's environment; P1 and the two Windows tests are the figures that discriminate.
+
+**Review round 1 (2026-12-06, `gpt-6.1-sol` on the committed head d4079649; NOT READY, three findings, each reproduced by the orchestrator and repaired).** F1 (P2, ordinary reach): the three new tests wait on real children inside wall-clock bounds (ready within 20 s, exit within 10 s) and carried no `process_timing` mark, which the standard asks for (D8; marks in block 1g; the nightly's wrapper and capture then run them in the serial pass). `pytest --collect-only -m process_timing` on the file lists these three tests (3 of 183) and `-m "not process_timing"` the other 180, among them the existing test; `tests/test_bf1030_process_timing_marker.py` passes (11); `-m process_timing` runs the three green (3 passed). F2 (P3, ordinary reach): two statements lacked their condition and are qualified in blocks 1a and 1g: the module docstring's "ends the child after its read argument" (or at its own deadline if that comes first), and the first Windows test's base-source sentence (a child whose first open() comes while the directory stands). F3 (P3, size): "and costs nothing on POSIX" in Prior Art was an unmeasured claim and is deleted. The repair was applied from the amended blocks (a script applies the contract's pairs to main and writes the emit; the worktree file equals it byte for byte) and re-ran: B1 2 failed and 2 passed with no mismatch, control 4 passed, anchors 0 bad, M1 to M8 each killed, the whole file 129 passed and 54 skipped.
 
 ## Prior Art and Blind Spots
 
 - **uv** retries a rename on EACCES/EPERM for a bounded time, citing antivirus locks. We adapt the bounded, time-based retry to the reader's `open()`. https://git.joshthomas.dev/mirrors/uv/src/commit/03f8808d11dd7acec91c83b0cc76dcdb5f4a3f33/crates/uv-fs
-- **mypy** discussed a retry wrapper on Windows only (https://github.com/python/mypy/issues/3215). We reject the platform filter (D2): the retry is bounded and costs nothing on POSIX.
+- **mypy** discussed a retry wrapper on Windows only (https://github.com/python/mypy/issues/3215). We reject the platform filter (D2): the retry is bounded.
 - **CPython issue46003** (`os.replace` is not cross-platform; a replace is refused while the target is open) records the same family on the writer's side. https://www.python.org/pipermail/new-bugs-announce/2021-December/044766.html
 - `docs/research/reference-projects.md` has no row for this plumbing (date used 2026-12-06). No overdue row was examined.
 - **Blind spot, considered and deferred:** the parent's `_publish` (`os.replace`), `_abandon`'s abort publish and T1's `rmdir` can meet the same holder and raise PermissionError in the parent. Night 1 shows only the child's error.

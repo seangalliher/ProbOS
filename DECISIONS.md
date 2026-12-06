@@ -25,6 +25,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - *Scope.* `tests/test_ad1328_s1_shell_oracle.py` only: the `_RELEASED_PROBE` child's wait and read, `_RELEASE_READ_S`, `_released_probe_command`, three tests. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
 - *D1.* The child's open() is its wait: FileNotFoundError and PermissionError read as not released yet. After a PermissionError the child exits once `_RELEASE_READ_S` has passed since its first one; after either, once `wait_s` has passed.
 - *D2.* The retry runs on every platform: open() reported night 1's error with errno 13 and no winerror, so the child does not filter on winerror.
+- *D8.* The three new tests carry `process_timing` (each waits on real children inside a wall-clock bound; BF-1030): the nightly's wrapper and capture run them in the serial pass.
 - *Rejected.* Moving the nightly's TEMP to another volume; folding this into BF-1045; retrying the parent's os.replace (night 1's error is the child's).
 - *Reversal.* Revert the commit.
 
