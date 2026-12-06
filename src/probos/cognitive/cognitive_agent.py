@@ -6303,6 +6303,9 @@ class CognitiveAgent(BaseAgent):
         else:
             observation["_formatted_memories"] = ""
 
+        # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
+        # and an injected executor whose execute() predates seed_results still runs it.
+        seed_kwargs = {"seed_results": seed_results} if seed_results else {}
         try:
             results = await self._sub_task_executor.execute(
                 chain,
@@ -6312,7 +6315,7 @@ class CognitiveAgent(BaseAgent):
                 intent=observation.get("intent", ""),
                 intent_id=observation.get("intent_id", ""),
                 journal=self._cognitive_journal,
-                seed_results=seed_results,
+                **seed_kwargs,
             )
         except Exception as exc:
             import asyncio as _asyncio

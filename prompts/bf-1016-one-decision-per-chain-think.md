@@ -4,7 +4,7 @@
 **Status:** Ready to build. **Base:** main `686be13b` (BF-1015 S3 merged). **Branch:** `feat/bf-1016-one-decision-20261206`.
 **Number:** BF-1016 (#1907). No new number is allocated.
 **Dependencies:** AD-643a (#283) routing, AD-632h `depends_on` scheduling, BF-934 S1 to S3 (the billet and the ledger), AD-1270 (the phase refresh). None is changed in contract.
-**Estimated tests:** 12 test functions (13 cases) in `tests/test_bf1016_one_decision_per_think.py`; five assertions edited in `tests/test_ad1270_boot_camp_repair_a1.py`; one keyword added to `tests/bf934_world.py`'s `crew()`.
+**Estimated tests:** 13 test functions (14 cases; A6 added in Section 6.1) in `tests/test_bf1016_one_decision_per_think.py`; five assertions edited in `tests/test_ad1270_boot_camp_repair_a1.py`; one keyword added to `tests/bf934_world.py`'s `crew()`.
 
 ---
 
@@ -30,7 +30,7 @@ On the communication path, a think runs QUERY and ANALYZE twice and the ledger s
 3. A seed whose name equals a step name, or appears in a step's `depends_on`, raises `SubTaskChainError`. It does so before any handler runs, before `chain_id` and outside the try/finally that emits the event.
 4. The semaphore is acquired once per `execute`, as today. The oracle and Ward Room lookups call `execute` between the phases (`cognitive_agent.py:5955`, `:6018`), so the two phases do not share one acquisition.
 5. In `cognitive_agent.py`:
-   - `_execute_sub_task_chain(self, chain, observation, *, seed_results=())` passes the seeds to `execute`.
+   - `_execute_sub_task_chain(self, chain, observation, *, seed_results=())` passes the seeds to `execute`, and passes the keyword only when there are seeds (Section 6.1).
    - `_composition_brief` reads `[*seed_results, *results]`.
    - `chain_steps` in the decision dict, and in the BF-206 suppressed branch, is `len(chain.steps) + len(seed_results)`.
    - Phase 2a builds `execute_chain` from `execute_steps`, with `full_chain`'s timeout, fallback and source, and passes `seed_results=triage_results`.
@@ -47,7 +47,7 @@ On the communication path, a think runs QUERY and ANALYZE twice and the ledger s
 ## 3. Decisions
 
 - **(a) Seeds come first, in the caller's order.** The handlers search `prior_results` in two ways. Some take the latest match (`reversed(...)`, `compose.py:44`, `:62`; `evaluate.py:46`, `:54`). Others take the first match (`analyze.py:84-92`, `compose.py:458-467`). With seeds first, both kinds find the same results they find on the base, where triage's QUERY and ANALYZE are the first two results of the full chain.
-- **(b) `chain_steps` counts the seeds.** The decision dict feeds the episode's `_chain_metadata` (`cognitive_agent.py:8010-8015`, read at `:12896`). A routed think keeps 5 there, as today. Direct calls pass no seeds, so their count is unchanged (`tests/test_ad632g_cognitive_jit_integration.py:272`).
+- **(b) `chain_steps` counts the seeds.** A routed think's decision dict and `observation["_chain_metadata"]` keep 5, as today. No episode carries the chain fields for a routed think, before or after S1 (Section 6.2). Direct calls pass no seeds, so their count is unchanged (`tests/test_ad632g_cognitive_jit_integration.py:272`).
 - **(c) The concatenation branch** (`cognitive_agent.py:6369-6376`) keeps reading the chain's own results. COMPOSE is a required step (`SubTaskSpec.required` defaults to True, `sub_task.py:81`). A failed required step raises (`sub_task.py:735-738`), so a completed phase-2 chain holds a successful COMPOSE.
 - **(d) A clash raises.** `_execute_sub_task_chain` catches `SubTaskError` and returns None (`cognitive_agent.py:6310-6323`), so the think takes the single call. `_build_chain_for_intent`'s names do not clash today (`:6095-6157`).
 - **(e) Lookups between the phases.** `_oracle_context` and `_ward_room_lookup_context` are written after triage (`:5975`, `:6034`). Compose renders both itself (`compose.py:500`, `:510`). Today the second thread-analysis ANALYZE also rendered `_oracle_context` (`analyze.py:133`). After S1 the composition brief comes from the triage ANALYZE, which ran before the lookup. Accepted: the lookup text still reaches compose.
@@ -325,6 +325,8 @@ REPLACE:
         except Exception as exc:
             import asyncio as _asyncio
 ```
+
+(Block 2.4's REPLACE is superseded by Block 6.1: the keyword goes only with seeds.)
 
 Block 2.5 (BF-206 branch, approx. `:6346-6348`)
 
@@ -689,7 +691,8 @@ Builder rules:
   - *Supersedes AD-643a DD-2* ("Triage re-executes on full chain path"). The DD-2 row stays as written; this log is append-only.
   - *Seeds are not steps.* Handlers see them first; they are not run, journalled, traced, published or counted, satisfy no depends_on, and a name clash raises before any step.
   - *Not a cache.* BF-934 S1's G1 rejected reusing the triage's ANALYZE as "a new cache in every chain". Seeds are an argument of one call; nothing is stored.
-  - *chain_steps counts the seeds,* so a routed think's episode metadata keeps 5.
+  - *chain_steps counts the seeds,* so a routed think's decision dict and observation["_chain_metadata"] keep 5. No episode carries the chain fields for a routed think, before or after S1 (Section 6.2).
+  - *An unseeded call is the base call.* (Section 6.1.)
   - *Two corrections to the issue text* (recorded here and in the PR body; the issue body is not edited). (1) The issue says the second ANALYZE ran "with the triggered skills loaded". ANALYZE reads no _augmentation_skill_instructions (its readers are compose.py:378 and reflect.py:108, :196, :278), so the skills did not steer it; the two decisions differ by model variance and by lookup text written between the phases (analyze.py:133 renders _oracle_context). (2) The second ANALYZE was named before the ledger was built: BF-934 S1's G1 recorded compose's billet reading it.
   - *Not changed.* The no-decision path's full chain, the silent path, the single call, external chains, the re-reflect, record_declared, skill loading, compose.py.
   ```
@@ -697,6 +700,91 @@ Builder rules:
 - **roadmap.md:** no row. The Bug Tracker table lists open bugs left deliberately unrepaired (`roadmap.md:1139-1144`); the issue is the tracker.
 - **Ledger pair:** `scripts/gen_ad_ledger.py` (not `--online`). Expected: `ad-ledger-snapshot.json` changes its `git` header; `open-ads-report.md` gains a BF-1016 allocated-open row (it has no BF-1016 row at this head); no other row changes state.
 - **Commit subject** (the orchestrator commits): `#1907 S1: a routed chain think decides once; phase 2 runs on the triage's results`. **PR title:** the same. The PR body says `Refs #1907` and lists the tests changed knowingly (Section 4.2).
+
+## Section 6: round 1 repair (2026-12-06, review of `64e41230`)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (bf1016s1r1), saved by the orchestrator.
+
+Round 1's first reviewer found two defects in C1 (`64e41230`); each is one item below. Findings from a later reviewer in this round go in 6.3, 6.4 and so on. Their mutants continue from M16. Line numbers are at `64e41230`.
+
+### 6.1 Finding 1 (P2): an unseeded call passed `seed_results` to every executor
+
+- **Defect.** `_execute_sub_task_chain` passed `seed_results=seed_results` to `execute` on every call (`cognitive_agent.py:6315`). An executor whose `execute` has the base signature raised TypeError on an unseeded call: the external chain (`:3936`) or the no-decision fallback (`:6585`). `:6317` caught it and the chain fell to the single call. Acceptance criterion 3 was false for such an executor.
+- **Reach.** Injected only. ProbOS installs `SubTaskExecutor` (`startup/finalize.py:6307`, set at `:6344`), whose `execute` takes the keyword (`sub_task.py:299`).
+- **Repair.** The keyword goes to `execute` only with seeds, so an unseeded call is the base call byte for byte. Rejected options:
+  - catching the TypeError and calling again: it also catches one raised inside a handler and runs the chain twice;
+  - inspecting the signature in `set_sub_task_executor`: more code for an injected-only reach;
+  - recording it as a limit: criterion 3 would stay false.
+- **Recorded limit.** An executor without the keyword cannot serve phase 2a. The seeded call raises, `:6317` logs it at error level and the think takes the single call. Running the full chain again would bring back the second decision S1 removes. This is not pinned by a test.
+
+Block 6.1 (`cognitive_agent.py`, the `execute` call in `_execute_sub_task_chain`):
+
+SEARCH:
+```
+        try:
+            results = await self._sub_task_executor.execute(
+                chain,
+                observation,
+                agent_id=self.id,
+                agent_type=self.agent_type,
+                intent=observation.get("intent", ""),
+                intent_id=observation.get("intent_id", ""),
+                journal=self._cognitive_journal,
+                seed_results=seed_results,
+            )
+```
+REPLACE:
+```
+        # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
+        # and an injected executor whose execute() predates seed_results still runs it.
+        seed_kwargs = {"seed_results": seed_results} if seed_results else {}
+        try:
+            results = await self._sub_task_executor.execute(
+                chain,
+                observation,
+                agent_id=self.id,
+                agent_type=self.agent_type,
+                intent=observation.get("intent", ""),
+                intent_id=observation.get("intent_id", ""),
+                journal=self._cognitive_journal,
+                **seed_kwargs,
+            )
+```
+
+**Test.** A6, `TestOneDecisionPerThink::test_an_executor_without_seed_results_still_runs_an_unseeded_chain`.
+- Setup: A4's setup, then `agent.set_sub_task_executor(_BaseSignature(agent._sub_task_executor))`. `_BaseSignature` is a new test double: `enabled`, `can_execute`, and an `execute` with the base signature that delegates to the real executor.
+- Asserts: `decision is not None`, `minds.calls == 2`, `compose.priors == [TRIAGE]`, `decision["chain_steps"] == 5`.
+
+**B1, on `64e41230` with the test edits applied:**
+
+| Test | On C1 |
+|---|---|
+| A6 | AssertionError at `decision is not None`: `_BaseSignature.execute` gets `seed_results=()`, TypeError, caught at `:6317`; `:6585` returns None |
+| E1-E7, A1-A5 | pass (controls; the real executor takes the keyword) |
+
+**Mutants:**
+
+| M | Mutant (candidate text -> mutant) | Killed by |
+|---|---|---|
+| M14 | `seed_kwargs = {"seed_results": seed_results} if seed_results else {}` -> `seed_kwargs = {"seed_results": seed_results}` | A6 |
+| M15 | delete the line `**seed_kwargs,` | A2 (`compose.priors == [TRIAGE]` reads `[]`), A1 |
+
+`cognitive_agent.py`'s sha256 changes, so M9-M13 are rerun on the repaired tree. M1-M8 touch only `sub_task.py`, which is unchanged. The focused list is the 41 files of 4.4, unchanged.
+
+### 6.2 Finding 2 (P3, text): no episode carries a routed think's chain fields
+
+- **True.** The decision dict and `observation["_chain_metadata"]` (`:8027-8032`) keep `chain_steps == 5` for a routed think.
+- **Untrue as written.** "A routed think's episode metadata keeps 5." `_chain_metadata` reaches an episode only in `_store_action_episode` (`:12913`), which returns early for `proactive_think` and `ward_room_notification` (`:12838-12842`). Those are the only routed intents (`:400-403`). Their dedicated writers (`proactive.py`, `ward_room/`) copy no chain field. This was so before S1 as well.
+- **Corrected text.** Decision 3(b), Section 5's DECISIONS block and `DECISIONS.md`'s S1 entry.
+- **Out of scope.** The omission predates S1 and is recorded on #2018. No source or test changes for this item.
+
+Absence verified (2026-12-06, `64e41230`):
+```
+CLAIM: no dedicated episode writer copies a chain field
+RUN:   Grep "sub_task_chain|chain_source|chain_steps" src/probos (excluding cognitive_agent.py)
+FOUND: procedures.py:1406,1429,1432-1433,1479,1491; chain_optimizer.py:162-282; journal.py:67,443,453; chain_trace.py:24; sub_task.py; events.py:436,1119; journal_token_report.py; token_accounting_check.py:106; config_models/knowledge.py:19
+HOLDS: yes (no proactive.py or ward_room/ hit)
+```
 
 ## What This Does NOT Change
 
@@ -710,8 +798,8 @@ Builder rules:
 
 1. A routed think whose ANALYZE would decide differently on a second call runs ANALYZE once. Compose reads the triage's decision, the proposal is filed and the ledger records no drop (A1).
 2. COMPOSE, EVALUATE and REFLECT receive the triage's QUERY and ANALYZE ahead of their own results. The decision keeps `chain_steps == 5`, `chain_source` and the triage's composition brief (A2, A3).
-3. Seeds reach every handler first and appear in no journal row, trace, NATS publish, event count or step limit. A clashing seed is refused before any step (E1-E6). With no seeds, the behaviour is as before (E7, A4, A5).
-4. B1 holds, M1-M13 are killed, and the 4.4 commands pass.
+3. Seeds reach every handler first and appear in no journal row, trace, NATS publish, event count or step limit. A clashing seed is refused before any step (E1-E6). With no seeds, the behaviour is as before, including for an executor whose execute() takes no seed_results (E7, A4, A5, A6).
+4. B1 holds, M1-M13 are killed, and the 4.4 commands pass. Section 6's B1 holds and its mutants are killed.
 5. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
 ## Verified Against Codebase (2026-12-06, `686be13b`)

@@ -8,7 +8,8 @@ TestOneDecisionPerThink: the routed think (``CognitiveAgent._execute_chain_with_
 ANALYZE once, in triage. Phase 2 passes the triage's QUERY and ANALYZE results as seeds, so COMPOSE,
 EVALUATE and REFLECT read the decision the ledger recorded, and ``chain_steps`` counts the seeds. A1
 crosses the seam from the think cycle (the real ComposeHandler, the real extraction, the real ledger);
-A2 to A5 call the routing function and read what each phase-2 handler was shown.
+A2 to A6 call the routing function and read what each phase-2 handler was shown; A6 runs them
+through an executor whose execute() takes no seed_results.
 """
 
 import asyncio
@@ -138,6 +139,25 @@ async def _routed(w, minds: _TwoMinds, evaluate: _Phase2):
     for sub_task_type, handler in ((SubTaskType.COMPOSE, compose), (SubTaskType.EVALUATE, evaluate), (SubTaskType.REFLECT, reflect)):
         agent._sub_task_executor.register_handler(sub_task_type, handler)
     return agent, compose, evaluate, reflect
+
+
+class _BaseSignature:
+    """An injected executor whose execute() has the signature it had before BF-1016 (no seed_results); delegates to a real one."""
+
+    def __init__(self, inner: SubTaskExecutor) -> None:
+        self.inner = inner
+
+    @property
+    def enabled(self) -> bool:
+        return self.inner.enabled
+
+    def can_execute(self, chain) -> bool:
+        return self.inner.can_execute(chain)
+
+    async def execute(self, chain, context, *, agent_id, agent_type="", intent="", intent_id="", journal=None):
+        return await self.inner.execute(
+            chain, context, agent_id=agent_id, agent_type=agent_type, intent=intent, intent_id=intent_id, journal=journal,
+        )
 
 
 class TestExecutorSeeds:
@@ -310,3 +330,16 @@ class TestOneDecisionPerThink:
             assert decision is None
             assert minds.calls == 1
             assert compose.priors == []
+
+    async def test_an_executor_without_seed_results_still_runs_an_unseeded_chain(self, tmp_path) -> None:
+        async with world(tmp_path) as w:
+            minds = _TwoMinds([], ["ward_room_post"])
+            agent, compose, _, _ = await _routed(w, minds, _Phase2(SubTaskType.EVALUATE, {"recommendation": "approve"}))
+            agent.set_sub_task_executor(_BaseSignature(agent._sub_task_executor))
+
+            decision = await agent._execute_chain_with_intent_routing(observation())
+
+            assert decision is not None, "the no-decision path's full chain carries no seeds; the base-signature executor must run it"
+            assert minds.calls == 2
+            assert compose.priors == [TRIAGE]
+            assert decision["chain_steps"] == 5
