@@ -1,8 +1,8 @@
 """BF-1017 S3 (#1909): a divergence advisory keeps its Ward Room thread, and its updates are posts in it.
 
 ``check_divergence`` writes the standing record at a raise and gives an update the thread of the record it
-replaces. ``WardRoomRouter.post_bridge_alert`` posts a new alert as a thread and an update as a post in its thread,
-and returns a thread id, the empty string or None. With a string, ``record_divergence_post`` keeps the record;
+replaces. ``WardRoomRouter.post_bridge_alert`` returns a thread id, the empty string or None. With a string,
+``record_divergence_post`` sets the ``thread_id`` of the alert's in-flight raise (None for the empty string);
 with a report of None while the raise's record is the key's record, it restores what the raise replaced.
 """
 

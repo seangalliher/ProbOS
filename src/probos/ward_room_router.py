@@ -1212,11 +1212,11 @@ class WardRoomRouter:
     async def post_bridge_alert(self, alert: Any) -> str | None:
         """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return a thread id or None.
 
-        BF-1009: None when the alert is not counted as posted (no Ward Room; no suitable channel or a failed post,
-        each logged). A failed Captain notification or audit row after the post is logged and leaves the return
-        value as it was. A channel lookup that raises propagates; nothing has been posted then. A ``create_thread``
-        that raises is looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event
-        and its checks, so a raise there can leave the thread stored, and a thread the lookup finds counts as posted.
+        BF-1009: None when the alert is not counted as posted (no Ward Room, no suitable channel, a failed post).
+        A failed Captain notification or audit row after the post is logged and leaves the return value as it was.
+        A channel lookup that raises propagates. ``create_thread`` commits before its event and checks, so one that
+        raises is looked up (``_bridge_alert_thread_stored``), and a thread the lookup finds counts as posted.
+        "Raises" and "failed" mean an ``Exception`` here; the handlers catch no ``CancelledError``.
 
         BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, and ``_post_bridge_alert_update`` is called
         with that id. When the thread refuses the post, ``create_thread`` is called for the update, and its outcome
@@ -1246,7 +1246,7 @@ class WardRoomRouter:
         # Post as Ship's Computer
         title = f"[{alert.severity.value.upper()}] {alert.title}"
         thread_id: str | None = None
-        if alert.thread_id:  # BF-1017 S3: an update goes into its advisory's thread
+        if alert.thread_id:  # BF-1017 S3: an update is tried in its advisory's thread first
             outcome = await self._post_bridge_alert_update(alert.thread_id, alert.detail)
             if outcome == "failed":
                 return None
@@ -1316,8 +1316,8 @@ class WardRoomRouter:
         thread is one in the channel by the Captain's id, with this title, created at or after ``since``; BF-1017 S3
         takes the first such thread in the order ``list_threads`` returns (pinned first, then latest activity), and
         None when no thread it returns matches. Every divergence advisory has one title, so the first match can be
-        another advisory's thread, whether or not this call stored one (a recorded S3 limit). A lookup that raises
-        is logged, and the method returns None, as for no match; ``post_bridge_alert`` then returns None.
+        another advisory's thread, whether or not this call stored one (a recorded S3 limit). An ``Exception`` from
+        the lookup is logged, and the method returns None, as for no match; ``post_bridge_alert`` then returns None.
         """
         try:
             threads = await self._ward_room.list_threads(channel_id)
@@ -1333,12 +1333,12 @@ class WardRoomRouter:
 
         ``MessageStore.create_post`` raises ``ValueError`` before its commit (no Ward Room, a missing or locked
         thread, a restricted author), and its event and checks after the commit can raise too. The Captain's posts
-        in the thread are counted before the post and again after a raise: a higher count is "posted". Otherwise a
-        ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed", as is a count
-        that raises, and the caller returns None. A second count that raises leaves the post's outcome unknown and
-        returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a recorded S3
-        limit: the producer then reports None also for a committed post, and a later update can post into this
-        thread again).
+        in the thread are counted before the post and again after an ``Exception``: a higher count is "posted".
+        Otherwise a ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed",
+        as is a count that raises, and the caller returns None. A second count that raises leaves the post's outcome
+        unknown and returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a
+        recorded S3 limit: the producer then reports None also for a committed post, and a later update can post
+        into this thread again). "Raises" means an ``Exception`` here; the handlers catch no ``CancelledError``.
         """
         try:
             before = await self._ward_room.count_posts_by_author(thread_id, "captain")

@@ -116,7 +116,7 @@ class BridgeAlert:
     timestamp: float = field(default_factory=time.time)
     related_agent_id: str | None = None
     related_pool: str | None = None
-    # BF-1017 S3 (#1909): the Ward Room thread an update is posted into; None opens a new thread.
+    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update; None opens a new thread.
     thread_id: str | None = None
 
 
@@ -802,7 +802,7 @@ class BridgeAlertService:
                 return alerts
             detail += record.update_note(reason)
             if reason != "new":
-                thread_id = record.thread_id  # BF-1017 S3: an update goes into its advisory's thread
+                thread_id = record.thread_id  # BF-1017 S3: an update carries its record's thread id
         raised = _DivergenceStanding(
             departments=depts, similarity=similarity, raised_at=now, last_detected=now, thread_id=thread_id
         )
@@ -818,14 +818,14 @@ class BridgeAlertService:
             dedup_key=key,
             thread_id=thread_id,
         )
-        # BF-1017 S3: the record stands while the post is awaited; record_divergence_post keeps it or puts back `record`.
+        # BF-1017 S3: file the raise and the record it replaced; record_divergence_post applies the post's outcome.
         self._divergence_in_flight[a.id] = (raised, record)
         self._record(a)
         alerts.append(a)
         return alerts
 
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
-        """BF-1017 S3 (#1909): keep or undo the standing record that ``check_divergence`` wrote for ``alert``.
+        """BF-1017 S3 (#1909): apply the outcome of the post of ``alert`` to the raise ``check_divergence`` filed.
 
         ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
         id of the thread it counts the alert as posted in, or the empty string): the raise's
