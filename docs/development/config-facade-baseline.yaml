@@ -848,7 +848,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 07083d23489ba3b1cccaa7a90ba6fa47ee8d9197e62421214e951789eeaa13a1
+    schema_sha256: 4707ef0ad73163db800d63a4cbd48945d42c0d09ad8ec4631771c9b75a2a365f
     fields:
     - {default: 'False', name: enabled}
     - {default: '300', name: cooldown_seconds}
@@ -3471,7 +3471,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 7ab3aa6c3358bb150cc5ce10fb94d457a3e667fb37a71bc175d5d07105d02577
+    schema_sha256: 3bbbae4c90c161669ff26ddfb7ce21b8c21ff4a9d6af6f3b323e02d838bbf5e0
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

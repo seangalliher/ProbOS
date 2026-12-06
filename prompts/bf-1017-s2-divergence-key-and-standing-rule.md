@@ -15,7 +15,7 @@
 ## 2. Solution
 
 - Key on the full sorted agent set (D2).
-- After `_should_emit` passes, consult a standing record per key. A detection raises again when the record lapsed, the similarity moved more than a band from the last raise, the department set changed, or the standing period passed since the last raise. Otherwise it is held (D3).
+- After `_should_emit` passes a detection, consult a standing record per key. That detection raises again when the record lapsed (its previous such detection is at least the standing period old), the similarity moved more than a band from the last raise, the department set changed, or the standing period passed since the last raise. Otherwise it is held (D3).
 - `resolve_alert` drops the key's record.
 - Add two config fields, constructor parameters and their wiring.
 - Until S3 an update goes out as a new alert whose detail ends with an `[update: ...]` note.
@@ -37,10 +37,12 @@ Rejected:
   3. Departments: the sorted department tuple differs, returns "departments".
   4. Standing: `now - raised_at >= standing_period` returns "standing".
   5. Otherwise None.
+
+  `last_detected` is the time of the last detection that reached the rule (D4). A detection that `_should_emit` stops, by AD-580's checks or the cooldown, does not reach the rule and does not restart the lapse; the cooldown spaces the detections that reach it. At the first detection that reaches the rule at least the standing period after the last raise, the rule raises, with reason 4 unless 1, 2 or 3 holds first.
 - **D4, a raise.** It writes a new record with this detection's similarity, department tuple and `now` as `raised_at` and `last_detected`. A held detection sets `last_detected = now` and calls neither `_record` nor `BridgeAlert`.
 - **D5, trigger (c) stays.** A match's department is its entry's frontmatter (`records_store.py:1379`, `:1395`) and the anchor's is a parameter (`:1495`), so one agent set can carry two department sets.
 - **D6, the end of a record.** `resolve_alert` pops the key's record. Between marking done and the release, `_is_suppressed` holds every detection, so the next raise after a release is "new". Dismissal and its expiry, mute and unmute leave the record alone.
-- **D7, the record precedes delivery.** `_emit_divergence_bridge_alert` (`proactive.py:4140-4145`) ignores the bool that `deliver_bridge_alert` returns. A failed post therefore holds the key until a trigger. S3 commits the record after a delivered post. S2 is pushed with S3.
+- **D7, the record precedes delivery.** `_emit_divergence_bridge_alert` (`proactive.py:4140-4145`) ignores the bool that `deliver_bridge_alert` returns. A failed post therefore holds the key until a trigger. S3 reports the post's outcome back to the record (consult bf1017d). S2 is pushed with S3.
 - **D8, growth.** `_divergence_standing` grows by distinct keys, as AD-580's `_last_detected` does. S4 prunes lapsed records when it saves.
 - **D9, test doubles.** The `__new__` doubles and `_bare` do not reach `check_divergence` or `resolve_alert` (Absence Verified). No class-level default is added.
 
@@ -242,8 +244,9 @@ REPLACE:
     divergence_standing_period: float = Field(
         default=86400.0,
         gt=0.0,
-        description="BF-1017: seconds. A standing divergence key raises a reminder this long after its last raise; "
-        "a key with no detection for this long starts a new advisory",
+        description="BF-1017: seconds. The standing rule sees a detection only after AD-580's checks and the cooldown "
+        "have passed it. A key raises again at the first such detection at least this long after its last raise; if "
+        "its previous such detection is also at least this old, the raise opens a new advisory",
     )
 ```
 
@@ -298,8 +301,8 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_config_facade.py --update-ba
 
 The key names every agent of a detection. Past AD-580 and the cooldown, a key with a standing record raises
 again when its similarity moved more than the band from the last raise, its department set changed, or the
-standing period passed since the last raise. A record with no detection for the standing period lapses, and
-``resolve_alert`` drops it.
+standing period passed since the last raise. A record whose previous detection past AD-580 and the cooldown is at
+least the standing period old lapses, and ``resolve_alert`` drops it.
 """
 
 from __future__ import annotations
@@ -640,7 +643,7 @@ B1 = Sections 6 and 7 applied; Sections 1-5 not applied. Prefix `tests/test_bf10
 | Id | Test | On the base source |
 |---|---|---|
 | N1 | `test_two_agent_key_is_the_bf124_pair_key` | pass (control) |
-| N2 | `test_three_agent_key_names_every_agent` | AssertionError: key `divergence:Anvil:Keiko:...` |
+| N2 | `test_three_agent_key_names_every_agent` | AssertionError: key `divergence:Anvil:Meridian:...` (the first two agents as listed, sorted) |
 | N3 | `test_the_1909_rows_raise_one_advisory_per_key` | AssertionError at `raised == RAISED_1909` (11 entries) |
 | N4 | `test_the_1909_rows_through_the_proactive_loop_deliver_three_alerts` | AssertionError: 11 delivered |
 | N5a-d | `test_the_band_is_strict[...]` (4) | TypeError: unexpected keyword `divergence_similarity_band` |
@@ -678,10 +681,11 @@ Changed pins on the base source (B1b):
 - **PROGRESS.md.** A new head goes above the current line 3. Its first 120 characters must not contain shipped, closed, landed or staged.
   ```
   **BF-1017 S2 (<date>), #1909 -- open, slice 2 of 4: one standing divergence advisory per agent set and topic, in memory.**
-  - **The change.** `check_divergence` keys on the sorted agent set and the topic (for two agents, BF-124's key). Past the cooldown, a key with a standing record raises again when its similarity moved more than `divergence_similarity_band` (0.15) from the last raise, its department set changed, or `divergence_standing_period` (86400 s) passed since the last raise; a record with no detection for that period lapses. `resolve_alert` drops the key's record. Until S3 an update goes out as a new alert whose detail ends with an "[update: ...]" note.
+  - **The change.** `check_divergence` keys on the sorted agent set and the topic (for two agents, BF-124's key). A detection that AD-580's checks and the cooldown pass reaches a standing record per key. On such a detection a key with a record raises again when its similarity moved more than `divergence_similarity_band` (0.15) from the last raise, its department set changed, or `divergence_standing_period` (86400 s) has passed since the last raise; if the previous such detection is at least that old as well, the raise opens a new advisory instead. `resolve_alert` drops the key's record. Until S3 an update goes out as a new alert whose detail ends with an "[update: ...]" note.
   - **Unchanged.** `_should_emit`, `_is_suppressed`, dismiss, mute, the cooldown and the other producers.
   - **Tests.** `tests/test_bf1017_divergence_standing.py`: 14 functions, 17 cases, one through the proactive loop. Pins changed knowingly: the emergence-model dump and bound table, the facade field count (1907 -> 1909), the AD-1152 default-off pops.
-  - **Next.** S3 (thread ownership). Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.
+  - **Limits.** The record is written before delivery, so a post that fails holds the key until a trigger fires (S3 reports the post's outcome back to the record). Records live in memory, grow by distinct keys and are lost on restart (S4 persists and prunes). After a dismissal expires, a detection inside the band is held until a trigger fires. The startup wiring of the two config fields has no test; review reads it.
+  - **Next.** S3 (thread ownership); S2 reaches main only with S3. Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.
   ```
 - **DECISIONS.md.** Above the first `### ` heading (`:13` at this head):
   ```
@@ -689,9 +693,11 @@ Changed pins on the base source (B1b):
 
   - *Scope.* `bridge_alerts.py`: `_DivergenceStanding`, `check_divergence`, one line in `resolve_alert`, two constructor parameters. `BridgeAlertConfig` gains `divergence_similarity_band` (0.15, in (0, 1]) and `divergence_standing_period` (86400 s, > 0), wired at `startup/communication.py`. Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.
   - *D2, key.* The sorted agent set and the topic; for two agents, BF-124's key.
-  - *D3, rule.* After `_should_emit`: lapse (no detection for the standing period) opens a new advisory; then a similarity move past the band from the last raise, a changed department set, or the standing period since the last raise raises an update; otherwise the detection is held. A department set is read from each entry's frontmatter, so it can change while the agent set does not.
+  - *D3, rule.* The rule sees a detection after `_should_emit` passes it; a detection that AD-580's checks or the cooldown stop does not reach it and does not restart the lapse. On a detection that reaches it: if the previous such detection is at least the standing period old, it opens a new advisory (lapse); otherwise a similarity move past the band from the last raise, a changed department set, or the standing period since the last raise raises an update; otherwise the detection is held. A department set is read from each entry's frontmatter, so it can change while the agent set does not.
   - *End of a record.* `resolve_alert` drops it; between marking done and the release `_is_suppressed` holds each detection. Dismissal and mute leave it.
-  - *Delivery.* The record is written before delivery. S3 writes it after a delivered post; S2 is pushed with S3.
+  - *Consequence for dismissal.* After a dismissal expires, a detection inside the band is held until a trigger of D3 fires; before this change the next detection past the cooldown raised the advisory again.
+  - *Delivery.* The record is written before delivery. S3 reports the post's outcome back to it; S2 is pushed with S3.
+  - *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword passes every test (mutant M16), and review reads it.
   - *Reversal.* Revert the commit.
   ```
 - **roadmap.md.** No row; #1909 is the tracker.
@@ -706,7 +712,7 @@ Changed pins on the base source (B1b):
 
 - `_should_emit`, `_is_suppressed`, `is_suppressed`, `list_suppressed`, `find_matching_keys`, `dismiss_alert`, `mute_alert`, `unmute_alert`.
 - The 15 other `check_*` producers and their keys, `RecordsHistoryWatch`, `commands_alert.py`, `routers/system.py`.
-- `WardRoomRouter.deliver_bridge_alert` and `proactive.py`. Threads and the commit after delivery are S3's; persistence and pruning are S4's.
+- `WardRoomRouter.deliver_bridge_alert` and `proactive.py`. Threads and the report of a post's outcome to the record are S3's; persistence and pruning are S4's.
 - The detail of a first raise, which keeps the base format.
 
 ## Acceptance Criteria
@@ -804,6 +810,16 @@ HOLDS: yes
   - Delivery failure after the record is written (D7, S3).
   - Unbounded record growth (D8, S4).
   - Records lost on restart (S4).
+  - After a dismissal expires, a detection inside the band is held until a trigger of D3 fires (D6).
+  - The startup wiring of the two config fields has no test: dropping a keyword at `communication.py` passes every test (mutant M16), and review reads the block.
+  - The lapse and the standing reminder count detections that reach the rule (D3), so a detection that AD-580's checks or the cooldown stop does not restart the lapse.
   - Divergence similarity lies below 0.3 (`divergence_threshold`), so a band of 0.15 is half the range. The PR calibration tests it.
   - A callsign or topic-slug change makes a new key.
   - Sets that flap give one advisory per distinct set (bf1017a D2).
+
+## Review amendments (2026-12-06)
+
+**Round 1.** Three P3 findings, ordinary reach, no size finding. The only code change is the text of one field description, with the files generated from it.
+1. The texts for `divergence_standing_period` (the config description and `config-reference.md`, the PROGRESS and DECISIONS entries, the Solution, D3, Section 2 and the test module docstring of Section 6) said that a record with no detection for the period lapses and that a key raises a reminder that long after its last raise. The rule counts only the detections that `_should_emit` passes. With a period of 60 s, a cooldown of 300 s and a detection every 30 s, the key raised a new advisory at 0, 300, 600 and 900 s; with a period of 1000 s, the reminder came at 1200 s, the first detection that reached the rule after 1000 s (probe run on this head). The texts now say so, and the generated reference and the two schema digests of the facade baseline (BridgeAlertConfig, SystemConfig) were regenerated.
+2. The PROGRESS and DECISIONS entries omitted the delivery-failure, growth, wiring-test and dismissal limits. They now carry a Limits bullet, and the blind spots above carry the wiring and dismissal limits. D7 and the entries say that S3 reports the post's outcome back to the record, in place of "writes it after a delivered post" (consult bf1017d).
+3. N2's cell in table 8.1 named the base key as `divergence:Anvil:Keiko:...`. It is `divergence:Anvil:Meridian:...`, the first two agents as listed, sorted. The test is unchanged apart from the last sentence of its module docstring.

@@ -14,10 +14,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 - *Scope.* `bridge_alerts.py`: `_DivergenceStanding`, `check_divergence`, one line in `resolve_alert`, two constructor parameters. `BridgeAlertConfig` gains `divergence_similarity_band` (0.15, in (0, 1]) and `divergence_standing_period` (86400 s, > 0), wired at `startup/communication.py`. Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.
 - *D2, key.* The sorted agent set and the topic; for two agents, BF-124's key.
-- *D3, rule.* After `_should_emit`: lapse (no detection for the standing period) opens a new advisory; then a similarity move past the band from the last raise, a changed department set, or the standing period since the last raise raises an update; otherwise the detection is held. A department set is read from each entry's frontmatter, so it can change while the agent set does not.
+- *D3, rule.* The rule sees a detection after `_should_emit` passes it; a detection that AD-580's checks or the cooldown stop does not reach it and does not restart the lapse. On a detection that reaches it: if the previous such detection is at least the standing period old, it opens a new advisory (lapse); otherwise a similarity move past the band from the last raise, a changed department set, or the standing period since the last raise raises an update; otherwise the detection is held. A department set is read from each entry's frontmatter, so it can change while the agent set does not.
 - *End of a record.* `resolve_alert` drops it; between marking done and the release `_is_suppressed` holds each detection. Dismissal and mute leave it.
 - *Consequence for dismissal.* After a dismissal expires, a detection inside the band is held until a trigger of D3 fires; before this change the next detection past the cooldown raised the advisory again.
-- *Delivery.* The record is written before delivery. S3 writes it after a delivered post; S2 is pushed with S3.
+- *Delivery.* The record is written before delivery. S3 reports the post's outcome back to it; S2 is pushed with S3.
+- *Limits.* A post that fails holds the key until a trigger fires (S3). Records grow by distinct keys and are lost on restart (S4 persists and prunes). The wiring of the two config fields at `startup/communication.py` has no test: a dropped keyword passes every test (mutant M16), and review reads it.
 - *Reversal.* Revert the commit.
 
 ### #1958 -- BF-1024: a Bridge alert key marked done measures its clean period from its previous detection (2026-12-06, #1958)

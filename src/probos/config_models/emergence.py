@@ -124,8 +124,9 @@ class BridgeAlertConfig(BaseModel):
     divergence_standing_period: float = Field(
         default=86400.0,
         gt=0.0,
-        description="BF-1017: seconds. A standing divergence key raises a reminder this long after its last raise; "
-        "a key with no detection for this long starts a new advisory",
+        description="BF-1017: seconds. The standing rule sees a detection only after AD-580's checks and the cooldown "
+        "have passed it. A key raises again at the first such detection at least this long after its last raise; if "
+        "its previous such detection is also at least this old, the raise opens a new advisory",
     )
 
 

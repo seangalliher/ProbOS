@@ -2,8 +2,8 @@
 
 The key names every agent of a detection. Past AD-580 and the cooldown, a key with a standing record raises
 again when its similarity moved more than the band from the last raise, its department set changed, or the
-standing period passed since the last raise. A record with no detection for the standing period lapses, and
-``resolve_alert`` drops it.
+standing period passed since the last raise. A record whose previous detection past AD-580 and the cooldown is at
+least the standing period old lapses, and ``resolve_alert`` drops it.
 """
 
 from __future__ import annotations
