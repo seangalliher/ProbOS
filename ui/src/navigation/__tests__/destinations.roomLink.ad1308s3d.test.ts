@@ -481,4 +481,34 @@ describe('applyRoomDeepLink', () => {
     expect(present).not.toHaveBeenCalled();
     expect(fakes.openGroupChatThread).not.toHaveBeenCalled();
   });
+
+  it('6.3-13 a missing answer that arrives after another room opened delivers unavailable, not unknown_room, and nothing is written', async () => {
+    const fakes = makeFakes(['a1', 'a2']);
+    fakes.openRoom('a1', 'g1');
+    const answer = deferred<ThreadPresence>();
+    fakes.read.mockReturnValue(answer.promise);
+    const onOutcome = vi.fn();
+
+    applyRoomDeepLink(LINK, fakes.deps, onOutcome);
+    // The premise: one read, in flight, and the identity pair changes before it settles.
+    expect(fakes.read).toHaveBeenCalledTimes(1);
+    expect(onOutcome).not.toHaveBeenCalled();
+    fakes.openRoom('a2', 'g9');
+    answer.resolve({ kind: 'missing' });
+    await settle();
+
+    expect(onOutcome.mock.calls).toEqual([['unavailable']]);
+    expectNothingWritten(fakes);
+
+    // The control: with the pair unchanged, the same answer is still unknown_room.
+    const same = makeFakes(['a1', 'a2']);
+    same.openRoom('a1', 'g1');
+    same.read.mockResolvedValue({ kind: 'missing' });
+    const onSame = vi.fn();
+    applyRoomDeepLink(LINK, same.deps, onSame);
+    await settle();
+    expect(same.read).toHaveBeenCalledTimes(1);
+    expect(onSame.mock.calls).toEqual([['unknown_room']]);
+    expectNothingWritten(same);
+  });
 });

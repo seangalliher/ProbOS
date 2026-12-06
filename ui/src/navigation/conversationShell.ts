@@ -2,12 +2,12 @@
  *
  * Compact and Mobile have no quarters to open: a destination is shown as the conversation their pane holds. This
  * module resolves a DestinationRef for them with the outcomes openDestination gives the full App, and reads the
- * crew links of the address. The shell's own selection is INJECTED (`select`), so the module never writes the
+ * crew and room links of the address. The shell's own selection is INJECTED (`select`), so the module never writes the
  * desktop quarters' state, and it holds no React.
  */
 import type { AD791aChatThreadView } from '../store/useStore';
-import { getOrCreateAgentThread } from '../components/sidebar/threadApi';
-import { applyCrewDeepLink, validRoomId, type DestinationOutcome, type DestinationPresenter, type DestinationRef } from './destinations';
+import { getOrCreateAgentThread, readThreadPresence } from '../components/sidebar/threadApi';
+import { applyCrewDeepLink, applyRoomDeepLink, validRoomId, type DestinationOutcome, type DestinationPresenter, type DestinationRef } from './destinations';
 import { installHashNavigation } from './roomUrl';
 
 type StoreHook = typeof import('../store/useStore').useStore;
@@ -115,14 +115,34 @@ export function createShellPresenter(deps: ConversationShellDeps): ShellPresente
   return { present, cancel, deferred, current };
 }
 
-/** S3b-D9: the boot crew link and each hashchange's, each through its own `presenter.deferred()`. Reads only: no history write, no other view. */
+/**
+ * S3b-D9: the boot link, crew or room, and each hashchange's, each through its own `presenter.deferred()`. Reads only:
+ * no history write, no other view. A room link asks the server once (S3d); its currentness comes from the same
+ * presenter, so a pick in the sidebar after the application voids the link before it hydrates a thread.
+ */
 export function installConversationShellReaders(deps: {
   target: Parameters<typeof installHashNavigation>[0]['target'];
   location: { hash: string };
   store: StoreHook;
-  presenter: Pick<ShellPresenter, 'deferred'>;
+  presenter: Pick<ShellPresenter, 'deferred' | 'current'>;
 }): () => void {
-  const apply = (hash: string): (() => void) => applyCrewDeepLink(hash, { store: deps.store }, undefined, deps.presenter.deferred());
+  const apply = (hash: string): (() => void) => {
+    const stopCrew = applyCrewDeepLink(hash, { store: deps.store }, undefined, deps.presenter.deferred());
+    // The guard and the presenter of the room link are taken in the same step, so both name the same moment.
+    const isCurrent = deps.presenter.current();
+    const present = deps.presenter.deferred();
+    // The wrapper reads the threadApi binding when a room link is read, not at every application.
+    const stopRoom = applyRoomDeepLink(
+      hash,
+      { store: deps.store, readThreadPresence: (threadId, signal) => readThreadPresence(threadId, signal), isCurrent },
+      undefined,
+      present,
+    );
+    return () => {
+      stopCrew();
+      stopRoom();
+    };
+  };
   return installHashNavigation({
     target: deps.target,
     location: deps.location,

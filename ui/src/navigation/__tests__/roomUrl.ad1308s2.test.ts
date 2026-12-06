@@ -113,7 +113,7 @@ describe('crewHash', () => {
     expect(crewHash('#&?view=wardroom&view=crew&agent=a1', null)).toBe('#&?view=wardroom');
   });
 
-  it('6.2-5 removing leaves a non-crew view untouched (#view=wardroom stays)', () => {
+  it('6.2-5 removing leaves a hash that is neither a crew nor a room link untouched (#view=wardroom stays)', () => {
     for (const hash of ['#view=wardroom', '#view=wardroom&agent=a1', '#desktop', '', '#&desktop&']) {
       expect(crewHash(hash, null), hash).toBe(hash);
     }
@@ -212,7 +212,7 @@ describe('installRoomUrlSync', () => {
     expect(bare.history.replaceState).not.toHaveBeenCalled();
   });
 
-  it('6.2-11 closing strips the crew keys; switching to a group room strips them too', () => {
+  it('6.2-11 closing strips the crew keys; switching to a group room writes its room link', () => {
     const url = makeUrl('#desktop');
     const room = makeRoomStore();
     installSync(url, room);
@@ -225,10 +225,11 @@ describe('installRoomUrlSync', () => {
     room.set({ activeProfileAgent: 'a1' });
     expect(url.location.hash).toBe('#desktop&view=crew&agent=a1');
     room.set({ activeProfileThreadId: 't1' });
-    expect(url.location.hash).toBe('#desktop');
+    // AD-1308 S3d (P4, S3d-D5): a room with a thread override has a link, so the switch writes it where 2a stripped the crew link; the writes stay four.
+    expect(url.location.hash).toBe('#desktop&view=room&thread=t1');
     expect(url.history.replaceState).toHaveBeenCalledTimes(4);
 
-    // A hash that is not a crew link is never stripped.
+    // A hash that is neither a crew nor a room link is not touched.
     const other = makeUrl('#view=wardroom');
     const openRoom = makeRoomStore({ agent: 'a1', thread: null });
     installSync(other, openRoom);

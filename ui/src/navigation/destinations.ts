@@ -26,7 +26,7 @@ export type DestinationRef =
 
 /** `unknown_agent`: a crew reference whose agent is not in the roster; nothing was opened.
  *  `unknown_room`: the server says the thread does not exist; nothing was opened, and a link naming it is cleared.
- *  `unavailable`: the place could not be reached now (the server did not answer); nothing was opened, and a link naming it is kept.
+ *  `unavailable`: the place could not be reached now, or the link was superseded before it could open; nothing was opened, and a link naming it is kept.
  *  `invalid`: the reference was refused (an id outside the domain) or names a thread with no crew host; nothing was opened, and a link naming it is cleared. */
 export type DestinationOutcome = 'opened' | 'unknown_agent' | 'unknown_room' | 'unavailable' | 'invalid';
 
@@ -241,11 +241,11 @@ export interface RoomLinkDeps extends DestinationDeps {
  * recorded at the read's start.
  *
  * Once the roster is there it records which room is open (`activeProfileAgent`,
- * `activeProfileThreadId`) and asks the server for the thread, once. `missing`
- * is `unknown_room`; `unavailable`, or a read that rejects, is `unavailable`;
- * both write nothing. `found` is checked again when it arrives: if the link is
- * superseded by then the outcome is `unavailable` and nothing is written; if the
- * thread has no crew host in the roster (hostAgentId) it is `invalid`;
+ * `activeProfileThreadId`) and asks the server for the thread, once. A link that
+ * has been superseded by the time the answer arrives is `unavailable`, whatever
+ * the answer, and nothing is written. Otherwise `missing` is `unknown_room`;
+ * `unavailable`, or a read that rejects, is `unavailable`; both write nothing.
+ * `found`: if the thread has no crew host in the roster (hostAgentId) it is `invalid`;
  * otherwise the thread is hydrated with `setChatThread`, the link is checked
  * once more (a store observer may have superseded it during that write), and
  * then it is presented and the presenter's outcome is delivered. Once the
@@ -270,10 +270,9 @@ export function applyRoomDeepLink(
     };
     return deps.readThreadPresence(link.threadId, signal).then(
       (presence): DestinationOutcome | Promise<DestinationOutcome> => {
-        if (signal.aborted) return 'unavailable';
+        if (superseded()) return 'unavailable';
         if (presence.kind === 'missing') return 'unknown_room';
         if (presence.kind === 'unavailable') return 'unavailable';
-        if (superseded()) return 'unavailable';
         const state = deps.store.getState();
         const hostId = hostAgentId(presence.thread, state.agents);
         if (hostId === null) return 'invalid';
