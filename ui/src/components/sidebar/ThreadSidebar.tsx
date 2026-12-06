@@ -38,6 +38,9 @@ import {
 } from './ProjectContextMenu';
 import { MoveToProjectMenu } from './MoveToProjectMenu';
 import { TIME_OF_LIFE_LABELS, timeOfLifeGroup, type TimeOfLifeGroup } from './threadGrouping';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { UserPlus } from '../icons/Glyphs';
 
 const AMBER = '#f0b060';
 const DIM = '#666680';
@@ -54,6 +57,8 @@ const SEARCH_DEBOUNCE_MS = 300; // matches useStore.ts:549 precedent
 const MAX_PER_GROUP = 50;
 // AD-793 (Wave 196): persisted Projects-section expansion state.
 const PROJECTS_EXPANDED_KEY = 'probos.sidebar.projects.expanded';
+/** AD-1308 S3b: the Crew control's id in either layout (one is mounted at a time), so a shell can return focus to it. */
+export const SIDEBAR_CREW_ID = 'hxi-sidebar-crew';
 
 export interface ThreadSidebarProps {
   /** When undefined, sidebar renders un-collapsed. */
@@ -62,6 +67,10 @@ export interface ThreadSidebarProps {
   onThreadSelected: (threadId: string) => void;
   /** Current active thread (drives the active-row visual). */
   activeThreadId: string | null;
+  /** AD-1308 S3b: when given, a Crew control asks the shell to open its crew picker. */
+  onCrew?: () => void;
+  /** Called once with the thread id after a confirmed delete succeeds, so a shell can cancel its in-flight presentation. */
+  onThreadDeleted?: (threadId: string) => void;
 }
 
 export function loadSidebarCollapsed(): boolean {
@@ -484,7 +493,7 @@ function findYeoFromStore(): { id: string; callsign?: string } | null {
 
 // ---------- Main component ---------------------------------------------
 
-export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThreadId }: ThreadSidebarProps): ReactElement {
+export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThreadId, onCrew, onThreadDeleted }: ThreadSidebarProps): ReactElement {
   const chatThreads = useStore((s) => s.chatThreads);
   const hydrateChatThreads = useStore((s) => s.hydrateChatThreads);
   const setChatThread = useStore((s) => s.setChatThread);
@@ -681,6 +690,12 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
     onThreadSelected(thread.id);
   }, [onThreadSelected, setActiveThread, setChatThread, setThreadForAgent]);
 
+  // AD-1308 S3b: the narrow drawer closes first, so the shell's picker never opens under it.
+  const handleCrew = useCallback(() => {
+    setNarrowOpen(false);
+    onCrew?.();
+  }, [onCrew]);
+
   const handleContextMenu = useCallback((threadId: string, x: number, y: number) => {
     setContextMenu({ threadId, x, y });
   }, []);
@@ -750,15 +765,23 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
     const ok = await deleteThread(id);
     if (ok) {
       // Remove from store map so the sidebar updates immediately.
-      const next = new Map(useStore.getState().chatThreads);
+      // A mapping that still names the deleted thread keeps a shell mounted on it,
+      // so the references go in the same write as the thread.
+      const state = useStore.getState();
+      const next = new Map(state.chatThreads);
       next.delete(id);
-      useStore.setState({ chatThreads: next });
+      useStore.setState({
+        chatThreads: next,
+        threadIdByAgent: new Map([...state.threadIdByAgent].filter(([, threadId]) => threadId !== id)),
+        ...(state.activeProfileThreadId === id ? { activeProfileThreadId: null } : {}),
+      });
       // If the deleted thread was active, clear active.
       if (useStore.getState().activeThreadId === id) {
         useStore.getState().setActiveThread(null);
       }
+      onThreadDeleted?.(id);
     }
-  }, [deletingId]);
+  }, [deletingId, onThreadDeleted]);
 
   const handleDeleteCancel = useCallback(() => setDeletingId(null), []);
 
@@ -955,6 +978,18 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
           >
             <GlyphPlus color={AMBER} />
           </button>
+          {onCrew && (
+            <IconButton
+              id={SIDEBAR_CREW_ID}
+              data-testid="sidebar-crew"
+              label="Talk to a crew member"
+              title="Talk to a crew member"
+              onClick={handleCrew}
+              style={{ border: `1px solid ${BORDER}`, padding: 6, borderRadius: 4, color: AMBER, textAlign: 'center' }}
+            >
+              <UserPlus size={12} />
+            </IconButton>
+          )}
         </div>
         <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 4 }}>
           {pinned.map((t) => (
@@ -1017,7 +1052,7 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
         >
           <GlyphChevron collapsed={false} />
         </button>
-        <span style={{ fontSize: 10, letterSpacing: 1.5, color: AMBER, flex: 1 }}>THREADS</span>
+        <span style={{ fontSize: 10, letterSpacing: 1.5, color: AMBER, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>THREADS</span>
         <button
           type="button"
           data-testid="sidebar-new-chat"
@@ -1044,6 +1079,18 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
           <GlyphPlus color={AMBER} />
           <span>NEW</span>
         </button>
+        {onCrew && (
+          <Button
+            id={SIDEBAR_CREW_ID}
+            data-testid="sidebar-crew"
+            aria-label="Talk to a crew member"
+            title="Talk to a crew member"
+            onClick={handleCrew}
+            style={{ border: `1px solid ${BORDER}`, color: AMBER, fontSize: 10, letterSpacing: 1.2, padding: '3px 8px', borderRadius: 3, textAlign: 'center' }}
+          >
+            CREW
+          </Button>
+        )}
       </div>
 
       {/* Search */}

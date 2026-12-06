@@ -7,21 +7,27 @@
  * `existingParticipantIds` so picked agents drop out of the list. On confirm
  * the flow BRANCHES ON SELECTION COUNT (AD-931 Decision C) to avoid minting a
  * duplicate/divergent 1:1 thread:
- *   - 1 agent  -> `navigate({ kind: 'crew', agentId })` (NO `createThread`; the server-side
+ *   - 1 agent  -> the shell's presenter (`navigate` in the full App) with
+ *                 `{ kind: 'crew', agentId }` (NO `createThread`; the server-side
  *                 `get_or_create_default_for_agent` owns the 1:1 default thread).
- *   - 2+ agents -> `createThread({ title, participants })` then
- *                 `navigate({ kind: 'room', hostId, threadId })` on the host
- *                 (first selected crew), verbatim AD-919 host pattern.
+ *   - 2+ agents -> `createThread({ title, participants })` then the shell's presenter
+ *                 with `{ kind: 'room', hostId, threadId }` on the host
+ *                 (first selected crew), verbatim AD-919 host pattern. Only while the
+ *                 modal is still mounted: a Cancel during the creation leaves the new
+ *                 thread hydrated and presents, collapses and closes nothing. The modal
+ *                 announces the created thread through `announceThreadCreated`
+ *                 (createdThreads.ts), in both paths.
  *
  * Per HXI Design Principle #3: inline SVG glyphs only, amber `#f0b060`, no emoji.
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useStore } from '../../store/useStore';
-import { navigate } from '../../navigation/navigate';
+import { useDestinationPresenter } from '../../navigation/presenterContext';
 import { AddParticipantPopover } from '../profile/AddParticipantPopover';
 import { Close } from '../icons/Glyphs';
 import { createThread } from '../sidebar/threadApi';
 import { COLOR_ACTIVE, COLOR_INACTIVE } from './chatFilters';
+import { announceThreadCreated } from './createdThreads';
 
 export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => void; seedParticipantId?: string }): ReactElement {
   const agents = useStore((s) => s.agents);
@@ -29,6 +35,14 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
   // participants / meeting toggle show immediately and its transcript loads.
   const setChatThread = useStore((s) => s.setChatThread);
   const closeChats = useStore((s) => s.closeChats);
+  // AD-1308 S3b: the presenter of the shell this modal is mounted in (navigate in the full App).
+  const present = useDestinationPresenter();
+  // AD-1308 S3b: false once this modal has unmounted; every mount unmounts it on close, so that is a Cancel.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
 
   // AD-937: when seeded (the host of a 1:1 being converted to a group), the
   // host is the locked first participant — pre-populated and non-removable.
@@ -44,7 +58,7 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
 
     // 1 agent -> open the existing 1:1 default thread (NO createThread).
     if (selected.length === 1) {
-      navigate({ kind: 'crew', agentId: selected[0] });
+      void present({ kind: 'crew', agentId: selected[0] });
       closeChats();
       onClose();
       return;
@@ -58,9 +72,13 @@ export function NewChatModal({ onClose, seedParticipantId }: { onClose: () => vo
     // AD-938: hydrate the new group first so GroupChatHeader / MeetingView and
     // the thread-keyed transcript resolve the moment the host opens.
     setChatThread(thread);
+    announceThreadCreated(thread);
+    // AD-1308 S3b: Cancel closed this modal while the creation was pending. The thread exists and is hydrated, but the
+    // Captain has moved on: opening it now would replace what they picked since.
+    if (!live.current) return;
     // AD-937: open the NEW group via the override so it does NOT clobber the
     // host's threadIdByAgent 1:1 slot — the original 1:1 stays reachable.
-    navigate({ kind: 'room', hostId: selected[0], threadId: thread.id });
+    void present({ kind: 'room', hostId: selected[0], threadId: thread.id });
     closeChats();
     onClose();
   }

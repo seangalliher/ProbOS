@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useStore } from '../store/useStore';
+import { Button } from './ui/Button';
 
 export function useStageFallback(): void {
   const mainViewer = useStore(s => s.mainViewer);
@@ -46,8 +47,9 @@ export function ViewSwitcher({ placement = 'fixed', onSelect }: { placement?: 'f
   return (
     <div style={rootStyle}>
       {tabs.map(tab => (
-        <button
+        <Button
           key={tab.key}
+          aria-pressed={mainViewer === tab.key}
           onClick={() => { useStore.setState({ mainViewer: tab.key }); onSelect?.(); }}
           style={{
             padding: '3px 8px',
@@ -55,6 +57,8 @@ export function ViewSwitcher({ placement = 'fixed', onSelect }: { placement?: 'f
             fontSize: 9,
             fontWeight: 600,
             letterSpacing: 1,
+            // Button's reset left-aligns; the raw button this replaced centred its label.
+            textAlign: 'center',
             cursor: 'pointer',
             fontFamily: "'JetBrains Mono', monospace",
             background: mainViewer === tab.key ? 'rgba(240,176,96,0.15)' : 'rgba(10,10,18,0.6)',
@@ -63,7 +67,7 @@ export function ViewSwitcher({ placement = 'fixed', onSelect }: { placement?: 'f
           }}
         >
           {tab.label}
-        </button>
+        </Button>
       ))}
     </div>
   );

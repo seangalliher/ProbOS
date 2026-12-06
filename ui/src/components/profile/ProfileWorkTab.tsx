@@ -1,6 +1,6 @@
 /* Profile Work Tab — agent's work items, bookings, duty schedule (AD-497) */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useStore } from '../../store/useStore';
 import type { WorkItemView, BookingView, BookableResourceView, WorkItemTemplateView } from '../../store/types';
 import {
@@ -16,6 +16,7 @@ import {
   type ManagedOwnedStepsView,
 } from '../workspace/ownedStepsApi';
 import { countCompletedWorkItemSteps } from '../../utils/workItemSteps';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 const PRIORITY_COLORS: Record<number, string> = {
   1: '#d05050', 2: '#e08040', 3: '#d0b050', 4: '#5090d0', 5: '#888',
@@ -69,6 +70,15 @@ export function ProfileWorkTab({ agentId }: Props) {
   const [managedItem, setManagedItem] = useState<WorkItemView | null>(null);
   const [managedView, setManagedView] = useState<ManagedOwnedStepsView | null>(null);
   const [ownershipError, setOwnershipError] = useState('');
+
+  // AD-1308 S3a (S3a-D6): a closed layer hands focus back to the button that opened it. "+ Create Task" is replaced while its
+  // form is open, so each ref is read when the layer closes, not when it opens.
+  const createRef = useRef<HTMLButtonElement>(null);
+  const templateRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  useFocusReturnOnClose(showCreate, () => createRef.current);
+  // The opener is unmounted while the create form is open: fall back to the form's title field.
+  useFocusReturnOnClose(showTemplatePicker, () => templateRef.current ?? titleRef.current);
 
   // Find UUID for this agent (bookable resources use UUID as resource_id)
   const agentResource = (bookableResources ?? []).find(r =>
@@ -291,11 +301,11 @@ export function ProfileWorkTab({ agentId }: Props) {
       <div style={{ marginBottom: 6, display: 'flex', gap: 4 }}>
         {!showCreate ? (
           <>
-            <button onClick={() => setShowCreate(true)} style={{
+            <button ref={createRef} onClick={() => setShowCreate(true)} style={{
               padding: '3px 8px', fontSize: 10, borderRadius: 4, cursor: 'pointer',
               background: 'rgba(80,176,160,0.15)', border: '1px solid rgba(80,176,160,0.3)', color: '#50b0a0',
             }}>+ Create Task</button>
-            <button onClick={() => setShowTemplatePicker(!showTemplatePicker)} style={{
+            <button ref={templateRef} onClick={() => setShowTemplatePicker(!showTemplatePicker)} style={{
               padding: '3px 8px', fontSize: 10, borderRadius: 4, cursor: 'pointer',
               background: 'rgba(144,112,192,0.15)', border: '1px solid rgba(144,112,192,0.3)', color: '#9070c0',
             }}>From Template</button>
@@ -306,6 +316,7 @@ export function ProfileWorkTab({ agentId }: Props) {
             onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setShowCreate(false); } }}
             style={{ ...cardStyle, background: 'rgba(80,176,160,0.05)', border: '1px solid rgba(80,176,160,0.2)' }}>
             <input
+              ref={titleRef}
               value={createTitle} onChange={e => setCreateTitle(e.target.value)}
               placeholder="Task title..."
               autoFocus

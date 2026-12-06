@@ -287,13 +287,14 @@ describe('Copy link', () => {
     expect(screen.getByRole('button', { name: 'Close profile' })).toBeInTheDocument();
   });
 
-  it('6.6-5 an agent id containing desktop has no Copy link control', () => {
+  // AD-1308 S3b (F61): the id is linkable; 6.6 (3b) keeps the hidden-control case with an id that fails the link rule.
+  it('6.6-5 an agent id containing desktop has a Copy link control (F61)', () => {
     render(<AgentProfilePanel />);
     openRoom({ kind: 'crew', agentId: DESKTOP });
     expect(useStore.getState().activeProfileAgent).toBe(DESKTOP);
     expect(screen.getByRole('region', { name: 'Desk' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close profile' })).toBeInTheDocument();
-    expect(copyLinkButton()).toBeNull();
+    expect(copyLinkButton()).not.toBeNull();
   });
 
   it('6.6-6 a Room link field does not survive a move to a group on the same host (another thread, no close in between)', async () => {

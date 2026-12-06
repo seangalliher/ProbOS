@@ -3,7 +3,6 @@
  * Navigate disclosure (S2b-D2). Each item runs one existing initializer: 2a's host keeps the surfaces one at a time. */
 
 import { memo, useEffect, useId, useRef, useState } from 'react';
-import { CONVERSATIONS_LAUNCHER_ID } from '../../navigation/host';
 import { SHIP_DESTINATIONS, type ShipDestination } from '../../navigation/shipDestinations';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useStore } from '../../store/useStore';
@@ -13,6 +12,7 @@ import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
 import { color, font, z } from '../ui/tokens';
 import { ViewSwitcher, useStageFallback } from '../ViewSwitcher';
+import { NAV_MORE_ID, navItemId } from './navAnchors';
 
 export const SHIP_NAV_WIDE_MIN = 900;
 
@@ -81,8 +81,8 @@ export const ShipNav = memo(function ShipNav(): React.JSX.Element {
     return (
       <Button
         key={destination.id}
+        id={navItemId(destination.id)}
         {...(isConversations ? {
-          id: CONVERSATIONS_LAUNCHER_ID,
           'data-testid': 'crew-collab-pill',
           title: 'Conversations: 1:1 and group conversations with the crew',
         } : undefined)}
@@ -127,6 +127,7 @@ export const ShipNav = memo(function ShipNav(): React.JSX.Element {
           {conversations && destinationItem(conversations, ITEM_STYLE)}
           <Disclosure
             ref={toggleRef}
+            id={NAV_MORE_ID}
             expanded={listShown}
             onToggle={() => setListOpen((open) => !open)}
             controls={listId}

@@ -14,6 +14,7 @@
  * AD-1202 browser spec.
  */
 import { Activity, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -359,5 +360,106 @@ describe('closedSurfaceProps', () => {
     expect(screen.getByTestId('s')).not.toHaveAttribute('inert');
     // Omitted, never the string "false".
     expect(screen.getByTestId('s')).not.toHaveAttribute('aria-hidden');
+  });
+});
+
+/** A surface wired as the places are: the hook's `onKeyDown` and `onFocus` on its root. */
+function Surface({ name, open, onClose = () => {}, fallbackFocus, children }: {
+  name: string;
+  open: boolean;
+  onClose?: () => void;
+  fallbackFocus?: () => HTMLElement | null;
+  children?: React.ReactNode;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { onKeyDown, onFocus } = useOverlayLifecycle({ open, onClose, containerRef, fallbackFocus });
+  return (
+    <div data-testid={name} ref={containerRef} tabIndex={-1} onKeyDown={onKeyDown} onFocus={onFocus} {...closedSurfaceProps(open)}>
+      {children}
+    </div>
+  );
+}
+
+/** A is open; choosing the list item closes A and opens B, and the item goes in that same commit. The item is rendered by React so that one commit removes it while it holds focus. */
+function Handover({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
+  const [stage, setStage] = useState<'a' | 'b' | 'none'>('a');
+  return (
+    <>
+      <Surface name="a" open={stage === 'a'} />
+      <Surface name="b" open={stage === 'b'} onClose={() => setStage('none')} fallbackFocus={fallbackFocus} />
+      {stage === 'a' && <button type="button" data-testid="list-item" onClick={() => setStage('b')}>item</button>}
+    </>
+  );
+}
+
+describe('useOverlayLifecycle: a closing surface returns focus only if it was the last to hold it', () => {
+  it('a surface that did not hold focus when it closed restores nothing, so the surface that opens in that commit captures no opener', async () => {
+    const user = userEvent.setup();
+    const opener = addButton('opener of A');
+    const fallback = addButton('fallback of B');
+    opener.focus();
+    const openerFocus = vi.spyOn(opener, 'focus');
+    render(<Handover fallbackFocus={() => fallback} />);
+    expect(screen.getByTestId('a')).toHaveFocus();
+
+    // The click focuses the item (A is no longer the last to hold focus); its commit closes A, opens B and removes the item.
+    await user.click(screen.getByTestId('list-item'));
+    expect(screen.queryByTestId('list-item')).toBeNull();
+    expect(screen.getByTestId('a')).toHaveAttribute('inert', '');
+    expect(screen.getByTestId('b')).toHaveFocus();
+    expect(openerFocus).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByTestId('b')).toHaveAttribute('inert', '');
+    expect(fallback).toHaveFocus();
+    expect(opener).not.toHaveFocus();
+  });
+
+  it('focus inside a portal of the surface counts as inside, so a close from body returns focus to the opener', () => {
+    const opener = addButton('opener');
+    opener.focus();
+    const view = (open: boolean) => (
+      <Surface name="surface" open={open}>
+        {createPortal(<button type="button" data-testid="in-portal">in portal</button>, document.body)}
+      </Surface>
+    );
+    const { rerender } = render(view(false));
+    rerender(view(true));
+    expect(screen.getByTestId('surface')).toHaveFocus();
+
+    // Premise: the control is in the surface's React tree but not in its DOM subtree, so only the hook's `onFocus` can see it.
+    const inPortal = screen.getByTestId('in-portal');
+    expect(screen.getByTestId('surface').contains(inPortal)).toBe(false);
+    inPortal.focus();
+    expect(inPortal).toHaveFocus();
+    inPortal.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(view(false));
+    expect(opener).toHaveFocus();
+  });
+
+  it('the focusin listener that tracks where focus is exists only while the surface is open', () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    // The capture-phase `focusin` listeners on `document` that are registered and not yet removed.
+    const captures = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls
+      .filter(([type, , capture]) => type === 'focusin' && capture === true).length;
+    const registered = () => captures(add) - captures(remove);
+    const { rerender, unmount } = render(<Host open={false} />);
+    const base = registered();
+
+    rerender(<Host open />);
+    // Premise: exactly one listener was registered.
+    expect(registered()).toBe(base + 1);
+
+    rerender(<Host open={false} />);
+    expect(registered()).toBe(base);
+
+    rerender(<Host open />);
+    expect(registered()).toBe(base + 1);
+
+    unmount();
+    expect(registered()).toBe(base);
   });
 });

@@ -21,8 +21,13 @@ export type DestinationRef =
   | { kind: 'crew'; agentId: string }
   | { kind: 'room'; hostId: string; threadId: string };
 
-/** `unknown_agent`: a crew reference whose agent is not in the roster; nothing was opened. */
-export type DestinationOutcome = 'opened' | 'unknown_agent';
+/** `unknown_agent`: a crew reference whose agent is not in the roster; nothing was opened.
+ *  `unavailable`: the place could not be reached now (the server did not answer); nothing was opened, and a link naming it is kept. */
+export type DestinationOutcome = 'opened' | 'unknown_agent' | 'unavailable';
+
+/** AD-1308 S3b: one shell's way of presenting a destination. The full App's is navigate(); Compact and Mobile have theirs
+ *  (conversationShell.ts). A string result is final at return. A promise never rejects by contract; `signal` aborts it. */
+export type DestinationPresenter = (ref: DestinationRef, signal?: AbortSignal) => DestinationOutcome | Promise<DestinationOutcome>;
 
 /** Injected store handle. Production passes the real hook (navigate.ts); tests pass fakes. */
 export interface DestinationDeps { store: StoreHook }
@@ -99,36 +104,58 @@ export function parseCrewDeepLink(hash: string): DestinationRef | null {
  * that first non-empty roster. With no crew link it subscribes to nothing.
  * Returns the cleanup for the caller's effect.
  *
- * `onOutcome`, when given, is called exactly once with openDestination's result
+ * `onOutcome`, when given, is called exactly once with the decision's result
  * at the moment it decides: at once, or after the first non-empty roster. It is
  * never called when the hash holds no crew link, or after the cleanup ran.
+ *
+ * `present`, when given, decides in place of openDestination (AD-1308 S3b): it
+ * is called once, with the parsed reference and a fresh AbortSignal. A string
+ * result is delivered at once, as above. A promise result is delivered when it
+ * settles, unless the cleanup ran first; a rejection is delivered as
+ * `unavailable`. The cleanup, on every path, unsubscribes while still waiting,
+ * marks the link cancelled and aborts the signal.
  */
 export function applyCrewDeepLink(
   hash: string,
   deps: DestinationDeps,
   onOutcome?: (outcome: DestinationOutcome) => void,
+  present?: DestinationPresenter,
 ): () => void {
   const ref = parseCrewDeepLink(hash);
   if (ref === null) return NO_CLEANUP;
+  const controller = new AbortController();
+  let phase: 'waiting' | 'decided' | 'cancelled' = 'decided';
+  let unsubscribe = NO_CLEANUP;
+  const decide = (): void => {
+    const result = present ? present(ref, controller.signal) : openDestination(ref, deps);
+    if (typeof result === 'string') {
+      onOutcome?.(result);
+      return;
+    }
+    void result.then(
+      (outcome) => { if (phase !== 'cancelled') onOutcome?.(outcome); },
+      () => { if (phase !== 'cancelled') onOutcome?.('unavailable'); },
+    );
+  };
+  const cleanup = (): void => {
+    if (phase === 'waiting') unsubscribe();
+    phase = 'cancelled';
+    controller.abort();
+  };
   if (deps.store.getState().agents.size > 0) {
-    const outcome = openDestination(ref, deps);
-    onOutcome?.(outcome);
-    return NO_CLEANUP;
+    decide();
+    return cleanup;
   }
-  let phase: 'waiting' | 'decided' | 'cancelled' = 'waiting';
-  const unsubscribe = deps.store.subscribe((state) => {
+  phase = 'waiting';
+  unsubscribe = deps.store.subscribe((state) => {
     if (phase !== 'waiting' || state.agents.size === 0) return;
     phase = 'decided';
     unsubscribe();
     // The snapshot handler that filled the roster is still running: open after it returns, so no other action writes inside it.
     queueMicrotask(() => {
       if (phase !== 'decided') return;
-      const outcome = openDestination(ref, deps);
-      onOutcome?.(outcome);
+      decide();
     });
   });
-  return () => {
-    if (phase === 'waiting') unsubscribe();
-    phase = 'cancelled';
-  };
+  return cleanup;
 }
