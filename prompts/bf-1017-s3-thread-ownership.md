@@ -44,7 +44,7 @@ Rejected:
   - With `None`, and only if the key's current record is `raised`, it puts `replaced` back unchanged, or deletes the key when `replaced` is `None`.
   - A record that `resolve_alert` dropped, or that a later raise replaced, stays as it is.
   - No clock is read.
-- **D7, the retry.** `_should_emit` stamped `_recent` at the failed raise (`bridge_alerts.py:184`), so the next detection past `cooldown_seconds` is judged against the restored record and raises again. The clock read for that judgement is `check_divergence`'s `now` (`:779`).
+- **D7, the retry.** `_should_emit` stamped `_recent` at the failed raise (`bridge_alerts.py:184`), so the next detection past `cooldown_seconds` is judged against the restored record (none for a first raise, so it opens the advisory). The clock read for that judgement is `check_divergence`'s `now` (`:779`).
 - **D8, the producer.** It reports once per alert after the post returns or raises `Exception`. A `CancelledError` propagates without a report: the raise's record stands with the thread it had, and its entry stays in `_divergence_in_flight`.
 - **D9, a detection while the post is awaited.** It meets the raise's record. D3 holds a detection with an unchanged similarity, department set and age. A detection that D3 raises while the first post is awaited carries the thread id the record has then.
 - **D10, test doubles.** The `__new__` doubles of `BridgeAlertService` (`test_ad583f`, `test_ad583g`, `test_social_verification`, `_bare` in `test_ad1270a`) and of `WardRoomRouter` (`test_ad616`, `test_ad654a`, `test_bf193`, `test_bf602`, `test_bf771`) do not reach the new methods (Absence Verified). No class-level default is added.
@@ -1130,6 +1130,7 @@ Changed pins on the base source (B1b):
   - **The change.** `WardRoomRouter.post_bridge_alert` posts a Bridge Alert and returns its thread's id; `deliver_bridge_alert` returns whether that id is set. An alert with a `thread_id` is posted into that thread; a missing or locked thread gives way to a new one. `check_divergence` gives an update the thread of its standing record, and `record_divergence_post` keeps the record with the thread the post went into or, when nothing was posted, puts back the record the raise replaced. `_emit_divergence_bridge_alert` posts through `post_bridge_alert` and logs a failure at WARNING.
   - **Unchanged.** `_should_emit`, `_is_suppressed`, `BridgeAlertDelivery`, and the callers of `deliver_bridge_alert`.
   - **Tests.** `tests/test_bf1017_thread_ownership.py`: 19 functions, 25 cases; six through the proactive loop, four of them over a real Ward Room. Changed knowingly: the AD-576 divergence delivery test, the AD-1195 freeze row, the BF-1009 stored-thread namespace, S2's `_CountingRouter`.
+  - **Limits.** A Captain post in the thread between the router's two counts reads as a stored update. A detection that raises while the first post is awaited opens its own thread. A cancelled post leaves its in-flight entry. Records and threads are not linked across a restart until S4.
   - **Next.** S4 (persistence). Contract `prompts/bf-1017-s3-thread-ownership.md`.
   ```
 - **DECISIONS.md.** Above the first `### ` heading (`:13` at S2's head):
@@ -1140,7 +1141,8 @@ Changed pins on the base source (B1b):
   - *The id is a return value.* Rejected: the router writing it onto the alert, which would turn a second delivery of one alert into an update.
   - *An update.* `create_post` into the record's thread as "captain", callsign "Ship's Computer"; the Captain notification and the audit row are kept. After a raise, a higher count of the Captain's posts in the thread is posted; else a `ValueError` (missing or locked thread) opens a new thread, and another error posts nothing.
   - *The record.* Written at the raise, as in S2; `record_divergence_post` keeps it with the thread, or puts back the record it replaced when nothing was posted. That record holds a repeat detection while the post is awaited, so bf1017a's pending-key set is not added.
-  - *Retry.* A raise that was not posted goes out again at the first detection past `cooldown_seconds`.
+  - *Retry.* After a raise that was not posted, the first detection past `cooldown_seconds` is judged against the record the raise replaced (none for a first raise, so it opens the advisory).
+  - *Limits.* A Captain post in the thread between the router's two counts reads as a stored update. A detection that raises while the first post is awaited opens its own thread. A cancelled post leaves its in-flight entry. Records and threads are not linked across a restart until S4.
   - *Reversal.* Revert the commit.
   ```
 - **roadmap.md.** No row (Grep `BF-1017|BF-1024` in `docs/development/roadmap.md`: 0); #1909 is the tracker.
@@ -1163,7 +1165,7 @@ Changed pins on the base source (B1b):
 
 1. An update is a post in its advisory's thread, through the loop over a real Ward Room (E1, E5) and at the router (R2).
 2. A refused thread gives way to a new thread whose id the record keeps (R3, E3). A stored post after a raise counts as posted (R4); a failed post posts nothing (R5).
-3. A raise that was not posted leaves the record it replaced, and goes out past the cooldown (S2, S3, E2, P1). A lapse and a recurrence after `resolve_alert` open a new thread (S4, S5).
+3. A raise that was not posted leaves the record it replaced, so the next detection past the cooldown is judged against it (S2, S3, E2, P1). A lapse and a recurrence after `resolve_alert` open a new thread (S4, S5).
 4. A detection while the first post is awaited opens no second thread (E4).
 5. `deliver_bridge_alert` returns True or False as before (R1, R5, 6.2).
 6. B1 holds: 25 failed. The mutation table is killed.
@@ -1260,7 +1262,7 @@ HOLDS: yes
 - **Main's region:** 2a-2c and Section 3 come from main `3c9766dd`; re-match after the base merge.
 - **Line endings:** the working-tree files are CRLF (Grep `\r$` on `ward_room_router.py`: 1308); the blocks are LF.
 
-**Rechecked by the orchestrator at build time (2026-12-06, HEAD `e4686a06`, S2's repaired head on S1's `87914e03`).** The 8 SEARCH blocks of Sections 1 to 3 and the 4 of Section 5 each match exactly once at that head, and the files take the replacements and parse (checked by script; S2's repairs did not touch `bridge_alerts.py`, `ward_room_router.py`, `proactive.py` or S2's `_CountingRouter`). The new test file of Section 4 parses, is ASCII and holds 19 test functions. Every one of the 40 `BridgeAlert(` constructions in `src` and `tests` starts with the keyword `id=`, so a last field cannot shift an argument, and no code reads the dataclass's fields generically (the `asdict`, `fields(`, `vars(`, `__dict__` and `to_dict()` hits in files that mention `BridgeAlert` belong to other types). The "Verified Against Codebase" lines below were read at `6d3d368c`.
+**Rechecked by the orchestrator at build time (2026-12-06, HEAD `e4686a06`, S2's repaired head on S1's `87914e03`).** The 8 SEARCH blocks of Sections 1 to 3 and the 4 of Section 5 each match exactly once at that head, and the files take the replacements and parse (checked by script; S2's repairs did not touch `bridge_alerts.py`, `ward_room_router.py`, `proactive.py` or S2's `_CountingRouter`). The new test file of Section 4 parses, is ASCII and holds 19 test functions. Every one of the 40 `BridgeAlert(` constructions in `src` and `tests` starts with the keyword `id=`, so a last field cannot shift an argument, and no code reads the dataclass's fields generically (the `asdict`, `fields(`, `vars(`, `__dict__` and `to_dict()` hits in files that mention `BridgeAlert` belong to other types). The "Verified Against Codebase" lines below were read at `6d3d368c`. Two sentences were made conditional after S2's review (D7's "raises again" and Acceptance Criterion 3's "goes out past the cooldown"), and the tracker templates of Section 7 gain a Limits bullet and a conditional Retry bullet; the entries in `PROGRESS.md` and `DECISIONS.md` equal them.
 
 ## Prior Art and Blind Spots
 

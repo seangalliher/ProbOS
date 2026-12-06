@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1017 S3 (2026-12-06), #1909 -- open, slice 3 of 4: a divergence advisory keeps its Ward Room thread; its updates are posts in it.**
+- **The change.** `WardRoomRouter.post_bridge_alert` posts a Bridge Alert and returns its thread's id; `deliver_bridge_alert` returns whether that id is set. An alert with a `thread_id` is posted into that thread; a missing or locked thread gives way to a new one. `check_divergence` gives an update the thread of its standing record, and `record_divergence_post` keeps the record with the thread the post went into or, when nothing was posted, puts back the record the raise replaced. `_emit_divergence_bridge_alert` posts through `post_bridge_alert` and logs a failure at WARNING.
+- **Unchanged.** `_should_emit`, `_is_suppressed`, `BridgeAlertDelivery`, and the callers of `deliver_bridge_alert`.
+- **Tests.** `tests/test_bf1017_thread_ownership.py`: 19 functions, 25 cases; six through the proactive loop, four of them over a real Ward Room. Changed knowingly: the AD-576 divergence delivery test, the AD-1195 freeze row, the BF-1009 stored-thread namespace, S2's `_CountingRouter`.
+- **Limits.** A Captain post in the thread between the router's two counts reads as a stored update. A detection that raises while the first post is awaited opens its own thread. A cancelled post leaves its in-flight entry. Records and threads are not linked across a restart until S4.
+- **Next.** S4 (persistence). Contract `prompts/bf-1017-s3-thread-ownership.md`.
+
 **BF-1017 S2 (2026-12-06), #1909 -- open, slice 2 of 4: one standing divergence advisory per agent set and topic, in memory.**
 - **The change.** `check_divergence` keys on the sorted agent set and the topic (for two agents, BF-124's key). A detection that AD-580's checks and the cooldown pass reaches a standing record per key. On such a detection a key with a record raises again when its similarity moved more than `divergence_similarity_band` (0.15) from the last raise, its department set changed, or `divergence_standing_period` (86400 s) has passed since the last raise; if the previous such detection is at least that old as well, the raise opens a new advisory instead. `resolve_alert` drops the key's record. Until S3 an update goes out as a new alert whose detail ends with an "[update: ...]" note.
 - **Unchanged.** `_should_emit`, `_is_suppressed`, dismiss, mute, the cooldown and the other producers.

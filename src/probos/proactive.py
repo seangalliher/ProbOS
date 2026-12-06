@@ -4130,7 +4130,11 @@ class ProactiveCognitiveLoop:
                 logger.debug("AD-583: Wrong convergence alert delivery failed", exc_info=True)
 
     async def _emit_divergence_bridge_alert(self, conv_result: dict) -> None:
-        """AD-554: Create and deliver a divergence BridgeAlert."""
+        """AD-554: Create and deliver a divergence BridgeAlert.
+
+        BF-1017 S3 (#1909): ``post_bridge_alert`` returns the thread the alert went into (None when nothing was
+        posted), and ``record_divergence_post`` keeps or undoes the standing record that the raise wrote.
+        """
         rt = self._runtime
         if not rt or not hasattr(rt, 'bridge_alerts') or not rt.bridge_alerts:
             return
@@ -4139,10 +4143,12 @@ class ProactiveCognitiveLoop:
 
         alerts = rt.bridge_alerts.check_divergence(conv_result)
         for alert in alerts:
+            thread_id: str | None = None
             try:
-                await rt.ward_room_router.deliver_bridge_alert(alert)
-            except Exception:
-                logger.debug("AD-554: Divergence bridge alert delivery failed", exc_info=True)
+                thread_id = await rt.ward_room_router.post_bridge_alert(alert)
+            except Exception:  # BF-1017 S3: log and degrade; None undoes the record, and a later detection asks again
+                logger.warning("AD-554: Divergence bridge alert delivery failed", exc_info=True)
+            rt.bridge_alerts.record_divergence_post(alert, thread_id)
 
     async def _resolve_thread_id(self, thread_id: str) -> str | None:
         """BF-061: Resolve a full or partial thread ID to an actual thread ID."""

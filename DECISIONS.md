@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1909 S3 -- BF-1017: a divergence advisory keeps its Ward Room thread (2026-12-06, #1909)
+
+- *Scope.* `ward_room_router.py`: `post_bridge_alert` returns the thread's id, `_post_bridge_alert_update`, and `_bridge_alert_thread_stored` returns the stored thread's id; `deliver_bridge_alert` returns `post_bridge_alert(...) is not None`. `bridge_alerts.py`: `BridgeAlert.thread_id` (last field), `_DivergenceStanding.thread_id`, `record_divergence_post`, `_divergence_in_flight`. `proactive.py`: `_emit_divergence_bridge_alert`. Contract `prompts/bf-1017-s3-thread-ownership.md`.
+- *The id is a return value.* Rejected: the router writing it onto the alert, which would turn a second delivery of one alert into an update.
+- *An update.* `create_post` into the record's thread as "captain", callsign "Ship's Computer"; the Captain notification and the audit row are kept. After a raise, a higher count of the Captain's posts in the thread is posted; else a `ValueError` (missing or locked thread) opens a new thread, and another error posts nothing.
+- *The record.* Written at the raise, as in S2; `record_divergence_post` keeps it with the thread, or puts back the record it replaced when nothing was posted. That record holds a repeat detection while the post is awaited, so bf1017a's pending-key set is not added.
+- *Retry.* After a raise that was not posted, the first detection past `cooldown_seconds` is judged against the record the raise replaced (none for a first raise, so it opens the advisory).
+- *Limits.* A Captain post in the thread between the router's two counts reads as a stored update. A detection that raises while the first post is awaited opens its own thread. A cancelled post leaves its in-flight entry. Records and threads are not linked across a restart until S4.
+- *Reversal.* Revert the commit.
+
 ### #1909 S2 -- BF-1017: one standing divergence advisory per agent set and topic (2026-12-06, #1909)
 
 - *Scope.* `bridge_alerts.py`: `_DivergenceStanding`, `check_divergence`, one line in `resolve_alert`, two constructor parameters. `BridgeAlertConfig` gains `divergence_similarity_band` (0.15, in (0, 1]) and `divergence_standing_period` (86400 s, > 0), wired at `startup/communication.py`. Contract `prompts/bf-1017-s2-divergence-key-and-standing-rule.md`.

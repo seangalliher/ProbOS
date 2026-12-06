@@ -59,13 +59,15 @@ class _DivergenceStanding:
     """BF-1017 (#1909): the standing advisory of one divergence key, in memory (S4 persists it).
 
     Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
-    ``last_detected`` is the last detection that reached the rule.
+    ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
+    thread of the advisory, set when ``record_divergence_post`` learns that its post went out.
     """
 
     departments: tuple[str, ...]
     similarity: float
     raised_at: float
     last_detected: float
+    thread_id: str | None = None
 
     def raise_reason(
         self, now: float, similarity: float, departments: tuple[str, ...], band: float, standing_period: float
@@ -113,6 +115,8 @@ class BridgeAlert:
     timestamp: float = field(default_factory=time.time)
     related_agent_id: str | None = None
     related_pool: str | None = None
+    # BF-1017 S3 (#1909): the Ward Room thread an update is posted into; None opens a new thread.
+    thread_id: str | None = None
 
 
 class BridgeAlertService:
@@ -166,6 +170,8 @@ class BridgeAlertService:
         self._divergence_band = divergence_similarity_band
         self._divergence_standing_period = divergence_standing_period
         self._divergence_standing: dict[str, _DivergenceStanding] = {}
+        # BF-1017 S3: alert id -> (the raise's record, the record it replaced), until record_divergence_post.
+        self._divergence_in_flight: dict[str, tuple[_DivergenceStanding, _DivergenceStanding | None]] = {}
 
     def _should_emit(self, dedup_key: str) -> bool:
         """Check dedup cache. Returns True if alert should fire."""
@@ -785,6 +791,7 @@ class BridgeAlertService:
             f"(similarity={similarity:.2f})"
         )
         record = self._divergence_standing.get(key)
+        thread_id: str | None = None
         if record is not None:
             reason = record.raise_reason(
                 now, similarity, depts, self._divergence_band, self._divergence_standing_period
@@ -793,9 +800,12 @@ class BridgeAlertService:
                 record.last_detected = now
                 return alerts
             detail += record.update_note(reason)
-        self._divergence_standing[key] = _DivergenceStanding(
-            departments=depts, similarity=similarity, raised_at=now, last_detected=now
+            if reason != "new":
+                thread_id = record.thread_id  # BF-1017 S3: an update goes into its advisory's thread
+        raised = _DivergenceStanding(
+            departments=depts, similarity=similarity, raised_at=now, last_detected=now, thread_id=thread_id
         )
+        self._divergence_standing[key] = raised
         a = BridgeAlert(
             id=str(uuid.uuid4()),
             severity=AlertSeverity.ADVISORY,
@@ -805,10 +815,36 @@ class BridgeAlertService:
             detail=detail,
             department=None,
             dedup_key=key,
+            thread_id=thread_id,
         )
+        # BF-1017 S3: the record stands while the post is awaited; record_divergence_post keeps it or puts back `record`.
+        self._divergence_in_flight[a.id] = (raised, record)
         self._record(a)
         alerts.append(a)
         return alerts
+
+    def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
+        """BF-1017 S3 (#1909): keep or undo the standing record that ``check_divergence`` wrote for ``alert``.
+
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned: the thread the alert went into, or None
+        when nothing was posted. Posted: the record keeps the thread, and the key's next update goes into it. Not
+        posted: if the raise's record is still the key's record, the record it replaced comes back unchanged, or the
+        key loses its record when there was none, and the next detection past the cooldown is judged against that.
+        An alert without an entry here (not raised by ``check_divergence``, or reported before) changes nothing.
+        """
+        entry = self._divergence_in_flight.pop(alert.id, None)
+        if entry is None:
+            return
+        raised, replaced = entry
+        if thread_id is not None:
+            raised.thread_id = thread_id
+            return
+        if self._divergence_standing.get(alert.dedup_key) is not raised:
+            return  # resolve_alert dropped it, or a later raise replaced it, while the post was awaited
+        if replaced is None:
+            del self._divergence_standing[alert.dedup_key]
+        else:
+            self._divergence_standing[alert.dedup_key] = replaced
 
     def check_notebook_quality(self, quality_snapshot: dict) -> list[BridgeAlert]:
         """AD-555: Check notebook quality metrics for alert conditions."""

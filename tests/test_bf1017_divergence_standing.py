@@ -54,14 +54,14 @@ class _Clock:
 
 
 class _CountingRouter:
-    """Stands for WardRoomRouter.deliver_bridge_alert; the real router's seam is S3's."""
+    """Stands for WardRoomRouter.post_bridge_alert (BF-1017 S3); tests/test_bf1017_thread_ownership.py runs the real one."""
 
     def __init__(self) -> None:
         self.delivered: list[BridgeAlert] = []
 
-    async def deliver_bridge_alert(self, alert: BridgeAlert) -> bool:
+    async def post_bridge_alert(self, alert: BridgeAlert) -> str:
         self.delivered.append(alert)
-        return True
+        return f"thread-{len(self.delivered)}"
 
 
 def _detection(
