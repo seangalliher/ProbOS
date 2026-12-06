@@ -116,7 +116,7 @@ class BridgeAlert:
     timestamp: float = field(default_factory=time.time)
     related_agent_id: str | None = None
     related_pool: str | None = None
-    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update; None opens a new thread.
+    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update.
     thread_id: str | None = None
 
 

@@ -16,7 +16,7 @@ On S2's head, an update of a standing divergence advisory goes out as a new aler
 ## 2. Solution
 
 - `WardRoomRouter.post_bridge_alert(alert) -> str | None` posts the alert and returns the id of the thread it counts the alert as posted in, the empty string when the return of `create_thread` has no readable `id` (D1), or None. `deliver_bridge_alert` returns whether the result is not None.
-- An alert with a `thread_id` is an update: `create_post` into that thread. A thread that refuses the post (missing or locked) gives way to a new thread.
+- An alert with a `thread_id` is an update: `create_post` into that thread. For a thread that refuses the post (missing or locked) the router calls `create_thread`.
 - `BridgeAlert` gains `thread_id` (last field). `_DivergenceStanding` gains `thread_id`. `check_divergence` gives an update the record's thread.
 - `BridgeAlertService.record_divergence_post(alert, thread_id)` pops the alert's in-flight entry. With a string, the raise's record takes it as its `thread_id` (None for the empty string); a record that `resolve_alert` dropped or a later raise replaced is not put back (D6). With None, it gives the raise's predecessor to any in-flight raise that named this raise as its predecessor, and puts back the replaced record if the raise's record is still the key's record.
 - `_emit_divergence_bridge_alert` posts through `post_bridge_alert`, reports the outcome, and logs a failure at WARNING.
@@ -95,7 +95,7 @@ REPLACE:
 ```python
     related_agent_id: str | None = None
     related_pool: str | None = None
-    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update; None opens a new thread.
+    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update.
     thread_id: str | None = None
 ```
 
@@ -1269,7 +1269,7 @@ Changed pins on the base source (B1b):
 - **Commit subject** (the orchestrator commits): `#1909: a divergence advisory keeps its Ward Room thread; its updates are posts in it (Refs #1909)`. ASCII, with no AD- or BF- token.
 - **PR text** (the wave PR, gate 1, S1 + S2 + S3):
   - Tests changed knowingly. S1: `tests/test_ad580_alert_feedback.py::TestAlertResolve::test_resolve_refires_after_clean_period`. S2: `tests/test_ad1270e2h_emergence_models.py`, `tests/test_ad1270e1_config_facade.py`, `tests/test_ad1152_agentic_correlation.py` (S2 contract 8.3). S3: the four of 6.3.
-  - After the merge the Captain restarts ProbOS. Standing records live in memory until S4, so the first divergence per key after a restart opens a new thread. S2's two config fields have defaults in `config/system.yaml`; S3 adds no config.
+  - After the merge the Captain restarts ProbOS. Standing records live in memory until S4, so the first divergence per key after a restart carries no thread id. S2's two config fields have defaults in `config/system.yaml`; S3 adds no config.
   - S2's calibration item (consecutive similarity deltas per key from the live "[ADVISORY] Cross-Department Divergence" threads) stays in the PR text.
   - The body cites #1909 with `Refs`.
 
@@ -1391,7 +1391,9 @@ HOLDS: yes
 
 **Found in review round 3 (2026-12-06, brake-bf1017s3-r3).** Four sentences named an outcome that a path does not give: (1) D9 gave the record's `thread_id` to every detection that `raise_reason` raises; for "new" `check_divergence` gives None (`bridge_alerts.py:803-804`). (2) "Holds a repeat" in the Rejected list, the DECISIONS template and the entry now names the condition, a detection that `raise_reason` holds. (3) A lookup that raises an `Exception` in `_bridge_alert_thread_stored` returns None, and `post_bridge_alert` returns None; nothing asks again by itself. (4) The test module docstring names the empty string and a report of None. A tool sweep of eight families of conditional-outcome wording over every S3 text surface then ruled each hit true on every path or qualified it; the same kind of sentence was also repaired in the docstrings of `deliver_bridge_alert`, `post_bridge_alert` (the unlogged no-Ward-Room return, the return value after a failed notification, the thread the lookup finds) and `_emit_divergence_bridge_alert`, and in the Solution summary. Only docstrings changed in `src` and `tests`; the line counts of the source and test files are unchanged.
 
-**Found in review round 4 (2026-12-06, brake-bf1017s3-r4).** Three sentences named an outcome that a path does not give: (1) the S3 handlers catch `Exception`, so a `CancelledError` in `create_thread`, in the stored-thread lookup or in a count propagates with no lookup and no log; section 3, the docstrings of `post_bridge_alert`, `_bridge_alert_thread_stored` and `_post_bridge_alert_update`, the round-3 note and the Limits now say that "raises" and "failed" name an `Exception`. (2) With a string, `record_divergence_post` sets the raise's `thread_id` and puts back no record that `resolve_alert` dropped or a later raise replaced (D6); the Solution summary, the test module docstring, the summary line of `record_divergence_post`, Acceptance 2 and the tracker templates no longer say the record is kept. (3) A refused update opens a new thread (D3), so the test module docstring no longer says an update is posted in its thread, and Acceptance 1 names an update its thread accepts; the titles keep "its updates are posts in it" as the slice's intent. The one-line comments of the same kind in `ward_room_router.py` and `bridge_alerts.py` (an update "goes into" its thread; the record "keeps" or "stands") were rewritten the same way. Only docstrings and four one-line comments changed in `src`, and a docstring in `tests`; the line counts of the source and test files are unchanged.
+**Found in review round 4 (2026-12-06, brake-bf1017s3-r4).** Three sentences named an outcome that a path does not give: (1) the S3 handlers catch `Exception`, so a `CancelledError` in `create_thread`, in the stored-thread lookup or in a count propagates; section 3, the docstrings of `post_bridge_alert`, `_bridge_alert_thread_stored` and `_post_bridge_alert_update`, the round-3 note and the Limits now say that "raises" and "failed" name an `Exception`. (2) With a string, `record_divergence_post` sets the raise's `thread_id` and puts back no record that `resolve_alert` dropped or a later raise replaced (D6); the Solution summary, the test module docstring, the summary line of `record_divergence_post`, Acceptance 2 and the tracker templates no longer say the record is kept. (3) For a refused update the router calls `create_thread` (D3), so the test module docstring no longer says an update is posted in its thread, and Acceptance 1 names an update its thread accepts; the titles keep "its updates are posts in it" as the slice's intent. The one-line comments of the same kind in `ward_room_router.py` and `bridge_alerts.py` (an update "goes into" its thread; the record "keeps" or "stands") were rewritten the same way. Only docstrings and four one-line comments changed in `src`, and a docstring in `tests`; the line counts of the source and test files are unchanged.
+
+**Found in review round 5 (2026-12-06, brake-bf1017s3-r5).** Three findings. Surfaces changed: the round-4 note, the Solution summary, the post-merge bullet and the comment on `BridgeAlert.thread_id` (Section 1b and `bridge_alerts.py`). Only that one comment changed in `src`; the line count of `bridge_alerts.py` is unchanged.
 
 ## Prior Art and Blind Spots
 
