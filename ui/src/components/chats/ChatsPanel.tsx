@@ -25,7 +25,9 @@ import { navigate } from '../../navigation/navigate';
 import type { Agent } from '../../store/types';
 import { AgentAvatarBadge } from '../AgentAvatarBadge';
 import { UserPlus, Close } from '../icons/Glyphs';
+import { navFocusTarget } from '../shell/navAnchors';
 import { listThreads, addParticipant, getThread, repairRoomSummaries } from '../sidebar/threadApi';
+import { useOverlayLifecycle } from '../ui/overlay';
 import { NewChatModal } from './NewChatModal';
 import { subscribeThreadCreated } from './createdThreads';
 import {
@@ -104,16 +106,15 @@ export default function ChatsPanel(): ReactElement | null {
 
   const [threads, setThreads] = useState<AD791aChatThreadView[]>([]);
   const [newChatOpen, setNewChatOpen] = useState(false);
-  const launcherOpenerRef = useRef<HTMLElement | null>(null);
   const newChatButtonRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (open) launcherOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  }, [open]);
-  const dismissLauncher = (): void => {
-    const opener = launcherOpenerRef.current;
-    close();
-    queueMicrotask(() => { if (opener?.isConnected) opener.focus(); });
-  };
+  // AD-1308 S3a (S3a-D1): the one overlay lifecycle. The root takes focus on open, Escape from inside closes, focus goes back to the opener or the band.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget('conversations'),
+  });
   // AD-1088: room list controls — search + sort (recent | name).
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'recent' | 'name'>('recent');
@@ -395,6 +396,10 @@ export default function ChatsPanel(): ReactElement | null {
   return (
     <div
       data-testid="chats-panel"
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
       style={{
         position: 'fixed',
         left: renderedPos.x,
@@ -411,6 +416,8 @@ export default function ChatsPanel(): ReactElement | null {
         WebkitBackdropFilter: 'blur(12px)',
         border: '1px solid rgba(240, 176, 96, 0.25)',
         borderRadius: 8,
+        // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+        outline: 'none',
         display: 'flex',
         flexDirection: 'column',
         fontFamily: "'JetBrains Mono', monospace",
@@ -467,7 +474,7 @@ export default function ChatsPanel(): ReactElement | null {
         <button
           type="button"
           data-testid="chats-close"
-          onClick={dismissLauncher}
+          onClick={close}
           onMouseDown={(e) => e.stopPropagation()}
           style={{ cursor: 'pointer', color: COLOR_INACTIVE, display: 'inline-flex', background: 'transparent', border: 0, padding: 4 }}
           aria-label="Close chats"

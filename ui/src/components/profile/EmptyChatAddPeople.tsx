@@ -10,10 +10,11 @@
 // lazily by the server (get_or_create_default_for_agent) on first message.
 // Mounted by ProfileChatTab only when !activeThreadId (mutually exclusive with
 // the header). HXI #3 — inline stroke-SVG glyph, amber/dim palette, no emoji.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from '../../store/useStore';
 import { UserPlus } from '../icons/Glyphs';
 import { NewChatModal } from '../chats/NewChatModal';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 interface EmptyChatAddPeopleProps {
   agentId: string;
@@ -24,6 +25,9 @@ export function EmptyChatAddPeople({ agentId }: EmptyChatAddPeopleProps) {
   const [hovered, setHovered] = useState(false);
   // AD-937: the seeded picker overlays the profile chat area when opened.
   const [pickerOpen, setPickerOpen] = useState(false);
+  // AD-1308 S3a (S3a-D6): closing New Chat puts focus back on the button that opened it.
+  const openerRef = useRef<HTMLButtonElement>(null);
+  useFocusReturnOnClose(pickerOpen, () => openerRef.current);
 
   // Only a crew 1:1 can become a group. Non-crew / unknown host -> nothing.
   if (!agent?.isCrew) return null;
@@ -34,6 +38,7 @@ export function EmptyChatAddPeople({ agentId }: EmptyChatAddPeopleProps) {
         <button
           type="button"
           data-testid="empty-chat-add-people"
+          ref={openerRef}
           aria-label="add people"
           onClick={() => setPickerOpen(true)}
           onMouseEnter={() => setHovered(true)}

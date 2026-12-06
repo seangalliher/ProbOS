@@ -1,6 +1,6 @@
 import type { Agent, AgentProfileData } from '../../store/types';
 import { useStore } from '../../store/useStore';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   getAvailableVoices,
   getServerVoiceCatalogue,
@@ -8,6 +8,7 @@ import {
   type ServerVoiceCatalogue,
   type VoiceProfile,
 } from '../../audio/voice';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 /** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
@@ -97,6 +98,9 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
   const [proposalBusy, setProposalBusy] = useState<boolean>(false);
   const [revisionNote, setRevisionNote] = useState<string>('');
   const [showRevisionInput, setShowRevisionInput] = useState<boolean>(false);
+  // AD-1308 S3a (S3a-D6): closing the revision note puts focus back on the button that opened it.
+  const revisionToggleRef = useRef<HTMLButtonElement>(null);
+  useFocusReturnOnClose(showRevisionInput, () => revisionToggleRef.current);
   useEffect(() => {
     let cancelled = false;
     // BF-291 / AD-738f S2: the server's list when it speaks Piper or Kokoro;
@@ -707,6 +711,7 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
                   <button
                     type="button"
                     aria-label="Request voice revisions"
+                    ref={revisionToggleRef}
                     onClick={() => setShowRevisionInput(v => !v)}
                     style={{
                       padding: '3px 8px',
