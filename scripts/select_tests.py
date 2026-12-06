@@ -2510,13 +2510,32 @@ def capture_environment(
     return environment
 
 
+def console_interpreter(executable: str | Path) -> Path:
+    """``python.exe`` beside ``executable`` when its name is ``pythonw.exe`` (any
+    case), else ``executable``. BF-1045: ``pythonw.exe`` has no console, and a
+    pass run under it spawns ``pythonw.exe`` wherever a test spawns
+    ``sys.executable``. ``nightly_gate.default_python`` applies the same rule (a
+    test pins the two together); this module does not load ``nightly_gate``."""
+    path = Path(executable)
+    return path.with_name("python.exe") if path.name.lower() == "pythonw.exe" else path
+
+
 def capture_command(
-    *, targets: Sequence[str], rc_file: Path, workers: int | None, marker: str
+    *,
+    targets: Sequence[str],
+    rc_file: Path,
+    workers: int | None,
+    marker: str,
+    python: Path | str | None = None,
 ) -> list[str]:
     """One capture pass. ``workers`` ``None`` runs it in one process (pass 2).
-    ``-o addopts=`` is mandatory: ``pyproject.toml`` sets ``-n 16``."""
+    ``-o addopts=`` is mandatory: ``pyproject.toml`` sets ``-n 16``.
+
+    BF-1045: pytest runs under ``python`` as given; ``None`` gives
+    :func:`console_interpreter` of ``sys.executable``."""
+    interpreter = console_interpreter(sys.executable) if python is None else python
     command = [
-        sys.executable,
+        str(interpreter),
         "-m",
         "pytest",
         *targets,
@@ -2633,12 +2652,17 @@ def run_capture_pass(
     venv launcher starts a process before the containment, and with ``-I``, so
     the capture's hook does not load in it and it writes no record (its child
     inherits the capture's environment unchanged). Every return, a green one
-    included, ends the pass's whole tree (:func:`end_pass_tree`)."""
+    included, ends the pass's whole tree (:func:`end_pass_tree`).
+
+    BF-1045: the supervisor runs on :func:`console_interpreter` of the base
+    interpreter. On Windows it starts with ``CREATE_NO_WINDOW`` as well as
+    ``CREATE_NEW_PROCESS_GROUP``, so it gets a console without a window, and
+    the command it starts without creation flags attaches to that console."""
     gate = _load_sibling("_select_tests_run_test_gate", "run_test_gate.py")
     supervisor = Path(__file__).resolve().with_name("_gate_process_supervisor.py")
-    interpreter = getattr(sys, "_base_executable", "") or sys.executable
+    interpreter = str(console_interpreter(getattr(sys, "_base_executable", "") or sys.executable))
     extra: dict[str, Any] = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
         if os.name == "nt"
         else {"start_new_session": True}
     )
@@ -2869,8 +2893,10 @@ def _capture_pass(
     records: Path,
     repo_root: Path,
     watch: _Watch,
+    python: Path | str | None,
 ) -> dict[str, Any]:
-    """Run one pass; its figures, with its coverage data file under ``data_file``."""
+    """Run one pass; its figures, with its coverage data file under ``data_file``.
+    BF-1045: ``python`` goes to :func:`capture_command`."""
     data_file = scratch / f"{name}.coverage"
     rc_file = scratch / f"{name}.coveragerc"
     rc_file.write_text(
@@ -2882,7 +2908,9 @@ def _capture_pass(
     )
     begun = time.monotonic()
     code, stopped = run_capture_pass(
-        capture_command(targets=targets, rc_file=rc_file, workers=workers, marker=marker),
+        capture_command(
+            targets=targets, rc_file=rc_file, workers=workers, marker=marker, python=python
+        ),
         cwd=repo_root,
         environment=capture_environment(
             os.environ, hook_dir=hook_dir, records=records, repo_root=repo_root, pass_name=name
@@ -2978,6 +3006,7 @@ def capture_map(
     workers: int | None = None,
     limits: CaptureLimits | None = None,
     charge: Callable[[], float | None] = commit_charge_percent,
+    python: Path | str | None = None,
 ) -> tuple[Path | None, list[str]]:
     """Run the instrumented suite out of band, in two passes, and write a map.
 
@@ -2995,6 +3024,7 @@ def capture_map(
     the capture's figures on every outcome (S2b section 9), and each pass that
     ran leaves its log beside it as ``<census stem>-<pass>.log``, cut by
     :func:`keep_pass_log` (S2b P-16): a red or stopped pass names its nodes.
+    BF-1045: both passes run pytest under ``python`` (:func:`capture_command`).
     """
     limits = limits or CaptureLimits()
     started = time.monotonic()
@@ -3072,6 +3102,7 @@ def capture_map(
             "records": records,
             "repo_root": repo_root,
             "watch": watch,
+            "python": python,
         }
         def kept(item: dict[str, Any]) -> dict[str, Any]:
             # S2b P-16: the log ``_capture_pass`` wrote to ``<scratch>/<name>.log``
