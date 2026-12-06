@@ -1204,7 +1204,7 @@ class WardRoomRouter:
         """Post a Bridge Alert to the Ward Room and optionally notify the Captain.
 
         BF-1009: True when the alert counts as posted and False when it does not. BF-1017 S3 (#1909):
-        ``post_bridge_alert`` posts it and returns a thread id or None; this method keeps the bool that
+        ``post_bridge_alert`` returns a thread id, the empty string or None; this method keeps the bool that
         ``BridgeAlertDelivery`` and the other callers read.
         """
         return await self.post_bridge_alert(alert) is not None
@@ -1212,11 +1212,11 @@ class WardRoomRouter:
     async def post_bridge_alert(self, alert: Any) -> str | None:
         """Post a Bridge Alert to the Ward Room, optionally notify the Captain, and return a thread id or None.
 
-        BF-1009: None when the alert is not counted as posted (no Ward Room, no suitable channel, or a failed post,
-        each logged). A failed Captain notification or audit row after the post is logged, and the thread's id is
-        returned. A channel lookup that raises propagates; nothing has been posted then. A ``create_thread`` that
-        raises is looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event and
-        its checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
+        BF-1009: None when the alert is not counted as posted (no Ward Room; no suitable channel or a failed post,
+        each logged). A failed Captain notification or audit row after the post is logged and leaves the return
+        value as it was. A channel lookup that raises propagates; nothing has been posted then. A ``create_thread``
+        that raises is looked up first (``_bridge_alert_thread_stored``): it commits before its thread-created event
+        and its checks, so a raise there can leave the thread stored, and a thread the lookup finds counts as posted.
 
         BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, and ``_post_bridge_alert_update`` is called
         with that id. When the thread refuses the post, ``create_thread`` is called for the update, and its outcome
@@ -1317,7 +1317,7 @@ class WardRoomRouter:
         takes the first such thread in the order ``list_threads`` returns (pinned first, then latest activity), and
         None when no thread it returns matches. Every divergence advisory has one title, so the first match can be
         another advisory's thread, whether or not this call stored one (a recorded S3 limit). A lookup that raises
-        counts as not stored, and the caller asks again, as it did before this check.
+        is logged, and the method returns None, as for no match; ``post_bridge_alert`` then returns None.
         """
         try:
             threads = await self._ward_room.list_threads(channel_id)

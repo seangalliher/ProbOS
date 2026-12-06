@@ -2,8 +2,8 @@
 
 ``check_divergence`` writes the standing record at a raise and gives an update the thread of the record it
 replaces. ``WardRoomRouter.post_bridge_alert`` posts a new alert as a thread and an update as a post in its thread,
-and returns the thread's id. ``record_divergence_post`` keeps the record with that thread or, when nothing was
-posted and the raise's record is still the key's record, puts back the record the raise replaced.
+and returns a thread id, the empty string or None. With a string, ``record_divergence_post`` keeps the record;
+with a report of None while the raise's record is the key's record, it restores what the raise replaced.
 """
 
 from __future__ import annotations
