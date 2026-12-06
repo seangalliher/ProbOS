@@ -370,6 +370,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
       role="region"
       aria-labelledby={headingId}
       onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
       {...closedSurfaceProps(open)}
       style={{
         position: 'fixed',

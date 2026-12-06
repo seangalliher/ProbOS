@@ -472,6 +472,7 @@ export function AgentProfilePanel() {
       role="region"
       aria-labelledby={roomHeadingId}
       onKeyDown={roomLifecycle.onKeyDown}
+      onFocus={roomLifecycle.onFocus}
       style={{
         position: 'fixed',
         left,

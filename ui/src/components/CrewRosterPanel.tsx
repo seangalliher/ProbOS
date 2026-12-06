@@ -10,8 +10,10 @@ import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
 import type { CrewManifestEntry, PresenceState } from '../store/types';
 import { PresenceDot } from './presence/PresenceDot';
+import { navFocusTarget } from './shell/navAnchors';
 import { Button } from './ui/Button';
 import { IconButton } from './ui/IconButton';
+import { useOverlayLifecycle } from './ui/overlay';
 
 const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -86,6 +88,15 @@ export default function CrewRosterPanel() {
     };
   }, [isDragging]);
 
+  // AD-1308 S3a (S3a-D1): the one overlay lifecycle. The root takes focus on open, Escape from inside closes, focus goes back to the opener or the band.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget('crew'),
+  });
+
   if (!open) return null;
 
   const filtered = manifest
@@ -106,7 +117,7 @@ export default function CrewRosterPanel() {
     : [];
 
   return (
-    <div style={{
+    <div ref={rootRef} tabIndex={-1} onKeyDown={lifecycle.onKeyDown} onFocus={lifecycle.onFocus} data-testid="crew-roster-panel" style={{
       position: 'fixed',
       left: pos.x,
       top: pos.y,
@@ -119,6 +130,8 @@ export default function CrewRosterPanel() {
       border: '1px solid rgba(240, 176, 96, 0.2)',
       borderRadius: 12,
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+      // takes focus so the next Tab starts inside; the controls inside keep their own ring (S3a R4)
+      outline: 'none',
       fontFamily: "'JetBrains Mono', monospace",
       color: '#e0dcd4',
       display: 'flex',

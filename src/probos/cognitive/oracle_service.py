@@ -22,6 +22,7 @@ from probos.cognitive.episodic import reciprocal_rank_fusion  # AD-979c / BF-684
 from probos.knowledge.archive_store import LABEL_THIS_CREW, inheritance_label  # AD-1341 S2
 from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
     CONTENT_CHARS_KEY,
+    record_is_readable,  # round 2: the keyword search's admission rule, applied to each semantic hit's read
     snippet_cut_text,
 )
 from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_service)
@@ -283,10 +284,15 @@ async def _semantic_hit_body(
 
     The index row holds neither, and it can be stale: its best-effort update can fail after the record is
     rewritten (a narrower classification, a longer body). So each hit is read once, as this reader, through
-    ``read_entry``, the access decision read_record also applies. ``read_entry`` giving None (the reader may not
-    read the record now, or it is gone) drops the hit: ``(False, None)``. A read that raises keeps the hit with no
-    total and logs a WARNING. A hit with no store or no usable path cannot be read and is kept with no total.
-    Otherwise ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed from the read.
+    ``read_entry``. ``read_entry`` giving None (the reader may not read the record now, or it is gone) drops the
+    hit: ``(False, None)``. Round 2: so does a read whose frontmatter is not a mapping, or whose frontmatter, as
+    ``read_entry`` loaded it, ``record_is_readable`` refuses at ``_RECORDS_QUERY_SCOPE`` for this reader: the rule
+    the keyword search applies to the frontmatter it loads, stricter than ``read_entry`` for a department record
+    with no department field and for a fleet record. Round 3: this does not make the two searches agree where
+    their YAML loaders read a frontmatter differently (BF-940 L11), and a kept hit is not checked against
+    read_record's path rule. A read that raises keeps the hit with no total and logs a WARNING. A hit with no
+    store or no usable path, or a read that is not a dict (a test double), is kept with no total. Otherwise
+    ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed.
     """
     if records_store is None or type(path) is not str or not path:
         return True, None
@@ -300,7 +306,18 @@ async def _semantic_hit_body(
         return True, None
     if entry is None:
         return False, None
-    content = entry.get("content") if type(entry) is dict else None
+    if type(entry) is not dict:
+        return True, None  # not a store's answer (a test double): kept with no total, as before round 2
+    frontmatter = entry.get("frontmatter")
+    # Round 2 (R2-F1): the keyword search's own admission rule, applied to the frontmatter read_entry loaded, for
+    # this reader at the Oracle's scope (records_store._search_records applies it to the frontmatter it loads).
+    # It is stricter than read_entry for a department note with no department field and for a fleet note, and a
+    # frontmatter that is not a mapping is withheld there too.
+    if type(frontmatter) is not dict or not record_is_readable(
+        frontmatter, scope=_RECORDS_QUERY_SCOPE, reader_id=reader_id, reader_department=reader_department,
+    ):
+        return False, None
+    content = entry.get("content")
     return True, (len(content) if type(content) is str else None)
 
 # Small inline stopword set — keeps _extract_entity_tokens self-contained
