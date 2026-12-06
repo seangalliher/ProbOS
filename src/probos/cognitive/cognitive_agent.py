@@ -55,7 +55,7 @@ from probos.cognitive.output_grounding import (  # BF-922
     log_rejection,
     shown_hex_runs,
 )
-from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY, SubTaskResult  # BF-688; SubTaskResult: BF-1016
+from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY, SubTaskResult, decided_actions  # BF-688; the others: BF-1016
 from probos.utils import format_duration
 
 if TYPE_CHECKING:
@@ -6044,23 +6044,9 @@ class CognitiveAgent(BaseAgent):
 
         Returns normalized list of action tags, or empty list if not found.
         Handles: list, comma-separated string, single string.
+        BF-1016 (#1907): the rule is ``sub_task.decided_actions``, which COMPOSE reads too.
         """
-        from probos.cognitive.sub_task import SubTaskType
-        for r in reversed(chain_results):
-            if r.sub_task_type == SubTaskType.ANALYZE and r.success and r.result:
-                raw = r.result.get("intended_actions")
-                if raw is None:
-                    return []
-                if isinstance(raw, list):
-                    return [str(a).strip().lower() for a in raw if str(a).strip()]
-                if isinstance(raw, str):
-                    # Handle comma-separated or single value
-                    if "," in raw:
-                        return [a.strip().lower() for a in raw.split(",") if a.strip()]
-                    stripped = raw.strip().lower()
-                    return [stripped] if stripped else []
-                return []
-        return []
+        return decided_actions(chain_results)
 
     @staticmethod
     def _detect_undeclared_actions(

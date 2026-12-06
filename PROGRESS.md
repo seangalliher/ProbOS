@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1016 S2 (2026-12-06), #1907 -- open, slice 2 of 2: compose reads the decision the routing records, by the routing's rule.**
+- **The change.** sub_task.py gains normalise_intended_actions and decided_actions (AD-643a's rule, moved from CognitiveAgent._extract_intended_actions, which now calls it). COMPOSE's proposal billet, both speak_freely register sites and its silent check read them, so "Proposal", "Speak_Freely" or a comma string gets the billet the declared row implies.
+- **Unchanged.** _extract_intended_actions's result for each input it accepts, the declared row, decision_billet, the settlement, evaluate.py.
+- **Tests.** `tests/test_bf1016_s2_compose_reads_the_decision.py`: a routed think whose triage answers "Ward_Room_Post, Proposal" (or the list in capitals) files the proposal and the ledger's dropped rows stay empty; the rule's table; compose's speak_freely and silent reads; the fallback full chain's compose reads its own ANALYZE.
+- **Next.** After a restart on the merged main: the recount named in S1's entry. Contract `prompts/bf-1016-s2-compose-reads-the-decision.md`.
+
 **BF-1016 S1 (2026-12-06), #1907 -- open, slice 1 of 2: a routed chain think decides once, and compose reads the decision the ledger records.**
 - **The change.** Phase 2a of AD-643a's routing runs COMPOSE, EVALUATE and REFLECT on the triage's QUERY and ANALYZE results (SubTaskExecutor.execute(..., seed_results=...)) in place of running the full chain again. The declared row, the skills loaded for it, compose's billet and the settlement read one ANALYZE. AD-643a DD-2 is superseded.
 - **Cost.** One ANALYZE model call and one QUERY pass fewer per routed think with a communication action.

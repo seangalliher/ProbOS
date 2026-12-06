@@ -101,6 +101,32 @@ class SubTaskResult:
     cached: bool = False                # BF-901: a client cache replay (the step row records it; spend excludes it)
 
 
+def normalise_intended_actions(raw: object) -> list[str]:
+    """AD-643a's reading of one ANALYZE ``intended_actions`` value (moved here by BF-1016, #1907).
+
+    A list gives its items; a string gives its comma-separated parts. Each is stripped and
+    lowercased, and an empty one is left out. Another type gives ``[]``.
+    """
+    if isinstance(raw, list):
+        return [str(a).strip().lower() for a in raw if str(a).strip()]
+    if isinstance(raw, str):
+        return [a.strip().lower() for a in raw.split(",") if a.strip()]
+    return []
+
+
+def decided_actions(results: Sequence[SubTaskResult]) -> list[str]:
+    """The decision of the latest successful ANALYZE in *results*, normalised, or ``[]``.
+
+    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets read it, so both
+    read one decision by one rule. A latest ANALYZE without ``intended_actions`` gives ``[]``;
+    an earlier ANALYZE is not consulted.
+    """
+    for step in reversed(results):
+        if step.sub_task_type == SubTaskType.ANALYZE and step.success and step.result:
+            return normalise_intended_actions(step.result.get("intended_actions"))
+    return []
+
+
 @dataclass
 class SubTaskChain:
     """Ordered sequence of sub-task specifications with execution config."""
