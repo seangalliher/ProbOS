@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2087 -- BF-1045: the test map capture runs its passes under the console interpreter (2026-12-06, #2087)
+
+- *Scope.* `scripts/select_tests.py` (console_interpreter; `python` on capture_command, _capture_pass and capture_map; the supervisor's interpreter and flags), `scripts/testmap_store.py` (CaptureHook `python`), `scripts/nightly_gate.py` (default_map_hook(python); main passes NightOptions.python), `docs/development/nightly-gate.md`. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
+- *D1.* The nightly hands down the wrapper's interpreter; a caller that passes none gets console_interpreter(sys.executable). select_tests does not load nightly_gate; a test pins console_interpreter to nightly_gate.default_python.
+- *D2.* The supervisor runs on console_interpreter of sys._base_executable (else sys.executable) with -I, and on Windows with CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP. Job object, end_pass_tree, the supervisor's taskkill and its parent watch are unchanged; POSIX is unchanged. A caller with a console keeps its argv; the supervisor now has its own hidden console.
+- *D3.* The capture changes and the test keeps "python" (the Captain's ruling of 2026-12-06).
+- *D5, night 1.* Measured 2026-12-06: the TEMP volume, not the interpreter (C: 57-101 failed opens per 32,000, G: 0-3); the release-file barrier's one-shot open is a test defect, filed and repaired as BF-1046 (#2088) in the same batch.
+- *Rejected.* Accepting pythonw in the test; computing the interpreter only inside select_tests; nightly_gate.default_python calling into select_tests.
+- *Reversal.* Revert the commit.
+
 ### #2088 -- BF-1046: the released-probe barrier retries a sharing violation (2026-12-06, #2088)
 
 - *Scope.* `tests/test_ad1328_s1_shell_oracle.py` only: the `_RELEASED_PROBE` child's wait and read, `_RELEASE_READ_S`, `_released_probe_command`, three tests. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.

@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1045 (2026-12-06), #2087 -- open: the test map capture runs its passes under the wrapper's interpreter, python.exe by default, without a window.**
+- **The change.** `select_tests.capture_command` starts pytest under the `python` it is given, else under `console_interpreter(sys.executable)` (python.exe beside a pythonw.exe). `run_capture_pass` starts the supervisor under `console_interpreter` of the base interpreter, with CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP on Windows. `nightly_gate.main` hands `NightOptions.python` to `default_map_hook`, `CaptureHook` and `capture_map`.
+- **Why.** Under the task, the passes ran under pythonw.exe, so pass 2's `test_an_installed_hook_records_its_start_opens_and_spawns` recorded the spawn `pythonw` and failed (night 2026-12-06).
+- **Unchanged.** Under python.exe both argv lists are as before. The audit hook, the spawn rule (S2b D15), the Job object, the POSIX branch, the CLI `--capture-map`.
+- **Tests.** `tests/test_ad1391_map_capture.py` (nine new, two changed knowingly) and `tests/test_ad1391_nightly_gate.py` (one new).
+- **Next.** The next scheduled night's map outcome, recorded on #1968. Night 1's PermissionError: a test-side race on the TEMP volume, repaired as BF-1046 (#2088) in the same batch. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
+
 **BF-1046 (2026-12-06), #2088 -- open: the concurrent-probe test treats a release file it cannot open yet as not released yet.**
 - **The change.** In `tests/test_ad1328_s1_shell_oracle.py` the `_RELEASED_PROBE` child calls open() in one loop: FileNotFoundError and PermissionError read as not released yet; after a PermissionError the child exits, with the error on stderr, once `_RELEASE_READ_S` (5 s) has passed since its first one; its `wait_s` deadline is unchanged. `_released_probe_command` builds the child's argv.
 - **Why.** On night 1 (2026-12-05) capture pass 1 failed this test: a probe's single open() of the just-published release file raised PermissionError [Errno 13] (TEMP on C:), and the night recorded no map.

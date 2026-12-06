@@ -677,11 +677,14 @@ The night 2 figure is 20 marked files; a different count at the build head is re
 
 ### 7.6 The harness (outside the repository, ASCII)
 
+Corrected by the orchestrator on 2026-12-06 (see 7.9): the listing of the marked files runs with the checkout's `src` on PYTHONPATH, as the capture's passes do; `facts.json` also records `marked_nodes` and `listing_exit`.
+
 ```python
 """BF-1045 proof: the capture's passes started from pythonw.exe, as the nightly's run stage starts them."""
 import importlib.util
 import inspect
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -707,10 +710,15 @@ listed = subprocess.run(
     [str(python), "-m", "pytest", "tests", "--collect-only", "-q", "-m", "process_timing", "-n", "0",
      "-p", "no:randomly", "-p", "no:cacheprovider"],
     cwd=worktree, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    # the orchestrator's correction of the contract's harness: the listing imports the checkout it lists, as the capture's
+    # passes do (capture_environment puts <repo_root>/src on PYTHONPATH); without it 42 modules fail to import and 9 of the 20 files are listed
+    env={**os.environ, "PYTHONPATH": os.pathsep.join([str(worktree / "src")] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))},
     creationflags=subprocess.CREATE_NO_WINDOW,
 )
 files = sorted({line.split("::", 1)[0] for line in listed.stdout.splitlines() if "::" in line})
 facts["marked_files"] = files
+facts["marked_nodes"] = sum(1 for line in listed.stdout.splitlines() if "::" in line)
+facts["listing_exit"] = listed.returncode
 extra = {"python": python} if "python" in inspect.signature(st.capture_map).parameters else {}
 facts["python_passed"] = bool(extra)
 try:
@@ -742,6 +750,32 @@ A run counts as the night 1 failure when it exits nonzero and its output holds `
 - A PermissionError in A or C: file its own issue, citing this BF.
 - A PermissionError only in B or D: record on #2087 that the capture's interpreter produced it and that this BF removes it from the capture.
 - None in any cell: file its own issue with the counts and night 1's log lines.
+
+### 7.8 Mutation table (orchestrator's campaign; the B1 ids; one mutant at a time on a scratch copy; Windows)
+
+| M | Mutation | Kill set |
+|---|---|---|
+| M1 | `capture_command` ignores `python` | T1 |
+| M2 | the `None` default uses `sys.executable` unmapped | T2a |
+| M3 | `console_interpreter` compares without `.lower()` | T3b |
+| M4 | `console_interpreter` returns `path` | T2a, T3a, T3b, T4a |
+| M5 | the supervisor's interpreter is unmapped (the base line) | T4a |
+| M6 | the supervisor's interpreter is `console_interpreter(command[0])` | T4a, T4b |
+| M7 | `CREATE_NO_WINDOW` dropped | T5 (Windows) |
+| M8 | `CREATE_NEW_PROCESS_GROUP` dropped | T5 (Windows) |
+| M9 | `_capture_pass` omits `python=python` | T7 |
+| M10 | `"python"` removed from `shared` | T6 |
+| M11 | `CaptureHook` passes `python=None` | T8 |
+| M12 | `default_map_hook` omits `python=python` | T9 |
+| M13 | `main` calls `default_map_hook()` | T10 |
+| M14 | `main` passes `default_python(sys.executable)` | T10 |
+
+### 7.9 Results (orchestrator, 2026-12-06)
+
+- **Before the build, on a scratch copy of the base:** B1 (7.1): 14 failed and 3 passed, each failure with its recorded reason. Control (the contract's blocks applied): all 17 cases pass. Each of M1 to M14 is killed by a test of its kill set.
+- **On the committed code (105b0d1b):** the same three results; the focused command of 7.3 over 14 test files, 1228 passed and 2 skipped (the selector's two tests that need the shipped gate's collection artifact); the ledger check and the gate preflight pass.
+- **Proof of pass 2 (7.5), from pythonw.exe, on detached worktrees.** The control at base main (a4c1a012), with the harness as first written (9 of the 20 files listed): pass 1 exit 0, pass 2 exit 1 with `test_an_installed_hook_records_its_start_opens_and_spawns` failed on `('_winapi.CreateProcess', 'pythonw') != ('_winapi.CreateProcess', 'python')`, `python_passed` false, no map. The build head (105b0d1b) with the corrected harness (20 files, 97 marked tests): `python` is the nightly's python.exe, pass 1 exit 0 (2112 passed, 2 skipped), pass 2 exit 0 (95 passed, 2 skipped; night 2 had 1 failed, 94 passed, 2 skipped), `errors` empty, a map of 896,458 bytes. The process sampler saw each pass's supervisor on the base python.exe with `-I` and the pass command on the nightly's python.exe.
+- **The harness of 7.6 as first drafted** listed the marked files without the checkout's `src` on PYTHONPATH, so 42 modules failed to import and 9 of the 20 files were listed. It is corrected in 7.6.
 
 ## Section 8: Trackers
 
