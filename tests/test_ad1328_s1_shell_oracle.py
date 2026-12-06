@@ -13,7 +13,10 @@ and, where the row says so, the argv the real shell hands the probe (``live``). 
   the row's real text; what the probe received is admitted by the policy's reading of that same text and, where the
   row records it, equals the recorded argv;
 * ``test_probes_started_at_once_each_leave_their_record``: probes released at one instant against one log path each
-  leave their record (#1820 bf-983 F1: each probe appends to its own ``<log>.<pid>``).
+  leave their record (#1820 bf-983 F1: each probe appends to its own ``<log>.<pid>``);
+* the released-probe child (BF-1046, #2088): on Windows, a release path whose open() raises PermissionError reads as
+  not released yet, and one that keeps raising it ends the child after its read argument; on every host, a child
+  whose release never appears ends at its own deadline.
 
 A live row that fails is a finding for the Architect (the expectations are authored from each shell's documented
 grammar): the failure prints the observed argv lists, and no row is ever edited, xfailed or weakened to make it pass.
@@ -540,23 +543,36 @@ def test_live_shell_agrees(row: dict[str, Any], shell: str, tmp_path: Path) -> N
 # #1820 bf-983 F1: each child marks itself ready with a file, waits for the parent's release file, spins to the instant
 # it holds and runs the probe's own code, so the probes' appends meet as a pipeline's do. Files, not pipes: a pipe read
 # has no portable deadline (Windows cannot select() a pipe), and POSIX Popen.communicate() flushes stdin first, which
-# raises once stdin is closed. A child released as "abort", or not released within its wait argument, exits by itself
-# whatever its process tree; the spin is capped at 1 s, so nothing depends on perf_counter() agreeing across processes.
+# raises once stdin is closed. A child released as "abort", not released within its wait argument, or refused the
+# release file's open() with PermissionError past its read argument (BF-1046), exits by itself whatever its process
+# tree; the spin is capped at 1 s, so nothing depends on perf_counter() agreeing across processes.
 _RELEASED_PROBE = """\
-import os
 import runpy
 import sys
 import time
 
-probe, tag, ready, release_file, wait_s = sys.argv[1:6]
+probe, tag, ready, release_file, wait_s, read_s = sys.argv[1:7]
 deadline = time.monotonic() + float(wait_s)
 open(ready, "w").close()
-while not os.path.exists(release_file):
+# BF-1046 (#2088): FileNotFoundError and PermissionError (night 1: Windows, the file just renamed into place) read as
+# not released yet. After a PermissionError the child exits once read_s has passed since its first one; after either,
+# once its deadline (wait_s from its start) has passed.
+read_by = None
+while True:
+    try:
+        with open(release_file, encoding="ascii") as handle:
+            instant = handle.read()
+        break
+    except FileNotFoundError:
+        pass
+    except PermissionError as error:
+        if read_by is None:
+            read_by = time.monotonic() + float(read_s)
+        if time.monotonic() > read_by:
+            sys.exit(f"probe {tag}: release file unreadable for {read_s} s: {error!r}")
     if time.monotonic() > deadline:
         sys.exit(f"probe {tag}: not released within {wait_s} s")
     time.sleep(0.001)
-with open(release_file, encoding="ascii") as handle:
-    instant = handle.read()
 if instant == "abort":
     sys.exit(f"probe {tag}: the round was abandoned")
 release = float(instant)
@@ -577,6 +593,9 @@ _RELEASE_LEAD_S = 0.05
 # after _PROBE_WAIT_S. Two slow passing rounds and one failing round stay under 100 s, inside the 180 s test timeout.
 _PROBE_READY_S = 20.0
 _PROBE_FINISH_S = 10.0
+# BF-1046: the child's read argument. A child whose open() of the release file keeps raising PermissionError exits at
+# its first refusal after _RELEASE_READ_S from the first one; the value is below _PROBE_FINISH_S.
+_RELEASE_READ_S = 5.0
 _PROBE_REAP_S = 5.0
 _PROBE_WAIT_S = 30.0
 
@@ -614,6 +633,16 @@ def _abandon(children: Sequence[subprocess.Popen[bytes]], release_file: Path) ->
             pass
 
 
+def _released_probe_command(
+    probe: Path, tag: str, ready: Path, release_file: Path, *, wait_s: float = _PROBE_WAIT_S,
+    read_s: float = _RELEASE_READ_S,
+) -> list[str]:
+    """The argv of one ``_RELEASED_PROBE`` child, in the order its ``sys.argv[1:7]`` unpacks."""
+    return [
+        sys.executable, "-c", _RELEASED_PROBE, str(probe), tag, str(ready), str(release_file), str(wait_s), str(read_s),
+    ]
+
+
 def test_probes_started_at_once_each_leave_their_record(tmp_path: Path) -> None:
     """#1820 bf-983 F1: ``_CONCURRENT_PROBES`` probes released at one instant against one log path each write their
     own file holding one record, and ``_read_log`` returns one record per probe, in every one of
@@ -635,8 +664,7 @@ def test_probes_started_at_once_each_leave_their_record(tmp_path: Path) -> None:
             for tag in tags:
                 sinks.append(open(barrier / f"stderr.{tag}", "wb"))
                 children.append(subprocess.Popen(
-                    [sys.executable, "-c", _RELEASED_PROBE, str(_PROBE_PATH), tag, str(barrier / f"ready.{tag}"),
-                     str(release_file), str(_PROBE_WAIT_S)],
+                    _released_probe_command(_PROBE_PATH, tag, barrier / f"ready.{tag}", release_file),
                     cwd=round_dir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=sinks[-1],
                 ))
             ready_by = time.monotonic() + _PROBE_READY_S
@@ -679,6 +707,158 @@ def test_probes_started_at_once_each_leave_their_record(tmp_path: Path) -> None:
         assert sorted(observed) == [[tag] for tag in sorted(tags)], (
             f"round {round_number}: {len(observed)} records from {len(tags)} probes released at one instant: {observed!r}"
         )
+
+
+# BF-1046 (#2088): on Windows, open() of a directory raises PermissionError with errno 13, the error night 1's probe
+# raised on its release file, so these tests stand a directory at the release path to make it unreadable.
+_WINDOWS_ONLY = pytest.mark.skipif(
+    sys.platform != "win32", reason="open() of a directory raises PermissionError on Windows only"
+)
+# The probe these tests release: it writes ran.<tag> in its working directory.
+_TOUCH_PROBE = 'import sys\nopen(f"ran.{sys.argv[1]}", "w").close()\n'
+# The child writes no file at its first refused open(), so the test cannot wait for it: after the last ready file it
+# sleeps this long while the directory stands. A child that reaches its open() only after the publish still passes.
+_UNREADABLE_HOLD_S = 0.5
+
+
+def _exited(
+    barrier: Path, tags: Sequence[str], children: Sequence[subprocess.Popen[bytes]]
+) -> list[tuple[str, int, str]]:
+    """``(tag, returncode, stderr tail)`` for each child whose ``poll()`` returns a code."""
+    return [
+        (tag, child.returncode, _probe_stderr(barrier, tag))
+        for tag, child in zip(tags, children) if child.poll() is not None
+    ]
+
+
+def _spawn_released(
+    root: Path,
+    release_file: Path,
+    tags: Sequence[str],
+    children: list[subprocess.Popen[bytes]],
+    sinks: list[Any],
+    *,
+    wait_s: float,
+    read_s: float,
+) -> None:
+    """Writes ``_TOUCH_PROBE`` to ``root``, starts one ``_RELEASED_PROBE`` child per tag with ``root`` as its working
+    directory, appends each child to ``children`` and its stderr file to ``sinks`` (the caller ends both in its
+    ``finally``), and returns once every ready file exists in ``release_file``'s directory. Fails, naming each exited
+    child's returncode and stderr, when a child has exited while a ready file is missing, or when one is still missing
+    after ``_PROBE_READY_S``."""
+    barrier = release_file.parent
+    probe = root / "touch_probe.py"
+    probe.write_text(_TOUCH_PROBE, encoding="ascii")
+    for tag in tags:
+        sinks.append(open(barrier / f"stderr.{tag}", "wb"))
+        children.append(subprocess.Popen(
+            _released_probe_command(probe, tag, barrier / f"ready.{tag}", release_file, wait_s=wait_s, read_s=read_s),
+            cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=sinks[-1],
+        ))
+    ready_by = time.monotonic() + _PROBE_READY_S
+    while missing := [tag for tag in tags if not (barrier / f"ready.{tag}").exists()]:
+        exited = _exited(barrier, tags, children)
+        assert not exited, f"premise: a probe exited while a ready file was missing: {exited}"
+        assert time.monotonic() < ready_by, f"premise: probes not ready within {_PROBE_READY_S:g} s: {missing}"
+        time.sleep(0.005)
+
+
+@_WINDOWS_ONLY
+def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path) -> None:
+    """BF-1046 (#2088): ``_CONCURRENT_PROBES`` children start while a directory stands at the release path. Once every
+    ready file exists and ``_UNREADABLE_HOLD_S`` has passed, the test asserts every child is still running, removes the
+    directory and publishes the release. Every child exits 0 within ``_PROBE_FINISH_S`` and every probe writes its
+    marker. Each child's ``read_s`` is ``_PROBE_WAIT_S``, its ``wait_s``: its ``read_by`` is set after its deadline,
+    so a child that meets only refusals exits at that deadline and no shorter read bound applies. On the base source
+    each child exits 1 at its first open() with PermissionError, and a premise assertion names its returncode and
+    stderr."""
+    release_file = tmp_path / "barrier" / "release"
+    release_file.mkdir(parents=True)
+    barrier = release_file.parent
+    tags = [f"p{index}" for index in range(_CONCURRENT_PROBES)]
+    children: list[subprocess.Popen[bytes]] = []
+    sinks: list[Any] = []
+    try:
+        _spawn_released(tmp_path, release_file, tags, children, sinks, wait_s=_PROBE_WAIT_S, read_s=_PROBE_WAIT_S)
+        time.sleep(_UNREADABLE_HOLD_S)
+        exited = _exited(barrier, tags, children)
+        assert not exited, f"premise: a probe exited while its release path was unreadable: {exited}"
+        release_file.rmdir()
+        _publish(release_file, repr(time.perf_counter() + _RELEASE_LEAD_S))
+        finish_by = time.monotonic() + _PROBE_FINISH_S
+        for tag, child in zip(tags, children):
+            try:
+                child.wait(timeout=max(0.0, finish_by - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                raise AssertionError(f"probe {tag} did not exit within {_PROBE_FINISH_S:g} s of its release") from None
+    finally:
+        try:
+            _abandon(children, release_file)
+        finally:
+            for sink in sinks:
+                sink.close()
+    failed = [(tag, code, stderr) for tag, code, stderr in _exited(barrier, tags, children) if code]
+    assert not failed, f"a probe failed after its release: {failed}"
+    ran = sorted(path.name for path in tmp_path.glob("ran.*"))
+    assert ran == sorted(f"ran.{tag}" for tag in tags), f"one marker per probe, {len(tags)} probes: {ran}"
+
+
+@_WINDOWS_ONLY
+def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
+    """BF-1046 (#2088): one child starts with ``read_s`` 0.5 and ``wait_s`` 20 while a directory stands at the release
+    path for the whole test. The child exits within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with
+    "unreadable for 0.5 s" and PermissionError on stderr, and its probe writes no marker. On the base source the
+    child exits 1 with a PermissionError traceback that lacks "unreadable"."""
+    release_file = tmp_path / "barrier" / "release"
+    release_file.mkdir(parents=True)
+    children: list[subprocess.Popen[bytes]] = []
+    sinks: list[Any] = []
+    try:
+        _spawn_released(tmp_path, release_file, ["p0"], children, sinks, wait_s=20.0, read_s=0.5)
+        try:
+            children[0].wait(timeout=_PROBE_FINISH_S)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"the probe was still running {_PROBE_FINISH_S:g} s after it was ready") from None
+    finally:
+        try:
+            _abandon(children, release_file)
+        finally:
+            for sink in sinks:
+                sink.close()
+    stderr = _probe_stderr(release_file.parent, "p0")
+    assert children[0].returncode != 0 and "unreadable for 0.5 s" in stderr and "PermissionError" in stderr, (
+        f"returncode {children[0].returncode}, stderr {stderr!r}"
+    )
+    assert not (tmp_path / "ran.p0").exists(), "the probe ran without a release"
+
+
+def test_a_probe_never_released_ends_by_its_own_deadline(tmp_path: Path) -> None:
+    """BF-1046 (#2088), on every host: one child starts with ``wait_s`` 0.5 and no file at the release path. It exits
+    within ``_PROBE_FINISH_S`` of its ready file being seen, non-zero, with "not released within 0.5 s" on stderr, and
+    its probe writes no marker. The base source passes too: the test pins the deadline and the absent-file wait that
+    the BF-1046 loop keeps."""
+    barrier = tmp_path / "barrier"
+    barrier.mkdir()
+    release_file = barrier / "release"
+    children: list[subprocess.Popen[bytes]] = []
+    sinks: list[Any] = []
+    try:
+        _spawn_released(tmp_path, release_file, ["p0"], children, sinks, wait_s=0.5, read_s=_RELEASE_READ_S)
+        try:
+            children[0].wait(timeout=_PROBE_FINISH_S)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"the probe was still running {_PROBE_FINISH_S:g} s after it was ready") from None
+    finally:
+        try:
+            _abandon(children, release_file)
+        finally:
+            for sink in sinks:
+                sink.close()
+    stderr = _probe_stderr(barrier, "p0")
+    assert children[0].returncode != 0 and "not released within 0.5 s" in stderr, (
+        f"returncode {children[0].returncode}, stderr {stderr!r}"
+    )
+    assert not (tmp_path / "ran.p0").exists(), "the probe ran without a release"
 
 
 @pytest.mark.parametrize("row_id", ["P11", "P17"])
