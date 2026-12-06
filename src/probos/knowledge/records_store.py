@@ -272,6 +272,29 @@ _SEARCH_FIELD_WEIGHTS: dict[str, float] = {
 _SEARCH_BM25_K1 = 1.5
 _SEARCH_BM25_B = 0.75
 _SEARCH_LIMIT = 20
+#: BF-1015 S2 (#1904): a search result's snippet is the first SEARCH_SNIPPET_CHARS characters of its record's body
+#: (the keyword search here; the semantic index in knowledge/semantic.py uses the same width). CONTENT_CHARS_KEY
+#: holds the body's whole length, so a reader of the result can say when the snippet is a cut.
+SEARCH_SNIPPET_CHARS = 200
+CONTENT_CHARS_KEY = "content_chars"
+
+
+def snippet_cut_text(shown: object, total: object) -> str:
+    """BF-1015 S2 (#1904): how much of a record a shown snippet is, or ``""`` when it is the whole body.
+
+    ``total`` is the body's length as the search counted it: an int of 0 or more; anything else (None, a bool)
+    is unknown. A known total longer than the snippet gives ``"200 of 1,251 characters"``. An unknown total with
+    a snippet of exactly SEARCH_SNIPPET_CHARS characters, the width a cut leaves, gives
+    ``"the first 200 characters; the record may be longer"``. Every other case is not a cut and gives ``""``.
+    """
+    if type(shown) is not str:
+        return ""
+    count = len(shown)
+    if type(total) is int and total >= 0:
+        return f"{count:,} of {total:,} characters" if total > count else ""
+    if count == SEARCH_SNIPPET_CHARS:
+        return f"the first {count:,} characters; the record may be longer"
+    return ""
 #: BF-952: the search loads frontmatter with libyaml when it is installed (it parses every record on
 #: each call, and PyYAML's pure-Python scanner was about a third of that cost). Every other reader
 #: loads as the base did, with ``yaml.SafeLoader`` (A5, round 5). BF-970 (#1801): every reader loads through
@@ -527,7 +550,8 @@ def _search_records(
             "path": rel_path,
             "frontmatter": frontmatter,
             "score": coverage,
-            "snippet": content_text[:200],
+            "snippet": content_text[:SEARCH_SNIPPET_CHARS],
+            CONTENT_CHARS_KEY: len(content_text),  # BF-1015 S2: the whole body's length, for the cut notice
         }, block, md_file))
     ranked.sort(key=lambda pair: pair[0])
     results: list[dict] = []

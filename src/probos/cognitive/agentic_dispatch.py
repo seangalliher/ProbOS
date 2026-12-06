@@ -92,6 +92,7 @@ from probos.tools.executor import (
     wire_durable_tool_records,
     wire_secret_masked_event,
 )
+from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY  # BF-1015 S2 (#1904)
 from probos.tools.protocol import (
     ToolPermission,
     ToolResult,
@@ -2013,7 +2014,19 @@ _MESH_TOOL_SPECS: list[tuple[str, str, str, str, dict[str, Any]]] = [
         "read_page",
         "read_page",
         "Read Page",
-        "Fetch a web page by URL and return a summary of its text. A long page is read in sections of 8,000 characters: the result then starts with a note giving the next offset, and calling read_page again with that offset reads the next section.",
+        # BF-1015 S3 (#1904): when to read on, the stopping point, and what a section is. The figures mirror
+        # web_agents._SECTION_CHARS and _READ_ON_SECTIONS (this layer does not import the agents layer); a
+        # test holds them equal.
+        (
+            "Fetch a web page by URL and return a summary of its text. A long page is read in sections of 8,000 "
+            "characters: the result then starts with a note giving the next offset, and calling read_page again "
+            "with that offset reads the next section. When you are asked to read, review, summarise or compare "
+            "a page, read every section in the same turn, following each note's offset, to the end or to a "
+            "section whose note says to stop (a stopping point comes at most every 8 sections, 64,000 "
+            "characters). Stop sooner only when the part you have read answers the question, and then say how "
+            "far you read. Each section comes back as a summary, not as its text: when you report on a page "
+            "read in sections, say that you read it in sections, from summaries, not word for word."
+        ),
         {
             "type": "object",
             "properties": {
@@ -4247,6 +4260,10 @@ class WorkItemAgenticExecutor:
                 "department": department,
                 "rank": rank,
                 "thread_id": thread_id,
+                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run's first offer
+                # shows its definition (offered_names, filled by _build_tools above). A tool AD-1189 withheld cannot
+                # run until load_tools loads it, and a later load does not set this key.
+                RECORD_READER_OFFERED_KEY: "read_record" in offered_names,
             }
         )
         if owned_steps_turn_id is not None:

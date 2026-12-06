@@ -1180,8 +1180,10 @@ async def _run_self_query_fixture(
 
 
 # BF-889 (#1515) changed one entry of the offer captured above: read_page gained
-# an optional ``offset`` and a description that teaches it. The two pairs below
-# are frozen text, not read from the code under test.
+# an optional ``offset`` and a description that teaches it; BF-1015 S3 (#1904)
+# appended the finish rule, the stopping point and the summary note to that
+# description. The two pairs below are frozen text, not read from the code under
+# test.
 _BF889_READ_PAGE_BEFORE: dict[str, Any] = {
     "description": "Fetch and read the contents of a web page by URL.",
     "parameters": {
@@ -1195,7 +1197,14 @@ _BF889_READ_PAGE_AFTER: dict[str, Any] = {
         "Fetch a web page by URL and return a summary of its text. A long page "
         "is read in sections of 8,000 characters: the result then starts with a "
         "note giving the next offset, and calling read_page again with that "
-        "offset reads the next section."
+        "offset reads the next section. When you are asked to read, review, "
+        "summarise or compare a page, read every section in the same turn, "
+        "following each note's offset, to the end or to a section whose note "
+        "says to stop (a stopping point comes at most every 8 sections, 64,000 "
+        "characters). Stop sooner only when the part you have read answers the "
+        "question, and then say how far you read. Each section comes back as a "
+        "summary, not as its text: when you report on a page read in sections, "
+        "say that you read it in sections, from summaries, not word for word."
     ),
     "parameters": {
         "type": "object",
