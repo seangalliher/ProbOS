@@ -1,7 +1,7 @@
-# BF-1024 (#1958): a Bridge alert key marked done goes out again after its clean period
+# BF-1024 (#1958): a Bridge alert key marked done measures its clean period from its previous detection
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (bf1017b), saved by the orchestrator
-**Status:** Ready to build after the batch ahead of it is merged; re-verify the anchors in "Check again at build time".
+**Status:** Built at C1 (`36d19cfb`); "Review amendments" lists the later changes.
 **Number:** BF-1024 (#1958), already allocated. Slice S1 of the BF-1017/BF-1024 wave (S1 BF-1024; S2 key and standing rule, BF-1017; S3 thread ownership; gate 1 = S1+S2+S3; S4 persistence, its own gate).
 **Dependencies:** AD-580 (suppression), BF-691/BF-712 (injected clock), BF-1009 (`is_suppressed`, `RecordsHistoryWatch`). None is changed in design.
 **Estimated tests:** 1 changed test function (2 cases), 4 new test functions (6 cases), all in `tests/test_ad580_alert_feedback.py`.
@@ -10,7 +10,7 @@
 
 ## 1. Problem
 
-`BridgeAlertService._should_emit` (`src/probos/bridge_alerts.py:125-140`) stamps `self._last_detected[dedup_key] = now` (:129) and then calls `self._is_suppressed(dedup_key)` (:131). For a key in `_resolved`, `_is_suppressed` measures `gap = now - last_det` (`now` is its own clock read, :152) with `last_det = self._last_detected.get(dedup_key, resolved_at)` (:169-172). After the stamp at :129 that gap is the interval between the two clock reads (:127 and :152): microseconds in a real run, zero for a test clock that stands still within a call. It is below the default period of 3600 s, so `gap < self._resolve_clean_period` (:173) holds and the call returns False. A key marked done with `resolve_alert` (:187-190) therefore stays held for the run through `_should_emit`. That contradicts `resolve_alert`'s docstring, "Re-fires only after a clean detection period" (:188). The 26 `self._should_emit(` call sites in `bridge_alerts.py` route the 16 `check_*` producers through this path.
+`BridgeAlertService._should_emit` (`src/probos/bridge_alerts.py:125-140`) stamps `self._last_detected[dedup_key] = now` (:129) and then calls `self._is_suppressed(dedup_key)` (:131). For a key in `_resolved`, `_is_suppressed` measures `gap = now - last_det` (`now` is its own clock read, :152) with `last_det = self._last_detected.get(dedup_key, resolved_at)` (:169-172). After the stamp at :129, `last_det` is the stamp that the call has just written, not the previous detection, and `_is_suppressed` compares the resulting gap with `self._resolve_clean_period` (:173). `resolve_alert`'s docstring says "Re-fires only after a clean detection period" (:188). The 26 `self._should_emit(` call sites in `bridge_alerts.py` route the 16 `check_*` producers through this path.
 
 The test that should catch it, `test_resolve_refires_after_clean_period` (`tests/test_ad580_alert_feedback.py:113-131`), asserts `_is_suppressed` and not `_should_emit`. Its docstring (:117-120) says that is because `_should_emit` stamps first.
 
@@ -27,7 +27,7 @@ Rejected:
 
 - **D1, check, then stamp.** Use the three lines from the issue. `_is_suppressed` is unchanged.
 - **D2, one probe per service.** A `_should_emit` call stamps even when it returns False, so a second probe on one service measures its gap from the first probe. Tests probe each offset (29.0, 30.0 against a period of 30.0) on a fresh service through `_AROUND_THE_PERIOD`. `_Clock` starts at 1000.0, so `1030.0 - 1000.0 == 30.0` and the key is released at the period (`<` at :173).
-- **D3, the gap counts from the last detection.** `last_det` can predate `resolved_at`. A key marked done after a quiet spell longer than `resolve_clean_period` is released by its next detection, which then meets the cooldown (D4). Before this BF, `_should_emit` held it, while `is_suppressed` (BF-1009) already released it. This is the meaning `resolve_alert`'s docstring states and the one `test_bf1009_records_history_alert.py:397-416` pins (detection at t0, marked done at t0+600, raised again at t0+3600). N2 pins it for `_should_emit`.
+- **D3, the gap counts from the last detection.** `last_det` can predate `resolved_at`: `_is_suppressed` measures the gap from the previous detection, or from the marking when the key has no stamp, and deletes `_resolved[k]` when the gap reaches `resolve_clean_period` (:173, :177). It checks mute and dismissal before the marked-done branch, and the call then meets the cooldown (D4). Before this BF, `_should_emit` measured the gap from its own stamp, while `is_suppressed` (BF-1009) measured it from the previous detection. This is the meaning `resolve_alert`'s docstring states and the one `test_bf1009_records_history_alert.py:397-416` pins (detection at t0, marked done at t0+600, raised again at t0+3600). N2 pins it for `_should_emit`.
 - **D4, the cooldown applies after a release.** The release deletes `_resolved[k]` (:177), and the call goes on to the cooldown on `_recent` (:133-135) as it does for a key never marked done: it returns False when `_recent` has the key and `_should_emit`'s own clock read (:127) is less than `cooldown_seconds` after that stamp. `_should_emit` and `_is_suppressed` each read the clock (:127, :152), `_is_suppressed` a moment after `_should_emit`. A key's `_recent` stamp is written in a call that writes its `_last_detected` stamp with the same read, so a key with a `_recent` stamp also has a `_last_detected` stamp that is not older, and a release measures the period from that stamp. The cooldown can therefore hold the call only if `cooldown_seconds` is greater than the period less the interval between the call's two reads. With the defaults (300 and 3600, `config_models/emergence.py:111,114`) that interval would have to exceed 3300 s. With a cooldown above the period the call can be held, and the key is then no longer marked done: N3 pins a cooldown of 60 s against a period of 30 s.
 - **D5, BF-1009.** `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 (the "D3, resolution and recurrence" bullet of its `DECISIONS.md` entry; line 406 at `dbd517d2`, line 441 at `3c9766dd`) are unchanged. The `is_suppressed` docstring's causal clause ("records a detection before it checks") is reworded. Its effect still holds for a producer that asks `_should_emit` on each recheck, while each gap that `_is_suppressed` measures stays below the clean period. The watch's recheck interval is 600 s (`records_history_watch.py:50`) against a 3600 s default period, so the watch keeps asking `is_suppressed` first.
 - **D6, BF-1017.** This slice changes no dedup key, no thread and no line of `_is_suppressed`. S2 attaches its state to the release in `_is_suppressed`.
@@ -75,7 +75,8 @@ REPLACE:
         suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
         condition keeps a resolved key suppressed for as long as each gap that ``_is_suppressed`` measures, from
         the previous detection, stays below ``resolve_clean_period``. A producer that keeps its own state
-        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when the key would fire.
+        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when ``is_suppressed`` returns
+        False; ``_should_emit`` still applies the cooldown.
 ```
 
 ## Section 2: `tests/test_ad580_alert_feedback.py`
@@ -256,19 +257,19 @@ d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad580_alert_feedback.py 
 
 - **PROGRESS.md**: a new head above the current line 3. Its first 120 characters must not contain shipped, closed, landed or staged.
   ```
-  **BF-1024 (<date>), #1958 -- open: a Bridge alert key marked done goes out again on its first detection a clean period after the last one, unless its cooldown holds it.**
-  - **The change.** `BridgeAlertService._should_emit` asks whether the key is suppressed, then records the detection, then returns. It recorded first, so the clean-period gap was only the interval between the call's two clock reads, and a key marked done stayed held for the run through `_should_emit`.
-  - **Unchanged.** Detection inside the clean period keeps the key held. Dismiss, mute and the cooldown behave as before. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.
+  **BF-1024 (<date>), #1958 -- open: a Bridge alert key marked done measures its clean period from its previous detection.**
+  - **The change.** `BridgeAlertService._should_emit` asks `_is_suppressed` (mute, dismissal, or marked done within `resolve_clean_period` of the previous detection, or of the marking if there is none) before it stamps the detection; it stamps whatever the answer, then applies the cooldown to a key that is not suppressed. It stamped first, so `_is_suppressed` measured the clean-period gap from the stamp that the call had just written.
+  - **Unchanged.** The stamp is still written on every call, whatever the answer. `_is_suppressed`, the cooldown check and the prune are unchanged code. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.
   - **Tests.** `tests/test_ad580_alert_feedback.py`: `test_resolve_refires_after_clean_period` asserts the emission at the period and not one second before (changed knowingly); `TestMarkedDoneKeyGoesOutAgain` adds four tests, one through `check_night_orders_escalation`.
   - **Next.** S2 (BF-1017). Contract `prompts/bf-1024-resolved-key-refires.md`.
   ```
 - **DECISIONS.md**: above the first `### ` heading (`:13` at this head):
   ```
-  ### #1958 -- BF-1024: a Bridge alert key marked done goes out again after its clean period (<date>, #1958)
+  ### #1958 -- BF-1024: a Bridge alert key marked done measures its clean period from its previous detection (<date>, #1958)
 
   - *Scope.* `bridge_alerts.py`: `_should_emit` asks `_is_suppressed` before it records the detection, and one clause of the `is_suppressed` docstring. Tests in `tests/test_ad580_alert_feedback.py`. Contract `prompts/bf-1024-resolved-key-refires.md`.
   - *D1, check, then stamp.* The stamp is written whatever the answer, so detection inside the clean period restarts it. Rejected: stamping only when not suppressed; anchoring the period at the later of the marking and the last detection, against which `test_bf1009_records_history_alert.py:397-416` pins.
-  - *D3, the gap counts from the last detection.* A key marked done after a quiet spell longer than `resolve_clean_period` is released by its next detection, as `is_suppressed` (BF-1009) answers. The cooldown then applies (D4).
+  - *D3, the gap counts from the last detection.* `_is_suppressed` checks mute and dismissal, then measures a marked-done key's gap from the previous detection, or from the marking when there is none, as `is_suppressed` (BF-1009) answers. The cooldown then applies (D4).
   - *D4, the cooldown applies after a release.* The release clears the marked-done state and the call goes on to the cooldown on `_recent` as for a key never marked done, measured from the call's first clock read. A key's `_recent` stamp is not newer than its last detection's, so the cooldown can hold the call only if `cooldown_seconds` exceeds the clean period less the interval between the call's two clock reads: with the defaults (300 and 3600) only if those reads are more than 3300 s apart, and with a cooldown above the period it can (a test pins 60 s against 30 s).
   - *BF-1009.* `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 are unchanged; the watch still asks `is_suppressed` first (its 600 s recheck is shorter than the period). BF-1009's "Found, not changed" item is this BF.
   - *Supersedes.* AD-580's design note on where `_should_emit` records the detection (`decisions-era-4-evolution.md:3118`); that record is not edited.
@@ -288,7 +289,7 @@ d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad580_alert_feedback.py 
 
 ## Acceptance Criteria
 
-1. A key marked done goes out through `_should_emit` on the first detection after a gap of `resolve_clean_period` once its cooldown has passed, and is held one second before it (C1, C2, N1a, N1b).
+1. With no mute or dismissal and the cooldown passed, a key marked done goes out through `_should_emit` on the first detection after a gap of `resolve_clean_period`, and is held one second before it (C1, C2, N1a, N1b).
 2. `test_resolve_continuous_detection_stays_suppressed` is unchanged and green.
 3. The dismiss, mute and cooldown tests are unchanged and green.
 4. `test_resolve_refires_after_clean_period` asserts the emission, and the PR names the change (3.4).
@@ -379,12 +380,16 @@ Re-run the five anchor greps above, `Grep "_last_detected" src/probos/bridge_ale
 
 - Prior art: the issue's acceptance list and the Alertmanager notes of consult bf1017a. No new research was done; this is ProbOS plumbing.
 - Blind spots, recorded:
-  - A producer that detects less often than once per clean period while its condition lasts gets D3's release on each detection.
   - Suppression state is in memory until S4.
-  - Two clock reads (:127, :152): the stamp uses the first and the gap the second, so a gap within microseconds of the period can fall on either side of it.
+  - Two clock reads (:127, :152): the stamp uses the first and the gap the second, so a gap near the period can fall on either side of it.
 
 ## Review amendments (2026-12-06)
 
-**Round 1.** One P3 finding, text only, ordinary reach, no size finding. The `is_suppressed` docstring said that rechecks "at an interval shorter than `resolve_clean_period`" keep a marked-done key suppressed, and D4 said that with `cooldown_seconds <= resolve_clean_period` the cooldown has expired by the release. Both assumed one clock read. `_should_emit` reads the clock first and `_is_suppressed` a moment later, and the release gap uses the later read: with detection stamps 29.9999995 s apart and a period of 30 s, the key is released; with a cooldown of 30 s the first detection after that release is held by the cooldown (checked by an injected clock that advances 1 microsecond per read). The docstring now says "as long as each gap that `_is_suppressed` measures, from the previous detection, stays below `resolve_clean_period`", and Section 1b's REPLACE text equals it. D4, the D5 effect sentence and the DECISIONS line were reworded, and the producer count was corrected from 17 to 16 in the Problem paragraph and in What This Does NOT Change (`bridge_alerts.py` has 16 `check_*` methods holding the 26 call sites, counted by AST). `_should_emit` and D1 are unchanged.
-
-**Round 2.** Three P3 findings, text only, ordinary reach, no size finding. (1) The Section 4 DECISIONS template still held round 1's D4 text, and the Problem paragraph, the PROGRESS template and `PROGRESS.md` said the clean-period gap "is 0" or "read 0". That holds for a test clock that stands still within a call; a clock that advances 1 microsecond per read gives 1 microsecond. They now say the gap is the interval between the call's two clock reads. (2) D4 and the DECISIONS line said that a cooldown above the period holds the first detection after a release, or that the defaults let the cooldown expire, without the bound that the two reads set: with a cooldown of 60 s, a period of 30 s and the first detection 61 s after the last, the key is released and emitted. D4 now states the rule and the bound (with the defaults, the two reads would have to be more than 3300 s apart), the tracker texts follow it, acceptance criterion 1 and the PROGRESS head name the cooldown, and N3's docstring names its own case (a docstring-only change to the test file; the REPLACE text in Section 2c equals it). (3) The Verified transcript gave 17 for `grep "def check_"`; it gives 16 at `3c9766dd` and at `dbd517d2`. No executable line changed in either round.
+- R1-F1 (P3): the `is_suppressed` docstring and Section 1b's REPLACE copy, D4, D5, the DECISIONS entry, the producer count in the Problem paragraph and in What This Does NOT Change.
+- R2-F1 (P3): the Section 4 DECISIONS template, the Problem paragraph, the PROGRESS template and `PROGRESS.md`.
+- R2-F2 (P3): D4, the DECISIONS entry and its template, Acceptance 1, the PROGRESS head, N3's docstring in the test file and in Section 2c.
+- R2-F3 (P3): the Verified transcript's `def check_` count.
+- R3-F1 (P3): the Problem paragraph, the blind spot on the two clock reads, the "change" line of the PROGRESS entry and its template.
+- R3-F2 (P3): the contract title, D3, Acceptance 1, the Section 4 templates, `PROGRESS.md`, `DECISIONS.md`, the `is_suppressed` docstring and Section 1b's REPLACE copy.
+- R3-F3 (P3): the round-1 and round-2 paragraphs of this section, replaced by these lines.
+- R3-F4 (P3, size): the blind spot on the release at each detection, deleted.

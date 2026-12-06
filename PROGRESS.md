@@ -1,8 +1,8 @@
 # ProbOS Progress
 
-**BF-1024 (2026-12-06), #1958 -- open: a Bridge alert key marked done goes out again on its first detection a clean period after the last one, unless its cooldown holds it.**
-- **The change.** `BridgeAlertService._should_emit` asks whether the key is suppressed, then records the detection, then returns. It recorded first, so the clean-period gap was only the interval between the call's two clock reads, and a key marked done stayed held for the run through `_should_emit`.
-- **Unchanged.** Detection inside the clean period keeps the key held. Dismiss, mute and the cooldown behave as before. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.
+**BF-1024 (2026-12-06), #1958 -- open: a Bridge alert key marked done measures its clean period from its previous detection.**
+- **The change.** `BridgeAlertService._should_emit` asks `_is_suppressed` (mute, dismissal, or marked done within `resolve_clean_period` of the previous detection, or of the marking if there is none) before it stamps the detection; it stamps whatever the answer, then applies the cooldown to a key that is not suppressed. It stamped first, so `_is_suppressed` measured the clean-period gap from the stamp that the call had just written.
+- **Unchanged.** The stamp is still written on every call, whatever the answer. `_is_suppressed`, the cooldown check and the prune are unchanged code. `is_suppressed` and BF-1009's watch are unchanged; one clause of the `is_suppressed` docstring is reworded.
 - **Tests.** `tests/test_ad580_alert_feedback.py`: `test_resolve_refires_after_clean_period` asserts the emission at the period and not one second before (changed knowingly); `TestMarkedDoneKeyGoesOutAgain` adds four tests, one through `check_night_orders_escalation`.
 - **Next.** S2 (BF-1017). Contract `prompts/bf-1024-resolved-key-refires.md`.
 

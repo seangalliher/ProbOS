@@ -209,7 +209,8 @@ class BridgeAlertService:
         suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
         condition keeps a resolved key suppressed for as long as each gap that ``_is_suppressed`` measures, from
         the previous detection, stays below ``resolve_clean_period``. A producer that keeps its own state
-        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when the key would fire.
+        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when ``is_suppressed`` returns
+        False; ``_should_emit`` still applies the cooldown.
         """
         return self._is_suppressed(dedup_key)
 

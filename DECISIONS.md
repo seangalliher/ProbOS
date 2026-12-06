@@ -10,11 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
-### #1958 -- BF-1024: a Bridge alert key marked done goes out again after its clean period (2026-12-06, #1958)
+### #1958 -- BF-1024: a Bridge alert key marked done measures its clean period from its previous detection (2026-12-06, #1958)
 
 - *Scope.* `bridge_alerts.py`: `_should_emit` asks `_is_suppressed` before it records the detection, and one clause of the `is_suppressed` docstring. Tests in `tests/test_ad580_alert_feedback.py`. Contract `prompts/bf-1024-resolved-key-refires.md`.
 - *D1, check, then stamp.* The stamp is written whatever the answer, so detection inside the clean period restarts it. Rejected: stamping only when not suppressed; anchoring the period at the later of the marking and the last detection, against which `test_bf1009_records_history_alert.py:397-416` pins.
-- *D3, the gap counts from the last detection.* A key marked done after a quiet spell longer than `resolve_clean_period` is released by its next detection, as `is_suppressed` (BF-1009) answers. The cooldown then applies (D4).
+- *D3, the gap counts from the last detection.* `_is_suppressed` checks mute and dismissal, then measures a marked-done key's gap from the previous detection, or from the marking when there is none, as `is_suppressed` (BF-1009) answers. The cooldown then applies (D4).
 - *D4, the cooldown applies after a release.* The release clears the marked-done state and the call goes on to the cooldown on `_recent` as for a key never marked done, measured from the call's first clock read. A key's `_recent` stamp is not newer than its last detection's, so the cooldown can hold the call only if `cooldown_seconds` exceeds the clean period less the interval between the call's two clock reads: with the defaults (300 and 3600) only if those reads are more than 3300 s apart, and with a cooldown above the period it can (a test pins 60 s against 30 s).
 - *BF-1009.* `is_suppressed`, `RecordsHistoryWatch` and BF-1009's D3 are unchanged; the watch still asks `is_suppressed` first (its 600 s recheck is shorter than the period). BF-1009's "Found, not changed" item is this BF.
 - *Supersedes.* AD-580's design note on where `_should_emit` records the detection (`decisions-era-4-evolution.md:3118`); that record is not edited.
