@@ -120,6 +120,18 @@ def _with_truncation_notice(text: str, outcome: FetchOutcome) -> str:
 #: rest of a page is reachable with ``read_page``'s ``offset``.
 _SECTION_CHARS = 8000
 
+#: BF-1015 S3 (#1904): how many sections of one page a read runs in one turn before a header says
+#: to stop and ask. Set against AD-1208's armed DM turn (config/system.yaml dm_agentic): 8 uncounted
+#: read steps and the reply are 9 of max_total_iterations 50, and their re-sent history is estimated
+#: at 163k-261k tokens of the 500,000 budget at neutral trust (contract bf-1015-s3, Decision b).
+#: Mirrored in the read_page description (cognitive/agentic_dispatch.py); a test holds the two equal.
+_READ_ON_SECTIONS = 8
+#: A section that leaves more to read and reaches or crosses a multiple of this many characters is
+#: a stopping point. From offset 0, or from the offset a stop header gave, the next one is 8 sections
+#: on; from another start it comes within 8 (test H3). Stateless: a function of the section's
+#: start, end and total (_is_stopping_point).
+_STOP_EVERY_CHARS = _READ_ON_SECTIONS * _SECTION_CHARS
+
 #: Said to the summarising model when it holds one section of a longer text.
 #: The positions are exact: they count characters of the text the model holds,
 #: unlike the byte figures BF-807 deliberately refuses to state. Avoids the
@@ -136,19 +148,66 @@ _SECTION_NOTICE = (
 #: model output and may drop the note, and the AD-869 chat render keeps only
 #: the first 1,500 characters, so a trailing note could be cut. Plain integers
 #: because the caller copies ``offset=`` back verbatim.
+#: BF-1015 S3 (#1904): each header also says when to read on (the issue's Fix 4)
+#: and that a section is a summary (Fix 5). BF-889's opening text is unchanged.
+#: No sentence uses a word of ``_CAPABILITY_GAP_RE``, and each formatted header
+#: stays at or under 600 characters, leaving at least 900 of the AD-869 chat
+#: render's 1,500 for the summary. Tests check both.
+_SECTION_IS_SUMMARY = "Each section comes back as a summary, not as its text."
 _SECTION_HEADER_MORE = (
     "[read_page section: characters {start} to {end} of {total} of the page "
     "text. More follows: call read_page again with the same url and "
-    "offset={end} to read the next section.]"
+    "offset={end} to read the next section. Asked to read, review, summarise "
+    "or compare the page? Then read on now, in this turn, to the end or to a "
+    "section that says to stop. Stop sooner only when the part you have read "
+    "answers the question, and then say how far you read; say so too if "
+    "read_page is not among your tools now. " + _SECTION_IS_SUMMARY + "]"
+)
+_SECTION_HEADER_STOP = (
+    "[read_page section: characters {start} to {end} of {total} of the page "
+    "text. More follows: call read_page again with the same url and "
+    "offset={end} to read the next section. This section is a stopping point: "
+    "read no further in this turn. Reply with what you have read, say that you "
+    "read up to character {end} of {total}, in sections, from summaries, and "
+    "ask whether to read on from offset={end}. " + _SECTION_IS_SUMMARY + "]"
 )
 _SECTION_HEADER_END = (
     "[read_page section: characters {start} to {end} of {total} of the page "
-    "text. This section reaches the end of the page text.]"
+    "text. This section reaches the end of the page text. "
+    + _SECTION_IS_SUMMARY
+    + " When your reply covers the page, say that you read it in sections, "
+    "from summaries, not word for word.]"
 )
 _SECTION_HEADER_END_FETCH_CUT = (
     "[read_page section: characters {start} to {end} of {total} of the text "
     "that was retrieved. The source was larger than the fetch limit, so this "
-    "is the end of what was retrieved and the page itself goes on.]"
+    "is the end of what was retrieved and the page itself goes on. "
+    + _SECTION_IS_SUMMARY
+    + " When your reply covers the page, say that you read the retrieved part "
+    "in sections, from summaries, and that the page goes on past it.]"
+)
+#: BF-1015 S3 round 1 (#1904): on a page the fetch limit cut, ``{total}`` counts the text retrieved.
+#: These two say so, and that the page goes on past it; ``_section_header`` picks them when
+#: ``outcome.truncated``. BF-889's opening up to "of {total} " and the "offset={end} " text are kept.
+_SECTION_HEADER_MORE_FETCH_CUT = (
+    "[read_page section: characters {start} to {end} of {total} of the text "
+    "retrieved. The fetch limit cut the source, so the page goes on past it. "
+    "More follows: call read_page again with the same url and "
+    "offset={end} to read the next section. Asked to read, review, summarise "
+    "or compare the page? Then read on now, in this turn, to the end or to a "
+    "section that says to stop. Stop sooner only when the part you have read "
+    "answers the question, and then say how far you read; say so too if "
+    "read_page is not among your tools now. " + _SECTION_IS_SUMMARY + "]"
+)
+_SECTION_HEADER_STOP_FETCH_CUT = (
+    "[read_page section: characters {start} to {end} of {total} of the text "
+    "retrieved. The fetch limit cut the source, so the page goes on past it. "
+    "More follows: call read_page again with the same url and "
+    "offset={end} to read the next section. This section is a stopping point: "
+    "read no further in this turn. Reply with what you have read, say that you "
+    "read up to character {end} of the {total} retrieved, in sections, from "
+    "summaries, that the page goes on, and ask whether to read on from "
+    "offset={end}. " + _SECTION_IS_SUMMARY + "]"
 )
 
 _OFFSET_RE = re.compile(r"[0-9]{1,9}")
@@ -203,12 +262,28 @@ def _first_section(text: str) -> str:
     return _with_section_notice(_text_section(text))
 
 
+def _is_stopping_point(section: TextSection) -> bool:
+    """BF-1015 S3: does this section end a turn's read (see :data:`_STOP_EVERY_CHARS`)?
+
+    Only a section that leaves more to read can be one: the end of the text wins.
+    """
+    if section.reaches_end:
+        return False
+    return section.start // _STOP_EVERY_CHARS < section.end // _STOP_EVERY_CHARS
+
+
 def _section_header(section: TextSection, outcome: FetchOutcome) -> str:
     """What the caller is told about the section it got; "" for a whole text."""
     if section.is_whole:
         return ""
     fields = {"start": section.start, "end": section.end, "total": section.total}
     if not section.reaches_end:
+        if _is_stopping_point(section):
+            if outcome.truncated:
+                return _SECTION_HEADER_STOP_FETCH_CUT.format(**fields)
+            return _SECTION_HEADER_STOP.format(**fields)
+        if outcome.truncated:
+            return _SECTION_HEADER_MORE_FETCH_CUT.format(**fields)
         return _SECTION_HEADER_MORE.format(**fields)
     if outcome.truncated:
         return _SECTION_HEADER_END_FETCH_CUT.format(**fields)
