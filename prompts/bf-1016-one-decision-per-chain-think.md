@@ -4,7 +4,7 @@
 **Status:** Ready to build. **Base:** main `686be13b` (BF-1015 S3 merged). **Branch:** `feat/bf-1016-one-decision-20261206`.
 **Number:** BF-1016 (#1907). No new number is allocated.
 **Dependencies:** AD-643a (#283) routing, AD-632h `depends_on` scheduling, BF-934 S1 to S3 (the billet and the ledger), AD-1270 (the phase refresh). None is changed in contract.
-**Estimated tests:** 13 test functions (14 cases; A6 added in Section 6.1) in `tests/test_bf1016_one_decision_per_think.py`; five assertions edited in `tests/test_ad1270_boot_camp_repair_a1.py`; one keyword added to `tests/bf934_world.py`'s `crew()`.
+**Estimated tests:** 14 test functions (16 cases; A6 added in Section 6.1, A7 in Section 6.3) in `tests/test_bf1016_one_decision_per_think.py`; five assertions edited in `tests/test_ad1270_boot_camp_repair_a1.py`; one keyword added to `tests/bf934_world.py`'s `crew()`.
 
 ---
 
@@ -31,8 +31,9 @@ On the communication path, a think runs QUERY and ANALYZE twice and the ledger s
 4. The semaphore is acquired once per `execute`, as today. The oracle and Ward Room lookups call `execute` between the phases (`cognitive_agent.py:5955`, `:6018`), so the two phases do not share one acquisition.
 5. In `cognitive_agent.py`:
    - `_execute_sub_task_chain(self, chain, observation, *, seed_results=())` passes the seeds to `execute`, and passes the keyword only when there are seeds (Section 6.1).
-   - `_composition_brief` reads `[*seed_results, *results]`.
-   - `chain_steps` in the decision dict, and in the BF-206 suppressed branch, is `len(chain.steps) + len(seed_results)`.
+   - `seeds = tuple(seed_results)` once, before the chain runs; the keyword, the brief and both counts read `seeds` (Section 6.3).
+   - `_composition_brief` reads `[*seeds, *results]`.
+   - `chain_steps` in the decision dict, and in the BF-206 suppressed branch, is `len(chain.steps) + len(seeds)`.
    - Phase 2a builds `execute_chain` from `execute_steps`, with `full_chain`'s timeout, fallback and source, and passes `seed_results=triage_results`.
 6. Unchanged:
    - the no-decision fallback (`:6571-6578`), the silent short-circuit, the non-communication single call and the external chain;
@@ -786,6 +787,75 @@ FOUND: procedures.py:1406,1429,1432-1433,1479,1491; chain_optimizer.py:162-282; 
 HOLDS: yes (no proactive.py or ward_room/ hit)
 ```
 
+### 6.3 Second reviewer, F2 (P3): the agent read the caller's seeds again after the chain ran
+
+Line numbers in 6.3 and 6.4 are at `f0fce70b`.
+
+- **Defect.** `SubTaskExecutor.execute` takes one tuple of the seeds at the call (`sub_task.py:323`, E6). `_execute_sub_task_chain` then read the caller's sequence again after the await: the BF-206 count (`cognitive_agent.py:6357`), the brief loop (`:6390`) and the decision count (`:6401`). A caller that changed its list while the chain ran got a count and a brief for inputs the handlers never saw. The reviewer's probe: `chain_steps` 1 for 3, and the brief None.
+- **Reach.** Injected only. Handlers get a new list built from the executor's tuple, and the one seeded caller passes `triage_results`, a local of the routing function (`:6670`).
+- **Repair.** One `seeds = tuple(seed_results)` before the execute call. The keyword, both counts and the brief read `seeds`. This supersedes Section 2's blocks 2.5 to 2.7 and 6.1's keyword line where they read `seed_results`. Rejected options:
+  - a snapshot at the phase 2a call only: a later caller or an injected double reaches the re-read again;
+  - typing the parameter as a tuple: nothing enforces it at run time;
+  - recording it as a limit: four lines repair it.
+
+Block 6.3a (`cognitive_agent.py`, before the execute call):
+
+SEARCH:
+```
+        # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
+        # and an injected executor whose execute() predates seed_results still runs it.
+        seed_kwargs = {"seed_results": seed_results} if seed_results else {}
+```
+REPLACE:
+```
+        # BF-1016 (#1907): the caller's seeds, read once before the chain runs; the keyword, both
+        # counts and the brief read this tuple, never the caller's sequence again.
+        seeds = tuple(seed_results)
+        # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
+        # and an injected executor whose execute() predates seed_results still runs it.
+        seed_kwargs = {"seed_results": seeds} if seeds else {}
+```
+
+Blocks 6.3b to 6.3d replace `len(seed_results)` with `len(seeds)` at `:6357` and `:6401`, and `[*seed_results, *results]` with `[*seeds, *results]` at `:6390`. Comments are unchanged.
+
+**Test.** A7, `TestOneDecisionPerThink::test_the_agent_reads_the_seeds_once_at_the_call[approve|suppress]`.
+- Setup: `crew(w, [], ...)`; the caller list is `[SEEDS[0], ANALYZE "a" with composition_brief {"situation": "triage"}]`; COMPOSE is `_Step(on_call=caller.clear)`; EVALUATE is `_Phase2` with `{"recommendation": evaluation}`; chain `c, e`; a direct call to `_execute_sub_task_chain(..., seed_results=caller)`.
+- Asserts: `caller == []`, `compose.priors == [["q", "a"]]`, `chain_steps == 4`; suppress: `_suppressed is True`; approve: `_composition_brief == {"situation": "triage"}`.
+
+**B1, on `f0fce70b` with the test edits applied:**
+
+| Test | On C1r |
+|---|---|
+| A7[approve] | AssertionError at `chain_steps == 4` (2: `:6401` reads the emptied list) |
+| A7[suppress] | AssertionError at `chain_steps == 4` (2: `:6357`) |
+| E1-E7, A1-A6 | pass (controls) |
+
+**Mutants** (each "from" text occurs once in `cognitive_agent.py` on the candidate tree):
+
+| M | Mutant (candidate text -> mutant) | Killed by |
+|---|---|---|
+| M16 | `len(chain.steps) + len(seeds),  # AD-632g` -> `len(chain.steps) + len(seed_results),  # AD-632g` | A7[approve] |
+| M17 | `len(chain.steps) + len(seeds),  # BF-1016` -> `len(chain.steps) + len(seed_results),  # BF-1016` | A7[suppress] |
+| M18 | `for r in [*seeds, *results]:` -> `for r in [*seed_results, *results]:` | A7[approve] (brief None) |
+| M19 | `seeds = tuple(seed_results)` -> `seeds = seed_results` | A7[approve], A7[suppress] |
+
+Forwarding the caller's sequence in the keyword in place of `seeds` is equivalent, because the executor takes its own tuple (`sub_task.py:323`, E6). It is not a mutant.
+
+`cognitive_agent.py`'s sha256 changes, so M9 to M15 are rerun. Their "from" texts now read `seeds` where they read `seed_results`:
+- M9: `for r in [*seeds, *results]:` -> `for r in results:`
+- M10: `len(chain.steps) + len(seeds),  # AD-632g` -> `len(chain.steps),  # AD-632g`
+- M11: `len(chain.steps) + len(seeds),  # BF-1016` -> `len(chain.steps),`
+- M14: `seed_kwargs = {"seed_results": seeds} if seeds else {}` -> `seed_kwargs = {"seed_results": seeds}`
+- M12, M13 and M15 are unchanged.
+
+M1 to M8 touch only `sub_task.py`, which is unchanged. The focused list is the 41 files of 4.4, unchanged.
+
+### 6.4 Second reviewer, F3 (P3, text)
+
+- The same claim as 6.2, plus one more place: Absence Verified, "chain_steps readers", named the `_chain_metadata` read as the reader of the decision value without saying that `_store_action_episode` returns first for both routed intents. That line is corrected.
+- Checked at `f0fce70b` and true: this contract's Decision 3(b), Section 5's DECISIONS block, 6.2 and the 4.4 anchor list of consumers; `DECISIONS.md`'s S1 entry. `PROGRESS.md` says nothing about episodes.
+- No source or test changes for this item.
+
 ## What This Does NOT Change
 
 - `compose.py`, `evaluate.py`, `reflect.py`, `analyze.py`, `query.py` and `_extract_intended_actions`.
@@ -895,7 +965,7 @@ HOLDS: yes
 CLAIM: chain_steps readers
 RUN:   Grep "\bchain_steps\b" src/probos
 FOUND: events.py:1119; cognitive_agent.py:6347, 6391, 6594, 8014; sub_task.py:393, 748, 764
-HOLDS: one reader of the decision value (8014 -> _chain_metadata, read at 12896)
+HOLDS: one reader of the decision value (8014 -> _chain_metadata, read at 12896 in _store_action_episode, which returns first for both routed intents, so no episode stores it for a routed think; Section 6.2)
 
 CLAIM: no source-scan test pins the phase-2a line
 RUN:   Grep "Phase 2a|_execute_sub_task_chain\(full|second ANALYZE" tests

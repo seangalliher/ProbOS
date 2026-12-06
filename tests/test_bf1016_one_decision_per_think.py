@@ -9,7 +9,8 @@ ANALYZE once, in triage. Phase 2 passes the triage's QUERY and ANALYZE results a
 EVALUATE and REFLECT read the decision the ledger recorded, and ``chain_steps`` counts the seeds. A1
 crosses the seam from the think cycle (the real ComposeHandler, the real extraction, the real ledger);
 A2 to A6 call the routing function and read what each phase-2 handler was shown; A6 runs them
-through an executor whose execute() takes no seed_results.
+through an executor whose execute() takes no seed_results. A7 calls ``_execute_sub_task_chain`` with a
+seed list that a handler empties mid-chain: the count and the composition brief still read the seeds given at the call.
 """
 
 import asyncio
@@ -343,3 +344,23 @@ class TestOneDecisionPerThink:
             assert minds.calls == 2
             assert compose.priors == [TRIAGE]
             assert decision["chain_steps"] == 5
+
+    @pytest.mark.parametrize("evaluation", ["approve", "suppress"])
+    async def test_the_agent_reads_the_seeds_once_at_the_call(self, tmp_path, evaluation: str) -> None:
+        async with world(tmp_path) as w:
+            agent, _ = await crew(w, [], lambda r: "[NO_RESPONSE]")
+            caller = [SEEDS[0], SubTaskResult(sub_task_type=SubTaskType.ANALYZE, name="a", result={"composition_brief": {"situation": "triage"}})]
+            compose = _Step(SubTaskType.COMPOSE, on_call=caller.clear)
+            agent._sub_task_executor.register_handler(SubTaskType.COMPOSE, compose)
+            agent._sub_task_executor.register_handler(SubTaskType.EVALUATE, _Phase2(SubTaskType.EVALUATE, {"recommendation": evaluation}))
+            chain = _chain(_spec(SubTaskType.COMPOSE, "c"), _spec(SubTaskType.EVALUATE, "e"))
+
+            decision = await agent._execute_sub_task_chain(chain, observation(), seed_results=caller)
+
+            assert caller == [], "premise: COMPOSE empties the caller's list mid-chain"
+            assert compose.priors == [["q", "a"]]
+            assert decision["chain_steps"] == 4
+            if evaluation == "suppress":
+                assert decision["_suppressed"] is True
+            else:
+                assert decision["_composition_brief"] == {"situation": "triage"}

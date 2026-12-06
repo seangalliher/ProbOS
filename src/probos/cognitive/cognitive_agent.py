@@ -6303,9 +6303,12 @@ class CognitiveAgent(BaseAgent):
         else:
             observation["_formatted_memories"] = ""
 
+        # BF-1016 (#1907): the caller's seeds, read once before the chain runs; the keyword, both
+        # counts and the brief read this tuple, never the caller's sequence again.
+        seeds = tuple(seed_results)
         # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
         # and an injected executor whose execute() predates seed_results still runs it.
-        seed_kwargs = {"seed_results": seed_results} if seed_results else {}
+        seed_kwargs = {"seed_results": seeds} if seeds else {}
         try:
             results = await self._sub_task_executor.execute(
                 chain,
@@ -6354,7 +6357,7 @@ class CognitiveAgent(BaseAgent):
                     "tier_used": "",
                     "sub_task_chain": True,
                     "chain_source": chain.source,
-                    "chain_steps": len(chain.steps) + len(seed_results),  # BF-1016: the seeded triage steps count
+                    "chain_steps": len(chain.steps) + len(seeds),  # BF-1016: the seeded triage steps count
                     "_suppressed": True,
                     "_suppression_reason": rejection,
                     "_composition_brief": None,  # AD-645 Phase 3
@@ -6387,7 +6390,7 @@ class CognitiveAgent(BaseAgent):
 
         # AD-645 Phase 3: Extract composition brief for metacognitive storage
         _composition_brief = None
-        for r in [*seed_results, *results]:  # BF-1016: the triage's ANALYZE when seeded
+        for r in [*seeds, *results]:  # BF-1016: the triage's ANALYZE when seeded
             if r.sub_task_type == SubTaskType.ANALYZE and r.success and r.result:
                 _composition_brief = r.result.get("composition_brief")
                 break
@@ -6398,7 +6401,7 @@ class CognitiveAgent(BaseAgent):
             "tier_used": tier_used,
             "sub_task_chain": True,
             "chain_source": chain.source,  # AD-632g: e.g., "intent_trigger:ward_room_notification"
-            "chain_steps": len(chain.steps) + len(seed_results),  # AD-632g: step count for extraction; BF-1016: seeds count
+            "chain_steps": len(chain.steps) + len(seeds),  # AD-632g: step count for extraction; BF-1016: seeds count
             "_composition_brief": _composition_brief,  # AD-645 Phase 3
         }
 
