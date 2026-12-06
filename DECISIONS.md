@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1904 S2 -- BF-1015: a cut Ship's Records snippet says so; [READ_NOTEBOOK] reads back 4,000 characters (2026-12-06, #1904)
+
+- *Scope.* `records_store.py` (width, `content_chars`, `snippet_cut_text`), `semantic.py` (width tie), `oracle_service.py` (both conversions, the passive line), `oracle_query_tool.py` (notice), `agentic_dispatch.py` (context key), `proactive.py` and `cognitive_agent.py` (read-back). Contract `prompts/bf-1015-s2-cut-notices.md`.
+- *Total at query time.* No index field and no re-index: a semantic hit's total is its snippet's length when shorter than 200, else one `read_entry` as the same reader; failure gives "may be longer".
+- *Tool named only when callable.* The executor sets `read_record_offered` from the final offer; callers cannot inject it (extras allowlist). The passive section never names a tool.
+- *Fix 3.* The proactive cycle runs no tool loop, so the read-back is raised to 4,000 with a cut notice instead of a pointer to read_record.
+- *Unknown total.* A total that is not an int of 0 or more is unknown, so `snippet_cut_text("x"*200, -1)` gives the "may be longer" notice; the contract's first test table said "" and was corrected to follow the code and its docstring (the M2 run).
+- *Not changed.* The 150-character previews (not reads), the crew consult renderer, AD-725's lookup.
+
 ### #1904 S1 -- BF-1015: read_record reads one Ship's Records entry whole, by path, in sections (2026-12-05, #1904)
 
 - *Scope.* `tools/read_record_tool.py`; its registrar in `startup/communication.py`; the offer, `_GATED_TOOL_IDS`, `ROUTINE_TOOL_IDS` and `PLAN_MODE_TOOL_IDS`; `oracle_query`'s records path line. Contract `prompts/bf-1015-s1-read-record-tool.md`.
