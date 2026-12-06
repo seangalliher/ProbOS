@@ -2328,8 +2328,9 @@ HOLDS: yes
 ## Section 13: Round-4 repair (2026-12-06)
 
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (b1015s2r4brake), appended by the orchestrator.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (b1015s2r5brake): review round 5 found two P3 overclaims in 13.0's Reason cells; 13.0 and this paragraph were edited in place.
 
-This section applies to the committed candidate `b7f20ce1` (tree `f961e1b8`). It changes text only: the contract and `PROGRESS.md`. No source, test or `DECISIONS.md` line changes, and Sections 1 to 12 otherwise stand. Apply the blocks below to the committed text before this section is appended: each SEARCH matches once in the committed text, and once this section is appended its own blocks would match a second time.
+This section applies to the committed candidate `b7f20ce1` (tree `f961e1b8`). It changes text only: the contract, `PROGRESS.md` and the regenerated ledger pair. No source, test or `DECISIONS.md` line changes, and Sections 1 to 12 otherwise stand. Apply the blocks below to the committed text before this section is appended: each SEARCH matches once in the committed text, and once this section is appended its own blocks would match a second time.
 
 One sentence is read with round 2's rule and not edited: 10.5's bullet "Only `None` from `read_entry` drops a hit". After round 2, a dict read whose frontmatter is not a mapping, or that `record_is_readable` refuses, also drops the hit (11.0 D1).
 
@@ -2337,9 +2338,9 @@ One sentence is read with round 2's rule and not edited: 10.5's bullet "Only `No
 
 | Item | Decision | Reason |
 |---|---|---|
-| D10 (R4-F2, P3, injected-only) | State the `captain` reader as two separate cases in 12.8 item 7. Point 12.0 D9 to that item. In the PROGRESS text (12.6 and the live line 5), say only that the Oracle can read such an agent as the unrestricted reader and that read_record never does. | An agent's id and callsign are independent. The Oracle honours a literal id `captain` with no lookup (`oracle_service.py:582-583`). It reads a resolved `captain` only when the resolver is attached (`:585-618`; attached at `runtime.py:3563-3573`). `read_record` always resolves and never returns `captain` as its reader (`read_record_tool.py:255-279`). |
-| D11 (R4-F1, P3, ordinary) | Delete "so the agent has no tool to read it whole" from 12.8 item 10. The contract makes no claim about whether any other reader can reach such a file. | That depends on the deployment: a relocated `records.repo_path` with empty `read_roots` lets `FileReaderAgent` read it (the reviewer's evidence). |
-| D12 (sweep) | Narrow 11.7's unparsed-frontmatter row: the two verdicts "can differ where the loaders read the block differently". This replaces "equals ... only when both sides read the block with the same loader". | The old sentence claims necessity: equal verdicts imply the same loader. With different loaders, most blocks still get equal verdicts. |
+| D10 (R4-F2, P3, injected-only) | State the `captain` reader as two separate cases in 12.8 item 7. Point 12.0 D9 to that item. In the PROGRESS text (12.6 and the live line 5), say only that the Oracle can read such an agent as the unrestricted reader and that read_record never does. | R4-F2. The cases and their citations are in 12.8 item 7, as K10 restates it. |
+| D11 (R4-F1, P3, ordinary) | Delete "so the agent has no tool to read it whole" from 12.8 item 10. | R4-F1. The clause was not verified and is deleted, not reworded. |
+| D12 (sweep) | Narrow 11.7's unparsed-frontmatter row: the two verdicts "can differ where the loaders read the block differently". This replaces "equals ... only when both sides read the block with the same loader". | The round-4 sweep (13.3, the 11.7 :2004 row) read the old sentence as an overclaim. K12 gives the narrowed text and its citations. |
 
 ### 13.1 Contract edits (`prompts/bf-1015-s2-cut-notices.md`, against `b7f20ce1`)
 
