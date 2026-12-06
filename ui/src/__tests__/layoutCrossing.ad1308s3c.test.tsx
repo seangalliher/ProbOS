@@ -6,12 +6,13 @@
  * and the Bridge's header, scoped by data-testid as HearingStatus.inset.ad1308s2b.test.tsx does. The camera is F32's. Every
  * case puts back the stub, the stores (the store, the lessons store, the hearing, camera and screen stores), the window size,
  * localStorage and every producer. */
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { startHearingLink } from '../audio/hearingLink';
 import { BridgePanel } from '../components/BridgePanel';
+import CameraLiveIndicator from '../components/perception/CameraLiveIndicator';
 import HearingStatus from '../components/perception/HearingStatus';
 import { AgentProfilePanel } from '../components/profile/AgentProfilePanel';
 import { ShipNav } from '../components/shell/ShipNav';
@@ -249,5 +250,52 @@ describe('the hearing block and what it clears (AD-1308 S3c-D9, S3c-D10)', () =>
     expect(list?.style.top).toBe(`calc(100% + ${4 + shift}px)`);
     // In the window the list starts 8 px below the block.
     expect(nav.bottom + 4 + shift).toBe(block.bottom + 8);
+  });
+
+  it('6.11-4 F32 branch: the real CameraLiveIndicator live in tr, the real hearing block and the quarters: the room starts below the lowest of band, camera and hearing', async () => {
+    const camera: IndicatorRect = { top: 44, bottom: 72, left: 1110, right: 1432 };
+    const screenLive: IndicatorRect = { top: 80, bottom: 108, left: 1190, right: 1432 };
+    const block: IndicatorRect = { top: 116, bottom: 238, left: 1058, right: 1432 };
+    stubbed = { 'ship-nav': BAND, 'camera-live-indicator': camera, 'screen-live-indicator': screenLive, 'hearing-status': block };
+    localStorage.setItem(LEGACY, '{"w":2400,"h":1600}');
+    useCameraStore.setState({ active: true, indicatorCorner: 'tr' });
+    useScreenStore.setState({ active: true });
+    // The quarters' reads keep this file's fetch stub; only the hearing state is routed.
+    const quartersFetch = globalThis.fetch;
+    installRoutes({ [STATE]: { body: fixtures.hearingState } });
+    const routedFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).startsWith('/api/hearing/') ? routedFetch(input, init) : quartersFetch(input, init)
+    ));
+
+    const { container } = render(<><AgentProfilePanel /><ShipNav /><CameraLiveIndicator /><HearingStatus /></>);
+    const panel = container.firstElementChild as HTMLElement;
+    const region = await screen.findByTestId('hearing-status');
+    expect(region).toHaveAttribute('data-corner', 'tr');
+    // The real stack matches the stubbed rects: CAMERA LIVE at 44, SCREEN LIVE at 80 and the block at 116.
+    expect(screen.getByTestId('camera-live-indicator')).toHaveStyle({ top: '44px' });
+    expect(screen.getByTestId('screen-live-indicator')).toHaveStyle({ top: '80px' });
+    expect(region).toHaveStyle({ top: '116px' });
+    expect(getInsets()).toEqual({
+      band: { edge: 'top', rect: BAND },
+      camera: { edge: 'top', rect: { top: 44, bottom: 108, left: 1110, right: 1432 } },
+      hearing: { edge: 'top', rect: block },
+    });
+    // The block is the lowest of the three: the room starts 8 px below it.
+    expect(panel.style.width).toBe('1440px');
+    expect(panel.style.top).toBe(`${block.bottom + 8}px`);
+    expect(panel.style.height).toBe(`${1000 - (block.bottom + 8)}px`);
+
+    // Without the block the camera indicators are the lowest.
+    act(() => resetHearingStoreForTests());
+    expect(screen.queryByTestId('hearing-status')).toBeNull();
+    expect(getInsets().hearing).toBeUndefined();
+    expect(panel.style.top).toBe(`${screenLive.bottom + 8}px`);
+
+    // Without them the band is.
+    act(() => { useCameraStore.setState({ active: false }); useScreenStore.setState({ active: false }); });
+    expect(getInsets().camera).toBeUndefined();
+    expect(panel.style.top).toBe(`${BAND.bottom + 8}px`);
+    expect(panel.style.height).toBe(`${1000 - (BAND.bottom + 8)}px`);
   });
 });

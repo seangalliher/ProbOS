@@ -8,7 +8,7 @@
  * is currently active. Position persists in localStorage.
  */
 import type { CSSProperties } from 'react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useCameraStore, type IndicatorCorner } from '../../store/useCameraStore';
 import { useCameraMultiplexerStore } from '../../store/useCameraMultiplexerStore';
 import { useScreenStore } from '../../store/useScreenStore';
@@ -18,6 +18,7 @@ import { stopCameraStream } from '../../hooks/useCameraStream';
 import { stopScreenStream } from '../../hooks/useScreenStream';
 import { onTranscribing } from '../../audio/whisperStt';
 import { getTransformersSttStatus, onTransformersSttStatus } from '../../audio/transformersSttStatus';
+import { useInsetProducer } from '../ui/indicatorInset';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -30,9 +31,11 @@ const MODE_COLOR: Record<PerceptionMode, string> = {
   dormant: STROKE_DIM,
 };
 
+// The top corners start one step (36) below the navigation band and the BRIDGE launcher, which an indicator at `top: 8`
+// covered (S3c-D11, UH-F6, measured by L0). The bottom corners are unchanged.
 const CORNER_STYLES: Record<IndicatorCorner, CSSProperties> = {
-  tl: { top: 8, left: 8 },
-  tr: { top: 8, right: 8 },
+  tl: { top: 44, left: 8 },
+  tr: { top: 44, right: 8 },
   bl: { bottom: 8, left: 8 },
   br: { bottom: 8, right: 8 },
 };
@@ -100,6 +103,11 @@ export default function CameraLiveIndicator() {
     const timer = setTimeout(() => setSpeechFresh(false), SPEECH_FLASH_MS);
     return () => clearTimeout(timer);
   }, [lastSpeechAt]);
+  const cameraRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
+  // AD-1308 S3c-D11 (F32): the two indicators publish their union as `camera`, with the edge of their corner, so the room, the
+  // Bridge and the Navigate list clear them. Above the early return below, so every render reaches it.
+  useInsetProducer('camera', corner === 'tl' || corner === 'tr' ? 'top' : 'bottom', () => [cameraRef.current, screenRef.current]);
   if (!active && !screenActive) return null;
   // AD-733c-5-4: when 2+ agents are registered with the
   // PerceptionEngagementRegistry, render compact per-agent badges in place
@@ -122,6 +130,7 @@ export default function CameraLiveIndicator() {
     <>
     {active && (
     <div
+      ref={cameraRef}
       data-testid="camera-live-indicator"
       data-corner={corner}
       style={{
@@ -386,6 +395,7 @@ export default function CameraLiveIndicator() {
         panel — distinct lifecycle, identical HXI motion language. */}
     {screenActive && (
       <div
+        ref={screenRef}
         data-testid="screen-live-indicator"
         style={{
           position: 'fixed',

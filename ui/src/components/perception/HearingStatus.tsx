@@ -36,13 +36,12 @@ const CORNER_STYLES: Record<IndicatorCorner, CSSProperties> = {
 };
 
 /** The camera indicator sits in the corner and the screen indicator STACK_STEP below it, whether or not the
- *  camera is live (CameraLiveIndicator.tsx:110-120). This block clears both: two steps when a screen is
- *  live, one when only a camera is, none otherwise. In both top corners it always starts at least one
- *  step down, so it never covers the navigation band: the BRIDGE toggle fixed at `top: 12`, `right: 12`
- *  (IntentSurface.tsx) and the Crew button at the top left (y=12 to 40). */
+ *  camera is live (CameraLiveIndicator.tsx, `screenCornerStyle`). This block clears both: two steps when a screen
+ *  is live, one when only a camera is, none otherwise. In both top corners the camera indicators themselves start
+ *  one step down, below the navigation band and the BRIDGE toggle (S3c-D11, F32), so the block steps one further. */
 function stackOffset(corner: IndicatorCorner, cameraActive: boolean, screenActive: boolean): number {
   const slots = screenActive ? 2 : cameraActive ? 1 : 0;
-  return STACK_STEP * Math.max(slots, corner === 'tl' || corner === 'tr' ? 1 : 0);
+  return STACK_STEP * (slots + (corner === 'tl' || corner === 'tr' ? 1 : 0));
 }
 
 function placement(corner: IndicatorCorner, offset: number): CSSProperties {
