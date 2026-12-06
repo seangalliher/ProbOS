@@ -26,6 +26,20 @@ function makeThread(id: string, overrides: Partial<{ pinned: boolean; archived: 
   };
 }
 
+function confirmDeleteOf(threadId: string): void {
+  fireEvent.contextMenu(screen.getByTestId(`thread-row-${threadId}`));
+  fireEvent.click(screen.getByTestId('ctx-delete'));
+  fireEvent.click(screen.getByTestId('thread-delete-confirm-btn'));
+}
+
+/** The default 1:1 mapping of t1's agent and of another agent, and the group override that names t1. */
+function seedReferencesToT1(): void {
+  useStore.setState({
+    threadIdByAgent: new Map([['yeo-id', 't1'], ['other-agent', 't2']]),
+    activeProfileThreadId: 't1',
+  });
+}
+
 beforeEach(() => {
   localStorage.clear();
   fetchCalls = [];
@@ -55,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useStore.setState({ activeProfileThreadId: null, activeProfileAgent: null });
 });
 
 describe('ThreadSidebar context menu', () => {
@@ -122,5 +137,96 @@ describe('ThreadSidebar context menu', () => {
     await waitFor(() => {
       expect(useStore.getState().chatThreads.has('t1')).toBe(false);
     });
+  });
+
+  it('a confirmed delete also drops the default mapping and the group override that name the deleted thread, and keeps the others', async () => {
+    seedReferencesToT1();
+    // The premises: both mappings are there and the override names the thread.
+    expect(useStore.getState().threadIdByAgent.get('yeo-id')).toBe('t1');
+    expect(useStore.getState().threadIdByAgent.get('other-agent')).toBe('t2');
+    expect(useStore.getState().activeProfileThreadId).toBe('t1');
+    const onThreadDeleted = vi.fn();
+    render(<ThreadSidebar onThreadSelected={() => {}} activeThreadId={null} onThreadDeleted={onThreadDeleted} />);
+    // Every state the store passes through: the thread gone with a reference to it left is a torn write.
+    const torn: boolean[] = [];
+    const stop = useStore.subscribe((state) => {
+      torn.push(!state.chatThreads.has('t1') && (state.threadIdByAgent.get('yeo-id') === 't1' || state.activeProfileThreadId === 't1'));
+    });
+    try {
+      confirmDeleteOf('t1');
+      await waitFor(() => {
+        expect(useStore.getState().chatThreads.has('t1')).toBe(false);
+      });
+    } finally {
+      stop();
+    }
+
+    const state = useStore.getState();
+    expect(state.threadIdByAgent.has('yeo-id')).toBe(false);
+    expect(state.threadIdByAgent.get('other-agent')).toBe('t2');
+    expect(state.activeProfileThreadId).toBeNull();
+    // The premise of the check below: the delete's write was observed.
+    expect(torn.length).toBeGreaterThan(0);
+    expect(torn).not.toContain(true);
+    expect(onThreadDeleted).toHaveBeenCalledTimes(1);
+    expect(onThreadDeleted).toHaveBeenCalledWith('t1');
+  });
+
+  it('a refused delete changes nothing', async () => {
+    seedReferencesToT1();
+    const onThreadDeleted = vi.fn();
+    render(<ThreadSidebar onThreadSelected={() => {}} activeThreadId={null} onThreadDeleted={onThreadDeleted} />);
+    const accepting = global.fetch as any;
+    global.fetch = vi.fn((url: any, init?: any) => {
+      if (String(url).includes('/api/threads/t1') && (init?.method || 'GET').toUpperCase() === 'DELETE') {
+        fetchCalls.push({ url: String(url), method: 'DELETE', body: null });
+        return Promise.resolve({ ok: false, json: async () => ({}) }) as any;
+      }
+      return accepting(url, init);
+    });
+    confirmDeleteOf('t1');
+    // The premise: the request went out and was refused. One macrotask lets the handler's continuation run.
+    await waitFor(() => {
+      expect(fetchCalls.some((call) => call.method === 'DELETE')).toBe(true);
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    const state = useStore.getState();
+    expect(state.chatThreads.has('t1')).toBe(true);
+    expect([...state.threadIdByAgent]).toEqual([['yeo-id', 't1'], ['other-agent', 't2']]);
+    expect(state.activeProfileThreadId).toBe('t1');
+    expect(onThreadDeleted).not.toHaveBeenCalled();
+  });
+
+  it('a confirmed delete leaves a group override that names another thread alone', async () => {
+    seedReferencesToT1();
+    useStore.setState({ activeProfileThreadId: 't2' });
+    expect(useStore.getState().threadIdByAgent.get('yeo-id')).toBe('t1');
+    expect(useStore.getState().activeProfileThreadId).toBe('t2');
+    render(<ThreadSidebar onThreadSelected={() => {}} activeThreadId={null} />);
+    confirmDeleteOf('t1');
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.has('t1')).toBe(false);
+    });
+
+    const state = useStore.getState();
+    expect(state.threadIdByAgent.has('yeo-id')).toBe(false);
+    expect(state.activeProfileThreadId).toBe('t2');
+  });
+
+  it('a confirmed delete leaves the open profile agent alone', async () => {
+    seedReferencesToT1();
+    useStore.setState({ activeProfileAgent: 'yeo-id' });
+    expect(useStore.getState().activeProfileAgent).toBe('yeo-id');
+    expect(useStore.getState().activeProfileThreadId).toBe('t1');
+    render(<ThreadSidebar onThreadSelected={() => {}} activeThreadId={null} />);
+    confirmDeleteOf('t1');
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.has('t1')).toBe(false);
+    });
+
+    const state = useStore.getState();
+    expect(state.activeProfileThreadId).toBeNull();
+    expect(state.activeProfileAgent).toBe('yeo-id');
   });
 });

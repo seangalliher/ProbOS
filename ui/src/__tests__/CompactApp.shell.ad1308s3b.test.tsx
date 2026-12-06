@@ -11,7 +11,7 @@
  * What the pane shows is read from `compact-conversation`'s data-agent-id and data-thread-id and, where the stub is
  * mounted, checked against what the stub was given. The store, the address and localStorage are put back after each case.
  */
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -189,6 +189,14 @@ async function pick(user: User, picker: HTMLElement, callsign: string): Promise<
 
 async function start(user: User): Promise<void> {
   await user.click(screen.getByTestId('new-chat-start'));
+}
+
+/** The sidebar's own delete path: the row's context menu, Delete, the confirm. The routed stub answers the DELETE. */
+async function deleteThroughSidebar(threadId: string): Promise<void> {
+  fireEvent.contextMenu(screen.getByTestId(`thread-row-${threadId}`));
+  fireEvent.click(screen.getByTestId('ctx-delete'));
+  fireEvent.click(screen.getByTestId('thread-delete-confirm-btn'));
+  await act(async () => { await tick(); });
 }
 
 beforeEach(() => {
@@ -553,5 +561,39 @@ describe('CompactApp as a conversation shell (AD-1308 S3b)', () => {
     await waitFor(() => expect(shown()).toEqual({ agent: 'beta', thread: 'beta-dm' }));
     expect(net.posts()).toEqual([DM('beta')]);
     expect(quarters()).toEqual(NO_QUARTERS);
+  });
+
+  it('6.9-12 a crew read still in flight when its default thread is deleted does not restore or select it', async () => {
+    // alpha's default 1:1 is listed by the sidebar (hydrated) but not bound in threadIdByAgent: the crew presentation needs a read.
+    useStore.setState({ agents: roster(), chatThreads: new Map([['alpha-dm', mkThread('alpha-dm', ['alpha'])]]), threadIdByAgent: new Map() });
+    const gate = held();
+    const net = installNetwork({
+      [DM('alpha')]: gate.reply,
+      'DELETE /api/threads/alpha-dm': () => answer({ deleted: true, thread_id: 'alpha-dm' }),
+    });
+    const user = userEvent.setup();
+    render(<CompactApp />);
+
+    await pick(user, await openPicker(user), 'Alpha');
+    await start(user);
+    // Premises: the read is in flight and held, the thread is listed but unbound, nothing is selected yet.
+    expect(net.count(DM('alpha'))).toBe(1);
+    expect(gate.consumed()).toBe(false);
+    expect(useStore.getState().chatThreads.has('alpha-dm')).toBe(true);
+    expect(useStore.getState().threadIdByAgent.has('alpha')).toBe(false);
+    expect(shown()).toEqual({ agent: 'yeo', thread: '' });
+
+    await deleteThroughSidebar('alpha-dm');
+    // Premise: the delete was confirmed before the read settles.
+    expect(net.count('DELETE /api/threads/alpha-dm')).toBe(1);
+    expect(useStore.getState().chatThreads.has('alpha-dm')).toBe(false);
+    expect(gate.consumed()).toBe(false);
+
+    await act(async () => { gate.release(mkThread('alpha-dm', ['alpha'])); await tick(); });
+    expect(gate.consumed(), 'the late read was consumed').toBe(true);
+    expect(useStore.getState().chatThreads.has('alpha-dm')).toBe(false);
+    expect(useStore.getState().threadIdByAgent.has('alpha')).toBe(false);
+    expect(useStore.getState().activeThreadId).toBeNull();
+    expect(shown()).toEqual({ agent: 'yeo', thread: '' });
   });
 });

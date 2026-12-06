@@ -3,10 +3,12 @@
    width). Reuses ProfileChatTab against the Captain's Yeoman (callsign 'Yeo'),
    the same default CompactApp uses, but WITHOUT Electron-tray semantics.
    Progressive disclosure (HXI #5): chat is the minimal viable mobile surface;
-   2D mesh (AD-708c) + gestures (AD-708d) are later increments. NO emoji (HXI #3). */
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactElement } from 'react';
+   2D mesh (AD-708c) + gestures (AD-708d) are later increments. NO emoji (HXI #3).
+   AD-1308 S3b: a threads list, crew links and a Crew picker choose the conversation
+   it shows; with none chosen it is Yeo's, as above. */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
-import { useStore } from './store/useStore';
+import { useStore, type HXIState } from './store/useStore';
 import type { Agent } from './store/types';
 import { useSettingsStore } from './store/useSettingsStore';
 import { ProfileChatTab } from './components/profile/ProfileChatTab';
@@ -14,6 +16,10 @@ import { resolveProfileThreadId } from './components/profile/profileThreadResolu
 import MobileMesh from './components/mesh/MobileMesh';
 import type { MeshViewport } from './mesh2d/meshProjection';
 import { useSwipe } from './hooks/useSwipe';
+import { SIDEBAR_CREW_ID, ThreadSidebar, loadSidebarCollapsed } from './components/sidebar/ThreadSidebar';
+import { NewChatModal } from './components/chats/NewChatModal';
+import { conversationAgentOf, createShellPresenter, installConversationShellReaders } from './navigation/conversationShell';
+import { DestinationPresenterContext } from './navigation/presenterContext';
 
 const AMBER = '#f0b060';
 const DIM = '#8888a0';
@@ -39,16 +45,59 @@ function findYeoId(agents: ReadonlyMap<string, Agent>): string | null {
   return null;
 }
 
+type ConversationState = Pick<HXIState, 'agents' | 'chatThreads' | 'activeProfileThreadId' | 'threadIdByAgent'>;
+
+/** A selection whose thread is deleted or not hydrated counts as none; the selection is kept and returns with its thread. */
+function liveSelection(state: ConversationState, selected: string | null): string | null {
+  return selected !== null && state.chatThreads.has(selected) ? selected : null;
+}
+
+/** AD-1308 S3b (S3b-D6): the conversation Mobile shows. With no live selection it is Yeo's, as AD-708b and AD-1243 have it;
+ *  with one it is that thread, led by its first participant (CompactApp's rule). One function feeds the render and the claim. */
+function mobileConversation(
+  state: ConversationState,
+  selected: string | null,
+): { agentId: string | null; threadId: string | undefined } {
+  const live = liveSelection(state, selected);
+  const yeoId = findYeoId(state.agents);
+  if (live === null) {
+    return {
+      agentId: yeoId,
+      threadId: yeoId
+        ? resolveProfileThreadId(undefined, state.activeProfileThreadId, state.threadIdByAgent, yeoId)
+        : undefined,
+    };
+  }
+  const agentId = conversationAgentOf(live, state.chatThreads, yeoId);
+  return { agentId, threadId: agentId ? live : undefined };
+}
+
+/** S3b-D7: the header names what is shown: the selected thread's title, else its agent's callsign, else Yeo. */
+function mobileConversationLabel(state: ConversationState, selected: string | null): string {
+  const live = liveSelection(state, selected);
+  if (live === null) return 'Yeo';
+  const agentId = conversationAgentOf(live, state.chatThreads, findYeoId(state.agents));
+  return state.chatThreads.get(live)?.title || (agentId ? state.agents.get(agentId)?.callsign : undefined) || 'Yeo';
+}
+
 export default function MobileShell(): ReactElement {
   useWebSocket();
 
   const agents = useStore((s) => s.agents);
   const loadSnapshot = useSettingsStore((s) => s.loadSnapshot);
 
+  // AD-1308 S3b (S3b-D6): this shell's own selection; null shows Yeo's conversation, exactly as before. A pick in the
+  // threads list and a presented crew link or room set it. The claim effect reads it through selectedRef and runs
+  // syncRef when it changes, never as a dependency, so it keeps its one subscription (AD-1243).
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const syncRef = useRef<(() => void) | null>(null);
+
   const yeoId = useMemo(() => findYeoId(agents), [agents]);
-  const chatThreadId = useStore((state) => yeoId
-    ? resolveProfileThreadId(undefined, state.activeProfileThreadId, state.threadIdByAgent, yeoId)
-    : undefined);
+  // Primitives only: an object from a selector would make useSyncExternalStore loop.
+  const displayedAgentId = useStore((state) => mobileConversation(state, selectedThreadId).agentId);
+  const displayedThreadId = useStore((state) => mobileConversation(state, selectedThreadId).threadId);
+  const label = useStore((state) => mobileConversationLabel(state, selectedThreadId));
 
   useEffect(() => { void loadSnapshot(); }, [loadSnapshot]);
 
@@ -78,10 +127,7 @@ export default function MobileShell(): ReactElement {
     };
     const syncVisibleThread = (): void => {
       const state = useStore.getState();
-      const agentId = findYeoId(state.agents);
-      const threadId = agentId
-        ? resolveProfileThreadId(undefined, state.activeProfileThreadId, state.threadIdByAgent, agentId)
-        : undefined;
+      const { agentId, threadId } = mobileConversation(state, selectedRef.current);
       if (agentId === boundAgent && threadId === boundThread) {
         // A foreign selection relinquishes this binding until it changes.
         if (claimedThread !== null && state.activeThreadId !== claimedThread) claimedThread = null;
@@ -100,12 +146,37 @@ export default function MobileShell(): ReactElement {
     };
 
     const unsubscribe = useStore.subscribe(syncVisibleThread);
+    syncRef.current = syncVisibleThread;
     syncVisibleThread();
     return () => {
       unsubscribe();
+      syncRef.current = null;
       release();
     };
   }, [view]);
+
+  // A selection change runs the claim's own sync. Declared after the claim effect, so on mount the claim runs first.
+  useLayoutEffect(() => {
+    selectedRef.current = selectedThreadId;
+    syncRef.current?.();
+  }, [selectedThreadId]);
+
+  // AD-1308 S3b: this shell's presenter. A crew link (at boot or on hashchange) and the Crew picker select a conversation
+  // here and never open the desktop quarters; a pick in the threads list, like an unmount, drops a presentation in flight.
+  const selectConversation = useCallback((threadId: string) => {
+    setSelectedThreadId(threadId);
+    setView('chat');
+  }, []);
+  const presenter = useMemo(
+    () => createShellPresenter({ store: useStore, select: selectConversation }),
+    [selectConversation],
+  );
+  useEffect(
+    () => installConversationShellReaders({ target: window, location: window.location, store: useStore, presenter }),
+    [presenter],
+  );
+  useEffect(() => () => presenter.cancel(), [presenter]);
+  const [crewPickerOpen, setCrewPickerOpen] = useState(false);
 
   // AD-708d: swipe left -> mesh, swipe right -> chat. The header tap toggle
   // (above) stays the accessible primary; swipe is a touch-only enhancement.
@@ -130,13 +201,14 @@ export default function MobileShell(): ReactElement {
   }, []);
 
   return (
+    <DestinationPresenterContext.Provider value={presenter.present}>
     <div data-testid="mobile-shell" style={{ position: 'fixed', inset: 0, background: BG,
       color: '#e0dcd4', fontFamily: "'JetBrains Mono', monospace",
       display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'center',
         justifyContent: 'space-between', padding: '8px 12px',
         borderBottom: '1px solid rgba(240, 176, 96, 0.15)', background: 'rgba(10, 10, 18, 0.92)' }}>
-        <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1 }}>Yeo</span>
+        <span style={{ fontSize: 13, fontWeight: 600, letterSpacing: 1 }}>{label}</span>
         <div data-testid="mobile-view-toggle" role="group" aria-label="Chat or mesh view"
           style={{ display: 'flex', border: '1px solid rgba(240, 176, 96, 0.3)',
             borderRadius: 4, overflow: 'hidden' }}>
@@ -170,16 +242,33 @@ export default function MobileShell(): ReactElement {
       >
         {view === 'chat' ? (
           <div data-testid="mobile-shell-chat" style={{ flex: '1 1 auto', minHeight: 0,
-            display: 'flex', flexDirection: 'column' }}>
-            {yeoId ? (
-              <ProfileChatTab agentId={yeoId} threadId={chatThreadId} />
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color: DIM, fontSize: 12, padding: 24, textAlign: 'center' }}>
-                {waitedTooLong
-                  ? 'Waiting for Yeo to come online… make sure the ProbOS runtime is running.'
-                  : 'Connecting to Yeo…'}
-              </div>
+            display: 'flex', flexDirection: 'row', position: 'relative' }}>
+            <ThreadSidebar
+              initialCollapsed={loadSidebarCollapsed()}
+              onThreadSelected={(threadId) => {
+                presenter.cancel();
+                selectConversation(threadId);
+              }}
+              onThreadDeleted={() => presenter.cancel()}
+              onCrew={() => setCrewPickerOpen(true)}
+              activeThreadId={displayedThreadId ?? null}
+            />
+            <div data-testid="mobile-conversation" data-agent-id={displayedAgentId ?? ''}
+              data-thread-id={displayedThreadId ?? ''}
+              style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+              {displayedAgentId ? (
+                <ProfileChatTab agentId={displayedAgentId} threadId={displayedThreadId} />
+              ) : (
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  color: DIM, fontSize: 12, padding: 24, textAlign: 'center' }}>
+                  {waitedTooLong
+                    ? 'Waiting for Yeo to come online… make sure the ProbOS runtime is running.'
+                    : 'Connecting to Yeo…'}
+                </div>
+              )}
+            </div>
+            {crewPickerOpen && (
+              <NewChatModal onClose={() => { setCrewPickerOpen(false); document.getElementById(SIDEBAR_CREW_ID)?.focus(); }} />
             )}
           </div>
         ) : (
@@ -189,5 +278,6 @@ export default function MobileShell(): ReactElement {
         )}
       </div>
     </div>
+    </DestinationPresenterContext.Provider>
   );
 }

@@ -235,6 +235,7 @@ export default function CompactApp(): ReactElement {
             presenter.cancel();
             selectConversation(threadId);
           }}
+          onThreadDeleted={() => presenter.cancel()}
           onCrew={() => setCrewPickerOpen(true)}
           activeThreadId={activeThreadId}
         />

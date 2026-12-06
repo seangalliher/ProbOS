@@ -69,6 +69,8 @@ export interface ThreadSidebarProps {
   activeThreadId: string | null;
   /** AD-1308 S3b: when given, a Crew control asks the shell to open its crew picker. */
   onCrew?: () => void;
+  /** Called once with the thread id after a confirmed delete succeeds, so a shell can cancel its in-flight presentation. */
+  onThreadDeleted?: (threadId: string) => void;
 }
 
 export function loadSidebarCollapsed(): boolean {
@@ -491,7 +493,7 @@ function findYeoFromStore(): { id: string; callsign?: string } | null {
 
 // ---------- Main component ---------------------------------------------
 
-export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThreadId, onCrew }: ThreadSidebarProps): ReactElement {
+export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThreadId, onCrew, onThreadDeleted }: ThreadSidebarProps): ReactElement {
   const chatThreads = useStore((s) => s.chatThreads);
   const hydrateChatThreads = useStore((s) => s.hydrateChatThreads);
   const setChatThread = useStore((s) => s.setChatThread);
@@ -763,15 +765,23 @@ export function ThreadSidebar({ initialCollapsed, onThreadSelected, activeThread
     const ok = await deleteThread(id);
     if (ok) {
       // Remove from store map so the sidebar updates immediately.
-      const next = new Map(useStore.getState().chatThreads);
+      // A mapping that still names the deleted thread keeps a shell mounted on it,
+      // so the references go in the same write as the thread.
+      const state = useStore.getState();
+      const next = new Map(state.chatThreads);
       next.delete(id);
-      useStore.setState({ chatThreads: next });
+      useStore.setState({
+        chatThreads: next,
+        threadIdByAgent: new Map([...state.threadIdByAgent].filter(([, threadId]) => threadId !== id)),
+        ...(state.activeProfileThreadId === id ? { activeProfileThreadId: null } : {}),
+      });
       // If the deleted thread was active, clear active.
       if (useStore.getState().activeThreadId === id) {
         useStore.getState().setActiveThread(null);
       }
+      onThreadDeleted?.(id);
     }
-  }, [deletingId]);
+  }, [deletingId, onThreadDeleted]);
 
   const handleDeleteCancel = useCallback(() => setDeletingId(null), []);
 
