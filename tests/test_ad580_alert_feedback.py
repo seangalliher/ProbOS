@@ -57,6 +57,14 @@ def _timed_service(clock: _Clock, **kwargs) -> BridgeAlertService:
     return _make_service(clock=clock, **kwargs)
 
 
+# BF-1024: one probe per service. A ``_should_emit`` call records a detection even when it
+# returns False, so a second probe on one service measures its gap from the first probe.
+_AROUND_THE_PERIOD = pytest.mark.parametrize(
+    ("offset", "fires"),
+    [pytest.param(29.0, False, id="one_short"), pytest.param(30.0, True, id="at_period")],
+)
+
+
 # ---------------------------------------------------------------------------
 # TestAlertDismiss (4 tests)
 # ---------------------------------------------------------------------------
@@ -110,25 +118,19 @@ class TestAlertResolve:
         bas.resolve_alert("test:key")
         assert bas._should_emit("test:key") is False
 
-    def test_resolve_refires_after_clean_period(self):
-        """Pattern gone for clean period, then recurs → fires.
+    @_AROUND_THE_PERIOD
+    def test_resolve_refires_after_clean_period(self, offset, fires):
+        """BF-1024: the first detection a clean period after the key was marked done goes out.
 
-        After resolve, if no detection occurs for resolve_clean_period, the
-        resolved state is cleared.  _should_emit always counts as a detection
-        (updates _last_detected before checking suppression), so we verify
-        via _is_suppressed that the clean gap elapses when there are no
-        detections.
+        The key had no detection before it was marked done, so the gap is measured from the
+        marking. ``_should_emit`` itself is asserted, and the release clears the mark.
         """
-        bas = _timed_service(clock := _Clock(), resolve_clean_period=30.0)
+        clock = _Clock()
+        bas = _timed_service(clock, resolve_clean_period=30.0)
         bas.resolve_alert("test:key")
-        # Immediately after resolve, suppressed
-        assert bas._is_suppressed("test:key") is True
-        # Still suppressed one tick short of the clean period.
-        clock.advance(29.0)
-        assert bas._is_suppressed("test:key") is True
-        # Clean period elapsed with NO detection -> no longer suppressed
-        clock.advance(2.0)
-        assert bas._is_suppressed("test:key") is False
+        clock.advance(offset)
+        assert bas._should_emit("test:key") is fires
+        assert ("test:key" in bas._resolved) is not fires
 
     def test_resolve_no_refire_during_clean_period(self):
         """Pattern recurs within clean period → still suppressed."""
@@ -366,3 +368,58 @@ class TestAlertPatternMatching:
         matches = bas.find_matching_keys("foo")
         # Exact match returns single element
         assert matches == ["foo"]
+
+
+# ---------------------------------------------------------------------------
+# TestMarkedDoneKeyGoesOutAgain (4 tests) -- BF-1024
+# ---------------------------------------------------------------------------
+
+class TestMarkedDoneKeyGoesOutAgain:
+    """BF-1024: ``_should_emit`` checks suppression before it records the detection."""
+
+    @_AROUND_THE_PERIOD
+    def test_gap_counts_from_the_last_suppressed_detection(self, offset, fires):
+        """A held detection restarts the clean period; the next one a period later goes out."""
+        clock = _Clock()
+        bas = _timed_service(clock, resolve_clean_period=30.0)
+        bas.resolve_alert("test:key")
+        clock.advance(10.0)
+        assert bas._should_emit("test:key") is False
+        clock.advance(offset)
+        assert bas._should_emit("test:key") is fires
+
+    def test_marked_done_after_a_quiet_spell_goes_out_on_next_detection(self):
+        """Decision D3: the gap counts from the last detection, which may predate the marking."""
+        clock = _Clock()
+        bas = _timed_service(clock, resolve_clean_period=30.0)
+        assert bas._should_emit("test:key") is True
+        clock.advance(100.0)
+        bas.resolve_alert("test:key")
+        clock.advance(1.0)
+        assert bas._should_emit("test:key") is True
+        assert "test:key" not in bas._resolved
+
+    def test_released_key_still_meets_the_cooldown(self):
+        """Decision D4: the detection that releases a key still meets the cooldown (60 s here, the period 30 s)."""
+        clock = _Clock()
+        bas = _timed_service(clock, cooldown_seconds=60.0, resolve_clean_period=30.0)
+        assert bas._should_emit("test:key") is True
+        bas.resolve_alert("test:key")
+        clock.advance(30.0)
+        assert bas._should_emit("test:key") is False
+        assert "test:key" not in bas._resolved
+        clock.advance(30.0)
+        assert bas._should_emit("test:key") is True
+
+    @_AROUND_THE_PERIOD
+    def test_producer_alert_goes_out_again_after_clean_period(self, offset, fires):
+        """A real producer (Night Orders escalation) raises the key again a clean period after it was marked done."""
+        clock = _Clock()
+        bas = _timed_service(clock, resolve_clean_period=30.0)
+        details = {"build_id": "b1"}
+        first = bas.check_night_orders_escalation("build_failure", details)
+        assert first is not None
+        bas.resolve_alert(first.dedup_key)
+        clock.advance(offset)
+        again = bas.check_night_orders_escalation("build_failure", details)
+        assert (None if again is None else again.dedup_key) == (first.dedup_key if fires else None)

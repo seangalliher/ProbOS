@@ -54,6 +54,47 @@ def _score_text(value: Any) -> str:
     return "?"
 
 
+@dataclass
+class _DivergenceStanding:
+    """BF-1017 (#1909): the standing advisory of one divergence key, in memory (S4 persists it).
+
+    Times are the service clock's. ``departments``, ``similarity`` and ``raised_at`` are those of the last raise;
+    ``last_detected`` is the last detection that reached the rule. ``thread_id`` (BF-1017 S3) is the Ward Room
+    thread of the advisory: an update's record starts with the thread of the record it replaces, and
+    ``record_divergence_post`` sets it to a string that ``post_bridge_alert`` returned (None for the empty string).
+    """
+
+    departments: tuple[str, ...]
+    similarity: float
+    raised_at: float
+    last_detected: float
+    thread_id: str | None = None
+
+    def raise_reason(
+        self, now: float, similarity: float, departments: tuple[str, ...], band: float, standing_period: float
+    ) -> str | None:
+        """Why a detection past the cooldown raises again, or None to hold it (BF-1017 D3)."""
+        if now - self.last_detected >= standing_period:
+            return "new"
+        if abs(similarity - self.similarity) > band:
+            return "similarity"
+        if departments != self.departments:
+            return "departments"
+        if now - self.raised_at >= standing_period:
+            return "standing"
+        return None
+
+    def update_note(self, reason: str) -> str:
+        """The clause an update's detail ends with; empty for a new advisory."""
+        if reason == "similarity":
+            return f" [update: similarity was {self.similarity:.2f} at the last raise]"
+        if reason == "departments":
+            return f" [update: departments were {', '.join(self.departments)}]"
+        if reason == "standing":
+            return " [update: still standing]"
+        return ""
+
+
 class AlertSeverity(str, Enum):
     """Bridge Alert severity levels."""
     INFO = "info"          # Department channel, no Captain notification
@@ -75,6 +116,8 @@ class BridgeAlert:
     timestamp: float = field(default_factory=time.time)
     related_agent_id: str | None = None
     related_pool: str | None = None
+    # BF-1017 S3 (#1909): the Ward Room thread the router tries first for an update.
+    thread_id: str | None = None
 
 
 class BridgeAlertService:
@@ -100,6 +143,8 @@ class BridgeAlertService:
         default_dismiss_duration: float = 14400.0,
         *,
         clock: Callable[[], float] = time.monotonic,
+        divergence_similarity_band: float = 0.15,
+        divergence_standing_period: float = 86400.0,
     ) -> None:
         # BF-691/BF-712: every suppression decision here is a comparison against
         # elapsed time. Tests previously drove it by sleeping past a 20ms clean
@@ -122,13 +167,23 @@ class BridgeAlertService:
         self._muted: set[str] = set()            # permanently muted keys
         self._last_detected: dict[str, float] = {}  # dedup_key -> last detection monotonic timestamp
 
+        # BF-1017 (#1909): one standing divergence advisory per key (check_divergence; resolve_alert ends it).
+        self._divergence_band = divergence_similarity_band
+        self._divergence_standing_period = divergence_standing_period
+        self._divergence_standing: dict[str, _DivergenceStanding] = {}
+        # BF-1017 S3: alert id -> (the raise's record, the record it replaced), until record_divergence_post.
+        self._divergence_in_flight: dict[str, tuple[_DivergenceStanding, _DivergenceStanding | None]] = {}
+
     def _should_emit(self, dedup_key: str) -> bool:
         """Check dedup cache. Returns True if alert should fire."""
         now = self._clock()
+        # AD-580: Check suppression before time-based dedup.
+        # BF-1024: and before recording this detection, so a key marked done measures its clean
+        # period from the previous detection. The stamp below is written whatever the answer.
+        suppressed = self._is_suppressed(dedup_key)
         # AD-580: Always track detection timestamp (independent of emission)
         self._last_detected[dedup_key] = now
-        # AD-580: Check suppression before time-based dedup
-        if self._is_suppressed(dedup_key):
+        if suppressed:
             return False
         last = self._recent.get(dedup_key)
         if last is not None and now - last < self._cooldown:
@@ -187,6 +242,8 @@ class BridgeAlertService:
     def resolve_alert(self, dedup_key: str) -> None:
         """Mark an alert as resolved. Re-fires only after a clean detection period."""
         self._resolved[dedup_key] = self._clock()
+        # BF-1017: a key marked done loses its standing divergence advisory; its next raise opens a new one.
+        self._divergence_standing.pop(dedup_key, None)
         logger.info("Alert resolved: %s", dedup_key)
 
     def mute_alert(self, dedup_key: str) -> None:
@@ -202,10 +259,12 @@ class BridgeAlertService:
     def is_suppressed(self, dedup_key: str) -> bool:
         """BF-1009: whether AD-580 suppresses ``dedup_key`` now, without recording a detection.
 
-        Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection before it
-        checks, so a producer that asks it on every recheck of a lasting condition keeps a resolved key suppressed
-        for as long as the condition lasts. A producer that keeps its own state (``RecordsHistoryWatch``) asks this
-        first and calls its ``check_*`` only when the key would fire.
+        Muted, dismissed, or resolved within the clean period. ``_should_emit`` records a detection on each call,
+        suppressed or not, after it checks (BF-1024), so a producer that asks it on each recheck of a lasting
+        condition keeps a resolved key suppressed for as long as each gap that ``_is_suppressed`` measures, from
+        the previous detection, stays below ``resolve_clean_period``. A producer that keeps its own state
+        (``RecordsHistoryWatch``) asks this first and calls its ``check_*`` only when ``is_suppressed`` returns
+        False; ``_should_emit`` still applies the cooldown.
         """
         return self._is_suppressed(dedup_key)
 
@@ -718,27 +777,83 @@ class BridgeAlertService:
         similarity = divergence_data.get("divergence_similarity", 0.0)
         # BF-124: Agent-pair-aware dedup — same pair + same topic suppressed,
         # but new topics for the same pair or new pairs on same topic still fire
-        _pair = ":".join(sorted(agents[:2])) if len(agents) >= 2 else "unknown"
-        key = f"divergence:{_pair}:{topic}"
+        # BF-1017 (#1909, D2): the key names every agent of the detection. For two agents it is BF-124's key.
+        _agents = ":".join(sorted(set(agents))) if len(agents) >= 2 else "unknown"
+        key = f"divergence:{_agents}:{topic}"
 
-        if self._should_emit(key):
-            a = BridgeAlert(
-                id=str(uuid.uuid4()),
-                severity=AlertSeverity.ADVISORY,
-                source="notebook_monitor",
-                alert_type="divergence_detected",
-                title="Cross-Department Divergence",
-                detail=(
-                    f"{', '.join(agents)} from {', '.join(departments)} "
-                    f"reached different conclusions on {topic} "
-                    f"(similarity={similarity:.2f})"
-                ),
-                department=None,
-                dedup_key=key,
+        if not self._should_emit(key):
+            return alerts
+        # BF-1017 (D3): past AD-580 and the cooldown, a key with a standing record raises again for a reason.
+        now = self._clock()
+        depts = tuple(sorted(set(departments)))
+        detail = (
+            f"{', '.join(agents)} from {', '.join(departments)} "
+            f"reached different conclusions on {topic} "
+            f"(similarity={similarity:.2f})"
+        )
+        record = self._divergence_standing.get(key)
+        thread_id: str | None = None
+        if record is not None:
+            reason = record.raise_reason(
+                now, similarity, depts, self._divergence_band, self._divergence_standing_period
             )
-            self._record(a)
-            alerts.append(a)
+            if reason is None:
+                record.last_detected = now
+                return alerts
+            detail += record.update_note(reason)
+            if reason != "new":
+                thread_id = record.thread_id  # BF-1017 S3: an update carries its record's thread id
+        raised = _DivergenceStanding(
+            departments=depts, similarity=similarity, raised_at=now, last_detected=now, thread_id=thread_id
+        )
+        self._divergence_standing[key] = raised
+        a = BridgeAlert(
+            id=str(uuid.uuid4()),
+            severity=AlertSeverity.ADVISORY,
+            source="notebook_monitor",
+            alert_type="divergence_detected",
+            title="Cross-Department Divergence",
+            detail=detail,
+            department=None,
+            dedup_key=key,
+            thread_id=thread_id,
+        )
+        # BF-1017 S3: file the raise and the record it replaced; record_divergence_post applies the post's outcome.
+        self._divergence_in_flight[a.id] = (raised, record)
+        self._record(a)
+        alerts.append(a)
         return alerts
+
+    def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
+        """BF-1017 S3 (#1909): apply the outcome of the post of ``alert`` to the raise ``check_divergence`` filed.
+
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
+        id of the thread it counts the alert as posted in, or the empty string): the raise's
+        record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
+        replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
+        record is still the key's record, the record it replaced is put back unchanged, or the key's record is
+        deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
+        when ``_should_emit`` passes that detection (no AD-580 suppression, and ``cooldown_seconds`` since the
+        latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
+        before) changes nothing. No clock is read.
+        """
+        entry = self._divergence_in_flight.pop(alert.id, None)
+        if entry is None:
+            return
+        raised, replaced = entry
+        if thread_id is not None:
+            raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
+            return
+        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
+        for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):
+            if predecessor is raised:
+                self._divergence_in_flight[other_id] = (pending, replaced)
+        if self._divergence_standing.get(alert.dedup_key) is not raised:
+            return  # resolve_alert dropped it, or a later raise replaced it, while the post was awaited
+        if replaced is None:
+            del self._divergence_standing[alert.dedup_key]
+        else:
+            self._divergence_standing[alert.dedup_key] = replaced
 
     def check_notebook_quality(self, quality_snapshot: dict) -> list[BridgeAlert]:
         """AD-555: Check notebook quality metrics for alert conditions."""

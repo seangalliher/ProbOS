@@ -15,6 +15,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Protocol, runtime_checkable
@@ -98,6 +99,33 @@ class SubTaskResult:
     model: str = ""                     # BF-901: the model that answered ("" = none named; the row says "unknown")
     token_source: str = ""              # BF-901: "measured", "estimated" or "" (nothing accounted for)
     cached: bool = False                # BF-901: a client cache replay (the step row records it; spend excludes it)
+
+
+def normalise_intended_actions(raw: object) -> list[str]:
+    """AD-643a's reading of one ANALYZE ``intended_actions`` value (moved here by BF-1016, #1907).
+
+    A list gives its items; a string gives its comma-separated parts. Each is stripped and
+    lowercased, and an empty one is left out. Another type gives ``[]``.
+    """
+    if isinstance(raw, list):
+        return [str(a).strip().lower() for a in raw if str(a).strip()]
+    if isinstance(raw, str):
+        return [a.strip().lower() for a in raw.split(",") if a.strip()]
+    return []
+
+
+def decided_actions(results: Sequence[SubTaskResult]) -> list[str]:
+    """The normalised decision of the latest successful ANALYZE with a non-empty result, or ``[]``.
+
+    BF-1016 (#1907): AD-643a's routing records this list and COMPOSE's billets and silent check
+    read it, so both read one decision by one rule. A failed ANALYZE, or one whose result is
+    empty, is skipped and an earlier one decides; the deciding ANALYZE without
+    ``intended_actions`` gives ``[]``, and no ANALYZE before it is consulted.
+    """
+    for step in reversed(results):
+        if step.sub_task_type == SubTaskType.ANALYZE and step.success and step.result:
+            return normalise_intended_actions(step.result.get("intended_actions"))
+    return []
 
 
 @dataclass
@@ -295,6 +323,7 @@ class SubTaskExecutor:
         intent: str = "",
         intent_id: str = "",
         journal: Any | None = None,
+        seed_results: Sequence[SubTaskResult] = (),
     ) -> list[SubTaskResult]:
         """Execute a sub-task chain sequentially.
 
@@ -312,7 +341,13 @@ class SubTaskExecutor:
         4. No circuit breaker events
         5. Journal recording with dag_node_id
         6. No nesting (handlers don't receive executor)
+
+        BF-1016 (#1907): ``seed_results`` are results an earlier execution produced
+        (the routed chain's triage QUERY and ANALYZE). Each handler sees them ahead of
+        this chain's own results. They are not steps: they are not run, journalled,
+        traced, published or counted, and they satisfy no ``depends_on``.
         """
+        seeds = tuple(seed_results)  # BF-1016: read once, at the call
         # AD-636: Limit concurrent chain executions globally
         async with self._chain_semaphore:
             return await self._execute_chain(
@@ -320,6 +355,7 @@ class SubTaskExecutor:
                 agent_id=agent_id, agent_type=agent_type,
                 intent=intent, intent_id=intent_id,
                 journal=journal,
+                seed_results=seeds,
             )
 
     async def _execute_chain(
@@ -332,6 +368,7 @@ class SubTaskExecutor:
         intent: str = "",
         intent_id: str = "",
         journal: Any | None = None,
+        seed_results: Sequence[SubTaskResult] = (),
     ) -> list[SubTaskResult]:
         """Inner chain execution (AD-636: separated for semaphore wrapping)."""
         if not self.can_execute(chain):
@@ -350,6 +387,15 @@ class SubTaskExecutor:
         if len(chain.steps) > max_steps:
             raise SubTaskChainError(
                 f"Chain has {len(chain.steps)} steps, max is {max_steps}"
+            )
+
+        # BF-1016 (#1907): a seed is an earlier result, not a step of this chain.
+        step_names = {spec.name for spec in chain.steps}
+        depended_on = {dep for spec in chain.steps for dep in spec.depends_on}
+        clashing = sorted({seed.name for seed in seed_results} & (step_names | depended_on))
+        if clashing:
+            raise SubTaskChainError(
+                f"Seed results share a name with this chain's steps or dependencies: {clashing}"
             )
 
         chain_id = uuid.uuid4().hex[:8]
@@ -372,6 +418,7 @@ class SubTaskExecutor:
                     intent=intent, intent_id=intent_id,
                     journal=journal,
                     chain_start_time=chain_start,
+                    seed_results=seed_results,
                 ),
                 timeout=chain.chain_timeout_ms / 1000,
             )
@@ -413,6 +460,7 @@ class SubTaskExecutor:
         intent_id: str,
         journal: Any | None,
         chain_start_time: float,
+        seed_results: Sequence[SubTaskResult] = (),
     ) -> None:
         """AD-632h: Execute steps respecting dependencies. Independent steps run in parallel."""
         completed: set[str] = set()
@@ -429,7 +477,7 @@ class SubTaskExecutor:
                 # Single step — execute directly (no gather overhead)
                 step_index, spec = ready[0]
                 result = await self._execute_single_step(
-                    spec, step_index, context, list(results),
+                    spec, step_index, context, [*seed_results, *results],  # BF-1016: seeds first
                     chain_id=chain_id, agent_id=agent_id, agent_type=agent_type,
                     intent=intent, intent_id=intent_id, journal=journal,
                     chain_start_time=chain_start_time,
@@ -447,7 +495,7 @@ class SubTaskExecutor:
                     )
             else:
                 # Multiple ready steps — parallel dispatch
-                prior = list(results)  # Snapshot for all parallel handlers
+                prior = [*seed_results, *results]  # Snapshot for all parallel handlers (BF-1016: seeds first)
                 wave_tasks = [
                     self._execute_single_step(
                         spec, step_index, context, prior,

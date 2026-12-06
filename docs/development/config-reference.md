@@ -992,6 +992,8 @@ Bridge Alerts — proactive Captain & crew notifications (AD-410).
 | `trust_drop_alert_threshold` | `float` | `0.25` | — |  |
 | `resolve_clean_period` | `float` | `3600.0` | — |  |
 | `default_dismiss_duration` | `float` | `14400.0` | — |  |
+| `divergence_similarity_band` | `float` | `0.15` | > 0.0, ≤ 1.0 | BF-1017: a standing divergence key raises again when its similarity moves more than this from the similarity at its last raise |
+| `divergence_standing_period` | `float` | `86400.0` | > 0.0 | BF-1017: seconds. The standing rule sees a detection only after AD-580's checks and the cooldown have passed it. A key raises again at the first such detection at least this long after its last raise; if its previous such detection is also at least this old, the raise opens a new advisory |
 
 ## `firewall`
 
