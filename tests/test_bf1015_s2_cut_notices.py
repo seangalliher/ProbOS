@@ -1,0 +1,502 @@
+"""BF-1015 S2 (#1904): a cut Ship's Records snippet says so, and ``[READ_NOTEBOOK]`` returns a normal entry whole.
+
+Contract: prompts/bf-1015-s2-cut-notices.md, 8.1. Real objects: a ``RecordsStore`` and a ``SemanticKnowledgeLayer`` on
+``tmp_path``, BF-679's reader identity function over the shared fake registry and ontology, the ``OracleService``,
+``OracleQueryTool``, ``ReadRecordTool``, the ``ToolRegistry``, the ``ToolPermissionStore``, the
+``WorkItemAgenticExecutor`` and the proactive loop's self-monitoring pull. Every name S2 adds is imported inside the
+test that uses it, so the file collects on the unfixed code and each test fails on its own.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from probos.cognitive.agentic_dispatch import WorkItemAgenticExecutor
+from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
+from probos.cognitive.provenance import ProvenanceEnvelope
+from probos.knowledge.records_store import RecordsStore
+from probos.knowledge.semantic import SemanticKnowledgeLayer
+from probos.startup.communication import _register_oracle_query_tool, _register_read_record_tool
+from probos.tools.oracle_query_tool import OracleQueryTool
+from probos.tools.permissions import ToolPermissionStore
+from probos.tools.registry import ToolRegistry
+from tests.test_ad1139_oracle_query_tool import _RecordingOracle, _ScriptedLLM, _agentic_runtime, _result
+from tests.test_bf1015_s1_read_record import (
+    _EZRI_PATH,
+    _agents,
+    _ontology,
+    _read_record_module,
+    _resolver,
+    _text,
+    _tool,
+    _whole,
+)
+from tests.test_bf679_oracle_records_reader_identity import _oracle
+from tests.test_bf949_notebook_reader_identity import _store
+from tests.test_bf950_oracle_result_age import _proactive_render, _self_monitoring, _sensorium_render
+from tests.test_self_monitoring import _make_agent, _make_loop, _make_runtime
+
+EZRI = _text("Ezri's note on the introspection gap.", 1251, "EZRI-TAIL")
+B200 = _text("Short note on the introspection gap.", 200, "B200")
+B150 = _text("Short note on the introspection gap.", 150, "B150")
+COIL = _text("Zephyr's engineering notes on the warp coil.", 1251, "COIL-TAIL")
+
+_B200_PATH = "notebooks/Ezri/b200.md"
+_B150_PATH = "notebooks/Ezri/b150.md"
+
+# The paths of the length limit (S1's _MAX_PATH_LINE_CHARS, 256 characters). Each is built from two parts, as S1's
+# _LONGEST is, so that no part passes 255 bytes: on Linux a part over 255 bytes makes Path.exists() raise ENAMETOOLONG
+# (the first Linux CI run of S1's pull request failed on a 256-character part; S1's contract, Section 12). This file
+# only renders envelopes with these paths, but a later test could hand one to a store.
+LONGEST = "reports/" + "a" * 245 + ".md"  # 8 + 245 + 3 = 256 characters, in parts of 7 and 248: accepted
+TOO_LONG = "reports/" + "a" * 246 + ".md"  # 8 + 246 + 3 = 257 characters, in parts of 7 and 249: refused
+
+
+def _read_notice(path: str) -> str:
+    return f"[snippet: 200 of 1,251 characters; read the whole record with read_record path={path}]"
+
+
+EXPECTED_READ = _read_notice(_EZRI_PATH)
+EXPECTED_PLAIN = "[snippet: 200 of 1,251 characters]"
+
+_MARKER = re.compile(r"\[source:records relevance:\d\.\d{2}(?: age:\d+[smhd]( STALE)?)?\]")
+
+
+def _marker_index(lines: list[str]) -> int:
+    """The index of the one records provenance-marker line in a rendered result."""
+    found = [number for number, line in enumerate(lines) if _MARKER.fullmatch(line)]
+    assert len(found) == 1, lines
+    return found[0]
+
+
+def _envelope(tier: str, content: str, metadata: dict[str, Any], score: float = 0.8) -> ProvenanceEnvelope:
+    return ProvenanceEnvelope.from_oracle_result(_result(tier, content, score=score, metadata=metadata))
+
+
+class _ReadCounter:
+    """The real store behind a counter of the paths ``read_entry`` was asked for; given an ``error``, it raises it."""
+
+    def __init__(self, store: RecordsStore, *, error: Exception | None = None) -> None:
+        self._store = store
+        self._error = error
+        self.paths: list[str] = []
+
+    async def read_entry(self, path: str, reader_id: str, reader_department: str = "") -> Any:
+        self.paths.append(path)
+        if self._error is not None:
+            raise self._error
+        return await self._store.read_entry(path, reader_id, reader_department)
+
+
+@pytest.fixture
+async def store(tmp_path: Path) -> RecordsStore:
+    return await _store(tmp_path)
+
+
+@pytest.fixture
+async def layer(tmp_path: Path) -> Any:
+    semantic_layer = SemanticKnowledgeLayer(db_path=tmp_path / "semantic", episodic_memory=None)
+    await semantic_layer.start()
+    try:
+        yield semantic_layer
+    finally:
+        await semantic_layer.stop()
+
+
+@pytest.fixture
+async def permissions() -> Any:
+    permission_store = ToolPermissionStore()
+    await permission_store.start()
+    try:
+        yield permission_store
+    finally:
+        await permission_store.stop()
+
+
+async def test_the_keyword_search_counts_each_records_body(store: RecordsStore) -> None:
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    await store.write_notebook("Ezri", "b200", B200, department="medical")
+    await store.write_notebook("Ezri", "b150", B150, department="medical")
+
+    rows = await store.search("introspection gap", scope="ship", reader_id="Ezri", reader_department="medical")
+
+    by_path = {row["path"]: row for row in rows}
+    assert set(by_path) == {_EZRI_PATH, _B200_PATH, _B150_PATH}
+    assert {path: row["content_chars"] for path, row in by_path.items()} == {
+        _EZRI_PATH: 1251, _B200_PATH: 200, _B150_PATH: 150,
+    }
+    for path, body in ((_EZRI_PATH, EZRI), (_B200_PATH, B200), (_B150_PATH, B150)):
+        assert by_path[path]["snippet"] == body[:200], path
+
+
+def test_snippet_cut_text_states_a_cut_and_only_a_cut() -> None:
+    from probos.knowledge.records_store import snippet_cut_text
+
+    assert snippet_cut_text("x" * 200, 1251) == "200 of 1,251 characters"
+    assert snippet_cut_text("x" * 4000, 9500) == "4,000 of 9,500 characters"
+    for total in (None, True, -1):
+        assert snippet_cut_text("x" * 200, total) == "the first 200 characters; the record may be longer", total
+    not_a_cut = [
+        ("x" * 200, 200),
+        ("x" * 150, 150),
+        ("x" * 200, 150),
+        ("x" * 199, None),
+        ("x" * 201, None),
+        (None, 500),
+    ]
+    wrong = [
+        (None if shown is None else len(shown), total, got)
+        for shown, total in not_a_cut
+        if (got := snippet_cut_text(shown, total)) != ""
+    ]
+    assert wrong == []
+
+
+async def test_ezri_finds_her_entry_and_the_notice_names_read_record_only_when_offered(store: RecordsStore) -> None:
+    from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY
+
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    oracle_query = OracleQueryTool(oracle=_oracle(records_store=store, resolver=_resolver()))
+    params = {"query": "introspection gap", "kind": "records"}
+
+    offered = {"agent_id": "agent-ezri", RECORD_READER_OFFERED_KEY: True}
+    searched = await oracle_query.invoke(params, offered)
+    assert searched.error is None
+    lines = searched.output.splitlines()
+    marker = _marker_index(lines)
+    assert lines[marker + 1] == f"(record path: {_EZRI_PATH})"
+    assert lines[marker + 2] == EXPECTED_READ
+    assert lines[marker + 3] == EZRI[:200]
+    assert "EZRI-TAIL" not in searched.output
+
+    named = re.search(r"read_record path=(\S+)\]", searched.output)
+    assert named is not None, searched.output
+    read = await _tool(store).invoke({"path": named.group(1)}, offered)
+    assert read.error is None
+    assert read.output == _whole(_read_record_module(), named.group(1), EZRI)
+
+    for context in (
+        {"agent_id": "agent-ezri"},
+        {"agent_id": "agent-ezri", RECORD_READER_OFFERED_KEY: "yes"},
+    ):
+        plain = await oracle_query.invoke(params, context)
+        assert plain.error is None, context
+        plain_lines = plain.output.splitlines()
+        assert plain_lines[_marker_index(plain_lines) + 2] == EXPECTED_PLAIN, context
+        assert "read_record" not in plain.output, context
+
+
+async def test_an_entry_of_200_characters_or_fewer_carries_no_notice(store: RecordsStore) -> None:
+    await store.write_notebook("Ezri", "b200", B200, department="medical")
+    await store.write_notebook("Ezri", "b150", B150, department="medical")
+    oracle = _oracle(records_store=store, resolver=_resolver())
+
+    searched = await OracleQueryTool(oracle=oracle).invoke(
+        {"query": "introspection gap", "kind": "records"}, {"agent_id": "agent-ezri"},
+    )
+    passive = await oracle.query_formatted("introspection gap", agent_id="agent-ezri", tiers=["records"])
+
+    assert searched.error is None
+    for output in (searched.output, passive):
+        assert "[snippet:" not in output
+        assert B200 in output
+        assert B150 in output
+
+
+async def test_the_semantic_path_counts_the_body_with_no_new_index_field(store: RecordsStore, layer: Any) -> None:
+    store.set_semantic_indexer(layer)
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    await store.write_notebook("Ezri", "b150", B150, department="medical")
+    reads = _ReadCounter(store)
+    oracle = _oracle(records_store=reads, semantic_layer=layer, enabled=True)
+
+    rows = await layer.search(
+        "introspection gap", types=["records"], limit=5, include_episodes=False,
+        records_scope="ship", reader_id="Ezri", reader_department="medical",
+    )
+    assert {row["metadata"]["path"] for row in rows} == {_EZRI_PATH, _B150_PATH}  # premise: both were indexed
+    assert all("content_chars" not in row and "content_chars" not in row["metadata"] for row in rows)
+
+    results = await oracle._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+
+    assert {r.metadata["path"]: r.metadata["content_chars"] for r in results} == {_EZRI_PATH: 1251, _B150_PATH: 150}
+    assert reads.paths == [_EZRI_PATH]
+
+
+async def test_a_semantic_hit_whose_record_cannot_be_read_has_no_total(
+    store: RecordsStore, layer: Any, caplog: pytest.LogCaptureFixture,
+) -> None:
+    store.set_semantic_indexer(layer)
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+
+    failing = _ReadCounter(store, error=OSError("the record cannot be read"))
+    with caplog.at_level(logging.WARNING, logger="probos.cognitive.oracle_service"):
+        failed = await _oracle(records_store=failing, semantic_layer=layer, enabled=True)._query_records_semantic(
+            "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+        )
+    assert [r.metadata["content_chars"] for r in failed] == [None]
+    assert failing.paths == [_EZRI_PATH]  # the read was tried, and raised
+    assert [
+        record for record in caplog.records
+        if record.levelno == logging.WARNING and "BF-1015 S2" in record.getMessage()
+    ]
+
+    (store.repo_path / _EZRI_PATH).unlink()
+    unlinked = await _oracle(records_store=store, semantic_layer=layer, enabled=True)._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert [r.metadata["path"] for r in unlinked] == [_EZRI_PATH]  # premise: the index row outlives the file
+    assert [r.metadata["content_chars"] for r in unlinked] == [None]
+
+    from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY
+
+    uncounted = OracleQueryTool(oracle=_RecordingOracle([_result("records", "x" * 200, metadata={"path": _EZRI_PATH})]))
+    rendered = await uncounted.invoke(
+        {"query": "introspection gap"}, {"agent_id": "agent-ezri", RECORD_READER_OFFERED_KEY: True},
+    )
+    assert rendered.error is None
+    assert (
+        "[snippet: the first 200 characters; the record may be longer; read the whole record with read_record path="
+        + _EZRI_PATH + "]"
+    ) in rendered.output.splitlines()
+
+
+async def test_the_passive_oracle_section_states_the_cut_and_names_no_tool(store: RecordsStore) -> None:
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    await store.write_notebook("Ezri", "b150", B150, department="medical")
+    oracle = _oracle(records_store=store, resolver=_resolver())
+
+    out = await oracle.query_formatted("introspection gap", agent_id="agent-ezri", tiers=["records"])
+
+    cut = [line for line in out.splitlines() if _EZRI_PATH in line]
+    short = [line for line in out.splitlines() if _B150_PATH in line]
+    assert len(cut) == 1 and len(short) == 1, out
+    assert cut[0].endswith(f") {EZRI[:200]} {EXPECTED_PLAIN}")
+    assert "[snippet:" not in short[0]
+    assert "read_record" not in out
+
+
+@pytest.mark.parametrize("with_reader", [True, False])
+async def test_the_loop_tells_oracle_query_whether_read_record_is_offered(
+    store: RecordsStore, permissions: ToolPermissionStore, with_reader: bool,
+) -> None:
+    from probos.knowledge.records_store import SEARCH_SNIPPET_CHARS
+
+    assert len(EZRI) > SEARCH_SNIPPET_CHARS  # premise: the entry is longer than its snippet, so the loop shows a cut
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    tool_registry = ToolRegistry()
+    tool_registry.set_permission_store(permissions)
+    _register_oracle_query_tool(
+        tool_registry=tool_registry, enabled=True, oracle=_oracle(records_store=store, resolver=_resolver()),
+    )
+    if with_reader:
+        _register_read_record_tool(
+            tool_registry=tool_registry, enabled=True, records_store=store, registry=_agents(), ontology=_ontology(),
+        )
+    needle = EXPECTED_READ if with_reader else EXPECTED_PLAIN
+    llm = _ScriptedLLM({"query": "introspection gap", "kind": "records"}, needle=needle)
+
+    outcome = await WorkItemAgenticExecutor(llm_client=llm).run(
+        agent_id="agent-ezri",
+        instructions="Look up your note before answering.",
+        task_text="What did you write about the introspection gap?",
+        runtime=_agentic_runtime(tool_registry=tool_registry, permission_store=permissions),
+        department="medical",
+        rank="ensign",
+        max_iterations=3,
+        tier="standard",
+    )
+
+    offered = {tool["function"]["name"] for tool in llm.requests[0].tools}
+    assert "oracle_query" in offered
+    assert ("read_record" in offered) is with_reader
+    assert len(llm.requests) == 2
+    assert needle in llm.requests[1].prompt
+    if not with_reader:
+        assert "read_record path=" not in llm.requests[1].prompt
+    assert outcome.final_text == "commons consulted"
+
+
+def test_entry_text_puts_the_notice_after_the_path_line_for_records_only() -> None:
+    from probos.knowledge.records_store import CONTENT_CHARS_KEY
+    from probos.tools.oracle_query_tool import _entry_text
+
+    path = "notebooks/Ezri/x.md"
+    path_line = f"(record path: {path})"
+    cut = {"path": path, CONTENT_CHARS_KEY: 1251}
+
+    named = _envelope("records", "x" * 200, cut)
+    assert _entry_text(named, record_reader=True).split("\n") == [
+        named.tag.format_inline(), path_line, _read_notice(path), "x" * 200,
+    ]
+    assert _entry_text(named, record_reader=False).split("\n") == [
+        named.tag.format_inline(), path_line, EXPECTED_PLAIN, "x" * 200,
+    ]
+
+    archived = _envelope("archive", "x" * 200, cut)
+    assert _entry_text(archived, record_reader=True) == archived.render()
+
+    assert len(TOO_LONG) == 257 and max(len(part) for part in TOO_LONG.split("/")) <= 255  # premise: refused, 2 parts
+    unnamed = _envelope("records", "x" * 200, {"path": TOO_LONG, CONTENT_CHARS_KEY: 1251})
+    assert _entry_text(unnamed, record_reader=True).split("\n") == [
+        unnamed.tag.format_inline(), EXPECTED_PLAIN, "x" * 200,
+    ]
+
+    whole = _envelope("records", "x" * 200, {"path": path, CONTENT_CHARS_KEY: 200})
+    assert _entry_text(whole, record_reader=True).replace(path_line + "\n", "", 1) == whole.render()
+
+    short = _envelope("records", "x" * 10, {"path": path})
+    assert _entry_text(short, record_reader=True).split("\n") == [short.tag.format_inline(), path_line, "x" * 10]
+
+
+async def test_read_notebook_returns_a_normal_entry_whole(store: RecordsStore) -> None:
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+
+    result = await _self_monitoring(store, "Ezri", pending="self-introspection-gap")
+
+    notebook = result["notebook_content"]
+    assert notebook["snippet"] == EZRI
+    assert notebook["cut_notice"] == ""
+    for rendered in (_sensorium_render(result), await _proactive_render(result)):
+        lines = rendered.split("\n")
+        assert lines[lines.index("</notebook>") - 1].endswith("EZRI-TAIL")
+        assert "[read back:" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("length", "notice"),
+    [
+        pytest.param(4000, "", id="4000"),
+        pytest.param(
+            4001, "[read back: 4,000 of 4,001 characters of this entry; the rest is not shown here.]", id="4001",
+        ),
+        pytest.param(
+            9500, "[read back: 4,000 of 9,500 characters of this entry; the rest is not shown here.]", id="9500",
+        ),
+    ],
+)
+async def test_a_read_back_past_the_bound_says_so(store: RecordsStore, length: int, notice: str) -> None:
+    from probos.proactive import NOTEBOOK_READ_BACK_CHARS
+
+    assert NOTEBOOK_READ_BACK_CHARS == 4000  # premise: the cases are the bound, one past it and far past it
+    body = _text("Ezri's long note on the introspection gap.", length, "LONG-TAIL")
+    await store.write_notebook("Ezri", "long", body, department="medical")
+
+    result = await _self_monitoring(store, "Ezri", pending="long")
+
+    notebook = result["notebook_content"]
+    assert notebook["snippet"] == body[:4000]
+    assert notebook["cut_notice"] == notice
+    for rendered in (_sensorium_render(result), await _proactive_render(result)):
+        lines = rendered.split("\n")
+        end = lines.index("</notebook>")
+        assert lines[end - 1] == (notice or body[:4000])
+        assert ("[read back:" in rendered) is bool(notice)
+
+
+@pytest.mark.parametrize(
+    ("slug", "notice"),
+    [
+        pytest.param(
+            "warp-coil",
+            "[read back: 200 of 1,251 characters of this entry. [READ_NOTEBOOK warp-coil] reads up to 4,000 "
+            "characters of it next cycle.]",
+            id="warp-coil",
+        ),
+        pytest.param(
+            "coil.v2", "[read back: 200 of 1,251 characters of this entry; the rest is not shown here.]", id="coil.v2",
+        ),
+    ],
+)
+async def test_the_self_monitoring_pull_names_the_read_that_shows_more(
+    store: RecordsStore, slug: str, notice: str,
+) -> None:
+    from probos.proactive import _READ_NOTEBOOK_TAG_RE
+
+    await store.write_notebook("Zephyr", slug, COIL, department="engineering")
+
+    result = await _self_monitoring(store, "Zephyr")
+
+    notebook = result["notebook_content"]
+    assert notebook["snippet"] == COIL[:200]
+    assert notebook["cut_notice"] == notice
+    if slug != "warp-coil":
+        return
+
+    # The chain: the tag the notice offers is the tag the proactive loop parses, and the read it queues shows the whole.
+    offered = _READ_NOTEBOOK_TAG_RE.search(notebook["cut_notice"])
+    assert offered is not None, notebook["cut_notice"]
+    loop = _make_loop()
+    loop._runtime = _make_runtime()
+    loop._runtime.ward_room = MagicMock()
+    loop._runtime.ward_room.list_channels = AsyncMock(return_value=[])
+    loop._runtime.trust_network = MagicMock()
+    loop._runtime.trust_network.get_score = MagicMock(return_value=0.65)
+    loop._runtime.registry = MagicMock()
+    loop._runtime.ward_room_router = None
+    agent = _make_agent(agent_id="id-Zephyr", callsign="Zephyr", department="engineering")
+    await loop._extract_and_execute_actions(agent, f"Reviewing. {offered.group(0)}")
+    queued = loop._pending_notebook_reads[agent.id]
+    assert queued == "warp-coil"
+
+    read_back = (await _self_monitoring(store, "Zephyr", pending=queued))["notebook_content"]
+    assert read_back["snippet"] == COIL
+    assert read_back["cut_notice"] == ""
+
+
+def test_authored_strings_do_not_read_as_a_capability_gap() -> None:
+    from probos.knowledge.records_store import snippet_cut_text
+    from probos.proactive import _READ_BACK_MORE, _READ_BACK_REST
+    from probos.tools.oracle_query_tool import _CUT_NOTICE, _CUT_NOTICE_READ
+
+    counted = snippet_cut_text("x" * 200, 1251)
+    uncounted = snippet_cut_text("x" * 200, None)
+    authored = {
+        "notice": _CUT_NOTICE.format(counts=counted),
+        "notice naming the tool": _CUT_NOTICE_READ.format(counts=counted, path=_EZRI_PATH),
+        "notice of an unknown total": _CUT_NOTICE.format(counts=uncounted),
+        "notice of an unknown total naming the tool": _CUT_NOTICE_READ.format(counts=uncounted, path=_EZRI_PATH),
+        "counted text": counted,
+        "unknown total text": uncounted,
+        "passive suffix": f" [snippet: {counted}]",
+        "passive suffix of an unknown total": f" [snippet: {uncounted}]",
+        "read back offering the tag": _READ_BACK_MORE.format(
+            shown=200, total=1251, tag="[READ_NOTEBOOK warp-coil]", bound=4000,
+        ),
+        "read back without the tag": _READ_BACK_REST.format(shown=4000, total=9500),
+    }
+
+    assert _CAPABILITY_GAP_RE.search("I cannot read that notebook") is not None  # premise: the pattern is live
+    assert [label for label, text in authored.items() if _CAPABILITY_GAP_RE.search(text)] == []
+
+
+def test_one_snippet_width_and_a_bounded_entry() -> None:
+    from probos.knowledge import records_store, semantic
+    from probos.knowledge.records_store import CONTENT_CHARS_KEY, SEARCH_SNIPPET_CHARS
+    from probos.proactive import NOTEBOOK_READ_BACK_CHARS
+    from probos.tools.oracle_query_tool import _MAX_ENTRY_CHARS, _cap_entry, _entry_text
+
+    assert semantic._RECORD_SNIPPET_CHARS == records_store.SEARCH_SNIPPET_CHARS == SEARCH_SNIPPET_CHARS == 200
+    assert NOTEBOOK_READ_BACK_CHARS == 4000
+
+    assert len(LONGEST) == 256 and max(len(part) for part in LONGEST.split("/")) <= 255  # premise: accepted, 2 parts
+    envelope = _envelope(
+        "records",
+        "x" * 200,
+        {"path": LONGEST, CONTENT_CHARS_KEY: 999_999_999, "frontmatter": {"updated": 1}},
+        score=0.99,
+    )
+    text = _entry_text(envelope, record_reader=True)
+
+    assert " age:" in text.split("\n")[0]  # premise: the marker carries an age
+    assert text.count(LONGEST) == 2  # premise: the path line and the notice both name the longest path
+    assert len(text) <= _MAX_ENTRY_CHARS
+    assert _cap_entry(text) == text
