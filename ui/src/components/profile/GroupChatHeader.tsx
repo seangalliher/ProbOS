@@ -4,7 +4,7 @@
 // 2nd crew participant is what turns a 1:1 into a group (see ProfileChatTab's
 // send-routing branch). HXI #3 — inline-SVG glyphs only (UserPlus / Close),
 // amber/dim palette, no emoji.
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { useStore } from '../../store/useStore';
 import type { Agent } from '../../store/types';
 import { AgentAvatarBadge } from '../AgentAvatarBadge';
@@ -15,6 +15,7 @@ import { chatDisplayName } from '../chats/chatFilters';
 // AD-937: on a 1:1 (<=1 crew) the add control opens the seeded picker instead
 // of the inline mutate path, so converting a 1:1 mints a SEPARATE group thread.
 import { NewChatModal } from '../chats/NewChatModal';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 interface GroupChatHeaderProps {
   threadId: string;
@@ -35,6 +36,11 @@ export function GroupChatHeader({ threadId }: GroupChatHeaderProps): ReactElemen
   const [pickerOpen, setPickerOpen] = useState(false);
   // AD-937: seeded-picker overlay for the 1:1 -> group non-destructive convert.
   const [convertOpen, setConvertOpen] = useState(false);
+  // AD-1308 S3a (S3a-D6): closing the seeded New Chat puts focus back on the add control that opened it.
+  const addRef = useRef<HTMLButtonElement>(null);
+  useFocusReturnOnClose(convertOpen, () => addRef.current);
+  // The inline picker that the same control opens in every other room returns focus to it too. The two never render together.
+  useFocusReturnOnClose(pickerOpen, () => addRef.current);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   // Empty/cold-start: no thread yet -> render nothing (HXI: the control bar
@@ -313,6 +319,7 @@ export function GroupChatHeader({ threadId }: GroupChatHeaderProps): ReactElemen
         <button
           type="button"
           data-testid="add-participant-button"
+          ref={addRef}
           aria-label="add participant"
           onClick={() => {
             if (isDefaultOneOnOne) setConvertOpen(true);

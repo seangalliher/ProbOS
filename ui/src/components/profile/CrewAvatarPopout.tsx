@@ -13,6 +13,7 @@ import {
 } from './avatarPopoutPlacement';
 import type { AgentSignals } from './avatarSignals';
 import type { AvatarDSLDict } from '../../store/types';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 export interface CrewAppearance {
   vrm_url: string;
@@ -67,6 +68,11 @@ function readViewport(): { w: number; h: number } {
   return typeof window !== 'undefined' ? { w: window.innerWidth, h: window.innerHeight } : { w: 1024, h: 768 };
 }
 
+/** AD-1308 S3a (S3a-D6): a disabled button silently takes no focus, so a toggle that is disabled or gone when its layer closes hands focus to the avatar window. */
+function openerOrWindow(toggle: HTMLButtonElement | null, avatarWindow: HTMLElement | null): HTMLElement | null {
+  return toggle !== null && !toggle.disabled ? toggle : avatarWindow;
+}
+
 export function CrewAvatarPopout(props: Props): ReactElement {
   return <ParticipantAvatarPopout key={props.agentId} {...props} />;
 }
@@ -99,6 +105,11 @@ function ParticipantAvatarPopout({
   // callback and takes precedence over the AD-721d-3 propose-preview URL.
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorPreviewUrl, setEditorPreviewUrl] = useState<string | null>(null);
+  // AD-1308 S3a (S3a-D6): closing the editor, or the revision note below, puts focus back on the button that opened it; when that
+  // button is disabled or gone by then (a proposal arrived while the editor was open, the last revision was sent), on the avatar window.
+  const avatarWindowRef = useRef<HTMLDivElement>(null);
+  const editorToggleRef = useRef<HTMLButtonElement>(null);
+  useFocusReturnOnClose(editorOpen, () => openerOrWindow(editorToggleRef.current, avatarWindowRef.current));
   // AD-721d-3: when a preview URL is set, render it INSTEAD of the canonical VRM.
   // AD-721a precedence: editor preview > propose preview > canonical VRM.
   const activeVrmUrl =
@@ -118,6 +129,12 @@ function ParticipantAvatarPopout({
   // AD-721d-1: revision-flow local UI state.
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [revisionNote, setRevisionNote] = useState('');
+  const revisionToggleRef = useRef<HTMLButtonElement>(null);
+  const iter = iteration ?? 1;
+  const maxIter = maxIterations ?? 3;
+  const atCap = iter >= maxIter;
+  // The note renders only while a proposal is below the iteration cap, so that is when its layer counts as open, not whenever its flag is set.
+  useFocusReturnOnClose(revisionOpen && !!proposedDsl && !atCap, () => openerOrWindow(revisionToggleRef.current, avatarWindowRef.current));
   // AD-721d-2c: Counselor-mediated revision local state.
   const [mediating, setMediating] = useState(false);
   const [mediateRefined, setMediateRefined] = useState<string | null>(null);
@@ -216,6 +233,8 @@ function ParticipantAvatarPopout({
 
   return createPortal(
     <div
+      ref={avatarWindowRef}
+      tabIndex={-1}
       role="dialog"
       aria-label={`Avatar — ${agentId}`}
       onKeyDown={(e) => {
@@ -265,6 +284,7 @@ function ParticipantAvatarPopout({
               collision). */}
           <button
             data-testid="avatar-edit-toggle"
+            ref={editorToggleRef}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
@@ -393,9 +413,6 @@ function ParticipantAvatarPopout({
       {/* AD-721d + AD-721d-1: Captain approval bar with revision-cycle support. */}
       {proposedDsl && (() => {
         const changed = diffAvatarDsl(previousDsl ?? null, proposedDsl);
-        const iter = iteration ?? 1;
-        const maxIter = maxIterations ?? 3;
-        const atCap = iter >= maxIter;
         const labelStyle: React.CSSProperties = {
           color: '#8888a0', fontSize: 10, marginRight: 4,
         };
@@ -529,6 +546,7 @@ function ParticipantAvatarPopout({
               </button>
               <button
                 data-testid="request-revision-btn"
+                ref={revisionToggleRef}
                 onClick={() => setRevisionOpen((v) => !v)}
                 aria-label="Request avatar design revision"
                 aria-disabled={atCap}

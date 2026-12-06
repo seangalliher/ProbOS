@@ -2459,7 +2459,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       )}
       {/* AD-917: in-chat group controls (rename / participants / add). Renders
           nothing until a thread exists. Mounted above the message list. */}
-      {activeThreadId && <GroupChatHeader threadId={activeThreadId} />}
+      {activeThreadId && <GroupChatHeader key={activeThreadId} threadId={activeThreadId} />}
       <LiveToolProgress
         threadId={activeThreadId ?? null}
         participantIds={progressBinding?.key === progressKey && progressBinding.repairEpoch === liveRepairEpoch
