@@ -479,6 +479,8 @@ print(mode, "failed", sum(t[0] for t in totals), "absorbed", sum(t[1] for t in t
 
 ### 2.6 The P2 harness (outside the repository, ASCII)
 
+Corrected by the orchestrator on 2026-12-06: each run writes the coverage rc file that `_capture_pass` writes before it builds the command (without it pytest-cov ends the run at once with a ConfigError), and each result keeps the last line of its log.
+
 ```python
 """BF-1046 P2: the node run N times, one at a time, in capture pass 1's environment, under this interpreter."""
 import importlib.util
@@ -504,15 +506,21 @@ try:
     for run in range(runs):
         records = out / f"records.{run}"
         records.mkdir(parents=True)
+        # the orchestrator's correction of the contract's harness: _capture_pass writes this file before it builds the command
+        rc_file = out / f"rc.{run}"
+        rc_file.write_text(
+            "[run]\nbranch = False\nrelative_files = True\n" + f"data_file = {(out / f'cov.{run}').as_posix()}\n", encoding="utf-8"
+        )
         env = st.capture_environment(base, hook_dir=hook, records=records, repo_root=worktree, pass_name="pass-1")
-        command = st.capture_command(targets=[NODE], rc_file=out / f"rc.{run}", workers=None, marker="not process_timing")
+        command = st.capture_command(targets=[NODE], rc_file=rc_file, workers=None, marker="not process_timing")
         command[0] = sys.executable
         log_path = out / f"run.{run}.log"
         with open(log_path, "wb") as log:
             rc = subprocess.run(command, cwd=worktree, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW).returncode
         text = log_path.read_text(encoding="utf-8", errors="replace")
-        results.append({"run": run, "rc": rc, "night1": rc != 0 and "PermissionError" in text and "barrier" in text})
+        results.append({"run": run, "rc": rc, "night1": rc != 0 and "PermissionError" in text and "barrier" in text,
+                        "summary": text.strip().splitlines()[-1][:160] if text.strip() else ""})
 except Exception as exc:  # recorded: pythonw.exe keeps no traceback
     results.append({"exception": repr(exc)})
 (out / "p2.json").write_text(json.dumps(results, indent=2), encoding="ascii")
@@ -616,7 +624,9 @@ HOLDS: yes
 - Each SEARCH (1a-1g) occurs once in `tests/test_ad1328_s1_shell_oracle.py` at the build base.
 - The Bridge alert wave's merge leaves the file unchanged (`git diff 3c9766dd <base> -- tests/test_ad1328_s1_shell_oracle.py` is empty).
 - The PROGRESS head line and the DECISIONS first `### ` heading at the base (after BF-1045's entries if those come first).
-- After the edit: `Grep "sys.argv\[1:7\]"` gives one match, and `Grep "_released_probe_command\("` gives 3 matches: 1 def, 2 calls (block 1f and `_spawn_released`).
+- After the edit: `Grep "sys.argv\[1:7\]"` gives two matches (the child's unpacking and the helper's docstring), and `Grep "_released_probe_command\("` gives 3 matches: 1 def, 2 calls (block 1f and `_spawn_released`).
+
+**Rechecked by the orchestrator (2026-12-06, at main a4c1a012, then on the committed test at 58f7dc96).** The seven blocks apply once each. B1 (blocks 1a, 1b and 1d to 1g, not 1c; a scratch copy of the base): T1 and T2 fail with the reasons of table 2.1 (the probe's traceback is night 1's: `File "<string>", line 13, in <module>` and `PermissionError: [Errno 13]`), T3 and E pass. Control (all seven blocks): 4 passed. Each of M1 to M8 is killed by the tests named for it, on the oracle emit and on the committed blob. The whole test file: 129 passed, 54 skipped (the POSIX live rows). P1 (one sitting, `python.exe`, scratch on C:): before, 31 failed opens in 32,000; after, 0 failed opens in 32,000 and 2,237 sharing violations absorbed by the retry. P2: the harness of 2.6 as first drafted did not write the coverage rc file, so its runs ended at once; with the correction, 8 runs at base main and 20 at the build head all passed. The control did not reproduce night 1 in that sitting, so P2 is recorded as a smoke run of the node under pythonw.exe in the capture's environment; P1 and the two Windows tests are the figures that discriminate.
 
 ## Prior Art and Blind Spots
 

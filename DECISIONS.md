@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2088 -- BF-1046: the released-probe barrier retries a sharing violation (2026-12-06, #2088)
+
+- *Scope.* `tests/test_ad1328_s1_shell_oracle.py` only: the `_RELEASED_PROBE` child's wait and read, `_RELEASE_READ_S`, `_released_probe_command`, three tests. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
+- *D1.* The child's open() is its wait: FileNotFoundError and PermissionError read as not released yet. After a PermissionError the child exits once `_RELEASE_READ_S` has passed since its first one; after either, once `wait_s` has passed.
+- *D2.* The retry runs on every platform: open() reported night 1's error with errno 13 and no winerror, so the child does not filter on winerror.
+- *Rejected.* Moving the nightly's TEMP to another volume; folding this into BF-1045; retrying the parent's os.replace (night 1's error is the child's).
+- *Reversal.* Revert the commit.
+
 ### #1909 S3 -- BF-1017: a divergence advisory keeps its Ward Room thread (2026-12-06, #1909)
 
 - *Scope.* `ward_room_router.py`: `post_bridge_alert` returns a thread id or None, `_post_bridge_alert_update`, and `_bridge_alert_thread_stored` returns a matching thread's id or None; `deliver_bridge_alert` returns `post_bridge_alert(...) is not None`. `bridge_alerts.py`: `BridgeAlert.thread_id` (last field), `_DivergenceStanding.thread_id`, `record_divergence_post`, `_divergence_in_flight`. `proactive.py`: `_emit_divergence_bridge_alert`. Contract `prompts/bf-1017-s3-thread-ownership.md`.
