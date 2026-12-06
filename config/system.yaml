@@ -669,6 +669,7 @@ agentic_tools:
   # AD-1139: agents can READ the shared commons mid-task via the oracle_query
   # tool. Sigma tiers only, never the sovereign episodic shard. Framing is
   # carried inline so results arrive explained rather than just appearing.
+  # BF-1015 S1: the same flag registers read_record, which reads one entry whole by path.
   oracle_query_enabled: true
   # AD-1140: agents can WRITE findings back. There is no consensus gate on this
   # path -- the bounds below ARE the control. Publish is additive and
