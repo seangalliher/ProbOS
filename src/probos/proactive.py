@@ -47,6 +47,7 @@ from probos.cognitive.action_billets import withdrawal_reason  # BF-976
 from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_block  # BF-934
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
+from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#1904)
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
 from probos.ward_room.content_firewall import strip_unverified_label  # BF-934 A5
@@ -338,7 +339,36 @@ def _resolve_notebook_classification(
     return None
 
 
-def _notebook_read_back(topic: str, snippet: str, frontmatter: Any) -> dict[str, Any]:
+# BF-1015 S2 (#1904): [READ_NOTEBOOK] reads an entry back up to this many characters, which holds a normal entry whole
+# (Ezri's is 1,251). Past it the block says how much it shows. The proactive cycle runs no tool loop, so it cannot page.
+NOTEBOOK_READ_BACK_CHARS = 4000
+# AD-504's tag, parsed in _extract_and_execute_actions; a read-back notice offers a tag only if it parses.
+_READ_NOTEBOOK_TAG_RE = re.compile(r"\[READ_NOTEBOOK\s+([\w-]+)\]")
+_READ_BACK_MORE = (
+    "[read back: {shown:,} of {total:,} characters of this entry. {tag} reads up to {bound:,} characters of it "
+    "next cycle.]"
+)
+_READ_BACK_REST = "[read back: {shown:,} of {total:,} characters of this entry; the rest is not shown here.]"
+
+
+def _read_back_cut_notice(topic: Any, shown: str, total: Any) -> str:
+    """BF-1015 S2: ``""`` when the read-back is the whole entry, else how much of it the block shows.
+
+    ``total`` is the entry body's length (an int); anything else was not counted and gives no notice. When a
+    ``[READ_NOTEBOOK]`` of this topic would show more, the notice gives that tag; otherwise it says the rest is not
+    shown.
+    """
+    if type(total) is not int or total <= len(shown):
+        return ""
+    tag = f"[READ_NOTEBOOK {topic}]"
+    if len(shown) < NOTEBOOK_READ_BACK_CHARS and type(topic) is str and _READ_NOTEBOOK_TAG_RE.fullmatch(tag):
+        return _READ_BACK_MORE.format(shown=len(shown), total=total, tag=tag, bound=NOTEBOOK_READ_BACK_CHARS)
+    return _READ_BACK_REST.format(shown=len(shown), total=total)
+
+
+def _notebook_read_back(
+    topic: str, snippet: str, frontmatter: Any, *, total_chars: Any = None,
+) -> dict[str, Any]:
     """BF-950: the notebook entry self-monitoring reads back, with the entry's own date.
 
     ``updated`` is when the entry was last written, as ISO-8601 UTC to the second
@@ -346,6 +376,7 @@ def _notebook_read_back(topic: str, snippet: str, frontmatter: Any) -> dict[str,
     ``""`` when neither parses. ``revision`` is the frontmatter's ``revision`` when
     that is a positive int, else ``None``: a first write carries no ``revision``
     key, and the read-back does not guess one.
+    ``cut_notice`` (BF-1015 S2) states a read-back shorter than its entry.
     """
     fields = frontmatter if type(frontmatter) is dict else {}
     written = record_write_time(fields)
@@ -355,6 +386,8 @@ def _notebook_read_back(topic: str, snippet: str, frontmatter: Any) -> dict[str,
         "snippet": snippet,
         "updated": iso_utc(written) if written is not None else "",
         "revision": revision if type(revision) is int and revision >= 1 else None,
+        # BF-1015 S2 (#1904): "" for a whole entry; _notebook_block_lines renders it inside the block.
+        "cut_notice": _read_back_cut_notice(topic, snippet, total_chars),
     }
 
 
@@ -2998,6 +3031,7 @@ class ProactiveCognitiveLoop:
                             top.get("path", "").split("/")[-1].replace(".md", ""),
                             top.get("snippet", "")[:300],
                             top.get("frontmatter"),
+                            total_chars=top.get(CONTENT_CHARS_KEY),  # BF-1015 S2
                         )
             except Exception:
                 logger.debug("Self-monitoring: notebook read-back failed for %s", callsign, exc_info=True)
@@ -3014,10 +3048,14 @@ class ProactiveCognitiveLoop:
                             reader_department=getattr(agent, 'department', ''),
                         )
                         if entry:
+                            body = entry.get("content", "")
+                            body = body if type(body) is str else ""
+                            # BF-1015 S2 (#1904): a normal entry whole; a cut past the bound is stated.
                             result["notebook_content"] = _notebook_read_back(
                                 topic_slug,
-                                entry.get("content", "")[:500],
+                                body[:NOTEBOOK_READ_BACK_CHARS],
                                 entry.get("frontmatter"),
+                                total_chars=len(body),
                             )
                 except Exception:
                     logger.debug("Self-monitoring: notebook read failed for %s/%s", callsign, topic_slug, exc_info=True)
@@ -3602,13 +3640,13 @@ class ProactiveCognitiveLoop:
         text = _NOTEBOOK_PATTERN.sub('', text).strip()
 
         # AD-504: [READ_NOTEBOOK topic-slug] — queue for next cycle injection
-        read_nb_pattern = r'\[READ_NOTEBOOK\s+([\w-]+)\]'
-        for match in re.finditer(read_nb_pattern, text):
+        # BF-1015 S2: the module's pattern, which a read-back notice also checks its tag against.
+        for match in _READ_NOTEBOOK_TAG_RE.finditer(text):
             topic_slug = match.group(1)
             self._pending_notebook_reads[agent.id] = topic_slug
             logger.debug("Queued notebook read for %s: %s",
                         getattr(agent, 'callsign', agent.agent_type), topic_slug)
-        text = re.sub(read_nb_pattern, '', text).strip()
+        text = _READ_NOTEBOOK_TAG_RE.sub('', text).strip()
 
         # --- AD-573c: Agent-writable scratchpad NOTE action tag ---
         # Mirrors notebook_pattern shape: [NOTE tag]body[/NOTE].

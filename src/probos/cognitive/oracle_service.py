@@ -20,6 +20,11 @@ from typing import Any, Callable
 
 from probos.cognitive.episodic import reciprocal_rank_fusion  # AD-979c / BF-684
 from probos.knowledge.archive_store import LABEL_THIS_CREW, inheritance_label  # AD-1341 S2
+from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
+    CONTENT_CHARS_KEY,
+    SEARCH_SNIPPET_CHARS,
+    snippet_cut_text,
+)
 from probos.types import (  # AD-462f (types.py has no reverse dep on oracle_service)
     MemoryRef,
     dominant_match_reason,  # AD-988
@@ -245,6 +250,44 @@ def _fuse_record_results(
         if len(fused) >= k:
             break
     return fused
+
+
+def _body_chars(value: Any) -> int | None:
+    """BF-1015 S2 (#1904): a record body's length as its search counted it, or None when it was not counted."""
+    return value if type(value) is int and value >= 0 else None
+
+
+async def _semantic_body_chars(
+    records_store: Any,
+    path: Any,
+    snippet: Any,
+    *,
+    reader_id: str,
+    reader_department: str,
+) -> int | None:
+    """BF-1015 S2 (#1904): the length of a semantic hit's record body, for its cut notice.
+
+    The index row holds the body's first ``SEARCH_SNIPPET_CHARS`` characters and not its length, and rows already
+    indexed are kept as they are. A shorter snippet is the whole body, so its length is the answer with no read.
+    Otherwise the entry is read once, as this reader, through ``read_entry`` (the rules the search applies). A
+    missing, refused or failed read gives None, and the notice then says the record may be longer.
+    """
+    if type(snippet) is not str:
+        return None
+    if len(snippet) < SEARCH_SNIPPET_CHARS:
+        return len(snippet)
+    if records_store is None or type(path) is not str or not path:
+        return None
+    try:
+        entry = await records_store.read_entry(path, reader_id=reader_id, reader_department=reader_department)
+    except Exception:
+        logger.warning(
+            "BF-1015 S2: could not read record %s to count its length; its cut notice gives no total",
+            path, exc_info=True,
+        )
+        return None
+    content = entry.get("content") if type(entry) is dict else None
+    return len(content) if type(content) is str else None
 
 # Small inline stopword set — keeps _extract_entity_tokens self-contained
 # (no nltk / no external corpus). Lowercase only.
@@ -798,6 +841,13 @@ class OracleService:
             if self._match_reason_enabled and r.match_reason:
                 line += f", why: {r.match_reason}"
             line += f") {content_preview}"
+            # BF-1015 S2 (#1904): a records snippet cut from a longer record says so, with the shown and total
+            # length; the path is in the parentheses above. No tool is named: this section also reaches turns that
+            # cannot call one (proactive, Ward Room and single-pass replies).
+            if r.source_tier == "records":
+                cut = snippet_cut_text(content_preview, r.metadata.get(CONTENT_CHARS_KEY))
+                if cut:
+                    line += f" [snippet: {cut}]"
 
             if char_count + len(line) + 1 > max_chars:
                 break
@@ -1109,6 +1159,7 @@ class OracleService:
                 metadata={
                     "path": r.get("path", ""),
                     "frontmatter": r.get("frontmatter", {}),
+                    CONTENT_CHARS_KEY: _body_chars(r.get(CONTENT_CHARS_KEY)),  # BF-1015 S2
                 },
                 provenance="[ship's records]",
             ))
@@ -1150,6 +1201,11 @@ class OracleService:
             metadata = r.get("metadata") or {}
             score = float(r.get("score", 0.0) or 0.0)
             content = metadata.get("snippet", "") or (r.get("document", "") or "")
+            # BF-1015 S2 (#1904): the body's length, for the cut notice; the index row does not hold it.
+            body_chars = await _semantic_body_chars(
+                self._records_store, metadata.get("path", ""), metadata.get("snippet", ""),
+                reader_id=reader_id, reader_department=reader_department,
+            )
             results.append(OracleResult(
                 source_tier="records",
                 content=content,
@@ -1159,6 +1215,7 @@ class OracleService:
                     "frontmatter": _decode_record_frontmatter(
                         metadata.get("frontmatter_json", ""),
                     ),
+                    CONTENT_CHARS_KEY: body_chars,
                 },
                 provenance="[ship's records]",
             ))

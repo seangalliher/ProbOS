@@ -45,6 +45,7 @@ import logging
 import time
 from typing import Any
 
+from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
 from probos.tools.protocol import ToolResult, ToolType
 
 logger = logging.getLogger(__name__)
@@ -140,9 +141,15 @@ def _cap_entry(rendered: str) -> str:
 # _MAX_PATH_LINE_CHARS characters is left out. The marker line is unchanged.
 _MAX_PATH_LINE_CHARS = 256
 
+#: BF-1015 S2 (#1904): the agentic executor sets this context key to True when the run offers read_record
+#: (cognitive/agentic_dispatch.py, the run's context), so a cut notice names that tool only where it can be called.
+RECORD_READER_OFFERED_KEY = "read_record_offered"
+_CUT_NOTICE = "[snippet: {counts}]"
+_CUT_NOTICE_READ = "[snippet: {counts}; read the whole record with read_record path={path}]"
 
-def _record_path_line(envelope: Any) -> str:
-    """``(record path: <path>)`` for a records-tier envelope that carries a usable path, else ""."""
+
+def _record_path(envelope: Any) -> str:
+    """A records-tier envelope's path when it is a printable str of 1 to _MAX_PATH_LINE_CHARS characters, else ""."""
     tag = getattr(envelope, "tag", None)
     if getattr(tag, "source_tier", None) != "records":
         return ""
@@ -150,18 +157,50 @@ def _record_path_line(envelope: Any) -> str:
     path = metadata.get("path") if isinstance(metadata, dict) else None
     if type(path) is not str or not path or len(path) > _MAX_PATH_LINE_CHARS or not path.isprintable():
         return ""
-    return f"(record path: {path})"
+    return path
 
 
-def _entry_text(envelope: Any) -> str:
-    """The envelope as ``render()`` gives it, with a records entry's path line after its marker (BF-1015 S1)."""
-    line = _record_path_line(envelope)
-    if not line:
+def _record_path_line(envelope: Any) -> str:
+    """``(record path: <path>)`` for a records-tier envelope that carries a usable path, else ""."""
+    path = _record_path(envelope)
+    return f"(record path: {path})" if path else ""
+
+
+def _cut_notice(envelope: Any, *, record_reader: bool) -> str:
+    """BF-1015 S2: ``[snippet: ...]`` for a records-tier entry whose content is a cut of its record, else "".
+
+    It names read_record and the path only when the run offers read_record and the path is usable.
+    """
+    tag = getattr(envelope, "tag", None)
+    if getattr(tag, "source_tier", None) != "records":
+        return ""
+    metadata = getattr(tag, "metadata", None)
+    total = metadata.get(CONTENT_CHARS_KEY) if isinstance(metadata, dict) else None
+    counts = snippet_cut_text(getattr(envelope, "content", None), total)
+    if not counts:
+        return ""
+    path = _record_path(envelope)
+    if record_reader and path:
+        return _CUT_NOTICE_READ.format(counts=counts, path=path)
+    return _CUT_NOTICE.format(counts=counts)
+
+
+def _entry_text(envelope: Any, *, record_reader: bool = False) -> str:
+    """The envelope as ``render()`` gives it, with a records entry's path line (BF-1015 S1) and cut notice (S2).
+
+    Order: marker line (unchanged), path line, notice line, content.
+    """
+    lines = [
+        line
+        for line in (_record_path_line(envelope), _cut_notice(envelope, record_reader=record_reader))
+        if line
+    ]
+    if not lines:
         return envelope.render()
-    return f"{envelope.tag.format_inline()}\n{line}\n{envelope.content}"
+    return "\n".join([envelope.tag.format_inline(), *lines, envelope.content])
 
 
-def _render(envelopes: list[Any]) -> tuple[str, int]:
+def _render(envelopes: list[Any], *, record_reader: bool = False) -> tuple[str, int]:
     """Render the framed, provenance-tagged payload. Returns (text, rendered).
 
     The header and disposition are emitted unconditionally — DD-2 requires the
@@ -177,7 +216,7 @@ def _render(envelopes: list[Any]) -> tuple[str, int]:
     out = head
     rendered = 0
     for envelope in selected:
-        candidate = f"{out}\n{_cap_entry(_entry_text(envelope))}\n"
+        candidate = f"{out}\n{_cap_entry(_entry_text(envelope, record_reader=record_reader))}\n"
         # The first entry is always admitted: a header with no entries and no
         # explanation reads as unexplained silence, which is the confabulation
         # shape this framing exists to prevent. ``_cap_entry`` bounds it, and
@@ -291,7 +330,9 @@ class OracleQueryTool:
             return self._invalid("kind", started)
 
         envelopes = await self._commons_envelopes(query, tiers, actor)
-        text, rendered = _render(envelopes)
+        # BF-1015 S2: only the executor sets this key, and only to whether the run offers read_record.
+        record_reader = type(context) is dict and context.get(RECORD_READER_OFFERED_KEY) is True
+        text, rendered = _render(envelopes, record_reader=record_reader)
         return ToolResult(
             output=self._bounded(text),
             duration_ms=(time.monotonic() - started) * 1000.0,
