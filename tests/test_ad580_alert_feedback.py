@@ -400,7 +400,7 @@ class TestMarkedDoneKeyGoesOutAgain:
         assert "test:key" not in bas._resolved
 
     def test_released_key_still_meets_the_cooldown(self):
-        """Decision D4: a cooldown longer than the clean period holds the first detection after the release."""
+        """Decision D4: the detection that releases a key still meets the cooldown (60 s here, the period 30 s)."""
         clock = _Clock()
         bas = _timed_service(clock, cooldown_seconds=60.0, resolve_clean_period=30.0)
         assert bas._should_emit("test:key") is True
