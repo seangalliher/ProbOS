@@ -181,16 +181,16 @@ async def test_a_relaxation_that_expires_during_triage_does_not_reach_phase_two(
 
     await agent._execute_chain_with_intent_routing(observation)
 
-    assert len(analysis.markers) == 2, "premise: triage and phase 2 both ran"
+    assert len(analysis.markers) == 1, "premise: BF-1016: ANALYZE ran once, in triage; the next line shows phase 2 ran"
     assert evaluate.results and reflect.results, "premise: phase 2 reached the real gates"
     assert coord.is_enrolled(CREW["agent_id"]) is not expires
     if expires:
-        assert analysis.markers == [True, None]
+        assert analysis.markers == [True]  # BF-1016: phase 2 runs no ANALYZE; its refresh shows below
         assert "_boot_camp_active" not in observation
         assert evaluate.results[-1].get("bypass_reason") == "low_trust_band"  # AD-639 ran in phase 2
         assert reflect.results[-1].get("reflection") == "low_trust_band_bypass"
     else:
-        assert analysis.markers == [True, True]
+        assert analysis.markers == [True]  # BF-1016: phase 2 runs no ANALYZE
         assert evaluate.results[-1].get("bypass_reason") == "boot_camp"
         assert reflect.results[-1].get("bypass_reason") == "boot_camp"
 
@@ -212,7 +212,7 @@ async def test_each_chain_entry_asks_again_on_a_reused_observation(entry: str) -
     else:
         await agent._execute_chain_with_intent_routing(observation)
 
-    assert analysis.markers == ([None] if entry == "direct" else [None, None])
+    assert analysis.markers == [None]  # BF-1016: the routed entry runs ANALYZE once, in triage
     assert "_boot_camp_active" not in observation
     assert evaluate.results[-1].get("bypass_reason") == "low_trust_band"
 
@@ -237,7 +237,7 @@ async def test_the_feedback_reflection_asks_again_after_phase_two(expires: bool)
 
     await agent._execute_chain_with_intent_routing(observation)
 
-    assert analysis.markers == [True, True], "premise: triage and phase 2a both ran relaxed"
+    assert analysis.markers == [True], "premise: triage ran relaxed (BF-1016: phase 2a runs no ANALYZE)"
     assert observation.get("_undeclared_action_feedback"), "premise: phase 2b found the undeclared DM"
     assert len(reflect.results) == 2, "premise: phase 2a's Reflect and the feedback Reflect both ran"
     assert evaluate.results[-1].get("bypass_reason") == "boot_camp"  # phase 2a keeps the answer it asked for

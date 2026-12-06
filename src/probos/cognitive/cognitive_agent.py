@@ -13,7 +13,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from datetime import datetime, timezone
@@ -55,7 +55,7 @@ from probos.cognitive.output_grounding import (  # BF-922
     log_rejection,
     shown_hex_runs,
 )
-from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY  # BF-688
+from probos.cognitive.sub_task import CHAIN_PRIORITY_KEY, SubTaskResult  # BF-688; SubTaskResult: BF-1016
 from probos.utils import format_duration
 
 if TYPE_CHECKING:
@@ -6236,11 +6236,17 @@ class CognitiveAgent(BaseAgent):
         self,
         chain,
         observation: dict,
+        *,
+        seed_results: Sequence[SubTaskResult] = (),
     ) -> dict | None:
         """AD-632a: Execute a sub-task chain, falling back to None on failure.
 
         Returns a decision dict if the chain completes successfully, or None
         to signal the caller to fall through to single-call _decide_via_llm().
+
+        BF-1016 (#1907): ``seed_results`` are results of an earlier execution on this
+        observation (AD-643a's triage). The handlers read them ahead of this chain's
+        own results, and the decision counts them in ``chain_steps``.
         """
         if self._sub_task_executor is None:
             return None
@@ -6306,6 +6312,7 @@ class CognitiveAgent(BaseAgent):
                 intent=observation.get("intent", ""),
                 intent_id=observation.get("intent_id", ""),
                 journal=self._cognitive_journal,
+                seed_results=seed_results,
             )
         except Exception as exc:
             import asyncio as _asyncio
@@ -6344,7 +6351,7 @@ class CognitiveAgent(BaseAgent):
                     "tier_used": "",
                     "sub_task_chain": True,
                     "chain_source": chain.source,
-                    "chain_steps": len(chain.steps),
+                    "chain_steps": len(chain.steps) + len(seed_results),  # BF-1016: the seeded triage steps count
                     "_suppressed": True,
                     "_suppression_reason": rejection,
                     "_composition_brief": None,  # AD-645 Phase 3
@@ -6377,7 +6384,7 @@ class CognitiveAgent(BaseAgent):
 
         # AD-645 Phase 3: Extract composition brief for metacognitive storage
         _composition_brief = None
-        for r in results:
+        for r in [*seed_results, *results]:  # BF-1016: the triage's ANALYZE when seeded
             if r.sub_task_type == SubTaskType.ANALYZE and r.success and r.result:
                 _composition_brief = r.result.get("composition_brief")
                 break
@@ -6388,7 +6395,7 @@ class CognitiveAgent(BaseAgent):
             "tier_used": tier_used,
             "sub_task_chain": True,
             "chain_source": chain.source,  # AD-632g: e.g., "intent_trigger:ward_room_notification"
-            "chain_steps": len(chain.steps),  # AD-632g: step count for extraction
+            "chain_steps": len(chain.steps) + len(seed_results),  # AD-632g: step count for extraction; BF-1016: seeds count
             "_composition_brief": _composition_brief,  # AD-645 Phase 3
         }
 
@@ -6647,8 +6654,18 @@ class CognitiveAgent(BaseAgent):
 
         # --- Phase 2: Execute remaining chain or fall through ---
         if has_comm_action and execute_steps:
-            # Phase 2a: Execute full chain with skills loaded
-            chain_result = await self._execute_sub_task_chain(full_chain, observation)
+            # Phase 2a (BF-1016, #1907): COMPOSE, EVALUATE and REFLECT run on the triage's own
+            # QUERY and ANALYZE results, so the decision recorded above is the one compose reads.
+            # Supersedes AD-643a DD-2 (the full chain ran QUERY and ANALYZE a second time).
+            execute_chain = SubTaskChain(
+                steps=execute_steps,
+                chain_timeout_ms=full_chain.chain_timeout_ms,
+                fallback=full_chain.fallback,
+                source=full_chain.source,
+            )
+            chain_result = await self._execute_sub_task_chain(
+                execute_chain, observation, seed_results=triage_results,
+            )
 
             # Phase 2b: Detect undeclared actions in compose output
             if chain_result and intended_actions:

@@ -177,14 +177,19 @@ async def _ship(tmp_path: Path, *, event_log: bool) -> AsyncIterator[World]:
             await events.stop()
 
 
-async def crew(w: World, intended: list[str], answer: Callable[[Any], str]) -> tuple[Crew, Model]:
-    """The real science officer (Kira): a real CognitiveAgent whose triage intends *intended* and whose model is *answer*."""
+async def crew(
+    w: World, intended: list[str], answer: Callable[[Any], str], *, analysis: Any = None,
+) -> tuple[Crew, Model]:
+    """The real science officer (Kira): a real CognitiveAgent whose triage intends *intended* and whose model is *answer*.
+
+    *analysis*, when given, is the ANALYZE handler in place of ``Analysis(intended)`` (BF-1016: a double that counts its calls).
+    """
     model = Model(answer)
     agent = Crew(agent_id=w.ids["science_officer"], llm_client=model, runtime=w.rt)
     agent.callsign = "Kira"
     executor = SubTaskExecutor(config=w.rt.config.sub_task)  # enabled by default: AD-643a's routing runs, as it does on the ship
     executor.register_handler(SubTaskType.QUERY, Query())
-    executor.register_handler(SubTaskType.ANALYZE, Analysis(intended))
+    executor.register_handler(SubTaskType.ANALYZE, analysis if analysis is not None else Analysis(intended))
     agent.set_sub_task_executor(executor)
     await w.registry.register(agent)
     return agent, model

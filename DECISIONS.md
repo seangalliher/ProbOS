@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1907 S1 -- BF-1016: a routed chain think decides once; phase 2 runs on the triage's results (2026-12-06, #1907)
+
+- *Scope.* `cognitive/sub_task.py` (seed_results on execute) and `cognitive/cognitive_agent.py` (phase 2a, the decision dict). Contract `prompts/bf-1016-one-decision-per-chain-think.md`.
+- *Supersedes AD-643a DD-2* ("Triage re-executes on full chain path"). The DD-2 row stays as written; this log is append-only.
+- *Seeds are not steps.* Handlers see them first; they are not run, journalled, traced, published or counted, satisfy no depends_on, and a name clash raises before any step.
+- *Not a cache.* BF-934 S1's G1 rejected reusing the triage's ANALYZE as "a new cache in every chain". Seeds are an argument of one call; nothing is stored.
+- *chain_steps counts the seeds,* so a routed think's episode metadata keeps 5.
+- *Two corrections to the issue text* (recorded here and in the PR body; the issue body is not edited). (1) The issue says the second ANALYZE ran "with the triggered skills loaded". ANALYZE reads no _augmentation_skill_instructions (its readers are compose.py:378 and reflect.py:108, :196, :278), so the skills did not steer it; the two decisions differ by model variance and by lookup text written between the phases (analyze.py:133 renders _oracle_context). (2) The second ANALYZE was named before the ledger was built: BF-934 S1's G1 recorded compose's billet reading it.
+- *Not changed.* The no-decision path's full chain, the silent path, the single call, external chains, the re-reflect, record_declared, skill loading, compose.py.
+
 ### #1904 S3 -- BF-1015: a paged read_page finishes in one turn up to a stopping point every 8 sections, and says it read summaries (2026-12-06, #1904)
 
 - *Scope.* `agents/utility/web_agents.py` (the bound, a stop header, the rule and the summary note in every header) and `cognitive/agentic_dispatch.py` (the read_page description). Contract `prompts/bf-1015-s3-finish-paged-read.md`.
