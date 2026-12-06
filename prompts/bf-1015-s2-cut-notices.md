@@ -1,10 +1,10 @@
 # BF-1015 S2 (#1904 slice 2 of 3): a Ship's Records snippet that was cut says so, and `[READ_NOTEBOOK]` returns a normal entry whole
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-05 -- read-only consult (b1015s2ro), saved by the orchestrator
-**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet).
+**Status:** Ready to build. **Base:** main `a59f5781` (BF-1015 S1 merged as PR #2062; merge commit `a59f5781`, tree `949cd798`). **Amended by:** the orchestrator, 2026-12-06: the contract was drafted against main `4f7096f3` plus S1's candidate `98fc1c73` and was checked again on `a59f5781` before the Builder starts (see "Re-verified on main `a59f5781`" below). S1 changed after the draft (three review amendments and a Linux CI repair), so the S1-dependent citations are re-pointed to its final text, and the length-limit test paths of Section 8.1 are built from two parts, as S1's are. Section 8.3 is corrected after milestone M1 (a third existing test needs one line; see its `test_ad1294` bullet). Review round 1 (2026-12-06) found one P1 and four ordinary-reach P2 defects in the candidate `aa5199fb`; Section 10 (the last section) repairs them and supersedes the parts of Sections 2 to 9 that its first paragraph names.
 **Number:** a slice of BF-1015. No new number is allocated.
 **Dependencies:** S1 merged: `read_record`, `_record_path_line` and `_entry_text` in `tools/oracle_query_tool.py`, and the `read_record` offer block in `cognitive/agentic_dispatch.py`.
-**Estimated tests:** 14 new test functions (about 22 cases) in `tests/test_bf1015_s2_cut_notices.py`. Two existing pin tests get edits.
+**Estimated tests:** 14 new test functions (about 22 cases) in `tests/test_bf1015_s2_cut_notices.py`; after Section 10, 19 functions and 24 cases. Two existing pin tests get edits.
 
 ---
 
@@ -899,5 +899,798 @@ A7 CLAIM: S2 adds no RecordsStore.search caller (BF-949 census)
 
 **Considered, deferred:**
 - Notices in `crew_executor._render_commons_entry` (400-character entries, no path) and in AD-725's lookup.
-- Fusion preferring the keyword axis's known total over a semantic None.
+- Fusion preferring the keyword axis's known total over a semantic None (done in review round 1: Section 10, F6).
 - The sensorium telemetry warning on a 4,000-character read-back cycle.
+
+---
+
+## Section 10: Round-1 repair (2026-12-06)
+
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (b1015s2r1), appended by the orchestrator.
+
+Applies to the committed candidate `aa5199fb` (tree `a9d3b21e`). This section replaces the parts of Sections 2 to 9 that it names: the semantic rule in 3(a), Section 3's `_semantic_body_chars`, the `tool_ids` sentence in 3(b), rows C5 and C6 (ii) of 8.1, mutants M4 and M5, and the tracker sentences quoted in 10.6. Everything else in Sections 1 to 9 stays as it is, including the notice wording, the 4,000-character bound and the context key's name.
+
+### 10.0 Decisions
+
+| F | Decision | Reason |
+|---|---|---|
+| F1 (P1) | Repair with design (A): every semantic hit is read once as the same reader. If `read_entry` returns None, the hit is dropped. | The index row can be stale after a failed best-effort update (`set_semantic_indexer(None)` reproduces it). `read_entry` makes the current access decision, and it is the same check `read_record` applies. |
+| F5 (P2, ordinary) | Repair with (A): the "snippet under 200 is the whole body" shortcut is removed. | The shortcut trusted a stale row. The read gives the current length, so the notice says `150 of 1,251`. |
+| F6 (P2) | Repair: fusion keeps a length that either axis counted. When both counted, the keyword axis wins. | Treated as ordinary reach, though rare: `records_store.py:1586-1590` names a sharing violation as a real way for a read of an existing file to fail. The change is eight lines and needs no new state. |
+| F2 (P2, ordinary under AD-1189) | Repair: set the key to `"read_record" in offered_names`. | `offered_names` holds what the first offer actually showed, after dedupe and after `present()` withheld tools (`agentic_dispatch.py:3985-3988`, `tool_manifest.py:217-222`). A later `load_tools` does not set the key. The cost is a missed pointer; the notice never names a tool the model cannot call. |
+| F3 (P2, ordinary) | Repair: add the public predicate `record_path_accepted` to `read_record_tool.py`. The notice names `read_record` only for a path that predicate accepts exactly as printed. | `read_record`'s own `_record_path` (`read_record_tool.py:100-114`) is the authority. The tools-to-tools import stays inside one layer (`layer-import` ranks top-level packages; `check_architecture_principles.py:521`). |
+| F4 (P2, ordinary) | Repair: use `.removesuffix(".md")` at `proactive.py:3031`. | After the change, topic + ".md" is always the file's own name. A queued slug comes only from `_READ_NOTEBOOK_TAG_RE` (`[\w-]+`, so it has no dot), and the read path at `proactive.py:3046` appends ".md", so nothing else in S2's chain changes. `notebook_quality.py:98, :230` uses the same idiom but offers no tag, so it goes to the follow-ups (10.8). |
+| F9 (P3) | Correct the two texts. | `OracleService()` takes no required argument (`tests/test_ad686_oracle_semantic_tier.py:45`). C4 passes on the base source by design. |
+| F7, F8 | Follow-up, no repair (10.8). | Only an injected fault reaches them, and neither is a regression from the base. |
+
+**D1 ranking: A, then B, then C.**
+- **A, chosen.**
+  - Correctness: each total is the record's length at query time.
+  - Access control: what `read_entry` decides now overrides the index metadata. The search filter is never looser than `read_entry` (`test_bf679...:652-659` documents the one divergence, and it is on the closed side), so a hit is dropped only when the row is stale or the file is gone.
+  - Compatibility: the change only removes hits.
+    - A store with no `read_entry`, or one that raises, keeps the hit with no total.
+    - So does a missing store: Tier 2 runs only when there is a store (`oracle_service.py:702`).
+  - Cost: at most k reads per query (3 from both callers). The reviewer measured three extra reads at k=3, at a median of 1.8 ms each on a copy of the live vessel.
+- **B, rejected.** `read_entry` returns None both for a refusal and for a missing file (`records_store.py:1530-1531`, `:1549-1552`), so telling them apart takes a second I/O call that can race. Keeping the hit of a deleted record also has no value: its text belongs to a record that no longer exists, and `read_record` would answer `NO_RECORD`.
+- **C, rejected.** It keeps showing text the record now refuses to this reader.
+- **Snippet refresh: no.** The text shown stays as indexed. For a hit that survives, the reader may read the record now, so stale text is a freshness problem, not an access one. Refreshing it would change every semantic payload. This is follow-up 10.8 (iv).
+- **F1's older exposure: no separate issue.** The Oracle is the only caller that passes `records_scope` (`oracle_service.py:1195`), and `semantic.py:522-523` drops records whenever no scope is passed. So (A) ends the exposure everywhere. Record it in DECISIONS (10.6) and in the PR body.
+
+### 10.1 Source edits (SEARCH/REPLACE against `aa5199fb`, applied in order; each SEARCH matches once)
+
+**E1. `src/probos/cognitive/oracle_service.py`: the import (`:23-27`).** `SEARCH_SNIPPET_CHARS` is no longer used.
+
+SEARCH:
+```python
+from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
+    CONTENT_CHARS_KEY,
+    SEARCH_SNIPPET_CHARS,
+    snippet_cut_text,
+)
+```
+REPLACE:
+```python
+from probos.knowledge.records_store import (  # BF-1015 S2 (#1904)
+    CONTENT_CHARS_KEY,
+    snippet_cut_text,
+)
+```
+
+**E2. The same file: fusion state (`:218-220`).**
+
+SEARCH:
+```python
+    by_path: dict[str, OracleResult] = {}
+    best_score: dict[str, float] = {}
+    rankings: list[list[str]] = []
+```
+REPLACE:
+```python
+    by_path: dict[str, OracleResult] = {}
+    best_score: dict[str, float] = {}
+    known_chars: dict[str, int] = {}  # BF-1015 S2: a body length an axis counted, by path
+    rankings: list[list[str]] = []
+```
+
+**E3. The same file: fusion loop (`:235-236`).**
+
+SEARCH:
+```python
+            by_path.setdefault(path, result)
+        rankings.append(ranking)
+```
+REPLACE:
+```python
+            by_path.setdefault(path, result)
+            # BF-1015 S2 (#1904): keep a body length either axis counted for this path. The keyword axis is read
+            # second, so its count wins when both counted; each is the record's length at this query.
+            counted = _body_chars((result.metadata or {}).get(CONTENT_CHARS_KEY))
+            if counted is not None:
+                known_chars[path] = counted
+        rankings.append(ranking)
+```
+
+**E4. The same file: fused result (`:243-249`).**
+
+SEARCH:
+```python
+        fused.append(OracleResult(
+            source_tier=source.source_tier,
+            content=source.content,
+            score=best_score.get(path, source.score),
+            metadata=source.metadata,
+            provenance=source.provenance,
+        ))
+```
+REPLACE:
+```python
+        metadata = source.metadata
+        counted = known_chars.get(path)
+        if (
+            counted is not None
+            and isinstance(metadata, dict)
+            and _body_chars(metadata.get(CONTENT_CHARS_KEY)) != counted
+        ):
+            # BF-1015 S2: the payload's axis did not count the body, or counted it differently. A copy carries the
+            # count, so the input result is not changed.
+            metadata = {**metadata, CONTENT_CHARS_KEY: counted}
+        fused.append(OracleResult(
+            source_tier=source.source_tier,
+            content=source.content,
+            score=best_score.get(path, source.score),
+            metadata=metadata,
+            provenance=source.provenance,
+        ))
+```
+
+**E5. The same file: replace `_semantic_body_chars` whole (`:260-290`).**
+
+SEARCH:
+```python
+async def _semantic_body_chars(
+    records_store: Any,
+    path: Any,
+    snippet: Any,
+    *,
+    reader_id: str,
+    reader_department: str,
+) -> int | None:
+    """BF-1015 S2 (#1904): the length of a semantic hit's record body, for its cut notice.
+
+    The index row holds the body's first ``SEARCH_SNIPPET_CHARS`` characters and not its length, and rows already
+    indexed are kept as they are. A shorter snippet is the whole body, so its length is the answer with no read.
+    Otherwise the entry is read once, as this reader, through ``read_entry`` (the rules the search applies). A
+    missing, refused or failed read gives None, and the notice then says the record may be longer.
+    """
+    if type(snippet) is not str:
+        return None
+    if len(snippet) < SEARCH_SNIPPET_CHARS:
+        return len(snippet)
+    if records_store is None or type(path) is not str or not path:
+        return None
+    try:
+        entry = await records_store.read_entry(path, reader_id=reader_id, reader_department=reader_department)
+    except Exception:
+        logger.warning(
+            "BF-1015 S2: could not read record %s to count its length; its cut notice gives no total",
+            path, exc_info=True,
+        )
+        return None
+    content = entry.get("content") if type(entry) is dict else None
+    return len(content) if type(content) is str else None
+```
+REPLACE:
+```python
+async def _semantic_hit_body(
+    records_store: Any,
+    path: Any,
+    *,
+    reader_id: str,
+    reader_department: str,
+) -> tuple[bool, int | None]:
+    """BF-1015 S2 (#1904): whether a semantic hit is shown, and its record body's length for the cut notice.
+
+    The index row holds neither, and it can be stale: its best-effort update can fail after the record is
+    rewritten (a narrower classification, a longer body). So each hit is read once, as this reader, through
+    ``read_entry``, the access decision read_record also applies. ``read_entry`` giving None (the reader may not
+    read the record now, or it is gone) drops the hit: ``(False, None)``. A read that raises keeps the hit with no
+    total and logs a WARNING. A hit with no store or no usable path cannot be read and is kept with no total.
+    Otherwise ``(True, len(content))``. The row's text is shown as indexed; it is not refreshed from the read.
+    """
+    if records_store is None or type(path) is not str or not path:
+        return True, None
+    try:
+        entry = await records_store.read_entry(path, reader_id=reader_id, reader_department=reader_department)
+    except Exception:
+        logger.warning(
+            "BF-1015 S2: could not read record %s to count its length; its cut notice gives no total",
+            path, exc_info=True,
+        )
+        return True, None
+    if entry is None:
+        return False, None
+    content = entry.get("content") if type(entry) is dict else None
+    return True, (len(content) if type(content) is str else None)
+```
+
+**E6. The same file: the semantic conversion (`:1204-1209`).**
+
+SEARCH:
+```python
+            # BF-1015 S2 (#1904): the body's length, for the cut notice; the index row does not hold it.
+            body_chars = await _semantic_body_chars(
+                self._records_store, metadata.get("path", ""), metadata.get("snippet", ""),
+                reader_id=reader_id, reader_department=reader_department,
+            )
+            results.append(OracleResult(
+```
+REPLACE:
+```python
+            # BF-1015 S2 (#1904): the reader's current access decision and the body's length. The index row holds
+            # neither and may be stale, so a hit the reader may not read now (or whose record is gone) is not shown.
+            shown, body_chars = await _semantic_hit_body(
+                self._records_store, metadata.get("path", ""),
+                reader_id=reader_id, reader_department=reader_department,
+            )
+            if not shown:
+                continue
+            results.append(OracleResult(
+```
+
+**E7. `src/probos/cognitive/agentic_dispatch.py` (`:4251-4252`).**
+
+SEARCH:
+```python
+                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run offers it.
+                RECORD_READER_OFFERED_KEY: "read_record" in tool_ids,
+```
+REPLACE:
+```python
+                # BF-1015 S2 (#1904): oracle_query's cut notice names read_record only when this run's first offer
+                # shows its definition (offered_names, filled by _build_tools above). A tool AD-1189 withheld cannot
+                # run until load_tools loads it, and a later load does not set this key.
+                RECORD_READER_OFFERED_KEY: "read_record" in offered_names,
+```
+
+**E8. `src/probos/tools/read_record_tool.py`: the public predicate (after `_record_path`, `:112-117`).**
+
+SEARCH:
+```python
+    if parts[0].lower() == "_archived" or not path.lower().endswith(".md"):
+        return None
+    return path
+
+
+def _parse_offset(raw: object) -> int | None:
+```
+REPLACE:
+```python
+    if parts[0].lower() == "_archived" or not path.lower().endswith(".md"):
+        return None
+    return path
+
+
+def record_path_accepted(raw: object) -> bool:
+    """BF-1015 S2 (#1904): True when this tool accepts ``raw``, exactly as given, as its ``path`` (DD-3).
+
+    oracle_query's cut notice names read_record only for such a path, so the call it suggests is not refused for
+    the path's shape. A path accepted only after stripping is refused here: the notice prints it unstripped.
+    """
+    return type(raw) is str and _record_path(raw) == raw
+
+
+def _parse_offset(raw: object) -> int | None:
+```
+
+**E9. `src/probos/tools/oracle_query_tool.py`: the import, the key's comment and `_cut_notice` (`:48-49`, `:144-145`, `:172`, `:182-183`).**
+
+SEARCH:
+```python
+from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
+from probos.tools.protocol import ToolResult, ToolType
+```
+REPLACE:
+```python
+from probos.knowledge.records_store import CONTENT_CHARS_KEY, snippet_cut_text
+from probos.tools.protocol import ToolResult, ToolType
+from probos.tools.read_record_tool import record_path_accepted  # BF-1015 S2 round 1
+```
+SEARCH:
+```python
+#: BF-1015 S2 (#1904): the agentic executor sets this context key to True when the run offers read_record
+#: (cognitive/agentic_dispatch.py, the run's context), so a cut notice names that tool only where it can be called.
+```
+REPLACE:
+```python
+#: BF-1015 S2 (#1904): the agentic executor sets this context key to True when the run's first offer shows
+#: read_record's definition (cognitive/agentic_dispatch.py, the run's context), so a cut notice names that tool only
+#: where it can be called.
+```
+SEARCH:
+```python
+    It names read_record and the path only when the run offers read_record and the path is usable.
+```
+REPLACE:
+```python
+    It names read_record and the path only when the run offers read_record and read_record accepts the path as
+    printed (``record_path_accepted``); otherwise it is the plain count notice.
+```
+SEARCH:
+```python
+    path = _record_path(envelope)
+    if record_reader and path:
+```
+REPLACE:
+```python
+    path = _record_path(envelope)
+    # Round 1: read_record's own shape check, so the call the notice suggests is not refused for the path's shape.
+    if record_reader and record_path_accepted(path):
+```
+
+**E10. `src/probos/proactive.py` (`:3031`).**
+
+SEARCH:
+```python
+                            top.get("path", "").split("/")[-1].replace(".md", ""),
+```
+REPLACE:
+```python
+                            # BF-1015 S2 round 1: one ".md" off the end, so the topic is the file's own name and
+                            # a [READ_NOTEBOOK] tag offered for it queues a read of that same file.
+                            top.get("path", "").split("/")[-1].removesuffix(".md"),
+```
+
+### 10.2 Test edits (`tests/test_bf1015_s2_cut_notices.py` unless named; against `aa5199fb`)
+
+**T1 (F9). Module docstring (`:6-7`).**
+
+SEARCH:
+```python
+``WorkItemAgenticExecutor`` and the proactive loop's self-monitoring pull. Every name S2 adds is imported inside the
+test that uses it, so the file collects on the unfixed code and each test fails on its own.
+```
+REPLACE:
+```python
+``WorkItemAgenticExecutor`` and the proactive loop's self-monitoring pull. Every name S2 adds is imported inside the
+test that uses it, so the file collects on the unfixed code and every test but one fails there on its own. That
+one, ``test_an_entry_of_200_characters_or_fewer_carries_no_notice`` (C4), pins compatibility and passes on both.
+```
+
+**T2. Imports (`:20-23`, `:29`).** These names already exist on the base source, so they are imported at module level.
+
+SEARCH:
+```python
+from probos.cognitive.agentic_dispatch import WorkItemAgenticExecutor
+from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
+from probos.cognitive.provenance import ProvenanceEnvelope
+```
+REPLACE:
+```python
+from probos.cognitive.agentic_dispatch import WorkItemAgenticExecutor
+from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
+from probos.cognitive.oracle_service import OracleResult, _fuse_record_results
+from probos.cognitive.provenance import ProvenanceEnvelope
+from probos.cognitive.swe_harness.tool_call import ToolCallRequest
+```
+SEARCH:
+```python
+from tests.test_ad1139_oracle_query_tool import _RecordingOracle, _ScriptedLLM, _agentic_runtime, _result
+```
+REPLACE:
+```python
+from tests.test_ad1139_oracle_query_tool import _RecordingOracle, _ScriptedLLM, _agentic_runtime, _result
+from tests.test_ad1189_deferred_tool_schemas import _HeavyTool, _ScriptedLLM as _StepLLM
+```
+
+**T3. `_ReadCounter` gains the keyword axis (`:94`).**
+
+SEARCH:
+```python
+        return await self._store.read_entry(path, reader_id, reader_department)
+```
+REPLACE:
+```python
+        return await self._store.read_entry(path, reader_id, reader_department)
+
+    async def search(self, *args: Any, **kwargs: Any) -> Any:
+        """The real store's keyword search, not counted (the Oracle's keyword axis calls it)."""
+        return await self._store.search(*args, **kwargs)
+```
+
+**T4. C5: every hit is read (`:231`).**
+
+SEARCH:
+```python
+    assert reads.paths == [_EZRI_PATH]
+```
+REPLACE:
+```python
+    assert sorted(reads.paths) == sorted([_EZRI_PATH, _B150_PATH])  # round 1: every hit is read once, short or long
+```
+
+**T5. C6 (ii): a hit whose record is gone is dropped (`:252-257`).**
+
+SEARCH:
+```python
+    (store.repo_path / _EZRI_PATH).unlink()
+    unlinked = await _oracle(records_store=store, semantic_layer=layer, enabled=True)._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert [r.metadata["path"] for r in unlinked] == [_EZRI_PATH]  # premise: the index row outlives the file
+    assert [r.metadata["content_chars"] for r in unlinked] == [None]
+```
+REPLACE:
+```python
+    (store.repo_path / _EZRI_PATH).unlink()
+    rows = await layer.search(
+        "introspection gap", types=["records"], limit=5, include_episodes=False,
+        records_scope="ship", reader_id="Ezri", reader_department="medical",
+    )
+    assert [row["metadata"]["path"] for row in rows] == [_EZRI_PATH]  # premise: the index row outlives the file
+    unlinked = await _oracle(records_store=store, semantic_layer=layer, enabled=True)._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert unlinked == []  # round 1: read_entry gives None for a record that is gone, so the hit is not shown
+```
+
+**T6 (F4). C12: a third case and a check on the topic (`:414-418`, `:428-430`).**
+
+SEARCH:
+```python
+        pytest.param(
+            "coil.v2", "[read back: 200 of 1,251 characters of this entry; the rest is not shown here.]", id="coil.v2",
+        ),
+    ],
+)
+```
+REPLACE:
+```python
+        pytest.param(
+            "coil.v2", "[read back: 200 of 1,251 characters of this entry; the rest is not shown here.]", id="coil.v2",
+        ),
+        # Round 1: ".md" inside the name is kept, so the topic is the file's own name, has a dot, and offers no tag.
+        pytest.param(
+            "coil.md-v2", "[read back: 200 of 1,251 characters of this entry; the rest is not shown here.]",
+            id="coil.md-v2",
+        ),
+    ],
+)
+```
+SEARCH:
+```python
+    notebook = result["notebook_content"]
+    assert notebook["snippet"] == COIL[:200]
+```
+REPLACE:
+```python
+    notebook = result["notebook_content"]
+    assert notebook["topic"] == slug  # round 1: the file name less one ".md"
+    assert notebook["snippet"] == COIL[:200]
+```
+
+**T7. New tests C15 to C19, appended after C14 (`:501-502`).**
+
+SEARCH:
+```python
+    assert len(text) <= _MAX_ENTRY_CHARS
+    assert _cap_entry(text) == text
+```
+REPLACE:
+````python
+    assert len(text) <= _MAX_ENTRY_CHARS
+    assert _cap_entry(text) == text
+
+
+async def test_a_semantic_hit_the_reader_may_no_longer_read_is_dropped(store: RecordsStore, layer: Any) -> None:
+    """Round 1 (F1): indexed as ship-readable, then made private while the best-effort index update was lost."""
+    store.set_semantic_indexer(layer)
+    await store.write_notebook(
+        "Ezri", "self-introspection-gap", EZRI, department="medical", classification="ship",
+    )
+    store.set_semantic_indexer(None)  # the index update of the next write is lost (the documented failure mode)
+    await store.write_notebook(
+        "Ezri", "self-introspection-gap", EZRI, department="medical", classification="private",
+    )
+    rows = await layer.search(
+        "introspection gap", types=["records"], limit=5, include_episodes=False,
+        records_scope="ship", reader_id="Wesley", reader_department="science",
+    )
+    assert [row["metadata"]["path"] for row in rows] == [_EZRI_PATH]  # premise: the stale row still admits Wesley
+    assert await store.read_entry(_EZRI_PATH, "Wesley", "science") is None  # premise: the record refuses him now
+
+    oracle = _oracle(records_store=store, semantic_layer=layer, enabled=True)
+    assert await oracle._query_records_semantic(
+        "introspection gap", k=5, reader_id="Wesley", reader_department="science",
+    ) == []
+    # Tier 2's one entry (OracleService.query, which oracle_query and the passive section both use): absent there too.
+    assert await oracle._query_records(
+        "introspection gap", k=3, reader_id="Wesley", reader_department="science",
+    ) == []
+
+    own = await oracle._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert [(r.metadata["path"], r.metadata["content_chars"]) for r in own] == [(_EZRI_PATH, 1251)]  # author reads
+
+    unwired = await _oracle(semantic_layer=layer, enabled=True)._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert [(r.metadata["path"], r.metadata["content_chars"]) for r in unwired] == [(_EZRI_PATH, None)]  # no store
+
+
+async def test_a_stale_short_semantic_row_gets_the_current_total(store: RecordsStore, layer: Any) -> None:
+    """Round 1 (F5): a row indexed at 150 characters, then the record rewritten to 1,251 while the update was lost."""
+    from probos.tools.oracle_query_tool import RECORD_READER_OFFERED_KEY
+
+    store.set_semantic_indexer(layer)
+    await store.write_notebook("Ezri", "b150", B150, department="medical")
+    store.set_semantic_indexer(None)
+    await store.write_notebook("Ezri", "b150", EZRI, department="medical")
+    assert len(B150) == 150 < 200 < 1251 == len(EZRI)  # premise: the row's snippet is short, the record is not
+
+    reads = _ReadCounter(store)
+    semantic = await _oracle(records_store=reads, semantic_layer=layer, enabled=True)._query_records_semantic(
+        "introspection gap", k=5, reader_id="Ezri", reader_department="medical",
+    )
+    assert [(r.metadata["path"], r.content, r.metadata["content_chars"]) for r in semantic] == [
+        (_B150_PATH, B150, 1251),  # the row's text as indexed (not refreshed), and the record's current length
+    ]
+    assert reads.paths == [_B150_PATH]
+
+    oracle_query = OracleQueryTool(
+        oracle=_oracle(records_store=store, semantic_layer=layer, enabled=True, resolver=_resolver()),
+    )
+    searched = await oracle_query.invoke(
+        {"query": "introspection gap", "kind": "records"},
+        {"agent_id": "agent-ezri", RECORD_READER_OFFERED_KEY: True},
+    )
+    assert searched.error is None
+    lines = searched.output.splitlines()
+    marker = _marker_index(lines)
+    assert lines[marker + 1] == f"(record path: {_B150_PATH})"
+    # 150 shown of 1,251: 150 < 1,251, so it is a cut; fusion keeps the semantic payload (150 characters).
+    expected = "[snippet: 150 of 1,251 characters; read the whole record with read_record path=" + _B150_PATH + "]"
+    assert lines[marker + 2] == expected
+
+
+async def test_fusion_keeps_a_body_length_either_axis_counted(store: RecordsStore, layer: Any) -> None:
+    """Round 1 (F6): the payload comes from the semantic axis; its length may come from either axis."""
+    from probos.knowledge.records_store import CONTENT_CHARS_KEY
+
+    def hit(metadata: dict[str, Any]) -> OracleResult:
+        return OracleResult(
+            source_tier="records", content="x" * 200, score=0.5, metadata=metadata, provenance="[ship's records]",
+        )
+
+    for semantic_total, keyword_total, expected in ((None, 1251, 1251), (1251, 1300, 1300), (1251, None, 1251),
+                                                    (None, None, None)):
+        semantic_metadata = {"path": _EZRI_PATH, CONTENT_CHARS_KEY: semantic_total}
+        fused = _fuse_record_results(
+            [hit(semantic_metadata)], [hit({"path": _EZRI_PATH, CONTENT_CHARS_KEY: keyword_total})], k=3,
+        )
+        assert [r.metadata[CONTENT_CHARS_KEY] for r in fused] == [expected], (semantic_total, keyword_total)
+        assert semantic_metadata == {"path": _EZRI_PATH, CONTENT_CHARS_KEY: semantic_total}  # input not changed
+    unkeyed = {"path": _EZRI_PATH}
+    assert _fuse_record_results([hit(unkeyed)], [hit({"path": _EZRI_PATH})], k=3)[0].metadata is unkeyed
+
+    store.set_semantic_indexer(layer)
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    failing = _ReadCounter(store, error=OSError("the record cannot be read"))
+    results = await _oracle(records_store=failing, semantic_layer=layer, enabled=True)._query_records(
+        "introspection gap", k=3, reader_id="Ezri", reader_department="medical",
+    )
+    assert [(r.metadata["path"], r.metadata["content_chars"]) for r in results] == [(_EZRI_PATH, 1251)]
+    assert failing.paths == [_EZRI_PATH]  # the semantic read raised; the keyword axis counted 1,251
+
+
+async def test_a_read_record_withheld_from_the_first_offer_is_not_named(
+    store: RecordsStore, permissions: ToolPermissionStore,
+) -> None:
+    """Round 1 (F2): with AD-1189 on, read_record is registered and permitted but withheld behind load_tools."""
+    await store.write_notebook("Ezri", "self-introspection-gap", EZRI, department="medical")
+    tool_registry = ToolRegistry()
+    tool_registry.set_permission_store(permissions)
+    _register_oracle_query_tool(
+        tool_registry=tool_registry, enabled=True, oracle=_oracle(records_store=store, resolver=_resolver()),
+    )
+    _register_read_record_tool(
+        tool_registry=tool_registry, enabled=True, records_store=store, registry=_agents(), ontology=_ontology(),
+    )
+    # AD-1189's large probe: withholding it shrinks the offer whatever the two real definitions weigh, so it arms.
+    tool_registry.register(_HeavyTool())
+    runtime = _agentic_runtime(tool_registry=tool_registry, permission_store=permissions)
+    runtime.config.agentic_tools.deferred_tool_schema_threshold_bytes = 1  # every deferrable definition is withheld
+    llm = _StepLLM([
+        [ToolCallRequest(name="load_tools", arguments={"names": ["oracle_query"]}, id="load-oracle")],
+        [ToolCallRequest(
+            name="oracle_query", arguments={"query": "introspection gap", "kind": "records"}, id="oracle-call",
+        )],
+        "commons consulted",
+    ])
+
+    outcome = await WorkItemAgenticExecutor(llm_client=llm).run(
+        agent_id="agent-ezri",
+        instructions="Look up your note before answering.",
+        task_text="What did you write about the introspection gap?",
+        runtime=runtime,
+        department="medical",
+        rank="ensign",
+        max_iterations=4,
+        tier="standard",
+    )
+
+    first = {tool["function"]["name"] for tool in llm.requests[0].tools}
+    assert "load_tools" in first and not first & {"oracle_query", "read_record"}, first  # premise: both withheld
+    second = {tool["function"]["name"] for tool in llm.requests[1].tools}
+    assert "oracle_query" in second and "read_record" not in second, second  # premise: only oracle_query loaded
+    assert len(llm.requests) == 3
+    assert EXPECTED_PLAIN in llm.requests[2].prompt
+    assert "read_record path=" not in llm.requests[2].prompt
+    assert outcome.final_text == "commons consulted"
+
+
+def test_the_notice_names_read_record_only_for_a_path_read_record_accepts() -> None:
+    """Round 1 (F3): S1's path line prints any printable path of up to 256 characters; read_record refuses more."""
+    from probos.knowledge.records_store import CONTENT_CHARS_KEY
+    from probos.tools.oracle_query_tool import _entry_text
+
+    refused = [
+        "notebooks/Ezri/.handover.md",  # a part that starts with a dot (a real notebook on the vessel)
+        "_archived/notebooks/Ezri/x.md",
+        "notebooks/Ezri/x.txt",
+        "notebooks//x.md",
+        "notebooks/Ezri/a:b.md",
+        "notebooks\\Ezri\\x.md",
+        " notebooks/Ezri/x.md",  # read_record strips it, so the notice would print a string it does not read
+    ]
+    for path in refused:
+        envelope = _envelope("records", "x" * 200, {"path": path, CONTENT_CHARS_KEY: 1251})
+        assert _entry_text(envelope, record_reader=True).split("\n") == [
+            envelope.tag.format_inline(), f"(record path: {path})", EXPECTED_PLAIN, "x" * 200,
+        ], path
+
+    from probos.tools.read_record_tool import record_path_accepted
+
+    accepted = ["notebooks/Ezri/x.md", _EZRI_PATH, LONGEST]
+    assert [path for path in accepted if not record_path_accepted(path)] == []
+    assert [path for path in refused if record_path_accepted(path)] == []
+    assert not record_path_accepted(None) and not record_path_accepted("") and not record_path_accepted(TOO_LONG)
+    module = _read_record_module()
+    for path in [*accepted, *refused, TOO_LONG]:
+        assert record_path_accepted(path) is (module._record_path(path) == path), path  # read_record's own rule
+````
+
+**T8 (F9). `tests/test_ad1294_read_provenance_rendering.py` (`:99-100`, `:105`).**
+
+SEARCH:
+```python
+    ``__new__`` bypasses a constructor that needs the whole runtime; the three
+    attributes below are the only ones the paths under test read.
+```
+REPLACE:
+```python
+    ``__new__`` sets only the three attributes below, the only ones the paths
+    under test read (``OracleService()`` itself takes no required argument).
+```
+SEARCH:
+```python
+    svc._records_store = None  # BF-1015 S2: the semantic conversion passes the store to _semantic_body_chars before it decides to count
+```
+REPLACE:
+```python
+    svc._records_store = None  # BF-1015 S2: no store, so the semantic conversion reads nothing and keeps each hit
+```
+
+### 10.3 Rows of 8.1 that change, new rows, and B1
+
+| # | Change | Fails on `aa5199fb` because | Fails on `a59f5781` |
+|---|---|---|---|
+| C5 | `read_entry` is called once per hit: the paths are `{_EZRI_PATH, _B150_PATH}`. The totals stay 1251 and 150 (both now from the read). | Only the long hit is read: `[_EZRI_PATH]`. | No `content_chars` (unchanged). |
+| C6 (ii) | With the file unlinked, the index row is still in `layer.search` (premise), and `_query_records_semantic` returns `[]`. (i) and (iii) are unchanged. | The hit is kept with `None`. | The hit is kept, so `[]` fails. |
+| C12 | Third case `coil.md-v2`: notice `[read back: 200 of 1,251 characters of this entry; the rest is not shown here.]`. Every case also asserts `topic == slug`. | The topic is `coil-v2`, so the notice offers `[READ_NOTEBOOK coil-v2]`. | No `cut_notice` key. |
+| C15 | F1, as in T7. Wesley's semantic and fused results are `[]`. Ezri's is `[(_EZRI_PATH, 1251)]`. With no store: `[(_EZRI_PATH, None)]`. | The refused hit is kept: `[hit]`. | The stale hit is shown. |
+| C16 | F5. The semantic result is `(_B150_PATH, B150, 1251)`, and `read_entry` is called once. The rendered notice is `[snippet: 150 of 1,251 characters; ... path=notebooks/Ezri/b150.md]`. | The total is 150 with no read, so there is no notice. | No key. |
+| C17 | F6. The fused totals are 1251, 1300, 1251 and None for the four cases, and the input metadata is not changed. With no count on either axis, the payload is passed on as the same object. The chain with a raising semantic read gives `(_EZRI_PATH, 1251)`. | Fusion keeps the semantic `None` and 1251. | `ImportError` on `CONTENT_CHARS_KEY`. |
+| C18 | F2. The first offer shows `load_tools` without `oracle_query` or `read_record`. After the load, `oracle_query` is shown and `read_record` still is not. The third prompt holds `EXPECTED_PLAIN` and not `read_record path=`. | The key comes from `tool_ids`, so the notice names `read_record`. | There is no notice. |
+| C19 | F3. Each of the 7 refused shapes renders `[marker, path line, EXPECTED_PLAIN, content]`. The predicate equals `read_record`'s `_record_path(p) == p` on all 11 paths. | The notice names `read_record` for `.handover.md` (the first refused path). | `TypeError`: `_entry_text` has no `record_reader`. |
+
+**B1 after the repair.** The file has 19 test functions and 24 cases:
+- C8 has 2 cases, C11 has 3 and C12 has 3.
+- On `a59f5781`, 23 of the 24 cases fail and C4 passes.
+- On `aa5199fb`, C5, C6, C12 (`coil.md-v2`), C15, C16, C17, C18 and C19 fail. Every other case passes.
+
+### 10.4 Mutation table changes
+
+Rows that change:
+
+| M | Mutant | Killed by |
+|---|---|---|
+| M4 (replaced) | `_semantic_hit_body` returns `(True, None)` with no read | C5 (totals), C16 |
+| M5 (replaced) | The short-snippet shortcut is restored in the conversion (a snippet under 200 gives its own length, no read) | C5 (read count), C16 |
+| M6 (target moved) | `_semantic_hit_body` loses its `try` | C6 (i) |
+| M9 (killer added) | The executor sets the key `True` | C8 (False), C18 |
+| M21 | A None read keeps the hit (`return True, None`) | C15, C6 (ii) |
+| M22 | A raised read drops the hit | C6 (i) |
+| M23 | No store drops every hit | C15 (no-store case) |
+| M24 | Fusion passes `source.metadata` as it is (ignores `known_chars`) | C17 |
+| M25 | The semantic count wins (`known_chars.setdefault`) | C17 (1251, 1300) |
+| M26 | Fusion writes the count into the input metadata in place | C17 (input not changed) |
+| M27 | The executor key is `"read_record" in tool_ids` | C18 |
+| M28 | `_cut_notice` drops `record_path_accepted` (`and path`) | C19 |
+| M29 | `record_path_accepted` returns `_record_path(raw) is not None` | C19 (the leading-space path) |
+| M30 | The pull's topic uses `.replace(".md", "")` | C12 (`coil.md-v2`) |
+
+**Campaign of record.** Record the base sha and the sha256 of 8 source files: the 7 of Section 8 plus `tools/read_record_tool.py`.
+- Rerun every mutant whose file changed in this repair:
+  - `oracle_service.py`: M4, M5, M6, M11, M12, M21 to M26;
+  - `oracle_query_tool.py`: M7, M8, M10, M28;
+  - `agentic_dispatch.py`: M9, M27;
+  - `proactive.py`: M13 to M15, M17, M18, M30;
+  - `read_record_tool.py`: M29.
+- `records_store.py`, `semantic.py` and `cognitive_agent.py` do not change, so M1 to M3, M16, M19 and M20 keep their earlier result.
+
+### 10.5 Census for the drop rule (by search)
+
+- **Only `None` from `read_entry` drops a hit.**
+  - A fake store without `read_entry` keeps the hit: the `AttributeError` is caught, a WARNING is logged and the total is None. That covers `tests/test_ad1139_oracle_query_tool.py:132-155` (`_FakeRecordsStore`, used at `:536-565`), whose assertions still hold.
+  - A `MagicMock` store raises `TypeError` on `await` and keeps the hit.
+  - An `AsyncMock` store returns a `MagicMock`, which keeps the hit with no total.
+- **Semantic rows with no file behind them:**
+  - `test_ad1138_records_semantic_index.py:568-585` (`_Layer`, `reports/a.md`, which does not exist): the hit is now dropped. The test asserts only the captured kwargs, so it still passes.
+  - The `__new__` double at `test_ad1294...:96-106` has no store, so it keeps its hits.
+  - `test_bf679`, `test_ad1138` (`:471-516`), `test_ad1140:1333-1357` and `tests/ablation/sigma_rig.py:327-359` write real files through the store. Their readers pass `read_entry`, because the search filter is never looser than it.
+- **Fusion:** the hand-built results in `test_bf684_records_index_coverage.py:189-268` carry no `content_chars`, so their metadata passes through unchanged.
+- **SRP layout:** S2 still adds no method to any class (`test_ad1324_srp_layout.py`); `record_path_accepted` is module level.
+
+### 10.6 Trackers
+
+**PROGRESS.md (substring replacements; each matches once).**
+- `the Oracle's semantic path counts a short snippet and reads a long hit once as the same reader.` becomes `the Oracle's semantic path reads each hit once as the same reader, shows a hit only if that reader may read the record now, and fusion keeps a length either axis counted.`
+- `naming read_record only when the run offers it;` becomes `naming read_record only when the run's first offer shows it and read_record accepts the path;`
+- `- **Recorded limits.** A semantic hit whose record cannot be read shows "may be longer" with no total.` becomes `- **Recorded limits.** A semantic hit whose read raises shows "may be longer" unless the keyword axis counted the record. A hit the reader may no longer read, or whose record is gone, is not shown; this also ends an exposure older than S2 (a stale index row, left by a failed best-effort index update, showed text the record now refuses). A stale row's text is shown as indexed, with the record's current total.`
+- `has 14 test functions (18 cases)` becomes `has 19 test functions (24 cases)`.
+- `17 of the 18 cases fail` becomes `23 of the 24 cases fail`.
+
+**DECISIONS.md.**
+- **Line 16** (the whole bullet) becomes:
+
+  `- *Total and access at query time.* No index field and no re-index: each semantic hit is read once with read_entry as the same reader (at most k reads a query). None (refused now, or gone) drops the hit, because the index row can be stale after a failed best-effort update, and this ends an exposure older than S2. A raised read keeps the hit with no total ("may be longer"). Fusion keeps a length either axis counted, the keyword one when both did. A stale row's text is not refreshed. Round 1 of review replaced the first rule (a snippet under 200 is the whole body, with no read), which trusted a stale row and discarded a refusal.`
+- **Line 17**: `The executor sets \`read_record_offered\` from the final offer;` becomes `The executor sets \`read_record_offered\` from the names the first offer shows (\`offered_names\`, after AD-1189 deferral), and the notice names the tool only for a path read_record's own shape check accepts (\`record_path_accepted\`);`.
+- **After line 18** (`- *Fix 3.* ...`), add:
+
+  `- *Pull topic (round 1).* The self-monitoring pull's topic is the file name less one ".md" (removesuffix), so a [READ_NOTEBOOK] tag it offers queues a read of that same file.`
+
+After the edits, run `scripts/gen_ad_ledger.py` again as in Section 9. The expected diff is unchanged.
+
+### 10.7 Builder commands (in addition to 8.4)
+
+- **Focused list:** add `tests/test_ad1189_deferred_tool_schemas.py` (its helpers are now imported) and `tests/test_bf684_records_index_coverage.py` (fusion).
+- **Architecture check:** run `d:/ProbOS/.venv/Scripts/python.exe scripts/check_architecture_principles.py`. It must still report `layer-import=0`.
+- **Imports:** the import line of 8.4 also imports `probos.tools.read_record_tool`.
+- **No commit:** the orchestrator commits.
+
+### 10.8 Follow-ups (one consolidated issue at the end of the wave; not repaired here)
+
+1. **F7 (P2, injected only).**
+   - Defect: a records `OracleResult` built by a caller with an exactly 200-character content and no `content_chars` key gets the "may be longer" notice in both renderers.
+   - Reach: none in production. Both conversions always set the key (`oracle_service.py:1162`, `:1218`), and fusion passes their metadata on.
+   - Smallest repair: in `_cut_notice` and in the passive line, treat a missing key as "not a search result" and show no notice. Only an explicit None means unknown.
+2. **F8 (P2, injected only, older than S2).**
+   - Defect: `query_formatted` raises `TypeError` at `", ".join(meta_parts)` (`oracle_service.py:830-832`) when `metadata["path"]` is not a str.
+   - Reach: none in production. The keyword rows and the index metadata always hold str paths.
+   - Smallest repair: append the path at `:831` only when `type(path) is str`.
+3. **(P3)** `knowledge/notebook_quality.py:98, :230` uses the same `.replace(".md", "")` topic fallback. It is not in S2's chain (no tag is offered from it). The repair is `.removesuffix(".md")`.
+4. **(P3, older than S2)**
+   - Defect: a stale but still readable semantic row shows its old text, as indexed. S2 now states the current total, so the cut is visible.
+   - Smallest repair: replace the payload with `content[:SEARCH_SNIPPET_CHARS]` from the read (E5 already holds it). This changes every semantic payload, so it needs its own review.
+
+### 10.9 What this repair does not change
+
+- The notice wording, `snippet_cut_text`, `RECORD_READER_OFFERED_KEY`'s name, the 4,000 bound and S1's path line (it still prints every printable path of up to 256 characters).
+- `read_record`'s behaviour: it gains a public predicate only.
+- The semantic index rows, and the ranking and order of fusion.
+
+### Verified Against Codebase (2026-12-06, `aa5199fb`)
+
+```
+oracle_service.py:23-27    import block with SEARCH_SNIPPET_CHARS (only other use :277, removed by E5)
+oracle_service.py:218-220  by_path / best_score / rankings
+oracle_service.py:235-236  by_path.setdefault(path, result) / rankings.append(ranking)
+oracle_service.py:243-249  fused.append(OracleResult(... metadata=source.metadata ...))
+oracle_service.py:260-290  async def _semantic_body_chars(...)
+oracle_service.py:702      if self._records_store and "records" in active_tiers:
+oracle_service.py:1195     records_scope=_RECORDS_QUERY_SCOPE  (the only records_scope= in src/)
+oracle_service.py:1204-1209 body_chars = await _semantic_body_chars(...)
+records_store.py:1529-1555 read_entry: None when the file is missing (:1531) or denied (:1550, :1552)
+semantic.py:522-523        records dropped when records_scope is None
+agentic_dispatch.py:3906   offered_names: set[str] = set()
+agentic_dispatch.py:3985-3988 offered_names.add(_offered) after dedupe and present()
+agentic_dispatch.py:4251-4252 RECORD_READER_OFFERED_KEY: "read_record" in tool_ids,
+tool_manifest.py:217-222   a withheld name not visible goes to loadable, not shown
+registry.py:324-326        no default_permissions matrix -> READ for all ranks
+read_record_tool.py:100-114 _record_path; :112-114 the SEARCH anchor of E8
+oracle_query_tool.py:48-49, :144-145, :172, :182-183  E9 anchors
+proactive.py:3031          .split("/")[-1].replace(".md", "")
+tests/test_ad1189_deferred_tool_schemas.py:113 _HeavyTool; :220 _ScriptedLLM(script)
+tool_manifest.py:370       load_tools takes "names"
+```
