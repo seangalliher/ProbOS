@@ -827,19 +827,27 @@ class BridgeAlertService:
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
         """BF-1017 S3 (#1909): keep or undo the standing record that ``check_divergence`` wrote for ``alert``.
 
-        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned: the thread the alert went into, or None
-        when nothing was posted. Posted: the record keeps the thread, and the key's next update goes into it. Not
-        posted: if the raise's record is still the key's record, the record it replaced comes back unchanged, or the
-        key loses its record when there was none, and the next detection past the cooldown is judged against that.
-        An alert without an entry here (not raised by ``check_divergence``, or reported before) changes nothing.
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned: the thread the alert went into, the empty
+        string for a post whose thread id could not be read, or None when nothing was posted. A string: the raise's
+        record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
+        replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
+        record is still the key's record, the record it replaced is put back unchanged, or the key's record is
+        deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
+        when ``_should_emit`` passes that detection (no AD-580 suppression, and ``cooldown_seconds`` since the
+        latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
+        before) changes nothing. No clock is read.
         """
         entry = self._divergence_in_flight.pop(alert.id, None)
         if entry is None:
             return
         raised, replaced = entry
         if thread_id is not None:
-            raised.thread_id = thread_id
+            raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
             return
+        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
+        for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):
+            if predecessor is raised:
+                self._divergence_in_flight[other_id] = (pending, replaced)
         if self._divergence_standing.get(alert.dedup_key) is not raised:
             return  # resolve_alert dropped it, or a later raise replaced it, while the post was awaited
         if replaced is None:

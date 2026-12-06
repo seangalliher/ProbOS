@@ -4146,7 +4146,7 @@ class ProactiveCognitiveLoop:
             thread_id: str | None = None
             try:
                 thread_id = await rt.ward_room_router.post_bridge_alert(alert)
-            except Exception:  # BF-1017 S3: log and degrade; None undoes the record, and a later detection asks again
+            except Exception:  # BF-1017 S3: log and degrade; record_divergence_post then gets None (D6)
                 logger.warning("AD-554: Divergence bridge alert delivery failed", exc_info=True)
             rt.bridge_alerts.record_divergence_post(alert, thread_id)
 

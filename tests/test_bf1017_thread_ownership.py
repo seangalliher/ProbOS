@@ -3,7 +3,7 @@
 ``check_divergence`` writes the standing record at a raise and gives an update the thread of the record it
 replaces. ``WardRoomRouter.post_bridge_alert`` posts a new alert as a thread and an update as a post in its thread,
 and returns the thread's id. ``record_divergence_post`` keeps the record with that thread or, when nothing was
-posted, puts back the record the raise replaced.
+posted and the raise's record is still the key's record, puts back the record the raise replaced.
 """
 
 from __future__ import annotations
@@ -276,6 +276,31 @@ async def test_router_a_thread_stored_before_create_thread_raised_returns_its_id
     assert (len(notified), len(event_log.rows)) == (1, 1)
 
 
+@pytest.mark.parametrize("returned", [None, SimpleNamespace()], ids=["none", "no_id"])
+async def test_router_a_created_thread_without_a_readable_id_counts_as_posted_with_no_thread(
+    returned: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ward_room = _WardRoom()
+    create_thread = ward_room.create_thread
+
+    async def _returns_no_id(**kwargs: Any) -> Any:
+        await create_thread(**kwargs)
+        return returned
+
+    monkeypatch.setattr(ward_room, "create_thread", _returns_no_id)
+    router, event_log, notified = _router(ward_room)
+    caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
+
+    assert await router.post_bridge_alert(_alert()) == ""
+    assert await router.deliver_bridge_alert(_alert()) is True
+
+    assert (len(ward_room.threads), ward_room.posts) == (2, [])
+    assert (len(notified), len(event_log.rows)) == (2, 2)
+    assert any(
+        r.name == "probos.ward_room_router" and "no readable thread id" in r.getMessage() for r in caplog.records
+    )
+
+
 # ---------------------------------------------------------------- the service
 
 
@@ -372,6 +397,57 @@ def test_service_a_report_for_an_alert_without_an_entry_changes_nothing() -> Non
     assert update.thread_id == "thread-1"
 
 
+def test_service_a_post_reported_with_an_empty_thread_id_keeps_the_record_without_a_thread() -> None:
+    clock = _Clock()
+    service = _service(clock)
+    service.record_divergence_post(_raise(service, _ak(0.13)), "")
+    clock.advance(10.0)
+    assert service.check_divergence(_ak(0.13)) == []
+    clock.advance(10.0)
+
+    update = _raise(service, _ak(0.40))
+
+    assert (update.thread_id, update.detail.endswith(UPDATE_FROM_013)) == (None, True)
+
+
+@pytest.mark.parametrize("order", ["earlier_first", "later_first"])
+def test_service_two_unposted_updates_put_back_the_posted_record_in_either_report_order(order: str) -> None:
+    clock = _Clock()
+    service = _service(clock)
+    service.record_divergence_post(_raise(service, _ak(0.13)), "thread-1")
+    clock.advance(10.0)
+    earlier = _raise(service, _ak(0.40))
+    clock.advance(10.0)
+    later = _raise(service, _ak(0.70))
+    for update in [earlier, later] if order == "earlier_first" else [later, earlier]:
+        service.record_divergence_post(update, None)
+    clock.advance(10.0)
+
+    retry = _raise(service, _ak(0.40))
+
+    assert (retry.thread_id, retry.detail.endswith(UPDATE_FROM_013)) == ("thread-1", True)
+
+
+@pytest.mark.parametrize("first_report", ["thread-1", None], ids=["first_posted", "first_not_posted"])
+def test_service_an_unposted_update_raised_while_the_first_post_waits_follows_the_first_report(
+    first_report: str | None,
+) -> None:
+    clock = _Clock()
+    service = _service(clock)
+    first = _raise(service, _ak(0.13))
+    clock.advance(10.0)
+    update = _raise(service, _ak(0.40))
+    assert update.thread_id is None  # D9: the first raise's record had no thread yet
+    service.record_divergence_post(first, first_report)
+    service.record_divergence_post(update, None)
+    clock.advance(10.0)
+
+    retry = _raise(service, _ak(0.40))
+
+    expected = ("thread-1", True) if first_report else (None, False)
+    assert (retry.thread_id, "[update" in retry.detail) == expected
+
+
 def test_service_thread_id_is_the_last_field_of_bridge_alert() -> None:
     last = dataclasses.fields(BridgeAlert)[-1]
     assert (last.name, last.default) == ("thread_id", None)
@@ -397,7 +473,7 @@ async def test_loop_an_update_is_a_post_in_the_first_thread(tmp_path: Path) -> N
         assert (len(notified), len(event_log.rows)) == (2, 2)
 
 
-async def test_loop_a_post_that_failed_goes_out_past_the_cooldown(
+async def test_loop_after_a_failed_first_post_an_unmuted_detection_past_the_cooldown_opens_the_advisory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with _real_ward_room(tmp_path) as ward_room:
@@ -451,7 +527,7 @@ async def test_loop_a_locked_thread_moves_the_advisory_to_a_new_thread(tmp_path:
         assert (len(notified), len(event_log.rows)) == (3, 3)
 
 
-async def test_loop_a_detection_while_the_first_post_is_awaited_opens_no_second_thread() -> None:
+async def test_loop_a_repeat_that_the_standing_rule_holds_while_the_first_post_is_awaited_opens_no_thread() -> None:
     clock = _Clock()
     ward_room = _WardRoom()
     ward_room.thread_entered, ward_room.thread_gate = asyncio.Event(), asyncio.Event()

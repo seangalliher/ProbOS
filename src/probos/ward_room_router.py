@@ -1219,8 +1219,10 @@ class WardRoomRouter:
         its checks, so a raise there can leave the thread stored, and a stored thread counts as posted.
 
         BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, posted into that thread
-        (``_post_bridge_alert_update``). When the thread refuses the post, the update opens a new thread, and the
-        new thread's id is returned.
+        (``_post_bridge_alert_update``). When the thread refuses the post, ``create_thread`` is called for the update,
+        and its outcome is returned as for a new alert. A ``create_thread`` that returns no string ``id`` (None, or an
+        object without one) is logged at WARNING and counts as posted: the notification and the audit row follow, and
+        the empty string is returned, which ``deliver_bridge_alert`` reports as True and which names no thread.
         """
         from probos.bridge_alerts import AlertSeverity
 
@@ -1268,7 +1270,13 @@ class WardRoomRouter:
                     e,
                 )
             else:
-                thread_id = thread.id
+                thread_id = getattr(thread, "id", None)  # BF-1017 S3 r1: an injected Ward Room may return no thread
+                if not isinstance(thread_id, str) or not thread_id:
+                    logger.warning(
+                        "Bridge alert %s: create_thread returned no readable thread id; counted as posted",
+                        alert.alert_type,
+                    )
+                    thread_id = ""
 
         # Captain notification for advisory/alert severity
         if alert.severity in (AlertSeverity.ADVISORY, AlertSeverity.ALERT):
@@ -1302,8 +1310,10 @@ class WardRoomRouter:
         ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
         guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
         thread is one in the channel by the Captain's id, with this title, created at or after ``since``; BF-1017 S3
-        takes the first such thread that ``list_threads`` returns. A lookup that raises counts as not stored, and
-        the caller asks again, as it did before this check.
+        takes the first such thread that ``list_threads`` returns. Every divergence advisory has one title, so when
+        this call stored no thread, another advisory's thread created since ``since`` is returned as this alert's
+        (a recorded S3 limit). A lookup that raises counts as not stored, and the caller asks again, as it did
+        before this check.
         """
         try:
             threads = await self._ward_room.list_threads(channel_id)
@@ -1320,12 +1330,15 @@ class WardRoomRouter:
         ``MessageStore.create_post`` raises ``ValueError`` before its commit (no Ward Room, a missing or locked
         thread, a restricted author), and its event and checks after the commit can raise too. The Captain's posts
         in the thread are counted before the post and again after a raise: a higher count is "posted". Otherwise a
-        ``ValueError`` is "refused", and the caller opens a new thread; another error is "failed", as is a count
-        that raises, and the caller posts nothing.
+        ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed", as is a count
+        that raises, and the caller returns None. A second count that raises leaves the post's outcome unknown and
+        returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a recorded S3
+        limit: the producer's next raise against the restored record calls ``create_post`` into this thread again,
+        also when this post was committed).
         """
         try:
             before = await self._ward_room.count_posts_by_author(thread_id, "captain")
-        except Exception:  # log and degrade: nothing is posted; the producer asks again
+        except Exception:  # log and degrade: create_post is not called, and "failed" is returned
             logger.warning("Bridge alert update: the posts of thread %s could not be counted", thread_id, exc_info=True)
             return "failed"
         try:
@@ -1338,16 +1351,18 @@ class WardRoomRouter:
         except Exception as e:
             try:
                 stored = await self._ward_room.count_posts_by_author(thread_id, "captain") > before
-            except Exception:  # log and degrade: not stored is the answer the producer can retry
+            except Exception:  # log and degrade: the outcome is unknown; "failed", as BF-1009's lookup returns None
                 logger.warning(
-                    "Bridge alert update: thread %s could not be counted after a failed post", thread_id, exc_info=True
+                    "Bridge alert update: thread %s not counted after create_post raised; the post may be stored",
+                    thread_id,
+                    exc_info=True,
                 )
                 return "failed"
             if stored:
                 logger.warning("Bridge alert update: the post is stored, but create_post raised after its commit: %s", e)
                 return "posted"
             if isinstance(e, ValueError):
-                logger.info("Bridge alert update: thread %s refused the post (%s); a new thread follows", thread_id, e)
+                logger.info("Bridge alert update: thread %s refused the post (%s); create_thread follows", thread_id, e)
                 return "refused"
             logger.warning("Bridge alert update into thread %s failed: %s", thread_id, e)
             return "failed"
