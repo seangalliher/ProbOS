@@ -21,6 +21,7 @@ from probos.cognitive.sub_task import (
     SubTaskResult,
     SubTaskSpec,
     SubTaskType,
+    decided_actions,
     resolve_chain_priority,
 )
 from probos.cognitive.sub_tasks import AD646B_DEDICATED_KEYS
@@ -41,18 +42,16 @@ def _should_short_circuit(prior_results: list[SubTaskResult], context: dict | No
     # BF-186 + BF-187: Social obligation overrides SILENT
     if context and (context.get("_from_captain") or context.get("_was_mentioned") or context.get("_is_dm")):
         return False
+    # AD-643a: intended_actions silence, read once from the decision the routing records (BF-1016):
+    # a later ANALYZE's decision outranks an earlier ANALYZE's silence.
+    if decided_actions(prior_results) == ["silent"]:
+        return True
     for pr in reversed(prior_results):
         if pr.sub_task_type == SubTaskType.ANALYZE and pr.success and pr.result:
             r = pr.result
             if r.get("contribution_assessment") == "SILENT":
                 return True
             if r.get("should_respond") is False:
-                return True
-            # AD-643a: Also check intended_actions
-            actions = r.get("intended_actions")
-            if isinstance(actions, list) and actions == ["silent"]:
-                return True
-            if isinstance(actions, str) and actions.strip().lower() == "silent":
                 return True
     return False
 
@@ -144,9 +143,7 @@ def _build_ward_room_compose_prompt(
     system_prompt = _inject_skills(system_prompt, context)
 
     # AD-653: "Speak freely" — trust-gated register override for thread responses
-    analysis = _get_analysis_result(prior_results)
-    intended = analysis.get("intended_actions", [])
-    if isinstance(intended, list) and "speak_freely" in intended:
+    if "speak_freely" in decided_actions(prior_results):  # BF-1016: the list the routing records
         _trust = context.get("_trust_score", 0.5)
         _emit = context.get("_emit_event_fn")
         _agent_id = context.get("_agent_id", "")
@@ -289,9 +286,8 @@ def _build_proactive_compose_prompt(
         )
 
     # AD-651a: Billet instruction — inject proposal format when analyze requests it
-    analysis = _get_analysis_result(prior_results)
-    intended = analysis.get("intended_actions", [])
-    if isinstance(intended, list) and "proposal" in intended:
+    intended = decided_actions(prior_results)  # BF-1016: the list the routing records
+    if "proposal" in intended:
         system_prompt += (
             "\n\n**You decided to file an improvement proposal.** Use this exact format "
             "as a SEPARATE block AFTER your observation text:\n"
@@ -309,7 +305,7 @@ def _build_proactive_compose_prompt(
         )
 
     # AD-653: "Speak freely" — trust-gated register override
-    if isinstance(intended, list) and "speak_freely" in intended:
+    if "speak_freely" in intended:
         _trust = context.get("_trust_score", 0.5)
         _emit = context.get("_emit_event_fn")
         _agent_id = context.get("_agent_id", "")
