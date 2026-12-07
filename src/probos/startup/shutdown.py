@@ -2012,6 +2012,14 @@ async def shutdown(
             await drift_sched.stop()
         runtime._drift_scheduler = None
 
+    # AD-628i: stop the drill calendar's store: the queued change-record rows are committed, then the
+    # handle is released. The calendar and LIMDU keep their in-memory drills.
+    _drill_calendar_store = getattr(runtime, "drill_calendar_store", None)
+    if _drill_calendar_store is not None:
+        with steps("drill calendar store stop", _drill_calendar_store):
+            await _drill_calendar_store.stop()
+        runtime.drill_calendar_store = None
+
     # Stop Qualification Store (AD-566a)
     qual_store = getattr(runtime, "_qualification_store", None)
     if qual_store is not None:

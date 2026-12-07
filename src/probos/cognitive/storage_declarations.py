@@ -287,4 +287,29 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "does. Never read by default recall."
         ),
     ),
+    StoreDeclaration(
+        id="cognitive.drill-calendar",
+        title="Drill calendar change record (AD-628i)",
+        owner_module="probos.cognitive.drill_calendar_store",
+        owner_symbol="DrillCalendarStore",
+        canonical_path="drill_calendar.db",
+        criticality=StoreCriticality.FEATURE_GATED,
+        lifecycle_owner="probos.runtime.ProbOSRuntime.start",
+        retention=StoreRetention.UNBOUNDED,
+        backup="included",
+        restore="point-in-time",
+        retention_note=(
+            "Append-only by design: one drill_event row per change (a drill scheduled, executed or "
+            "marked missed), each holding the drill's whole state, its actor and both clocks. The rows "
+            "are the status history, so the module holds no UPDATE and no DELETE FROM. Growth is one "
+            "small row per change; LIMDU schedules at most one drill per regressed skill per "
+            "recommendation."
+        ),
+        notes=(
+            "Built only when the skill service and the qualification harness exist. Started by "
+            "DrillCalendar.load() in ProbOSRuntime.start and stopped by shutdown() (step 'drill "
+            "calendar store stop'). Schema version in PRAGMA user_version; a file this code cannot "
+            "read is never written. Reset tier 2 removes it; a soft reset keeps it."
+        ),
+    ),
 )

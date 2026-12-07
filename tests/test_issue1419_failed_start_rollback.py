@@ -1197,6 +1197,7 @@ _STOPPED_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("_counselor_profile_store", "counselor profile store stop"),
     ("_procedure_store", "procedure store stop"),
     ("_drift_scheduler", "drift scheduler stop"),
+    ("drill_calendar_store", "drill calendar store stop"),  # AD-628i: its queued rows, then its handle
     ("_qualification_store", "qualification store stop"),
     ("_retrieval_practice_engine", "retrieval practice engine stop"),
     ("_activation_tracker", "activation tracker stop"),
