@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-628i S1 -- the drill calendar persists in its own append-only store and measures due times in vessel-active time (2026-12-07, #1928)
+
+- **Owner.** `DrillCalendar` (`cognitive/drill_calendar.py`) stays the domain owner; its AD-628d API is kept, with keyword-only additions. The new `DrillCalendarStore` (`cognitive/drill_calendar_store.py`) owns the file and its lifecycle. The runtime holds both (`runtime.drill_calendar`, `runtime.drill_calendar_store`), so the store's connection sits one attribute deep, where BF-882's last-resort release reaches it when its stop fails in a startup rollback.
+- **Due time.** Stored: `scheduled_at` (wall, as LIMDU passes it) and `created_at` (wall time of the schedule call). Rule: due when vessel-active time since `created_at` reaches `scheduled_at - created_at`. Rejected: an active timestamp fixed at schedule time, which is wrong when a drill scheduled with no clock is later read with one; wall time alone, which counts a stasis. Both stored values are wall-clock, as BF-1018 requires, and with an empty ledger the rule is the AD-628d one.
+- **Stasis state.** None. With due times in vessel-active time a drill cannot come due during a stasis, so the crew's proposed `excused_stasis` reduces to "not due yet". A drill already overdue before the stop is still overdue at resume, and S2 decides it. S2's readiness report counts the drills whose wall `scheduled_at` fell inside a recorded stasis from the clock's ledger, with no state of its own.
+- **Missing file.** Read as a first boot (a new, empty, intact store). It cannot be told apart from a deleted file without a second record; a tier 2 reset deletes it on purpose. Recorded as a limit.
+- **Integrity.** Schema version and `PRAGMA quick_check`, both checked before any write, and a replay check: each drill's first row is its schedule and no drill is scheduled twice (also a unique index). No hash chain: the only writers that could edit the file by hand are same-user processes outside ProbOS.
+- **Split.** S1 writes every column it creates. S2 adds its notices and miss counts in schema version 2 (a new table, migrated in `start()`); S3 only reads.
+
 ### BF-1018 -- memory ages on vessel-active time: a stasis ledger, converted at read time (2026-12-07, #1927)
 
 - **Decision.** Option (c) of #1927: one vessel-active clock, `probos.substrate.vessel_clock.VesselClock` (Substrate, so every layer may use it), shared by every consumer of elapsed time. It keeps an append-only ledger of stasis intervals and converts wall timestamps only when an age is computed. Option (a), subtracting intervals inside each consumer, is the same arithmetic with no owner, and AD-628i, BF-1019 and AD-1378 need it too. Option (b), shifting stored access and creation times at resume, rewrites the access log and every episode's metadata on each boot, has to be idempotent across a crash in the middle of the shift, and leaves stored times wrong for display and audit.
