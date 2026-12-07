@@ -2822,7 +2822,8 @@ RESET_TIERS = {
         "name": "Maiden Voyage",
         "flag": "--full",
         "description": "Institutional knowledge — organizational memory lost",
-        "files": ["ward_room.db", "workforce.db"],
+        # BF-1017 S4 (#1909): the Bridge Alert state names Ward Room threads, so it goes with ward_room.db
+        "files": ["ward_room.db", "workforce.db", "bridge_alert_state.json"],
         "dirs": ["ship-records", "scout_reports"],
         "archive_first": ["ward_room.db"],
     },
@@ -2923,6 +2924,7 @@ def _file_purpose(name: str) -> str:
         "directives.db": "Standing orders",
         "ward_room.db": "Ward Room",
         "workforce.db": "Workforce data",
+        "bridge_alert_state.json": "Bridge Alert state",
         "ship-records": "Ship's Records",
         "scout_reports": "Scout reports",
     }

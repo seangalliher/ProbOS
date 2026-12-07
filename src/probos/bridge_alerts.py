@@ -16,7 +16,10 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
+
+from probos import bridge_alert_state
 
 if TYPE_CHECKING:
     from probos.knowledge.records_git_reading import RecordsGitReading
@@ -133,6 +136,9 @@ class BridgeAlertService:
     # overrides it per instance. ``staticmethod`` so a plain function set here
     # later is not bound as a method.
     _clock: Callable[[], float] = staticmethod(time.monotonic)
+    # BF-1017 S4 (#1909): no state file for an instance built with ``__new__``; ``_state_detected`` and
+    # ``_write_state`` return before they read another attribute.
+    _state_path: Path | None = None
 
     def __init__(
         self,
@@ -145,6 +151,9 @@ class BridgeAlertService:
         clock: Callable[[], float] = time.monotonic,
         divergence_similarity_band: float = 0.15,
         divergence_standing_period: float = 86400.0,
+        state_path: Path | None = None,
+        wall_clock: Callable[[], float] = time.time,
+        state_write_interval: float = 60.0,
     ) -> None:
         # BF-691/BF-712: every suppression decision here is a comparison against
         # elapsed time. Tests previously drove it by sleeping past a 20ms clean
@@ -173,6 +182,13 @@ class BridgeAlertService:
         self._divergence_standing: dict[str, _DivergenceStanding] = {}
         # BF-1017 S3: alert id -> (the raise's record, the record it replaced), until record_divergence_post.
         self._divergence_in_flight: dict[str, tuple[_DivergenceStanding, _DivergenceStanding | None]] = {}
+        # BF-1017 S4 (#1909): the state file (None: memory only), its wall clock, and the write throttle.
+        self._state_path = state_path
+        self._wall_clock = wall_clock
+        self._state_write_interval = state_write_interval
+        self._state_written_at = float("-inf")  # service clock time of the last write attempt
+        if state_path is not None:
+            self._load_state(state_path)
 
     def _should_emit(self, dedup_key: str) -> bool:
         """Check dedup cache. Returns True if alert should fire."""
@@ -183,6 +199,7 @@ class BridgeAlertService:
         suppressed = self._is_suppressed(dedup_key)
         # AD-580: Always track detection timestamp (independent of emission)
         self._last_detected[dedup_key] = now
+        self._state_detected(dedup_key)  # BF-1017 S4: a throttled write for a key marked done or standing
         if suppressed:
             return False
         last = self._recent.get(dedup_key)
@@ -237,6 +254,7 @@ class BridgeAlertService:
         """Suppress an alert type for a specified duration (default 4 hours)."""
         duration = duration_seconds if duration_seconds is not None else self._default_dismiss_duration
         self._dismissed[dedup_key] = self._clock() + duration
+        self._write_state()  # BF-1017 S4 (#1909)
         logger.info("Alert dismissed: %s for %.0fs", dedup_key, duration)
 
     def resolve_alert(self, dedup_key: str) -> None:
@@ -244,16 +262,19 @@ class BridgeAlertService:
         self._resolved[dedup_key] = self._clock()
         # BF-1017: a key marked done loses its standing divergence advisory; its next raise opens a new one.
         self._divergence_standing.pop(dedup_key, None)
+        self._write_state()  # BF-1017 S4 (#1909)
         logger.info("Alert resolved: %s", dedup_key)
 
     def mute_alert(self, dedup_key: str) -> None:
         """Indefinitely suppress an alert type until unmuted."""
         self._muted.add(dedup_key)
+        self._write_state()  # BF-1017 S4 (#1909)
         logger.info("Alert muted: %s", dedup_key)
 
     def unmute_alert(self, dedup_key: str) -> None:
         """Remove indefinite suppression for an alert type."""
         self._muted.discard(dedup_key)
+        self._write_state()  # BF-1017 S4 (#1909)
         logger.info("Alert unmuted: %s", dedup_key)
 
     def is_suppressed(self, dedup_key: str) -> bool:
@@ -313,6 +334,92 @@ class BridgeAlertService:
 
         matches = [k for k in sorted(all_keys) if pattern in k]
         return matches
+
+    # --- BF-1017 S4 (#1909): the state file (probos.bridge_alert_state) ---
+
+    def save_state(self) -> None:
+        """Write the state file now (``startup/shutdown.py`` calls it). Without a state path it does nothing."""
+        self._write_state()
+
+    def _state_detected(self, dedup_key: str) -> None:
+        """``_should_emit`` stamped a detection of ``dedup_key``. Write when the key is marked done or standing and the
+        last write attempt is at least ``state_write_interval`` old on the service clock."""
+        if self._state_path is None:
+            return
+        if dedup_key not in self._resolved and dedup_key not in self._divergence_standing:
+            return
+        if self._clock() - self._state_written_at < self._state_write_interval:
+            return
+        self._write_state()
+
+    def _settled_standing(self) -> dict[str, _DivergenceStanding]:
+        """The standing records, each raise whose post is unreported (``_divergence_in_flight``) replaced by the record
+        it replaced, followed until a reported record or None (the key is then left out)."""
+        replaced_by = {id(raised): replaced for raised, replaced in self._divergence_in_flight.values()}
+        settled: dict[str, _DivergenceStanding] = {}
+        for key, record in self._divergence_standing.items():
+            current: _DivergenceStanding | None = record
+            while current is not None and id(current) in replaced_by:
+                current = replaced_by[id(current)]
+            if current is not None:
+                settled[key] = current
+        return settled
+
+    def _write_state(self) -> None:
+        """Drop the lapsed standing records, then write the state file. Encode and write failures are logged at
+        WARNING; the next write tries again."""
+        if self._state_path is None:
+            return
+        try:
+            now = self._clock()
+            lapsed = [
+                key
+                for key, record in self._divergence_standing.items()
+                if now - record.last_detected >= self._divergence_standing_period
+            ]
+            for key in lapsed:
+                del self._divergence_standing[key]
+            standing = self._settled_standing()
+            kept = set(self._resolved) | set(standing)
+            state = bridge_alert_state.AlertState(
+                dismissed=dict(self._dismissed),
+                resolved=dict(self._resolved),
+                muted=set(self._muted),
+                last_detected={key: self._last_detected[key] for key in kept if key in self._last_detected},
+                standing={
+                    key: bridge_alert_state.StandingFields(
+                        departments=record.departments,
+                        similarity=record.similarity,
+                        raised_at=record.raised_at,
+                        last_detected=record.last_detected,
+                        thread_id=record.thread_id,
+                    )
+                    for key, record in standing.items()
+                },
+            )
+            document = bridge_alert_state.encode(state, wall_now=self._wall_clock(), mono_now=now)
+        except Exception:
+            logger.warning("BF-1017 S4: the Bridge Alert state was not encoded; the next write tries again", exc_info=True)
+            return
+        self._state_written_at = now
+        bridge_alert_state.save(self._state_path, document)
+
+    def _load_state(self, path: Path) -> None:
+        """Fill the maps from the state file (``bridge_alert_state.load`` returns an empty state for a file it cannot
+        use)."""
+        state = bridge_alert_state.load(path, wall_now=self._wall_clock(), mono_now=self._clock())
+        self._dismissed.update(state.dismissed)
+        self._resolved.update(state.resolved)
+        self._muted.update(state.muted)
+        self._last_detected.update(state.last_detected)
+        for key, fields in state.standing.items():
+            self._divergence_standing[key] = _DivergenceStanding(
+                departments=fields.departments,
+                similarity=fields.similarity,
+                raised_at=fields.raised_at,
+                last_detected=fields.last_detected,
+                thread_id=fields.thread_id,
+            )
 
     # --- Signal processors ---
 
@@ -835,7 +942,10 @@ class BridgeAlertService:
         deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
         when ``_should_emit`` passes that detection (no AD-580 suppression, and ``cooldown_seconds`` since the
         latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
-        before) changes nothing. No clock is read.
+        before) changes nothing. BF-1017 S4 (#1909): after a string the service attempts a write of the state file
+        (both clocks are read when there is a state path); the write carries the raise's thread while the raise's
+        record is its key's settled record (``_settled_standing``). None writes nothing: ``_settled_standing``
+        already writes each unreported raise as the record it replaced, and the steps above keep what it gives.
         """
         entry = self._divergence_in_flight.pop(alert.id, None)
         if entry is None:
@@ -843,6 +953,7 @@ class BridgeAlertService:
         raised, replaced = entry
         if thread_id is not None:
             raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
+            self._write_state()  # BF-1017 S4 (#1909): write the settled state (see the docstring)
             return
         # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
         for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):

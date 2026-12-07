@@ -960,8 +960,10 @@ async def shutdown(
     cancelled (``startup/rollback.py``). It releases everything the partial boot started,
     in this same order, and persists nothing: no session consolidation, no AD-820
     integrity marker, no knowledge-store or working-memory write, no "Entering Stasis"
-    post, no proactive-cooldown write and no Night Orders expiry, because none of those is
-    a release and a boot that never completed has no session to record. The one record it
+    post, no proactive-cooldown write, no Bridge Alert ``save_state()`` and no Night Orders
+    expiry, because none of those is a release and a boot that never completed has no
+    session to record. (A write the Bridge Alert service makes itself during the rollback,
+    at a Captain's change or a reported post, stands: BF-1017 S4.) The one record it
     does touch is ``session_last.json``: refreshed when it exists (BF-137, a failed start
     must not leave the previous session's timestamp to inflate the next stasis) and never
     created, because the next boot reads ANY record as a stasis recovery. Everything else
@@ -1692,6 +1694,14 @@ async def shutdown(
         with steps("proactive loop stop", runtime.proactive_loop):
             await runtime.proactive_loop.stop()
         runtime.proactive_loop = None
+
+    # BF-1017 S4 (#1909): write the Bridge Alert state after the proactive loop, the divergence producer, has stopped.
+    # Not in a rollback (see the docstring). getattr: ProbOSRuntime.stop() imports this module inside the function
+    # (runtime.py), so the first stop after an upgrade runs this code against the BridgeAlertService class the
+    # vessel booted with, which has no save_state; that stop writes no state file and goes on (the BF-291 case).
+    _save_bridge_alert_state = getattr(getattr(runtime, "bridge_alerts", None), "save_state", None)
+    if not rollback and callable(_save_bridge_alert_state):
+        _save_bridge_alert_state()
 
     # AD-471: Stop watch manager and expire Night Orders
     if hasattr(runtime, 'watch_manager') and runtime.watch_manager:
