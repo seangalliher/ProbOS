@@ -9,6 +9,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
 import type { CrewManifestEntry, PresenceState } from '../store/types';
+import { RANK_LABELS } from './crew/crewTruth';
 import { PresenceDot } from './presence/PresenceDot';
 import { navFocusTarget } from './shell/navAnchors';
 import { Button } from './ui/Button';
@@ -21,13 +22,6 @@ const DEPT_COLORS: Record<string, string> = {
   medical: '#5090d0',
   security: '#d05050',
   bridge: '#d0a030',
-};
-
-const RANK_LABELS: Record<string, string> = {
-  ensign: 'ENS',
-  lieutenant: 'LT',
-  commander: 'CMDR',
-  senior_officer: 'SR',
 };
 
 const RANK_COLORS: Record<string, string> = {

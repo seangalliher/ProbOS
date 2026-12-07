@@ -117,6 +117,41 @@ export async function requestResource<Data>(
   }
 }
 
+export type ReadFailure = 'disabled' | 'unauthorized' | 'unavailable' | 'failed';
+
+export class ResourceReadError extends Error {
+  readonly status: ReadFailure;
+
+  constructor(status: ReadFailure) {
+    super(`resource ${status}`);
+    this.name = 'ResourceReadError';
+    this.status = status;
+  }
+}
+
+export function readErrorStatus(error: unknown): ReadFailure {
+  return error instanceof ResourceReadError ? error.status : 'failed';
+}
+
+function isReadFailure(status: ResourceStatus): status is ReadFailure {
+  return status === 'disabled' || status === 'unauthorized' || status === 'unavailable' || status === 'failed';
+}
+
+// For a fetcher that returns data or throws: the rejection carries the status `requestResource` classified.
+export async function readResource<Data>(
+  url: string,
+  validate: (payload: unknown) => payload is Data,
+  signal: AbortSignal = new AbortController().signal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Data> {
+  const result = await requestResource(url, idleResource<Data>(), validate, () => false, signal, fetchImpl);
+  // An abort that lands after the read completed still rejects: a caller that aborted never receives data.
+  if (signal.aborted) throw new ResourceReadError('failed');
+  // A `ready` result always carries the payload the validator accepted, including a validated `null`.
+  if (result?.status === 'ready') return result.data as Data;
+  throw new ResourceReadError(result !== null && isReadFailure(result.status) ? result.status : 'failed');
+}
+
 export function resourceMessage(status: ResourceStatus): string {
   switch (status) {
     case 'idle': return 'Not requested.';
