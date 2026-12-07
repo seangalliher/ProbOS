@@ -12,7 +12,8 @@ Failures. ``load`` returns an empty state for a missing file and raises nothing.
 read, and a file it cannot decode as version 1, which it tries to rename to the first name of ``<name>.corrupt``,
 ``<name>.corrupt.1``, and on, that does not exist when checked; when that fails the file stays in place. It drops a
 record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
-temporary file; a delete that fails, or a failure of ``os.fdopen`` (its descriptor stays open), leaves that file.
+temporary file; a delete that fails leaves that file. A failure of ``os.fdopen`` can leave its descriptor open; while
+it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
 """
 
 from __future__ import annotations
@@ -227,8 +228,8 @@ def save(path: Path, document: dict[str, Any]) -> bool:
     """Write ``document`` to ``path`` through a temporary file in its directory and ``os.replace``.
 
     Returns True when the file was replaced. On a failure it logs a WARNING, tries to delete the temporary file and
-    returns False. A delete that fails leaves the temporary file, and so does a failure of ``os.fdopen``, which leaves
-    the descriptor open.
+    returns False. A delete that fails leaves the temporary file. A failure of ``os.fdopen`` can leave the descriptor
+    open; while it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
     """
     tmp: str | None = None
     try:

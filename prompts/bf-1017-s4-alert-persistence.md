@@ -79,7 +79,7 @@ Rejected:
   - OSError on read: ERROR, empty state, file left in place.
   - Undecodable bytes, a non-object root, a `version` other than the int 1, or a section of the wrong JSON type: ERROR, the file is renamed to the first name among `<name>.corrupt`, `<name>.corrupt.1`, ... that does not exist when checked, empty state. When a check or the rename fails, the file stays in place (a second ERROR) and the next write replaces it.
   - A record with a bad field (not a finite number, a non-string department or `thread_id`, a missing key other than `thread_id`): dropped, with one WARNING giving the count. An absent `thread_id` reads as None; `encode` always writes the key.
-  - A failed encode or write: WARNING, and the next write tries again. After a failed write `save` tries to delete the temporary file; a delete that fails leaves it. A failure of `os.fdopen` after `mkstemp` leaves the descriptor open and the temporary file in place.
+  - A failed encode or write: WARNING, and the next write tries again. After a failed write `save` tries to delete the temporary file; a delete that fails leaves it. A failure of `os.fdopen` after `mkstemp` can leave the descriptor open; while it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
   - An empty state means alerts are raised.
 - **D10, wiring.** New keyword-only parameters `state_path: Path | None = None`, `wall_clock: Callable[[], float] = time.time` and `state_write_interval: float = 60.0`. When `state_path` is None, nothing is read or written. No config field.
 - **D11, test doubles.** The class-level `_state_path: Path | None = None` lets the `__new__` doubles (`test_ad583f`, `test_ad583g`, `test_social_verification` x2) run `_should_emit`: `_state_detected` returns before it reads any other attribute.
@@ -101,7 +101,8 @@ Failures. ``load`` returns an empty state for a missing file and raises nothing.
 read, and a file it cannot decode as version 1, which it tries to rename to the first name of ``<name>.corrupt``,
 ``<name>.corrupt.1``, and on, that does not exist when checked; when that fails the file stays in place. It drops a
 record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
-temporary file; a delete that fails, or a failure of ``os.fdopen`` (its descriptor stays open), leaves that file.
+temporary file; a delete that fails leaves that file. A failure of ``os.fdopen`` can leave its descriptor open; while
+it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
 """
 
 from __future__ import annotations
@@ -316,8 +317,8 @@ def save(path: Path, document: dict[str, Any]) -> bool:
     """Write ``document`` to ``path`` through a temporary file in its directory and ``os.replace``.
 
     Returns True when the file was replaced. On a failure it logs a WARNING, tries to delete the temporary file and
-    returns False. A delete that fails leaves the temporary file, and so does a failure of ``os.fdopen``, which leaves
-    the descriptor open.
+    returns False. A delete that fails leaves the temporary file. A failure of ``os.fdopen`` can leave the descriptor
+    open; while it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
     """
     tmp: str | None = None
     try:
