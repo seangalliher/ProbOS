@@ -24,7 +24,7 @@ import type {
   ConsensusEvent, SystemModeEvent, AgentStateEvent, WSEvent,
   GameState,  // AD-526b
   CrewManifestEntry,  // AD-513
-  CrewPresenceMap,    // AD-930
+  CrewPresenceMap, PresenceState,    // AD-930
   NotebookEntry,      // AD-523b
   NotebookAuthor,     // AD-523b
   NotebookDetail,     // AD-523b
@@ -52,6 +52,7 @@ import type {
   KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters,
 } from '../components/knowledge/types';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
+import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
 import { BRIDGE_PINNED, readPresentation, writePresentation } from '../layout/presentationState';
@@ -177,6 +178,64 @@ function knowledgeData(resource: KnowledgeResource, data: KnowledgePayload | nul
     case 'document': return { knowledgeBrowserSelectedDoc: data as KnowledgeBrowserDoc | null };
     case 'backlinks': return { knowledgeBrowserBacklinks: data as KnowledgeBrowserBacklinks | null };
   }
+}
+
+// AD-1312 S1a: the crew manifest and presence reads. A resource says what its read reported; `crewManifest` and
+// `presence` stay the projections every reader already uses, written only from a ready or empty result.
+interface CrewManifestWireEntry {
+  agent_type?: string | null;
+  callsign?: string | null;
+  department?: string | null;
+  post?: string | null;
+  rank?: unknown;
+  trust_score?: unknown;
+  agent_id?: string | null;
+}
+interface CrewManifestPayload { manifest: CrewManifestWireEntry[] }
+interface CrewPresencePayload { presence: Record<string, unknown> }
+
+const CREW_MANIFEST_IDENTITY = 'crew-manifest';
+const CREW_PRESENCE_IDENTITY = 'crew-presence';
+const PRESENCE_STATES: readonly string[] = ['online', 'working', 'in_meeting', 'offline'];
+
+let crewManifestRequest: AbortController | null = null;
+let presenceRequest: AbortController | null = null;
+
+const CREW_MANIFEST_TEXT_FIELDS = ['agent_type', 'callsign', 'department', 'post', 'agent_id'] as const;
+
+// The five text fields are a string, null or absent; anything else makes the payload invalid (M2 review finding 2).
+function isCrewManifestEntry(entry: unknown): entry is CrewManifestWireEntry {
+  return knowledgeObject(entry)
+    && CREW_MANIFEST_TEXT_FIELDS.every(field => entry[field] === undefined || entry[field] === null || typeof entry[field] === 'string');
+}
+
+function isCrewManifestPayload(value: unknown): value is CrewManifestPayload {
+  return knowledgeObject(value) && Array.isArray(value.manifest) && value.manifest.every(isCrewManifestEntry);
+}
+
+function isCrewPresencePayload(value: unknown): value is CrewPresencePayload {
+  return knowledgeObject(value) && knowledgeObject(value.presence);
+}
+
+function crewManifestEntry(entry: CrewManifestWireEntry): CrewManifestEntry {
+  return {
+    agentType: entry.agent_type || '',
+    callsign: entry.callsign || '',
+    department: entry.department || '',
+    post: entry.post || '',
+    rank: typeof entry.rank === 'string' ? entry.rank : '',
+    trustScore: trustFromWire(entry.trust_score),
+    agentId: entry.agent_id || '',
+  };
+}
+
+// A value that is not one of the four wire states is no reading: its agent reads as unknown.
+function presenceProjection(presence: Record<string, unknown>): CrewPresenceMap {
+  const states: Array<[string, PresenceState]> = [];
+  for (const [agentId, state] of Object.entries(presence)) {
+    if (typeof state === 'string' && PRESENCE_STATES.includes(state)) states.push([agentId, state as PresenceState]);
+  }
+  return Object.fromEntries(states);
 }
 
 export type KnowledgeBrowserView = 'list' | 'reader' | 'graph' | 'timeline';
@@ -629,6 +688,9 @@ export interface HXIState {
   // AD-930: crew presence layer — ambient {agent_id: state} map, polled
   // (not a panel) while the roster is open.
   presence: CrewPresenceMap;
+  // AD-1312 S1a: what each read reported; `crewManifest` and `presence` are projections of its ready or empty result.
+  crewManifestResource: ResourceState<CrewManifestPayload>;
+  presenceResource: ResourceState<CrewPresencePayload>;
   // AD-523b: Crew Notebooks Browser
   notebooksOpen: boolean;
   notebooksAuthors: NotebookAuthor[];
@@ -1762,6 +1824,8 @@ export const useStore = create<HXIState>((set, get) => ({
   crewManifest: null,
   // AD-930: presence map starts empty; the roster poll hydrates it.
   presence: {},
+  crewManifestResource: idleResource(),
+  presenceResource: idleResource(),
   // AD-523b
   notebooksOpen: false,
   notebooksAuthors: [],
@@ -1938,34 +2002,40 @@ export const useStore = create<HXIState>((set, get) => ({
   // AD-513: Crew Manifest actions
   openCrewManifest: async () => {
     set({ crewManifestOpen: true });
-    try {
-      const res = await fetch('/api/ontology/crew-manifest');
-      if (res.ok) {
-        const data = await res.json();
-        const manifest: CrewManifestEntry[] = (data.manifest || []).map((e: any) => ({
-          agentType: e.agent_type || '',
-          callsign: e.callsign || '',
-          department: e.department || '',
-          post: e.post || '',
-          rank: e.rank || 'ensign',
-          trustScore: e.trust_score ?? 0.5,
-          agentId: e.agent_id || '',
-        }));
-        set({ crewManifest: manifest });
-      }
-    } catch { /* non-critical */ }
+    crewManifestRequest?.abort();
+    const controller = new AbortController();
+    crewManifestRequest = controller;
+    const pending = loadingResource(get().crewManifestResource, CREW_MANIFEST_IDENTITY);
+    set({ crewManifestResource: pending });
+    const result = await requestResource(
+      '/api/ontology/crew-manifest', pending, isCrewManifestPayload, payload => payload.manifest.length === 0, controller.signal,
+    );
+    if (!result || crewManifestRequest !== controller) return;
+    crewManifestRequest = null;
+    set(result.data !== null && (result.status === 'ready' || result.status === 'empty')
+      ? { crewManifestResource: result, crewManifest: result.data.manifest.map(crewManifestEntry) }
+      : { crewManifestResource: result });
   },
-  closeCrewManifest: () => set({ crewManifestOpen: false }),
-  // AD-930: fetch the crew presence map (mirrors openCrewManifest's
-  // fetch+set idiom, minus the open/close — presence is ambient data).
+  closeCrewManifest: () => {
+    crewManifestRequest?.abort();
+    crewManifestRequest = null;
+    set({ crewManifestOpen: false });
+  },
+  // AD-930: fetch the crew presence map — ambient data, so no open/close. The roster polls it; the code workstation reads it once per agent.
   fetchPresence: async () => {
-    try {
-      const res = await fetch('/api/crew/presence');
-      if (res.ok) {
-        const data = await res.json();
-        set({ presence: (data.presence ?? {}) as CrewPresenceMap });
-      }
-    } catch { /* non-critical */ }
+    presenceRequest?.abort();
+    const controller = new AbortController();
+    presenceRequest = controller;
+    const held = get().presenceResource;
+    // A read over a held reading keeps that reading's status: an ordinary refresh shows nothing, a stale failure keeps showing.
+    const pending = held.data !== null ? { ...held, refreshing: true } : loadingResource(held, CREW_PRESENCE_IDENTITY);
+    set({ presenceResource: pending });
+    const result = await requestResource('/api/crew/presence', pending, isCrewPresencePayload, () => false, controller.signal);
+    if (!result || presenceRequest !== controller) return;
+    presenceRequest = null;
+    set(result.data !== null && (result.status === 'ready' || result.status === 'empty')
+      ? { presenceResource: result, presence: presenceProjection(result.data.presence) }
+      : { presenceResource: result });
   },
   // AD-523b: Crew Notebooks Browser
   openNotebooks: async () => {
