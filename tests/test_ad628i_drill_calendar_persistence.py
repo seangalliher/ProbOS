@@ -319,7 +319,10 @@ async def test_the_store_stop_is_safe_before_start_and_twice_and_a_row_after_it_
     store = DrillCalendarStore(db_path=str(tmp_path / DRILL_CALENDAR_DB))
     await store.stop()
     assert await store.start() == []
+    handle = store._db
     await store.stop()
+    with pytest.raises(ValueError):  # the released connection refuses work
+        await handle.execute("SELECT 1")
     await store.stop()
     assert store.write_failed is False
     store.append(DrillEvent("drill-1", "scheduled", "agent-1", "test_a", B0, B0, None, "", "unattributed", B0, None))

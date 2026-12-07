@@ -35,7 +35,7 @@ DRILL_CALENDAR_DB = "drill_calendar.db"
 """The store file under the data directory. Reset tier 2 removes it; a soft reset keeps it."""
 
 SCHEMA_VERSION = 1
-"""``PRAGMA user_version`` of ``_SCHEMA``. ``start()`` reads 0 as a new file and raises for any other value."""
+"""``PRAGMA user_version`` of ``_SCHEMA``. ``start()`` takes 0 (a new file) or this value and raises for any other."""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS drill_event (

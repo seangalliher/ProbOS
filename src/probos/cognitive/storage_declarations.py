@@ -302,8 +302,8 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "Append-only by design: one drill_event row per change (a drill scheduled, executed or "
             "marked missed), each holding the drill's whole state, its actor and both clocks. The rows "
             "are the status history, so the module holds no UPDATE and no DELETE FROM. Growth is one "
-            "small row per change; LIMDU schedules at most one drill per regressed skill per "
-            "recommendation."
+            "small row per change; LIMDU schedules one drill for each recent regression record "
+            "whose skill maps to a registered test, in each recommendation."
         ),
         notes=(
             "Built only when the skill service and the qualification harness exist. Started by "

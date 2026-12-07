@@ -8,6 +8,7 @@
 **Estimated tests:** 13 collected (12 functions) in one new file; one census row in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there: the `_ALL_STEPS` parameters of `:1500` and `:1519`); one System row in `tests/fixtures/ad1346_store_census.py` and two counts raised in `tests/test_ad1346_admission_store_census.py` (no new case); none removed.
 **Line endings:** every touched file is `i/lf w/crlf` (`git ls-files --eol`); match after normalising. All new text is ASCII. The one exception is P-T6, whose SEARCH and REPLACE carry the em dash of `## Era V — Civilization`. No SEARCH includes `drill_calendar.py:1` (em dash) or `:94` (arrow).
 **Scope:** S1 only: persistence, reload and the stasis-aware due time. One review round, one gate, no config change.
+**Amended:** 2026-12-07, by the orchestrator, after review round 1 of the candidate (no design change). The comments and docstrings of `result_ref`, `SCHEMA_VERSION` and the store's retention note now state what the code checks. The stop test also asserts that the released connection refuses work, so M26 is killed (the test file is 355 lines). The M9, M22 and M26 rows state how each was measured. One blind-spot sentence on the crash window is corrected.
 
 ## 1. Interface (named first)
 
@@ -157,7 +158,7 @@ DRILL_CALENDAR_DB = "drill_calendar.db"
 """The store file under the data directory. Reset tier 2 removes it; a soft reset keeps it."""
 
 SCHEMA_VERSION = 1
-"""``PRAGMA user_version`` of ``_SCHEMA``. ``start()`` reads 0 as a new file and raises for any other value."""
+"""``PRAGMA user_version`` of ``_SCHEMA``. ``start()`` takes 0 (a new file) or this value and raises for any other."""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS drill_event (
@@ -353,8 +354,8 @@ REPLACE:
             "Append-only by design: one drill_event row per change (a drill scheduled, executed or "
             "marked missed), each holding the drill's whole state, its actor and both clocks. The rows "
             "are the status history, so the module holds no UPDATE and no DELETE FROM. Growth is one "
-            "small row per change; LIMDU schedules at most one drill per regressed skill per "
-            "recommendation."
+            "small row per change; LIMDU schedules one drill for each recent regression record "
+            "whose skill maps to a registered test, in each recommendation."
         ),
         notes=(
             "Built only when the skill service and the qualification harness exist. Started by "
@@ -446,8 +447,9 @@ REPLACE:
     # AD-628i: the wall time schedule_drill ran. The drill is due scheduled_at - created_at seconds
     # of vessel-active time after it; None (an entry built by hand) keeps the AD-628d wall rule.
     created_at: float | None = None
-    # AD-628i: the qualification_results key of an executed drill's result, "<test>@<timestamp>".
-    # A reload restores this reference, not the TestResult object.
+    # AD-628i: where an executed drill's result is stored: "<test>@<timestamp>", the test_name and
+    # timestamp columns of qualification_results beside the drill's agent_id. A locator, not that
+    # table's key. A reload restores this reference, not the TestResult object.
     result_ref: str | None = None
     reason: str = ""
 
@@ -705,7 +707,10 @@ REPLACE:
 
 
 def _result_ref(result: "TestResult") -> str:
-    """The key of ``result`` in qualification_results beside its agent: ``<test name>@<timestamp>``."""
+    """``<test name>@<timestamp>``: where ``result`` is stored in qualification_results beside its agent.
+
+    A locator, not that table's key: the table's key is a uuid made at insert.
+    """
     return f"{result.test_name}@{result.timestamp!r}"
 
 
@@ -1282,7 +1287,10 @@ async def test_the_store_stop_is_safe_before_start_and_twice_and_a_row_after_it_
     store = DrillCalendarStore(db_path=str(tmp_path / DRILL_CALENDAR_DB))
     await store.stop()
     assert await store.start() == []
+    handle = store._db
     await store.stop()
+    with pytest.raises(ValueError):  # the released connection refuses work
+        await handle.execute("SELECT 1")
     await store.stop()
     assert store.write_failed is False
     store.append(DrillEvent("drill-1", "scheduled", "agent-1", "test_a", B0, B0, None, "", "unattributed", B0, None))
@@ -1371,7 +1379,7 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py -
 | M6 | drill_calendar_store.py | `        if check != "ok":` | `        if False:` | integrity check | K1 integrity_check |
 | M7 | drill_calendar.py | `        if (event.kind == "scheduled") == seen:` | `        if False:` | replay check | K1 without_its_schedule |
 | M8 | drill_calendar_store.py | `                self.write_failed = True` (16 spaces, in `_drain`) | `                pass` | a failed write is reported | K1 failed_write |
-| M9 | drill_calendar_store.py | `            self._pending.pop(0)` | `            pass` | each row written once | K1 restart (persistence) |
+| M9 | drill_calendar_store.py | `            self._pending.pop(0)` | `            pass` | each row written once | K1 restart (run with `-k restart`: a whole-file run then hangs in a later case) |
 | M10 | drill_calendar_store.py | `            await self.flush()` | `            pass` | stop commits the queue | K1 restart |
 | M11 | drill_calendar.py | `        self._record(entry, actor)` | `        pass` | schedule recorded | K1 restart |
 | M12 | drill_calendar.py | `        self._record(updated, actor)` (1st, `execute_drill`) | `        pass` | execution recorded | K1 restart |
@@ -1384,11 +1392,11 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py -
 | M19 | drill_calendar.py | `        updated = replace(entry, status="missed", reason=reason)` | `        updated = replace(entry, status="missed")` | reason kept | K1 restart, change_record |
 | M20 | drill_calendar.py | `            created_at=self._wall_fn(),` | `            created_at=None,` | measured from the schedule call | K1 four_day |
 | M21 | drill_calendar_store.py | `        if self._db is None:` | `        if False:` | a row after stop is dropped and reported | K1 stop_is_safe |
-| M22 | __main__.py | `            "drill_calendar.db",` | `            "drill_calendar.db.unused",` | tier 2 removes the store | K1 recommissioning[False] |
+| M22 | __main__.py | `            "drill_calendar.db",` | `            "drill_calendar.db.unused",` | tier 2 removes the store | K1 recommissioning (the `[False-False]` case) |
 | M23 | shutdown.py | `            await _drill_calendar_store.stop()` | `            pass` | shutdown stops the store | K2 |
 | M24 | runtime.py | `                await self.drill_calendar.load()` | `                pass` | the runtime loads the calendar | **not unit-killed**; review + live check L1 |
 | M25 | runtime.py | `                    store=self.drill_calendar_store, clock=self.vessel_clock,` | `                    store=self.drill_calendar_store,` | the runtime passes its clock | **not unit-killed**; review + live check L3 |
-| M26 | drill_calendar_store.py | `                await db.close()` | `                pass` | the handle is released | **survives K1** (no test there reads the handle); `tests/test_issue1452_stop_leftovers.py` in the focused command is the guard for a real runtime; review |
+| M26 | drill_calendar_store.py | `                await db.close()` | `                pass` | the handle is released (`tests/test_issue1452_stop_leftovers.py` does not catch this mutant: aiosqlite finalises an unreferenced connection) | K1 stop_is_safe |
 | M27 | drill_calendar_store.py | `            await asyncio.shield(writer)` | `            await writer` | a cancelled flush leaves the writer running | **survives**: no test cancels a flush; review |
 
 Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
@@ -1397,7 +1405,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
 
 1. **Preconditions.** `git rev-parse HEAD`; `git diff --stat HEAD` shows only this contract. Each SEARCH of sections 6 and 7 matches exactly once. A Glob for `src/probos/cognitive/drill_calendar_store.py` and `tests/test_ad628i*` returns nothing.
 2. **Apply** with the oracle. The output is byte for byte the blocks. Checkpoints:
-   - `drill_calendar_store.py` is 202 lines and the test file 352 lines;
+   - `drill_calendar_store.py` is 202 lines and the test file 355 lines;
    - `DrillCalendar` has 12 direct methods and `DrillCalendarStore` 7;
    - `pytest --collect-only -q tests/test_ad628i_drill_calendar_persistence.py` lists 13.
 3. **Run the focused command and the preflight checks** (section 8).
@@ -1461,7 +1469,7 @@ Brief the Diff Reviewer with properties to verify:
 - The 13 new tests pass and every focused file stays green.
 - A drill scheduled before a restart is present after it (restart test); a drill due during a simulated 4-day stasis is neither due nor missed at resume and comes due after the vessel-active interval (four_day test, on the BF-1018 clock).
 - The preflight checks are green with the counts of section 8.
-- M1 to M23 KILLED; M24 and M25 are covered by review and the live checks; M26 and M27 survive for the reasons given.
+- M1 to M23 and M26 KILLED; M24 and M25 are covered by review and the live checks; M27 survives for the reason given.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1552,7 +1560,7 @@ Brief the Diff Reviewer with properties to verify:
   - **`PRAGMA user_version` migrations.** Read the version, apply each higher step, record the new version. Adopted. `start()` sets the version after the schema script; a crash between them leaves version 0 with the table present, and the next boot repeats the idempotent `CREATE ... IF NOT EXISTS` and sets it. ([SQLite pragmas](https://www.sqlite.org/pragma.html), [rusqlite_migration](https://docs.rs/crate/rusqlite_migration/2.6.0/source/src/lib.rs))
   - **Append-only change record (event sourcing).** Adopted in its simplest form: each row is a full snapshot, so replay is "the last row wins" and needs no reducer.
 - **Blind spots.**
-  - A crash between `schedule_drill` and the writer's commit loses that change (one event-loop turn plus one write).
+  - A crash before the writer has committed a change loses it. The writer commits queued rows one at a time, in order, so a change waits for the changes queued before it.
   - A missing file reads as a first boot (DECISIONS).
   - Deleting `vessel_clock.db` alone, outside a reset, makes drills scheduled before a stasis come due early by the stasis.
   - Host suspend while the process lives counts as active time (BF-1018).

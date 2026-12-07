@@ -39,8 +39,9 @@ class DrillEntry:
     # AD-628i: the wall time schedule_drill ran. The drill is due scheduled_at - created_at seconds
     # of vessel-active time after it; None (an entry built by hand) keeps the AD-628d wall rule.
     created_at: float | None = None
-    # AD-628i: the qualification_results key of an executed drill's result, "<test>@<timestamp>".
-    # A reload restores this reference, not the TestResult object.
+    # AD-628i: where an executed drill's result is stored: "<test>@<timestamp>", the test_name and
+    # timestamp columns of qualification_results beside the drill's agent_id. A locator, not that
+    # table's key. A reload restores this reference, not the TestResult object.
     result_ref: str | None = None
     reason: str = ""
 
@@ -231,7 +232,10 @@ class DrillCalendar:
 
 
 def _result_ref(result: "TestResult") -> str:
-    """The key of ``result`` in qualification_results beside its agent: ``<test name>@<timestamp>``."""
+    """``<test name>@<timestamp>``: where ``result`` is stored in qualification_results beside its agent.
+
+    A locator, not that table's key: the table's key is a uuid made at insert.
+    """
     return f"{result.test_name}@{result.timestamp!r}"
 
 
