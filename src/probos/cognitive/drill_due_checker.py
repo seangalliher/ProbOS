@@ -368,10 +368,9 @@ def training_officer_notify(ward_room: Any, callsign_registry: Any, intent_bus: 
     names no agent: the Ward Room dispatches no mention, and the router, which skips ``inform`` threads, notifies
     nobody. The Training Officer is told by one ``notice_intent`` for that thread, sent to his agent through
     ``intent_bus.dispatch_async``. It returns True only when that call returns a ``DispatchAdmission`` with
-    ``admitted`` True: the bus's delivery substrate (JetStream, his cognitive queue or a handler task) took the
-    intent for his agent. That does not mean he has read it. It returns False for a refusal (``admitted`` False): a
-    denial, a closed bus, no handler for his agent, the bus's cap on pending handler tasks, or a shutdown closing
-    their registration.
+    ``admitted`` True: the bus's delivery substrate took the intent for his agent (``DispatchAdmission``). That does
+    not mean he has read it. It returns False for a refusal (``admitted`` False): a denial, a closed bus, no handler
+    for his agent, the bus's cap on pending handler tasks, or a shutdown closing their registration.
 
     A thread whose intent was not admitted is held in memory with its title and body, one at a time: a later call
     with the same title and body sends the intent again for that thread instead of posting another, and a call
