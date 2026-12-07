@@ -371,7 +371,7 @@ def training_officer_notify(ward_room: Any, callsign_registry: Any, intent_bus: 
     ``admitted`` True: the bus's delivery substrate (JetStream, his cognitive queue or a handler task) took the
     intent for his agent. That does not mean he has read it. It returns False for a refusal (``admitted`` False): a
     denial, a closed bus, no handler for his agent, the bus's cap on pending handler tasks, or a shutdown closing
-    their registration. A full cognitive queue alone is not a refusal: the bus then runs a handler task.
+    their registration.
 
     A thread whose intent was not admitted is held in memory with its title and body, one at a time: a later call
     with the same title and body sends the intent again for that thread instead of posting another, and a call

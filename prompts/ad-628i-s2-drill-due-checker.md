@@ -2,7 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07
 **Amended:** 2026-12-07, the Training Officer is told by one targeted Ward Room notification intent whose admission by the intent bus is the delivery receipt, beside an `inform` thread whose text names no agent, and each notice records the time read after delivery.
-**Corrected:** 2026-12-07, review round 2 of the S2 candidate: two statements the code does not support, neither a change of behaviour. The notifier docstring no longer says a full queue returns False (the bus then runs a handler task), and no text says a mention keeps the chain from choosing silence (ANALYZE can decide silence before COMPOSE). The orchestrator made these edits; the design is unchanged.
+**Corrected:** 2026-12-07, review rounds 2 and 3 of the S2 candidate: statements the code does not support, none a change of behaviour. The notifier docstring makes no claim about a full queue (a full queue refuses an item whose priority is not above its worst resident's and sheds that resident for a higher one: `cognitive/queue.py:117-202`), and no text says a mention keeps the chain from choosing silence (ANALYZE can decide silence before COMPOSE). The orchestrator made these edits; the design is unchanged.
 **Status:** ready to apply. **Owning issue:** #1928 (AD-628i). The PR refers to it with `Refs #1928`; S3 remains, so the issue stays active after this PR (section 12).
 **Base:** S1's merge into main (contract read at S1's candidate head `6fdf8410`, tree `acac65ea`). The orchestrator re-verifies every SEARCH at the real base before applying.
 **Number:** AD-628i (#1928). No other number.
@@ -782,7 +782,7 @@ def training_officer_notify(ward_room: Any, callsign_registry: Any, intent_bus: 
     ``admitted`` True: the bus's delivery substrate (JetStream, his cognitive queue or a handler task) took the
     intent for his agent. That does not mean he has read it. It returns False for a refusal (``admitted`` False): a
     denial, a closed bus, no handler for his agent, the bus's cap on pending handler tasks, or a shutdown closing
-    their registration. A full cognitive queue alone is not a refusal: the bus then runs a handler task.
+    their registration.
 
     A thread whose intent was not admitted is held in memory with its title and body, one at a time: a later call
     with the same title and body sends the intent again for that thread instead of posting another, and a call
@@ -1990,7 +1990,7 @@ Brief the Diff Reviewer with properties to verify:
 | Router: thread-created events routed at once; constructor; membership cache | `ward_room_router.py:341-344`, `:47-64`, `:309-318` |
 | Admission: denial without `raise_on_denial` returns `DispatchAdmission(False, reason="denied")`; the other refusals | `mesh/intent.py:1593-1640`, `:1678-1704`; `types.py:107-139` |
 | Intake: a targeted `ward_room_notification` is direct; another intent outside `_handled_intents` returns None | `cognitive/cognitive_agent.py:8276-8279`, `:8330-8353`; `cognitive/training_officer.py:90` |
-| `was_mentioned` overrides COMPOSE's own silence guard only; ANALYZE's silent decision ends the chain earlier | `cognitive/sub_tasks/compose.py:40-43`, `cognitive/cognitive_agent.py:6584-6595` |
+| `was_mentioned` makes COMPOSE's silence guard step aside; it does not stop ANALYZE's silent decision, which ends the chain earlier | `cognitive/sub_tasks/compose.py:40-43`, `cognitive/cognitive_agent.py:6584-6595` |
 | `inform` threads notify no agent; Bridge Alerts post `inform` | `ward_room_router.py:461-463`, `:1258-1265` |
 | Ship's Computer author for department notices | `agent_work_runner.py:84-85`, `:786-794` |
 | Callsign lookups | `crew_profile.py:743-770` (`bind_registry`, `resolve`: live `agent_id`), `:772-774` (`get_callsign`) |
@@ -2057,7 +2057,7 @@ Focused-set hits: `drill_calendar` and `DrillCalendar` (the S1 and AD-628 test f
 | `docs/research/reference-projects.md` | No row covers scheduling or alerting; none examined, none overdue relevant |
 
 Blind spots:
-- **Tucker's reply.** The notice is addressed to him (`was_mentioned`), which only overrides COMPOSE's own silence guard (`sub_tasks/compose.py:40-43`); his ANALYZE step can still decide silence first and end the chain with no reply (`cognitive/cognitive_agent.py:6584-6595`). A missing reply does not show that the notice was not taken up; a reply posts to the `inform` thread and wakes nobody. The notice is durable either way.
+- **Tucker's reply.** The notice is addressed to him (`was_mentioned`), which makes COMPOSE's silence guard step aside (`sub_tasks/compose.py:40-43`), but his ANALYZE step can still decide silence and end the chain with no reply (`cognitive/cognitive_agent.py:6584-6595`). A missing reply does not show that the notice was not taken up; a reply posts to the `inform` thread and wakes nobody. The notice is durable either way.
 - **Admitted but not read.** An intent the bus admitted can still fail to reach his cognition: a JetStream message that no consumer takes expires unread (`types.py:107-139`), the JetStream callback terminates an intent its inbound authorization refuses or his queue rejects (`mesh/intent.py:785`, `:820`), and a handler task that raises is only logged (`mesh/intent.py:1706-1714`); `DispatchAdmission` cannot see any of that. The thread stays in the channel for him and the Captain.
 - **The held thread is in memory.** After a restart the next run posts a new thread for drills whose intent was never admitted.
 - **A long execution** holds the pass (`execute_drill` awaits the harness); the heartbeat shows the delay. A per-drill timeout is considered and left out (a cancelled harness run mid-write is worse).
