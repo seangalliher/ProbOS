@@ -10,7 +10,7 @@ import {
 /* AD-1308 slice 2b: what only a real browser can show about the navigation band.
  *
  * jsdom has no layout, so the claims the unit tests cannot make are made here, with measured rects: the band, the
- * BRIDGE launcher and the stage tabs never overlap and every band control reaches 24 px (390, 768 and 1440), the band
+ * BRIDGE launcher and the stage tabs never overlap and every band control reaches 24 px (390, 768, 1440 and 1920), the band
  * is reachable and operable by keyboard from the top of the page to a crew room, the band stays clear of the expanded
  * global chat, a real hearing block covers neither the Bridge's first section nor the room's Close, the stage tabs live
  * in the band, and the docked Ward Room starts below it.

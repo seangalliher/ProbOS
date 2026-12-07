@@ -12,7 +12,7 @@ import {
  * Conversations, the crew roster, the Ward Room and Ship's Records take focus when they open, close on Escape from inside,
  * and return focus to the control that opened them or, when it is gone, to the band item that names the place (to Navigate
  * below 900 px, to Conversations for the Ward Room). jsdom has no layout and no `inert`, so this spec drives each place from
- * the real band by keyboard at 390, 768 and 1440 and reads `document.activeElement` after every step: tests 1 and 7 (the
+ * the real band by keyboard at 390, 768, 1440 and 1920 and reads `document.activeElement` after every step: tests 1 and 7 (the
  * band's places, and the place that opens over another), 3 (the Ward Room), 4 (a task form inside the quarters), 2 (Escape
  * aimed at the band leaves Ship's Records open) and 6 (Records can be left by Escape at every width). Test 5 measures the
  * stage tabs (24 px) and the band's clearance. Test 8 asserts the ring: each place's root, which holds focus when the place

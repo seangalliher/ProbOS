@@ -14,7 +14,10 @@
 // text/plain `Response`). It may also return `fixtureStatus(status, json)`, answered with that status and JSON body (a
 // 404, say), or `fixtureAbort(errorCode)`, which aborts the request with that Playwright error code. Both are recorded
 // in `evidence.deliveries`; every other answer takes the path it always took.
-import type { BrowserContext, Page, Request } from '@playwright/test';
+// AD-1308 S3e: the options `eventSnapshot` (the generation each `/ws/events` connection is given, or none) and `onEventSocket` (a
+// handle on each routed socket) let a test drop the event stream and watch the client reconnect; without them every connection
+// gets the one `generation` frame, as before.
+import type { BrowserContext, Page, Request, WebSocketRoute } from '@playwright/test';
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -134,6 +137,11 @@ export interface Issue1369IsolationOptions {
   generation: string;
   assetPaths: () => Set<string>;
   fixtures: ReadonlyMap<string, (request: Request) => unknown | Promise<unknown>>;
+  /** AD-1308 S3e: the stream generation that connection `index` (0 first) of `/ws/events` is given in its state snapshot, or
+   *  null for no frame (a server that accepted the socket and has not answered). Absent: every connection gets `generation`. */
+  eventSnapshot?: (index: number) => string | null;
+  /** AD-1308 S3e: each routed `/ws/events` socket, in connection order, after its frame (if any) was sent. */
+  onEventSocket?: (socket: WebSocketRoute, index: number) => void;
 }
 
 export interface Issue1369IsolationEvidence {
@@ -163,6 +171,7 @@ export async function installIssue1369Isolation(
   };
   const allowedRequests = new Set<Request>();
   const routedSockets = new Set<string>();
+  let eventConnections = 0;
   const assets = options.assetPaths();
   await context.addInitScript(() => {
     const browser = window as unknown as {
@@ -271,22 +280,27 @@ export async function installIssue1369Isolation(
     const url = new URL(socket.url());
     routedSockets.add(socket.url());
     if (url.origin === socketOrigin && url.pathname === '/ws/events' && !url.search) {
-      const frame = {
-        type: 'state_snapshot', timestamp: 1_789_437_344,
-        stream: { generation: options.generation, sequence: 1 },
-        data: {
-          agents: options.agents.map(agent => ({
-            id: agent.id, agent_type: agent.agentType, callsign: agent.callsign,
-            display_name: agent.displayName, pool: agent.pool, state: agent.state,
-            confidence: agent.confidence, trust: agent.trust, tier: agent.tier,
-            isCrew: agent.isCrew, department: agent.department,
-          })),
-          connections: [], pools: [], system_mode: 'active', tc_n: 0, routing_entropy: 0, fresh_boot: false,
-        },
-      };
+      const index = eventConnections++;
+      const streamGeneration = options.eventSnapshot ? options.eventSnapshot(index) : options.generation;
       socket.onMessage(() => {});
-      socket.send(JSON.stringify(frame));
-      evidence.snapshots.push(frame);
+      if (streamGeneration !== null) {
+        const frame = {
+          type: 'state_snapshot', timestamp: 1_789_437_344,
+          stream: { generation: streamGeneration, sequence: 1 },
+          data: {
+            agents: options.agents.map(agent => ({
+              id: agent.id, agent_type: agent.agentType, callsign: agent.callsign,
+              display_name: agent.displayName, pool: agent.pool, state: agent.state,
+              confidence: agent.confidence, trust: agent.trust, tier: agent.tier,
+              isCrew: agent.isCrew, department: agent.department,
+            })),
+            connections: [], pools: [], system_mode: 'active', tc_n: 0, routing_entropy: 0, fresh_boot: false,
+          },
+        };
+        socket.send(JSON.stringify(frame));
+        evidence.snapshots.push(frame);
+      }
+      options.onEventSocket?.(socket, index);
     } else if (url.origin === socketOrigin && url.pathname === '/'
       && [...url.searchParams.keys()].every(key => key === 'token')) {
       socket.onMessage(() => {});

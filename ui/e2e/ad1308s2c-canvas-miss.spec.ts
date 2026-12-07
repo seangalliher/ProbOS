@@ -40,6 +40,7 @@ const GRID_PX = 24; // the empty-point scan's pitch
 const REACH_PX = 24; // a point counts only when it and the points this far to each side are empty canvas too
 const FAR_PX = 20; // the far end of an excursion from the empty point (PE, EP and XO go as far as the room is)
 const SETTLE_MS = 250; // after a gesture, for a click that follows its release
+const BESIDE_PROJECTS = new Set(['w1440', 'w1920']); // the projects where the Bridge stays open beside a room: 800 px and above (host.ts)
 
 interface Point {
   x: number;
@@ -176,7 +177,7 @@ function fixtures(withBridge: boolean): Issue1369IsolationOptions['fixtures'] {
   ]);
 }
 
-// What the Bridge reads when S1 opens it at 1440 (BridgePanel.tsx: the faults list, the approvals queues and the direct-message
+// What the Bridge reads when S1 opens it at 1440 and 1920 (BridgePanel.tsx: the faults list, the approvals queues and the direct-message
 // channels), answered empty with the keys and bodies of fixtures() in ad1308s2b-band.spec.ts, so its panels show their empty
 // states and not an error. That spec's work-item reads are not copied: S1 opens neither the Operations section nor a Work
 // Board, and none of its runs asked for one.
@@ -788,8 +789,8 @@ test('S1 a click on empty canvas closes the room as Close does', async ({ page }
   await expect(room(page)).toHaveCount(0);
   expect(await closeState(page)).toEqual(viaCanvas);
 
-  if (testInfo.project.name === 'w1440') {
-    // At 1440 the Bridge stays open beside the room, so the click that closes the room must leave it open.
+  if (BESIDE_PROJECTS.has(testInfo.project.name)) {
+    // At 1440 and 1920 the Bridge stays open beside the room, so the click that closes the room must leave it open.
     await bridgeLauncher(page).click();
     await expect(bridgeLauncher(page)).toHaveAttribute('aria-expanded', 'true');
     await expect(bridgePanel(page)).not.toHaveAttribute('inert');
@@ -812,8 +813,8 @@ test('S2 a drag, a right click, a right drag and a wheel zoom never close the ro
   await prepare(page);
   for (const spec of pickRows(mouseRows, ['R3', 'R5', 'R20', 'O20', 'O20-1', 'XO', 'RC', 'RD', 'W'])) {
     const record = await playRow(page, testInfo, spec);
-    // XO jumps to a point inside the room: where the room has none (its note says why) the row is reported, and it fails only at 1440.
-    if (spec.id === 'XO' && record.closed === null && record.point !== null && testInfo.project.name !== 'w1440') {
+    // XO jumps to a point inside the room: at 1440 and 1920 the room has a point to jump to (M1 measured XO at 1920), so a not-run XO fails there; elsewhere, where the room has none, its note says why and the row is reported.
+    if (spec.id === 'XO' && record.closed === null && record.point !== null && !BESIDE_PROJECTS.has(testInfo.project.name)) {
       await reportOnly(testInfo, 'S2 XO not run', record.note ?? 'no reason recorded');
       continue;
     }

@@ -32,6 +32,8 @@ export default defineConfig({
     { name: 'c390', use: { viewport: { width: 390, height: 844 }, isMobile: false, hasTouch: false } },
     { name: 'c768', use: { viewport: { width: 768, height: 1024 }, isMobile: false, hasTouch: false } },
     { name: 'c1440', use: { viewport: { width: 1440, height: 1000 }, isMobile: false, hasTouch: false } },
+    // AD-1308 S3e-D2: the declared wide desktop (as #1369's matrix).
+    { name: 'c1920', use: { viewport: { width: 1920, height: 1080 }, isMobile: false, hasTouch: false } },
     // A touch phone: a coarse pointer, so a width of 768 or less routes to Mobile.
     { name: 'padd390', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
     { name: 'padd768', use: { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true } },

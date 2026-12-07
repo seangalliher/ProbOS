@@ -474,6 +474,12 @@ interface Size {
 
 type Hit = Pick<CentreHit, 'name' | 'x' | 'y' | 'onControl' | 'what'>;
 
+// The window of each desktop project that checks Ship's Records' rect against recordsRect's own numbers.
+const RECORDS_AT: Record<string, Size> = {
+  w1440: { width: 1440, height: 1000 },
+  w1920: { width: 1920, height: 1080 },
+};
+
 const room = (page: Page): Locator => page.getByRole('region', { name: 'Alpha', exact: true });
 const composer = (page: Page): Locator => page.locator('input[placeholder="Message..."]');
 const commandBar = (page: Page): Locator => page.locator('input[placeholder="Ask ProbOS..."]');
@@ -799,12 +805,14 @@ test("Ship's Records' Close is on screen at every width", async ({ page }, testI
     expectInsideWindow(close, size, 'Close');
     expect(closeHits.length, 'one Close button was hit-tested').toBe(1);
     expect(coveredBy(closeHits), 'Close passes a centre hit test').toEqual([]);
-    if (testInfo.project.name === 'w1440') {
-      expect(size, 'the w1440 project is 1440x1000').toEqual({ width: 1440, height: 1000 });
-      expectNear(panel.left, 90, "Ship's Records' left at 1440");
-      expectNear(panel.top, 90, "Ship's Records' top at 1440");
-      expectNear(panel.width, 800, "Ship's Records' width at 1440");
-      expectNear(panel.height, 640, "Ship's Records' height at 1440");
+    // The records' rect is (90, 90, 800, 640) at both desktop sizes (recordsRect), so one table gives each project's window and the same four lines check it.
+    const at = RECORDS_AT[testInfo.project.name];
+    if (at !== undefined) {
+      expect(size, `the ${testInfo.project.name} project is ${at.width}x${at.height}`).toEqual(at);
+      expectNear(panel.left, 90, `Ship's Records' left at ${at.width}`);
+      expectNear(panel.top, 90, `Ship's Records' top at ${at.width}`);
+      expectNear(panel.width, 800, `Ship's Records' width at ${at.width}`);
+      expectNear(panel.height, 640, `Ship's Records' height at ${at.width}`);
     }
   } finally {
     await attachJson(testInfo, 'l3-measure', report);
