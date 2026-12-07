@@ -54,6 +54,7 @@ import type {
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
+import { BRIDGE_PINNED, readPresentation, writePresentation } from '../layout/presentationState';
 import {
   approvalKey, applyCapabilityDecision, isActionableCapabilityPayload, reconcileCapabilityRead,
   capabilityDecisionBody, isCapabilityRequestView, parseCapabilityDecision, sameCapabilityRequest,
@@ -493,6 +494,8 @@ export interface HXIState {
   buildQueue: BuildQueueItem[] | null;
   missionControlTasks: MissionControlTask[] | null;
   bridgeOpen: boolean;
+  bridgePinned: boolean;
+  setBridgePinned: (pinned: boolean) => void;
   mainViewer: 'canvas' | 'kanban' | 'system' | 'work' | 'bills';
   agentTasks: AgentTaskView[] | null;
   workItems: WorkItemView[] | null;
@@ -1641,6 +1644,12 @@ export const useStore = create<HXIState>((set, get) => ({
   buildQueue: null,
   missionControlTasks: null,
   bridgeOpen: false,
+  bridgePinned: readPresentation(BRIDGE_PINNED),
+  // AD-1308 S3e-D10: a presentation preference, so the in-memory value is set even when the write fails (S3c-D2).
+  setBridgePinned: (pinned) => {
+    writePresentation(BRIDGE_PINNED, pinned);
+    set({ bridgePinned: pinned });
+  },
   mainViewer: 'canvas' as const,
   agentTasks: null,
   workItems: null,

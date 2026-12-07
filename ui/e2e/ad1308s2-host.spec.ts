@@ -12,7 +12,7 @@ import {
  * jsdom has no layout, no real focus, no booted page and no address bar, so the claims the unit tests cannot
  * make are made here: opening a room closes the roster, Escape closes the room and focus lands on the
  * Conversations pill, the Bridge stays beside a room at 800 px and above and closes below (the real window
- * width, at 390, 768 and 1440), the address follows the room, a stale link in the address bar clears itself on
+ * width, at 390, 768, 1440 and 1920), the address follows the room, a stale link in the address bar clears itself on
  * a fresh load, a link typed into the address bar opens the room, and Copy link writes the room's address to
  * the real clipboard.
  *

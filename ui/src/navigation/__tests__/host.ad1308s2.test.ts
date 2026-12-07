@@ -20,6 +20,7 @@ function view(overrides: Partial<HostView> = {}): HostView {
     room: null,
     roomInMeeting: false,
     bridge: false,
+    bridgePinned: false, // AD-1308 S3e P8: HostView.bridgePinned is required (S3e-D10); these cases run unpinned.
     conversations: false,
     crew: false,
     wardroom: false,
