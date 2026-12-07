@@ -622,6 +622,7 @@ async def init_communication(
     # --- Bridge Alerts (AD-410) ---
     bridge_alerts = None
     if config.bridge_alerts.enabled and ward_room:
+        from probos.bridge_alert_state import STATE_FILENAME
         from probos.bridge_alerts import BridgeAlertService
 
         bridge_alerts = BridgeAlertService(
@@ -632,6 +633,7 @@ async def init_communication(
             default_dismiss_duration=config.bridge_alerts.default_dismiss_duration,
             divergence_similarity_band=config.bridge_alerts.divergence_similarity_band,
             divergence_standing_period=config.bridge_alerts.divergence_standing_period,
+            state_path=data_dir / STATE_FILENAME,  # BF-1017 S4 (#1909): read at construction
         )
         logger.info("bridge-alerts started")
 

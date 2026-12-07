@@ -1693,6 +1693,12 @@ async def shutdown(
             await runtime.proactive_loop.stop()
         runtime.proactive_loop = None
 
+    # BF-1017 S4 (#1909): write the Bridge Alert state after the proactive loop, the divergence producer, has stopped.
+    # A rollback persists nothing (see the docstring).
+    _bridge_alerts = getattr(runtime, "bridge_alerts", None)
+    if not rollback and _bridge_alerts is not None:
+        _bridge_alerts.save_state()
+
     # AD-471: Stop watch manager and expire Night Orders
     if hasattr(runtime, 'watch_manager') and runtime.watch_manager:
         with steps("watch manager stop", runtime.watch_manager):
