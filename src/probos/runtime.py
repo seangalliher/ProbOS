@@ -1603,6 +1603,8 @@ class ProbOSRuntime:
         self._start_failed: bool = False
         self._stasis_duration: float = 0.0
         self._previous_session: dict | None = None
+        # BF-1018: the vessel-active clock (substrate/vessel_clock.py); built and started at Phase 4.
+        self.vessel_clock: Any = None
 
         # AD-471: Autonomous operations — conn and night orders
         self.conn_manager: ConnManager | None = None
@@ -3068,9 +3070,14 @@ class ProbOSRuntime:
         # Phase 4: Cognitive Services (AD-517)
         from probos.startup.cognitive_services import init_cognitive_services
 
+        # BF-1018: the vessel-active clock; Phase 4 starts it once the session record is read.
+        from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, VesselClock
+
+        self.vessel_clock = VesselClock(db_path=str(self._data_dir / VESSEL_CLOCK_DB))
         cog = await init_cognitive_services(
             config=self.config,
             data_dir=self._data_dir,
+            vessel_clock=self.vessel_clock,
             registry=self.registry,
             pools=self.pools,
             llm_client=self.llm_client,

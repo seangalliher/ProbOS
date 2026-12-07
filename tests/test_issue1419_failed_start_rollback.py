@@ -1200,6 +1200,7 @@ _STOPPED_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("_qualification_store", "qualification store stop"),
     ("_retrieval_practice_engine", "retrieval practice engine stop"),
     ("_activation_tracker", "activation tracker stop"),
+    ("vessel_clock", "vessel clock stop"),  # BF-1018: after the tracker that converts on it
     ("cognitive_skill_catalog", "cognitive skill catalog stop"),
     ("skill_service", "skill service stop"),
     ("skill_registry", "skill registry stop"),

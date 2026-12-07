@@ -22,6 +22,8 @@ import math
 import time
 from typing import Any, Callable
 
+from probos.substrate.vessel_clock import VesselClock
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,12 +61,16 @@ CREATE INDEX IF NOT EXISTS idx_access_time ON episode_access_log(access_time);
         access_max_age_days: int = 180,
         connection_factory: Callable[..., Any] | None = None,
         db_path: str = "",
+        clock: VesselClock | None = None,
     ) -> None:
         self._decay_d = decay_d
         self._access_max_age_days = access_max_age_days
         self._connection_factory = connection_factory
         self._db_path = db_path
         self._db: Any = None
+        # BF-1018: ages are vessel-active time. Access times stay wall-clock in the log and are
+        # converted when an age is computed. No clock is an empty ledger, which is wall time.
+        self._clock = clock if clock is not None else VesselClock()
 
     @property
     def is_open(self) -> bool:
@@ -136,9 +142,10 @@ CREATE INDEX IF NOT EXISTS idx_access_time ON episode_access_log(access_time);
             return float("-inf")
         if now is None:
             now = time.time()
+        now_active = self._clock.to_active(now)  # BF-1018: a stasis is not time unused
         total = 0.0
         for t_access in access_times:
-            age = now - t_access
+            age = now_active - self._clock.to_active(t_access)
             if age <= 0:
                 age = 0.001  # Clamp to avoid log(inf)
             total += age ** (-self._decay_d)
@@ -168,9 +175,10 @@ CREATE INDEX IF NOT EXISTS idx_access_time ON episode_access_log(access_time);
         # importance / 5.0 gives: 10→2.0, 5→1.0, 1→0.2
         importance_factor = max(importance, 1) / 5.0
         effective_d = self._decay_d / importance_factor
+        now_active = self._clock.to_active(now)  # BF-1018: a stasis is not time unused
         total = 0.0
         for t_access in access_times:
-            age = now - t_access
+            age = now_active - self._clock.to_active(t_access)
             if age <= 0:
                 age = 0.001
             total += age ** (-effective_d)
@@ -288,11 +296,21 @@ CREATE INDEX IF NOT EXISTS idx_access_time ON episode_access_log(access_time);
         max_prune = max(1, int(len(all_episode_ids) * max_prune_fraction))
         return [eid for eid, _ in candidates[:max_prune]]
 
+    def age_cutoff(self, min_age_seconds: float, now: float | None = None) -> float:
+        """BF-1018: the wall timestamp before which a record is older than ``min_age_seconds``.
+
+        The age is vessel-active time, so a stasis does not age a record into a prune tier.
+        Dream Step 12 passes the result to ``get_episode_ids_older_than`` (a strict ``<``).
+        """
+        if now is None:
+            now = time.time()
+        return self._clock.wall_cutoff(min_age_seconds, now)
+
     async def cleanup_old_accesses(self) -> int:
-        """Remove access records older than access_max_age_days."""
+        """Remove access records older than access_max_age_days (vessel-active age, BF-1018)."""
         if not self._db:
             return 0
-        cutoff = time.time() - (self._access_max_age_days * 86400)
+        cutoff = self.age_cutoff(self._access_max_age_days * 86400)
         cursor = await self._db.execute(
             "DELETE FROM episode_access_log WHERE access_time < ?",
             (cutoff,),

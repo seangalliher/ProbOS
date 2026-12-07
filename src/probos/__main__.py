@@ -2806,6 +2806,8 @@ RESET_TIERS = {
         "files": [
             # Cognition (former Shore Leave)
             "session_last.json", "chroma.sqlite3", "cognitive_journal.db",
+            # BF-1018: the stasis ledger goes with the session record it bounds (a soft reset keeps both)
+            "vessel_clock.db",
             # AD-1340: archived episodes are nurture; a new crew must not inherit them
             "episode_archive.db",
             # BF-902: the per-episode indexes go with the episodes they index (chroma.sqlite3 above)
@@ -2905,6 +2907,7 @@ def _file_purpose(name: str) -> str:
     """Return a short description of what a file/dir stores."""
     purposes = {
         "session_last.json": "Session record",
+        "vessel_clock.db": "Vessel clock stasis ledger",
         "scheduled_tasks.db": "Scheduled tasks",
         "events.db": "Event log",
         "checkpoints": "DAG checkpoints",

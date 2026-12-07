@@ -1667,7 +1667,8 @@ class DreamingEngine:
                     _total_episodes = 0
 
                 # --- Standard tier: episodes older than prune_min_age_hours ---
-                _standard_cutoff = time.time() - (self.config.prune_min_age_hours * 3600)
+                # BF-1018: vessel-active age, so a stasis does not age an episode into the tier.
+                _standard_cutoff = self._activation_tracker.age_cutoff(self.config.prune_min_age_hours * 3600)
                 _standard_candidates = await self.episodic_memory.get_episode_ids_older_than(_standard_cutoff)
 
                 if _standard_candidates:
@@ -1703,7 +1704,8 @@ class DreamingEngine:
 
                 # --- AD-593 Aggressive tier: episodes older than aggressive_prune_min_age_hours ---
                 if self.config.aggressive_prune_enabled:
-                    _aggressive_cutoff = time.time() - (self.config.aggressive_prune_min_age_hours * 3600)
+                    # BF-1018: vessel-active age, as in the standard tier.
+                    _aggressive_cutoff = self._activation_tracker.age_cutoff(self.config.aggressive_prune_min_age_hours * 3600)
                     _aggressive_candidates = await self.episodic_memory.get_episode_ids_older_than(_aggressive_cutoff)
 
                     if _aggressive_candidates:
