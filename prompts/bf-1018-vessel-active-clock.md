@@ -3,13 +3,13 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (re-verified at `374c7d61`; what changed is in section 19)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 (re-verified at `c2174fbd`; section 19)
-**Revised by:** the orchestrator (Copilot, Claude Sonnet 5.5), 2026-12-07 (repairs after review rounds 1, 2 and 3, on the Architect's decisions of consults `r1bf1018`, `r2bf1018` and `brakebf1018`, recorded on #1927; section 19)
+**Revised by:** the orchestrator (Copilot, Claude Sonnet 5.5), 2026-12-07 (repairs after review rounds 1, 2 and 3, after the first broad gate and after review round 5, on the Architect's decisions of consults `r1bf1018`, `r2bf1018`, `brakebf1018`, `gate1bf1018` and `consult-r5`, recorded on #1927; section 19)
 **Status:** ready to build. **Owning issue:** #1927 (BF-1018). The PR refers to it with `Refs #1927` and does not close it: the issue's live check runs after the Captain restarts the vessel, and the restore is the Captain's decision (section 12).
 **Base:** main `c2174fbdecbd8b8ea26d27e841c71ba76d34af4c` (2026-12-07). Drafted at `38e5de63` (2026-11-29), revised at `374c7d61` (2026-12-02); every cite was re-verified at `c2174fbd` (section 16, which gives the moved line numbers; section 1 keeps its `374c7d61` evidence). The orchestrator re-verifies every SEARCH at the real base before the Builder starts.
 **Queue:** after batch B4a and slice C3 of #1905, ahead of AD-1394 (#1974) and AD-1393 S1 (#1973). Start line 2026-12-08 (#1927, comment 7269761348); on the critical path of AD-1378 (#1935).
 **Number:** BF-1018. No other number. AD-628i (#1928) is the next contract, built on this one's merge.
 **Dependencies:** none.
-**Estimated tests:** 19 collected (16 functions) in one new file; one helper changed in `tests/test_ad567d_dream_provenance.py`; one census row added in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there); one System row added in `tests/fixtures/ad1346_store_census.py` and two counts raised in `tests/test_ad1346_admission_store_census.py` (no new case); none removed.
+**Estimated tests:** 19 collected (16 functions) in one new file; one helper changed in `tests/test_ad567d_dream_provenance.py`; one census row added in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there); one System row added in `tests/fixtures/ad1346_store_census.py` and two counts raised in `tests/test_ad1346_admission_store_census.py` (no new case); two tests in `tests/test_ad598_importance_scoring.py` set the clock of a tracker built without `__init__` (no new case); none removed.
 **Line endings:** every touched file is `i/lf w/crlf`; match after normalising. All new text is ASCII. The only exception is P-T2, whose SEARCH and REPLACE carry the em dash of `## Era V — Civilization`.
 **Scope:**
 - Two slices: S1, the clock; S2, memory measured on it.
@@ -100,7 +100,7 @@ The orchestrator writes every commit message; the subjects below are suggestions
 2. **The Builder runs Phases 1-3 (section 9).** It stages the paths below and stops without committing.
 3. **The orchestrator runs one Diff Reviewer round** (section 11).
 4. **Commits:**
-   - **Code.** Subject: `Memory ages on a vessel-active clock, so a stasis no longer archives pre-stasis episodes`. Paths (16):
+   - **Code.** Subject: `Memory ages on a vessel-active clock, so a stasis no longer archives pre-stasis episodes`. Paths (17):
      - `src/probos/substrate/vessel_clock.py`
      - `src/probos/substrate/storage_declarations.py`
      - `src/probos/storage/registry.py`
@@ -114,6 +114,7 @@ The orchestrator writes every commit message; the subjects below are suggestions
      - `src/probos/__main__.py`
      - `tests/test_bf1018_vessel_clock.py`
      - `tests/test_ad567d_dream_provenance.py`
+     - `tests/test_ad598_importance_scoring.py`
      - `tests/test_issue1419_failed_start_rollback.py`
      - `tests/fixtures/ad1346_store_census.py`
      - `tests/test_ad1346_admission_store_census.py`
@@ -689,6 +690,64 @@ REPLACE:
             tracker.age_cutoff = MagicMock(side_effect=lambda seconds: time.time() - seconds)
 
         from probos.cognitive.dreaming import DreamingEngine
+```
+
+**P-T598-1** (`tests/test_ad598_importance_scoring.py`; three pairs, each unique). Why: `TestActivationWithImportance` builds its tracker with `ActivationTracker.__new__` and sets only `_decay_d` and `_db`, so `compute_activation_with_importance` reads `self._clock` on an object whose `__init__` never ran (the first broad gate failed `test_high_importance_slower_decay` and `test_low_importance_faster_decay` with `AttributeError: 'ActivationTracker' object has no attribute '_clock'`). Both tests now set a `VesselClock()`: with no arguments it is the unpersisted mode (no database, no heartbeat) with an empty ledger, so it converts nothing, as `__init__` does when no clock is passed. The third `__new__` test, `test_importance_adjusted_pruning_threshold`, replaces `get_activations_batch` and never reads the clock, so it is left alone.
+
+SEARCH:
+```
+import pytest
+
+from probos.types import AnchorFrame, Episode
+```
+REPLACE:
+```
+import pytest
+
+from probos.substrate.vessel_clock import VesselClock
+from probos.types import AnchorFrame, Episode
+```
+
+**P-T598-2**
+
+SEARCH:
+```
+        tracker._db = None
+
+        now = time.time()
+        access_times = [now - 3600]  # 1 hour ago
+```
+REPLACE:
+```
+        tracker._db = None
+        tracker._clock = VesselClock()
+
+        now = time.time()
+        access_times = [now - 3600]  # 1 hour ago
+```
+
+**P-T598-3**
+
+SEARCH:
+```
+        tracker._db = None
+
+        now = time.time()
+        access_times = [now - 3600]
+
+        act_5 = tracker.compute_activation_with_importance(access_times, importance=5, now=now)
+        act_1 = tracker.compute_activation_with_importance(access_times, importance=1, now=now)
+```
+REPLACE:
+```
+        tracker._db = None
+        tracker._clock = VesselClock()
+
+        now = time.time()
+        access_times = [now - 3600]
+
+        act_5 = tracker.compute_activation_with_importance(access_times, importance=5, now=now)
+        act_1 = tracker.compute_activation_with_importance(access_times, importance=1, now=now)
 ```
 
 **P-CS-1** (`src/probos/startup/cognitive_services.py`)
@@ -1659,10 +1718,12 @@ def test_recommissioning_removes_the_ledger_with_the_session_record_and_a_soft_r
 **Focused command** (Builder, after each phase):
 
 ```
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1018_vessel_clock.py tests/test_ad567d_dream_provenance.py tests/test_ad593_pruning_acceleration.py tests/test_ad1340_s2b_restore.py tests/test_ad1340_s1_erasure.py tests/test_ad1340_s1_eviction.py tests/test_ad1340_s2a_lookup_route.py tests/test_ad873_episode_decay.py tests/test_ad1156_plan_mode_learning.py tests/test_ad611_memory_graph.py tests/test_bf938_ad607_binding.py tests/test_ad600_transactive_memory.py tests/test_reset_integration.py tests/test_bf902_fts_reconciliation.py tests/test_ad1256_store_registry.py tests/test_ad1265_backup_coverage.py tests/test_issue1419_failed_start_rollback.py tests/test_bf598_shutdown_idempotency.py tests/test_bf141_session_record.py tests/test_temporal_context.py tests/test_agent_working_memory.py tests/test_bf125_working_memory_desync.py tests/test_bf127_crew_only_wm_persistence.py tests/test_ad669_conclusion_sharing.py tests/test_ad1270_working_memory_cognition.py tests/test_bf235_stale_identity_cache.py tests/test_ad1346_admission_store_census.py tests/test_bf1017_alert_persistence.py tests/test_ad1378_s2_config.py tests/test_ad1340_s1_restore_reset.py -q -n 0 -p no:randomly
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1018_vessel_clock.py tests/test_ad567d_dream_provenance.py tests/test_ad593_pruning_acceleration.py tests/test_ad1340_s2b_restore.py tests/test_ad1340_s1_erasure.py tests/test_ad1340_s1_eviction.py tests/test_ad1340_s2a_lookup_route.py tests/test_ad873_episode_decay.py tests/test_ad1156_plan_mode_learning.py tests/test_ad611_memory_graph.py tests/test_bf938_ad607_binding.py tests/test_ad600_transactive_memory.py tests/test_reset_integration.py tests/test_bf902_fts_reconciliation.py tests/test_ad1256_store_registry.py tests/test_ad1265_backup_coverage.py tests/test_issue1419_failed_start_rollback.py tests/test_bf598_shutdown_idempotency.py tests/test_bf141_session_record.py tests/test_temporal_context.py tests/test_agent_working_memory.py tests/test_bf125_working_memory_desync.py tests/test_bf127_crew_only_wm_persistence.py tests/test_ad669_conclusion_sharing.py tests/test_ad1270_working_memory_cognition.py tests/test_bf235_stale_identity_cache.py tests/test_ad1346_admission_store_census.py tests/test_bf1017_alert_persistence.py tests/test_ad1378_s2_config.py tests/test_ad1340_s1_restore_reset.py tests/test_ad598_importance_scoring.py tests/test_ad568d_cognitive_proprioception.py tests/test_ad645_phase3_metacognitive.py tests/test_ad1343_stop_crossing.py tests/test_dreaming.py tests/test_persistent_identity.py tests/test_skill_agent.py tests/test_task_scheduler.py tests/test_issue1452_stop_leftovers.py tests/test_ad1240_workspace_result_lifecycle.py -q -n 0 -p no:randomly
 ```
 
 This is also the main session's consolidated focused check on the frozen candidate (`engineering-principles.md:47` form).
+
+**How the focused set is built (added after the first broad gate).** The focused set is built by text search, not by imports. For each changed or added class, function and attribute owner, search `tests/` (and `src/`, `scripts/`) for its name as text. Read every hit that constructs, calls or fakes the owner, including `Cls.__new__`, `object.__new__(Cls)`, `MagicMock(spec=Cls)`, `SimpleNamespace` stand-ins and fakes assigned by hand to an attribute (`obj._x = fake`). The set is every touched test file, plus every file with a test that calls a changed member or reads the changed clock (found by that reading, A20a to A20c, and by the per-test call measurement of A20f), plus the files whose tests check what the changed shutdown step leaves behind or which branch of its guard runs (A20f names them). Files that reach a changed line only by building, starting or stopping a real runtime or clock run the new lines without checking them: A20f counts them (87 start and stop a real clock, 8 build one and call nothing else, 2 build and start one without stopping it; two of the 87 are in the command because their tests check the shutdown step) and leaves the rest to the broad gate. Hits that only mention the name (census rows, imports, mocks with no spec) are listed and excluded with a reason. Section 17, rows A20a to A20f, is that census for this change. This command is the quick check of the immediate consumers, not a complete one: a real runtime reaches the new lines through Phase 4 and the shutdown, so no text search can list every test that runs them, and the broad gate is the complete check. The first version of this command was built from the imports of the changed modules, which missed `tests/test_ad598_importance_scoring.py`: it imports `ActivationTracker` only inside its tests and builds it with `__new__`, so the first broad gate was the first run to execute it. The same census found two more files that call the changed `AgentWorkingMemory.from_dict` (A20b); the command holds them too. The per-test measurement (A20f) found five files whose tests read the clock through a real runtime and two whose tests check the shutdown step; the command holds those seven too.
 
 **Preflight checks** (Builder, Phase 2 end):
 
@@ -1732,6 +1793,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
    - P-AT-1 (+2), P-AT-2 (+4), P-AT-3 (+2/-1), P-AT-4 (+2/-1), P-AT-5 (+11/-2);
    - P-DR-1 (+2/-1), P-DR-2 (+2/-1);
    - P-T567-1 (+3);
+   - P-T598-1 (+1), P-T598-2 (+1), P-T598-3 (+1);
    - P-CS-1 (+1), P-CS-2 (+1), P-CS-3 (+7), P-CS-4 (+18);
    - P-RT-1 (+2), P-RT-2 (+5);
    - P-SD-1 (+9), P-T1419-1 (+1), P-SC-1 (+1), P-SC-2 (+2/-2);
@@ -1746,7 +1808,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
 1. **Mutation campaign** M1-M16, M19-M23 and M25-M29 (section 8). Restore every file and confirm with `git diff --stat` that it matches the end of Phase 2.
 2. **Trackers.** P-T1 and P-T2. Then `gen_ad_ledger.py`, then `gen_ad_ledger.py --check`, then `git diff --check`.
 3. **Stage** the section 4 paths by name.
-   - Checkpoint: `git diff --cached --stat` lists exactly 20 files (16 code, 4 trackers) and no file with more than 200 deletions.
+   - Checkpoint: `git diff --cached --stat` lists exactly 21 files (17 code, 4 trackers) and no file with more than 200 deletions.
 4. **Stop** and report: the mutation table filled in, the focused output, the preflight output, and the readings and leftovers (section 5).
 
 ## 10. Gate (main session only)
@@ -1773,6 +1835,7 @@ Brief the Diff Reviewer with properties to verify:
 - No `DELETE` in `vessel_clock.py`; each new row's `heartbeat_wall` and `session_shutdown_wall` are the two marks `start()` chose between.
 - The tracker and `AgentWorkingMemory.from_dict` still read wall time from their own module's `time.time()`; with `clock=None`, `from_dict` returns what it returned before.
 - `finalize.py` passes `runtime.vessel_clock` to the AD-573 restore (M24 is not unit-killed).
+- Every test that builds an owner of a changed name without its `__init__` (`Cls.__new__`, `object.__new__(Cls)`, `MagicMock(spec=Cls)`, `SimpleNamespace`, a fake set by hand on `_activation_tracker`) either sets what the changed code reads (`_clock` on a tracker) or never reaches a changed line; the census is section 17, A20a to A20f; the focused command holds the consumer files it names, and the files that only run the runtime lifecycle are counted in A20f and covered by the broad gate.
 - Every `with steps(...)` in `shutdown()` is listed in the rollback census (`tests/test_issue1419_failed_start_rollback.py:1167-1219`), and the new step passes the object whose `stop()` it awaits.
 - The consumers that must accept the change: dream Step 12 (`dreaming.py:1669-1739`); `runtime._stasis_duration` in the orientation (`finalize.py:4447`), the stasis announcement (`:6712-6717`), the status (`runtime.py:2433`), the proactive context (`proactive.py:1918-1919`) and the lesson service (`finalize.py:482`, which needs only `> 0`, and gets it when the session record reports a stasis and either the clock recorded an interval or the record's own value is positive); the AD-573 restore (`finalize.py:6753-6790`); the AD-1346 store census (`tests/test_ad1346_admission_store_census.py:98-117`), which must list `substrate/vessel_clock.py` as a System row; and AD-628i's drill calendar through the section 3 contract.
 - Shutdown order at the base: the session record (`shutdown.py:1062-1083`), then BF-1017 S4's Bridge Alert `save_state()` (`:1698-1704`; not a `steps(...)` step, skipped in a rollback), then the activation tracker (`:2030-2034`), then the clock (P-SD-1). Nothing in between reads the clock; its final mark is the last of the three writes.
@@ -1861,7 +1924,7 @@ How: `git diff --stat 374c7d61 c2174fbd` over every file a block touches or a cl
 | Gate and focused command | `engineering-principles.md:48`; `run_test_gate.py:115` (`DEFAULT_WORKERS`), `:1192-1228` (preflight specs); `orchestrator.agent.md:163` (Selected gate status: not in effect) |
 | Status words; why subjects carry no token | `scripts/gen_ad_ledger.py:127-131`, `:41-44` |
 
-## 17. Absence Verified (rerun 2026-12-07 at `c2174fbd`)
+## 17. Absence Verified (rerun 2026-12-07 at `c2174fbd`; A20a to A20e at `f18ca79e`, main when the build started; A20f at the candidate `860847e0` with the P-T598 repair)
 
 | # | Claim | Run | Found | Holds |
 |---|---|---|---|---|
@@ -1883,6 +1946,12 @@ How: `git diff --stat 374c7d61 c2174fbd` over every file a block touches or a cl
 | A17 | Bridge Alert state is wall-clock by design, not memory | `git diff 374c7d61 c2174fbd -- src/probos/bridge_alerts.py`, added lines with `wall\|_now\(\|clean_period` | `wall_clock` injection; `bridge_alert_state.encode/load(wall_now=..., mono_now=...)` | yes (not converted) |
 | A18 | The new shutdown step needs no census row and is not between the tracker and the clock | Grep in `shutdown.py` | `save_state()` `:1698-1704` without `steps(...)`; tracker stop `:2030-2034`; `test_issue1419` unchanged | yes |
 | A19 | The clock adds no write that the file-write census counts | Grep `mkdir\|write_text\|write_bytes\|open\(\|os\.replace\|unlink` in this contract's S1 CREATE text | none (hits only in section 7 tests) | yes |
+| A20a | The only `ActivationTracker` built without its `__init__` is in `tests/test_ad598_importance_scoring.py`. A13 searched `ActivationTracker\(` in `src` and A8 the keyword `activation_tracker=` in `tests`: both too narrow | At `f18ca79e`: `git grep -n -E "ActivationTracker\.__new__\|object\.__new__\(ActivationTracker\|spec=ActivationTracker\|ActivationTracker\(" -- src tests scripts`; `git grep -n -i -E "activation_?tracker" -- tests` (95 hits in 30 files, 17 of them outside the first candidate's focused command); every hit read | `__new__`: `test_ad598_importance_scoring.py:253`, `:269`, `:286` (all in `TestActivationWithImportance`; `:253` and `:269` call `compute_activation_with_importance`, which reads `self._clock`, so P-T598-2 and P-T598-3 set it; `:286` replaces `get_activations_batch` and never reads it); no `object.__new__`, no `spec=`. Through `__init__`: `episodic.py:1355`, `cognitive_services.py:348`, `test_ad1340_s1_erasure.py:989,1037`, `test_ad1340_s1_eviction.py:94`, `test_ad1340_s2a_lookup_route.py:89`, `test_ad567d_dream_provenance.py:211`, `test_bf902_fts_reconciliation.py:192`, and the fake `_FakeActivationTracker` (`test_ad873_episode_decay.py:246,264`), all in the focused command. The 35 hits in the 17 outside files: 24 set `_activation_tracker = None` on an `EpisodicMemory` or `DreamingEngine` double (`test_ad1037_affect_capture.py:74`, `test_ad541c_retrieval_practice.py:446`, `test_ad584c_scoring_rebalance.py:282,306`, `test_ad590_composite_score_floor.py:73`, `test_ad591_quality_aware_budget.py:61`, `test_ad598_importance_scoring.py:116,145`, `test_ad605_enhanced_embedding.py:119,149,176,275,318,335,355`, `test_bf155_temporal_merge.py:329,353`, `test_dream_step_7e.py:115`, `test_dream_step_7f.py:76`, `test_fallback_learning.py:159`, `test_gap_dream_integration.py:28`, `test_trust_concurrency.py:229,275,308`); 2 set a mock tracker and assert only `record_batch_access` (`test_ad590_composite_score_floor.py:357` a `MagicMock`, `test_anchor_indexed_recall.py:494` an `AsyncMock`); 6 are the three local imports and three `__new__` lines of `test_ad598_importance_scoring.py`; 1 is a path string (`tests/fixtures/ad1346_store_census.py:140`); 1 is a parameter name of a fake (`test_ad1326_dreaming_challenger.py:144`); 1 is a docstring (`test_bf905_erasure_live_scan.py:7`: its `EpisodicMemory` is real, so any tracker comes from `__init__`). In the command, `test_ad611_memory_graph.py:65` sets `None` and `:272` an `AsyncMock` | yes with P-T598 (without it `:253` and `:269` failed in the first broad gate) |
+| A20b | No `AgentWorkingMemory` or `VesselClock` is built without `__init__`. Every caller of the changed `AgentWorkingMemory.from_dict` is in the focused command | At `f18ca79e`: `git grep -n -E "AgentWorkingMemory\.__new__\|object\.__new__\(AgentWorkingMemory\|spec=AgentWorkingMemory" -- src tests scripts`; `git grep -n -E "VesselClock\|vessel_clock" -- src tests scripts`; `git grep -n -E "AgentWorkingMemory\.from_dict" -- src tests scripts` | 0; 0 (the class is new); 21 hits: `finalize.py:6772` and 20 test lines in 7 files (`test_ad1270_working_memory_cognition.py:615,616,669`, `test_ad568d_cognitive_proprioception.py:244`, `test_ad645_phase3_metacognitive.py:99,117,129,274`, `test_ad669_conclusion_sharing.py:198`, `test_agent_working_memory.py` 7 lines, `test_bf125_working_memory_desync.py:97,117,135`, `test_bf127_crew_only_wm_persistence.py:130`). None passes `clock=`: a test whose state holds a timestamped entry or conclusion computes its age on the `clock is None` branch of `_age`, and a test whose state holds none computes none (the empty-state and engagement-only tests of `test_agent_working_memory.py`). The first candidate's command lacked `test_ad568d_cognitive_proprioception.py` and `test_ad645_phase3_metacognitive.py` (5 lines); it holds them now | yes with the command of section 8 |
+| A20c | No `DreamingEngine` built without its `__init__` reaches the changed lines of Step 12 | At `f18ca79e`: `git grep -n -E "DreamingEngine\.__new__\|object\.__new__\(DreamingEngine\|spec=DreamingEngine" -- src tests scripts` (18 hits in 11 files, all in `tests`), every hit read; Step 12 runs only under `if (self._activation_tracker and self.config.activation_enabled and self.episodic_memory)` (`dreaming.py:1642-1646`) | 8 hand-built engines set `_activation_tracker = None` in the same function (`test_ad541c_retrieval_practice.py:416`, `test_dream_step_7e.py:80`, `test_dream_step_7f.py:32`, `test_fallback_learning.py:123`, `test_gap_dream_integration.py:14`, `test_trust_concurrency.py:220,266,299`; the assignments are in A20a). 5 never set it and never reach Step 12: `test_ad598_importance_scoring.py:366,384` call `_get_importance_map` only, `test_bf907_trust_identity.py:896` calls `_consolidate_trust` only, `test_ad1341_s5_continuous_promotion.py:433` builds the engine for `dream_cycle()` and replaces `micro_dream`: two cycles run with `recent=[]` and return at `dreaming.py:500`, and one runs with one episode and a `_prune_weights` that raises `PastTheStep`, which ends it at Step 2, before Step 12; `:442` reads one attribute. 5 are `MagicMock(spec=DreamingEngine)`, with no engine code (`test_public_apis.py:239,251`, `test_reactive_proactive_triggers.py:595,603,614`). The engines built through `__init__` with a tracker are in the command (A8; no call passes the tracker positionally: an AST walk over `tests/` finds 59 `DreamingEngine(` calls and none with more than 18 positional arguments, the tracker being the 19th parameter) | yes |
+| A20d | A runtime double without `vessel_clock` neither fails a test nor changes one that ran | At `f18ca79e`: the new code reads the attribute in two places, the AD-573 restore (P-FN-1, in `finalize_startup`, `finalize.py:6753-6790`) and the clock's stop step (P-SD-1, after the tracker stop, `shutdown.py:2029-2034`). `git grep -n -E "vessel_clock" -- tests` (A20b: 0); `git grep -n -E "finalize_startup\(" -- tests`; `git grep -l -E "stasis_recovery" -- tests`; `git grep -l -E "probos\.startup\.shutdown\|from probos\.startup import shutdown\|startup/shutdown\.py" -- tests`; `shutdown.py:697-702` | The restore runs only when `runtime._lifecycle_state == "stasis_recovery"` and `runtime.working_memory_store` is truthy, and reads `runtime.vessel_clock` inside `try` / `except Exception: logger.debug`, so a double without it skips the restore and fails nothing. `finalize_startup(` is named in 5 files and awaited in four: `test_ad1270a_startup_receipts.py:531` (as `finalize.finalize_startup`), `test_ad641d_deliberation.py:320`, `test_bf235_stale_identity_cache.py:122`, `test_new_crew_auto_welcome.py:225,301,367,430` (`test_bf908_crew_scope_token.py:951` scans the source text). Of the 10 files that name `stasis_recovery`, only `test_bf235_stale_identity_cache.py` awaits it (`:94` sets the state; the call at `:122` sits in `try` / `except Exception: pass`, and the test asserts only `clear_cache`); the other nine name the state for the orientation, the emergent detector, the cold-start detector or the boot camp. The stop step reads `getattr(runtime, "vessel_clock", None)`; `steps(...)` is `contextlib.nullcontext()` outside a rollback, so a double whose `vessel_clock` is truthy and whose `stop()` cannot be awaited raises there, and one without the attribute skips the step. 50 test files name `startup.shutdown`; the first broad gate ran them and only the two tracker tests failed (A20e lists the skipped cases; A20f splits them by the clock calls the hook saw) | yes. Production always sets the attribute (`runtime.py`, in `__init__` and at Phase 4); a coverage gap for the follow-up: a double without it skips the restore silently |
+| A20e | No skipped test hides a hand-built consumer of the census | The first broad gate's JUnit (`logs/gates/20261207T144651.021387Z-bf1018-860847e04644-p43708-7022f7ba.xml`: 61,068 cases, 60,876 passed, 190 skipped in 52 files, 2 failed), its skipped files against the file sets of A20a to A20d | 0 skipped in the 30 files that name `activation_tracker` (`test_anchor_indexed_recall.py:129,139` skip where ChromaDB's ONNX model is unavailable, and its tracker test, `:487-502`, uses an `AsyncMock`), the 23 that name `AgentWorkingMemory`, the 11 with a hand-built `DreamingEngine` and the 10 that name `stasis_recovery`. Among the 50 files that name `startup.shutdown`: `test_ad1240_workspace_result_lifecycle.py` 12 and `test_ad1378_s2b_nature.py` 1 (a link needs a privilege this Windows host lacks), none about the clock. Among the 5 that name `finalize_startup(`: `test_ad641d_deliberation.py` 1 (BF-657, a `MagicMock` runtime that never enters the restore) | yes on the gate host |
+| A20f | The tests that call a method of the new `VesselClock` are known by measurement, not by search; the focused command holds those that read the clock or check the changed shutdown step, and the broad gate runs the rest | At the candidate `860847e0` with the P-T598 repair: a pytest plugin (`clock_hook2.py` and its aggregator `reach_aggregate2.py`, the orchestrator's scratch in `G:\tmp\bf1018-probes\`, posted in comment 7489105375 of #1927 (2026-12-07) with the data `per_file.json`, `per_test.json` and `partition.json` of `G:\tmp\bf1018-reach-full\`) wraps `VesselClock.__init__`, `start`, `stop`, `to_active`, `from_active`, `active_now`, `active_elapsed`, `wall_cutoff`, `intervals` and `_heartbeat_loop` and counts each call under `PYTEST_CURRENT_TEST`, per process, so a background task is charged to its test. The whole suite ran once under it (12 workers, `--dist=loadfile`, direct `pytest`: a measurement, not the canonical gate). The aggregator asserts four positive controls: `stop` in `test_issue1452_stop_leftovers.py` and in `test_ad1240_workspace_result_lifecycle.py`, `start` in `test_bf1018_vessel_clock.py`, `to_active` in `test_ad598_importance_scoring.py`. The A20d files are split by the same data, and the four files of A20d that the command does not hold are searched for `clock`, `heartbeat`, `all_tasks`, `current_task`, `weakref`, `gc.collect` and `_background_tasks` | 61,068 tests: 60,878 passed, 190 skipped, 0 failed, in 22 min 26 s (the same total as the first broad gate; the two tests that failed there pass). 114 test files (939 tests) call a clock method. 12 are in the command (163 tests): `test_ad1340_s1_erasure.py`, `test_ad1340_s1_eviction.py`, `test_ad1340_s1_restore_reset.py`, `test_ad1340_s2a_lookup_route.py`, `test_ad1340_s2b_restore.py`, `test_ad567d_dream_provenance.py`, `test_ad598_importance_scoring.py`, `test_ad600_transactive_memory.py`, `test_bf1018_vessel_clock.py`, `test_bf902_fts_reconciliation.py`, `test_bf938_ad607_binding.py`, `test_issue1419_failed_start_rollback.py`. 102 are outside it (776 of those tests; 4,425 tests in the whole files, 4,957 s of summed test time): 87 start and stop a real clock and call nothing else (`__init__`, `start`, `stop`, `_heartbeat_loop`; none of them names `VesselClock` or `vessel_clock`, so production code built and started the clock, at Phase 4 (`runtime.py:3076`, `cognitive_services.py:348,647`), and stopped it in the shutdown step, `shutdown.py:2039-2043`); 8 build a clock and call nothing else (`test_ad1340_s2b_eviction_locking.py`, `test_ad1340_s2b_restore_route.py`, `test_ad1341_s3_erasure_cascade.py`, `test_ad1341_s4_exit_note_erasure.py`, `test_ad1341_s5_continuous_promotion.py`, `test_bf905_erasure_live_scan.py`, `test_bf939_forget_route.py`, `test_bf939_shared_attachment_ownership.py`); 2 build and start one without stopping it (`test_ad1360_s1_cycle_trace.py` and `test_bf938_mock_episodic_binding.py`, one test each); 5 read it through a real runtime, in 12 tests: `test_ad1343_stop_crossing.py` (1 test: `to_active`, `active_elapsed`), `test_dreaming.py` (4 dream cycles: `to_active`, `from_active`, `wall_cutoff`), `test_persistent_identity.py` (3), `test_skill_agent.py` (3) and `test_task_scheduler.py` (1), the last three calling `to_active` and `active_elapsed`. Of the 50 files of A20d: 1 is in the command (`test_issue1419_failed_start_rollback.py`), 43 call no clock method, and 6 start and stop a real clock. The command holds two of the six because their tests check the changed step. `test_issue1452_stop_leftovers.py`: `test_stop_leaves_no_lifecycle_task_thread_or_connection` (nothing a stop started survives it) and `test_stop_clears_the_standing_orders_globals_and_the_runtime_can_be_collected` (the stopped runtime is collectable). `test_ad1240_workspace_result_lifecycle.py`: `test_shutdown_without_a_store_runs_to_its_end_on_the_typed_unavailable_owner` runs `shutdown()` over a `BareRuntime`, which reads every unknown name as `None` (`tests/fixtures/runtime_lifecycle.py:571-574`), so the guard takes the no-clock branch; its real-clock test is `test_real_runtime_start_and_stop_run_the_store_lifecycle_end_to_end`. The other four start and stop a real clock around tests of the event-log drain order (`test_ad1195_durable_event_seam.py`), the grace waits of a stop (`test_ad1270f_shutdown_grace.py`), the identity facade (`test_ad1346_identity_service_boot.py`) and the telemetry start failures (`test_ad722b_5a_federation_telemetry_relay.py`). The search of those four finds a helper that lists live tasks by the name of the event writer or join task (`test_ad1195_durable_event_seam.py:230-231`), the `_ShutdownTrace` that records the log lines of `probos.startup.shutdown` and the sleeps of the stop task (`test_ad1270f_shutdown_grace.py:525-559`) and two dicts named `clock` that fake `time.monotonic` (`test_ad722b_5a_federation_telemetry_relay.py:1092,1424`). The new step logs nothing and adds no sleep to the stop task (`shutdown.py:2036-2043`; the only `asyncio.sleep` of `vessel_clock.py` is the heartbeat task's, `vessel_clock.py:268`) | yes: the command holds the touched files, the 12 above, the 5 that read the clock and the 2 that check the shutdown step. The other 95 files run the lifecycle lines without checking them, and the broad gate runs them (green in the first broad gate and in this run) |
 
 ## 18. Prior Art and Blind Spots (date used: 2026-11-29; rechecked 2026-12-02 and 2026-12-07)
 
@@ -1969,6 +2038,37 @@ The same two reviewers ran the delta review of the round-2 repair; both found it
 | Section 3 (lesson service) and the section 19 round-2 row on it | a non-finite record keeps its value "unless the clock records an interval at this boot", which needs a finite heartbeat mark (the record is dropped) and a start, the later of that mark and the end of the last recorded stasis, before the boot time | "unless the clock holds a heartbeat mark, which then bounds an interval" named the wrong condition: a heartbeat mark at or after the boot time records no interval, and one earlier than the end of the last recorded stasis does not bound the interval |
 | Section 3 (lesson service and boot log line) and the section 19 round-2 row on it | "the file is absent" joins the unreadable-record list, and the boot log bullet gains "a JSON boolean counts as 1 or 0" | a vessel that crashed before any clean stop has a heartbeat but no `session_last.json`, so the clock records a stasis while the lifecycle stays `first_boot`; a boolean passes the detector's number test, so it is read as 1 or 0 |
 | Section 19, round-2 row on section 11 | "overflow needs a wall function near 1e308" becomes the measured cases | after a record of `-sys.float_info.max`, a later boot at wall 1e292 gives an infinite total (1e291 stays finite); the boundary is not 1e308 |
+
+### 2026-12-07: repair after the first broad gate (orchestrator, on the Architect's decision of consult `gate1bf1018`)
+
+The first broad gate ran the committed candidate `860847e0`: 61,068 cases, 60,876 passed, 190 skipped, 2 failed. The two failures were `test_high_importance_slower_decay` and `test_low_importance_faster_decay` in `tests/test_ad598_importance_scoring.py` (`AttributeError: 'ActivationTracker' object has no attribute '_clock'`). The Architect decided a fifth and final round, scoped to this failure and recorded on #1927: a tests-only repair (no class-level `_clock` and no guard in the readers, since production builds the tracker through `__init__`, A13), one delta review by one fresh reviewer, and no new mutation campaign. The campaign of record is the one run on `deef1e31` (M1-M29: 26 killed; M17, M18 and M24 are the three that no unit test kills, by design). The `src` tree of the repaired candidate equals that of `deef1e31`.
+
+| Block or section | Change | Why |
+|---|---|---|
+| P-T598-1 to P-T598-3 (new) | `tests/test_ad598_importance_scoring.py` imports `VesselClock` and sets `tracker._clock = VesselClock()` in the two tests that build the tracker with `ActivationTracker.__new__` and call `compute_activation_with_importance` | `ActivationTracker.__init__` sets `_clock`; a tracker built with `__new__` has none |
+| Header (Revised by, Estimated tests), section 4 (Paths 16 to 17), section 9 (Phase 2 list; Phase 3 stat check 20 files to 21) | the new test file | the new blocks |
+| Section 8 (focused command, 30 to 33 files, and the paragraph on how the set is built) | adds `tests/test_ad598_importance_scoring.py`, `tests/test_ad568d_cognitive_proprioception.py` and `tests/test_ad645_phase3_metacognitive.py`; the set is built by text search, not by imports | the first set came from the imports of the changed modules, which cannot see a local import, a `__new__` double or a fake set by hand, and four review rounds read the same set. The decision counted 31; A20b found two more callers of the changed `from_dict`, which the decision's rule (the files that reach a changed line) also covers; the next sub-entry narrows that rule |
+| Section 11 | a property on every test that builds an owner without its `__init__` | review brief |
+| Section 17, A20a to A20e (new) | the census, with the hits pasted | A8 and A13 used methods too narrow to find the miss |
+
+Not changed: `src`, the new test file, the trackers, P-T567-1 and the mutation table. The oracle at `f18ca79e` reproduces the changed test file from P-T598-1 to P-T598-3.
+
+### 2026-12-07: repair after review round 5 (orchestrator, on the Architect's decision of consult `consult-r5`)
+
+The repair after the first broad gate went to review round 5, the final round: one fresh reviewer (`gpt-6.1-sol`), Size findings 0. It found the candidate not ready, on contract text only, and it verified the repair itself: 20 tests passed in `tests/test_ad598_importance_scoring.py`, the three SEARCH blocks reproduce that file byte for byte, a default `VesselClock()` opens nothing, and the third `__new__` test never reads the clock. The Architect decided the repair of the one P2 after a measurement it did not have (A20f) and ruled that no sixth round is needed, on the condition that the 40-file command runs once on the repaired tree (recorded in comment 7489105375 of #1927). No source line changed, and the test change is still the three lines of P-T598-1 to P-T598-3.
+
+| Block or section | Change | Why |
+|---|---|---|
+| Section 8 (paragraph on how the set is built; focused command, 33 to 40 files) | the set is every touched test file, plus every file with a test that calls a changed member or reads the changed clock, plus the files whose tests check what the changed shutdown step leaves behind or which branch of its guard runs; the command is the quick check of the immediate consumers, not a complete one; adds `test_ad1343_stop_crossing.py`, `test_dreaming.py`, `test_persistent_identity.py`, `test_skill_agent.py`, `test_task_scheduler.py`, `test_issue1452_stop_leftovers.py` and `test_ad1240_workspace_result_lifecycle.py` | review finding 1 (P2): the sentence "every hit file whose code reaches a changed line" was false. `test_issue1452_stop_leftovers.py` awaits a real `VesselClock.stop()` and `test_ad1240_workspace_result_lifecycle.py` runs `shutdown()` over a `BareRuntime`; both run the new step at `shutdown.py:2036-2043` and were outside the command. The measurement of A20f shows why no rule of that kind can give a focused set: 102 test files call a clock method outside the command, and 87 of them only start and stop a real clock, as every real runtime does. The broad gate is the complete check |
+| Section 11 (tests that build an owner without its `__init__`) | the focused command "holds every file that reaches one" becomes "holds the consumer files the census names"; the lifecycle files are counted in A20f and covered by the broad gate | the same finding |
+| Section 17, A20b | a test whose state holds a timestamped entry or conclusion computes its age on the `clock is None` branch of `_age`; a test whose state holds none computes none | review finding 2 (P3): the first wording said each `from_dict` test runs that branch, and the empty-state and engagement-only tests of `test_agent_working_memory.py` compute no age |
+| Section 17, A20c | `test_ad1341_s5_continuous_promotion.py:433` builds three engines, two that return at `dreaming.py:500` and one that ends at Step 2; no call passes the tracker positionally (an AST walk of `tests/`: 59 `DreamingEngine(` calls, none with more than 18 positional arguments, and the tracker is the 19th parameter) | review finding 2 (P3): the first wording said the test returns at `dreaming.py:500` |
+| Section 17, A20e | 52 skipped files, not 51 | review finding 3 (P3): the path mapping of the JUnit had merged `tests/benchmarks` and `tests/research` into one; the intersections with the census sets are unchanged |
+| Section 17, A20d and A20f (new) | A20d points to A20f for the split of its 50 files; A20f is the measurement of every clock call by test, with the 12 + 87 + 8 + 2 + 5 split and the reading of the six A20d files that start and stop a real clock | review finding 1; the data is posted in comment 7489105375 of #1927 |
+
+The 40-file command passed on the repaired tree: 1,428 passed, 12 skipped in 11 min 25 s (direct `pytest`, `-n 0`). The whole suite under the clock hook: 60,878 passed, 190 skipped, 0 failed (A20f).
+
+Not changed: `src`, the new test file, the trackers, P-T567-1 and the mutation table. The oracle at `f18ca79e` reproduces the changed test file from P-T598-1 to P-T598-3.
 
 === PROMPT END ===
 

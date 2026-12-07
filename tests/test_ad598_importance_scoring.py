@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from probos.substrate.vessel_clock import VesselClock
 from probos.types import AnchorFrame, Episode
 
 
@@ -253,6 +254,7 @@ class TestActivationWithImportance:
         tracker = ActivationTracker.__new__(ActivationTracker)
         tracker._decay_d = 0.5
         tracker._db = None
+        tracker._clock = VesselClock()
 
         now = time.time()
         access_times = [now - 3600]  # 1 hour ago
@@ -269,6 +271,7 @@ class TestActivationWithImportance:
         tracker = ActivationTracker.__new__(ActivationTracker)
         tracker._decay_d = 0.5
         tracker._db = None
+        tracker._clock = VesselClock()
 
         now = time.time()
         access_times = [now - 3600]
