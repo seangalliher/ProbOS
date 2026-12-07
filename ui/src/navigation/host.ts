@@ -38,6 +38,8 @@ export interface HostView {
   room: string | null;
   roomInMeeting: boolean;
   bridge: boolean;
+  /** the Captain pinned the Bridge (S3e-D10) */
+  bridgePinned: boolean;
   conversations: boolean;
   crew: boolean;
   wardroom: boolean;
@@ -75,6 +77,7 @@ export function viewOf(main: HXIState, settings: SettingsState): HostView {
     room: roomKeyOf(main.activeProfileAgent, main.activeProfileThreadId),
     roomInMeeting: roomMeetingActive(main),
     bridge: main.bridgeOpen,
+    bridgePinned: main.bridgePinned,
     conversations: main.chatsOpen,
     crew: main.crewManifestOpen,
     wardroom: main.wardRoomOpen,
@@ -101,6 +104,7 @@ export function openedSurfaces(prev: HostView, next: HostView): HostSurface[] {
  * a room with a call in progress (S2-D2). Independently, a stage change closes
  * the Bridge, except ViewSwitcher's own kanban-to-work fallback (S2-D3). Two
  * opens in one update, or none, close nothing by the slot rule.
+ * A pinned Bridge is not closed by a stage change; below BRIDGE_SIDE_BY_SIDE_MIN_WIDTH the slot rule still closes it, and the pin stays.
  */
 export function surfacesToClose(prev: HostView, next: HostView, viewportWidth: number): HostSurface[] {
   const close = new Set<HostSurface>();
@@ -117,7 +121,7 @@ export function surfacesToClose(prev: HostView, next: HostView, viewportWidth: n
     }
   }
   const viewSwitcherFallback = prev.stage === 'kanban' && next.stage === 'work' && !next.hasBuilds;
-  if (next.stage !== prev.stage && next.bridge && !viewSwitcherFallback) close.add('bridge');
+  if (next.stage !== prev.stage && next.bridge && !next.bridgePinned && !viewSwitcherFallback) close.add('bridge');
   return HOST_SURFACES.filter((surface) => close.has(surface));
 }
 
