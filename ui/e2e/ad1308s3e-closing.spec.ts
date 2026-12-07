@@ -373,8 +373,9 @@ const CREW_HASH = '#desktop&view=crew&agent=alpha';
 const WARDROOM_HASH = '#desktop&view=wardroom';
 // How long R2 watches the empty roster before it drops the socket.
 const WAITING_MS = 1000;
-// A drop lasts about a second, so a wait for the reconnect that sampled fewer times than this did not watch it.
-const MIN_SAMPLES = 10;
+// A drop lasts about a second, so a wait for the reconnect that sampled fewer times than this did not watch it. The floor is low on purpose: one
+// reconnect on a loaded host was sampled nine times in 2.3 s, and every watch also asserts what it watched for.
+const MIN_SAMPLES = 4;
 
 const anyRoom = (page: Page): Locator => page.getByRole('region', { name: /^(?:Alpha|Beta|Alpha, Beta)$/ });
 const crewRoom = (page: Page): Locator => page.getByRole('region', { name: 'Alpha', exact: true });
