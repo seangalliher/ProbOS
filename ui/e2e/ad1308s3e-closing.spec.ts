@@ -665,3 +665,183 @@ test('the Ward Room stays open with focus inside through a drop and reconnect', 
   expectReconnected(dropped);
   expectClauses('R3', holds);
 });
+
+// P1 (S3e-D10; section 9): the Bridge's pin, through the real band and a real reload. It is split by the project's width, as section 9 words it.
+// At BRIDGE_SIDE_BY_SIDE_MIN_WIDTH (host.ts) and above, a change of the main view is the one automatic close of the Bridge that a pin prevents:
+// WORK leaves the pinned Bridge open; unpinned, CANVAS closes it, which is also the control that the observation below can see a close.
+// Below it a room takes the Bridge's place whatever the pin says, and the pin stays set; this test changes no stage there.
+const PIN_KEY = 'probos.bridge.pinned.v1';
+const BRIDGE_BESIDE_MIN_WIDTH = 800;
+// How long a pinned Bridge is watched after the stage changes, and how long a reading may take to settle.
+const STAYS_MS = 1000;
+const BRIDGE_SETTLE_MS = 10_000;
+
+interface BridgeObserved {
+  bridgeOpen: boolean;
+  bridgePinned: boolean;
+  mainViewer: string;
+  stored: string | null;
+  panelInert: boolean | null;
+  launcherExpanded: string | null;
+  pinPressed: string | null;
+}
+
+interface BridgeWindow extends Window {
+  __store: {
+    getState: () => { bridgeOpen: boolean; bridgePinned: boolean; mainViewer: string };
+  };
+}
+
+const bridgeLauncher = (page: Page): Locator => page.locator('#bridge-launcher');
+const bridgePanel = (page: Page): Locator => page.locator('#bridge-panel');
+const pinBridge = (page: Page): Locator => bridgePanel(page).getByRole('button', { name: 'Pin Bridge', exact: true });
+const shipNav = (page: Page): Locator => page.locator('nav[aria-label="Ship navigation"]');
+const mainViewerOf = (page: Page): Promise<string> => page.evaluate(() => (window as unknown as BridgeWindow).__store.getState().mainViewer);
+// A new document has a new time origin.
+const timeOrigin = (page: Page): Promise<number> => page.evaluate(() => performance.timeOrigin);
+
+const BRIDGE_CLOSED: BridgeObserved = {
+  bridgeOpen: false, bridgePinned: false, mainViewer: 'canvas', stored: null,
+  panelInert: true, launcherExpanded: 'false', pinPressed: 'false',
+};
+const PINNED_OPEN: BridgeObserved = {
+  ...BRIDGE_CLOSED, bridgeOpen: true, bridgePinned: true, stored: 'true',
+  panelInert: false, launcherExpanded: 'true', pinPressed: 'true',
+};
+const PINNED_CLOSED: BridgeObserved = {
+  ...BRIDGE_CLOSED, bridgePinned: true, stored: 'true', pinPressed: 'true',
+};
+
+// The store's flags and the page's own marks of the Bridge at one moment: what is saved, the panel's `inert`, BRIDGE's `aria-expanded`
+// and Pin Bridge's `aria-pressed`.
+const observeBridge = (page: Page): Promise<BridgeObserved> => page.evaluate(key => {
+  const { bridgeOpen, bridgePinned, mainViewer } = (window as unknown as BridgeWindow).__store.getState();
+  const panel = document.getElementById('bridge-panel');
+  return {
+    bridgeOpen,
+    bridgePinned,
+    mainViewer,
+    stored: localStorage.getItem(key),
+    panelInert: panel === null ? null : panel.hasAttribute('inert'),
+    launcherExpanded: document.getElementById('bridge-launcher')?.getAttribute('aria-expanded') ?? null,
+    pinPressed: panel?.querySelector('button[aria-label="Pin Bridge"]')?.getAttribute('aria-pressed') ?? null,
+  };
+}, PIN_KEY);
+
+// Polls until the Bridge reads as `expected`, and keeps the last reading in the record, which the test attaches even when this throws.
+async function expectBridge(page: Page, record: Record<string, unknown>, step: string, message: string, expected: BridgeObserved): Promise<void> {
+  try {
+    await expect.poll(() => observeBridge(page), { message, timeout: BRIDGE_SETTLE_MS }).toEqual(expected);
+  } finally {
+    record[step] = await observeBridge(page);
+  }
+}
+
+// The distinct consecutive readings of the Bridge over `durationMs`, and how many samples were taken.
+async function watchBridge(page: Page, durationMs: number): Promise<{ samples: number; changes: BridgeObserved[] }> {
+  const changes: BridgeObserved[] = [];
+  let samples = 0;
+  const until = Date.now() + durationMs;
+  while (Date.now() < until) {
+    const seen = await observeBridge(page);
+    samples += 1;
+    if (changes.length === 0 || JSON.stringify(changes[changes.length - 1]) !== JSON.stringify(seen)) changes.push(seen);
+    await page.waitForTimeout(SAMPLE_MS);
+  }
+  return { samples, changes };
+}
+
+async function openBridge(page: Page): Promise<void> {
+  await expect(bridgePanel(page), 'the Bridge is closed before BRIDGE is pressed').toHaveAttribute('inert', '');
+  await bridgeLauncher(page).click();
+  await expect(bridgeLauncher(page), 'BRIDGE reports the Bridge open').toHaveAttribute('aria-expanded', 'true');
+  await expect(bridgePanel(page), 'the Bridge is open').not.toHaveAttribute('inert');
+}
+
+// 3a's `chooseWork` (ad1308s3a-lifecycle.spec.ts), its wide branch: the band's Work button, which the band shows from 900 px (the wide projects are 1440 and 1920).
+async function chooseWork(page: Page): Promise<void> {
+  expect(await mainViewerOf(page), 'the stage is CANVAS before WORK is chosen').toBe('canvas');
+  await shipNav(page).getByRole('button', { name: 'Work', exact: true }).click();
+  await expect.poll(() => mainViewerOf(page), { message: 'the stage became WORK' }).toBe('work');
+  await expect(page.getByText('CREW WORK BOARD', { exact: true })).toBeVisible();
+}
+
+// Off the canvas, the band shows the stage tabs; CANVAS is one of them.
+async function chooseCanvas(page: Page): Promise<void> {
+  await shipNav(page).getByRole('button', { name: 'CANVAS', exact: true }).click();
+  await expect.poll(() => mainViewerOf(page), { message: 'the stage became CANVAS' }).toBe('canvas');
+}
+
+// Report only: what is topmost at the middle of the band's Navigate toggle, that is whether a pointer reaches the band while the Bridge is open.
+const topmostAtNavigate = (page: Page): Promise<string | null> => page.evaluate(() => {
+  const toggle = document.getElementById('hxi-nav-more');
+  if (toggle === null) return null;
+  const box = toggle.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  if (hit === null) return 'nothing';
+  return hit.closest('#bridge-panel') !== null ? 'the Bridge' : toggle.contains(hit) ? 'Navigate' : 'something else';
+});
+
+test('a pinned Bridge stays when the main view changes, the pin survives a reload, and below 800 px a room still closes it', async ({ page }, testInfo) => {
+  listed = [roomAB];
+  await openApp(page);
+  const width = page.viewportSize()?.width ?? 0;
+  expect(width, 'the project has a viewport').toBeGreaterThan(0);
+  const wide = width >= BRIDGE_BESIDE_MIN_WIDTH;
+  const record: Record<string, unknown> = { project: testInfo.project.name, width, wide };
+  try {
+    await expectBridge(page, record, 'before', 'a fresh page: the Bridge is closed and not pinned, and nothing is saved', BRIDGE_CLOSED);
+    await openBridge(page);
+    const pin = pinBridge(page);
+    await expect(pin, 'Pin Bridge is there and not pressed').toHaveAttribute('aria-pressed', 'false');
+    await pin.click();
+    await expect(pin, 'Pin Bridge is pressed').toHaveAttribute('aria-pressed', 'true');
+    await expectBridge(page, record, 'pinned', 'pinned: the Bridge is still open, and the pin is saved', PINNED_OPEN);
+
+    if (wide) {
+      await chooseWork(page);
+      const held = await watchBridge(page, STAYS_MS);
+      record.afterWork = held;
+      expect(held.samples, 'the pinned Bridge was watched after WORK was chosen').toBeGreaterThanOrEqual(MIN_SAMPLES);
+      expect(held.changes, 'the pinned Bridge stays open and pinned while the stage is WORK').toEqual([{ ...PINNED_OPEN, mainViewer: 'work' }]);
+
+      await pin.click();
+      await expect(pin, 'Pin Bridge is not pressed after its second press').toHaveAttribute('aria-pressed', 'false');
+      await expectBridge(page, record, 'unpinned', 'unpinned: the Bridge is still open, and the saved pin is false',
+        { ...PINNED_OPEN, mainViewer: 'work', bridgePinned: false, stored: 'false', pinPressed: 'false' });
+      await chooseCanvas(page);
+      await expectBridge(page, record, 'afterCanvas', 'unpinned, the change of stage closed the Bridge, and the pin stayed off',
+        { ...BRIDGE_CLOSED, stored: 'false' });
+
+      await openBridge(page);
+      await pin.click();
+      await expect(pin, 'Pin Bridge is pressed again').toHaveAttribute('aria-pressed', 'true');
+      await expectBridge(page, record, 'pinnedAgain', 'pinned again: the Bridge is open, and the pin is saved', PINNED_OPEN);
+
+      const documentBefore = await timeOrigin(page);
+      await page.reload();
+      await waitForApp(page);
+      expect(await timeOrigin(page), 'a new document loaded').toBeGreaterThan(documentBefore);
+      await expectBridge(page, record, 'afterReload', 'after the reload the Bridge is closed, and the store read the pin from storage', PINNED_CLOSED);
+      await openBridge(page);
+      await expect(pin, 'Pin Bridge is pressed after the reload').toHaveAttribute('aria-pressed', 'true');
+      await expectBridge(page, record, 'reopened', 'reopened after the reload: the Bridge is open and pinned', PINNED_OPEN);
+    } else {
+      record.navigateTopmost = await topmostAtNavigate(page);
+      expect(record.navigateTopmost, 'the band has its Navigate toggle at this width').not.toBeNull();
+
+      await page.evaluate(hash => { location.hash = hash; }, ROOM_HASH);
+      await expect(groupRoom(page), 'the group room rendered from its link').toBeVisible();
+      await expect.poll(() => storeState(page), { message: 'the link opened room-ab' })
+        .toMatchObject({ activeProfileThreadId: 'room-ab', hash: ROOM_HASH });
+      await expectBridge(page, record, 'afterRoom', "the room took the Bridge's place, and the pin stayed set", PINNED_CLOSED);
+
+      await openBridge(page);
+      await expect(pin, 'Pin Bridge is pressed after the Bridge is reopened').toHaveAttribute('aria-pressed', 'true');
+      await expectBridge(page, record, 'reopened', 'reopened: the Bridge is open and pinned', PINNED_OPEN);
+    }
+  } finally {
+    await attachJson(testInfo, `p1-${testInfo.project.name}`, record);
+    console.log(`P1 ${testInfo.project.name}: ${JSON.stringify(record)}`);
+  }
+});
