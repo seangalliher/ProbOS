@@ -449,7 +449,7 @@ Hosts: Linux CI shards and a fresh git worktree have no `ui/dist`; the Captain's
 | M6 | Status gate `== 200` only | T6 (both rows) |
 | M7a-d | Remove one of `.js` / `.css` / `.woff` / `.woff2` | T3 (that extension), T8 (that extension's row) |
 | M8 | Drop `served.startswith("assets/")` | T4 row `/sw.js`, T8 row `sw.js` |
-| M9 | `_ui_dist = HXI_DIST_DIR` (injection ignored) | Which cases fail depends on whether the default dist is built, not on the OS. None built (the Linux shards, a fresh worktree): the fallback page or a 404 answers and all 17 cases of T1-T7 fail. Built (the Captain's main checkout): the real dist answers and 14 of the 17 fail: T1, T2, T4's `sw.js`, manifest and icon rows and T7 on a body; T3, T4's `.wasm` and `.ttf` rows, T5 row 3 and T6 row 2 on a 404 for the temporary dist's hashed file. T5 rows 1-2 and T6 row 1 assert status and header only and pass |
+| M9 | `_ui_dist = HXI_DIST_DIR` (injection ignored) | Which cases fail depends on whether the default dist is built, not on the OS. None built (the Linux shards, a fresh worktree): all 17 cases of T1-T7 fail. Built (the Captain's main checkout): the real dist answers and 14 of the 17 fail: T1, T2, T4's `sw.js`, manifest and icon rows and T7 on a body; T3, T4's `.wasm` and `.ttf` rows, T5 row 3 and T6 row 2 on a 404 for the temporary dist's hashed file. T5 rows 1-2 and T6 row 1 assert status and header only and pass |
 | M10 | Mount with `html=False` | T1, T5 row 1, T6 row 1 (`/` is a directory: 404) |
 | M11 | Mount plain `StaticFiles` instead of `CacheAwareStaticFiles` | T1, T2, T3, T5, T6 |
 | M12 | Change `HXI_DIST_DIR` (e.g. one `.parent` fewer) | T10 |
