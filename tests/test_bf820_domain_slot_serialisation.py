@@ -17,9 +17,15 @@ requests in a burst -- the reason #1227 exists -- and a Captain issuing two
 different searches, or `WebSearchAgent` fanning to several result pages,
 produces exactly this shape.
 
-Assertions here are on observed timings at the point a request would be
-issued, not on the limiter's return value: the old code returned a plausible
-delay from each caller while they all slept concurrently.
+Assertions here are on the slot each caller commits (`state.last_request_time`
+at the moment the limiter returns), not on the limiter's return value: the old
+code returned a plausible delay from each caller while they all slept
+concurrently. They are not on a clock read taken after the return either. On a
+tick clock a pause between a caller's commit and that read can put two callers'
+reads in one tick, so the measured gap reads 0.0 while the committed slots stay
+a tick or more apart (flake record, 2026-12-07; BF-820 test repair). The commits
+keep at least `interval - one tick` between them by construction, and each read
+is asserted not to precede its own commit.
 """
 
 from __future__ import annotations
@@ -88,14 +94,24 @@ def _seed(domain: str, interval: float) -> DomainRateState:
 
 
 async def _reserve_all(urls: list[str], agent: HttpFetchAgent) -> list[float]:
-    """Concurrently reserve a slot per URL; return the times a request would go."""
+    """Concurrently reserve a slot per URL; return the slot each caller committed.
+
+    The slot is `last_request_time` read as soon as the limiter returns: no other
+    caller can run in between, so it is this caller's own commit. A clock read of
+    our own is not the slot, because a pause after the commit can land it in a
+    later tick than the commit, and two callers' reads in one tick measure a gap
+    of 0.0 between slots that are a tick or more apart.
+    """
     starts: list[float] = []
 
     async def one(url: str) -> None:
         domain, state = agent._get_domain_state(url)
         await agent._wait_for_rate_limit(domain, state)
         # The transport would issue the request here.
-        starts.append(time.monotonic())
+        committed = state.last_request_time
+        observed = time.monotonic()
+        assert observed >= committed, (observed, committed)
+        starts.append(committed)
 
     await asyncio.gather(*(one(u) for u in urls))
     starts.sort()
