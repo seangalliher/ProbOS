@@ -3,7 +3,7 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (re-verified at `374c7d61`; what changed is in section 19)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 (re-verified at `c2174fbd`; section 19)
-**Revised by:** the orchestrator (Copilot, Claude Sonnet 5.5), 2026-12-07 (repair after review round 1, on the Architect's decisions of consult `r1bf1018`, recorded on #1927; section 19)
+**Revised by:** the orchestrator (Copilot, Claude Sonnet 5.5), 2026-12-07 (repairs after review rounds 1 and 2, on the Architect's decisions of consults `r1bf1018` and `r2bf1018`, recorded on #1927; section 19)
 **Status:** ready to build. **Owning issue:** #1927 (BF-1018). The PR refers to it with `Refs #1927` and does not close it: the issue's live check runs after the Captain restarts the vessel, and the restore is the Captain's decision (section 12).
 **Base:** main `c2174fbdecbd8b8ea26d27e841c71ba76d34af4c` (2026-12-07). Drafted at `38e5de63` (2026-11-29), revised at `374c7d61` (2026-12-02); every cite was re-verified at `c2174fbd` (section 16, which gives the moved line numbers; section 1 keeps its `374c7d61` evidence). The orchestrator re-verifies every SEARCH at the real base before the Builder starts.
 **Queue:** after batch B4a and slice C3 of #1905, ahead of AD-1394 (#1974) and AD-1393 S1 (#1973). Start line 2026-12-08 (#1927, comment 7269761348); on the critical path of AD-1378 (#1935).
@@ -55,7 +55,7 @@ Heavier designs rejected:
 
 ## 3. The clock contract (public API; AD-628i and BF-1019 build on it)
 
-AD-1378 S2's lesson service merged without the clock. It reads only `runtime._stasis_duration`, as a "this boot followed a stasis" flag (`finalize.py:482`; `skills/violin/lesson.py:768-771`, `stasis_s > 0`). This change keeps that value positive whenever the session record reports a stasis (`stasis_recovery`), and the clock's boot stasis replaces its size when it recorded one. The ledger records every stop, including one the session record does not report: with a missing or malformed record the lifecycle stays `first_boot` and `_stasis_duration` stays 0.0, as before.
+AD-1378 S2's lesson service merged without the clock. It reads only `runtime._stasis_duration`, as a "this boot followed a stasis" flag (`finalize.py:482`; `skills/violin/lesson.py:768-771`, `stasis_s > 0`). This change leaves the legacy session-record detector's classification and value as they were, and Phase 4 replaces the value with the clock's boot stasis only when the detector selected `stasis_recovery` and the clock recorded an interval. It does not make the value positive. A record whose shutdown time is ahead of the wall clock keeps its negative duration (the later mark wins, so the clock records no interval). A record whose time is not finite keeps an infinite or `nan` duration unless the clock holds a heartbeat mark, which then bounds an interval and replaces the value. The ledger records every stop, including one the detector does not report: when the record cannot be read (not JSON, not a JSON object, no `shutdown_time_utc`, or a value that is not a number; a JSON boolean counts as 1 or 0) the lifecycle stays `first_boot` and `_stasis_duration` stays 0.0, as before, and the recorded stasis only excludes memory ages.
 
 **Module:** `probos.substrate.vessel_clock`, Substrate layer. It imports only the standard library and, lazily, `probos.storage.sqlite_factory.default_factory`.
 
@@ -79,7 +79,7 @@ AD-1378 S2's lesson service merged without the clock. It reads only `runtime._st
 **Persisted state:**
 - `stasis_interval` rows (append-only; no `DELETE` in the module): `id`, `start_wall`, `end_wall`, `source`, `heartbeat_wall` and `session_shutdown_wall` (the two marks the start was chosen from; NULL when absent), `recorded_at`.
 - One `vessel_alive` row (`last_alive_wall`), updated in place.
-- The #1927 pre-registration (comment 7252913898, sections 2 and 8) reads these table and column names and the boot log line `BF-1018: vessel-active clock recorded a stasis of`. Do not rename them. The line is logged only when the session record also reports a stasis (`stasis_recovery`); a boot with a missing or malformed record writes the row without it.
+- The #1927 pre-registration (comment 7252913898, sections 2 and 8) reads these table and column names and the boot log line `BF-1018: vessel-active clock recorded a stasis of`. Do not rename them. The line is logged only when the session record also reports a stasis (`stasis_recovery`) and the clock recorded an interval; a boot whose record cannot be read (not JSON, not a JSON object, no `shutdown_time_utc`, or a value that is not a number) writes the row, if the clock recorded one, without it.
 
 **Not counted as stasis:**
 - host suspend while the process lives.
@@ -789,7 +789,7 @@ REPLACE:
     except Exception:
         logger.warning(
             "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "
-            "which may be partly wall-clock, until the next boot",
+            "which may be partly wall-clock, and may never be recorded",
             exc_info=True,
         )
 
@@ -1059,7 +1059,7 @@ REPLACE:
 
 **BF-1018 (YYYY-MM-DD), #1927 -- stasis no longer ages crew memory: activation decay, both Step 12 age tiers, access-log retention and the working-memory restore's keep or drop test measure vessel-active time on a new shared clock.**
 - **Clock.** New `substrate/vessel_clock.py` (`VesselClock`; store `vessel_clock.db`, declared as `substrate.vessel-clock`). One append-only ledger row per stasis, written at boot from the later of the clock's last heartbeat (every 60 s, and a final mark at stop) and the session record's shutdown time; the row keeps both marks. A crash's stale record no longer inflates the stasis, and several stases in a row add one row each. `to_active(t)` is `t` less the stasis recorded before it; stored times stay wall-clock, so nothing is migrated. The runtime holds the one instance as `runtime.vessel_clock`; consumers take it by injection (AD-628i's drill calendar and BF-1019's drift schedule are the next).
-- **Memory.** `ActivationTracker` takes the clock. Activation (both formulas), the new `age_cutoff()` that gives Step 12 its standard and aggressive cutoffs, and access-log retention use vessel-active age. AD-573's working-memory restore decides which entries survive on vessel-active age too (the 30 minute conclusion window and the AD-670 metabolism decay, which is off by default, still read wall time). The orientation's stasis duration now comes from the clock. Reset tier 2 removes the ledger; a soft reset keeps it.
+- **Memory.** `ActivationTracker` takes the clock. Activation (both formulas), the new `age_cutoff()` that gives Step 12 its standard and aggressive cutoffs, and access-log retention use vessel-active age. AD-573's working-memory restore decides which entries survive on vessel-active age too (the 30 minute conclusion window and the AD-670 metabolism decay, which is off by default, still read wall time). When the session record reports a stasis and the clock recorded one, the orientation's stasis duration is the clock's. Reset tier 2 removes the ledger; a soft reset keeps it.
 - **Not in this change.** Recall ranking (recency weights, AD-873 strength age), AD-574 review times, the working memory's conclusion window and its AD-670 metabolism decay stay on wall-clock time and wait for a follow-up issue, as does a per-agent archive notice. The 2,532 episodes archived after the 2026-11-24 and 2026-11-28 resumes stay archived until the Captain decides the restore proposal on #1927. Guard: `tests/test_bf1018_vessel_clock.py`. The Captain restarts the vessel after the merge. Contract `prompts/bf-1018-vessel-active-clock.md`.
 ```
 
@@ -1739,7 +1739,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
    - P-WM-0 (+1), P-WM-1 (+1), P-WM-2 (+7/-2), P-WM-3 (+1/-1), P-WM-4 (+1/-1);
    - P-FN-1 (+1).
 2. **Check the tracker's method count:** `ActivationTracker` has exactly 15 direct methods.
-3. **Run the focused command** (section 8). Expected: all green, with 14 passed in the new file.
+3. **Run the focused command** (section 8). Expected: all green, with 19 passed in the new file.
 4. **Run the preflight checks** (section 8).
 
 **Phase 3 (mutation and trackers, about 60 calls)**
@@ -1768,13 +1768,13 @@ Brief the Diff Reviewer with properties to verify:
 - `to_active` is non-decreasing and `wall_cutoff`'s `<` matches strict active age.
 - `start()` writes the interval and the mark in one commit, and never overlaps a recorded interval.
 - `stop()` is safe before `start()` and when called twice, and always closes the handle, also when the stop is cancelled in its final write (a non-daemon aiosqlite worker must not outlive shutdown, `shutdown.py:573-575`).
-- No non-finite value is persisted or indexed: a supplied or loaded mark is dropped, `start()` refuses a non-finite wall time, and a heartbeat skips one.
+- No NaN or infinite value is persisted: a supplied or loaded mark is dropped, `start()` refuses a non-finite wall time, and a heartbeat skips one.
 - The heartbeat task is stored and cancelled.
 - No `DELETE` in `vessel_clock.py`; each new row's `heartbeat_wall` and `session_shutdown_wall` are the two marks `start()` chose between.
 - The tracker and `AgentWorkingMemory.from_dict` still read wall time from their own module's `time.time()`; with `clock=None`, `from_dict` returns what it returned before.
 - `finalize.py` passes `runtime.vessel_clock` to the AD-573 restore (M24 is not unit-killed).
 - Every `with steps(...)` in `shutdown()` is listed in the rollback census (`tests/test_issue1419_failed_start_rollback.py:1167-1219`), and the new step passes the object whose `stop()` it awaits.
-- The consumers that must accept the change: dream Step 12 (`dreaming.py:1669-1739`); `runtime._stasis_duration` in the orientation (`finalize.py:4447`), the stasis announcement (`:6712-6717`), the status (`runtime.py:2433`), the proactive context (`proactive.py:1918-1919`) and the lesson service (`finalize.py:482`, which needs only `> 0`, and gets it when the session record reports a stasis); the AD-573 restore (`finalize.py:6753-6790`); the AD-1346 store census (`tests/test_ad1346_admission_store_census.py:98-117`), which must list `substrate/vessel_clock.py` as a System row; and AD-628i's drill calendar through the section 3 contract.
+- The consumers that must accept the change: dream Step 12 (`dreaming.py:1669-1739`); `runtime._stasis_duration` in the orientation (`finalize.py:4447`), the stasis announcement (`:6712-6717`), the status (`runtime.py:2433`), the proactive context (`proactive.py:1918-1919`) and the lesson service (`finalize.py:482`, which needs only `> 0`, and gets it when the session record reports a stasis and either the clock recorded an interval or the record's own value is positive); the AD-573 restore (`finalize.py:6753-6790`); the AD-1346 store census (`tests/test_ad1346_admission_store_census.py:98-117`), which must list `substrate/vessel_clock.py` as a System row; and AD-628i's drill calendar through the section 3 contract.
 - Shutdown order at the base: the session record (`shutdown.py:1062-1083`), then BF-1017 S4's Bridge Alert `save_state()` (`:1698-1704`; not a `steps(...)` step, skipped in a rollback), then the activation tracker (`:2030-2034`), then the clock (P-SD-1). Nothing in between reads the clock; its final mark is the last of the three writes.
 
 High-risk (memory lifecycle): also run the Copilot `Diff Reviewer`.
@@ -1946,6 +1946,19 @@ Two reviewers (`gpt-6.1-sol`) ran round 1 on the first committed candidate; both
 | P-CS-4 | the warning of a failed start says this boot's stasis is not excluded from memory ages, which may be partly wall-clock | a failed start after the ledger was loaded keeps the loaded history |
 | Tests and M25-M29 | `test_a_cancelled_stop_still_closes_the_connection`, `test_a_non_finite_mark_is_never_persisted` (3 cases), `test_a_non_finite_wall_time_is_refused_and_never_persisted`; the Phase 4 test and the working-memory test freeze their wall clocks, and the Phase 4 test turns the archive off | each new test fails on the first candidate's `vessel_clock.py`; the two older tests read host time, and one left an archive connection open |
 | Sections 1, 2, 3, 11, 13, 15 and the P-T1 and P-T2 text | only the restore's keep or drop test reads the clock; the conclusion window and the AD-670 decay stay on wall time and wait for a follow-up issue; the crash gap after the last heartbeat is counted as stasis; `_stasis_duration`, the boot line and the lesson service's flag change only when the session record also reports a stasis | two sentences were absence claims that the review refuted ("the one age-based removal", "positive on every recorded stasis"), and one was inverted against the code |
+
+### 2026-12-07: repair after review round 2 (orchestrator, on the Architect's decisions of consult `r2bf1018`)
+
+The same two reviewers ran the delta review of the round-1 repair; both found it not ready, on wording and one finding that the Architect decided to record. The decision is recorded on #1927. No source logic changed: one log text, and sentences. The oracle at the base reproduces the code files from the blocks again.
+
+| Block or section | Change | Why |
+|---|---|---|
+| Section 9, step 3 | "14 passed" becomes "19 passed" | the new file collects 19 cases; the count was not updated with the others |
+| Section 3 (lesson service) and section 11 (consumers) | the guard is stated branch by branch: the clock's boot stasis replaces `_stasis_duration` only when the detector selected `stasis_recovery` and the clock recorded an interval; a record ahead of the clock keeps its negative value, a non-finite one keeps an infinite or `nan` value unless a heartbeat mark bounds an interval, and a record that cannot be read leaves `first_boot` and 0.0 | the first wording ("positive on every recorded stasis", then "positive whenever the record reports a stasis") was refuted twice by running the real Phase 4 |
+| Section 3 (boot log line) | the line needs `stasis_recovery` and a recorded interval; the unreadable-record list is the same | the same guard |
+| Section 11 (non-finite) | "No NaN or infinite value is persisted" (the words "or indexed" are gone) | every stored column is checked; an interval's length and the ledger's total are not, and overflow needs a wall function near 1e308 (recorded for the follow-up, with absurd but finite session marks) |
+| P-CS-4 and `cognitive_services.py` | the failed-start warning ends "and may never be recorded" instead of "until the next boot" | the next boot does not recover the missed interval after a connection, schema, after-load or non-finite-clock failure |
+| P-T1 | "When the session record reports a stasis and the clock recorded one, the orientation's stasis duration is the clock's." | the earlier sentence ("now comes from the clock") had the same over-claim |
 
 === PROMPT END ===
 
