@@ -401,7 +401,7 @@ PROGRESS.md (top of the file):
 ```
 **BF-1044 (2026-12-DD), #2081 -- open: three test fakes of os.scandir hand a file descriptor to the real function.**
 - **The change.** `_refusing_scandir` (tests/test_bf918_tts_retention.py) and the two ad1391 fakes, now `_scandir_failing_in_sub` and `_scandir_recording_below` (tests/test_ad1391_map_capture.py), pass an int straight to the real os.scandir before any path rule.
-- **Why.** On Linux shutil.rmtree lists through os.scandir(fd); the BF-326 janitor's teardown rmtree ran while the BF-918 fake was installed and raised TypeError (PR #2063, CI run 47565326188).
+- **Why.** On Linux shutil.rmtree lists through os.scandir(fd); the BF-326 janitor's teardown rmtree likely ran while the BF-918 fake was installed and raised TypeError (PR #2063, CI run 47565326188).
 - **Unchanged.** No src/ file; the other 19 os.scandir fakes in tests/ (each judged in the contract's table); every existing assertion.
 - **Tests.** Four new: three on every host with a recorder, one rmtree test that tells pass from fail on Linux.
 - **Next.** Stays open on #2081 until Linux CI has run the change. Contract `prompts/bf-1044-scandir-fake-fd.md`.
@@ -487,7 +487,7 @@ Read ranges:
 
 ## 12. Check again at build time
 
-- Rerun the section 6 command: the count is 57 lines in 11 files, plus the 4 lines this change adds or moves. A new file or fake is judged before building.
+- Rerun the section 6 command: the count is 57 lines in 11 files, and 63 after this change (nine lines added, three removed). A new file or fake is judged before building.
 - `_refusing_scandir` is still at :498-509 and used only at :528 and :576. The ad1391 fakes are still at :2775 and :2825.
 - `tests/conftest.py:200` and `:227` still request `monkeypatch`.
 - CI still runs Linux, Python 3.12.
