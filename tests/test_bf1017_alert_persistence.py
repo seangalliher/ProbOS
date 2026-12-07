@@ -186,7 +186,11 @@ def test_a_raise_whose_post_is_unreported_is_written_as_the_record_it_replaced(t
     assert am.thread_id is None and "[update" not in am.detail
 
 
-def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file(tmp_path: Path) -> None:
+def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from probos import bridge_alert_state
+
     path = tmp_path / STATE_FILENAME
     mono, wall = _Clock(1_000.0), _Clock(WALL_START)
     first = _service(path, mono, wall)
@@ -197,8 +201,18 @@ def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_fil
     _tick(10.0, mono, wall)
     [update_2] = first.check_divergence(_ak(0.70))  # unreported; it replaced update_1's record
     assert update_2.thread_id == "thread-1"
-    first.record_divergence_post(update_1, None)  # update_2's entry now names the 0.13 record; nothing is written
+    saves: list[Path] = []
+    real_save = bridge_alert_state.save
+
+    def recording_save(target: Path, document: dict[str, Any]) -> bool:
+        saves.append(target)
+        return real_save(target, document)
+
+    monkeypatch.setattr(bridge_alert_state, "save", recording_save)
+    first.record_divergence_post(update_1, None)  # update_2's entry now names the 0.13 record
+    assert saves == []  # D5: a report of None writes nothing
     first.mute_alert(OTHER_KEY)  # a write while update_2's post is awaited
+    assert saves == [path]
     record = _file(path)["divergence_standing"][KEY_AK]
     assert (record["similarity"], record["thread_id"]) == (0.13, "thread-1")
     second, _ = _restart(path, wall, 60.0)
@@ -272,6 +286,27 @@ def test_a_second_unreadable_file_takes_the_next_free_name(tmp_path: Path) -> No
     _service(path, _Clock(1_000.0), _Clock(WALL_START))
     assert (tmp_path / (STATE_FILENAME + ".corrupt")).read_bytes() == b"older"
     assert (tmp_path / (STATE_FILENAME + ".corrupt.1")).read_bytes() == b"{not json"
+
+
+def test_a_failed_check_of_an_aside_name_leaves_the_file_and_raises_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+    real_exists = Path.exists
+
+    def exists(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if self.name.startswith(STATE_FILENAME + ".corrupt"):
+            raise PermissionError("the aside name cannot be checked")  # test value
+        return real_exists(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with caplog.at_level(logging.DEBUG, logger=STATE_LOGGER):
+        svc = _service(path, _Clock(1_000.0), _Clock(WALL_START))
+    assert [r.levelno for r in _state_records(caplog)] == [logging.ERROR, logging.ERROR]
+    assert path.read_bytes() == b"{not json"
+    assert [p.name for p in tmp_path.iterdir()] == [STATE_FILENAME]
+    assert svc.list_suppressed() == []
 
 
 def test_a_missing_file_is_an_empty_state_and_the_first_change_writes_version_1(
@@ -457,7 +492,10 @@ async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path
 
 
 @pytest.mark.parametrize("rollback", [False, True], ids=["shutdown", "rollback"])
-async def test_shutdown_writes_the_state_and_a_rollback_does_not(tmp_path: Path, rollback: bool) -> None:
+async def test_shutdown_writes_the_state_and_a_rollback_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rollback: bool
+) -> None:
+    from probos import bridge_alert_state
     from probos.config import MemoryConfig, SystemConfig
     from probos.startup import shutdown as shutdown_module
     from tests.fixtures.runtime_lifecycle import BareRuntime
@@ -467,10 +505,67 @@ async def test_shutdown_writes_the_state_and_a_rollback_does_not(tmp_path: Path,
     svc = _service(path, mono, wall, resolve_clean_period=3_600.0)
     svc.resolve_alert(KEY_AK)  # written
     _tick(10.0, mono, wall)
-    assert svc.check_divergence(_ak(0.13)) == []  # 10 s after the write: held back by the interval
-    assert KEY_AK not in _file(path)["last_detected"]
+    [alert] = svc.check_divergence(_am(0.15))  # raised; its post is reported while the proactive loop stops
+    saves: list[Path] = []
+    real_save = bridge_alert_state.save
+
+    def recording_save(target: Path, document: dict[str, Any]) -> bool:
+        saves.append(target)
+        return real_save(target, document)
+
+    monkeypatch.setattr(bridge_alert_state, "save", recording_save)
+
+    async def producer_stop() -> None:  # shutdown() awaits the proactive loop's stop; its producer reports meanwhile
+        svc.record_divergence_post(alert, "thread-2")  # written
+        _tick(5.0, mono, wall)
+        svc.check_divergence(_ak(0.13))  # suppressed; 5 s after that write: held back by the interval
+
     config = SystemConfig(memory=MemoryConfig(shutdown_write_grace_s=0.0, shutdown_dispatch_grace_s=0.0))
     runtime = BareRuntime(tmp_path / "data", config=config, started=not rollback)
     runtime.bridge_alerts = svc
+    runtime.proactive_loop = SimpleNamespace(stop=producer_stop)
     await shutdown_module.shutdown(runtime, reason="test", rollback=rollback)  # type: ignore[arg-type]
-    assert _file(path)["last_detected"].get(KEY_AK) == (None if rollback else WALL_START + 10.0)
+    on_disk = _file(path)
+    assert on_disk["divergence_standing"][KEY_AM]["thread_id"] == "thread-2"  # the producer's write stands
+    assert len(saves) == (1 if rollback else 2)  # a rollback adds no write of its own
+    assert on_disk["last_detected"].get(KEY_AK) == (None if rollback else WALL_START + 15.0)
+
+
+async def test_a_stop_runs_on_past_a_service_without_save_state(tmp_path: Path) -> None:
+    from probos.config import MemoryConfig, SystemConfig
+    from probos.startup import shutdown as shutdown_module
+    from tests.fixtures.runtime_lifecycle import BareRuntime, RecordedService
+
+    config = SystemConfig(memory=MemoryConfig(shutdown_write_grace_s=0.0, shutdown_dispatch_grace_s=0.0))
+    runtime = BareRuntime(tmp_path / "data", config=config)
+    runtime.bridge_alerts = SimpleNamespace()  # the class of a vessel booted before this slice: no save_state
+    runtime.watch_manager = RecordedService(runtime.calls, "watch_manager")  # the step after the state write
+    await shutdown_module.shutdown(runtime, reason="test")  # type: ignore[arg-type]
+    assert {"watch_manager.stop", "event_log.stop", "llm_client.close"} <= set(runtime.calls)
+
+
+# ---------------------------------------------------------------- the reset
+
+
+def test_the_state_file_is_in_reset_tier_3_only() -> None:
+    from probos.__main__ import RESET_TIERS, _file_purpose
+
+    assert [tier for tier, tier_def in RESET_TIERS.items() if STATE_FILENAME in tier_def.get("files", [])] == [3]
+    assert _file_purpose(STATE_FILENAME) == "Bridge Alert state"
+    from probos.bridge_alert_state import STATE_FILENAME as MODULE_FILENAME
+
+    assert MODULE_FILENAME == STATE_FILENAME  # premise: the reset's name is the name the module writes
+
+
+def test_a_full_reset_deletes_the_state_file_and_the_lower_tiers_keep_it(tmp_path: Path) -> None:
+    from tests.test_reset_integration import _run_reset
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    state = data_dir / STATE_FILENAME
+    state.write_text(json.dumps({"version": 1, "muted": [KEY_AK]}), encoding="utf-8")
+    for flags, kept in (({"soft": True}, True), ({}, True), ({"full": True}, False)):  # tiers 1, 2 and 3
+        (data_dir / "events.db").write_bytes(b"")  # a tier 1 target: when it is gone, the reset ran
+        _run_reset(data_dir, tmp_path, **flags)
+        assert not (data_dir / "events.db").exists()
+        assert state.exists() is kept, flags

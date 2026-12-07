@@ -2,9 +2,10 @@
 
 **Drafted by:** claude-architect (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (bf1017e), saved by the orchestrator
 **Status:** Drafted on `847bcd0b` (S3 on S2 on S1); re-matched at merged main `f1ddf1d1` (S1+S2+S3 and the nightly capture repairs), where each block of Sections 2a to 5 matches once. Builds on `f1ddf1d1`.
+**Revised by:** claude-architect (Claude Code, Opus 5.5), 2026-12-06 -- read-only consult (bf1017s4v), saved by the orchestrator
 **Number:** BF-1017 (#1909), already allocated; this slice allocates none. Slice S4 of the BF-1017/BF-1024 wave, with its own gate and diff review.
 **Dependencies:** S1 (`_should_emit` order), S2 (`_DivergenceStanding`, `check_divergence`), S3 (`record_divergence_post`, `_divergence_in_flight`, `post_bridge_alert`), BF-691/BF-712 (injected clock).
-**Estimated tests:** 1 new file, 17 functions (27 cases). Tests changed knowingly in 2 files (the file-write census).
+**Estimated tests:** 1 new file, 21 functions (31 cases). Tests changed knowingly in 2 files (the file-write census).
 
 ---
 
@@ -20,8 +21,9 @@ Standing records are deleted at `:246` (marked done) and `:845` (a first raise t
 
 - New module `src/probos/bridge_alert_state.py` owns the file: the version 1 document, `encode`, `decode`, `load` and `save`.
 - `BridgeAlertService` takes `state_path`, `wall_clock` and `state_write_interval`, and loads at construction.
-- The service writes at each AD-580 mutator, and in `record_divergence_post` after a post reported as a string. From `_should_emit` it writes at most once per interval, and only for keys the file holds. `save_state()` writes on demand.
-- `init_communication` passes `data_dir / "bridge_alert_state.json"`. `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback.
+- The service writes at each AD-580 mutator, and in `record_divergence_post` after a post reported as a string. From `_should_emit` it writes at most once per interval, and only for keys marked done or standing. `save_state()` writes on demand.
+- `init_communication` passes `data_dir / "bridge_alert_state.json"`. `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback, when the service has that method (D7).
+- `RESET_TIERS[3]` (`probos reset --full`) deletes the file, with `ward_room.db`, whose threads its standing records name.
 
 Rejected:
 - SQLite through ConnectionFactory: the mutators are synchronous (`records_history_watch.py:55-62`). An async store forces fire-and-forget writes or an API change.
@@ -31,6 +33,8 @@ Rejected:
 - `asyncio.to_thread` writes: they would need ordering and a lock. The file is small, and `image_budget_store.save` runs synchronously on each mutation (`image_policy.py:181,190-203`).
 - fsync: it adds latency on the event loop. A torn file after a power loss reads as undecodable and is handled as a corrupt file (D9).
 - An explicit `load()` call: a service built without it would overwrite the file at its first write.
+- Turning the service's writes off at the start of a rollback: those writes record a Captain's change or a thread that exists in `ward_room.db`, which a rollback keeps; without them the next boot opens a second thread for the same standing advisory.
+- Deleting the file at reset tier 2: tier 2 keeps `ward_room.db`, so the stored thread ids stay valid, and the muted and dismissed keys are the Captain's settings.
 - Pruning `_last_detected`: `_is_suppressed` reads `.get(key, resolved_at)` (`:224`), so dropping an entry changes the clean period of a key marked done later.
 
 ## 3. Decisions
@@ -65,14 +69,17 @@ Rejected:
   - `save_state()` writes.
   - The expiry deletions inside `_is_suppressed` reach the file at the next write.
 - **D6, throttle.** `_should_emit` calls `_state_detected(dedup_key)` after its stamp. That writes when the key is in `_resolved` or `_divergence_standing` and `self._clock() - self._state_written_at >= state_write_interval` (default 60.0 s). A held detection's `record.last_detected` (`:800`) reaches the file at the next write.
-- **D7, shutdown.** `startup/shutdown.py` calls `runtime.bridge_alerts.save_state()` after the proactive loop block, guarded by `not rollback`; the `shutdown()` docstring says a rollback persists nothing. `ProbOSRuntime` owns `bridge_alerts` (`runtime.py:1121`).
+- **D7, shutdown.** `startup/shutdown.py` calls `save_state()` on `runtime.bridge_alerts` after the proactive loop block, when the call is not a rollback and the service has the method.
+  - A rollback calls no `save_state()`; the `shutdown()` docstring names it among what a rollback skips. Writes the service makes itself before or during the rollback stand: a mutator's write records a Captain's change, and a string report records a thread that exists in `ward_room.db`, which a rollback keeps. Without that record the next boot opens a second thread for the same standing advisory.
+  - The method check: `ProbOSRuntime.stop()` imports `startup/shutdown.py` inside the function (`runtime.py:4395`; `startup/rollback.py:93` likewise). The first stop after an upgrade therefore runs this code against the `BridgeAlertService` class the vessel booted with, which has no `save_state`. That stop writes no state file and runs the rest of the teardown (the BF-291 case, `_memory_field`).
+  - `ProbOSRuntime` owns `bridge_alerts` (`runtime.py:1121`).
 - **D8, prune.** Each write first drops standing records with `now - record.last_detected >= divergence_standing_period`, on the service clock. `raise_reason` gives such a record "new": no thread and no note, which is what an absent record gives. `_dismissed`, `_resolved`, `_muted` and `_last_detected` are not pruned.
 - **D9, failures.**
   - Missing file: empty state, nothing logged.
   - OSError on read: ERROR, empty state, file left in place.
-  - Undecodable bytes, a non-object root, a `version` other than the int 1, or a section of the wrong JSON type: ERROR, the file is renamed to the first free name among `<name>.corrupt`, `<name>.corrupt.1`, ..., empty state.
-  - A record with a bad field (not a finite number, a non-string department or `thread_id`, a missing key): dropped, with one WARNING giving the count.
-  - A failed encode or write: WARNING, and the next write tries again. The temporary file is deleted after a failed replace.
+  - Undecodable bytes, a non-object root, a `version` other than the int 1, or a section of the wrong JSON type: ERROR, the file is renamed to the first name among `<name>.corrupt`, `<name>.corrupt.1`, ... that does not exist when checked, empty state. When a check or the rename fails, the file stays in place (a second ERROR) and the next write replaces it.
+  - A record with a bad field (not a finite number, a non-string department or `thread_id`, a missing key other than `thread_id`): dropped, with one WARNING giving the count. An absent `thread_id` reads as None; `encode` always writes the key.
+  - A failed encode or write: WARNING, and the next write tries again. After a failed write `save` tries to delete the temporary file; a delete that fails leaves it. A failure of `os.fdopen` after `mkstemp` leaves the descriptor open and the temporary file in place.
   - An empty state means alerts are raised.
 - **D10, wiring.** New keyword-only parameters `state_path: Path | None = None`, `wall_clock: Callable[[], float] = time.time` and `state_write_interval: float = 60.0`. When `state_path` is None, nothing is read or written. No config field.
 - **D11, test doubles.** The class-level `_state_path: Path | None = None` lets the `__new__` doubles (`test_ad583f`, `test_ad583g`, `test_social_verification` x2) run `_should_emit`: `_state_detected` returns before it reads any other attribute.
@@ -90,9 +97,11 @@ Times. With ``wall_now`` and ``mono_now`` read together, a monotonic time ``t`` 
 ``wall_now + (t - mono_now)``. A stored past time ``w`` is read as ``mono_now - max(0.0, wall_now - w)``. A stored
 dismissal expiry ``w`` is read as ``mono_now + (w - wall_now)`` and dropped when it is not after ``wall_now``.
 
-Failures. ``load`` returns an empty state for a missing file. It logs at ERROR a file it cannot read, and a file it
-cannot decode as version 1, which it renames to the first free name of ``<name>.corrupt``, ``<name>.corrupt.1``, and
-on. It drops a record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING.
+Failures. ``load`` returns an empty state for a missing file and raises nothing. It logs at ERROR a file it cannot
+read, and a file it cannot decode as version 1, which it tries to rename to the first name of ``<name>.corrupt``,
+``<name>.corrupt.1``, and on, that does not exist when checked; when that fails the file stays in place. It drops a
+record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
+temporary file; a delete that fails, or a failure of ``os.fdopen`` (its descriptor stays open), leaves that file.
 """
 
 from __future__ import annotations
@@ -253,13 +262,14 @@ def decode(document: Any, *, wall_now: float, mono_now: float) -> tuple[AlertSta
 
 
 def _set_aside(path: Path) -> Path | None:
-    """Rename ``path`` to the first free name of ``<name>.corrupt``, ``<name>.corrupt.1``, ...; None if that fails."""
-    aside = path.with_name(path.name + ".corrupt")
-    number = 0
-    while aside.exists():
-        number += 1
-        aside = path.with_name(f"{path.name}.corrupt.{number}")
+    """Rename ``path`` to the first of ``<name>.corrupt``, ``<name>.corrupt.1``, ... that does not exist when checked
+    (``os.replace`` overwrites a name created after the check); None when a check or the rename fails (``path`` stays)."""
     try:
+        aside = path.with_name(path.name + ".corrupt")
+        number = 0
+        while aside.exists():
+            number += 1
+            aside = path.with_name(f"{path.name}.corrupt.{number}")
         os.replace(path, aside)
     except OSError:
         logger.error("BF-1017 S4: the undecodable state file %s could not be renamed", path, exc_info=True)
@@ -305,8 +315,9 @@ def load(path: Path, *, wall_now: float, mono_now: float) -> AlertState:
 def save(path: Path, document: dict[str, Any]) -> bool:
     """Write ``document`` to ``path`` through a temporary file in its directory and ``os.replace``.
 
-    Returns True when the file was replaced. On a failure it logs a WARNING, deletes the temporary file and returns
-    False.
+    Returns True when the file was replaced. On a failure it logs a WARNING, tries to delete the temporary file and
+    returns False. A delete that fails leaves the temporary file, and so does a failure of ``os.fdopen``, which leaves
+    the descriptor open.
     """
     tmp: str | None = None
     try:
@@ -407,7 +418,7 @@ REPLACE:
         self._state_path = state_path
         self._wall_clock = wall_clock
         self._state_write_interval = state_write_interval
-        self._state_written_at = float("-inf")  # service clock time of the last write
+        self._state_written_at = float("-inf")  # service clock time of the last write attempt
         if state_path is not None:
             self._load_state(state_path)
 
@@ -425,7 +436,7 @@ SEARCH:
 REPLACE:
 ```
         self._last_detected[dedup_key] = now
-        self._state_detected(dedup_key)  # BF-1017 S4: a throttled write for a key the state file holds
+        self._state_detected(dedup_key)  # BF-1017 S4: a throttled write for a key marked done or standing
         if suppressed:
             return False
 ```
@@ -499,7 +510,7 @@ REPLACE:
 
     def _state_detected(self, dedup_key: str) -> None:
         """``_should_emit`` stamped a detection of ``dedup_key``. Write when the key is marked done or standing and the
-        last write is at least ``state_write_interval`` old on the service clock."""
+        last write attempt is at least ``state_write_interval`` old on the service clock."""
         if self._state_path is None:
             return
         if dedup_key not in self._resolved and dedup_key not in self._divergence_standing:
@@ -600,9 +611,10 @@ SEARCH:
 REPLACE:
 ```
         latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
-        before) changes nothing. BF-1017 S4 (#1909): after a string the state file is written (both clocks are
-        read when there is a state path). None writes nothing: ``_settled_standing`` already writes each unreported
-        raise as the record it replaced, and the steps above keep what it gives.
+        before) changes nothing. BF-1017 S4 (#1909): after a string the service attempts a write of the state file
+        (both clocks are read when there is a state path); the write carries the raise's thread while the raise's
+        record is its key's settled record (``_settled_standing``). None writes nothing: ``_settled_standing``
+        already writes each unreported raise as the record it replaced, and the steps above keep what it gives.
         """
         entry = self._divergence_in_flight.pop(alert.id, None)
         if entry is None:
@@ -610,7 +622,7 @@ REPLACE:
         raised, replaced = entry
         if thread_id is not None:
             raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
-            self._write_state()  # BF-1017 S4 (#1909): the file now holds the raise with its thread
+            self._write_state()  # BF-1017 S4 (#1909): write the settled state (see the docstring)
             return
 ```
 
@@ -641,8 +653,24 @@ REPLACE:
         logger.info("bridge-alerts started")
 ```
 
-## Section 4: `src/probos/startup/shutdown.py` (approximately :1694-1696)
+## Section 4: `src/probos/startup/shutdown.py` (approximately :961-964 and :1694-1696)
 
+SEARCH:
+```
+    in this same order, and persists nothing: no session consolidation, no AD-820
+    integrity marker, no knowledge-store or working-memory write, no "Entering Stasis"
+    post, no proactive-cooldown write and no Night Orders expiry, because none of those is
+    a release and a boot that never completed has no session to record. The one record it
+```
+REPLACE:
+```
+    in this same order, and persists nothing: no session consolidation, no AD-820
+    integrity marker, no knowledge-store or working-memory write, no "Entering Stasis"
+    post, no proactive-cooldown write, no Bridge Alert ``save_state()`` and no Night Orders
+    expiry, because none of those is a release and a boot that never completed has no
+    session to record. (A write the Bridge Alert service makes itself during the rollback,
+    at a Captain's change or a reported post, stands: BF-1017 S4.) The one record it
+```
 SEARCH:
 ```
         runtime.proactive_loop = None
@@ -654,12 +682,52 @@ REPLACE:
         runtime.proactive_loop = None
 
     # BF-1017 S4 (#1909): write the Bridge Alert state after the proactive loop, the divergence producer, has stopped.
-    # A rollback persists nothing (see the docstring).
-    _bridge_alerts = getattr(runtime, "bridge_alerts", None)
-    if not rollback and _bridge_alerts is not None:
-        _bridge_alerts.save_state()
+    # Not in a rollback (see the docstring). getattr: ProbOSRuntime.stop() imports this module inside the function
+    # (runtime.py), so the first stop after an upgrade runs this code against the BridgeAlertService class the
+    # vessel booted with, which has no save_state; that stop writes no state file and goes on (the BF-291 case).
+    _save_bridge_alert_state = getattr(getattr(runtime, "bridge_alerts", None), "save_state", None)
+    if not rollback and callable(_save_bridge_alert_state):
+        _save_bridge_alert_state()
 
     # AD-471: Stop watch manager and expire Night Orders
+```
+
+## Section 4b: `src/probos/__main__.py` (approximately :2825 and :2925)
+
+SEARCH:
+```
+        "files": ["ward_room.db", "workforce.db"],
+        "dirs": ["ship-records", "scout_reports"],
+        "archive_first": ["ward_room.db"],
+```
+REPLACE:
+```
+        # BF-1017 S4 (#1909): the Bridge Alert state names Ward Room threads, so it goes with ward_room.db
+        "files": ["ward_room.db", "workforce.db", "bridge_alert_state.json"],
+        "dirs": ["ship-records", "scout_reports"],
+        "archive_first": ["ward_room.db"],
+```
+SEARCH:
+```
+        "workforce.db": "Workforce data",
+        "ship-records": "Ship's Records",
+```
+REPLACE:
+```
+        "workforce.db": "Workforce data",
+        "bridge_alert_state.json": "Bridge Alert state",
+        "ship-records": "Ship's Records",
+```
+
+## Section 4c: `docs/architecture/lessons.md` (approximately :289)
+
+SEARCH:
+```
+| Reset tier 3 (`--full`) | `ward_room.db`, `workforce.db`, `ship-records/`, `scout_reports/` |
+```
+REPLACE:
+```
+| Reset tier 3 (`--full`) | `ward_room.db`, `workforce.db`, `bridge_alert_state.json`, `ship-records/`, `scout_reports/` |
 ```
 
 ## Section 5: the file-write census (tests changed knowingly)
@@ -674,7 +742,7 @@ SEARCH:
 REPLACE:
 ```
     # BF-1017 S4 (#1909): the ship's (D239).
-    "src/probos/bridge_alert_state.py": System(SHIP, "save writes the suppression state and standing divergence advisories of BridgeAlertService: dedup keys, wall-clock times, similarities, department names and Ward Room thread ids, with no author id (D239), through a temporary file it deletes after a failed replace; load renames an undecodable file aside"),
+    "src/probos/bridge_alert_state.py": System(SHIP, "save writes the suppression state and standing divergence advisories of BridgeAlertService: dedup keys, wall-clock times, similarities, department names and Ward Room thread ids, with no author id (D239), through a temporary file it tries to delete after a failed write; load tries to rename an undecodable file aside"),
     # Agent-attributed (D239, D269, D274): M3e4d's (register R113, R136).
     "src/probos/avatars/proposal_history.py": _AGENT_ATTRIBUTED_FILE,
 ```
@@ -912,7 +980,11 @@ def test_a_raise_whose_post_is_unreported_is_written_as_the_record_it_replaced(t
     assert am.thread_id is None and "[update" not in am.detail
 
 
-def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file(tmp_path: Path) -> None:
+def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from probos import bridge_alert_state
+
     path = tmp_path / STATE_FILENAME
     mono, wall = _Clock(1_000.0), _Clock(WALL_START)
     first = _service(path, mono, wall)
@@ -923,8 +995,18 @@ def test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_fil
     _tick(10.0, mono, wall)
     [update_2] = first.check_divergence(_ak(0.70))  # unreported; it replaced update_1's record
     assert update_2.thread_id == "thread-1"
-    first.record_divergence_post(update_1, None)  # update_2's entry now names the 0.13 record; nothing is written
+    saves: list[Path] = []
+    real_save = bridge_alert_state.save
+
+    def recording_save(target: Path, document: dict[str, Any]) -> bool:
+        saves.append(target)
+        return real_save(target, document)
+
+    monkeypatch.setattr(bridge_alert_state, "save", recording_save)
+    first.record_divergence_post(update_1, None)  # update_2's entry now names the 0.13 record
+    assert saves == []  # D5: a report of None writes nothing
     first.mute_alert(OTHER_KEY)  # a write while update_2's post is awaited
+    assert saves == [path]
     record = _file(path)["divergence_standing"][KEY_AK]
     assert (record["similarity"], record["thread_id"]) == (0.13, "thread-1")
     second, _ = _restart(path, wall, 60.0)
@@ -998,6 +1080,27 @@ def test_a_second_unreadable_file_takes_the_next_free_name(tmp_path: Path) -> No
     _service(path, _Clock(1_000.0), _Clock(WALL_START))
     assert (tmp_path / (STATE_FILENAME + ".corrupt")).read_bytes() == b"older"
     assert (tmp_path / (STATE_FILENAME + ".corrupt.1")).read_bytes() == b"{not json"
+
+
+def test_a_failed_check_of_an_aside_name_leaves_the_file_and_raises_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+    real_exists = Path.exists
+
+    def exists(self: Path, *args: Any, **kwargs: Any) -> bool:
+        if self.name.startswith(STATE_FILENAME + ".corrupt"):
+            raise PermissionError("the aside name cannot be checked")  # test value
+        return real_exists(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with caplog.at_level(logging.DEBUG, logger=STATE_LOGGER):
+        svc = _service(path, _Clock(1_000.0), _Clock(WALL_START))
+    assert [r.levelno for r in _state_records(caplog)] == [logging.ERROR, logging.ERROR]
+    assert path.read_bytes() == b"{not json"
+    assert [p.name for p in tmp_path.iterdir()] == [STATE_FILENAME]
+    assert svc.list_suppressed() == []
 
 
 def test_a_missing_file_is_an_empty_state_and_the_first_change_writes_version_1(
@@ -1183,7 +1286,10 @@ async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path
 
 
 @pytest.mark.parametrize("rollback", [False, True], ids=["shutdown", "rollback"])
-async def test_shutdown_writes_the_state_and_a_rollback_does_not(tmp_path: Path, rollback: bool) -> None:
+async def test_shutdown_writes_the_state_and_a_rollback_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rollback: bool
+) -> None:
+    from probos import bridge_alert_state
     from probos.config import MemoryConfig, SystemConfig
     from probos.startup import shutdown as shutdown_module
     from tests.fixtures.runtime_lifecycle import BareRuntime
@@ -1193,20 +1299,77 @@ async def test_shutdown_writes_the_state_and_a_rollback_does_not(tmp_path: Path,
     svc = _service(path, mono, wall, resolve_clean_period=3_600.0)
     svc.resolve_alert(KEY_AK)  # written
     _tick(10.0, mono, wall)
-    assert svc.check_divergence(_ak(0.13)) == []  # 10 s after the write: held back by the interval
-    assert KEY_AK not in _file(path)["last_detected"]
+    [alert] = svc.check_divergence(_am(0.15))  # raised; its post is reported while the proactive loop stops
+    saves: list[Path] = []
+    real_save = bridge_alert_state.save
+
+    def recording_save(target: Path, document: dict[str, Any]) -> bool:
+        saves.append(target)
+        return real_save(target, document)
+
+    monkeypatch.setattr(bridge_alert_state, "save", recording_save)
+
+    async def producer_stop() -> None:  # shutdown() awaits the proactive loop's stop; its producer reports meanwhile
+        svc.record_divergence_post(alert, "thread-2")  # written
+        _tick(5.0, mono, wall)
+        svc.check_divergence(_ak(0.13))  # suppressed; 5 s after that write: held back by the interval
+
     config = SystemConfig(memory=MemoryConfig(shutdown_write_grace_s=0.0, shutdown_dispatch_grace_s=0.0))
     runtime = BareRuntime(tmp_path / "data", config=config, started=not rollback)
     runtime.bridge_alerts = svc
+    runtime.proactive_loop = SimpleNamespace(stop=producer_stop)
     await shutdown_module.shutdown(runtime, reason="test", rollback=rollback)  # type: ignore[arg-type]
-    assert _file(path)["last_detected"].get(KEY_AK) == (None if rollback else WALL_START + 10.0)
+    on_disk = _file(path)
+    assert on_disk["divergence_standing"][KEY_AM]["thread_id"] == "thread-2"  # the producer's write stands
+    assert len(saves) == (1 if rollback else 2)  # a rollback adds no write of its own
+    assert on_disk["last_detected"].get(KEY_AK) == (None if rollback else WALL_START + 15.0)
+
+
+async def test_a_stop_runs_on_past_a_service_without_save_state(tmp_path: Path) -> None:
+    from probos.config import MemoryConfig, SystemConfig
+    from probos.startup import shutdown as shutdown_module
+    from tests.fixtures.runtime_lifecycle import BareRuntime, RecordedService
+
+    config = SystemConfig(memory=MemoryConfig(shutdown_write_grace_s=0.0, shutdown_dispatch_grace_s=0.0))
+    runtime = BareRuntime(tmp_path / "data", config=config)
+    runtime.bridge_alerts = SimpleNamespace()  # the class of a vessel booted before this slice: no save_state
+    runtime.watch_manager = RecordedService(runtime.calls, "watch_manager")  # the step after the state write
+    await shutdown_module.shutdown(runtime, reason="test")  # type: ignore[arg-type]
+    assert {"watch_manager.stop", "event_log.stop", "llm_client.close"} <= set(runtime.calls)
+
+
+# ---------------------------------------------------------------- the reset
+
+
+def test_the_state_file_is_in_reset_tier_3_only() -> None:
+    from probos.__main__ import RESET_TIERS, _file_purpose
+
+    assert [tier for tier, tier_def in RESET_TIERS.items() if STATE_FILENAME in tier_def.get("files", [])] == [3]
+    assert _file_purpose(STATE_FILENAME) == "Bridge Alert state"
+    from probos.bridge_alert_state import STATE_FILENAME as MODULE_FILENAME
+
+    assert MODULE_FILENAME == STATE_FILENAME  # premise: the reset's name is the name the module writes
+
+
+def test_a_full_reset_deletes_the_state_file_and_the_lower_tiers_keep_it(tmp_path: Path) -> None:
+    from tests.test_reset_integration import _run_reset
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    state = data_dir / STATE_FILENAME
+    state.write_text(json.dumps({"version": 1, "muted": [KEY_AK]}), encoding="utf-8")
+    for flags, kept in (({"soft": True}, True), ({}, True), ({"full": True}, False)):  # tiers 1, 2 and 3
+        (data_dir / "events.db").write_bytes(b"")  # a tier 1 target: when it is gone, the reset ran
+        _run_reset(data_dir, tmp_path, **flags)
+        assert not (data_dir / "events.db").exists()
+        assert state.exists() is kept, flags
 ```
 
 ## Section 7: Tests
 
 ### 7.1 Test ids and their result on the base source (B1)
 
-B1 means Sections 5 and 6 applied and Sections 1 to 4 not applied. File: `tests/test_bf1017_alert_persistence.py::`. "TypeError" here means `BridgeAlertService.__init__` got the unexpected keyword `wall_clock` in `_service`.
+B1 means Sections 5 and 6 applied and Sections 1 to 4c not applied. File: `tests/test_bf1017_alert_persistence.py::`. "TypeError" here means `BridgeAlertService.__init__` got the unexpected keyword `wall_clock` in `_service`.
 
 | Id | Test | On the base source |
 |---|---|---|
@@ -1216,19 +1379,23 @@ B1 means Sections 5 and 6 applied and Sections 1 to 4 not applied. File: `tests/
 | P4 | `test_a_stored_time_after_the_wall_clock_reads_as_now` | TypeError |
 | P5 | `test_a_standing_advisory_keeps_its_thread_across_a_restart` | TypeError |
 | P6a | `test_a_raise_whose_post_is_unreported_is_written_as_the_record_it_replaced` | TypeError |
-| P6b | `test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file` | TypeError |
+| P6b | `test_a_failed_post_of_a_replaced_raise_leaves_the_reported_record_in_the_file` | ImportError: cannot import name 'bridge_alert_state' from 'probos' |
 | P7 | `test_a_lapsed_standing_record_is_pruned_at_a_write` | TypeError |
 | P8a-h | `test_an_unreadable_file_is_kept_aside_and_alerts_are_raised[8 ids]` | TypeError |
 | P9 | `test_a_second_unreadable_file_takes_the_next_free_name` | TypeError |
 | P10 | `test_a_missing_file_is_an_empty_state_and_the_first_change_writes_version_1` | TypeError |
 | P11 | `test_without_a_state_path_the_file_module_is_not_called` | ModuleNotFoundError at `monkeypatch.setattr("probos.bridge_alert_state.load", ...)` |
 | P12 | `test_a_record_with_a_bad_field_is_dropped_and_the_rest_are_kept` | TypeError |
-| P13 | `test_a_detection_of_a_key_in_the_file_is_written_once_per_interval` | ModuleNotFoundError at the import |
+| P13 | `test_a_detection_of_a_key_in_the_file_is_written_once_per_interval` | ImportError: cannot import name 'bridge_alert_state' from 'probos' |
 | P14 | `test_a_failed_write_raises_nothing_and_the_next_change_writes_the_state` | TypeError |
 | P15 | `test_init_communication_loads_and_writes_the_state_file` | AssertionError: `list_suppressed()` is `[]` |
-| P16a-b | `test_shutdown_writes_the_state_and_a_rollback_does_not[shutdown, rollback]` | TypeError |
+| P16a-b | `test_shutdown_writes_the_state_and_a_rollback_does_not[shutdown, rollback]` | ImportError: cannot import name 'bridge_alert_state' from 'probos' |
+| P17 | `test_a_stop_runs_on_past_a_service_without_save_state` | passes: the base source calls no `save_state` (M24 fails it) |
+| P18 | `test_a_failed_check_of_an_aside_name_leaves_the_file_and_raises_nothing` | TypeError |
+| P19 | `test_the_state_file_is_in_reset_tier_3_only` | AssertionError: `[] == [3]` |
+| P20 | `test_a_full_reset_deletes_the_state_file_and_the_lower_tiers_keep_it` | AssertionError at the tier 3 step: the file exists |
 
-Expected B1: 27 failed, 0 passed.
+Expected B1: 30 failed, 1 passed (P17).
 
 B1b: `tests/test_ad1346_admission_file_write_census.py::test_every_file_with_a_file_write_is_a_row_and_every_row_is_one` fails with the row of 5a for a file the scan does not find.
 
@@ -1239,6 +1406,7 @@ B1b: `tests/test_ad1346_admission_file_write_census.py::test_every_file_with_a_f
 - `tests/test_issue1419_failed_start_rollback.py`, `tests/test_bf598_shutdown_idempotency.py` (`BareRuntime.bridge_alerts` reads None).
 - `tests/test_ad1187_agent_work_pull.py` (`init_communication` with the Ward Room off).
 - `tests/test_layer_boundaries.py`, `tests/test_bf925_guard_names.py`.
+- The readers of `RESET_TIERS`: `tests/test_reset_integration.py`, `tests/test_bf902_fts_reconciliation.py`, `tests/test_ad1340_s1_restore_reset.py`, `tests/test_ad1378_s2b_nature.py`, `tests/test_ad1378_s2_config.py`.
 
 ### 7.3 Tests changed knowingly (for the PR)
 
@@ -1250,22 +1418,24 @@ B1b: `tests/test_ad1346_admission_file_write_census.py::test_every_file_with_a_f
 - **PROGRESS.md.** A new head goes above the current line 3. Its first 120 characters must not contain shipped, closed, landed or staged.
   ```
   **BF-1017 S4 (<date>), #1909 -- open, slice 4 of 4: Bridge Alert suppression and standing divergence advisories persist across a restart.**
-  - **The change.** New `src/probos/bridge_alert_state.py` writes and reads `data_dir/bridge_alert_state.json` (version 1, wall-clock times). `BridgeAlertService` loads it at construction, writes at `dismiss_alert`, `resolve_alert`, `mute_alert` and `unmute_alert`, after `record_divergence_post` gets a string, and from `_should_emit` at most once per 60 s for keys the file holds. `init_communication` passes the path; `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback. A write drops standing records whose last detection is at least `divergence_standing_period` old.
+  - **The change.** New `src/probos/bridge_alert_state.py` writes and reads `data_dir/bridge_alert_state.json` (version 1, wall-clock times). `BridgeAlertService` loads it at construction, writes at `dismiss_alert`, `resolve_alert`, `mute_alert` and `unmute_alert`, after `record_divergence_post` gets a string, and from `_should_emit` at most once per 60 s for keys marked done or standing. `init_communication` passes the path; `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback, when the service has that method (a vessel booted before this slice has none). A write drops standing records whose last detection is at least `divergence_standing_period` old. `probos reset --full` (tier 3) deletes the file with `ward_room.db`; tiers 1 and 2 keep it.
   - **Unchanged.** The decisions of `_should_emit`, `_is_suppressed`, `raise_reason` and `post_bridge_alert`.
-  - **Tests.** `tests/test_bf1017_alert_persistence.py`: 17 functions, 27 cases. Changed knowingly: the AD-1346 file-write census row and counts.
-  - **Limits.** Downtime counts as elapsed time. After a crash, detections of the last 60 s and a held divergence detection are missing from the file. The cooldown is not stored. The first restart after this slice re-raises the advisories standing at that time (no file yet). An undecodable file is set aside and alerts are raised.
+  - **Tests.** `tests/test_bf1017_alert_persistence.py`: 21 functions, 31 cases. Changed knowingly: the AD-1346 file-write census row and counts.
+  - **Limits.** Downtime counts as elapsed time. After a crash the file may lack the detections of the last 60 s and the last detection of a held divergence advisory; each write carries those of its moment. The cooldown is not stored. The first restart after this slice re-raises the advisories standing at that time (no file yet). An undecodable file is set aside when the rename succeeds, and alerts are raised. A rollback writes no final state; the writes the service made during it stand. A backup restores `*.db` files only (`infrastructure/backup_inventory.py:272`), so it does not bring this file back.
   - **Next.** Two restarts and the evidence of the PR text. Contract `prompts/bf-1017-s4-alert-persistence.md`.
   ```
 - **DECISIONS.md.** Above the first `### ` heading (`:13` at `847bcd0b`):
   ```
   ### #1909 S4 -- BF-1017: Bridge Alert state persists across a restart (<date>, #1909)
 
-  - *Scope.* New `src/probos/bridge_alert_state.py` (version 1 document; `encode`, `decode`, `load`, `save`). `bridge_alerts.py`: `state_path`, `wall_clock`, `state_write_interval`; `save_state`; writes at the four AD-580 mutators, after `record_divergence_post` gets a string, and throttled at `_should_emit`. `startup/communication.py` passes `data_dir / "bridge_alert_state.json"`; `startup/shutdown.py` calls `save_state` after the proactive loop stops, outside a rollback. Contract `prompts/bf-1017-s4-alert-persistence.md`.
+  - *Scope.* New `src/probos/bridge_alert_state.py` (version 1 document; `encode`, `decode`, `load`, `save`). `bridge_alerts.py`: `state_path`, `wall_clock`, `state_write_interval`; `save_state`; writes at the four AD-580 mutators, after `record_divergence_post` gets a string, and throttled at `_should_emit`. `startup/communication.py` passes `data_dir / "bridge_alert_state.json"`; `startup/shutdown.py` calls `save_state` after the proactive loop stops, outside a rollback, when the service has the method. `__main__.py`: `RESET_TIERS[3]` lists the file. Contract `prompts/bf-1017-s4-alert-persistence.md`.
   - *Store.* One JSON file, written synchronously through a temporary file and `os.replace` (precedent `attachments/image_budget_store.py`). Rejected: SQLite through ConnectionFactory, because the mutators are synchronous.
   - *Time.* Wall-clock times on disk, read back against the service's monotonic clock; elapsed time clamped at 0 or more; downtime counts.
   - *What is written.* Unexpired dismissals, keys marked done, muted keys, the last detection of keys marked done or standing, and standing records in which a raise whose post is unreported is replaced by the record it replaced. Not written: the cooldown and the in-flight map.
   - *Prune.* At each write, a standing record whose last detection is at least `divergence_standing_period` old is dropped; its next raise is the one the lapsed record gives.
-  - *Failure.* A missing file is an empty state. A file that cannot be read, cannot be decoded, or has a version other than 1 is logged at ERROR; the last two are renamed to `.corrupt` (or `.corrupt.N`); the service starts empty and raises alerts. A record with a bad field is dropped (one WARNING). A failed write is logged at WARNING; the next write carries the state.
+  - *Failure.* A missing file is an empty state. A file that cannot be read, cannot be decoded, or has a version other than 1 is logged at ERROR; the last two are renamed to `.corrupt` (or `.corrupt.N`) when the rename succeeds; the service starts empty and raises alerts. A record with a bad field is dropped (one WARNING). A failed write is logged at WARNING; the next write carries the state.
+  - *Rollback.* A rollback calls no `save_state()`; writes the service makes itself during it (a Captain's change, a reported post whose thread exists in `ward_room.db`) stand. Rejected: turning writes off at the start of a rollback, because the next boot would then open a second thread for the same advisory.
+  - *Reset.* Tier 3 (`--full`) deletes the file together with `ward_room.db`, whose threads its standing records name. Tiers 1 and 2 keep it.
   - *Limits.* As in PROGRESS.
   - *Reversal.* Revert the commit and delete `bridge_alert_state.json` from the data directory.
   ```
@@ -1293,9 +1463,9 @@ B1b: `tests/test_ad1346_admission_file_write_census.py::test_every_file_with_a_f
 1. AD-580 state survives a restart over a different monotonic base: muted (P1), dismissed with remaining time or expired (P2), marked done with its clean period running or elapsed (P3). A future stored time reads as now (P4).
 2. A standing advisory survives a restart. Its held detection posts nothing, and its update is a post in the stored thread, through the loop over a real Ward Room (P5). A raise whose post is unreported is written as the record it replaced (P6a). After a failed post of a raise that a later raise replaced, the file holds the reported record, and the next detection after a restart is an update in its thread (P6b).
 3. A lapsed standing record is pruned at a write and behaves as an absent record; muted, dismissed and marked-done keys are kept (P7).
-4. Unreadable files are set aside and alerts are raised (P8, P9). A missing file is empty (P10). Without a path, nothing is read or written (P11). A bad record is dropped (P12). Detections are throttled (P13). A failed write raises nothing and the next write carries the state (P14).
-5. `init_communication` wires the path (P15). Shutdown writes, and a rollback does not (P16).
-6. B1 holds: 27 failed. The mutation table of the consult is killed, together with one more mutant: deleting S3's re-chain loop in `record_divergence_post` (`bridge_alerts.py:848-850` at `f1ddf1d1`) fails P6b.
+4. Unreadable files are set aside and alerts are raised (P8, P9); a failed check of an aside name leaves the file in place and construction raises nothing (P18). A missing file is empty (P10). Without a path, nothing is read or written (P11). A bad record is dropped (P12). Detections are throttled (P13). A failed write raises nothing and the next write carries the state (P14).
+5. `init_communication` wires the path (P15). Shutdown writes after the proactive loop's stop. A rollback adds no write of its own, and a post reported during it stays in the file (P16). A stop with a service that has no `save_state` runs the rest of the teardown (P17). A tier 3 reset deletes the file; tiers 1 and 2 keep it (P19, P20).
+6. B1 holds: 30 failed, 1 passed (P17). The mutation table of the consult is killed, together with these mutants: deleting S3's re-chain loop in `record_divergence_post` (`bridge_alerts.py:848-850` at `f1ddf1d1`) fails P6b; M24, Section 4 calling `save_state()` on any service that is not None, fails P17; M25, `shutdown()` setting the service's `_state_path` to None at a rollback's start, fails P16[rollback]; M26, `"bridge_alert_state.json"` removed from `RESET_TIERS[3]["files"]`, fails P19 and P20; M27, `self._write_state()` added to the None branch of `record_divergence_post`, fails P6b; M28, the name loop of `_set_aside` moved before its `try`, fails P18.
 7. 7.2 stays green; 7.3 is named in the PR.
 8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1329,6 +1499,17 @@ Read PROGRESS.md:1-4; Grep "^### " DECISIONS.md -> :13
 Re-read at f1ddf1d1: bridge_alerts.py:827-856 (838 "No clock is read."; 844-846 string branch; 848-850 re-chain;
   851-852 early return; 853-856 undo); 139 cooldown_seconds, 146 divergence_similarity_band 0.15; proactive.py:4146-4151;
   Grep "_divergence_standing" -> 173, 246, 794, 809, 851, 854, 856; DECISIONS.md first "### " still :13
+Re-read at 9f5bdac6: startup/shutdown.py:955-990 (961-964 the rollback's list), :1684-1700 (1692-1694 proactive loop stop;
+  1698-1700 the S4 call); runtime.py:4395 and startup/rollback.py:93 import shutdown inside a function;
+  shutdown.py:200-254 _memory_field, _security_field (BF-291: a field the older process lacks)
+Read src/probos/__main__.py:805-819 (AD-816 pidfile), :2793-2829 RESET_TIERS (3: ward_room.db, workforce.db),
+  :2863-2929 _collect_tier_targets and _file_purpose, :3286-3292 the tier files unlinked
+Read tests/test_reset_integration.py:35-60 (_run_reset), :201-233; tests/test_bf902_fts_reconciliation.py:280-293;
+  tests/test_ad1340_s1_restore_reset.py:271-297; tests/test_ad1378_s2b_nature.py:834-838
+Read tests/fixtures/runtime_lifecycle.py:494-574 (RecordedService, BareRuntime.calls); tests/test_issue1419_failed_start_rollback.py:449-456, :586-590
+Grep "\*\.db" src/probos/infrastructure/backup_inventory.py -> 272 rglob("*.db")
+Grep "workforce\.db" docs -> docs/architecture/lessons.md:289 (the reset table)
+git ls-files --eol: __main__.py, lessons.md, shutdown.py are i/lf w/crlf
 ```
 
 ## Absence Verified (2026-12-06)
@@ -1373,6 +1554,17 @@ CLAIM: no roadmap row for BF-1017
 RUN:   Grep "BF-1017|BF-1024" docs/development/roadmap.md
 FOUND: 0
 HOLDS: yes
+
+CLAIM: no test pins the rollback list of the shutdown() docstring
+RUN:   Grep "proactive-cooldown write|persists nothing" tests
+FOUND: test_ad1196_did_key_binding.py:749 (an unrelated comment)
+HOLDS: yes
+
+CLAIM: no test pins the tier 3 files or the confirmation table's rows
+RUN:   Grep "Maiden Voyage|Workforce data|Scout reports|_collect_tier_targets" tests; Glob of RESET_TIERS readers
+FOUND: none; RESET_TIERS readers: test_reset_integration, test_bf902_fts_reconciliation, test_ad1340_s1_restore_reset,
+       test_ad1378_s2b_nature, test_ad1378_s2_config (membership and purpose checks only)
+HOLDS: yes
 ```
 
 ## Check again at build time
@@ -1392,5 +1584,6 @@ HOLDS: yes
   - A crash loses detections of the last interval. A key marked done can then measure its clean period from a detection up to 60 s older.
   - A wall clock set forward shortens the stored suppression by the jump.
   - `tmp*` files are left in the data directory by a crash between the temporary file's creation and the replace.
-  - Not checked: whether the backup service copies this JSON file (`test_ad1265` covers `.db` literals), and whether `probos reset` keeps it.
+  - The backup inventory finds `*.db` only (`infrastructure/backup_inventory.py:272`), so a backup does not hold this file (the same holds for `image_budget.json`).
+  - A tier 3 reset deletes the file (Section 4b) and leaves `.corrupt` asides and `tmp*` files in place.
   - The other producers still raise again after a restart, because the cooldown is not stored.

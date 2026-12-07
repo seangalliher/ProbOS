@@ -186,7 +186,7 @@ class BridgeAlertService:
         self._state_path = state_path
         self._wall_clock = wall_clock
         self._state_write_interval = state_write_interval
-        self._state_written_at = float("-inf")  # service clock time of the last write
+        self._state_written_at = float("-inf")  # service clock time of the last write attempt
         if state_path is not None:
             self._load_state(state_path)
 
@@ -199,7 +199,7 @@ class BridgeAlertService:
         suppressed = self._is_suppressed(dedup_key)
         # AD-580: Always track detection timestamp (independent of emission)
         self._last_detected[dedup_key] = now
-        self._state_detected(dedup_key)  # BF-1017 S4: a throttled write for a key the state file holds
+        self._state_detected(dedup_key)  # BF-1017 S4: a throttled write for a key marked done or standing
         if suppressed:
             return False
         last = self._recent.get(dedup_key)
@@ -343,7 +343,7 @@ class BridgeAlertService:
 
     def _state_detected(self, dedup_key: str) -> None:
         """``_should_emit`` stamped a detection of ``dedup_key``. Write when the key is marked done or standing and the
-        last write is at least ``state_write_interval`` old on the service clock."""
+        last write attempt is at least ``state_write_interval`` old on the service clock."""
         if self._state_path is None:
             return
         if dedup_key not in self._resolved and dedup_key not in self._divergence_standing:
@@ -942,9 +942,10 @@ class BridgeAlertService:
         deleted when there was none. ``check_divergence`` judges a later detection against the key's record only
         when ``_should_emit`` passes that detection (no AD-580 suppression, and ``cooldown_seconds`` since the
         latest ``_recent`` stamp). An alert without an entry here (not raised by ``check_divergence``, or reported
-        before) changes nothing. BF-1017 S4 (#1909): after a string the state file is written (both clocks are
-        read when there is a state path). None writes nothing: ``_settled_standing`` already writes each unreported
-        raise as the record it replaced, and the steps above keep what it gives.
+        before) changes nothing. BF-1017 S4 (#1909): after a string the service attempts a write of the state file
+        (both clocks are read when there is a state path); the write carries the raise's thread while the raise's
+        record is its key's settled record (``_settled_standing``). None writes nothing: ``_settled_standing``
+        already writes each unreported raise as the record it replaced, and the steps above keep what it gives.
         """
         entry = self._divergence_in_flight.pop(alert.id, None)
         if entry is None:
@@ -952,7 +953,7 @@ class BridgeAlertService:
         raised, replaced = entry
         if thread_id is not None:
             raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
-            self._write_state()  # BF-1017 S4 (#1909): the file now holds the raise with its thread
+            self._write_state()  # BF-1017 S4 (#1909): write the settled state (see the docstring)
             return
         # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
         for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):

@@ -8,9 +8,11 @@ Times. With ``wall_now`` and ``mono_now`` read together, a monotonic time ``t`` 
 ``wall_now + (t - mono_now)``. A stored past time ``w`` is read as ``mono_now - max(0.0, wall_now - w)``. A stored
 dismissal expiry ``w`` is read as ``mono_now + (w - wall_now)`` and dropped when it is not after ``wall_now``.
 
-Failures. ``load`` returns an empty state for a missing file. It logs at ERROR a file it cannot read, and a file it
-cannot decode as version 1, which it renames to the first free name of ``<name>.corrupt``, ``<name>.corrupt.1``, and
-on. It drops a record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING.
+Failures. ``load`` returns an empty state for a missing file and raises nothing. It logs at ERROR a file it cannot
+read, and a file it cannot decode as version 1, which it tries to rename to the first name of ``<name>.corrupt``,
+``<name>.corrupt.1``, and on, that does not exist when checked; when that fails the file stays in place. It drops a
+record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
+temporary file; a delete that fails, or a failure of ``os.fdopen`` (its descriptor stays open), leaves that file.
 """
 
 from __future__ import annotations
@@ -171,13 +173,14 @@ def decode(document: Any, *, wall_now: float, mono_now: float) -> tuple[AlertSta
 
 
 def _set_aside(path: Path) -> Path | None:
-    """Rename ``path`` to the first free name of ``<name>.corrupt``, ``<name>.corrupt.1``, ...; None if that fails."""
-    aside = path.with_name(path.name + ".corrupt")
-    number = 0
-    while aside.exists():
-        number += 1
-        aside = path.with_name(f"{path.name}.corrupt.{number}")
+    """Rename ``path`` to the first of ``<name>.corrupt``, ``<name>.corrupt.1``, ... that does not exist when checked
+    (``os.replace`` overwrites a name created after the check); None when a check or the rename fails (``path`` stays)."""
     try:
+        aside = path.with_name(path.name + ".corrupt")
+        number = 0
+        while aside.exists():
+            number += 1
+            aside = path.with_name(f"{path.name}.corrupt.{number}")
         os.replace(path, aside)
     except OSError:
         logger.error("BF-1017 S4: the undecodable state file %s could not be renamed", path, exc_info=True)
@@ -223,8 +226,9 @@ def load(path: Path, *, wall_now: float, mono_now: float) -> AlertState:
 def save(path: Path, document: dict[str, Any]) -> bool:
     """Write ``document`` to ``path`` through a temporary file in its directory and ``os.replace``.
 
-    Returns True when the file was replaced. On a failure it logs a WARNING, deletes the temporary file and returns
-    False.
+    Returns True when the file was replaced. On a failure it logs a WARNING, tries to delete the temporary file and
+    returns False. A delete that fails leaves the temporary file, and so does a failure of ``os.fdopen``, which leaves
+    the descriptor open.
     """
     tmp: str | None = None
     try:
