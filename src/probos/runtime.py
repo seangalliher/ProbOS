@@ -3652,6 +3652,7 @@ class ProbOSRuntime:
         # AD-628 v1: Crew skill readiness monitoring + Training Officer wiring
         self.skill_readiness_service = None
         self.drill_calendar = None
+        self.drill_calendar_store = None  # AD-628i: the calendar's change record; shutdown() stops it
         self.readiness_reporter = None
         self.limdu_service = None
         if self.skill_service is not None:
@@ -3697,9 +3698,19 @@ class ProbOSRuntime:
 
             if self._qualification_harness is not None:
                 from probos.cognitive.drill_calendar import DrillCalendar
+                from probos.cognitive.drill_calendar_store import DRILL_CALENDAR_DB, DrillCalendarStore
+
+                # AD-628i: the calendar reloads its drills from its own store and measures due times on the
+                # vessel-active clock. load() raises no Exception: a store it cannot read leaves the calendar
+                # in memory with persistence "unknown", and the error is logged.
+                self.drill_calendar_store = DrillCalendarStore(
+                    db_path=str(self._data_dir / DRILL_CALENDAR_DB),
+                )
                 self.drill_calendar = DrillCalendar(
                     self._qualification_harness, runtime=self,
+                    store=self.drill_calendar_store, clock=self.vessel_clock,
                 )
+                await self.drill_calendar.load()
 
             from probos.cognitive.readiness_reporter import ReadinessReporter
             self.readiness_reporter = ReadinessReporter(
