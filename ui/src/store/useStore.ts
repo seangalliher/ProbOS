@@ -680,6 +680,8 @@ export interface HXIState {
   // not another profile tab. Window display mode + floating geometry mirror
   // the AD-837 Ward Room pattern but persist under their own localStorage keys.
   personnelConsoleOpen: boolean;
+  // AD-1312 S1a: the crew member the next opening of Personnel selects; the console consumes it once.
+  personnelConsoleAgentId: string | null;
   personnelDisplayMode: WardRoomDisplayMode;
   personnelWindowRect: WardRoomWindowRect;
   // Crew Manifest (AD-513)
@@ -913,7 +915,8 @@ export interface HXIState {
   setWardRoomDisplayMode: (mode: WardRoomDisplayMode) => void;
   setWardRoomWindowRect: (rect: WardRoomWindowRect) => void;
   // AD-896: Crew Personnel Console controls (frontend-only).
-  openPersonnelConsole: () => void;
+  openPersonnelConsole: (agentId?: string) => void;
+  clearPersonnelPreselect: () => void;
   closePersonnelConsole: () => void;
   setPersonnelDisplayMode: (mode: WardRoomDisplayMode) => void;
   setPersonnelWindowRect: (rect: WardRoomWindowRect) => void;
@@ -1816,6 +1819,7 @@ export const useStore = create<HXIState>((set, get) => ({
   wardRoomWindowRect: loadWardRoomLayout().rect,
   // AD-896: seed Crew Personnel Console layout from persisted state.
   personnelConsoleOpen: false,
+  personnelConsoleAgentId: null,
   personnelDisplayMode: loadPersonnelLayout().mode,
   personnelWindowRect: loadPersonnelLayout().rect,
   communicationsSettings: { dm_min_rank: 'ensign', recreation_min_rank: 'ensign' },
@@ -2680,7 +2684,11 @@ export const useStore = create<HXIState>((set, get) => ({
     set({ wardRoomWindowRect: rect });
   },
   // AD-896: Crew Personnel Console (Ship's Office) window controls.
-  openPersonnelConsole: () => set({ personnelConsoleOpen: true }),
+  openPersonnelConsole: (agentId?: string) => set({
+    personnelConsoleOpen: true,
+    personnelConsoleAgentId: typeof agentId === 'string' && agentId !== '' ? agentId : null,
+  }),
+  clearPersonnelPreselect: () => set({ personnelConsoleAgentId: null }),
   closePersonnelConsole: () => set({ personnelConsoleOpen: false }),
   setPersonnelDisplayMode: (mode: WardRoomDisplayMode) => {
     persistPersonnelMode(mode);

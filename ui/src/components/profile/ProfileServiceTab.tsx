@@ -3,7 +3,8 @@
  *  The "button on the profile card" from the Agent Customizations epic (#944):
  *  a dedicated, crew-only tab that gives each agent's configuration a first-class
  *  home. Hosts the full set of axes (VS Code Agent Customizations parity):
- *    - Capabilities (AD-983c/1000b CapabilityPanel: Tools · Skills · mesh)
+ *    - Tool access and capabilities (AD-1312 S1a: CapabilityPanel in inspect mode;
+ *      Personnel holds the switches)
  *    - Instructions (AD-1002: the composing Standing-Order tiers + identity)
  *    - Model (AD-1002: the agent's resolved LLM tier)
  *
@@ -12,6 +13,12 @@
  *  text only, no emoji.
  */
 import { useEffect, useState, useCallback } from 'react';
+import { useStore } from '../../store/useStore';
+import { toolAccessFromRecord } from '../crew/crewTruth';
+import { Button } from '../ui/Button';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 import { CapabilityPanel } from './CapabilityPanel';
 
 const _AMBER = '#f0b060';
@@ -109,11 +116,100 @@ export function InstructionsSection({ agentId, fetcher }: InstructionsProps) {
   );
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** AD-1312 S1a: the tools the service record resolves at read access or more (`null`: the record did not say). */
+export async function readToolAccess(agentId: string): Promise<string[] | null> {
+  const record = await readResource(`/api/crew/${encodeURIComponent(agentId)}/record`, isRecord);
+  return toolAccessFromRecord(record);
+}
+
+interface ToolAccessData {
+  tools: string[] | null;
+}
+
+interface ToolAccessProps {
+  agentId: string;
+  fetcher?: (agentId: string) => Promise<string[] | null>;
+}
+
+const SERVICE_NOTE = "What this crew member can use and request, as the ship's records report it. "
+  + 'Nothing here changes access; use Personnel for that.';
+const TOOL_ACCESS_NOTE = 'Tools at read access or higher, as the service record resolves them from rank, '
+  + 'department and explicit grants. The permission level and the deciding rule are not reported here.';
+
+/** AD-1312 S1a: the tools the agent can use, resolved by the ship, read-only. A failed read says why and does not
+ *  hide the sections below it. */
+function ToolAccessSection({ agentId, fetcher }: ToolAccessProps) {
+  const _fetch = fetcher ?? readToolAccess;
+  const [state, setState] = useState<ResourceState<ToolAccessData>>(
+    () => loadingResource(idleResource<ToolAccessData>(agentId), agentId),
+  );
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setState((previous) => loadingResource(previous, agentId));
+    _fetch(agentId)
+      .then((tools) => {
+        if (alive) {
+          setState({
+            ...idleResource<ToolAccessData>(agentId),
+            status: 'ready', data: { tools }, observedAt: Date.now(), lastSuccess: 'ready',
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (alive) setState(failedResource(idleResource<ToolAccessData>(agentId), readErrorStatus(error)));
+      });
+    return () => { alive = false; };
+  }, [agentId, _fetch, attempt]);
+
+  // A result for another crew member is never shown under this one while its own read is pending.
+  const current = state.identity === agentId
+    ? state
+    : loadingResource(idleResource<ToolAccessData>(agentId), agentId);
+  if (current.status !== 'ready' || current.data === null) {
+    return <ResourceStatus label="Tool access" state={current} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
+
+  const { tools } = current.data;
+  if (tools === null) {
+    return (
+      <div data-testid="tool-access" style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>
+        Tool access not reported.
+      </div>
+    );
+  }
+  return (
+    <div data-testid="tool-access">
+      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '6px 0 4px' }}>
+        TOOL ACCESS ({tools.length})
+      </div>
+      <div style={{ color: '#555568', fontSize: 9, lineHeight: 1.4, marginBottom: 4 }}>{TOOL_ACCESS_NOTE}</div>
+      {tools.length === 0 ? (
+        <div data-testid="tool-access-empty" style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>
+          No tools at read access or higher were resolved.
+        </div>
+      ) : (
+        tools.map((id) => (
+          <div key={id} data-testid={`tool-access-${id}`} style={{ fontSize: 11, color: '#c8c8d4', padding: '2px 0' }}>
+            {id}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
 interface Props {
   agentId: string;
   /** Optional injected fetchers, forwarded to children (tests). */
   deps?: React.ComponentProps<typeof CapabilityPanel>['deps'] & {
     fetchInstructions?: (agentId: string) => Promise<AgentInstructions>;
+    fetchToolAccess?: (agentId: string) => Promise<string[] | null>;
   };
 }
 
@@ -126,18 +222,20 @@ export function ProfileServiceTab({ agentId, deps }: Props) {
       <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, marginBottom: 6 }}>
         SERVICE CONFIGURATION
       </div>
-      <div style={{ color: '#666680', fontSize: 10, lineHeight: 1.6, marginBottom: 10 }}>
-        <strong style={{ color: '#8888a0' }}>Tools</strong> are callable functions
-        wired into this agent&apos;s context (file I/O, web, run code) &mdash; the
-        Copilot sense of &ldquo;tool.&rdquo;{' '}
-        <strong style={{ color: '#8888a0' }}>Skills</strong> are cognitive
-        specialties from its role.{' '}
-        <strong style={{ color: '#8888a0' }}>Capabilities</strong> are mesh intents
-        it can request: &ldquo;Serves&rdquo; are this agent&apos;s own specialty
-        (only it fulfils them); &ldquo;Can request&rdquo; is the ship-wide surface
-        any agent can call. Tools and skills are enabled per agent.
-      </div>
-      <CapabilityPanel agentId={agentId} deps={deps} />
+      <div style={{ color: '#666680', fontSize: 10, lineHeight: 1.6, marginBottom: 10 }}>{SERVICE_NOTE}</div>
+      <Button
+        data-testid="manage-access-in-personnel"
+        onClick={() => useStore.getState().openPersonnelConsole(agentId)}
+        style={{
+          padding: '4px 10px', marginBottom: 10, fontSize: 10, letterSpacing: 0.5, color: _AMBER,
+          background: 'rgba(240,176,96,0.08)', border: '1px solid rgba(240,176,96,0.4)', borderRadius: 4,
+          cursor: 'pointer',
+        }}
+      >
+        Manage access in Personnel
+      </Button>
+      <ToolAccessSection agentId={agentId} fetcher={deps?.fetchToolAccess} />
+      <CapabilityPanel agentId={agentId} deps={deps} mode="inspect" />
       <InstructionsSection agentId={agentId} fetcher={deps?.fetchInstructions} />
     </div>
   );

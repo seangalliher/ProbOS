@@ -55,7 +55,10 @@ afterEach(() => {
 describe('CrewPersonnelConsole (AD-896)', () => {
   it('1. renders the roster from GET /api/crew/roster', async () => {
     render(<CrewPersonnelConsole />);
-    expect(global.fetch).toHaveBeenCalledWith('/api/crew/roster');
+    // AD-1312 S1a (P2): the roster read goes through requestResource, which passes an AbortSignal; the route is the same.
+    expect(global.fetch).toHaveBeenCalledWith(
+      '/api/crew/roster', expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(await screen.findByText('Data')).toBeTruthy();
     expect(screen.getByText('Worf')).toBeTruthy();
   });
@@ -111,11 +114,14 @@ describe('CrewPersonnelConsole (AD-896)', () => {
     expect(/\p{Extended_Pictographic}/u.test(dock.textContent || '')).toBe(false);
   });
 
-  it('8. degrades to an empty roster when the fetch fails', async () => {
+  // AD-1312 S1a (P3): the mock answers 500, which the route never sends for an empty crew (crew.py:57-59), so the
+  // failed read is shown as a failure and no longer as "No crew aboard.".
+  it('8. a failed roster read shows a failure, not an empty crew', async () => {
     global.fetch = vi.fn(() =>
       Promise.resolve({ ok: false, status: 500, json: async () => ({}) }) as any
     );
     render(<CrewPersonnelConsole />);
-    expect(await screen.findByText('No crew aboard.')).toBeTruthy();
+    expect(await screen.findByText('Personnel roster: Request failed. Retry the request.')).toBeTruthy();
+    expect(screen.queryByText('No crew aboard.')).toBeNull();
   });
 });

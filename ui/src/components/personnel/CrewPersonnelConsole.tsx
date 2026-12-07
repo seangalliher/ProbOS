@@ -24,7 +24,10 @@ import ToolCertifications from './ToolCertifications';
 import RolePicker from './RolePicker';
 import ClinicalPanel from '../clinical/ClinicalPanel';
 import { closedSurfaceProps } from '../ui/overlay';
+import { ResourceStatus } from '../ui/ResourceStatus';
 import { TOP_BAND_BOTTOM } from '../shell/topBand';
+import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 
 type ConsoleView = 'roster' | 'skills' | 'tools' | 'roles' | 'clinical';
 
@@ -40,6 +43,16 @@ interface RosterEntry {
   lifecycle_state?: string;
   skill_count?: number;
   tool_count?: number;
+}
+
+interface RosterPayload {
+  crew: RosterEntry[];
+}
+
+const ROSTER_URL = '/api/crew/roster';
+
+function isRosterPayload(payload: unknown): payload is RosterPayload {
+  return typeof payload === 'object' && payload !== null && Array.isArray((payload as { crew?: unknown }).crew);
 }
 
 const DEPT_COLORS: Record<string, string> = {
@@ -70,42 +83,68 @@ export default function CrewPersonnelConsole() {
   const windowRect = useStore(s => s.personnelWindowRect);
   const setDisplayMode = useStore(s => s.setPersonnelDisplayMode);
 
-  const [roster, setRoster] = useState<RosterEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const preselectId = useStore(s => s.personnelConsoleAgentId);
+  const clearPreselect = useStore(s => s.clearPersonnelPreselect);
+
+  const [rosterState, setRosterState] = useState<ResourceState<RosterPayload>>(() => idleResource<RosterPayload>(ROSTER_URL));
+  const roster = rosterState.data?.crew ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<ConsoleView>('roster');
+  const [preselectMissed, setPreselectMissed] = useState(false);
 
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const dragOffset = useRef({ x: 0, y: 0 });
   const resizeStart = useRef({ x: 0, y: 0, w: 0, h: 0 });
+  const rosterRef = useRef(rosterState);
+  const rosterRead = useRef<AbortController | null>(null);
+  // True once a roster read made while the console was open has finished: a preselect is never checked against an older roster.
+  const rosterCurrent = useRef(false);
+
+  const readRoster = useCallback(async (): Promise<void> => {
+    rosterRead.current?.abort();
+    const controller = new AbortController();
+    rosterRead.current = controller;
+    rosterCurrent.current = false;
+    const pending = loadingResource(rosterRef.current, ROSTER_URL);
+    rosterRef.current = pending;
+    setRosterState(pending);
+    const result = await requestResource(
+      ROSTER_URL, pending, isRosterPayload, payload => payload.crew.length === 0, controller.signal,
+    );
+    if (result === null || rosterRead.current !== controller) return;
+    rosterRef.current = result;
+    rosterCurrent.current = result.status === 'ready' || result.status === 'empty';
+    setRosterState(result);
+  }, []);
 
   // Fetch the roster when the console opens (master pane source of truth).
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    setLoading(true);
-    (async () => {
-      try {
-        const resp = await fetch('/api/crew/roster');
-        if (!resp.ok) {
-          throw new Error(`roster fetch failed: ${resp.status}`);
-        }
-        const data = await resp.json();
-        if (!cancelled) {
-          setRoster(Array.isArray(data?.crew) ? data.crew : []);
-        }
-      } catch {
-        // honest-degrade — show an empty roster rather than crashing the shell.
-        if (!cancelled) setRoster([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
+    void readRoster();
     return () => {
-      cancelled = true;
+      rosterRead.current?.abort();
+      rosterRead.current = null;
+      rosterCurrent.current = false;
+      setPreselectMissed(false);
     };
-  }, [open]);
+  }, [open, readRoster]);
+
+  // AD-1312 S1a: "Manage access in Personnel" names a crew member; select them once the roster is in.
+  // A failed read keeps the preselect for the Retry. The switch to the Roster view is what shows the note and the failure.
+  useEffect(() => {
+    if (!open || preselectId === null) return;
+    setView('roster');
+    if (!rosterCurrent.current) return;
+    if (rosterState.status !== 'ready' && rosterState.status !== 'empty') return;
+    if ((rosterState.data?.crew ?? []).some(entry => entry.agent_id === preselectId)) {
+      setSelectedId(preselectId);
+      setPreselectMissed(false);
+    } else {
+      setPreselectMissed(true);
+    }
+    clearPreselect();
+  }, [open, preselectId, rosterState, clearPreselect]);
 
   // Drag (floating only) — mirror Ward Room's add-on-down / remove-on-up
   // listener discipline (no always-on global listeners).
@@ -364,15 +403,18 @@ export default function CrewPersonnelConsole() {
             borderRight: '1px solid rgba(255,255,255,0.06)',
           }}
         >
-          {loading ? (
-            <div style={{ padding: 16, color: '#666680', fontSize: 11 }}>
-              Loading roster...
+          {preselectMissed && (
+            <div role="status" style={{ padding: '8px 14px', color: '#f0b060', fontSize: 11 }}>
+              The crew member you came from is not in the Personnel roster.
             </div>
-          ) : roster.length === 0 ? (
-            <div style={{ padding: 16, color: '#666680', fontSize: 11 }}>
-              No crew aboard.
-            </div>
-          ) : (
+          )}
+          <ResourceStatus
+            label="Personnel roster"
+            state={rosterState}
+            onRetry={() => { void readRoster(); }}
+            emptyText="No crew aboard."
+          />
+          {roster.length > 0 && (
             deptNames.map(dept => (
               <div key={dept}>
                 <div style={{
@@ -390,7 +432,7 @@ export default function CrewPersonnelConsole() {
                       key={entry.agent_id}
                       role="button"
                       data-testid={`personnel-roster-row-${entry.agent_id}`}
-                      onClick={() => setSelectedId(entry.agent_id)}
+                      onClick={() => { setSelectedId(entry.agent_id); setPreselectMissed(false); }}
                       style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         padding: '6px 14px',
