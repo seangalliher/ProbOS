@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1014 -- the HXI cache policy matches the path Starlette serves, on every OS (2026-12-07, #1902)
+
+- *Scope.* `src/probos/api.py` (`HXI_DIST_DIR`, `HXI_NO_CACHE`, `HXI_IMMUTABLE`, `hxi_cache_policy`, `CacheAwareStaticFiles`, `create_app`'s `ui_dist`) and `tests/test_bf1014_hxi_cache_policy.py`. Contract `prompts/bf-1014-hxi-cache-policy.md`.
+- *Match the served path, not the URL.* `StaticFiles.get_path` returns `os.path.normpath` of the route path: `.` for `/` and backslashes on Windows. The policy reads backslashes as separators on every OS (a POSIX file name with a literal backslash is never in a Vite build) and treats `.` and `index.html` as the root document. Rejected: replacing only where `os.sep` is a backslash (untestable on a Linux host without patching `os.sep`); keying on the URL (it follows the request text, not the file served); overriding `get_path` (it changes which file is served); a middleware (a second place that decides caching).
+- *Only on 200 or 304.* A 304 carries the policy as the 200 would; the `html=True` 404 page and a redirect carry none, so a missing hashed URL is never cached for a year.
+- *Injected directory.* `create_app` takes `ui_dist` (default `HXI_DIST_DIR`), so a test serves a temporary dist through the real app.
+- *Extensions unchanged.* `.js`, `.css`, `.woff`, `.woff2`; the hashed `.wasm` and `.ttf` under `assets/` keep Starlette's default (not part of this change; the wave's follow-up records it).
+
 ### #2081 -- BF-1044: test fakes of os.scandir accept a file descriptor (2026-12-07, #2081)
 
 - *Scope.* `tests/test_bf918_tts_retention.py` (`_refusing_scandir`, T1, T2) and `tests/test_ad1391_map_capture.py` (`_scandir_failing_in_sub`, `_scandir_recording_below`, T3, T4). Contract `prompts/bf-1044-scandir-fake-fd.md`.
