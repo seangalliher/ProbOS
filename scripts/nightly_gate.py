@@ -35,8 +35,8 @@ hand. The bisect never changes the night's record or the stage's exit code.
 The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
 ``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
 archive, the record, the nightly's lock files and the log are file operations under the state root.
-Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which has no
-console, so it never prints: it logs to ``<state root>/nightly-gate.log``. The wrapper, and
+Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which may have
+no console, so it never prints: it logs to ``<state root>/nightly-gate.log``. The wrapper, and
 pytest in each pass of the test map capture, run under ``--python``, by default ``python.exe``
 beside it (``default_python``; BF-1045).
 """
@@ -328,7 +328,7 @@ class SystemRunner:
 def default_python(executable: str) -> Path:
     """The interpreter that runs the wrapper: ``python.exe`` beside ``pythonw.exe``.
 
-    ``pythonw.exe`` has no console, and the wrapper writes to its console, so the nightly runs
+    ``pythonw.exe`` may have no console, and the wrapper writes to its console, so the nightly runs
     the sibling ``python.exe`` with its output sent to a log file.
     """
     path = Path(executable)

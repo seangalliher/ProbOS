@@ -883,4 +883,4 @@ def test_the_nightly_imports_no_network_module_and_never_prints() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
     ]
-    assert printed == [], "pythonw.exe has no console: the nightly logs, it never prints"
+    assert printed == [], "pythonw.exe may have no console: the nightly logs, it never prints"
