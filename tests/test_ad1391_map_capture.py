@@ -950,6 +950,167 @@ def test_the_two_pass_commands(tmp_path: Path) -> None:
     assert not any(item.startswith("--dist") for item in second)
 
 
+# BF-1045 (#2087): the interpreter each pass's pytest and its supervisor run under.
+
+
+def test_the_pass_command_runs_under_the_given_python(tmp_path: Path) -> None:
+    rc_file = tmp_path / "pass.coveragerc"
+    for given in (tmp_path / "venv" / "Scripts" / "python.exe", tmp_path / "other" / "pythonw.exe"):
+        for form in (given, str(given)):
+            command = select_tests.capture_command(
+                targets=["tests"], rc_file=rc_file, workers=None, marker="process_timing", python=form
+            )
+            assert command[:3] == [str(given), "-m", "pytest"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [pytest.param("pythonw.exe", "python.exe", id="pythonw"), pytest.param("python.exe", "python.exe", id="python")],
+)
+def test_the_pass_command_defaults_to_the_console_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, expected: str
+) -> None:
+    scripts = tmp_path / "Scripts"
+    monkeypatch.setattr(sys, "executable", str(scripts / name))
+    command = select_tests.capture_command(
+        targets=["tests"], rc_file=tmp_path / "pass.coveragerc", workers=None, marker="process_timing"
+    )
+    assert command[0] == str(scripts / expected)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("pythonw.exe", id="pythonw"),
+        pytest.param("PythonW.EXE", id="pythonw-capitals"),
+        pytest.param("python.exe", id="python"),
+        pytest.param("python3", id="no-exe"),
+    ],
+)
+def test_the_console_interpreter_is_the_nightly_s_rule(tmp_path: Path, name: str) -> None:
+    executable = tmp_path / "Scripts" / name
+    expected = nightly_gate.default_python(str(executable))
+    assert select_tests.console_interpreter(executable) == expected
+    assert select_tests.console_interpreter(str(executable)) == expected
+
+
+class _Launched(Exception):
+    """Raised by the recording ``Popen`` once it has the supervisor's launch; no process starts."""
+
+
+def _supervisor_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: Path
+) -> tuple[list[str], dict[str, Any], list[str]]:
+    """The argv and keyword arguments ``run_capture_pass`` hands to ``Popen`` when ``base`` is
+    ``sys._base_executable``, and the pass's command."""
+    monkeypatch.setattr(sys, "_base_executable", str(base), raising=False)
+    seen: list[tuple[list[str], dict[str, Any]]] = []
+
+    def record(argv: Sequence[str], **kwargs: Any) -> Any:
+        seen.append((list(argv), kwargs))
+        raise _Launched
+
+    monkeypatch.setattr(select_tests.subprocess, "Popen", record)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + 600,
+        limits=select_tests.CaptureLimits(),
+        scratch=scratch,
+        charge=lambda: None,
+    )
+    command = [str(tmp_path / "venv" / "Scripts" / "python.exe"), "-c", "pass"]
+    with pytest.raises(_Launched):
+        select_tests.run_capture_pass(
+            command, cwd=tmp_path, environment={}, log=tmp_path / "pass.log", watch=watch
+        )
+    (launch,) = seen
+    return launch[0], launch[1], command
+
+
+@pytest.mark.parametrize("name", [pytest.param("pythonw.exe", id="pythonw"), pytest.param("python.exe", id="python")])
+def test_the_supervisor_runs_on_the_console_base_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    base = tmp_path / "base"
+    argv, _kwargs, command = _supervisor_launch(tmp_path, monkeypatch, base / name)
+    assert argv[:2] == [str(base / "python.exe"), "-I"]
+    assert argv[argv.index("--") + 1 :] == command
+
+
+def test_the_supervisor_starts_without_a_window_in_its_own_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _argv, kwargs, _command = _supervisor_launch(tmp_path, monkeypatch, tmp_path / "base" / "python.exe")
+    if ON_WINDOWS:
+        assert kwargs["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        assert "start_new_session" not in kwargs
+    else:
+        assert kwargs["start_new_session"] is True and "creationflags" not in kwargs
+
+
+def test_each_pass_runs_under_the_capture_s_python(
+    planted_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    python = tmp_path / "venv" / "Scripts" / "python.exe"
+    seen: list[tuple[str, Any]] = []
+
+    def fake_pass(name: str, **arguments: Any) -> dict[str, Any]:
+        seen.append((name, arguments["python"]))
+        return {
+            "name": name,
+            "workers": arguments["workers"],
+            "targets": len(arguments["targets"]),
+            "exit_code": 0 if len(seen) == 1 else 1,
+            "stopped": "",
+            "seconds": 0.0,
+            "data_file": "unused",
+        }
+
+    monkeypatch.setattr(select_tests, "_capture_pass", fake_pass)
+    monkeypatch.setattr(select_tests, "collected_nodes", lambda records: ((), ("tests/test_t.py::test_x",)))
+    destination, errors = select_tests.capture_map(
+        repo_root=planted_repo,
+        targets=["tests"],
+        output=tmp_path / "map.json",
+        census=None,
+        workers=1,
+        charge=lambda: CALM,
+        python=python,
+    )
+    assert destination is None and len(errors) == 1
+    assert seen == [(select_tests.CAPTURE_PASSES[0], python), (select_tests.CAPTURE_PASSES[1], python)]
+
+
+def test_a_pass_command_names_the_capture_s_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: Sequence[str], **kwargs: Any) -> tuple[int | None, str]:
+        commands.append(list(command))
+        return 0, ""
+
+    monkeypatch.setattr(select_tests, "run_capture_pass", fake_run)
+    python = tmp_path / "venv" / "Scripts" / "python.exe"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    watch = select_tests._Watch(
+        deadline=time.monotonic() + 600, limits=select_tests.CaptureLimits(), scratch=scratch, charge=lambda: None
+    )
+    select_tests._capture_pass(
+        select_tests.CAPTURE_PASSES[1],
+        targets=["tests/test_t.py"],
+        workers=None,
+        marker="process_timing",
+        scratch=scratch,
+        hook_dir=tmp_path / "hook",
+        records=tmp_path / "rec",
+        repo_root=tmp_path,
+        watch=watch,
+        python=python,
+    )
+    assert [command[:3] for command in commands] == [[str(python), "-m", "pytest"]]
+
+
 @pytest.mark.parametrize(
     ("charge", "workers"),
     [
@@ -1559,8 +1720,10 @@ def test_a_captured_map_is_what_the_selector_selects_from(hermetic_git: None, tm
         return _RecordingLock(events)
 
     def capture(
-        *, repo_root: Path, targets: list[str], output: Path, census: Path
+        *, repo_root: Path, targets: list[str], output: Path, census: Path, python: Path | str | None = None
     ) -> tuple[Path | None, list[str]]:
+        # BF-1045: the hook hands its python to the capture; this hook was built without one.
+        assert python is None
         events.append("capture")
         _write_map(
             output,
@@ -1625,6 +1788,38 @@ def test_default_map_hook_is_the_capture_hook(tmp_path: Path, monkeypatch: pytes
     assert hook.outcome is nightly_gate.ns.MapOutcome
     assert hook.repo_root == SCRIPTS.parent
     assert hook.store == tmp_path / "local" / "ProbOS-gate" / "maps"
+    assert hook.python is None
+
+
+def test_default_map_hook_hands_on_the_nightly_s_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    python = tmp_path / "venv" / "Scripts" / "python.exe"
+    assert nightly_gate.default_map_hook(python).python == python
+
+
+def test_the_capture_hook_hands_its_python_to_the_capture(hermetic_git: None, tmp_path: Path) -> None:
+    repo, commit, tree = _init_repo(tmp_path, BASE_FILES)
+    receipt = _write_receipt(tmp_path / "receipt.json", commit=commit, tree=tree)
+    python = tmp_path / "venv" / "Scripts" / "python.exe"
+    calls: list[dict[str, Any]] = []
+
+    def capture(**arguments: Any) -> tuple[Path | None, list[str]]:
+        calls.append(arguments)
+        return None, ["planted: no map"]
+
+    hook = _testmap_store_under_test.CaptureHook(
+        repo_root=repo,
+        store=tmp_path / "store",
+        outcome=nightly_gate.ns.MapOutcome,
+        lock_factory=lambda path: _RecordingLock([]),
+        capture=capture,
+        python=python,
+    )
+
+    outcome = hook.capture(commit=commit, tree=tree, receipt=receipt, archive_dir=tmp_path / "archive")
+
+    assert outcome.status == "error"
+    assert [call["python"] for call in calls] == [python]
 
 
 @pytest.mark.process_timing(reason="a planted capture's pytest processes must finish inside its 450 s limit")

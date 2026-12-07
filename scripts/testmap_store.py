@@ -229,6 +229,7 @@ class CaptureHook:
         lock_factory: Callable[[Path], contextlib.AbstractContextManager[Any]],
         capture: Callable[..., tuple[Path | None, list[str]]] | None = None,
         clock: Callable[[], datetime] | None = None,
+        python: Path | str | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.store = store
@@ -236,6 +237,9 @@ class CaptureHook:
         self._lock_factory = lock_factory
         self._capture = capture or selector.capture_map
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        # BF-1045: the interpreter the capture's passes run pytest under; None
+        # leaves the capture's default (select_tests.capture_command).
+        self.python = python
 
     def _refused(self, detail: str) -> Any:
         return self.outcome(status="refused", detail=detail)
@@ -272,6 +276,7 @@ class CaptureHook:
                 targets=["tests"],
                 output=scratch / "testmap.json",
                 census=archive_dir / CENSUS_NAME,
+                python=self.python,
             )
             if destination is None:
                 refused = bool(errors) and errors[0].startswith(selector.CAPTURE_REFUSED_PREFIX)
