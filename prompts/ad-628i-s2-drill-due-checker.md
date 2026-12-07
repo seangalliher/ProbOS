@@ -1,11 +1,12 @@
 # AD-628i S2 (#1928): a periodic check executes each due drill or marks it missed, and the Training Officer is told once per missed drill
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07
+**Amended:** 2026-12-07, the Training Officer is told by one targeted Ward Room notification intent whose admission by the intent bus is the delivery receipt, beside an `inform` thread whose text names no agent, and each notice records the time read after delivery.
 **Status:** ready to apply. **Owning issue:** #1928 (AD-628i). The PR refers to it with `Refs #1928`; S3 remains, so the issue stays active after this PR (section 12).
 **Base:** S1's merge into main (contract read at S1's candidate head `6fdf8410`, tree `acac65ea`). The orchestrator re-verifies every SEARCH at the real base before applying.
 **Number:** AD-628i (#1928). No other number.
-**Dependencies:** S1 (`prompts/ad-628i-s1-drill-calendar-persistence.md`, merged first); BF-1018 (`runtime.vessel_clock`); AD-654d (Ward Room mention dispatch).
-**Estimated tests:** 22 collected (17 functions) in one new file; one census row in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there: the `_ALL_STEPS` parameters of `:1501` and `:1520`); none removed.
+**Dependencies:** S1 (`prompts/ad-628i-s1-drill-calendar-persistence.md`, merged first); BF-1018 (`runtime.vessel_clock`); BF-815 (`DispatchAdmission`); the Ward Room router's `ward_room_notification` intent.
+**Estimated tests:** 26 collected (20 functions) in one new file; one census row in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there: the `_ALL_STEPS` parameters of `:1501` and `:1520`); none removed.
 **Line endings:** every touched file is `i/lf w/crlf`; match after normalising. All new text is ASCII. No SEARCH includes `drill_calendar.py:1` (em dash), `drill_calendar.py:184` (arrow), `commands_status.py:32` or `:44` (em dashes).
 **Scope:** S2 only: the periodic check, its durable notices, the observation to the Training Officer, one digest after a resume, the readiness line, and S1's review findings F4 and F5. One review round, one gate, no config change.
 
@@ -17,9 +18,9 @@
 |---|---|
 | Owner | `probos.cognitive.drill_due_checker.DrillDueChecker` (new): its loop task, its heartbeat (`last_run_wall`, `last_pass`) and the notice transition (the only writer of `drill_notice`) |
 | Constructor | `DrillDueChecker(calendar, *, notify, store=None, clock=None, interval_seconds=CHECK_INTERVAL_SECONDS, grace_seconds=GRACE_SECONDS, wall_fn=time.time)` |
-| Started by | `start_drill_due_checker(calendar, *, store, clock, ward_room, callsign_registry)` in `ProbOSRuntime.start`, right after `start_records_history_watch` (`runtime.py:3783-3788`); held as `runtime.drill_due_checker` (None without a calendar or when its start raised) |
+| Started by | `start_drill_due_checker(calendar, *, store, clock, ward_room, callsign_registry, intent_bus)` in `ProbOSRuntime.start`, right after `start_records_history_watch` (`runtime.py:3783-3788`); held as `runtime.drill_due_checker` (None without a calendar or when its start raised) |
 | Stopped by | `shutdown()` step `drill due checker stop`, right after the records history watch stop (`startup/shutdown.py:1794-1802`), before `ward room stop` (`:1920`) and `drill calendar store stop` (`:2019`) |
-| Notice channel | `training_officer_notify(ward_room, callsign_registry)`: an `inform` thread in the Training Officer's department channel, authored `system` / `Ship's Computer`, body starting `@<callsign>` |
+| Notice channel | `training_officer_notify(ward_room, callsign_registry, intent_bus)`: an `inform` thread in the Training Officer's department channel, authored `system` / `Ship's Computer`, whose text names no agent; then one `notice_intent` to his agent through `intent_bus.dispatch_async`. True only when that dispatch is admitted |
 
 | Member | Contract |
 |---|---|
@@ -29,6 +30,7 @@
 | `due_active_time(entry, clock)` | The vessel-active due time (the rule of `active_seconds_until_due`); wall `scheduled_at` without a clock or `created_at` |
 | `stasis_moved(drills, clock)` | Drills with `created_at <= start_wall <= scheduled_at < end_wall` for some recorded interval |
 | `miss_counts(drills, clock)` | `(agent_id, test) -> (count, first due, last due)` over status `missed` |
+| `notice_intent(thread, agent_id)` | The router's `ward_room_notification` for an agent named in a thread just created; a test compares it with the router's |
 
 Store (`DrillCalendarStore`, 9 methods): `SCHEMA_VERSION = 2`; `notices() -> dict[str, DrillNotice]`; `record_notice(notice) -> bool`. Calendar (`DrillCalendar`, 13 methods): `drills() -> list[DrillEntry]`. Reporter: `ShipReadinessReport.drill_check`, `ReadinessReporter.attach_drill_check(checker)`.
 
@@ -47,8 +49,8 @@ Store (`DrillCalendarStore`, 9 methods): `SCHEMA_VERSION = 2`; `notices() -> dic
 ## 3. Solution
 
 - **Pass.** With `persistence == "unknown"`: execute and mark nothing; tell the Training Officer once per run. Otherwise each drill `list_due_drills` returns is marked missed when `-active_seconds_until_due > grace_seconds`, else executed. A failed execution stays scheduled; its last error joins the reason when it is marked missed.
-- **Notices.** Pending = status `missed` and no stored notice. One message per pass for all pending drills; the first pass of a run is titled a digest and adds the `stasis_moved` count. After `notify` returns True, one `DrillNotice` per drill (`INSERT OR IGNORE`, after a `flush()` of the queued change rows). At least once: a notice the store cannot write sets `write_failed`.
-- **Channel.** `inform` thread, `@<callsign>` body: the Ward Room's AD-654d mention dispatch reaches the Training Officer alone; the router notifies nobody else.
+- **Notices.** Pending = status `missed` and no stored notice. One message per pass for all pending drills; the first message of a run is a digest until it is delivered and adds the `stasis_moved` count. After `notify` returns True, one `DrillNotice` per drill (`INSERT OR IGNORE`, after a `flush()` of the queued change rows), stamped with the wall time read after `notify` returned. At least once: a notice the store cannot write sets `write_failed`.
+- **Channel.** An `inform` thread in the Training Officer's department channel whose text names no agent (every "@" is written "(at)"), so neither the router nor the Ward Room's mention dispatch wakes anyone. One `notice_intent`, the router's `ward_room_notification` for an agent named in a new thread, goes to his agent through `intent_bus.dispatch_async`. Delivered means its `DispatchAdmission` is admitted. A thread whose intent was not admitted is held in memory and gets the intent again when the next pass sends the same text.
 - **Migration.** Version, `quick_check`, and for version 0 an empty `sqlite_master`, all before any write; then every later script plus the new version in one `BEGIN ... COMMIT`.
 - **Readiness.** The last pass in the report; `/readiness` prints one drill line before its table.
 
@@ -57,6 +59,8 @@ Heavier designs rejected:
 - Stored miss counts or a composite `(drill_id, due_active)` key: a second source of truth and a float key that guards nothing.
 - A second store file for notices: a second declaration, lifecycle and reset entry for one table.
 - Importing `agent_work_runner` for the two Ship's Computer constants: it brings the work runner's dependencies into the cognitive layer; the two values are repeated with a comment.
+- Carrying `max_responders` in the Ward Room's thread-created event so a capped `discuss` thread reaches only its named agent: a `ward_room/` change that also changes AD-1347's notices, and it still gives the checker no receipt.
+- An acknowledgement from the Training Officer's chain as the receipt: his intake has no such protocol; bus admission is the receipt the router itself uses (BF-815).
 
 ## 4. Operation order and commits
 
@@ -81,12 +85,12 @@ Stage explicit paths only. Before each commit run `git diff --cached --stat` and
 
 Tracker and commit text must not contain the substrings fix, clos or resolv, nor any status word `scripts/gen_ad_ledger.py:126-132` matches (RETIRED, ABANDONED, WITHDRAWN, SUPERSEDED, DEFERRED, POSTPONED, CLOSED, SHIPPED, STAGED, LANDED, OPEN), in any case.
 
-**Files and blocks (21):**
+**Files and blocks (22):**
 
 | File | Blocks |
 |---|---|
 | `cognitive/drill_calendar_store.py` | P-ST-1 to P-ST-7 |
-| `cognitive/drill_calendar.py` | P-CA-1, P-CA-2 |
+| `cognitive/drill_calendar.py` | P-CA-1 to P-CA-3 |
 | `cognitive/drill_due_checker.py` | P-CK-1 (CREATE) |
 | `runtime.py` | P-RT-1 |
 | `startup/shutdown.py` | P-SD-1 |
@@ -98,7 +102,7 @@ Tracker and commit text must not contain the substrings fix, clos or resolv, nor
 
 ## 5. Application: may and may not
 
-- **May:** apply the 21 blocks of sections 6 and 7 with the oracle; run the focused command, the preflight checks, the mutation campaign, `gen_ad_ledger.py` (then `--check`), `git diff --check`.
+- **May:** apply the 22 blocks of sections 6 and 7 with the oracle; run the focused command, the preflight checks, the mutation campaign, `gen_ad_ledger.py` (then `--check`), `git diff --check`.
 - **May not:** edit `limdu.py`, `training_officer.py`, `qualification.py`, `vessel_clock.py`, `agent_work_runner.py`, any `ward_room/` file, `config/system.yaml`, `config.py` or any file not in section 4; read or write `%LOCALAPPDATA%\ProbOS\data`; run the broad gate except as section 10 says.
 - **Hard stops (to the Architect):**
   - a SEARCH that does not match exactly once after normalising;
@@ -130,7 +134,7 @@ holds no schema object, all before it writes anything; it raises for a file that
 fails a check, so nothing is written into a store this code does not understand.
 A file below ``SCHEMA_VERSION`` then gets the script of each later version and the
 new version in one transaction. Version 2 (AD-628i S2) adds ``drill_notice``: one
-row per missed drill whose notice the Training Officer was given, written only by
+row per missed drill whose notice was delivered, written only by
 ``DrillDueChecker``.
 ```
 
@@ -163,7 +167,7 @@ _SELECT = (
     "result_ref, reason, actor, wall, active FROM drill_event ORDER BY seq"
 )
 
-# AD-628i S2, version 2: one row per missed drill whose notice was accepted; the first stored row wins.
+# AD-628i S2, version 2: one row per missed drill whose notice was delivered; the first stored row wins.
 _SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS drill_notice (
     drill_id TEXT PRIMARY KEY,
@@ -217,11 +221,12 @@ REPLACE:
 
 @dataclass(frozen=True)
 class DrillNotice:
-    """AD-628i S2: the Training Officer was given the notice of a missed drill.
+    """AD-628i S2: the notice of a missed drill was delivered (``DrillDueChecker``'s ``notify`` returned True).
 
     The field order is the column order of ``_INSERT_NOTICE`` and ``_SELECT_NOTICES``. ``due_active`` is the
-    vessel-active time the drill came due (its wall ``scheduled_at`` when it has none); ``notified_wall`` and
-    ``notified_active`` are when the notice was accepted (``notified_active`` is None without a clock).
+    vessel-active time the drill came due (its wall ``scheduled_at`` when it has none); ``notified_wall`` is the
+    wall time read once ``notify`` had returned True, and ``notified_active`` the vessel-active time of that
+    reading (None without a clock).
     """
 
     drill_id: str
@@ -381,6 +386,22 @@ REPLACE:
         return list(self._drills.values())
 ```
 
+**P-CA-3** (lines 87-89)
+
+SEARCH:
+```
+        the store raises in ``start()`` (it cannot be opened or read, its ``user_version`` is
+        neither 0 nor ``SCHEMA_VERSION``, or ``PRAGMA quick_check`` answers anything but
+        ``ok``) or the replay raises (a ``scheduled`` row for a drill already seen, or another
+```
+REPLACE:
+```
+        the store raises in ``start()`` (it cannot be opened or read, its ``user_version`` is
+        below 0 or above ``SCHEMA_VERSION``, ``PRAGMA quick_check`` answers anything but ``ok``,
+        a version-0 file already holds a schema object, or the migration to ``SCHEMA_VERSION``
+        raises) or the replay raises (a ``scheduled`` row for a drill already seen, or another
+```
+
 ### Section 3: the checker
 
 **P-CK-1** (`src/probos/cognitive/drill_due_checker.py`, new)
@@ -404,8 +425,10 @@ time later by its length: a stasis or a restart alone marks nothing missed. A dr
 grace before a stop is overdue by that much after it, and the first pass marks it missed.
 
 A drill with status ``missed`` whose notice the store does not hold is pending, whoever marked it. A pass with
-pending drills sends one message for all of them (the first pass of a run titles it a digest and adds how many
-drills a recorded stasis moved later) and, once ``notify`` returns True, stores one ``DrillNotice`` per drill.
+pending drills sends one message for all of them and, once ``notify`` returns True (the message was delivered,
+in the sense ``training_officer_notify`` states), stores one ``DrillNotice`` per drill with the wall time read
+after ``notify`` returned. The first message of a run is a digest, which adds how many drills a recorded stasis
+moved later; it stays the digest until it is delivered, and none is owed once a pass finds nothing pending.
 This checker is the only writer of notices, so each missed drill is reported once across restarts. A notice the
 store cannot write sets ``write_failed`` (``persistence`` reads ``"unknown"`` from then on), and a later run may
 send that message again: at least once, never silence.
@@ -417,12 +440,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
 
 from probos.cognitive.drill_calendar_store import DrillNotice
+from probos.types import IntentMessage
 
 if TYPE_CHECKING:
     from probos.cognitive.drill_calendar import DrillCalendar, DrillEntry
@@ -448,12 +471,8 @@ SHIP_COMPUTER_CALLSIGN = "Ship's Computer"
 # The notice thread's author: the values of agent_work_runner.SHIP_COMPUTER_ID and SHIP_COMPUTER_CALLSIGN. That
 # module is not imported here, because it brings the agent work runner's dependencies into the cognitive layer.
 
-_MENTIONABLE = re.compile(r"\w+")
-# ward_room.models.extract_mentions reads "@" followed by this pattern; a callsign it does not match whole
-# would be mentioned in part.
-
 Notify = Callable[[str, str], Awaitable[bool]]
-"""``notify(title, body)``: True only when the message was posted."""
+"""``notify(title, body)``: True only when the message was delivered, in the sense the notifier states."""
 
 
 @dataclass
@@ -542,7 +561,7 @@ class DrillDueChecker:
         self._wall_fn = wall_fn
         self._notified: dict[str, DrillNotice] | None = None  # read from the store by the first report
         self._errors: dict[str, str] = {}  # drill id -> its last execution error, while it stays scheduled
-        self._passes = 0
+        self._digest_owed = True  # the first message of a run is a digest until one is delivered
         self._unknown_told = False
         self._delivery_failed = False
         self._lock = asyncio.Lock()
@@ -585,10 +604,9 @@ class DrillDueChecker:
                     await self._tell_unknown(done)
                 else:
                     await self._act(now, done)
-                    await self._report(now, done)
+                    await self._report(done)
             except Exception:
                 logger.warning("AD-628i: a drill due check pass failed; the next pass tries again", exc_info=True)
-            self._passes += 1
             self.last_run_wall = now
             self.last_pass = done
             return done
@@ -623,7 +641,7 @@ class DrillDueChecker:
             self._errors.pop(entry.drill_id, None)
             done.executed.append(entry.drill_id)
 
-    async def _report(self, now: float, done: DrillPass) -> None:
+    async def _report(self, done: DrillPass) -> None:
         """Send one message for the pending drills, then store one notice per drill (module docstring)."""
         drills = self._calendar.drills()
         done.excused = stasis_moved(drills, self._clock)
@@ -633,14 +651,18 @@ class DrillDueChecker:
             self._notified = {} if self._store is None else await self._store.notices()
         pending = [e for e in drills if e.status == "missed" and e.drill_id not in self._notified]
         if not pending:
+            self._digest_owed = False  # nothing pending: no digest is owed
             return
-        title, body = self._message(pending, drills, first=self._passes == 0, excused=done.excused)
+        title, body = self._message(pending, drills, first=self._digest_owed, excused=done.excused)
         if not await self._deliver(title, body):
             return
+        accepted_at = self._wall_fn()
+        self._digest_owed = False  # delivered: later messages are plain
         done.message_sent = True
-        active = None if self._clock is None else self._clock.to_active(now)
+        active = None if self._clock is None else self._clock.to_active(accepted_at)
         for entry in pending:
-            notice = DrillNotice(entry.drill_id, due_active_time(entry, self._clock), entry.reason, now, active)
+            due = due_active_time(entry, self._clock)
+            notice = DrillNotice(entry.drill_id, due, entry.reason, accepted_at, active)
             if self._store is not None and not await self._store.record_notice(notice):
                 return  # the store logged it and set write_failed: persistence reads "unknown" from now on
             self._notified[entry.drill_id] = notice
@@ -714,38 +736,86 @@ class DrillDueChecker:
                 continue
 
 
-def training_officer_notify(ward_room: Any, callsign_registry: Any) -> Notify:
-    """A ``notify`` that posts to the Training Officer as the Ship's Computer.
+def notice_intent(thread: Any, agent_id: str) -> IntentMessage:
+    """The ``ward_room_notification`` the Ward Room router sends an agent named in a thread just created.
 
-    It posts only when ``ward_room`` is not None; ``callsign_registry.get_callsign("training_officer")`` is one
-    or more word characters (the pattern ``extract_mentions`` reads after "@"); the registry's lookup of that
-    callsign (``resolve``) returns a live ``agent_id`` and a ``department``; and
-    ``get_channel_by_department`` returns a channel. Otherwise it returns False and posts nothing. The thread
-    goes to that channel in ``inform`` mode, so the Ward Room router notifies nobody, and its body starts with
-    "@" and the callsign, which the Ward Room dispatches to the Training Officer alone (AD-654d). It returns True
-    once ``create_thread`` returns; an ``Exception`` of the Ward Room propagates to the checker, which logs it.
+    ``thread`` is what ``create_thread`` returned. The intent, params, context and TTL are the ones the router
+    builds (``ward_room_router.py``) for a ``ward_room_thread_created`` event of a thread with no posts, outside a
+    direct-message channel, by an author who is not the Captain, for an agent the thread names
+    (``was_mentioned``): the notice is addressed to that agent alone. The router sends nothing for an ``inform``
+    thread, so the notice builds this intent itself; a test compares it with the router's intent for the same
+    thread.
+    """
+    return IntentMessage(
+        intent="ward_room_notification",
+        params={
+            "event_type": "ward_room_thread_created",
+            "thread_id": thread.id,
+            "channel_id": thread.channel_id,
+            "channel_name": thread.channel_name,
+            "title": thread.title,
+            "author_id": thread.author_id,
+            "author_callsign": thread.author_callsign,
+            "was_mentioned": True,
+            "is_captain": False,
+            "is_dm_channel": False,
+        },
+        context=f"Thread: {thread.title}\n{thread.body}",
+        target_agent_id=agent_id,
+        ttl_seconds=30.0,
+    )
+
+
+def training_officer_notify(ward_room: Any, callsign_registry: Any, intent_bus: Any) -> Notify:
+    """A ``notify`` that tells the Training Officer, as the Ship's Computer, through a Ward Room thread.
+
+    It acts only when ``ward_room`` and ``intent_bus`` are not None; ``callsign_registry.get_callsign(
+    "training_officer")`` is not empty; the registry's lookup of that callsign (``resolve``) returns a live
+    ``agent_id`` and a ``department``; and, for a new thread, ``get_channel_by_department`` returns a channel.
+    Otherwise it returns False and posts and sends nothing.
+
+    The thread goes to that channel in ``inform`` mode. Every "@" of its text is written "(at)", so the thread
+    names no agent: the Ward Room dispatches no mention, and the router, which skips ``inform`` threads, notifies
+    nobody. The Training Officer is told by one ``notice_intent`` for that thread, sent to his agent through
+    ``intent_bus.dispatch_async``. It returns True only when that call returns a ``DispatchAdmission`` with
+    ``admitted`` True: the bus's delivery substrate (JetStream, his cognitive queue or a handler task) took the
+    intent for his agent. That does not mean he has read it. A denial, a closed bus, a missing handler or a full
+    queue returns False.
+
+    A thread whose intent was not admitted is held in memory with its title and body, one at a time: a later call
+    with the same title and body sends the intent again for that thread instead of posting another, and a call
+    with other text posts a new thread. An ``Exception`` of the Ward Room or the bus propagates to the checker,
+    which logs it.
     """
 
+    held: dict[str, Any] = {}  # "text": (title, body) and "thread" of the posted thread whose intent was not admitted
+
     async def notify(title: str, body: str) -> bool:
-        if ward_room is None:
+        if ward_room is None or intent_bus is None:
             return False
         callsign = callsign_registry.get_callsign(TRAINING_OFFICER_TYPE)
-        if not callsign or not _MENTIONABLE.fullmatch(callsign):
+        if not callsign:
             return False
         resolved = callsign_registry.resolve(callsign)
         if not resolved or not resolved.get("agent_id") or not resolved.get("department"):
             return False
-        channel = await ward_room.get_channel_by_department(resolved["department"])
-        if channel is None:
+        if held.get("text") != (title, body):
+            channel = await ward_room.get_channel_by_department(resolved["department"])
+            if channel is None:
+                return False
+            thread = await ward_room.create_thread(
+                channel_id=channel.id,
+                author_id=SHIP_COMPUTER_ID,
+                title=title[:200],
+                body=f"For {callsign}: {body}".replace("@", "(at)"),
+                author_callsign=SHIP_COMPUTER_CALLSIGN,
+                thread_mode="inform",
+            )
+            held.update(text=(title, body), thread=thread)
+        admission = await intent_bus.dispatch_async(notice_intent(held["thread"], resolved["agent_id"]))
+        if admission is None or not admission.admitted:
             return False
-        await ward_room.create_thread(
-            channel_id=channel.id,
-            author_id=SHIP_COMPUTER_ID,
-            title=title[:200],
-            body=f"@{callsign} {body}",
-            author_callsign=SHIP_COMPUTER_CALLSIGN,
-            thread_mode="inform",
-        )
+        held.clear()
         return True
 
     return notify
@@ -758,6 +828,7 @@ async def start_drill_due_checker(
     clock: VesselClock | None,
     ward_room: Any,
     callsign_registry: Any,
+    intent_bus: Any,
 ) -> DrillDueChecker | None:
     """AD-628i S2: build and start the checker. None when ``calendar`` is None or the start raised (logged).
 
@@ -768,7 +839,7 @@ async def start_drill_due_checker(
     try:
         checker = DrillDueChecker(
             calendar,
-            notify=training_officer_notify(ward_room, callsign_registry),
+            notify=training_officer_notify(ward_room, callsign_registry, intent_bus),
             store=store,
             clock=clock,
         )
@@ -809,9 +880,9 @@ REPLACE:
             router=self.ward_room_router,
         )
 
-        # AD-628i S2 (#1928): the periodic due-drill check, after finalization has attached the Ward Room's
-        # dispatcher that carries its mention to the Training Officer. None when there is no drill calendar or its
-        # start raised (logged); shutdown() stops it before the Ward Room and the calendar's store.
+        # AD-628i S2 (#1928): the periodic due-drill check. It posts its notices to the Ward Room and tells the
+        # Training Officer through the intent bus. None when there is no drill calendar or its start raised
+        # (logged); shutdown() stops it before the Ward Room and the calendar's store.
         from probos.cognitive.drill_due_checker import start_drill_due_checker
 
         self.drill_due_checker = await start_drill_due_checker(
@@ -820,6 +891,7 @@ REPLACE:
             clock=self.vessel_clock,
             ward_room=self.ward_room,
             callsign_registry=self.callsign_registry,
+            intent_bus=self.intent_bus,
         )
         if self.drill_due_checker is not None and self.readiness_reporter is not None:
             self.readiness_reporter.attach_drill_check(self.drill_due_checker)
@@ -997,7 +1069,7 @@ REPLACE:
 
 **AD-628i S2 (YYYY-MM-DD), #1928 -- a periodic check executes each due drill or marks it missed, and the Training Officer is told once per missed drill; S3 remains.**
 - **Check.** New `cognitive/drill_due_checker.py` (`DrillDueChecker`), started by the runtime after finalization and stopped by `shutdown()` (step `drill due checker stop`, in the rollback census). One pass at start, then every 300 s. A due drill is executed; one overdue by more than 3600 s of vessel-active time is marked missed with a reason, and a failed execution stays scheduled with its error joining the reason. A stasis moves due times later, so a stasis or a restart alone marks nothing missed. With `persistence` `unknown` a pass executes and marks nothing, and the Training Officer is told once per run that drill readiness is unknown.
-- **Notice.** One Ward Room thread per pass with missed drills, in the Training Officer's department channel, authored by the Ship's Computer in `inform` mode and starting with an `@` mention, which the Ward Room dispatches to the Training Officer alone (AD-654d). The first pass of a run titles it a digest and counts the drills a recorded stasis moved later. Schema version 2 of `drill_calendar.db` adds `drill_notice`: one row per missed drill whose notice was accepted, written only by the checker, so a miss is reported once across restarts. Miss counts and first and last due times are derived from the missed drills. The migration runs in one transaction.
+- **Notice.** One Ward Room thread per message, in the Training Officer's department channel, authored by the Ship's Computer in `inform` mode; its text names no agent (every `@` is written `(at)`), so no other agent is woken. The Training Officer is told by one `ward_room_notification` intent to his agent, built as the router builds it for an agent named in a new thread, and a message counts as delivered when the intent bus admits that intent. A message whose intent was not admitted is sent again for the same thread at the next pass. The first message of a run is a digest that counts the drills a recorded stasis moved later. Schema version 2 of `drill_calendar.db` adds `drill_notice`: one row per missed drill whose message was delivered, written only by the checker, so a miss is reported once across restarts. Miss counts and first and last due times are derived from the missed drills. The migration runs in one transaction.
 - **Readiness.** `/readiness` prints the check's last pass before its table: the time, what the pass did and the drills a stasis moved later, or "drill readiness unknown".
 - **Load guards.** `load()` reads only ASCII digits as a drill number, and `start()` refuses a version-0 file that already holds tables, before any write (the two S1 review findings on #1928). Guard: `tests/test_ad628i_drill_due_checker.py`. The Captain restarts the vessel after the merge. Contract `prompts/ad-628i-s2-drill-due-checker.md`.
 ```
@@ -1015,8 +1087,8 @@ REPLACE:
 - **Owner.** `DrillDueChecker` (`cognitive/drill_due_checker.py`) owns its loop task, its heartbeat (`last_run_wall`, `last_pass`) and the notice transition: it is the only writer of `drill_notice`. The runtime holds it as `runtime.drill_due_checker`. Tests call `run_once()`; the loop only waits between passes.
 - **Miss rule.** Missed when the vessel-active overdue time is above `GRACE_SECONDS` (3600, a module constant like BF-1009's interval; no settings field); otherwise executed. Rejected: a stasis state (S1: due times are vessel-active, so none comes due in a stasis) and a mark at resume for a drill due on an earlier boot (the active clock already leaves the stasis out).
 - **Record.** `drill_notice` keyed by drill id. Rejected: S1's proposed `(drill_id, due_active)` key, a float key that guards nothing because drill ids are never reused and due times never change; and stored miss counts, a second source of truth beside the missed drills in `drill_event`.
-- **Channel.** A Ward Room thread in the Training Officer's department channel, authored by the Ship's Computer as AD-1347's notices are, in `inform` mode, starting with the callsign's `@` mention: the AD-654d mention dispatch reaches the Training Officer alone, and the thread is durable and visible to the Captain. Rejected: a direct-message channel with a `system` participant (no caller makes one), working memory (in memory only; its salience gate can drop an entry without a word) and a Bridge Alert (its `inform` thread reaches no agent).
-- **Delivery.** At least once: the message is sent, then the notices are stored. A notice the store cannot write turns `persistence` to `unknown`, and a later run may repeat that message; silence is the failure the crew ruled out.
+- **Channel.** A Ward Room thread in the Training Officer's department channel, authored by the Ship's Computer as AD-1347's notices are, in `inform` mode, its text naming no agent (every `@` is written `(at)`), so neither the router nor the Ward Room's mention dispatch wakes anyone; the thread is durable and visible to the Captain. The Training Officer is told by one `ward_room_notification` intent sent to his agent through `intent_bus.dispatch_async`, built by `notice_intent` as the router builds it for an agent named in a new thread; a test compares the two. Rejected: a `discuss` thread with an `@` mention (the router also notifies every subscribed department peer, and the thread-created event carries no `max_responders`); the Ward Room's `@` mention dispatch alone (it reaches the agent as intent `mention`, which `CognitiveAgent` drops before cognition); a direct-message thread with the Training Officer (the router delivers it to him alone, but inside its own event handler, so the checker gets no receipt); working memory (in memory only; its salience gate can drop an entry without a word); a Bridge Alert (its `inform` thread reaches no agent).
+- **Delivery.** Delivered means the intent bus admitted the notice intent for the Training Officer's agent (`DispatchAdmission.admitted`: JetStream, his cognitive queue or a handler task took it); it does not mean he read it. The notices are stored only after that, with the wall time read then. A thread whose intent was not admitted is kept in memory, and the next pass with the same message sends the intent again for it rather than posting another; a message with other text, or a restart, posts a new thread. At least once: a notice the store cannot write turns `persistence` to `unknown`, and a later run may repeat that message; silence is the failure the crew ruled out.
 - **Migration.** Each later version's script and `PRAGMA user_version` run in one transaction, after the version, `quick_check` and, for version 0, an empty-schema check.
 
 ### AD-628i S1 -- the drill calendar persists in its own append-only store and measures due times in vessel-active time (2026-12-07, #1928)
@@ -1033,7 +1105,8 @@ Officer is told once per missed drill.
 
 Every store lives in the test's own temporary directory: no test reads or writes the vessel's data directory.
 Wall time is a settable function and each pass is called through ``run_once``; only the loop test starts the
-task, on a calendar whose pass needs no I/O.
+task, on a calendar whose pass needs no I/O. The delivery tests build the real Ward Room, Ward Room router,
+callsign registry and Training Officer intake.
 """
 
 from __future__ import annotations
@@ -1041,7 +1114,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1049,7 +1121,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from probos.activation.dispatcher import DispatchResult
 from probos.cognitive import drill_calendar_store as store_module
 from probos.cognitive import qualification
 from probos.cognitive.drill_calendar import DrillCalendar
@@ -1059,12 +1130,14 @@ from probos.cognitive.drill_due_checker import (
     GRACE_SECONDS,
     DrillDueChecker,
     DrillPass,
+    notice_intent,
     start_drill_due_checker,
     training_officer_notify,
 )
 from probos.cognitive.readiness_reporter import ReadinessReporter
 from probos.storage.sqlite_factory import default_factory
 from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, VesselClock
+from probos.types import DispatchAdmission
 
 HOUR = 3600.0
 DAY = 86400.0
@@ -1111,6 +1184,16 @@ def _checker(
     if notify is None:
         notify = AsyncMock(return_value=True)
     return DrillDueChecker(calendar, notify=notify, store=store, clock=clock, wall_fn=wall), notify
+
+
+def _accepting(wall: _Wall, seconds: float) -> AsyncMock:
+    """A ``notify`` that returns True after ``seconds`` of wall time, as a post and a dispatch take time."""
+
+    async def accept(title: str, body: str) -> bool:
+        wall.t += seconds
+        return True
+
+    return AsyncMock(side_effect=accept)
 
 
 def _rows(db: Path, sql: str) -> list[tuple]:
@@ -1175,6 +1258,81 @@ class _Callsigns:
             "callsign": "Tucker", "agent_type": "training_officer", "agent_id": self.agent_id,
             "display_name": "", "department": "operations",
         }
+
+
+async def _crew(tmp_path: Path) -> SimpleNamespace:
+    """The real Ward Room, Ward Room router and callsign registry, with the real Training Officer intake.
+
+    Tucker is a real ``TrainingAgent`` whose cognitive lifecycle records instead of thinking. O'Brien (Operations,
+    subscribed to Tucker's department channel with him) and Forge (Engineering) are stand-ins. The intent bus
+    records every intent and admits it; a recording dispatcher stands for the Ward Room's mention dispatch. Every
+    Ward Room event is recorded for ``_route``.
+    """
+    from probos.cognitive.training_officer import TrainingAgent
+    from probos.config import SystemConfig
+    from probos.crew_profile import CallsignRegistry
+    from probos.ward_room.service import WardRoomService
+    from probos.ward_room_router import WardRoomRouter
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    ward_room = WardRoomService(
+        db_path=str(tmp_path / "ward_room.db"),
+        emit_event=lambda event_type, data: events.append((getattr(event_type, "value", event_type), dict(data))),
+    )
+    await ward_room.start()
+    officer = TrainingAgent(pool="training_officer", llm_client=MagicMock(), runtime=None)
+    lifecycle = AsyncMock(return_value=MagicMock(name="result"))
+    officer._run_cognitive_lifecycle = lifecycle  # records that cognition would start
+    tucker = SimpleNamespace(
+        id=officer.id, agent_type="training_officer", is_alive=True, handle_intent=officer.handle_intent,
+    )
+    obrien = SimpleNamespace(
+        id="obrien-0000000000000", agent_type="operations_officer", is_alive=True, handle_intent=AsyncMock(),
+    )
+    forge = SimpleNamespace(id="forge-00000000000000", agent_type="builder", is_alive=True, handle_intent=AsyncMock())
+    agents = [tucker, obrien, forge]
+    registry = MagicMock()
+    registry.all.return_value = agents
+    registry.get_by_pool.side_effect = lambda pool: [a for a in agents if a.agent_type == pool]
+    callsigns = CallsignRegistry()
+    callsigns.load_from_profiles()
+    callsigns.bind_registry(registry)
+    sent: list[Any] = []
+
+    async def dispatch_async(intent: Any, **kwargs: Any) -> DispatchAdmission:
+        sent.append(intent)
+        return DispatchAdmission(True, route="queue")
+
+    bus = MagicMock()
+    bus.dispatch_async = dispatch_async
+    dispatcher = MagicMock()
+    dispatcher.dispatch = AsyncMock()
+    ward_room.attach_dispatcher(dispatcher, callsigns)
+    trust = MagicMock()
+    trust.get_score.return_value = 0.95
+    router = WardRoomRouter(
+        ward_room=ward_room, registry=registry, intent_bus=bus, trust_network=trust, ontology=None,
+        callsign_registry=callsigns, episodic_memory=None, event_emitter=MagicMock(), event_log=AsyncMock(),
+        config=SystemConfig(), notify_fn=None,
+    )
+    channel = await ward_room.get_channel_by_department(callsigns.resolve("Tucker")["department"])
+    assert channel is not None  # made by WardRoomService.start
+    for agent in (tucker, obrien):
+        await ward_room.subscribe(agent.id, channel.id)
+    await router.populate_membership_cache()
+    return SimpleNamespace(
+        ward_room=ward_room, router=router, callsigns=callsigns, bus=bus, sent=sent, events=events,
+        dispatcher=dispatcher, lifecycle=lifecycle, officer=officer, tucker=tucker, obrien=obrien, forge=forge,
+        channel=channel,
+    )
+
+
+async def _route(crew: SimpleNamespace) -> None:
+    """Route every recorded thread-created event through the real router, as the runtime's event path does."""
+    for event_type, data in list(crew.events):
+        if event_type == "ward_room_thread_created":
+            await crew.router.route_event_coalesced(event_type, data)
+    crew.events.clear()
 
 
 # --- the pass -----------------------------------------------------------------------------------------
@@ -1251,7 +1409,7 @@ async def test_a_missed_drill_is_reported_once_in_the_first_pass_digest_and_its_
     try:
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 5.0
-        checker, notify = _checker(calendar, store, wall)
+        checker, notify = _checker(calendar, store, wall, notify=_accepting(wall, 7.0))
         done = await checker.run_once()
         entry = calendar.get_drill(did)
         assert done.missed == [did] and done.notified == [did] and done.message_sent is True
@@ -1264,8 +1422,9 @@ async def test_a_missed_drill_is_reported_once_in_the_first_pass_digest_and_its_
         assert notify.await_count == 1
     finally:
         await store.stop()
+    # The notice carries the wall time read after notify returned, 7 s after the pass began.
     assert _rows(db, "SELECT drill_id, due_active, reason, notified_wall, notified_active FROM drill_notice") == [
-        (did, B0, entry.reason, B0 + GRACE_SECONDS + 5.0, None),
+        (did, B0, entry.reason, B0 + GRACE_SECONDS + 12.0, None),
     ]
 
 
@@ -1373,7 +1532,7 @@ async def test_an_undelivered_notice_stays_pending_and_goes_out_at_a_later_pass(
     try:
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 1.0
-        notify = AsyncMock(side_effect=[False, ConnectionError("ward room down"), True])
+        notify = AsyncMock(side_effect=[False, ConnectionError("ward room down"), True, True])
         checker, _ = _checker(calendar, store, wall, notify=notify)
         first = await checker.run_once()
         second = await checker.run_once()
@@ -1382,7 +1541,14 @@ async def test_an_undelivered_notice_stays_pending_and_goes_out_at_a_later_pass(
         assert _rows(db, "SELECT count(*) FROM drill_notice") == [(0,)]
         third = await checker.run_once()
         assert third.notified == [did] and notify.await_count == 3
-        assert notify.await_args.args[0] == "Missed drills: 1"  # only the first pass of a run is the digest
+        # The same message until it is delivered, so the notifier can send it again for the thread it posted.
+        assert {call.args for call in notify.await_args_list} == {notify.await_args.args}
+        assert notify.await_args.args[0] == "Drill digest after resume: 1 missed"
+        later = calendar.schedule_drill("agent-1", "test_a", wall.t)
+        wall.t += GRACE_SECONDS + 1.0
+        fourth = await checker.run_once()
+        assert fourth.missed == [later] and fourth.notified == [later]
+        assert notify.await_args.args[0] == "Missed drills: 1"  # a delivered digest is not owed again
     finally:
         await store.stop()
 
@@ -1410,44 +1576,118 @@ async def test_a_notice_the_store_cannot_write_turns_persistence_unknown_and_the
 # --- the Training Officer receives it -----------------------------------------------------------------
 
 
-async def test_the_training_officer_receives_a_missed_drill_as_a_mention_in_an_inform_thread(tmp_path: Path) -> None:
-    from probos.ward_room.service import WardRoomService
-
-    ward_room = WardRoomService(db_path=str(tmp_path / "ward_room.db"), emit_event=MagicMock())
-    await ward_room.start()
+async def test_the_training_officer_alone_is_told_of_a_missed_drill_and_his_intake_starts_cognition(
+    tmp_path: Path,
+) -> None:
+    crew = await _crew(tmp_path)
     db, wall = tmp_path / DRILL_CALENDAR_DB, _Wall(B0)
     calendar, store = await _calendar(db, wall)
     try:
-        dispatcher = MagicMock()
-        dispatcher.dispatch = AsyncMock(return_value=DispatchResult(
-            event_id=uuid.uuid4().hex, target_count=1, accepted=1, rejected=0, unroutable=0,
-            agent_ids=["agent-tucker"],
-        ))
-        callsigns = _Callsigns("agent-tucker")
-        ward_room.attach_dispatcher(dispatcher, callsigns)
-        channel = await ward_room.get_channel_by_department("operations")
-        assert channel is not None  # made by WardRoomService.start
+        assert crew.callsigns.resolve("O'Brien")["department"] == crew.channel.department  # a peer who could hear
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 1.0
         checker = DrillDueChecker(
-            calendar, notify=training_officer_notify(ward_room, callsigns), store=store, wall_fn=wall,
+            calendar, notify=training_officer_notify(crew.ward_room, crew.callsigns, crew.bus), store=store,
+            wall_fn=wall,
         )
         done = await checker.run_once()
+        await _route(crew)
         assert done.notified == [did]
-        dispatcher.dispatch.assert_awaited_once()
-        event = dispatcher.dispatch.await_args.args[0]
-        assert event.event_type == "mention" and event.target.agent_id == "agent-tucker"
-        assert event.payload["mentioned_by"] == "system"
-        assert event.payload["body_preview"].startswith("@Tucker The drill due check")
-        [thread] = await ward_room.list_threads(channel.id)
+        [thread] = await crew.ward_room.list_threads(crew.channel.id)
         assert thread.thread_mode == "inform" and thread.author_id == "system"
         assert thread.title == "Drill digest after resume: 1 missed"
+        assert thread.body.startswith("For Tucker: The drill due check marked these drills missed:")
+        assert [(i.intent, i.target_agent_id) for i in crew.sent] == [("ward_room_notification", crew.tucker.id)]
+        crew.dispatcher.dispatch.assert_not_awaited()  # the thread names nobody: no mention dispatch
+        [intent] = crew.sent
+        assert intent.params["thread_id"] == thread.id
+        assert intent.context == f"Thread: {thread.title}\n{thread.body}"
+        await crew.officer.handle_intent(intent)
+        assert crew.lifecycle.await_count == 1  # his intake started cognition for the intent that was sent
     finally:
         await store.stop()
-        await ward_room.stop()
+        await crew.ward_room.stop()
 
 
-@pytest.mark.parametrize("case", ["no ward room", "no training officer aboard", "no department channel"])
+async def test_mention_syntax_in_drill_data_names_no_agent(tmp_path: Path) -> None:
+    crew = await _crew(tmp_path)
+    db, wall = tmp_path / DRILL_CALENDAR_DB, _Wall(B0)
+    calendar, store = await _calendar(db, wall)
+    try:
+        assert crew.callsigns.resolve("Forge")["agent_id"] == crew.forge.id  # two callsigns that resolve
+        assert crew.callsigns.resolve("Tucker")["agent_id"] == crew.tucker.id
+        did = calendar.schedule_drill("agent-1", "test_a", B0)
+        calendar.mark_missed(did, reason="the harness said: ask @Forge, then @Tucker", actor="by hand")
+        checker = DrillDueChecker(
+            calendar, notify=training_officer_notify(crew.ward_room, crew.callsigns, crew.bus), store=store,
+            wall_fn=wall,
+        )
+        done = await checker.run_once()
+        created = [data for event_type, data in crew.events if event_type == "ward_room_thread_created"]
+        await _route(crew)
+        assert done.notified == [did] and [data["mentions"] for data in created] == [[]]
+        [thread] = await crew.ward_room.list_threads(crew.channel.id)
+        assert "@" not in thread.body and "ask (at)Forge, then (at)Tucker" in thread.body
+        crew.dispatcher.dispatch.assert_not_awaited()
+        assert [i.target_agent_id for i in crew.sent] == [crew.tucker.id]
+    finally:
+        await store.stop()
+        await crew.ward_room.stop()
+
+
+async def test_the_notice_intent_is_the_one_the_router_sends_an_agent_named_in_a_new_thread(
+    tmp_path: Path,
+) -> None:
+    crew = await _crew(tmp_path)
+    try:
+        thread = await crew.ward_room.create_thread(
+            channel_id=crew.channel.id, author_id="system", title="Drill digest after resume: 1 missed",
+            body="@Tucker The drill due check marked these drills missed:", author_callsign="Ship's Computer",
+        )
+        await _route(crew)
+        told = {i.target_agent_id: i for i in crew.sent}
+        assert set(told) == {crew.tucker.id, crew.obrien.id}  # a discuss thread also reaches the subscribed peer
+        ours, theirs = notice_intent(thread, crew.tucker.id), told[crew.tucker.id]
+        assert (ours.intent, ours.params, ours.context, ours.target_agent_id, ours.ttl_seconds) == (
+            theirs.intent, theirs.params, theirs.context, theirs.target_agent_id, theirs.ttl_seconds,
+        )
+    finally:
+        await crew.ward_room.stop()
+
+
+async def test_a_thread_whose_intent_was_not_admitted_gets_it_again_and_no_second_thread() -> None:
+    threads: list[SimpleNamespace] = []
+
+    async def create_thread(**kwargs: Any) -> SimpleNamespace:
+        threads.append(SimpleNamespace(
+            id=f"thread-{len(threads) + 1}", channel_id=kwargs["channel_id"], channel_name="operations",
+            title=kwargs["title"], body=kwargs["body"], author_id=kwargs["author_id"],
+            author_callsign=kwargs["author_callsign"],
+        ))
+        return threads[-1]
+
+    ward_room = MagicMock()
+    ward_room.get_channel_by_department = AsyncMock(return_value=SimpleNamespace(id="ch-ops"))
+    ward_room.create_thread = create_thread
+    bus = MagicMock()
+    bus.dispatch_async = AsyncMock(side_effect=[
+        DispatchAdmission(False, reason="pending_cap"),
+        DispatchAdmission(True, route="queue"),
+        DispatchAdmission(True, route="queue"),
+    ])
+    notify = training_officer_notify(ward_room, _Callsigns("agent-tucker"), bus)
+    assert await notify("t", "b") is False
+    assert await notify("t", "b") is True
+    assert await notify("t", "other") is True
+    assert [t.body for t in threads] == ["For Tucker: b", "For Tucker: other"]
+    sent = [call.args[0] for call in bus.dispatch_async.await_args_list]
+    assert [i.params["thread_id"] for i in sent] == ["thread-1", "thread-1", "thread-2"]
+    assert {i.target_agent_id for i in sent} == {"agent-tucker"}
+
+
+@pytest.mark.parametrize(
+    "case", ["no ward room", "no intent bus", "no training officer aboard", "no department channel"],
+)
 async def test_the_notice_posts_nothing_and_returns_false_without_a_training_officer_to_receive_it(
     case: str,
 ) -> None:
@@ -1456,10 +1696,15 @@ async def test_the_notice_posts_nothing_and_returns_false_without_a_training_off
         return_value=None if case == "no department channel" else SimpleNamespace(id="ch-ops"),
     )
     ward_room.create_thread = AsyncMock()
+    bus = MagicMock()
+    bus.dispatch_async = AsyncMock(return_value=DispatchAdmission(True, route="queue"))
     callsigns = _Callsigns(None if case == "no training officer aboard" else "agent-tucker")
-    notify = training_officer_notify(None if case == "no ward room" else ward_room, callsigns)
+    notify = training_officer_notify(
+        None if case == "no ward room" else ward_room, callsigns, None if case == "no intent bus" else bus,
+    )
     assert await notify("t", "b") is False
     ward_room.create_thread.assert_not_awaited()
+    bus.dispatch_async.assert_not_awaited()
 
 
 # --- the store: schema version 2 and the two S1 review findings ---------------------------------------
@@ -1571,10 +1816,10 @@ async def test_the_loop_runs_a_pass_at_start_and_stop_ends_it() -> None:
     wall = _Wall(B0)
     calendar = DrillCalendar(_harness(wall), wall_fn=wall)  # no store: a pass needs no I/O
     assert await start_drill_due_checker(
-        None, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None),
+        None, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None), intent_bus=None,
     ) is None
     checker = await start_drill_due_checker(
-        calendar, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None),
+        calendar, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None), intent_bus=None,
     )
     assert checker is not None
     try:
@@ -1610,13 +1855,13 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py -
 - Store registry: counts unchanged from the base (no new store module or declaration; `drill_due_checker.py` holds no SQL).
 - Architecture: no new row. `DrillCalendar` 13, `DrillCalendarStore` 9, `DrillDueChecker` 11, `ReadinessReporter` 6 direct methods (limit 15, `check_architecture_principles.py:188`). The loop task is assigned (`self._task = asyncio.create_task(...)`); only a bare-expression `create_task` counts as unowned (`:652-677`).
 
-**Collected cases:** new file 22; `test_issue1419_failed_start_rollback.py` +2; every other file unchanged.
+**Collected cases:** new file 26; `test_issue1419_failed_start_rollback.py` +2; every other file unchanged.
 
 **B1 (the new and changed tests on the base source, with the test edits applied):**
 
 | Test | First failing line at the base |
 |---|---|
-| all 22 cases of `test_ad628i_drill_due_checker.py` | collection: `ModuleNotFoundError: probos.cognitive.drill_due_checker` |
+| all 26 cases of `test_ad628i_drill_due_checker.py` | collection: `ModuleNotFoundError: probos.cognitive.drill_due_checker` |
 | `test_issue1419...::test_every_guarded_step_in_shutdown_has_a_case_in_this_file` | the `:1440` assertion (the new row's label has no step) |
 | `test_issue1419...::test_a_rollback_goes_on_past_a_teardown_step_that_raises[drill due checker stop]` | `len(named) == 1` |
 | `test_issue1419...::test_without_rollback_a_teardown_step_that_raises_still_propagates[drill due checker stop]` | `pytest.raises` sees no error |
@@ -1635,14 +1880,14 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py -
 | M7 | drill_due_checker.py | `        done.excused = stasis_moved(drills, self._clock)` | `        done.excused = 0` | excused count | K1 stasis_gives_no_lapse |
 | M8 | drill_due_checker.py | `                    reason += f"; last attempt: {error}"` | `                    pass` | error in the reason | K1 failed_execution |
 | M9 | drill_due_checker.py | `                self._errors[entry.drill_id] = f"{type(exc).__name__}: {exc}"` | `                pass` | error kept | K1 failed_execution |
-| M10 | drill_due_checker.py | `        if accepted is not True:` | `        if False:` | only an accepted message counts | K1 undelivered_notice |
-| M11 | drill_due_checker.py | `        title, body = self._message(pending, drills, first=self._passes == 0, excused=done.excused)` | `        title, body = self._message(pending, drills, first=False, excused=done.excused)` | digest after resume | K1 reported_once |
-| M12 | drill_due_checker.py | `            self._passes += 1` | `            pass` | only the first pass is a digest | K1 undelivered_notice, stasis_gives_no_lapse |
+| M10 | drill_due_checker.py | `        if accepted is not True:` | `        if False:` | only a delivered message counts | K1 undelivered_notice |
+| M11 | drill_due_checker.py | `        title, body = self._message(pending, drills, first=self._digest_owed, excused=done.excused)` | `        title, body = self._message(pending, drills, first=False, excused=done.excused)` | digest after resume | K1 reported_once |
+| M12 | drill_due_checker.py | `            self._digest_owed = False  # nothing pending: no digest is owed` | `            pass` | no digest once a pass finds nothing pending | K1 stasis_gives_no_lapse |
 | M13 | drill_due_checker.py | `            self.last_run_wall = now` | `            pass` | heartbeat | K1 executed_by_a_pass, loop_runs |
-| M14 | drill_due_checker.py | `            thread_mode="inform",` | `            thread_mode="discuss",` | no fan-out | K1 receives_a_missed_drill |
-| M15 | drill_due_checker.py | `            body=f"@{callsign} {body}",` | `            body=body,` | Tucker is mentioned | K1 receives_a_missed_drill |
+| M14 | drill_due_checker.py | `                thread_mode="inform",` | `                thread_mode="discuss",` | no fan-out | K1 alone_is_told |
+| M15 | drill_due_checker.py | `                body=f"For {callsign}: {body}".replace("@", "(at)"),` | `                body=f"For {callsign}: {body}",` | drill data names no agent | K1 names_no_agent |
 | M16 | drill_due_checker.py | `        if not resolved or not resolved.get("agent_id") or not resolved.get("department"):` | `        if not resolved:` | no post without Tucker | K1 posts_nothing[no training officer aboard] |
-| M17 | drill_due_checker.py | `        if ward_room is None:` | `        if False:` | no Ward Room | K1 posts_nothing[no ward room] |
+| M17 | drill_due_checker.py | `        if ward_room is None or intent_bus is None:` | `        if False:` | no Ward Room or bus | K1 posts_nothing[no ward room], posts_nothing[no intent bus] |
 | M18 | drill_due_checker.py | `        if self._calendar.persistence == "unknown":` | `        if False:` | no notice after a failed write of the same pass | **survives**: defensive; `record_notice` returns False after a failed flush; review |
 | M19 | drill_calendar_store.py | `        if not 0 <= version <= SCHEMA_VERSION:` | `        if False:` | later version refused | K2 later_schema_version |
 | M20 | drill_calendar_store.py | `            if objects:` | `            if False:` | F5 | K1 version_0_file |
@@ -1656,6 +1901,12 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/check_architecture_principles.py -
 | M28 | commands_status.py | `        if check.persistence == "unknown":` | `        if False:` | unknown is shown | K1 readiness_command (unknown case) |
 | M29 | shutdown.py | `            await _drill_due_checker.stop()` | `            pass` | shutdown stops it | K3 |
 | M30 | runtime.py | `            self.readiness_reporter.attach_drill_check(self.drill_due_checker)` | `            pass` | the runtime attaches it | **not unit-killed**; review + live check L2 |
+| M31 | drill_due_checker.py | `        self._digest_owed = False  # delivered: later messages are plain` | `        pass` | a delivered digest is not owed again | K1 undelivered_notice |
+| M32 | drill_due_checker.py | `        accepted_at = self._wall_fn()` | `        accepted_at = done.wall` | the notice time is read after delivery | K1 reported_once (rows) |
+| M33 | drill_due_checker.py | `        if admission is None or not admission.admitted:` | `        if False:` | only an admitted dispatch counts | K1 not_admitted |
+| M34 | drill_due_checker.py | `        if held.get("text") != (title, body):` | `        if True:` | no second thread for the same message | K1 not_admitted |
+| M35 | drill_due_checker.py | `            "was_mentioned": True,` | `            "was_mentioned": False,` | the notice intent is the router's | K1 the_one_the_router_sends |
+| M36 | drill_due_checker.py | `        context=f"Thread: {thread.title}\n{thread.body}",` | `        context=thread.body,` | the notice intent carries the thread | K1 the_one_the_router_sends, alone_is_told |
 
 K4 is the regression check of the existing `/readiness` tests (the table stays the last print); run it once on the unmutated tree.
 
@@ -1664,9 +1915,9 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
 ## 9. Phases (the orchestrator; checkpoint after each)
 
 1. **Preconditions.** `git rev-parse HEAD`; `git diff --stat HEAD` shows only this contract. Each SEARCH of sections 6 and 7 matches exactly once. A Glob for `src/probos/cognitive/drill_due_checker.py` and `tests/test_ad628i_drill_due_checker.py` returns nothing.
-2. **Apply** with the oracle; the output is byte for byte the blocks. Checkpoints: the method counts of section 5; `pytest --collect-only -q tests/test_ad628i_drill_due_checker.py` lists 22.
+2. **Apply** with the oracle; the output is byte for byte the blocks. Checkpoints: the method counts of section 5; `pytest --collect-only -q tests/test_ad628i_drill_due_checker.py` lists 26.
 3. **Run the focused command and the preflight checks** (section 8).
-4. **Mutation campaign** M1 to M30. Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
+4. **Mutation campaign** M1 to M36. Restore every file and confirm with `git diff --stat` that the tree matches the end of step 2.
 5. **Trackers.** P-T1 and P-T2 are already applied by the oracle; substitute `YYYY-MM-DD`. Then `gen_ad_ledger.py`, `gen_ad_ledger.py --check`, `git diff --check`.
 6. **Stage** the section 4 paths by name. Checkpoint: `git diff --cached --stat` lists exactly 13 files (9 code, 4 trackers), none with more than 200 deletions.
 
@@ -1685,22 +1936,23 @@ Any change after the gate invalidates it. A move of main into `PROGRESS.md`, `DE
 Brief the Diff Reviewer with properties to verify:
 - The checker calls only public calendar members (`persistence`, `list_due_drills`, `active_seconds_until_due`, `execute_drill`, `mark_missed`, `drills`) and acts only on drills `list_due_drills` returns, so it never transitions a drill whose status is not `scheduled`.
 - Missed exactly when `-active_seconds_until_due > grace_seconds`; executed otherwise. With `persistence == "unknown"` no `execute_drill`, no `mark_missed`, no `record_notice`.
-- `drill_notice` has exactly one writer (`DrillDueChecker._report` through `record_notice`). A notice row is written only after `notify` returned True. Each missed drill is in at most one accepted message per run, and in none after its notice is stored, across restarts.
+- `drill_notice` has exactly one writer (`DrillDueChecker._report` through `record_notice`). A notice row is written only after `notify` returned True, with the wall time read after it returned. Each missed drill is in at most one delivered message per run, and in none after its notice is stored, across restarts.
 - `start()` writes nothing before the version check, `quick_check` and, for version 0, the empty `sqlite_master` check; the migration script and `PRAGMA user_version` run in one `BEGIN ... COMMIT`. S1's tests still pass with `SCHEMA_VERSION` 2 (they read it symbolically).
-- `training_officer_notify` posts only under the conditions its docstring names; the thread is `inform`, so the router notifies nobody (`ward_room_router.py:461-463`), and the mention task reaches the Training Officer alone (`ward_room/threads.py:513-547`).
+- `training_officer_notify` acts only under the conditions its docstring names. The thread is `inform` and its text holds no "@", so the router notifies nobody (`ward_room_router.py:461-463`) and the Ward Room dispatches no mention (`ward_room/threads.py:510-515`). The only intent is one `notice_intent` to the Training Officer's agent; it returns True only for a `DispatchAdmission` with `admitted` True; a held thread gets the intent again only for the same title and body. `notice_intent` equals the router's intent for an agent named in a new thread (`ward_room_router.py:701-720`), and the Training Officer's intake accepts it as a direct intent (`cognitive/cognitive_agent.py:8276-8279`).
 - The loop task is stored and named; `stop()` cancels and awaits it, is safe before `start()` and twice; `run_once` catches `Exception` and not `CancelledError`.
 - The new `shutdown()` step passes the object whose `stop()` it awaits, sits before `ward room stop` and `drill calendar store stop`, and is listed in the rollback census.
 - `/readiness` prints the drill line before the table, so the table is still the last `console.print` (`test_ad628_crew_skill_readiness.py:774-819`).
 - Every condition stated in a docstring or comment is the check the code makes.
-- Consumers that must accept the change: `ProbOSRuntime.start` (`runtime.py:3783-3792`), BF-882's rollback, the AD-628 readiness tests, the Ward Room mention path (AD-654d), S1's tests, and S3 through section 1.
+- Consumers that must accept the change: `ProbOSRuntime.start` (`runtime.py:3783-3792`, now passing `self.intent_bus`), BF-882's rollback, the AD-628 readiness tests, the Ward Room router's notification intent and `CognitiveAgent`'s intake of it, S1's tests, and S3 through section 1.
 
 ## 12. PR body
 
-> AD-628i S2 (`Refs #1928`; #1928 stays active for S3): a periodic check, `DrillDueChecker` (`cognitive/drill_due_checker.py`), executes each due drill or, when it is overdue by more than 3600 s of vessel-active time, marks it missed with a reason. Each missed drill reaches the Training Officer once, as an `@` mention in an `inform` thread the Ship's Computer posts in his department channel: one message per pass, and a digest at the first pass after a start. Schema version 2 of `drill_calendar.db` adds `drill_notice` (migrated in one transaction), so a miss is reported once across restarts; a stasis or restart alone reports nothing. A calendar that could not be read executes and marks nothing and gives one "drill readiness unknown" message per run. `/readiness` shows the last pass. Also: the two S1 review findings (an id with a non-ASCII digit no longer stops `load()`; a version-0 file that already holds tables is refused before any write). Tests: `tests/test_ad628i_drill_due_checker.py` (22). Review: <rounds and outcome>. Size findings: <n>. Gate: `ad-628i-s2`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-628i-s2.receipt.json`. **The Captain restarts the vessel after the merge.** The first pass may report as missed every drill LIMDU scheduled since S1 that came due more than an hour of vessel-active time ago: nothing executed drills before this change, so those are real misses. Live checks after that restart: L1, the boot log shows `AD-628i: drill due check started (every 300 s; grace 3600 s of vessel-active time)`, and a read-only `PRAGMA user_version` of `drill_calendar.db` returns 2 with a `drill_notice` table. L2, `/readiness` prints `Drill check: last run <time>` within 5 minutes of the boot, and no `AD-628i: a drill due check pass failed` warning appears. L3, when a drill was missed, the Operations channel holds one Ship's Computer thread `Drill digest after resume: <n> missed` starting `@Tucker`, and `SELECT count(*) FROM drill_notice` (read-only) is at least `<n>`. L4, at the next restart no new thread names the same drills. Remaining on #1928: S3 (the Training Officer's read-only query tool).
+> AD-628i S2 (`Refs #1928`; #1928 stays active for S3): a periodic check, `DrillDueChecker` (`cognitive/drill_due_checker.py`), executes each due drill or, when it is overdue by more than 3600 s of vessel-active time, marks it missed with a reason. Each missed drill reaches the Training Officer once: the Ship's Computer posts an `inform` thread in his department channel whose text names no agent, and one `ward_room_notification` intent, built as the router builds it for an agent named in a new thread, goes to his agent through the intent bus. A message counts as delivered when the bus admits that intent; one message per pass, and the first message of a run is a digest. Schema version 2 of `drill_calendar.db` adds `drill_notice` (migrated in one transaction), so a miss is reported once across restarts; a stasis or restart alone reports nothing. A calendar that could not be read executes and marks nothing and gives one "drill readiness unknown" message per run. `/readiness` shows the last pass. Also: the two S1 review findings (an id with a non-ASCII digit no longer stops `load()`; a version-0 file that already holds tables is refused before any write). Tests: `tests/test_ad628i_drill_due_checker.py` (26). Review: <rounds and outcome>. Size findings: <n>. Gate: `ad-628i-s2`, <full | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/ad-628i-s2.receipt.json`. **The Captain restarts the vessel after the merge.** The first pass may report as missed every drill LIMDU scheduled since S1 that came due more than an hour of vessel-active time ago: nothing executed drills before this change, so those are real misses. Live checks after that restart: L1, the boot log shows `AD-628i: drill due check started (every 300 s; grace 3600 s of vessel-active time)`, and a read-only `PRAGMA user_version` of `drill_calendar.db` returns 2 with a `drill_notice` table. L2, `/readiness` prints `Drill check: last run <time>` within 5 minutes of the boot, and no `AD-628i: a drill due check pass failed` warning appears. L3, when a drill was missed, the Operations channel holds one Ship's Computer thread `Drill digest after resume: <n> missed` whose body starts `For Tucker:`, `SELECT count(*) FROM drill_notice` (read-only) is at least `<n>`, and a reply from Tucker in that thread shows his agent took the notice up. L4, at the next restart no new thread names the same drills. Remaining on #1928: S3 (the Training Officer's read-only query tool).
 
 ## 13. What this does not change
 
 - `limdu.py`, `training_officer.py`, `qualification.py`, `vessel_clock.py`, `agent_work_runner.py`, any `ward_room/` file, `config/system.yaml`, `config.py`.
+- `ward_room_router.py`: the notice builds the router's intent instead of changing the router. The thread-created event carries no `max_responders`, so a capped `discuss` thread (AD-1347's notices) still reaches the subscribed department peers at creation; that is outside S2.
 - The calendar's AD-628d API and S1's due rule; `execute_drill` and `mark_missed` still accept any status (the checker only passes scheduled drills).
 - The C-rating composite of AD-628f.
 - No query tool (S3); no new drill type; no restore of drills lost before S1; no remediation rule.
@@ -1712,11 +1964,11 @@ Brief the Diff Reviewer with properties to verify:
 
 ## 15. Acceptance criteria
 
-- The 22 new tests pass and every focused file stays green.
-- A due drill is executed or marked missed by the periodic check, and the Training Officer receives the observation (`test_the_training_officer_receives_a_missed_drill_as_a_mention_in_an_inform_thread`, through the real Ward Room to the dispatcher).
+- The 26 new tests pass and every focused file stays green.
+- A due drill is executed or marked missed by the periodic check, and the Training Officer alone receives the observation and his intake starts cognition for it (`test_the_training_officer_alone_is_told_of_a_missed_drill_and_his_intake_starts_cognition`, through the real Ward Room, the real router and the real `TrainingAgent.handle_intent`); drill data names no agent (`test_mention_syntax_in_drill_data_names_no_agent`); the notice intent is the router's (`test_the_notice_intent_is_the_one_the_router_sends_an_agent_named_in_a_new_thread`).
 - A stasis gives zero lapse notices and a real lapse after it exactly one (`test_a_stasis_gives_no_lapse_alert_and_a_real_lapse_after_it_gives_exactly_one`; window: 22 h active plus `GRACE_SECONDS` plus 1 s; metric: `notify` awaits). A restart gives none (`test_a_reported_miss_is_not_reported_again_after_a_restart`).
 - The preflight checks are green with the counts of section 8.
-- M1 to M17, M19 to M23 and M25 to M29 KILLED; M30 covered by review and L2; M18 and M24 survive for the reasons given.
+- M1 to M17, M19 to M23, M25 to M29 and M31 to M36 KILLED; M30 covered by review and L2; M18 and M24 survive for the reasons given.
 - No file outside section 4 changed.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1725,17 +1977,23 @@ Brief the Diff Reviewer with properties to verify:
 | Claim | Location |
 |---|---|
 | Calendar API the checker calls; persistence states; id numbering (F4); `list_drills_for_agent` | `cognitive/drill_calendar.py:72-81`, `:106-111`, `:161-166`, `:168-179`, `:181-196`, `:198-206`, `:211-212` |
+| `load()` docstring names what `start()` checks | `cognitive/drill_calendar.py:84-93` |
 | Store: docstring, version, schema, SELECT, error, `DrillEvent` tail, `start()` (F5 at `:134-137`), `_scalar`, `write_failed` sites | `cognitive/drill_calendar_store.py:11-15`, `:37-38`, `:40-56`, `:62-65`, `:68-69`, `:87-92`, `:113-140`, `:150`, `:176-179`, `:199` |
-| Runtime: calendar, store, reporter built; records watch start; ward room, callsign registry | `runtime.py:3654-3656`, `:3699-3713`, `:3715-3721`, `:3783-3788`, `:3412`, `:763` |
-| Dispatcher attached in finalization, before the checker starts | `startup/finalize.py:6031-6032` |
+| Runtime: calendar, store, reporter built; records watch start; ward room, callsign registry, intent bus | `runtime.py:3654-3656`, `:3699-3713`, `:3715-3721`, `:3783-3788`, `:3412`, `:763`, `:704` |
 | Shutdown neighbours | `startup/shutdown.py:1794-1805` (records watch), `:1920` (ward room), `:2015-2021` (calendar store) |
 | Rollback census rows and checks | `tests/test_issue1419_failed_start_rollback.py:1167-1221` (`:1180-1181`), `:1437-1441`, `:1444-1468`, `:1501`, `:1520`, `:1942` |
-| Mention dispatch on `create_thread`, from the body | `ward_room/threads.py:503-547`; `ward_room/models.py:191` `@(\w+)` |
+| `create_thread` returns the thread; the thread-created event and the mention dispatch read the body only | `ward_room/threads.py:430-435`, `:478-483`, `:503-511`, `:513-547`; `ward_room/models.py:191`, `:194` |
+| `get_thread` returns the stored title and body | `ward_room/threads.py:711-732` |
+| Router: thread mode, `inform` skip, cap read, targets, intent built, admission read | `ward_room_router.py:443-463`, `:503-508`, `:999-1061`, `:701-720`, `:735-763` |
+| Router: thread-created events routed at once; constructor; membership cache | `ward_room_router.py:341-344`, `:47-64`, `:309-318` |
+| Admission: denial without `raise_on_denial` returns `DispatchAdmission(False, reason="denied")`; the other refusals | `mesh/intent.py:1593-1640`, `:1678-1704`; `types.py:107-139` |
+| Intake: a targeted `ward_room_notification` is direct; another intent outside `_handled_intents` returns None | `cognitive/cognitive_agent.py:8276-8279`, `:8330-8353`; `cognitive/training_officer.py:90` |
+| `was_mentioned` keeps the chain from choosing silence | `cognitive/sub_tasks/compose.py:43` |
 | `inform` threads notify no agent; Bridge Alerts post `inform` | `ward_room_router.py:461-463`, `:1258-1265` |
 | Ship's Computer author for department notices | `agent_work_runner.py:84-85`, `:786-794` |
-| Callsign lookups | `crew_profile.py:747-770` (`resolve`: live `agent_id`), `:772-774` (`get_callsign`) |
-| Tucker: type, callsign, department | `config/standing_orders/crew_profiles/training_officer.yaml:2-3`; `config/ontology/organization.yaml:354-356`, `:439-441`; `cognitive/standing_orders.py:71` |
-| Department channels exist after `WardRoomService.start` | `ward_room/service.py:161`; `ward_room/channels.py:76-115`; `get_channel_by_department` `service.py:338-342` |
+| Callsign lookups | `crew_profile.py:743-770` (`bind_registry`, `resolve`: live `agent_id`), `:772-774` (`get_callsign`) |
+| Tucker: type, callsign, department; the crew tests' other callsigns | `config/standing_orders/crew_profiles/training_officer.yaml:2-3`, `builder.yaml:2` (Forge), `operations_officer.yaml:2` (O'Brien); `config/ontology/organization.yaml:354-356`, `:439-441`; `cognitive/standing_orders.py:71` |
+| Department channels exist after `WardRoomService.start`; subscribe; channel lookup | `ward_room/service.py:161`, `:503-505`, `:338-342`; `ward_room/channels.py:76-115` |
 | `create_thread` signature | `ward_room/service.py:423-431` |
 | Clock API | `substrate/vessel_clock.py:74-82` (`StasisInterval.start_wall/end_wall`), `:131` (`intervals`), `:135` (`to_active`) |
 | Readiness report and command | `cognitive/readiness_reporter.py:15-16`, `:35-41`, `:57-68`, `:195-200`; `experience/commands/commands_status.py:31-63` |
@@ -1743,10 +2001,10 @@ Brief the Diff Reviewer with properties to verify:
 | Loop pattern followed | `records_history_watch.py:126-140`, `:230-236` |
 | SRP limit; unowned-task rule | `scripts/check_architecture_principles.py:187-188`, `:652-677` |
 | AD-1346 census counts files, not statements | `tests/test_ad1346_admission_store_census.py:109-113`; `tests/fixtures/ad1346_store_census.py:117` |
-| Real Ward Room in a test with a mock dispatcher | `tests/test_ad654d_internal_emitters.py:33-41`, `:679-713` |
+| Real Ward Room in a test with a recording dispatcher | `tests/test_ad654d_internal_emitters.py:33-41`, `:679-713` |
 | Connection factory creates no schema object | `storage/sqlite_factory.py:18-38` |
 
-**Conditions (each docstring states the check the code makes):** `run_once` (persistence string compare), `_act` (`overdue > self._grace`), `_report` (`status == "missed" and drill_id not in notified`), `record_notice` (`self._db is None or self.write_failed` after `flush()`), `start()` (`not 0 <= version <= SCHEMA_VERSION`, `check != "ok"`, `version == 0 and objects`), `training_officer_notify` (five conditions in order), `stasis_moved` (`created_at <= start_wall <= scheduled_at < end_wall`).
+**Conditions (each docstring states the check the code makes):** `run_once` (persistence string compare), `_act` (`overdue > self._grace`), `_report` (`status == "missed" and drill_id not in notified`; `not pending`), `record_notice` (`self._db is None or self.write_failed` after `flush()`), `start()` (`not 0 <= version <= SCHEMA_VERSION`, `check != "ok"`, `version == 0 and objects`), `training_officer_notify` (the conditions its docstring lists, in order; `held.get("text") != (title, body)`; `admission is None or not admission.admitted`), `stasis_moved` (`created_at <= start_wall <= scheduled_at < end_wall`).
 
 ## 17. Absence Verified and focused-set census (2026-12-07 at `6fdf8410`)
 
@@ -1775,6 +2033,12 @@ CLAIM: only Bridge Alerts post inform threads today
 RUN:   Grep 'thread_mode="inform"' src/probos
 FOUND: ward_room_router.py:1264
 HOLDS: yes
+
+CLAIM: no agent handles the intent "mention" (the Ward Room's mention dispatch)
+RUN:   Grep '"mention"' src/probos; Grep 'mention' config/skills
+FOUND: attention_faculty.py:77, chat_facilitator.py:298, cognitive_agent.py:3163, ward_room/threads.py:526,
+       ward_room/messages.py:274, working_memory.py:143 (none an intent set or handler); config/skills: no match
+HOLDS: yes
 ```
 
 Focused-set hits: `drill_calendar` and `DrillCalendar` (the S1 and AD-628 test files); `readiness_reporter`, `cmd_readiness` (`test_ad628_crew_skill_readiness.py`); `attach_dispatcher` and mentions (`test_ad654d_internal_emitters.py`); `records_history_watch` (`test_bf1009_records_history_alert.py`, `test_bridge_alerts.py`; the latter only names the attribute); the rollback census; the stop-leftover and idempotency tests.
@@ -1786,12 +2050,14 @@ Focused-set hits: `drill_calendar` and `DrillCalendar` (the S1 and AD-628 test f
 | Kubernetes CronJob `startingDeadlineSeconds` ([docs](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/)): a start later than the deadline counts as missed | **Adapted:** `GRACE_SECONDS`, measured in vessel-active time so downtime is not lateness |
 | systemd timer `Persistent=` ([man page](https://manpages.debian.org/buster/systemd/systemd.timer.5.en.html)): a timer missed while powered off runs at boot | **Adopted in kind:** the first pass after a start executes a drill that came due within the grace |
 | BF-1009 records history watch (`records_history_watch.py`) | **Adopted:** owned loop, `run_once`-style pass, log once until accepted, only an accepted message counts |
-| AD-1347 department notices (`agent_work_runner.py:779-794`) and AD-654d mentions | **Adopted:** Ship's Computer thread with an `@` mention |
+| AD-1347 department notices (`agent_work_runner.py:779-794`) | **Adopted:** the Ship's Computer as author of a department-channel thread. **Not adopted:** its `@` mention in a `discuss` thread, which also wakes the subscribed department peers |
+| BF-815 `DispatchAdmission` (`types.py:107-139`) and the router's per-recipient dispatch (`ward_room_router.py:735-763`) | **Adopted:** admission as the delivery receipt, read as the substrate accepting the intent, not as the agent reading it |
 | `docs/research/reference-projects.md` | No row covers scheduling or alerting; none examined, none overdue relevant |
 
 Blind spots:
-- **Tucker's reply.** The mention task reaches him; how his chain answers an `inform` thread was not verified. The notice is durable either way.
+- **Tucker's reply.** The notice is addressed to him (`was_mentioned`), so his chain does not choose silence (`sub_tasks/compose.py:43`); his reply posts to the `inform` thread and wakes nobody. The notice is durable either way.
+- **Admitted but not read.** An intent the bus admitted and that later expires (a JetStream message with no consumer, a 30 s handler timeout in a busy queue) counts as delivered; `DispatchAdmission` cannot see that. The thread stays in the channel for him and the Captain.
+- **The held thread is in memory.** After a restart the next run posts a new thread for drills whose intent was never admitted.
 - **A long execution** holds the pass (`execute_drill` awaits the harness); the heartbeat shows the delay. A per-drill timeout is considered and left out (a cancelled harness run mid-write is worse).
-- **A renamed callsign** with a non-word character is refused (`_MENTIONABLE`) rather than mentioned in part; the notice stays pending and is logged once.
 - **First boot after the merge** may report a batch of real misses (PR body).
 - **A version-0 file with tables from S1's two-statement creation interrupted by a crash** is refused; S2's single transaction removes that window for new files. Recorded as a limit.

@@ -3,7 +3,8 @@ Officer is told once per missed drill.
 
 Every store lives in the test's own temporary directory: no test reads or writes the vessel's data directory.
 Wall time is a settable function and each pass is called through ``run_once``; only the loop test starts the
-task, on a calendar whose pass needs no I/O.
+task, on a calendar whose pass needs no I/O. The delivery tests build the real Ward Room, Ward Room router,
+callsign registry and Training Officer intake.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from probos.activation.dispatcher import DispatchResult
 from probos.cognitive import drill_calendar_store as store_module
 from probos.cognitive import qualification
 from probos.cognitive.drill_calendar import DrillCalendar
@@ -29,12 +28,14 @@ from probos.cognitive.drill_due_checker import (
     GRACE_SECONDS,
     DrillDueChecker,
     DrillPass,
+    notice_intent,
     start_drill_due_checker,
     training_officer_notify,
 )
 from probos.cognitive.readiness_reporter import ReadinessReporter
 from probos.storage.sqlite_factory import default_factory
 from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, VesselClock
+from probos.types import DispatchAdmission
 
 HOUR = 3600.0
 DAY = 86400.0
@@ -81,6 +82,16 @@ def _checker(
     if notify is None:
         notify = AsyncMock(return_value=True)
     return DrillDueChecker(calendar, notify=notify, store=store, clock=clock, wall_fn=wall), notify
+
+
+def _accepting(wall: _Wall, seconds: float) -> AsyncMock:
+    """A ``notify`` that returns True after ``seconds`` of wall time, as a post and a dispatch take time."""
+
+    async def accept(title: str, body: str) -> bool:
+        wall.t += seconds
+        return True
+
+    return AsyncMock(side_effect=accept)
 
 
 def _rows(db: Path, sql: str) -> list[tuple]:
@@ -145,6 +156,81 @@ class _Callsigns:
             "callsign": "Tucker", "agent_type": "training_officer", "agent_id": self.agent_id,
             "display_name": "", "department": "operations",
         }
+
+
+async def _crew(tmp_path: Path) -> SimpleNamespace:
+    """The real Ward Room, Ward Room router and callsign registry, with the real Training Officer intake.
+
+    Tucker is a real ``TrainingAgent`` whose cognitive lifecycle records instead of thinking. O'Brien (Operations,
+    subscribed to Tucker's department channel with him) and Forge (Engineering) are stand-ins. The intent bus
+    records every intent and admits it; a recording dispatcher stands for the Ward Room's mention dispatch. Every
+    Ward Room event is recorded for ``_route``.
+    """
+    from probos.cognitive.training_officer import TrainingAgent
+    from probos.config import SystemConfig
+    from probos.crew_profile import CallsignRegistry
+    from probos.ward_room.service import WardRoomService
+    from probos.ward_room_router import WardRoomRouter
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    ward_room = WardRoomService(
+        db_path=str(tmp_path / "ward_room.db"),
+        emit_event=lambda event_type, data: events.append((getattr(event_type, "value", event_type), dict(data))),
+    )
+    await ward_room.start()
+    officer = TrainingAgent(pool="training_officer", llm_client=MagicMock(), runtime=None)
+    lifecycle = AsyncMock(return_value=MagicMock(name="result"))
+    officer._run_cognitive_lifecycle = lifecycle  # records that cognition would start
+    tucker = SimpleNamespace(
+        id=officer.id, agent_type="training_officer", is_alive=True, handle_intent=officer.handle_intent,
+    )
+    obrien = SimpleNamespace(
+        id="obrien-0000000000000", agent_type="operations_officer", is_alive=True, handle_intent=AsyncMock(),
+    )
+    forge = SimpleNamespace(id="forge-00000000000000", agent_type="builder", is_alive=True, handle_intent=AsyncMock())
+    agents = [tucker, obrien, forge]
+    registry = MagicMock()
+    registry.all.return_value = agents
+    registry.get_by_pool.side_effect = lambda pool: [a for a in agents if a.agent_type == pool]
+    callsigns = CallsignRegistry()
+    callsigns.load_from_profiles()
+    callsigns.bind_registry(registry)
+    sent: list[Any] = []
+
+    async def dispatch_async(intent: Any, **kwargs: Any) -> DispatchAdmission:
+        sent.append(intent)
+        return DispatchAdmission(True, route="queue")
+
+    bus = MagicMock()
+    bus.dispatch_async = dispatch_async
+    dispatcher = MagicMock()
+    dispatcher.dispatch = AsyncMock()
+    ward_room.attach_dispatcher(dispatcher, callsigns)
+    trust = MagicMock()
+    trust.get_score.return_value = 0.95
+    router = WardRoomRouter(
+        ward_room=ward_room, registry=registry, intent_bus=bus, trust_network=trust, ontology=None,
+        callsign_registry=callsigns, episodic_memory=None, event_emitter=MagicMock(), event_log=AsyncMock(),
+        config=SystemConfig(), notify_fn=None,
+    )
+    channel = await ward_room.get_channel_by_department(callsigns.resolve("Tucker")["department"])
+    assert channel is not None  # made by WardRoomService.start
+    for agent in (tucker, obrien):
+        await ward_room.subscribe(agent.id, channel.id)
+    await router.populate_membership_cache()
+    return SimpleNamespace(
+        ward_room=ward_room, router=router, callsigns=callsigns, bus=bus, sent=sent, events=events,
+        dispatcher=dispatcher, lifecycle=lifecycle, officer=officer, tucker=tucker, obrien=obrien, forge=forge,
+        channel=channel,
+    )
+
+
+async def _route(crew: SimpleNamespace) -> None:
+    """Route every recorded thread-created event through the real router, as the runtime's event path does."""
+    for event_type, data in list(crew.events):
+        if event_type == "ward_room_thread_created":
+            await crew.router.route_event_coalesced(event_type, data)
+    crew.events.clear()
 
 
 # --- the pass -----------------------------------------------------------------------------------------
@@ -221,7 +307,7 @@ async def test_a_missed_drill_is_reported_once_in_the_first_pass_digest_and_its_
     try:
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 5.0
-        checker, notify = _checker(calendar, store, wall)
+        checker, notify = _checker(calendar, store, wall, notify=_accepting(wall, 7.0))
         done = await checker.run_once()
         entry = calendar.get_drill(did)
         assert done.missed == [did] and done.notified == [did] and done.message_sent is True
@@ -234,8 +320,9 @@ async def test_a_missed_drill_is_reported_once_in_the_first_pass_digest_and_its_
         assert notify.await_count == 1
     finally:
         await store.stop()
+    # The notice carries the wall time read after notify returned, 7 s after the pass began.
     assert _rows(db, "SELECT drill_id, due_active, reason, notified_wall, notified_active FROM drill_notice") == [
-        (did, B0, entry.reason, B0 + GRACE_SECONDS + 5.0, None),
+        (did, B0, entry.reason, B0 + GRACE_SECONDS + 12.0, None),
     ]
 
 
@@ -343,7 +430,7 @@ async def test_an_undelivered_notice_stays_pending_and_goes_out_at_a_later_pass(
     try:
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 1.0
-        notify = AsyncMock(side_effect=[False, ConnectionError("ward room down"), True])
+        notify = AsyncMock(side_effect=[False, ConnectionError("ward room down"), True, True])
         checker, _ = _checker(calendar, store, wall, notify=notify)
         first = await checker.run_once()
         second = await checker.run_once()
@@ -352,7 +439,14 @@ async def test_an_undelivered_notice_stays_pending_and_goes_out_at_a_later_pass(
         assert _rows(db, "SELECT count(*) FROM drill_notice") == [(0,)]
         third = await checker.run_once()
         assert third.notified == [did] and notify.await_count == 3
-        assert notify.await_args.args[0] == "Missed drills: 1"  # only the first pass of a run is the digest
+        # The same message until it is delivered, so the notifier can send it again for the thread it posted.
+        assert {call.args for call in notify.await_args_list} == {notify.await_args.args}
+        assert notify.await_args.args[0] == "Drill digest after resume: 1 missed"
+        later = calendar.schedule_drill("agent-1", "test_a", wall.t)
+        wall.t += GRACE_SECONDS + 1.0
+        fourth = await checker.run_once()
+        assert fourth.missed == [later] and fourth.notified == [later]
+        assert notify.await_args.args[0] == "Missed drills: 1"  # a delivered digest is not owed again
     finally:
         await store.stop()
 
@@ -380,44 +474,118 @@ async def test_a_notice_the_store_cannot_write_turns_persistence_unknown_and_the
 # --- the Training Officer receives it -----------------------------------------------------------------
 
 
-async def test_the_training_officer_receives_a_missed_drill_as_a_mention_in_an_inform_thread(tmp_path: Path) -> None:
-    from probos.ward_room.service import WardRoomService
-
-    ward_room = WardRoomService(db_path=str(tmp_path / "ward_room.db"), emit_event=MagicMock())
-    await ward_room.start()
+async def test_the_training_officer_alone_is_told_of_a_missed_drill_and_his_intake_starts_cognition(
+    tmp_path: Path,
+) -> None:
+    crew = await _crew(tmp_path)
     db, wall = tmp_path / DRILL_CALENDAR_DB, _Wall(B0)
     calendar, store = await _calendar(db, wall)
     try:
-        dispatcher = MagicMock()
-        dispatcher.dispatch = AsyncMock(return_value=DispatchResult(
-            event_id=uuid.uuid4().hex, target_count=1, accepted=1, rejected=0, unroutable=0,
-            agent_ids=["agent-tucker"],
-        ))
-        callsigns = _Callsigns("agent-tucker")
-        ward_room.attach_dispatcher(dispatcher, callsigns)
-        channel = await ward_room.get_channel_by_department("operations")
-        assert channel is not None  # made by WardRoomService.start
+        assert crew.callsigns.resolve("O'Brien")["department"] == crew.channel.department  # a peer who could hear
         did = calendar.schedule_drill("agent-1", "test_a", B0)
         wall.t = B0 + GRACE_SECONDS + 1.0
         checker = DrillDueChecker(
-            calendar, notify=training_officer_notify(ward_room, callsigns), store=store, wall_fn=wall,
+            calendar, notify=training_officer_notify(crew.ward_room, crew.callsigns, crew.bus), store=store,
+            wall_fn=wall,
         )
         done = await checker.run_once()
+        await _route(crew)
         assert done.notified == [did]
-        dispatcher.dispatch.assert_awaited_once()
-        event = dispatcher.dispatch.await_args.args[0]
-        assert event.event_type == "mention" and event.target.agent_id == "agent-tucker"
-        assert event.payload["mentioned_by"] == "system"
-        assert event.payload["body_preview"].startswith("@Tucker The drill due check")
-        [thread] = await ward_room.list_threads(channel.id)
+        [thread] = await crew.ward_room.list_threads(crew.channel.id)
         assert thread.thread_mode == "inform" and thread.author_id == "system"
         assert thread.title == "Drill digest after resume: 1 missed"
+        assert thread.body.startswith("For Tucker: The drill due check marked these drills missed:")
+        assert [(i.intent, i.target_agent_id) for i in crew.sent] == [("ward_room_notification", crew.tucker.id)]
+        crew.dispatcher.dispatch.assert_not_awaited()  # the thread names nobody: no mention dispatch
+        [intent] = crew.sent
+        assert intent.params["thread_id"] == thread.id
+        assert intent.context == f"Thread: {thread.title}\n{thread.body}"
+        await crew.officer.handle_intent(intent)
+        assert crew.lifecycle.await_count == 1  # his intake started cognition for the intent that was sent
     finally:
         await store.stop()
-        await ward_room.stop()
+        await crew.ward_room.stop()
 
 
-@pytest.mark.parametrize("case", ["no ward room", "no training officer aboard", "no department channel"])
+async def test_mention_syntax_in_drill_data_names_no_agent(tmp_path: Path) -> None:
+    crew = await _crew(tmp_path)
+    db, wall = tmp_path / DRILL_CALENDAR_DB, _Wall(B0)
+    calendar, store = await _calendar(db, wall)
+    try:
+        assert crew.callsigns.resolve("Forge")["agent_id"] == crew.forge.id  # two callsigns that resolve
+        assert crew.callsigns.resolve("Tucker")["agent_id"] == crew.tucker.id
+        did = calendar.schedule_drill("agent-1", "test_a", B0)
+        calendar.mark_missed(did, reason="the harness said: ask @Forge, then @Tucker", actor="by hand")
+        checker = DrillDueChecker(
+            calendar, notify=training_officer_notify(crew.ward_room, crew.callsigns, crew.bus), store=store,
+            wall_fn=wall,
+        )
+        done = await checker.run_once()
+        created = [data for event_type, data in crew.events if event_type == "ward_room_thread_created"]
+        await _route(crew)
+        assert done.notified == [did] and [data["mentions"] for data in created] == [[]]
+        [thread] = await crew.ward_room.list_threads(crew.channel.id)
+        assert "@" not in thread.body and "ask (at)Forge, then (at)Tucker" in thread.body
+        crew.dispatcher.dispatch.assert_not_awaited()
+        assert [i.target_agent_id for i in crew.sent] == [crew.tucker.id]
+    finally:
+        await store.stop()
+        await crew.ward_room.stop()
+
+
+async def test_the_notice_intent_is_the_one_the_router_sends_an_agent_named_in_a_new_thread(
+    tmp_path: Path,
+) -> None:
+    crew = await _crew(tmp_path)
+    try:
+        thread = await crew.ward_room.create_thread(
+            channel_id=crew.channel.id, author_id="system", title="Drill digest after resume: 1 missed",
+            body="@Tucker The drill due check marked these drills missed:", author_callsign="Ship's Computer",
+        )
+        await _route(crew)
+        told = {i.target_agent_id: i for i in crew.sent}
+        assert set(told) == {crew.tucker.id, crew.obrien.id}  # a discuss thread also reaches the subscribed peer
+        ours, theirs = notice_intent(thread, crew.tucker.id), told[crew.tucker.id]
+        assert (ours.intent, ours.params, ours.context, ours.target_agent_id, ours.ttl_seconds) == (
+            theirs.intent, theirs.params, theirs.context, theirs.target_agent_id, theirs.ttl_seconds,
+        )
+    finally:
+        await crew.ward_room.stop()
+
+
+async def test_a_thread_whose_intent_was_not_admitted_gets_it_again_and_no_second_thread() -> None:
+    threads: list[SimpleNamespace] = []
+
+    async def create_thread(**kwargs: Any) -> SimpleNamespace:
+        threads.append(SimpleNamespace(
+            id=f"thread-{len(threads) + 1}", channel_id=kwargs["channel_id"], channel_name="operations",
+            title=kwargs["title"], body=kwargs["body"], author_id=kwargs["author_id"],
+            author_callsign=kwargs["author_callsign"],
+        ))
+        return threads[-1]
+
+    ward_room = MagicMock()
+    ward_room.get_channel_by_department = AsyncMock(return_value=SimpleNamespace(id="ch-ops"))
+    ward_room.create_thread = create_thread
+    bus = MagicMock()
+    bus.dispatch_async = AsyncMock(side_effect=[
+        DispatchAdmission(False, reason="pending_cap"),
+        DispatchAdmission(True, route="queue"),
+        DispatchAdmission(True, route="queue"),
+    ])
+    notify = training_officer_notify(ward_room, _Callsigns("agent-tucker"), bus)
+    assert await notify("t", "b") is False
+    assert await notify("t", "b") is True
+    assert await notify("t", "other") is True
+    assert [t.body for t in threads] == ["For Tucker: b", "For Tucker: other"]
+    sent = [call.args[0] for call in bus.dispatch_async.await_args_list]
+    assert [i.params["thread_id"] for i in sent] == ["thread-1", "thread-1", "thread-2"]
+    assert {i.target_agent_id for i in sent} == {"agent-tucker"}
+
+
+@pytest.mark.parametrize(
+    "case", ["no ward room", "no intent bus", "no training officer aboard", "no department channel"],
+)
 async def test_the_notice_posts_nothing_and_returns_false_without_a_training_officer_to_receive_it(
     case: str,
 ) -> None:
@@ -426,10 +594,15 @@ async def test_the_notice_posts_nothing_and_returns_false_without_a_training_off
         return_value=None if case == "no department channel" else SimpleNamespace(id="ch-ops"),
     )
     ward_room.create_thread = AsyncMock()
+    bus = MagicMock()
+    bus.dispatch_async = AsyncMock(return_value=DispatchAdmission(True, route="queue"))
     callsigns = _Callsigns(None if case == "no training officer aboard" else "agent-tucker")
-    notify = training_officer_notify(None if case == "no ward room" else ward_room, callsigns)
+    notify = training_officer_notify(
+        None if case == "no ward room" else ward_room, callsigns, None if case == "no intent bus" else bus,
+    )
     assert await notify("t", "b") is False
     ward_room.create_thread.assert_not_awaited()
+    bus.dispatch_async.assert_not_awaited()
 
 
 # --- the store: schema version 2 and the two S1 review findings ---------------------------------------
@@ -541,10 +714,10 @@ async def test_the_loop_runs_a_pass_at_start_and_stop_ends_it() -> None:
     wall = _Wall(B0)
     calendar = DrillCalendar(_harness(wall), wall_fn=wall)  # no store: a pass needs no I/O
     assert await start_drill_due_checker(
-        None, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None),
+        None, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None), intent_bus=None,
     ) is None
     checker = await start_drill_due_checker(
-        calendar, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None),
+        calendar, store=None, clock=None, ward_room=None, callsign_registry=_Callsigns(None), intent_bus=None,
     )
     assert checker is not None
     try:

@@ -15,8 +15,10 @@ time later by its length: a stasis or a restart alone marks nothing missed. A dr
 grace before a stop is overdue by that much after it, and the first pass marks it missed.
 
 A drill with status ``missed`` whose notice the store does not hold is pending, whoever marked it. A pass with
-pending drills sends one message for all of them (the first pass of a run titles it a digest and adds how many
-drills a recorded stasis moved later) and, once ``notify`` returns True, stores one ``DrillNotice`` per drill.
+pending drills sends one message for all of them and, once ``notify`` returns True (the message was delivered,
+in the sense ``training_officer_notify`` states), stores one ``DrillNotice`` per drill with the wall time read
+after ``notify`` returned. The first message of a run is a digest, which adds how many drills a recorded stasis
+moved later; it stays the digest until it is delivered, and none is owed once a pass finds nothing pending.
 This checker is the only writer of notices, so each missed drill is reported once across restarts. A notice the
 store cannot write sets ``write_failed`` (``persistence`` reads ``"unknown"`` from then on), and a later run may
 send that message again: at least once, never silence.
@@ -28,12 +30,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
 
 from probos.cognitive.drill_calendar_store import DrillNotice
+from probos.types import IntentMessage
 
 if TYPE_CHECKING:
     from probos.cognitive.drill_calendar import DrillCalendar, DrillEntry
@@ -59,12 +61,8 @@ SHIP_COMPUTER_CALLSIGN = "Ship's Computer"
 # The notice thread's author: the values of agent_work_runner.SHIP_COMPUTER_ID and SHIP_COMPUTER_CALLSIGN. That
 # module is not imported here, because it brings the agent work runner's dependencies into the cognitive layer.
 
-_MENTIONABLE = re.compile(r"\w+")
-# ward_room.models.extract_mentions reads "@" followed by this pattern; a callsign it does not match whole
-# would be mentioned in part.
-
 Notify = Callable[[str, str], Awaitable[bool]]
-"""``notify(title, body)``: True only when the message was posted."""
+"""``notify(title, body)``: True only when the message was delivered, in the sense the notifier states."""
 
 
 @dataclass
@@ -153,7 +151,7 @@ class DrillDueChecker:
         self._wall_fn = wall_fn
         self._notified: dict[str, DrillNotice] | None = None  # read from the store by the first report
         self._errors: dict[str, str] = {}  # drill id -> its last execution error, while it stays scheduled
-        self._passes = 0
+        self._digest_owed = True  # the first message of a run is a digest until one is delivered
         self._unknown_told = False
         self._delivery_failed = False
         self._lock = asyncio.Lock()
@@ -196,10 +194,9 @@ class DrillDueChecker:
                     await self._tell_unknown(done)
                 else:
                     await self._act(now, done)
-                    await self._report(now, done)
+                    await self._report(done)
             except Exception:
                 logger.warning("AD-628i: a drill due check pass failed; the next pass tries again", exc_info=True)
-            self._passes += 1
             self.last_run_wall = now
             self.last_pass = done
             return done
@@ -234,7 +231,7 @@ class DrillDueChecker:
             self._errors.pop(entry.drill_id, None)
             done.executed.append(entry.drill_id)
 
-    async def _report(self, now: float, done: DrillPass) -> None:
+    async def _report(self, done: DrillPass) -> None:
         """Send one message for the pending drills, then store one notice per drill (module docstring)."""
         drills = self._calendar.drills()
         done.excused = stasis_moved(drills, self._clock)
@@ -244,14 +241,18 @@ class DrillDueChecker:
             self._notified = {} if self._store is None else await self._store.notices()
         pending = [e for e in drills if e.status == "missed" and e.drill_id not in self._notified]
         if not pending:
+            self._digest_owed = False  # nothing pending: no digest is owed
             return
-        title, body = self._message(pending, drills, first=self._passes == 0, excused=done.excused)
+        title, body = self._message(pending, drills, first=self._digest_owed, excused=done.excused)
         if not await self._deliver(title, body):
             return
+        accepted_at = self._wall_fn()
+        self._digest_owed = False  # delivered: later messages are plain
         done.message_sent = True
-        active = None if self._clock is None else self._clock.to_active(now)
+        active = None if self._clock is None else self._clock.to_active(accepted_at)
         for entry in pending:
-            notice = DrillNotice(entry.drill_id, due_active_time(entry, self._clock), entry.reason, now, active)
+            due = due_active_time(entry, self._clock)
+            notice = DrillNotice(entry.drill_id, due, entry.reason, accepted_at, active)
             if self._store is not None and not await self._store.record_notice(notice):
                 return  # the store logged it and set write_failed: persistence reads "unknown" from now on
             self._notified[entry.drill_id] = notice
@@ -325,38 +326,86 @@ class DrillDueChecker:
                 continue
 
 
-def training_officer_notify(ward_room: Any, callsign_registry: Any) -> Notify:
-    """A ``notify`` that posts to the Training Officer as the Ship's Computer.
+def notice_intent(thread: Any, agent_id: str) -> IntentMessage:
+    """The ``ward_room_notification`` the Ward Room router sends an agent named in a thread just created.
 
-    It posts only when ``ward_room`` is not None; ``callsign_registry.get_callsign("training_officer")`` is one
-    or more word characters (the pattern ``extract_mentions`` reads after "@"); the registry's lookup of that
-    callsign (``resolve``) returns a live ``agent_id`` and a ``department``; and
-    ``get_channel_by_department`` returns a channel. Otherwise it returns False and posts nothing. The thread
-    goes to that channel in ``inform`` mode, so the Ward Room router notifies nobody, and its body starts with
-    "@" and the callsign, which the Ward Room dispatches to the Training Officer alone (AD-654d). It returns True
-    once ``create_thread`` returns; an ``Exception`` of the Ward Room propagates to the checker, which logs it.
+    ``thread`` is what ``create_thread`` returned. The intent, params, context and TTL are the ones the router
+    builds (``ward_room_router.py``) for a ``ward_room_thread_created`` event of a thread with no posts, outside a
+    direct-message channel, by an author who is not the Captain, for an agent the thread names
+    (``was_mentioned``): the notice is addressed to that agent alone. The router sends nothing for an ``inform``
+    thread, so the notice builds this intent itself; a test compares it with the router's intent for the same
+    thread.
+    """
+    return IntentMessage(
+        intent="ward_room_notification",
+        params={
+            "event_type": "ward_room_thread_created",
+            "thread_id": thread.id,
+            "channel_id": thread.channel_id,
+            "channel_name": thread.channel_name,
+            "title": thread.title,
+            "author_id": thread.author_id,
+            "author_callsign": thread.author_callsign,
+            "was_mentioned": True,
+            "is_captain": False,
+            "is_dm_channel": False,
+        },
+        context=f"Thread: {thread.title}\n{thread.body}",
+        target_agent_id=agent_id,
+        ttl_seconds=30.0,
+    )
+
+
+def training_officer_notify(ward_room: Any, callsign_registry: Any, intent_bus: Any) -> Notify:
+    """A ``notify`` that tells the Training Officer, as the Ship's Computer, through a Ward Room thread.
+
+    It acts only when ``ward_room`` and ``intent_bus`` are not None; ``callsign_registry.get_callsign(
+    "training_officer")`` is not empty; the registry's lookup of that callsign (``resolve``) returns a live
+    ``agent_id`` and a ``department``; and, for a new thread, ``get_channel_by_department`` returns a channel.
+    Otherwise it returns False and posts and sends nothing.
+
+    The thread goes to that channel in ``inform`` mode. Every "@" of its text is written "(at)", so the thread
+    names no agent: the Ward Room dispatches no mention, and the router, which skips ``inform`` threads, notifies
+    nobody. The Training Officer is told by one ``notice_intent`` for that thread, sent to his agent through
+    ``intent_bus.dispatch_async``. It returns True only when that call returns a ``DispatchAdmission`` with
+    ``admitted`` True: the bus's delivery substrate (JetStream, his cognitive queue or a handler task) took the
+    intent for his agent. That does not mean he has read it. A denial, a closed bus, a missing handler or a full
+    queue returns False.
+
+    A thread whose intent was not admitted is held in memory with its title and body, one at a time: a later call
+    with the same title and body sends the intent again for that thread instead of posting another, and a call
+    with other text posts a new thread. An ``Exception`` of the Ward Room or the bus propagates to the checker,
+    which logs it.
     """
 
+    held: dict[str, Any] = {}  # "text": (title, body) and "thread" of the posted thread whose intent was not admitted
+
     async def notify(title: str, body: str) -> bool:
-        if ward_room is None:
+        if ward_room is None or intent_bus is None:
             return False
         callsign = callsign_registry.get_callsign(TRAINING_OFFICER_TYPE)
-        if not callsign or not _MENTIONABLE.fullmatch(callsign):
+        if not callsign:
             return False
         resolved = callsign_registry.resolve(callsign)
         if not resolved or not resolved.get("agent_id") or not resolved.get("department"):
             return False
-        channel = await ward_room.get_channel_by_department(resolved["department"])
-        if channel is None:
+        if held.get("text") != (title, body):
+            channel = await ward_room.get_channel_by_department(resolved["department"])
+            if channel is None:
+                return False
+            thread = await ward_room.create_thread(
+                channel_id=channel.id,
+                author_id=SHIP_COMPUTER_ID,
+                title=title[:200],
+                body=f"For {callsign}: {body}".replace("@", "(at)"),
+                author_callsign=SHIP_COMPUTER_CALLSIGN,
+                thread_mode="inform",
+            )
+            held.update(text=(title, body), thread=thread)
+        admission = await intent_bus.dispatch_async(notice_intent(held["thread"], resolved["agent_id"]))
+        if admission is None or not admission.admitted:
             return False
-        await ward_room.create_thread(
-            channel_id=channel.id,
-            author_id=SHIP_COMPUTER_ID,
-            title=title[:200],
-            body=f"@{callsign} {body}",
-            author_callsign=SHIP_COMPUTER_CALLSIGN,
-            thread_mode="inform",
-        )
+        held.clear()
         return True
 
     return notify
@@ -369,6 +418,7 @@ async def start_drill_due_checker(
     clock: VesselClock | None,
     ward_room: Any,
     callsign_registry: Any,
+    intent_bus: Any,
 ) -> DrillDueChecker | None:
     """AD-628i S2: build and start the checker. None when ``calendar`` is None or the start raised (logged).
 
@@ -379,7 +429,7 @@ async def start_drill_due_checker(
     try:
         checker = DrillDueChecker(
             calendar,
-            notify=training_officer_notify(ward_room, callsign_registry),
+            notify=training_officer_notify(ward_room, callsign_registry, intent_bus),
             store=store,
             clock=clock,
         )

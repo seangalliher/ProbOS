@@ -85,8 +85,9 @@ class DrillCalendar:
 
         It returns at once when ``self._store is None`` or a load has already succeeded. When
         the store raises in ``start()`` (it cannot be opened or read, its ``user_version`` is
-        neither 0 nor ``SCHEMA_VERSION``, or ``PRAGMA quick_check`` answers anything but
-        ``ok``) or the replay raises (a ``scheduled`` row for a drill already seen, or another
+        below 0 or above ``SCHEMA_VERSION``, ``PRAGMA quick_check`` answers anything but ``ok``,
+        a version-0 file already holds a schema object, or the migration to ``SCHEMA_VERSION``
+        raises) or the replay raises (a ``scheduled`` row for a drill already seen, or another
         row for a drill not yet seen), the error is logged, no stored drill is loaded and
         ``persistence`` stays ``"unknown"``, so nothing is written to the store; drills
         scheduled from then on are kept in memory only.

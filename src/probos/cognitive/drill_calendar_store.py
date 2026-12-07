@@ -14,7 +14,7 @@ holds no schema object, all before it writes anything; it raises for a file that
 fails a check, so nothing is written into a store this code does not understand.
 A file below ``SCHEMA_VERSION`` then gets the script of each later version and the
 new version in one transaction. Version 2 (AD-628i S2) adds ``drill_notice``: one
-row per missed drill whose notice the Training Officer was given, written only by
+row per missed drill whose notice was delivered, written only by
 ``DrillDueChecker``.
 
 ``append()`` is synchronous, because LIMDU schedules drills from synchronous
@@ -67,7 +67,7 @@ _SELECT = (
     "result_ref, reason, actor, wall, active FROM drill_event ORDER BY seq"
 )
 
-# AD-628i S2, version 2: one row per missed drill whose notice was accepted; the first stored row wins.
+# AD-628i S2, version 2: one row per missed drill whose notice was delivered; the first stored row wins.
 _SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS drill_notice (
     drill_id TEXT PRIMARY KEY,
@@ -114,11 +114,12 @@ class DrillEvent:
 
 @dataclass(frozen=True)
 class DrillNotice:
-    """AD-628i S2: the Training Officer was given the notice of a missed drill.
+    """AD-628i S2: the notice of a missed drill was delivered (``DrillDueChecker``'s ``notify`` returned True).
 
     The field order is the column order of ``_INSERT_NOTICE`` and ``_SELECT_NOTICES``. ``due_active`` is the
-    vessel-active time the drill came due (its wall ``scheduled_at`` when it has none); ``notified_wall`` and
-    ``notified_active`` are when the notice was accepted (``notified_active`` is None without a clock).
+    vessel-active time the drill came due (its wall ``scheduled_at`` when it has none); ``notified_wall`` is the
+    wall time read once ``notify`` had returned True, and ``notified_active`` the vessel-active time of that
+    reading (None without a clock).
     """
 
     drill_id: str
