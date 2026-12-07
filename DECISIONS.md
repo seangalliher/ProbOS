@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-628i S2 -- the due-drill check owns the missed transition and its notice; the Training Officer hears of each miss once (2026-12-07, #1928)
+
+- **Owner.** `DrillDueChecker` (`cognitive/drill_due_checker.py`) owns its loop task, its heartbeat (`last_run_wall`, `last_pass`) and the notice transition: it is the only writer of `drill_notice`. The runtime holds it as `runtime.drill_due_checker`. Tests call `run_once()`; the loop only waits between passes.
+- **Miss rule.** Missed when the vessel-active overdue time is above `GRACE_SECONDS` (3600, a module constant like BF-1009's interval; no settings field); otherwise executed. Rejected: a stasis state (S1: due times are vessel-active, so none comes due in a stasis) and a mark at resume for a drill due on an earlier boot (the active clock already leaves the stasis out).
+- **Record.** `drill_notice` keyed by drill id. Rejected: S1's proposed `(drill_id, due_active)` key, a float key that guards nothing because drill ids are never reused and due times never change; and stored miss counts, a second source of truth beside the missed drills in `drill_event`.
+- **Channel.** A Ward Room thread in the Training Officer's department channel, authored by the Ship's Computer as AD-1347's notices are, in `inform` mode, starting with the callsign's `@` mention: the AD-654d mention dispatch reaches the Training Officer alone, and the thread is durable and visible to the Captain. Rejected: a direct-message channel with a `system` participant (no caller makes one), working memory (in memory only; its salience gate can drop an entry without a word) and a Bridge Alert (its `inform` thread reaches no agent).
+- **Delivery.** At least once: the message is sent, then the notices are stored. A notice the store cannot write turns `persistence` to `unknown`, and a later run may repeat that message; silence is the failure the crew ruled out.
+- **Migration.** Each later version's script and `PRAGMA user_version` run in one transaction, after the version, `quick_check` and, for version 0, an empty-schema check.
+
 ### AD-628i S1 -- the drill calendar persists in its own append-only store and measures due times in vessel-active time (2026-12-07, #1928)
 
 - **Owner.** `DrillCalendar` (`cognitive/drill_calendar.py`) stays the domain owner; its AD-628d API is kept, with keyword-only additions. The new `DrillCalendarStore` (`cognitive/drill_calendar_store.py`) owns the file and its lifecycle. The runtime holds both (`runtime.drill_calendar`, `runtime.drill_calendar_store`), so the store's connection sits one attribute deep, where BF-882's last-resort release reaches it when its stop fails in a startup rollback.
