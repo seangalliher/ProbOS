@@ -3,12 +3,13 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-11-29
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-02 (re-verified at `374c7d61`; what changed is in section 19)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 (re-verified at `c2174fbd`; section 19)
+**Revised by:** the orchestrator (Copilot, Claude Sonnet 5.5), 2026-12-07 (repair after review round 1, on the Architect's decisions of consult `r1bf1018`, recorded on #1927; section 19)
 **Status:** ready to build. **Owning issue:** #1927 (BF-1018). The PR refers to it with `Refs #1927` and does not close it: the issue's live check runs after the Captain restarts the vessel, and the restore is the Captain's decision (section 12).
 **Base:** main `c2174fbdecbd8b8ea26d27e841c71ba76d34af4c` (2026-12-07). Drafted at `38e5de63` (2026-11-29), revised at `374c7d61` (2026-12-02); every cite was re-verified at `c2174fbd` (section 16, which gives the moved line numbers; section 1 keeps its `374c7d61` evidence). The orchestrator re-verifies every SEARCH at the real base before the Builder starts.
 **Queue:** after batch B4a and slice C3 of #1905, ahead of AD-1394 (#1974) and AD-1393 S1 (#1973). Start line 2026-12-08 (#1927, comment 7269761348); on the critical path of AD-1378 (#1935).
 **Number:** BF-1018. No other number. AD-628i (#1928) is the next contract, built on this one's merge.
 **Dependencies:** none.
-**Estimated tests:** 14 collected (13 functions) in one new file; one helper changed in `tests/test_ad567d_dream_provenance.py`; one census row added in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there); one System row added in `tests/fixtures/ad1346_store_census.py` and two counts raised in `tests/test_ad1346_admission_store_census.py` (no new case); none removed.
+**Estimated tests:** 19 collected (16 functions) in one new file; one helper changed in `tests/test_ad567d_dream_provenance.py`; one census row added in `tests/test_issue1419_failed_start_rollback.py` (2 more collected cases there); one System row added in `tests/fixtures/ad1346_store_census.py` and two counts raised in `tests/test_ad1346_admission_store_census.py` (no new case); none removed.
 **Line endings:** every touched file is `i/lf w/crlf`; match after normalising. All new text is ASCII. The only exception is P-T2, whose SEARCH and REPLACE carry the em dash of `## Era V — Civilization`.
 **Scope:**
 - Two slices: S1, the clock; S2, memory measured on it.
@@ -24,7 +25,7 @@
 | Both Step 12 age tiers are wall-clock | `cognitive/dreaming.py:1670` `_standard_cutoff = time.time() - (self.config.prune_min_age_hours * 3600)`; `:1706`, the aggressive tier, the same way; both feed `get_episode_ids_older_than` (`episodic.py:3347-3361`, `$lt`) | After a 3 d 20 h stasis, 1,505 pre-stasis episodes were archived in 7 h (488 in the first pass); 1,027 after the previous restart (#1927) |
 | Access-log retention is wall-clock | `activation_tracker.py:295` | A long stasis deletes access rows early, which lowers activation further |
 | Stasis duration is inflated after a crash | `startup/cognitive_services.py:625` `stasis_duration = time.time() - previous_session["shutdown_time_utc"]`; `__main__.py:754-756` "session_last.json stays stale -> inflated stasis" | A crash leaves the previous clean record, so the computed stasis includes time the vessel was running |
-| Working-memory restore is wall-clock | `startup/finalize.py:6686-6708` (AD-573; runs on `stasis_recovery` only) calls `AgentWorkingMemory.from_dict(state, stale_threshold_seconds=stale_hours * 3600)`; `cognitive/agent_working_memory.py:1005`, `:1010`, `:1028`, `:1062`: `age = now - ...timestamp` for entries, conclusions and named buffers | After a stop longer than `working_memory.stale_threshold_hours` (24, `config_models/cognition.py:287`) every restored entry is dropped, and the next freeze persists the loss. It is the one age-based removal that every boot after a long stop reaches |
+| Working-memory restore is wall-clock | `startup/finalize.py:6686-6708` (AD-573; runs on `stasis_recovery` only) calls `AgentWorkingMemory.from_dict(state, stale_threshold_seconds=stale_hours * 3600)`; `cognitive/agent_working_memory.py:1005`, `:1010`, `:1028`, `:1062`: `age = now - ...timestamp` for entries, conclusions and named buffers | After a stop longer than `working_memory.stale_threshold_hours` (24, `config_models/cognition.py:287`) every restored entry is dropped, and the next freeze persists the loss. With the default configuration it is the age-based removal that every boot after a long stop reaches. Two other readers of working-memory age still read wall time and are not changed here (section 13): the 30 minute window of `get_active_conclusions`, and, only with `working_memory.cognition_enabled` (default false), the AD-670 metabolism decay |
 | Nothing knows about stasis | Absence check A3 | The runtime holds `_stasis_duration` (`runtime.py:3096`); no memory consumer reads it |
 
 ## 2. Solution
@@ -42,7 +43,7 @@
   - `cleanup_old_accesses` uses the same cutoff.
   - The wall-time source stays the tracker module's own `time.time()`, which `tests/test_ad1340_s2b_restore.py:644` monkeypatches.
   - Phase 4 takes the stasis duration from the clock, so the orientation reports the true stasis after a crash.
-  - AD-573's working-memory restore measures entry age on the clock: `AgentWorkingMemory.from_dict` takes `clock=` (default `None`: wall time, as today) and `finalize.py` passes `runtime.vessel_clock`.
+  - AD-573's working-memory restore measures entry age on the clock: `AgentWorkingMemory.from_dict` takes `clock=` (default `None`: wall time, as today) and `finalize.py` passes `runtime.vessel_clock`. Only the restore's keep or drop test reads it: the conclusion window and the metabolism decay stay on wall time (section 13).
   - Reset tier 2 deletes the ledger.
 - **No migration.** Every stored time stays wall-clock: episodes, the access log, display, audit and logs. With an empty ledger every conversion returns the wall time it was given, which is why existing tests are unchanged.
 
@@ -54,7 +55,7 @@ Heavier designs rejected:
 
 ## 3. The clock contract (public API; AD-628i and BF-1019 build on it)
 
-AD-1378 S2's lesson service merged without the clock. It reads only `runtime._stasis_duration`, as a "this boot followed a stasis" flag (`finalize.py:482`; `skills/violin/lesson.py:768-771`, `stasis_s > 0`); this change keeps that value positive on every recorded stasis.
+AD-1378 S2's lesson service merged without the clock. It reads only `runtime._stasis_duration`, as a "this boot followed a stasis" flag (`finalize.py:482`; `skills/violin/lesson.py:768-771`, `stasis_s > 0`). This change keeps that value positive whenever the session record reports a stasis (`stasis_recovery`), and the clock's boot stasis replaces its size when it recorded one. The ledger records every stop, including one the session record does not report: with a missing or malformed record the lifecycle stays `first_boot` and `_stasis_duration` stays 0.0, as before.
 
 **Module:** `probos.substrate.vessel_clock`, Substrate layer. It imports only the standard library and, lazily, `probos.storage.sqlite_factory.default_factory`.
 
@@ -78,14 +79,14 @@ AD-1378 S2's lesson service merged without the clock. It reads only `runtime._st
 **Persisted state:**
 - `stasis_interval` rows (append-only; no `DELETE` in the module): `id`, `start_wall`, `end_wall`, `source`, `heartbeat_wall` and `session_shutdown_wall` (the two marks the start was chosen from; NULL when absent), `recorded_at`.
 - One `vessel_alive` row (`last_alive_wall`), updated in place.
-- The #1927 pre-registration (comment 7252913898, sections 2 and 8) reads these table and column names and the boot log line `BF-1018: vessel-active clock recorded a stasis of`. Do not rename them.
+- The #1927 pre-registration (comment 7252913898, sections 2 and 8) reads these table and column names and the boot log line `BF-1018: vessel-active clock recorded a stasis of`. Do not rename them. The line is logged only when the session record also reports a stasis (`stasis_recovery`); a boot with a missing or malformed record writes the row without it.
 
 **Not counted as stasis:**
-- the gap a crash leaves after the last heartbeat (at most 60 s);
 - host suspend while the process lives.
 
 **Recorded as stasis:**
-- every stop, including a restart of a few minutes.
+- every stop, including a restart of a few minutes;
+- the running time between the last persisted heartbeat and a crash: at most one heartbeat period (60 s) while marks are being written, longer after an event-loop stall, and back to the last good mark if writes were failing (`_mark_failing`). Memory then ages less than wall time, never more.
 
 ## 4. Operation order and commits
 
@@ -190,6 +191,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import logging
+import math
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
@@ -220,6 +222,14 @@ CREATE TABLE IF NOT EXISTS vessel_alive (
     last_alive_wall REAL NOT NULL
 );
 """
+
+
+def _finite(value: float | None) -> float | None:
+    """``value`` as a float, or None when it is missing or not finite: no ledger value is ever NaN or infinite."""
+    if value is None:
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 @dataclass(frozen=True)
@@ -321,19 +331,24 @@ class VesselClock:
         The stasis runs from the later of the persisted last-alive mark and
         ``previous_shutdown_wall`` to now, never from before the end of the last recorded
         stasis. With neither mark (a first boot), or with a start at or after now (the
-        wall clock moved back), nothing is recorded. A second call returns the first
-        call's result. A database failure propagates; the caller decides how to degrade.
+        wall clock moved back), nothing is recorded. A non-finite mark is ignored and a
+        non-finite wall time raises ``ValueError``, so no ledger value is ever NaN or infinite.
+        A second call returns the first call's result. A database failure propagates; the
+        caller decides how to degrade.
         """
         if self._started:
             return self._boot_stasis
         self._started = True
+        now = _finite(self._wall_fn())
+        if now is None:
+            raise ValueError("BF-1018: the wall clock returned a non-finite time")
+        previous_shutdown_wall = _finite(previous_shutdown_wall)  # a corrupt record never reaches the ledger
         last_alive: float | None = None
         if self._db_path:
             self._db = await self._connection_factory.connect(self._db_path)
             await self._db.executescript(_SCHEMA)
             await self._db.commit()
-            last_alive = await self._load()
-        now = float(self._wall_fn())
+            last_alive = _finite(await self._load())
         marks = [
             (float(mark), source)
             for mark, source in ((last_alive, "heartbeat"), (previous_shutdown_wall, "session_record"))
@@ -382,9 +397,11 @@ class VesselClock:
             except asyncio.CancelledError:
                 pass
         if self._db is not None:
-            await self._write_mark()
-            db, self._db = self._db, None
-            await db.close()
+            try:
+                await self._write_mark()
+            finally:
+                db, self._db = self._db, None  # a cancelled stop() (the shutdown bound) still closes the handle
+                await db.close()
 
     async def _load(self) -> float | None:
         """Read the recorded stasis intervals and the last-alive mark."""
@@ -422,8 +439,11 @@ class VesselClock:
         if self._db is None:
             return
         try:
+            mark = _finite(self._wall_fn())
+            if mark is None:
+                raise ValueError("the wall clock returned a non-finite time")
             await self._db.execute(
-                "UPDATE vessel_alive SET last_alive_wall = ? WHERE id = 1", (float(self._wall_fn()),),
+                "UPDATE vessel_alive SET last_alive_wall = ? WHERE id = 1", (mark,),
             )
             await self._db.commit()
         except Exception:
@@ -768,7 +788,8 @@ REPLACE:
             logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(stasis_duration))
     except Exception:
         logger.warning(
-            "BF-1018: vessel clock failed to start; memory ages are wall-clock time until the next boot",
+            "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "
+            "which may be partly wall-clock, until the next boot",
             exc_info=True,
         )
 
@@ -1036,10 +1057,10 @@ REPLACE:
 ```
 # ProbOS Progress
 
-**BF-1018 (YYYY-MM-DD), #1927 -- stasis no longer ages crew memory: activation decay, both Step 12 age tiers, access-log retention and the working-memory restore measure vessel-active time on a new shared clock.**
+**BF-1018 (YYYY-MM-DD), #1927 -- stasis no longer ages crew memory: activation decay, both Step 12 age tiers, access-log retention and the working-memory restore's keep or drop test measure vessel-active time on a new shared clock.**
 - **Clock.** New `substrate/vessel_clock.py` (`VesselClock`; store `vessel_clock.db`, declared as `substrate.vessel-clock`). One append-only ledger row per stasis, written at boot from the later of the clock's last heartbeat (every 60 s, and a final mark at stop) and the session record's shutdown time; the row keeps both marks. A crash's stale record no longer inflates the stasis, and several stases in a row add one row each. `to_active(t)` is `t` less the stasis recorded before it; stored times stay wall-clock, so nothing is migrated. The runtime holds the one instance as `runtime.vessel_clock`; consumers take it by injection (AD-628i's drill calendar and BF-1019's drift schedule are the next).
-- **Memory.** `ActivationTracker` takes the clock. Activation (both formulas), the new `age_cutoff()` that gives Step 12 its standard and aggressive cutoffs, and access-log retention use vessel-active age. AD-573's working-memory restore measures entry age on the clock too. The orientation's stasis duration now comes from the clock. Reset tier 2 removes the ledger; a soft reset keeps it.
-- **Not in this change.** Recall ranking (recency weights, AD-873 strength age) and AD-574 review times stay on wall-clock time and wait for a follow-up issue, as does a per-agent archive notice. The 2,532 episodes archived after the 2026-11-24 and 2026-11-28 resumes stay archived until the Captain decides the restore proposal on #1927. Guard: `tests/test_bf1018_vessel_clock.py`. The Captain restarts the vessel after the merge. Contract `prompts/bf-1018-vessel-active-clock.md`.
+- **Memory.** `ActivationTracker` takes the clock. Activation (both formulas), the new `age_cutoff()` that gives Step 12 its standard and aggressive cutoffs, and access-log retention use vessel-active age. AD-573's working-memory restore decides which entries survive on vessel-active age too (the 30 minute conclusion window and the AD-670 metabolism decay, which is off by default, still read wall time). The orientation's stasis duration now comes from the clock. Reset tier 2 removes the ledger; a soft reset keeps it.
+- **Not in this change.** Recall ranking (recency weights, AD-873 strength age), AD-574 review times, the working memory's conclusion window and its AD-670 metabolism decay stay on wall-clock time and wait for a follow-up issue, as does a per-agent archive notice. The 2,532 episodes archived after the 2026-11-24 and 2026-11-28 resumes stay archived until the Captain decides the restore proposal on #1927. Guard: `tests/test_bf1018_vessel_clock.py`. The Captain restarts the vessel after the merge. Contract `prompts/bf-1018-vessel-active-clock.md`.
 ```
 
 **P-T2** (`DECISIONS.md`). Directly under the era heading, above whatever entry is newest at build time; the SEARCH is the heading alone (it occurs once, `DECISIONS.md:11`).
@@ -1058,9 +1079,9 @@ REPLACE:
 - **Ledger.** One row per boot that follows a stop, from the later of the clock's last-alive mark (heartbeat every 60 s; final mark at stop) and `session_last.json`'s shutdown time, never earlier than the end of the last recorded stasis. A crash is bounded by the last heartbeat. A first boot records nothing. Stases before this change are not reconstructed. Reset tier 2 removes the ledger; a soft reset keeps it. Host suspend while the process lives counts as active time: a heartbeat gap cannot be told apart from an event-loop stall.
 - **Interim guard.** Not built. With the clock an episode's activation and tier eligibility right after resume equal those at shutdown, so the first passes after resume take what the next pass before the stop would have.
 - **Restore.** Not run, and this change adds no restore code. The proposal and recommendation (keep the 2,532 archived; restore specific episodes on request through `restore_from_archive`) are on #1927 for the Captain.
-- **Working memory.** AD-573's restore drops entries older than `working_memory.stale_threshold_hours`, and the next freeze persists the drop. It now measures that age on the clock: it is the one age-based removal that every boot after a long stop reaches.
+- **Working memory.** AD-573's restore drops entries older than `working_memory.stale_threshold_hours`, and the next freeze persists the drop; with the default configuration it is the age-based removal that every boot after a long stop reaches. Its keep or drop test now measures that age on the clock. Two other readers of working-memory age still read wall time: the 30 minute window of `get_active_conclusions`, and, only with `working_memory.cognition_enabled` (default false), the AD-670 metabolism decay. They are left for a follow-up issue.
 - **Restart series (#1927).** Each ledger row keeps both marks its start was chosen from (`heartbeat_wall`, `session_shutdown_wall`), so the pre-registered restart series reads a stop and its downtime from the row. The table and column names and the boot line `BF-1018: vessel-active clock recorded a stasis of` are what the series reads.
-- **Scope.** Recall-ranking recency (`episodic.py:3454`, `:3926`, `:5044`), AD-873 strength age (`:2687`), AD-574 review times (`dreaming.py:1627`) and a per-agent archive notice are left for follow-up issues. None of them removes memory from recall.
+- **Scope.** Recall-ranking recency (`episodic.py:3454`, `:3926`, `:5044`), AD-873 strength age (`:2687`), AD-574 review times (`dreaming.py:1627`), the working-memory conclusion window and AD-670 decay (see Working memory) and a per-agent archive notice are left for follow-up issues. The recall-ranking items do not remove memory from recall; the AD-670 decay removes working-memory entries when `working_memory.cognition_enabled` is on.
 ```
 
 ## 7. Tests
@@ -1079,9 +1100,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sqlite3
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1265,6 +1286,80 @@ async def test_the_unpersisted_clock_keeps_its_boot_stasis_in_memory_and_creates
     assert list(tmp_path.iterdir()) == []
 
 
+async def test_a_cancelled_stop_still_closes_the_connection(tmp_path: Path) -> None:
+    ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
+    clock = await _boot(ledger, wall, None)
+    db = clock._db
+    assert db is not None  # premise: the clock holds its connection
+    in_final_write = asyncio.Event()
+
+    async def stuck_write() -> None:  # a final mark write that never ends: the shutdown bound cancels the stop
+        in_final_write.set()
+        await asyncio.sleep(60)
+
+    clock._write_mark = stuck_write
+    stopping = asyncio.create_task(clock.stop())
+    await asyncio.wait_for(in_final_write.wait(), 5)
+    stopping.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+        assert clock._db is None
+        with pytest.raises(ValueError):  # closed, not merely dropped
+            await db.execute("SELECT 1")
+    finally:
+        with contextlib.suppress(Exception):
+            await db.close()  # releases the worker if the stop did not
+
+
+@pytest.mark.parametrize(
+    ("supplied", "heartbeat", "rows", "active"),
+    [
+        pytest.param(float("-inf"), None, [], B0, id="supplied_minus_inf"),
+        pytest.param(
+            float("inf"), B0 - DAY, [(B0 - DAY, B0, B0 - DAY, None)], B0 - DAY, id="supplied_plus_inf_with_heartbeat",
+        ),
+        pytest.param(
+            B0 - 2 * DAY, float("-inf"), [(B0 - 2 * DAY, B0, None, B0 - 2 * DAY)], B0 - 2 * DAY, id="heartbeat_minus_inf",
+        ),
+    ],
+)
+async def test_a_non_finite_mark_is_never_persisted(
+    tmp_path: Path, supplied: float, heartbeat: float | None, rows: list[tuple], active: float,
+) -> None:
+    ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
+    if heartbeat is not None:  # arrange: a ledger from an earlier run, its last-alive mark replaced
+        earlier = await _boot(ledger, _Wall(B0 - 5 * DAY), None)
+        await earlier.stop()
+        conn = sqlite3.connect(str(ledger))
+        conn.execute("UPDATE vessel_alive SET last_alive_wall = ?", (heartbeat,))
+        conn.commit()
+        conn.close()
+    clock = await _boot(ledger, wall, supplied)
+    try:
+        assert clock.to_active(B0) == active
+    finally:
+        await clock.stop()
+    sql = "SELECT start_wall, end_wall, heartbeat_wall, session_shutdown_wall FROM stasis_interval ORDER BY id"
+    assert _rows(ledger, sql) == rows
+
+
+async def test_a_non_finite_wall_time_is_refused_and_never_persisted(tmp_path: Path) -> None:
+    ledger = tmp_path / VESSEL_CLOCK_DB
+    broken = VesselClock(db_path=str(ledger), wall_fn=_Wall(float("nan")))
+    try:
+        with pytest.raises(ValueError):
+            await broken.start()
+        assert broken._db is None and not ledger.exists()  # refused before a connection opened
+    finally:
+        await broken.stop()
+    wall = _Wall(B0)
+    clock = await _boot(ledger, wall, None)
+    wall.t = float("inf")
+    await clock.stop()  # the final mark reads infinity: it is logged and not persisted
+    assert _rows(ledger, "SELECT last_alive_wall FROM vessel_alive") == [(B0,)]
+
+
 async def test_wall_cutoff_is_exactly_the_strict_vessel_active_age_boundary(tmp_path: Path) -> None:
     ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
     stops = (B0 + DAY, B0 + 5 * DAY + 3 * HOUR)
@@ -1439,12 +1534,13 @@ async def test_dream_step_12_asks_for_the_vessel_active_cutoff_of_both_tiers(
     ]
 
 
-async def test_a_stasis_does_not_age_restored_working_memory_out() -> None:
+async def test_a_stasis_does_not_age_restored_working_memory_out(monkeypatch: pytest.MonkeyPatch) -> None:
     from probos.cognitive.agent_working_memory import AgentWorkingMemory
 
-    now = time.time()
-    shutdown = now - 4 * DAY
-    clock = VesselClock(wall_fn=lambda: now)
+    wall = _Wall(B0)
+    monkeypatch.setattr("probos.cognitive.agent_working_memory.time", SimpleNamespace(time=lambda: wall.t))
+    shutdown = B0 - 4 * DAY
+    clock = VesselClock(wall_fn=wall)
     await clock.start(previous_shutdown_wall=shutdown)  # unpersisted: one 4-day stasis, in memory only
     fresh, stale = shutdown - 2 * HOUR, shutdown - 30 * HOUR
 
@@ -1483,18 +1579,19 @@ async def test_phase_four_starts_the_runtime_clock_and_hands_it_to_the_tracker(
     from probos.config import SystemConfig
     from probos.startup.cognitive_services import init_cognitive_services
 
-    now = time.time()
+    wall = _Wall(B0)
     ledger = tmp_path / VESSEL_CLOCK_DB
-    earlier = await _boot(ledger, _Wall(now - 2 * DAY), None)  # the run that ended two days ago ...
+    earlier = await _boot(ledger, _Wall(B0 - 2 * DAY), None)  # the run that ended two days ago ...
     await earlier.stop()
-    (tmp_path / "session_last.json").write_text(json.dumps({"shutdown_time_utc": now - 4 * DAY}))  # ... left this stale
-    clock = VesselClock(db_path=str(ledger))
+    (tmp_path / "session_last.json").write_text(json.dumps({"shutdown_time_utc": B0 - 4 * DAY}))  # ... left this stale
+    clock = VesselClock(db_path=str(ledger), wall_fn=wall)
+    _freeze_tracker_time(monkeypatch, wall)
     em = EpisodicMemory(db_path=str(tmp_path / "episodic.db"), relevance_threshold=0.0, eviction_disposition="archive")
     monkeypatch.setenv("PROBOS_SKIP_EPISODIC_MIGRATIONS", "1")
     config = SystemConfig()
     for section in (
         config.self_mod, config.knowledge, config.records, config.orientation,
-        config.social_verification, config.consultation, config.expertise,
+        config.social_verification, config.consultation, config.expertise, config.archive,
     ):
         section.enabled = False
     config.dreaming.activation_enabled = True
@@ -1515,9 +1612,8 @@ async def test_phase_four_starts_the_runtime_clock_and_hands_it_to_the_tracker(
         )
         assert result.lifecycle_state == "stasis_recovery"
         assert clock.boot_stasis is not None and clock.boot_stasis.source == "heartbeat"
-        assert result.stasis_duration == pytest.approx(2 * DAY, abs=120.0)  # not the stale record's 4 days
-        cutoff = result.activation_tracker.age_cutoff(HOUR)
-        assert cutoff == pytest.approx(now - 2 * DAY - HOUR, abs=120.0)  # the tracker reads the started clock
+        assert result.stasis_duration == 2 * DAY  # not the stale record's 4 days
+        assert result.activation_tracker.age_cutoff(HOUR) == B0 - 2 * DAY - HOUR  # the tracker reads the started clock
     finally:
         if result is not None and result.activation_tracker is not None:
             await result.activation_tracker.stop()
@@ -1605,6 +1701,11 @@ The store registry must report one more declaration than base and the same undec
 | M22 | agent_working_memory.py | `            age = _age(raw_conclusion.get("timestamp", 0))` | `            age = now - raw_conclusion.get("timestamp", 0)` | conclusions too | working_memory |
 | M23 | agent_working_memory.py | `                age = _age(raw.get("timestamp", 0))` (2nd, named buffers) | `                age = now - raw.get("timestamp", 0)` | named buffers too | working_memory |
 | M24 | finalize.py | `                        clock=runtime.vessel_clock,  # BF-1018: a stasis does not age working memory` | removed | the restore gets the runtime clock | **not unit-killed**; review |
+| M25 | vessel_clock.py | `            finally:` | `            except Exception:` | a cancelled stop still closes the handle | cancelled_stop |
+| M26 | vessel_clock.py | `        previous_shutdown_wall = _finite(previous_shutdown_wall)  # a corrupt record never reaches the ledger` | removed | a supplied non-finite mark is dropped | non_finite_mark |
+| M27 | vessel_clock.py | `            last_alive = _finite(await self._load())` | `            last_alive = await self._load()` | a loaded non-finite mark is dropped | non_finite_mark |
+| M28 | vessel_clock.py | `            mark = _finite(self._wall_fn())` | `            mark = float(self._wall_fn())` | a heartbeat never writes a non-finite time | non_finite_wall_time |
+| M29 | vessel_clock.py | `        now = _finite(self._wall_fn())` | `        now = float(self._wall_fn())` | `start()` refuses a non-finite wall time | non_finite_wall_time |
 
 Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
 
@@ -1616,13 +1717,13 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
    - Each section 6 SEARCH matches exactly once.
    - Glob `tests/test_bf1018*` and `src/probos/substrate/vessel_clock.py` return nothing.
 2. **CREATE `src/probos/substrate/vessel_clock.py`.**
-   - Checkpoint: 277 lines (`wc -l`), parses, and exactly 14 direct methods in `VesselClock` (srp limit 15).
+   - Checkpoint: 296 lines (`wc -l`), parses, and exactly 14 direct methods in `VesselClock` (srp limit 15).
 3. **CREATE `src/probos/substrate/storage_declarations.py`.**
    - Checkpoint: 41 lines, and its imports are only `__future__` and `probos.storage.declarations`.
 4. **P-SR-1.**
    - Checkpoint: `git diff --stat` shows `storage/registry.py | 1 +`.
 5. **CREATE `tests/test_bf1018_vessel_clock.py`.**
-   - Checkpoint: `pytest --collect-only -q` lists 14.
+   - Checkpoint: `pytest --collect-only -q` lists 19.
 6. **Run the clock subset:** `pytest tests/test_bf1018_vessel_clock.py -k "first_boot or two_stases or no_clean_shutdown or clean_stop or mark_never or unpersisted or wall_cutoff" -q -n 0 -p no:randomly`.
    - Expected: 7 passed.
 
@@ -1631,7 +1732,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
    - P-AT-1 (+2), P-AT-2 (+4), P-AT-3 (+2/-1), P-AT-4 (+2/-1), P-AT-5 (+11/-2);
    - P-DR-1 (+2/-1), P-DR-2 (+2/-1);
    - P-T567-1 (+3);
-   - P-CS-1 (+1), P-CS-2 (+1), P-CS-3 (+7), P-CS-4 (+17);
+   - P-CS-1 (+1), P-CS-2 (+1), P-CS-3 (+7), P-CS-4 (+18);
    - P-RT-1 (+2), P-RT-2 (+5);
    - P-SD-1 (+9), P-T1419-1 (+1), P-SC-1 (+1), P-SC-2 (+2/-2);
    - P-MN-1 (+2), P-MN-2 (+1);
@@ -1642,7 +1743,7 @@ Record each mutant as KILLED, SURVIVED, INERT or INVALID, with the killing test.
 4. **Run the preflight checks** (section 8).
 
 **Phase 3 (mutation and trackers, about 60 calls)**
-1. **Mutation campaign** M1-M16 and M19-M23 (section 8). Restore every file and confirm with `git diff --stat` that it matches the end of Phase 2.
+1. **Mutation campaign** M1-M16, M19-M23 and M25-M29 (section 8). Restore every file and confirm with `git diff --stat` that it matches the end of Phase 2.
 2. **Trackers.** P-T1 and P-T2. Then `gen_ad_ledger.py`, then `gen_ad_ledger.py --check`, then `git diff --check`.
 3. **Stage** the section 4 paths by name.
    - Checkpoint: `git diff --cached --stat` lists exactly 20 files (16 code, 4 trackers) and no file with more than 200 deletions.
@@ -1666,20 +1767,21 @@ Brief the Diff Reviewer with properties to verify:
 - With an empty ledger every changed computation returns exactly what it returned before.
 - `to_active` is non-decreasing and `wall_cutoff`'s `<` matches strict active age.
 - `start()` writes the interval and the mark in one commit, and never overlaps a recorded interval.
-- `stop()` is safe before `start()` and when called twice, and always closes the handle (a non-daemon aiosqlite worker must not outlive shutdown, `shutdown.py:573-575`).
+- `stop()` is safe before `start()` and when called twice, and always closes the handle, also when the stop is cancelled in its final write (a non-daemon aiosqlite worker must not outlive shutdown, `shutdown.py:573-575`).
+- No non-finite value is persisted or indexed: a supplied or loaded mark is dropped, `start()` refuses a non-finite wall time, and a heartbeat skips one.
 - The heartbeat task is stored and cancelled.
 - No `DELETE` in `vessel_clock.py`; each new row's `heartbeat_wall` and `session_shutdown_wall` are the two marks `start()` chose between.
 - The tracker and `AgentWorkingMemory.from_dict` still read wall time from their own module's `time.time()`; with `clock=None`, `from_dict` returns what it returned before.
 - `finalize.py` passes `runtime.vessel_clock` to the AD-573 restore (M24 is not unit-killed).
 - Every `with steps(...)` in `shutdown()` is listed in the rollback census (`tests/test_issue1419_failed_start_rollback.py:1167-1219`), and the new step passes the object whose `stop()` it awaits.
-- The consumers that must accept the change: dream Step 12 (`dreaming.py:1669-1739`); `runtime._stasis_duration` in the orientation (`finalize.py:4447`), the stasis announcement (`:6712-6717`), the status (`runtime.py:2433`), the proactive context (`proactive.py:1918-1919`) and the lesson service (`finalize.py:482`, which needs only `> 0`); the AD-573 restore (`finalize.py:6753-6790`); the AD-1346 store census (`tests/test_ad1346_admission_store_census.py:98-117`), which must list `substrate/vessel_clock.py` as a System row; and AD-628i's drill calendar through the section 3 contract.
+- The consumers that must accept the change: dream Step 12 (`dreaming.py:1669-1739`); `runtime._stasis_duration` in the orientation (`finalize.py:4447`), the stasis announcement (`:6712-6717`), the status (`runtime.py:2433`), the proactive context (`proactive.py:1918-1919`) and the lesson service (`finalize.py:482`, which needs only `> 0`, and gets it when the session record reports a stasis); the AD-573 restore (`finalize.py:6753-6790`); the AD-1346 store census (`tests/test_ad1346_admission_store_census.py:98-117`), which must list `substrate/vessel_clock.py` as a System row; and AD-628i's drill calendar through the section 3 contract.
 - Shutdown order at the base: the session record (`shutdown.py:1062-1083`), then BF-1017 S4's Bridge Alert `save_state()` (`:1698-1704`; not a `steps(...)` step, skipped in a rollback), then the activation tracker (`:2030-2034`), then the clock (P-SD-1). Nothing in between reads the clock; its final mark is the last of the three writes.
 
 High-risk (memory lifecycle): also run the Copilot `Diff Reviewer`.
 
 ## 12. PR body
 
-> BF-1018: crew memory ages on vessel-active time, so a stasis no longer ages pre-stasis episodes into Step 12's prune tiers (`Refs #1927`). New `VesselClock` (Substrate) with an append-only stasis ledger; `ActivationTracker`, both Step 12 age tiers, access-log retention and AD-573's working-memory restore convert to active age; stored times stay wall-clock. Tests: `tests/test_bf1018_vessel_clock.py` (14). Review: <rounds and outcome>. Size findings: <n> (each named: deleted in round <k>, deleted without re-review, or filed). Gate: `bf-1018`, <full, without `--select` | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/bf-1018.receipt.json` (a selected run writes `bf-1018.selected.receipt.json`). **The Captain restarts the vessel after the merge.** Live checks after that restart: L1, `vessel_clock.db` exists in the data directory with one `vessel_alive` row and one `stasis_interval` row (the restart: `source` `session_record`, `heartbeat_wall` NULL, `session_shutdown_wall` equal to the record's `shutdown_time_utc`), and the boot log shows `BF-1018: vessel-active clock recorded a stasis of`. L2, after the next clean stop and start, the new row's `source` is `heartbeat` and its `start_wall` is within 60 s after its `session_shutdown_wall`; if that stop hit `__main__`'s 10 s `stop()` timeout (`__main__.py:777`, `:1063`) before the clock's step, a `session_record` row with `start_wall` equal to `session_shutdown_wall` is correct, and L2 waits for a stop that completes. L3, the archive rows in the first hour after resume (`episode_archive.db`, reasons `activation_decay*`) match ordinary running (2-5 per hour on 2026-11-29), not hundreds, and the crew's orientation counts still hold an hour after resume. The restore of the 2,532 archived episodes is the Captain's decision; the proposal is on #1927. #1927 stays open for L3 and that decision.
+> BF-1018: crew memory ages on vessel-active time, so a stasis no longer ages pre-stasis episodes into Step 12's prune tiers (`Refs #1927`). New `VesselClock` (Substrate) with an append-only stasis ledger; `ActivationTracker`, both Step 12 age tiers, access-log retention and AD-573's working-memory restore (its keep or drop test) convert to active age; stored times stay wall-clock. Tests: `tests/test_bf1018_vessel_clock.py` (19). Review: <rounds and outcome>. Size findings: <n> (each named: deleted in round <k>, deleted without re-review, or filed). Gate: `bf-1018`, <full, without `--select` | selected, <n> targets | full fall-back: <reasons>>; receipt `logs/gates/bf-1018.receipt.json` (a selected run writes `bf-1018.selected.receipt.json`). **The Captain restarts the vessel after the merge.** Live checks after that restart: L1, `vessel_clock.db` exists in the data directory with one `vessel_alive` row and one `stasis_interval` row (the restart: `source` `session_record`, `heartbeat_wall` NULL, `session_shutdown_wall` equal to the record's `shutdown_time_utc`), and the boot log shows `BF-1018: vessel-active clock recorded a stasis of`. L2, after the next clean stop and start, the new row's `source` is `heartbeat` and its `start_wall` is within 60 s after its `session_shutdown_wall`; if that stop hit `__main__`'s 10 s `stop()` timeout (`__main__.py:777`, `:1063`) before the clock's step, a `session_record` row with `start_wall` equal to `session_shutdown_wall` is correct, and L2 waits for a stop that completes. L3, the archive rows in the first hour after resume (`episode_archive.db`, reasons `activation_decay*`) match ordinary running (2-5 per hour on 2026-11-29), not hundreds, and the crew's orientation counts still hold an hour after resume. The restore of the 2,532 archived episodes is the Captain's decision; the proposal is on #1927. #1927 stays open for L3 and that decision.
 >
 > 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
@@ -1694,6 +1796,10 @@ The Captain's three open questions there (who reads the vessel's data after each
 
 ## 13. What this does not change
 
+- **Working-memory readers of age, left for a follow-up issue.** Only the restore's keep or drop test (`AgentWorkingMemory.from_dict`) reads the clock. Two other readers still measure wall time:
+  - `get_active_conclusions` and `render_conclusions`: a 30 minute window on `now - conclusion.timestamp`, so a conclusion the restore kept is not shown to sibling threads once it is older than that in wall time. At the base the same conclusion was hidden, or dropped by the 24 hour bound, so nothing gets worse;
+  - `MemoryMetabolism.decay` (AD-670): a 3600 s half-life on `now - entry.timestamp`, so with `working_memory.cognition_enabled` (default false) the first metabolism tick after a restore can forget entries the restore kept.
+  The entry age display (`WorkingMemoryEntry.age_seconds`) is a display time and stays on wall time too.
 - **Recall ranking, left for a follow-up issue:**
   - recency weights (`episodic.py:3454`, `:3926`, `:5044`);
   - AD-873 strength age (`:2687`);
@@ -1721,9 +1827,9 @@ The Captain's three open questions there (who reads the vessel's data after each
 
 ## 15. Acceptance criteria
 
-- The 14 new tests pass, and every focused file stays green.
+- The 19 new tests pass, and every focused file stays green.
 - The preflight checks are green.
-- M1-M16 and M19-M23 are KILLED; M17 and M18 are covered by review and live checks L1/L2, M24 by review.
+- M1-M16, M19-M23 and M25-M29 are KILLED; M17 and M18 are covered by review and live checks L1/L2, M24 by review.
 - The PR body states `Size findings: <n>`.
 - No file outside section 4 changed; `config/system.yaml` is untouched.
 - Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1828,6 +1934,18 @@ Not verified here: the 14 tests and the mutation table were not run at `374c7d61
 ### 2026-12-07: re-verification at base `c2174fbd` (claude-architect, read-only consult)
 
 Re-verified at `c2174fbd`: every cite and absence rerun (sections 16 and 17, A16-A19 new). Changes: P-SC-1 and P-SC-2 add the AD-1346 store-census row and counts that the new SQL-writing module needs, a gap present at `374c7d61`; the focused command adds four consumers; section 10 follows the selected-gate, nightly-freeze and base-move rules; L2 accepts a `session_record` row after a timed-out stop; the moved cites are updated in sections 3, 11 and 13; no design change.
+
+### 2026-12-07: repair after review round 1 (orchestrator, on the Architect's decisions of consult `r1bf1018`)
+
+Two reviewers (`gpt-6.1-sol`) ran round 1 on the first committed candidate; both found it not ready. The Architect decided the repair; the decision is recorded on #1927. The embedded blocks and the committed code were changed together, and the orchestrator's oracle at the base reproduces the code files from the blocks.
+
+| Block or section | Change | Why |
+|---|---|---|
+| `vessel_clock.py` CREATE (`stop`) | the final mark write and the release of the connection sit in `try` and `finally` | a stop cancelled by the 10 s shutdown bound left the connection and its worker open |
+| `vessel_clock.py` CREATE (`_finite`, `start`, `_write_mark`) | a supplied or loaded mark that is not finite is dropped; `start()` refuses a non-finite wall time before it connects; a heartbeat skips one | a non-finite mark could be persisted in an append-only table and make every age infinite or NaN |
+| P-CS-4 | the warning of a failed start says this boot's stasis is not excluded from memory ages, which may be partly wall-clock | a failed start after the ledger was loaded keeps the loaded history |
+| Tests and M25-M29 | `test_a_cancelled_stop_still_closes_the_connection`, `test_a_non_finite_mark_is_never_persisted` (3 cases), `test_a_non_finite_wall_time_is_refused_and_never_persisted`; the Phase 4 test and the working-memory test freeze their wall clocks, and the Phase 4 test turns the archive off | each new test fails on the first candidate's `vessel_clock.py`; the two older tests read host time, and one left an archive connection open |
+| Sections 1, 2, 3, 11, 13, 15 and the P-T1 and P-T2 text | only the restore's keep or drop test reads the clock; the conclusion window and the AD-670 decay stay on wall time and wait for a follow-up issue; the crash gap after the last heartbeat is counted as stasis; `_stasis_duration`, the boot line and the lesson service's flag change only when the session record also reports a stasis | two sentences were absence claims that the review refuted ("the one age-based removal", "positive on every recorded stasis"), and one was inverted against the code |
 
 === PROMPT END ===
 

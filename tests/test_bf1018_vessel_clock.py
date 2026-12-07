@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import sqlite3
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -195,6 +195,80 @@ async def test_the_unpersisted_clock_keeps_its_boot_stasis_in_memory_and_creates
     assert list(tmp_path.iterdir()) == []
 
 
+async def test_a_cancelled_stop_still_closes_the_connection(tmp_path: Path) -> None:
+    ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
+    clock = await _boot(ledger, wall, None)
+    db = clock._db
+    assert db is not None  # premise: the clock holds its connection
+    in_final_write = asyncio.Event()
+
+    async def stuck_write() -> None:  # a final mark write that never ends: the shutdown bound cancels the stop
+        in_final_write.set()
+        await asyncio.sleep(60)
+
+    clock._write_mark = stuck_write
+    stopping = asyncio.create_task(clock.stop())
+    await asyncio.wait_for(in_final_write.wait(), 5)
+    stopping.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await stopping
+        assert clock._db is None
+        with pytest.raises(ValueError):  # closed, not merely dropped
+            await db.execute("SELECT 1")
+    finally:
+        with contextlib.suppress(Exception):
+            await db.close()  # releases the worker if the stop did not
+
+
+@pytest.mark.parametrize(
+    ("supplied", "heartbeat", "rows", "active"),
+    [
+        pytest.param(float("-inf"), None, [], B0, id="supplied_minus_inf"),
+        pytest.param(
+            float("inf"), B0 - DAY, [(B0 - DAY, B0, B0 - DAY, None)], B0 - DAY, id="supplied_plus_inf_with_heartbeat",
+        ),
+        pytest.param(
+            B0 - 2 * DAY, float("-inf"), [(B0 - 2 * DAY, B0, None, B0 - 2 * DAY)], B0 - 2 * DAY, id="heartbeat_minus_inf",
+        ),
+    ],
+)
+async def test_a_non_finite_mark_is_never_persisted(
+    tmp_path: Path, supplied: float, heartbeat: float | None, rows: list[tuple], active: float,
+) -> None:
+    ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
+    if heartbeat is not None:  # arrange: a ledger from an earlier run, its last-alive mark replaced
+        earlier = await _boot(ledger, _Wall(B0 - 5 * DAY), None)
+        await earlier.stop()
+        conn = sqlite3.connect(str(ledger))
+        conn.execute("UPDATE vessel_alive SET last_alive_wall = ?", (heartbeat,))
+        conn.commit()
+        conn.close()
+    clock = await _boot(ledger, wall, supplied)
+    try:
+        assert clock.to_active(B0) == active
+    finally:
+        await clock.stop()
+    sql = "SELECT start_wall, end_wall, heartbeat_wall, session_shutdown_wall FROM stasis_interval ORDER BY id"
+    assert _rows(ledger, sql) == rows
+
+
+async def test_a_non_finite_wall_time_is_refused_and_never_persisted(tmp_path: Path) -> None:
+    ledger = tmp_path / VESSEL_CLOCK_DB
+    broken = VesselClock(db_path=str(ledger), wall_fn=_Wall(float("nan")))
+    try:
+        with pytest.raises(ValueError):
+            await broken.start()
+        assert broken._db is None and not ledger.exists()  # refused before a connection opened
+    finally:
+        await broken.stop()
+    wall = _Wall(B0)
+    clock = await _boot(ledger, wall, None)
+    wall.t = float("inf")
+    await clock.stop()  # the final mark reads infinity: it is logged and not persisted
+    assert _rows(ledger, "SELECT last_alive_wall FROM vessel_alive") == [(B0,)]
+
+
 async def test_wall_cutoff_is_exactly_the_strict_vessel_active_age_boundary(tmp_path: Path) -> None:
     ledger, wall = tmp_path / VESSEL_CLOCK_DB, _Wall(B0)
     stops = (B0 + DAY, B0 + 5 * DAY + 3 * HOUR)
@@ -369,12 +443,13 @@ async def test_dream_step_12_asks_for_the_vessel_active_cutoff_of_both_tiers(
     ]
 
 
-async def test_a_stasis_does_not_age_restored_working_memory_out() -> None:
+async def test_a_stasis_does_not_age_restored_working_memory_out(monkeypatch: pytest.MonkeyPatch) -> None:
     from probos.cognitive.agent_working_memory import AgentWorkingMemory
 
-    now = time.time()
-    shutdown = now - 4 * DAY
-    clock = VesselClock(wall_fn=lambda: now)
+    wall = _Wall(B0)
+    monkeypatch.setattr("probos.cognitive.agent_working_memory.time", SimpleNamespace(time=lambda: wall.t))
+    shutdown = B0 - 4 * DAY
+    clock = VesselClock(wall_fn=wall)
     await clock.start(previous_shutdown_wall=shutdown)  # unpersisted: one 4-day stasis, in memory only
     fresh, stale = shutdown - 2 * HOUR, shutdown - 30 * HOUR
 
@@ -413,18 +488,19 @@ async def test_phase_four_starts_the_runtime_clock_and_hands_it_to_the_tracker(
     from probos.config import SystemConfig
     from probos.startup.cognitive_services import init_cognitive_services
 
-    now = time.time()
+    wall = _Wall(B0)
     ledger = tmp_path / VESSEL_CLOCK_DB
-    earlier = await _boot(ledger, _Wall(now - 2 * DAY), None)  # the run that ended two days ago ...
+    earlier = await _boot(ledger, _Wall(B0 - 2 * DAY), None)  # the run that ended two days ago ...
     await earlier.stop()
-    (tmp_path / "session_last.json").write_text(json.dumps({"shutdown_time_utc": now - 4 * DAY}))  # ... left this stale
-    clock = VesselClock(db_path=str(ledger))
+    (tmp_path / "session_last.json").write_text(json.dumps({"shutdown_time_utc": B0 - 4 * DAY}))  # ... left this stale
+    clock = VesselClock(db_path=str(ledger), wall_fn=wall)
+    _freeze_tracker_time(monkeypatch, wall)
     em = EpisodicMemory(db_path=str(tmp_path / "episodic.db"), relevance_threshold=0.0, eviction_disposition="archive")
     monkeypatch.setenv("PROBOS_SKIP_EPISODIC_MIGRATIONS", "1")
     config = SystemConfig()
     for section in (
         config.self_mod, config.knowledge, config.records, config.orientation,
-        config.social_verification, config.consultation, config.expertise,
+        config.social_verification, config.consultation, config.expertise, config.archive,
     ):
         section.enabled = False
     config.dreaming.activation_enabled = True
@@ -445,9 +521,8 @@ async def test_phase_four_starts_the_runtime_clock_and_hands_it_to_the_tracker(
         )
         assert result.lifecycle_state == "stasis_recovery"
         assert clock.boot_stasis is not None and clock.boot_stasis.source == "heartbeat"
-        assert result.stasis_duration == pytest.approx(2 * DAY, abs=120.0)  # not the stale record's 4 days
-        cutoff = result.activation_tracker.age_cutoff(HOUR)
-        assert cutoff == pytest.approx(now - 2 * DAY - HOUR, abs=120.0)  # the tracker reads the started clock
+        assert result.stasis_duration == 2 * DAY  # not the stale record's 4 days
+        assert result.activation_tracker.age_cutoff(HOUR) == B0 - 2 * DAY - HOUR  # the tracker reads the started clock
     finally:
         if result is not None and result.activation_tracker is not None:
             await result.activation_tracker.stop()

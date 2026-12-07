@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import logging
+import math
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
@@ -59,6 +60,14 @@ CREATE TABLE IF NOT EXISTS vessel_alive (
     last_alive_wall REAL NOT NULL
 );
 """
+
+
+def _finite(value: float | None) -> float | None:
+    """``value`` as a float, or None when it is missing or not finite: no ledger value is ever NaN or infinite."""
+    if value is None:
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 @dataclass(frozen=True)
@@ -160,19 +169,24 @@ class VesselClock:
         The stasis runs from the later of the persisted last-alive mark and
         ``previous_shutdown_wall`` to now, never from before the end of the last recorded
         stasis. With neither mark (a first boot), or with a start at or after now (the
-        wall clock moved back), nothing is recorded. A second call returns the first
-        call's result. A database failure propagates; the caller decides how to degrade.
+        wall clock moved back), nothing is recorded. A non-finite mark is ignored and a
+        non-finite wall time raises ``ValueError``, so no ledger value is ever NaN or infinite.
+        A second call returns the first call's result. A database failure propagates; the
+        caller decides how to degrade.
         """
         if self._started:
             return self._boot_stasis
         self._started = True
+        now = _finite(self._wall_fn())
+        if now is None:
+            raise ValueError("BF-1018: the wall clock returned a non-finite time")
+        previous_shutdown_wall = _finite(previous_shutdown_wall)  # a corrupt record never reaches the ledger
         last_alive: float | None = None
         if self._db_path:
             self._db = await self._connection_factory.connect(self._db_path)
             await self._db.executescript(_SCHEMA)
             await self._db.commit()
-            last_alive = await self._load()
-        now = float(self._wall_fn())
+            last_alive = _finite(await self._load())
         marks = [
             (float(mark), source)
             for mark, source in ((last_alive, "heartbeat"), (previous_shutdown_wall, "session_record"))
@@ -221,9 +235,11 @@ class VesselClock:
             except asyncio.CancelledError:
                 pass
         if self._db is not None:
-            await self._write_mark()
-            db, self._db = self._db, None
-            await db.close()
+            try:
+                await self._write_mark()
+            finally:
+                db, self._db = self._db, None  # a cancelled stop() (the shutdown bound) still closes the handle
+                await db.close()
 
     async def _load(self) -> float | None:
         """Read the recorded stasis intervals and the last-alive mark."""
@@ -261,8 +277,11 @@ class VesselClock:
         if self._db is None:
             return
         try:
+            mark = _finite(self._wall_fn())
+            if mark is None:
+                raise ValueError("the wall clock returned a non-finite time")
             await self._db.execute(
-                "UPDATE vessel_alive SET last_alive_wall = ? WHERE id = 1", (float(self._wall_fn()),),
+                "UPDATE vessel_alive SET last_alive_wall = ? WHERE id = 1", (mark,),
             )
             await self._db.commit()
         except Exception:

@@ -652,7 +652,8 @@ async def init_cognitive_services(
             logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(stasis_duration))
     except Exception:
         logger.warning(
-            "BF-1018: vessel clock failed to start; memory ages are wall-clock time until the next boot",
+            "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "
+            "which may be partly wall-clock, until the next boot",
             exc_info=True,
         )
 
