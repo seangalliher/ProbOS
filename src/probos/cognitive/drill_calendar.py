@@ -106,7 +106,8 @@ class DrillCalendar:
         for drill_id, entry in drills.items():
             self._drills[drill_id] = entry
             head, _, number = drill_id.rpartition("-")
-            if head == "drill" and number.isdigit():
+            # AD-628i S2: ASCII digits only; str.isdigit() is also True for characters int() refuses (a superscript two).
+            if head == "drill" and number.isascii() and number.isdigit():
                 self._next_id = max(self._next_id, int(number))
         self._loaded = True
         self.confirmed_intact_at = self._wall_fn()
@@ -210,6 +211,10 @@ class DrillCalendar:
 
     def list_drills_for_agent(self, agent_id: str) -> list[DrillEntry]:
         return [e for e in self._drills.values() if e.agent_id == agent_id]
+
+    def drills(self) -> list[DrillEntry]:
+        """AD-628i S2: every drill, in the order it was first scheduled or loaded."""
+        return list(self._drills.values())
 
     def _record(self, entry: DrillEntry, actor: str) -> None:
         """Queue one change-record row holding ``entry`` as it is now, only when ``persistence`` is ``"intact"``."""

@@ -3787,6 +3787,21 @@ class ProbOSRuntime:
             router=self.ward_room_router,
         )
 
+        # AD-628i S2 (#1928): the periodic due-drill check, after finalization has attached the Ward Room's
+        # dispatcher that carries its mention to the Training Officer. None when there is no drill calendar or its
+        # start raised (logged); shutdown() stops it before the Ward Room and the calendar's store.
+        from probos.cognitive.drill_due_checker import start_drill_due_checker
+
+        self.drill_due_checker = await start_drill_due_checker(
+            self.drill_calendar,
+            store=self.drill_calendar_store,
+            clock=self.vessel_clock,
+            ward_room=self.ward_room,
+            callsign_registry=self.callsign_registry,
+        )
+        if self.drill_due_checker is not None and self.readiness_reporter is not None:
+            self.readiness_reporter.attach_drill_check(self.drill_due_checker)
+
         # BF-906: every crew member must now hold an ACM lifecycle record and a
         # commissioning; a breach is an ERROR naming the agents, never silent.
         await report_crew_invariant(runtime=self)

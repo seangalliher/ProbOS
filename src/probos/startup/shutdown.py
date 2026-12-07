@@ -1801,6 +1801,14 @@ async def shutdown(
             logger.warning("BF-1009: records_history_watch.stop() failed", exc_info=True)
         runtime.records_history_watch = None
 
+    # AD-628i S2 (#1928): stop the drill due check before the Ward Room it posts to and the store it writes. A
+    # pass in progress is cancelled; a drill it was executing stays scheduled.
+    _drill_due_checker = getattr(runtime, "drill_due_checker", None)
+    if _drill_due_checker is not None:
+        with steps("drill due checker stop", _drill_due_checker):
+            await _drill_due_checker.stop()
+        runtime.drill_due_checker = None
+
     # AD-1270 (#1324): stop the working-memory cognition cycle before working memory is frozen below.
     await _stop_working_memory_cognition(runtime)
 

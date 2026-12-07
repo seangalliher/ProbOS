@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from probos.skill_framework import ProficiencyLevel
 
 if TYPE_CHECKING:
+    from probos.cognitive.drill_due_checker import DrillDueChecker, DrillPass
     from probos.cognitive.skill_readiness import AgentSkillReadinessService
 
 
@@ -39,6 +40,8 @@ class ShipReadinessReport:
     departments: list[DepartmentReadinessReport] = field(default_factory=list)
     composite_score: float = 0.0
     c_rating: CRating = "C4"
+    # AD-628i S2: the drill due check's last pass; None when no check is attached or it has made no pass.
+    drill_check: DrillPass | None = None
 
 
 def _to_c_rating(score: float) -> CRating:
@@ -66,6 +69,11 @@ class ReadinessReporter:
         self._ontology = ontology
         self._registry = agent_registry
         self._skill_registry = skill_registry
+        self._drill_check: DrillDueChecker | None = None
+
+    def attach_drill_check(self, drill_check: DrillDueChecker) -> None:
+        """AD-628i S2: from now on ``compute_ship_readiness`` reports ``drill_check.last_pass``."""
+        self._drill_check = drill_check
 
     def _expected_skill_count_for_department(self, department: str) -> int:
         """Heuristic floor for expected skill coverage.
@@ -197,4 +205,5 @@ class ReadinessReporter:
             departments=reports,
             composite_score=composite,
             c_rating=c_rating,
+            drill_check=None if self._drill_check is None else self._drill_check.last_pass,
         )

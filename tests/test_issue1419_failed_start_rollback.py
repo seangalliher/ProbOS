@@ -1179,6 +1179,7 @@ _STOPPED_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("initiative", "initiative engine stop"),
     ("proactive_loop", "proactive loop stop"),
     ("watch_manager", "watch manager stop"),
+    ("drill_due_checker", "drill due checker stop"),  # AD-628i S2: before the Ward Room it posts to and the store
     ("persistent_task_store", "persistent task store stop"),
     ("agent_work_runner", "agent work runner stop"),  # AD-1347 S3: before the store its runs write
     ("work_item_store", "workforce store stop"),
