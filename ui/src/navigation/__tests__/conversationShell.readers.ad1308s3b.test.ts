@@ -76,7 +76,8 @@ describe('installConversationShellReaders', () => {
     const events = makeTarget();
     const present = vi.fn<DestinationPresenter>(() => 'opened');
     const stop = installConversationShellReaders({
-      target: events.target, location: { hash: '#compact&view=crew&agent=a1' }, store: fakes.store, presenter: { deferred: () => present },
+      // AD-1308 S3d (P9): the readers also take the shell's currentness.
+      target: events.target, location: { hash: '#compact&view=crew&agent=a1' }, store: fakes.store, presenter: { deferred: () => present, current: () => () => true },
     });
     expect(present).not.toHaveBeenCalled();
     expect(fakes.subscribe).toHaveBeenCalledTimes(1);
@@ -95,7 +96,7 @@ describe('installConversationShellReaders', () => {
     const ready = makeFakes(['a1']);
     const readyPresent = vi.fn<DestinationPresenter>(() => 'opened');
     installConversationShellReaders({
-      target: makeTarget().target, location: { hash: '#compact&view=crew&agent=a1' }, store: ready.store, presenter: { deferred: () => readyPresent },
+      target: makeTarget().target, location: { hash: '#compact&view=crew&agent=a1' }, store: ready.store, presenter: { deferred: () => readyPresent, current: () => () => true },
     })();
     expect(readyPresent).toHaveBeenCalledTimes(1);
   });
@@ -106,7 +107,7 @@ describe('installConversationShellReaders', () => {
     const location = { hash: '#compact&view=crew&agent=a1' };
     const first = deferred<DestinationOutcome>();
     const present = vi.fn<DestinationPresenter>((ref) => (ref.kind === 'crew' && ref.agentId === 'a1' ? first.promise : 'opened'));
-    const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present } });
+    const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present, current: () => () => true } });
 
     expect(present).toHaveBeenCalledTimes(1);
     const firstSignal = present.mock.calls[0][1];
@@ -130,7 +131,7 @@ describe('installConversationShellReaders', () => {
       const events = makeTarget();
       const location = { hash };
       const present = vi.fn<DestinationPresenter>(() => 'opened');
-      const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present } });
+      const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present, current: () => () => true } });
 
       // At boot, and again on a hashchange to the same kind of hash.
       location.hash = hash === '' ? '#compact&view=system' : hash;
@@ -160,7 +161,7 @@ describe('installConversationShellReaders', () => {
         const hash = '#compact&view=crew&agent=ghost';
         const location = { hash };
         const present = vi.fn<DestinationPresenter>(() => (asPromise ? Promise.resolve(outcome) : outcome));
-        const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present } });
+        const stop = installConversationShellReaders({ target: events.target, location, store: fakes.store, presenter: { deferred: () => present, current: () => () => true } });
         // The probe's premise: the outcome was decided, so the silence below is not an idle run.
         expect(present, `${outcome} ${asPromise}`).toHaveBeenCalledTimes(1);
         await settle();
@@ -185,7 +186,7 @@ describe('installConversationShellReaders', () => {
     const answer = deferred<DestinationOutcome>();
     const present = vi.fn<DestinationPresenter>(() => answer.promise);
     const stop = installConversationShellReaders({
-      target: events.target, location: { hash: '#compact&view=crew&agent=a1' }, store: fakes.store, presenter: { deferred: () => present },
+      target: events.target, location: { hash: '#compact&view=crew&agent=a1' }, store: fakes.store, presenter: { deferred: () => present, current: () => () => true },
     });
     const signal = present.mock.calls[0][1];
     expect(signal?.aborted).toBe(false);
@@ -205,7 +206,7 @@ describe('installConversationShellReaders', () => {
     const waiting = makeFakes();
     const waitingPresent = vi.fn<DestinationPresenter>(() => 'opened');
     const stopWaiting = installConversationShellReaders({
-      target: makeTarget().target, location: { hash: '#compact&view=crew&agent=a1' }, store: waiting.store, presenter: { deferred: () => waitingPresent },
+      target: makeTarget().target, location: { hash: '#compact&view=crew&agent=a1' }, store: waiting.store, presenter: { deferred: () => waitingPresent, current: () => () => true },
     });
     expect(waiting.listeners.size).toBe(1);
     stopWaiting();
@@ -246,7 +247,8 @@ describe('installConversationShellReaders', () => {
     const presenter = createShellPresenter({ store: fakes.store, select, getOrCreateAgentThread: read });
     // What each application's presenter answered: it tells a link that was dropped from one that never ran.
     const answers: Array<DestinationOutcome | Promise<DestinationOutcome>> = [];
-    const recording: Pick<ShellPresenter, 'deferred'> = {
+    const recording: Pick<ShellPresenter, 'deferred' | 'current'> = {
+      current: presenter.current,
       deferred: () => {
         const inner = presenter.deferred();
         return (ref, signal) => {

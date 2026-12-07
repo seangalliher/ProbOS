@@ -4,11 +4,13 @@
  * management-surface target and dispatches it to the EXISTING Zustand store
  * actions. It renders AD-840 surfaces (Agents · Skills · Settings · Ward Room ·
  * Work · System) via the store idioms confirmed at HEAD — it rebuilds NOTHING.
+ * The Ward Room goes through the destination model (AD-1308 S3d).
  *
  * Default-OFF: with no `view` param the reader is a no-op and boot is
  * byte-identical. The store handles are INJECTED (never imported-and-called at
  * module top level) so tests pass trivial fakes — no React, no jsdom.
  */
+import { openDestination } from './navigation/destinations';
 
 // Type-only references to the real store hooks. `typeof import(...)` is fully
 // erased at compile time: it pulls NO runtime import of the stores into this
@@ -77,7 +79,7 @@ export function dispatchViewTarget(target: ViewTarget, deps: DeepLinkDeps): void
       void deps.store.getState().openCrewManifest();
       return;
     case 'wardroom':
-      void deps.store.getState().openWardRoom();
+      openDestination({ kind: 'wardroom' }, { store: deps.store });
       return;
     case 'settings':
       void deps.settings.getState().openSettings();

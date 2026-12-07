@@ -21,7 +21,7 @@ import { RESOURCE_TIMEOUT_MS } from '../../utils/resourceState';
 import type { AvatarDSLDict } from '../../store/types';
 import { useOverlayLifecycle } from '../ui/overlay';
 import { roomMeetingActive, roomKeyOf, CONVERSATIONS_LAUNCHER_ID } from '../../navigation/host';
-import { buildCrewRoomLink, crewRoomIdOf } from '../../navigation/roomUrl';
+import { buildRoomLink, roomAddressOf } from '../../navigation/roomUrl';
 import { copyText } from '../ui/clipboard';
 import { IconButton } from '../ui/IconButton';
 import { Button } from '../ui/Button';
@@ -403,9 +403,9 @@ export function AgentProfilePanel() {
     linkTimerRef.current = null;
     setLinkState(null);
   }, [roomKey]);
-  // The link is the one gate, and it is the address sync's own test: null for any room with a thread override (a group, a task room) and for an id the address cannot carry.
-  const linkId = crewRoomIdOf({ activeProfileAgent, activeProfileThreadId });
-  const roomLink = linkId === null ? null : buildCrewRoomLink(window.location, linkId);
+  // Every open room has a link: a 1:1 without an override by its agent, any other room by its thread (S3d-D6).
+  const address = roomAddressOf({ activeProfileAgent, activeProfileThreadId });
+  const roomLink = address === null ? null : buildRoomLink(window.location, address);
   const linkShown = linkState?.roomKey === roomKey;
   const manualLinkShown = linkShown && linkState?.kind === 'manual';
   useEffect(() => {
