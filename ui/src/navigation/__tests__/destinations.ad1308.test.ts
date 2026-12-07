@@ -87,7 +87,8 @@ describe('openDestination', () => {
     expect(fakes.openGroupChatThread).toHaveBeenCalledWith('ghost', 't1');
   });
 
-  it('no destination calls openWardRoom or any other action', () => {
+  // AD-1308 S3d (P5): retitled, assertions unchanged. The wardroom kind now calls openWardRoom (wardroomDestination.ad1308s3d.test.ts, 6.6-1); crew and room still never do.
+  it('neither crew nor room calls openWardRoom or any other action', () => {
     const fakes = makeFakes(['a1']);
     openDestination({ kind: 'crew', agentId: 'a1' }, fakes.deps);
     expect(fakes.openGroupChatThread).not.toHaveBeenCalled();

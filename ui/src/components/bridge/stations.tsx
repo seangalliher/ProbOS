@@ -8,6 +8,7 @@ import { useStore } from '../../store/useStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useWorkItemScopes } from '../../store/workItemReconciliation';
 import { formatWorkItemCount, summarizeWorkItems } from '../../store/workItemSummary';
+import { navigate } from '../../navigation/navigate';
 import { BridgeSystem, BridgeThreads } from './BridgeSystem';
 import { BridgeKanban } from './BridgeKanban';
 import { BridgeCommunications } from './BridgeCommunications';
@@ -92,13 +93,14 @@ export function buildBridgeStations(ctx: {
       accent: m.communications.accent,
       defaultOpen: false,
       count: ctx.dmChannelCount,
-      // AD-1202 1a (UX-13): the header Expand goes through the same public
-      // initializer as the Ward Room action below (fetch channels when empty,
-      // select the first, refresh unread). It keeps resetting the view to the
-      // channel list, which openWardRoom alone does not do.
+      // AD-1202 1a (UX-13): the header Expand opens the Ward Room the same way
+      // as the Ward Room action below, through `navigate`, the Ward Room's one
+      // entry (AD-1308 S3d): fetch channels when empty, select the first,
+      // refresh unread. It keeps resetting the view to the channel list, which
+      // opening the Ward Room alone does not do.
       onExpand: () => {
         useStore.getState().setWardRoomView('channels');
-        void useStore.getState().openWardRoom();
+        navigate({ kind: 'wardroom' });
       },
       body: () => (
         <div style={{ marginBottom: 8 }}>
@@ -109,7 +111,7 @@ export function buildBridgeStations(ctx: {
       actions: [
         // The Ward Room launch carries the live unread badge the header Expand cannot.
         { id: 'ward-room-action', label: 'Ward Room', count: ctx.totalUnread,
-          onInvoke: () => { void useStore.getState().openWardRoom(); } },
+          onInvoke: () => { navigate({ kind: 'wardroom' }); } },
         { id: 'chats-toggle', label: 'Chats',
           onInvoke: () => useStore.getState().openChats() },
       ],

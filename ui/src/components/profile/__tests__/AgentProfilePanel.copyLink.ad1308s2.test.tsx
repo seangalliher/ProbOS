@@ -269,13 +269,14 @@ describe('Copy link', () => {
     expect(screen.queryByText('Press Ctrl+C to copy')).toBeNull();
   });
 
-  it('6.6-4 a group room has no Copy link control', () => {
+  // AD-1308 S3d (P1, S3d-D6, F63): every open room has a link, so a group room has the control too; 6.5-1 of AgentProfilePanel.roomLink.ad1308s3d.test.tsx pins the link itself.
+  it('6.6-4 a group room has a Copy link control (S3d)', () => {
     const thread: AD791aChatThreadView = {
       id: 'g1', title: '', participants: ['captain', ALPHA, BETA], created_at: 0, last_active_at: 0, metadata: {},
     };
     useStore.setState({ chatThreads: new Map([['g1', thread]]) });
     render(<AgentProfilePanel />);
-    // The same host as a 1:1 room has the control, so the group room's absence is the thread's doing.
+    // The same host as a 1:1 room has the control; the group room has one of its own.
     openRoom({ kind: 'crew', agentId: ALPHA });
     expect(copyLinkButton()).not.toBeNull();
     act(() => { useStore.getState().closeAgentProfile(); });
@@ -283,7 +284,7 @@ describe('Copy link', () => {
 
     openRoom({ kind: 'room', hostId: ALPHA, threadId: 'g1' });
     expect(screen.getByTestId('group-surface-title')).toHaveTextContent('Alpha, Beta');
-    expect(copyLinkButton()).toBeNull();
+    expect(copyLinkButton()).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Close profile' })).toBeInTheDocument();
   });
 
@@ -314,13 +315,15 @@ describe('Copy link', () => {
     openRoom({ kind: 'room', hostId: ALPHA, threadId: 'g1' });
     expect(useStore.getState().activeProfileAgent).toBe(ALPHA);
     expect(screen.getByTestId('group-surface-title')).toHaveTextContent('Alpha, Beta');
-    expect(copyLinkButton()).toBeNull();
+    // AD-1308 S3d (P2, S3d-D6): the field belongs to the 1:1 and goes with it; the group room has its own Copy link control now.
+    expect(copyLinkButton()).not.toBeNull();
     expect(roomLinkField()).toBeNull();
     // The field was the focused element; with its row gone in the same commit, the group room's composer takes the focus.
     expect(screen.getByPlaceholderText('Message...')).toHaveFocus();
   });
 
-  it('6.6-8 a task room (one crew participant, task_id set) opened through navigate({ kind: \'room\', hostId, threadId }) has no Copy link; the same agent opened without an override has one', () => {
+  // AD-1308 S3d (P3, S3d-D6): every open room has a link, so a task room has the control too; 6.5-2 of AgentProfilePanel.roomLink.ad1308s3d.test.tsx pins its form.
+  it('6.6-8 a task room (one crew participant, task_id set) opened through navigate({ kind: \'room\', hostId, threadId }) has a Copy link to its thread; the same agent opened without an override has one', () => {
     const task: AD791aChatThreadView = {
       id: 'task1', title: '', participants: ['captain', ALPHA], created_at: 0, last_active_at: 0, metadata: {}, task_id: 'job-1',
     };
@@ -332,7 +335,7 @@ describe('Copy link', () => {
     expect(useStore.getState().activeProfileThreadId).toBe('task1');
     expect(screen.getByRole('region', { name: 'Alpha' })).toBeInTheDocument();
     expect(screen.queryByTestId('group-surface-title')).toBeNull();
-    expect(copyLinkButton()).toBeNull();
+    expect(copyLinkButton()).not.toBeNull();
 
     openRoom({ kind: 'crew', agentId: ALPHA });
     expect(useStore.getState().activeProfileThreadId).toBeNull();
