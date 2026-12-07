@@ -14,10 +14,12 @@ import importlib.util
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import struct
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -495,13 +497,18 @@ def _record_naming(data_dir: Path, sha: str) -> Path:
     return records.resolve()
 
 
-def _refusing_scandir(refused: Path) -> object:
+def _refusing_scandir(refused: Path) -> Callable[[int | str | os.PathLike[str]], object]:
     """``os.scandir`` refusing to list ``refused`` as the OS refuses a directory the user may
-    not read. Portable: no permission is changed, and every other directory lists."""
+    not read. Portable: no permission is changed, and every other directory lists. A file
+    descriptor (an ``int``: ``shutil.rmtree`` lists through one on Linux, also in a teardown
+    that runs while this fake is installed) names no path and goes to the real ``os.scandir``
+    untouched (BF-1044)."""
     real_scandir = os.scandir
     target = os.path.normcase(str(refused))
 
-    def scandir(path: str | os.PathLike[str] = ".") -> object:
+    def scandir(path: int | str | os.PathLike[str] = ".") -> object:
+        if isinstance(path, int):
+            return real_scandir(path)
         if os.path.normcase(os.fspath(path)) == target:
             raise PermissionError(13, "Access is denied", os.fspath(path))
         return real_scandir(path)
@@ -577,6 +584,53 @@ def test_a_store_directory_that_cannot_be_listed_stops_the_inventory(
     with pytest.raises(PermissionError):
         tool.main(["--data-dir", str(data_dir)])
     assert capsys.readouterr().out == ""
+
+
+def test_the_refusing_scandir_hands_a_file_descriptor_to_the_real_scandir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BF-1044 (#2081), every host: ``_refusing_scandir`` binds ``os.scandir`` when it is built.
+    Here that is a recorder, installed only while the fake is built, so no descriptor is opened
+    and nothing else meets the recorder. An int reaches it untouched; the refused directory
+    still raises, and another path still lists."""
+    received: list[object] = []
+    listing = object()
+
+    def recorder(path: object = ".") -> object:
+        received.append(path)
+        return listing
+
+    refused = tmp_path.resolve()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", recorder)
+        fake = _refusing_scandir(refused)
+
+    assert fake(7) is listing
+    other = str(refused / "other")
+    assert fake(other) is listing
+    with pytest.raises(PermissionError):
+        fake(str(refused))
+    assert received == [7, other]
+
+
+def test_rmtree_runs_while_the_refusing_scandir_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BF-1044 (#2081): ``shutil.rmtree`` removes a tree while the fake is installed, as the
+    BF-326 janitor's teardown does. On Linux rmtree lists through ``os.scandir(fd)``, so this
+    test tells the two apart there; on Windows rmtree lists by path and it passes either way."""
+    doomed = tmp_path / "doomed"
+    (doomed / "inner").mkdir(parents=True)
+    (doomed / "inner" / "note.txt").write_bytes(b"x")
+    refused = tmp_path / "refused"
+    refused.mkdir()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", _refusing_scandir(refused.resolve()))
+        shutil.rmtree(doomed)
+
+    assert not doomed.exists()
+    assert refused.is_dir()
 
 
 def _link_directory(link: Path, target: Path) -> None:
