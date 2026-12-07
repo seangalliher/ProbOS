@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2081 -- BF-1044: test fakes of os.scandir accept a file descriptor (2026-12-07, #2081)
+
+- *Scope.* `tests/test_bf918_tts_retention.py` (`_refusing_scandir`, T1, T2) and `tests/test_ad1391_map_capture.py` (`_scandir_failing_in_sub`, `_scandir_recording_below`, T3, T4). Contract `prompts/bf-1044-scandir-fake-fd.md`.
+- *D1.* The scope is the fakes on the global os, installed until teardown, that reject an int; the rest are judged safe by reach in the contract's table.
+- *D2.* An int goes to the real function first and untouched: never refused, recorded or wrapped.
+- *D5.* Fakes scoped to a with-block or a module's os attribute are unchanged; the two tracers keep failing loudly on an unexpected call.
+- *Rejected.* Changing all ten int-rejecting fakes; a shared helper module; narrowing scope with monkeypatch.context() alone.
+- *Reversal.* Revert the commit.
+
 ### #1909 S4 -- BF-1017: Bridge Alert state persists across a restart (2026-12-07, #1909)
 
 - *Scope.* New `src/probos/bridge_alert_state.py` (version 1 document; `encode`, `decode`, `load`, `save`). `bridge_alerts.py`: `state_path`, `wall_clock`, `state_write_interval`; `save_state`; writes at the four AD-580 mutators, after `record_divergence_post` gets a string, and throttled at `_should_emit`. `startup/communication.py` passes `data_dir / "bridge_alert_state.json"`; `startup/shutdown.py` calls `save_state` after the proactive loop stops, outside a rollback, when the service has the method. `__main__.py`: `RESET_TIERS[3]` lists the file. Contract `prompts/bf-1017-s4-alert-persistence.md`.

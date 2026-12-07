@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1044 (2026-12-07), #2081 -- open: three test fakes of os.scandir hand a file descriptor to the real function.**
+- **The change.** `_refusing_scandir` (tests/test_bf918_tts_retention.py) and the two ad1391 fakes, now `_scandir_failing_in_sub` and `_scandir_recording_below` (tests/test_ad1391_map_capture.py), pass an int straight to the real os.scandir before any path rule.
+- **Why.** On Linux shutil.rmtree lists through os.scandir(fd); the BF-326 janitor's teardown rmtree ran while the BF-918 fake was installed and raised TypeError (PR #2063, CI run 47565326188).
+- **Unchanged.** No src/ file; the other 19 os.scandir fakes in tests/ (each judged in the contract's table); every existing assertion.
+- **Tests.** Four new: three on every host with a recorder, one rmtree test that tells pass from fail on Linux.
+- **Next.** Stays open on #2081 until Linux CI has run the change. Contract `prompts/bf-1044-scandir-fake-fd.md`.
+
 **BF-1017 S4 (2026-12-07), #1909 -- open, slice 4 of 4: Bridge Alert suppression and standing divergence advisories persist across a restart.**
 - **The change.** New `src/probos/bridge_alert_state.py` writes and reads `data_dir/bridge_alert_state.json` (version 1, wall-clock times). `BridgeAlertService` loads it at construction, writes at `dismiss_alert`, `resolve_alert`, `mute_alert` and `unmute_alert`, after `record_divergence_post` gets a string, and from `_should_emit` at most once per 60 s for keys marked done or standing. `init_communication` passes the path; `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback, when the service has that method (a vessel booted before this slice has none). A write drops standing records whose last detection is at least `divergence_standing_period` old. `probos reset --full` (tier 3) deletes the file with `ward_room.db`; tiers 1 and 2 keep it.
 - **Unchanged.** The decisions of `_should_emit`, `_is_suppressed`, `raise_reason` and `post_bridge_alert`.
