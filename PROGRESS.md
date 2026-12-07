@@ -1,5 +1,20 @@
 # ProbOS Progress
 
+**BF-1045 (2026-12-06), #2087 -- open: the test map capture runs its passes under the wrapper's interpreter, python.exe by default, without a window.**
+- **The change.** `select_tests.capture_command` puts the `python` it is given, else `console_interpreter(sys.executable)` (python.exe beside a pythonw.exe), first in pytest's argv. `run_capture_pass` starts the supervisor under `console_interpreter` of the base interpreter, with CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP on Windows. `nightly_gate.main` hands `NightOptions.python` to `default_map_hook`, `CaptureHook` and `capture_map`.
+- **Why.** Under the task, the passes ran under pythonw.exe, so pass 2's `test_an_installed_hook_records_its_start_opens_and_spawns` recorded the spawn `pythonw` and failed (night 2026-12-06).
+- **Unchanged.** Under python.exe, with no `python` given, both argv lists are as before. The audit hook, the spawn rule (S2b D15), the Job object, the POSIX branch, the CLI `--capture-map`.
+- **Tests.** `tests/test_ad1391_map_capture.py` (nine new, two changed knowingly) and `tests/test_ad1391_nightly_gate.py` (one new).
+- **Next.** The next scheduled night's map outcome, recorded on #1968. Night 1's PermissionError: a test-side race on the TEMP volume, repaired as BF-1046 (#2088) in the same batch. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
+
+**BF-1046 (2026-12-06), #2088 -- open: the concurrent-probe test treats a release file it cannot open yet as not released yet.**
+- **The change.** In `tests/test_ad1328_s1_shell_oracle.py` the `_RELEASED_PROBE` child calls open() in one loop: FileNotFoundError and PermissionError read as not released yet; after a PermissionError the child exits, with the error on stderr, once `_RELEASE_READ_S` (5 s) has passed since its first one; its `wait_s` deadline is unchanged. `_released_probe_command` builds the child's argv.
+- **Why.** On night 1 (2026-12-05) capture pass 1 failed this test: a probe's single open() of the just-published release file raised PermissionError [Errno 13] (TEMP on C:), and the night recorded no map.
+- **Unchanged.** `_publish`, `_abandon`, the test's assertions, probe and round counts, timeouts; no production code.
+- **Tests.** Three new: two Windows-only (a briefly unreadable release, one that stays unreadable), one on every host (a release that never appears). Each carries `process_timing`, so the nightly runs them in its serial pass.
+- **Evidence.** P1 before 31 failed opens in 32,000, after 0 failed opens in 32,000 (2,237 sharing violations absorbed by the retry); P2 control 0 of 8 runs failed (the sitting did not reproduce night 1), proof 0 of 20.
+- **Next.** The next scheduled night's map, recorded on #1968, #2087 and #2088. Contract `prompts/bf-1046-released-probe-sharing-violation.md`.
+
 **AD-1308 slice 3d (2026-12-06), #1363 -- rooms by identity; UI only.**
 - **Every open room has a link, and the address names it.** A group room, a task room and a 1:1 opened from Conversations show the Copy link control in the quarters' title bar, and the address bar follows the room (`#view=room&thread=<id>`), so a reload or a pasted link reopens it (F29, F63). A 1:1 without a thread override keeps its crew link, and closing a room removes its link from the address.
 - **A room link is checked before it opens.** At boot and on each typed address the app asks the server for the thread: a room the server has opens; a room it does not have (404), or a thread with no crew member aboard to host it, opens nothing and the room part leaves the address; an unreachable server opens nothing and keeps the link, so a reload tries again. Compact and Mobile read the same link after the same check and write nothing. Empty or out-of-domain ids are refused in both (F65). A link whose read a newer pick or a navigation has overtaken opens nothing.

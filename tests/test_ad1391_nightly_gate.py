@@ -822,6 +822,23 @@ def test_the_wrapper_runs_under_the_console_interpreter(tmp_path: Path) -> None:
     assert ng.default_python(str(scripts / "python.exe")) == scripts / "python.exe"
 
 
+def test_the_run_stage_hands_its_python_to_the_map_hook(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BF-1045: without a hook, the run stage builds the map hook with the wrapper's interpreter."""
+    given: list[Any] = []
+
+    def hook_for(python: Any) -> RecordingHook:
+        given.append(python)
+        return RecordingHook()
+
+    monkeypatch.setattr(ng, "default_map_hook", hook_for)
+
+    code = ng.main(_main_args(tmp_path), runner=FakeRunner(gate, tmp_path, outcomes=["green"]), environ={})
+
+    assert code == ng.EXIT_RECORDED and given == [tmp_path / "python.exe"]
+
+
 # ---------------------------------------------------------------------------
 # What the script may read, import and print
 # ---------------------------------------------------------------------------
@@ -866,4 +883,4 @@ def test_the_nightly_imports_no_network_module_and_never_prints() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print"
     ]
-    assert printed == [], "pythonw.exe has no console: the nightly logs, it never prints"
+    assert printed == [], "pythonw.exe may have no console: the nightly logs, it never prints"

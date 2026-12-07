@@ -35,8 +35,10 @@ hand. The bisect never changes the night's record or the stage's exit code.
 The processes the nightly spawns, its gate-lock probe, its clock and its sleep go through
 ``NightlyRunner``, and ``SystemRunner`` is the only implementation that spawns anything; the
 archive, the record, the nightly's lock files and the log are file operations under the state root.
-Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which has no
-console, so it never prints: it logs to ``<state root>/nightly-gate.log``.
+Nothing here pushes or writes to GitHub. The task runs it under ``pythonw.exe``, which may have
+no console, so it never prints: it logs to ``<state root>/nightly-gate.log``. The wrapper, and
+pytest in each pass of the test map capture, run under ``--python``, by default ``python.exe``
+beside it (``default_python``; BF-1045).
 """
 
 from __future__ import annotations
@@ -201,11 +203,13 @@ class NoMapHook:
         return ns.NOT_BUILT
 
 
-def default_map_hook() -> MapHook:
+def default_map_hook(python: Path | str | None = None) -> MapHook:
     """The hook the nightly calls: AD-1391 S2b's capture (``scripts/testmap_store.py``).
 
     It captures in this script's own checkout, which the launcher put on the night's commit,
     and refuses any other commit. Its outcomes are this module's ``MapOutcome`` class.
+    BF-1045: ``python`` is the interpreter the capture's passes run pytest under; the run stage
+    passes ``NightOptions.python``, the wrapper's. ``None`` leaves the capture's default.
     """
     store = _load("_nightly_gate_map_store", _SCRIPTS / "testmap_store.py")
     return store.CaptureHook(
@@ -213,6 +217,7 @@ def default_map_hook() -> MapHook:
         store=store.default_store(os.environ),
         outcome=ns.MapOutcome,
         lock_factory=_gate_module().GateLock,
+        python=python,
     )
 
 
@@ -323,7 +328,7 @@ class SystemRunner:
 def default_python(executable: str) -> Path:
     """The interpreter that runs the wrapper: ``python.exe`` beside ``pythonw.exe``.
 
-    ``pythonw.exe`` has no console, and the wrapper writes to its console, so the nightly runs
+    ``pythonw.exe`` may have no console, and the wrapper writes to its console, so the nightly runs
     the sibling ``python.exe`` with its output sent to a log file.
     """
     path = Path(executable)
@@ -1477,7 +1482,7 @@ def main(
         if args.stage == "bisect":
             return _bisect_stage(options, args, active)
         if args.stage == "run":
-            return _run_stage(options, active, hook or default_map_hook())
+            return _run_stage(options, active, hook or default_map_hook(options.python))
         return _launch_stage(options, args.repo, active)
     except Exception:  # propagate, logged: under pythonw.exe nothing else keeps the traceback
         LOG.exception("the %s stage failed unexpectedly", args.stage)

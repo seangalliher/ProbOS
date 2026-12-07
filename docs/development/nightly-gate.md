@@ -51,7 +51,7 @@ Test-Path D:\ProbOS\.venv\Scripts\pythonw.exe
 Test-Path D:\ProbOS\.venv\Scripts\python.exe
 ```
 
-All three `Test-Path` lines must print `True`. The task runs `pythonw.exe`; the gate itself runs under `python.exe` beside it.
+All three `Test-Path` lines must print `True`. The task runs `pythonw.exe`; the gate itself, and pytest in each pass of the test map capture, run under `python.exe` beside it, started without a console window (BF-1045).
 
 **2. Let the machine wake for it.** In Power Options, *Change advanced power settings*, *Sleep*, set *Allow wake timers* to *Enable* for the power source the machine is on at night. Without it the task waits for the next wake (see below).
 
