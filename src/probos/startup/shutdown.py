@@ -2033,6 +2033,15 @@ async def shutdown(
             await _activation_tracker.stop()
         runtime._activation_tracker = None
 
+    # BF-1018: stop the vessel clock: the heartbeat ends and a final last-alive mark is written.
+    # The runtime drops its reference, as for every component; a consumer that holds the clock
+    # keeps converting from the intervals in memory.
+    _vessel_clock = getattr(runtime, "vessel_clock", None)
+    if _vessel_clock is not None:
+        with steps("vessel clock stop", _vessel_clock):
+            await _vessel_clock.stop()
+        runtime.vessel_clock = None
+
     # Stop Cognitive Skill Catalog (AD-596a)
     if runtime.cognitive_skill_catalog:
         with steps("cognitive skill catalog stop", runtime.cognitive_skill_catalog):

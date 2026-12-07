@@ -60,6 +60,7 @@ DECLARATION_MODULES: tuple[str, ...] = (
     "probos.cognitive.storage_declarations",
     "probos.execution.storage_declarations",
     "probos.security.storage_declarations",
+    "probos.substrate.storage_declarations",
     "probos.threads.storage_declarations",
     "probos.tools.storage_declarations",
     "probos.ward_room.storage_declarations",

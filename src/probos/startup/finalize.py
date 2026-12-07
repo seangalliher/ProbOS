@@ -6772,6 +6772,7 @@ async def finalize_startup(
                     restored_wm = AgentWorkingMemory.from_dict(
                         state,
                         stale_threshold_seconds=stale_hours * 3600,
+                        clock=runtime.vessel_clock,  # BF-1018: a stasis does not age working memory
                     )
                     # Revalidate game engagements against live RecreationService
                     if hasattr(runtime, 'recreation_service') and runtime.recreation_service:

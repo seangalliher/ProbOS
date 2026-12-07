@@ -405,6 +405,9 @@ class TestDreamStep12:
         mock_em.get_stats = AsyncMock(return_value={"total": 0})
         mock_em.evict_by_ids = AsyncMock(return_value=0)
         mock_em.get_episode_ids_older_than = AsyncMock(return_value=[])
+        if tracker is not None:
+            # BF-1018: age_cutoff is synchronous; an AsyncMock child would hand Step 12 a coroutine.
+            tracker.age_cutoff = MagicMock(side_effect=lambda seconds: time.time() - seconds)
 
         from probos.cognitive.dreaming import DreamingEngine
 

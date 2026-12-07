@@ -176,6 +176,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     "src/probos/service_profile.py": System(SHIP, "service profiles"),
     "src/probos/skill_framework.py": System(SHIP, "skill records"),
     "src/probos/substrate/event_log.py": System(SHIP, "the event log"),
+    "src/probos/substrate/vessel_clock.py": System(SHIP, "the stasis ledger and the vessel's last-alive mark (BF-1018)"),
     "src/probos/tools/action_approvals.py": System(SHIP, "action approvals"),
     "src/probos/tools/permissions.py": System(SHIP, "tool permissions"),
     "src/probos/tools/work_permits.py": System(SHIP, "work permits"),

@@ -28,6 +28,7 @@ from probos.cognitive.salience_filter import BackgroundStream, SalienceFilter
 if TYPE_CHECKING:
     from probos.cognitive.memory_metabolism import MemoryMetabolism, MetabolismReport
     from probos.config import PinnedKnowledgeConfig
+    from probos.substrate.vessel_clock import VesselClock
 
 logger = logging.getLogger(__name__)
 
@@ -995,19 +996,25 @@ class AgentWorkingMemory:
         data: dict[str, Any],
         *,
         stale_threshold_seconds: float = 86400.0,  # 24 hours default
+        clock: VesselClock | None = None,
     ) -> AgentWorkingMemory:
         """Restore working memory from persisted state.
 
-        Prunes entries older than stale_threshold_seconds.
+        Prunes entries older than stale_threshold_seconds. BF-1018: with ``clock`` the age is
+        vessel-active time, so a stasis does not age an entry out; without one it is wall-clock
+        time, as before.
         Active engagements are restored but may need revalidation
         against live services (e.g., games that expired during stasis).
         """
         now = time.time()
         wm = cls()
 
+        def _age(timestamp: float) -> float:
+            return now - timestamp if clock is None else clock.active_elapsed(timestamp, now)
+
         def _restore_entries(entries: list[dict], target: deque) -> None:
             for raw in entries:
-                age = now - raw.get("timestamp", 0)
+                age = _age(raw.get("timestamp", 0))
                 if age < stale_threshold_seconds:
                     target.append(WorkingMemoryEntry(
                         content=raw["content"],
@@ -1025,7 +1032,7 @@ class AgentWorkingMemory:
         _restore_entries(data.get("recent_reasoning", []), wm._recent_reasoning)
 
         for raw_conclusion in data.get("conclusions", []):
-            age = now - raw_conclusion.get("timestamp", 0)
+            age = _age(raw_conclusion.get("timestamp", 0))
             if age < stale_threshold_seconds:
                 try:
                     wm._conclusions.append(ConclusionEntry(
@@ -1059,7 +1066,7 @@ class AgentWorkingMemory:
                 continue
             buffer.token_budget = buffer_data.get("token_budget", buffer.token_budget)
             for raw in buffer_data.get("entries", []):
-                age = now - raw.get("timestamp", 0)
+                age = _age(raw.get("timestamp", 0))
                 if age < stale_threshold_seconds:
                     buffer.append(WorkingMemoryEntry(
                         content=raw["content"],
