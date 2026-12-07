@@ -435,13 +435,13 @@ def test_hxi_dist_dir_is_the_repository_ui_dist() -> None:
 
 These B1 rows show that the new seam is absent on the base. The mutation table is the behavioural evidence: M1 and M2 together restore the base's matching exactly, and each is killed on Linux and on Windows. The issue's probe and the live HEAD responses are the base-behaviour evidence.
 
-Hosts: Linux CI shards have no `ui/dist`; the Captain's Windows host has one. No test reads the repository's `ui/dist`, so each result above is the same on both hosts.
+Hosts: Linux CI shards and a fresh git worktree have no `ui/dist`; the Captain's main checkout has a built one. No test reads the repository's `ui/dist`, so each result above is the same on every host; only the way M9 is killed differs (see its row).
 
 ## Mutation table
 
 | M | Edit that removes the change | Killed by |
 |---|---|---|
-| M1 | Drop `.replace("\\", "/")` | T8 (5 backslash rows), T9 row 1, every OS; also T3, T5 row 3 and T6 row 2 on Windows |
+| M1 | Drop `.replace("\\", "/")` | T8 (the 4 backslash rows that expect the immutable policy; the 2 that expect none stay green), T9 row 1, every OS; also T3, T5 row 3 and T6 row 2 on Windows |
 | M2 | Remove `"."` from `_HXI_ROOT_DOCUMENTS` | T1, T5 row 1, T6 row 1, T8 row `.`, T9 row 2 |
 | M3 | Remove `"index.html"` from `_HXI_ROOT_DOCUMENTS` | T2, T5 row 2, T8 rows `index.html` and `INDEX.HTML` |
 | M4 | Drop `.lower()` | T8 rows `INDEX.HTML` and `Assets/Index-...CSS` |
@@ -449,7 +449,7 @@ Hosts: Linux CI shards have no `ui/dist`; the Captain's Windows host has one. No
 | M6 | Status gate `== 200` only | T6 (both rows) |
 | M7a-d | Remove one of `.js` / `.css` / `.woff` / `.woff2` | T3 (that extension), T8 (that extension's row) |
 | M8 | Drop `served.startswith("assets/")` | T4 row `/sw.js`, T8 row `sw.js` |
-| M9 | `_ui_dist = HXI_DIST_DIR` (injection ignored) | T1-T7: CI serves the fallback or 404; Windows serves the real dist and the body assertions fail |
+| M9 | `_ui_dist = HXI_DIST_DIR` (injection ignored) | Which cases fail depends on whether the default dist is built, not on the OS. None built (the Linux shards, a fresh worktree): the fallback page or a 404 answers and all 17 cases of T1-T7 fail. Built (the Captain's main checkout): the real dist answers and 14 of the 17 fail: T1, T2, T4's `sw.js`, manifest and icon rows and T7 on a body; T3, T4's `.wasm` and `.ttf` rows, T5 row 3 and T6 row 2 on a 404 for the temporary dist's hashed file. T5 rows 1-2 and T6 row 1 assert status and header only and pass |
 | M10 | Mount with `html=False` | T1, T5 row 1, T6 row 1 (`/` is a directory: 404) |
 | M11 | Mount plain `StaticFiles` instead of `CacheAwareStaticFiles` | T1, T2, T3, T5, T6 |
 | M12 | Change `HXI_DIST_DIR` (e.g. one `.parent` fewer) | T10 |
@@ -474,7 +474,7 @@ How the set was enumerated:
 ## Diff Reviewer: properties to verify
 
 1. **Same served bytes.** `create_app(runtime)` with no `ui_dist` serves exactly what the base served: same directory, `html=True`, mount path `/`, name `hxi`, the fallback page when the dist is absent.
-2. **Only the header changes.** Only `Cache-Control` changes, and only on responses with status 200 or 304. No other header, status or body changes.
+2. **Only the policy header changes.** The new policy is set only on a response whose status is 200 or 304, before it is serialized. One removal is deliberate (D3): a redirect or the `html=True` 404 page for a policy-matching path no longer carries the base's policy (on POSIX the base marked that 404 immutable for a year). No other header, status or body changes.
 3. **Policy coverage.**
    - `hxi_cache_policy` returns `HXI_NO_CACHE` for exactly `.` and `index.html` (any case, either separator).
    - It returns `HXI_IMMUTABLE` for exactly the paths under `assets/` ending in the four extensions.
