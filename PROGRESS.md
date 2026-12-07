@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1017 S4 (2026-12-07), #1909 -- open, slice 4 of 4: Bridge Alert suppression and standing divergence advisories persist across a restart.**
+- **The change.** New `src/probos/bridge_alert_state.py` writes and reads `data_dir/bridge_alert_state.json` (version 1, wall-clock times). `BridgeAlertService` loads it at construction, writes at `dismiss_alert`, `resolve_alert`, `mute_alert` and `unmute_alert`, after `record_divergence_post` gets a string, and from `_should_emit` at most once per 60 s for keys the file holds. `init_communication` passes the path; `shutdown()` calls `save_state()` after the proactive loop stops, outside a rollback. A write drops standing records whose last detection is at least `divergence_standing_period` old.
+- **Unchanged.** The decisions of `_should_emit`, `_is_suppressed`, `raise_reason` and `post_bridge_alert`.
+- **Tests.** `tests/test_bf1017_alert_persistence.py`: 17 functions, 27 cases. Changed knowingly: the AD-1346 file-write census row and counts.
+- **Limits.** Downtime counts as elapsed time. After a crash, detections of the last 60 s and a held divergence detection are missing from the file. The cooldown is not stored. The first restart after this slice re-raises the advisories standing at that time (no file yet). An undecodable file is set aside and alerts are raised.
+- **Next.** Two restarts and the evidence of the PR text. Contract `prompts/bf-1017-s4-alert-persistence.md`.
+
 **BF-1045 (2026-12-06), #2087 -- open: the test map capture runs its passes under the wrapper's interpreter, python.exe by default, without a window.**
 - **The change.** `select_tests.capture_command` puts the `python` it is given, else `console_interpreter(sys.executable)` (python.exe beside a pythonw.exe), first in pytest's argv. `run_capture_pass` starts the supervisor under `console_interpreter` of the base interpreter, with CREATE_NO_WINDOW and CREATE_NEW_PROCESS_GROUP on Windows. `nightly_gate.main` hands `NightOptions.python` to `default_map_hook`, `CaptureHook` and `capture_map`.
 - **Why.** Under the task, the passes ran under pythonw.exe, so pass 2's `test_an_installed_hook_records_its_start_opens_and_spawns` recorded the spawn `pythonw` and failed (night 2026-12-06).

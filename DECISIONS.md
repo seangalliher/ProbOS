@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1909 S4 -- BF-1017: Bridge Alert state persists across a restart (2026-12-07, #1909)
+
+- *Scope.* New `src/probos/bridge_alert_state.py` (version 1 document; `encode`, `decode`, `load`, `save`). `bridge_alerts.py`: `state_path`, `wall_clock`, `state_write_interval`; `save_state`; writes at the four AD-580 mutators, after `record_divergence_post` gets a string, and throttled at `_should_emit`. `startup/communication.py` passes `data_dir / "bridge_alert_state.json"`; `startup/shutdown.py` calls `save_state` after the proactive loop stops, outside a rollback. Contract `prompts/bf-1017-s4-alert-persistence.md`.
+- *Store.* One JSON file, written synchronously through a temporary file and `os.replace` (precedent `attachments/image_budget_store.py`). Rejected: SQLite through ConnectionFactory, because the mutators are synchronous.
+- *Time.* Wall-clock times on disk, read back against the service's monotonic clock; elapsed time clamped at 0 or more; downtime counts.
+- *What is written.* Unexpired dismissals, keys marked done, muted keys, the last detection of keys marked done or standing, and standing records in which a raise whose post is unreported is replaced by the record it replaced. Not written: the cooldown and the in-flight map.
+- *Prune.* At each write, a standing record whose last detection is at least `divergence_standing_period` old is dropped; its next raise is the one the lapsed record gives.
+- *Failure.* A missing file is an empty state. A file that cannot be read, cannot be decoded, or has a version other than 1 is logged at ERROR; the last two are renamed to `.corrupt` (or `.corrupt.N`); the service starts empty and raises alerts. A record with a bad field is dropped (one WARNING). A failed write is logged at WARNING; the next write carries the state.
+- *Limits.* As in PROGRESS.
+- *Reversal.* Revert the commit and delete `bridge_alert_state.json` from the data directory.
+
 ### #2087 -- BF-1045: the test map capture runs its passes under the console interpreter (2026-12-06, #2087)
 
 - *Scope.* `scripts/select_tests.py` (console_interpreter; `python` on capture_command, _capture_pass and capture_map; the supervisor's interpreter and flags), `scripts/testmap_store.py` (CaptureHook `python`), `scripts/nightly_gate.py` (default_map_hook(python); main passes NightOptions.python), `docs/development/nightly-gate.md`. Contract `prompts/bf-1045-nightly-capture-console-python.md`.
