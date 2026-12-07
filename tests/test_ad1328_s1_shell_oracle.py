@@ -765,7 +765,7 @@ def _spawn_released(
 
 @_WINDOWS_ONLY
 @pytest.mark.process_timing(
-    reason="8 real children must be ready within 20 s of their start and exit within 10 s of their release"
+    reason="8 real children must be ready within 20 s after the last spawn and exit within 10 s of their release"
 )
 def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): ``_CONCURRENT_PROBES`` children start while a directory stands at the release path. Once every
@@ -808,7 +808,7 @@ def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path)
 
 @_WINDOWS_ONLY
 @pytest.mark.process_timing(
-    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+    reason="a real child must be ready within 20 s after its spawn and exit within 10 s of its ready file being seen"
 )
 def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): one child starts with ``read_s`` 0.5 and ``wait_s`` 20 while a directory stands at the release
@@ -839,7 +839,7 @@ def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
 
 
 @pytest.mark.process_timing(
-    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+    reason="a real child must be ready within 20 s after its spawn and exit within 10 s of its ready file being seen"
 )
 def test_a_probe_never_released_ends_by_its_own_deadline(tmp_path: Path) -> None:
     """BF-1046 (#2088), on every host: one child starts with ``wait_s`` 0.5 and no file at the release path. It exits

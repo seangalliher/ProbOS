@@ -248,7 +248,7 @@ def _spawn_released(
 
 @_WINDOWS_ONLY
 @pytest.mark.process_timing(
-    reason="8 real children must be ready within 20 s of their start and exit within 10 s of their release"
+    reason="8 real children must be ready within 20 s after the last spawn and exit within 10 s of their release"
 )
 def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): ``_CONCURRENT_PROBES`` children start while a directory stands at the release path. Once every
@@ -291,7 +291,7 @@ def test_a_release_briefly_unreadable_still_releases_every_probe(tmp_path: Path)
 
 @_WINDOWS_ONLY
 @pytest.mark.process_timing(
-    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+    reason="a real child must be ready within 20 s after its spawn and exit within 10 s of its ready file being seen"
 )
 def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
     """BF-1046 (#2088): one child starts with ``read_s`` 0.5 and ``wait_s`` 20 while a directory stands at the release
@@ -322,7 +322,7 @@ def test_a_release_that_stays_unreadable_ends_the_probe(tmp_path: Path) -> None:
 
 
 @pytest.mark.process_timing(
-    reason="a real child must be ready within 20 s of its start and exit within 10 s of its ready file being seen"
+    reason="a real child must be ready within 20 s after its spawn and exit within 10 s of its ready file being seen"
 )
 def test_a_probe_never_released_ends_by_its_own_deadline(tmp_path: Path) -> None:
     """BF-1046 (#2088), on every host: one child starts with ``wait_s`` 0.5 and no file at the release path. It exits
@@ -642,6 +642,8 @@ HOLDS: yes
 **Rechecked by the orchestrator (2026-12-06, at main a4c1a012, then on the committed test at 58f7dc96).** The seven blocks apply once each. B1 (blocks 1a, 1b and 1d to 1g, not 1c; a scratch copy of the base): T1 and T2 fail with the reasons of table 2.1 (the probe's traceback is night 1's: `File "<string>", line 13, in <module>` and `PermissionError: [Errno 13]`), T3 and E pass. Control (all seven blocks): 4 passed. Each of M1 to M8 is killed by the tests named for it, on the oracle emit and on the committed blob. The whole test file: 129 passed, 54 skipped (the POSIX live rows). P1 (one sitting, `python.exe`, scratch on C:): before, 31 failed opens in 32,000; after, 0 failed opens in 32,000 and 2,237 sharing violations absorbed by the retry. P2: the harness of 2.6 as first drafted did not write the coverage rc file, so its runs ended at once; with the correction, 8 runs at base main and 20 at the build head all passed. The control did not reproduce night 1 in that sitting, so P2 is recorded as a smoke run of the node under pythonw.exe in the capture's environment; P1 and the two Windows tests are the figures that discriminate.
 
 **Review round 1 (2026-12-06, `gpt-6.1-sol` on the committed head d4079649; NOT READY, three findings, each reproduced by the orchestrator and repaired).** F1 (P2, ordinary reach): the three new tests wait on real children inside wall-clock bounds (ready within 20 s, exit within 10 s) and carried no `process_timing` mark, which the standard asks for (D8; marks in block 1g; the nightly's wrapper and capture then run them in the serial pass). `pytest --collect-only -m process_timing` on the file lists these three tests (3 of 183) and `-m "not process_timing"` the other 180, among them the existing test; `tests/test_bf1030_process_timing_marker.py` passes (11); `-m process_timing` runs the three green (3 passed). F2 (P3, ordinary reach): two statements lacked their condition and are qualified in blocks 1a and 1g: the module docstring's "ends the child after its read argument" (or at its own deadline if that comes first), and the first Windows test's base-source sentence (a child whose first open() comes while the directory stands). F3 (P3, size): "and costs nothing on POSIX" in Prior Art was an unmeasured claim and is deleted. The repair was applied from the amended blocks (a script applies the contract's pairs to main and writes the emit; the worktree file equals it byte for byte) and re-ran: B1 2 failed and 2 passed with no mismatch, control 4 passed, anchors 0 bad, M1 to M8 each killed, the whole file 129 passed and 54 skipped.
+
+**Review round 2 (2026-12-07, `gpt-6.1-sol` on the committed head 7f84d30a; NOT READY, one finding, a regression of round 1's repair).** F4 (P3, ordinary reach, regression): the three marker reasons said "within 20 s of their start" and "of its start", but `_spawn_released` starts the readiness clock after the last `Popen` returns (`ready_by` is set after the spawn loop), so the reasons now say "after the last spawn" (the eight-child test) and "after its spawn" (the one-child tests); the exit bounds ("of their release", "of its ready file being seen") match the code. The reviewer's other checks passed: exactly the three new tests are marked and no module or existing test; each reason is a literal and its numbers equal the constants; the guard scans 23 files with no malformed mark; the capture takes this file as one pass-2 target and selects exactly the three nodes; the wrapper's serial pass, a per-change gate and CI accept the marks; the contract's pairs reproduce the file.
 
 ## Prior Art and Blind Spots
 
