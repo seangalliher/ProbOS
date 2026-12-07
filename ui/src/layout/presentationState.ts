@@ -33,8 +33,15 @@ export const ROOM_SIZE: PresentationSpec<RoomSize> = {
   fallback: { w: 420, h: 580 },
 };
 
+/** AD-1308 S3e (S3e-D10): whether the Bridge is pinned. A boolean only. */
+export const BRIDGE_PINNED: PresentationSpec<boolean> = {
+  key: 'probos.bridge.pinned.v1',
+  validate: (raw) => (raw === true || raw === false ? raw : null),
+  fallback: false,
+};
+
 /** Every spec, so a future reset can clear all of them. */
-export const PRESENTATION_KEYS: readonly PresentationSpec<unknown>[] = [ROOM_SIZE];
+export const PRESENTATION_KEYS: readonly PresentationSpec<unknown>[] = [ROOM_SIZE, BRIDGE_PINNED];
 
 function resolveStorage(storage: Storage | null | undefined): Storage | null {
   if (storage !== undefined) return storage;

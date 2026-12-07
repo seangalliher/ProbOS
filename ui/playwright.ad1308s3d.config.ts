@@ -32,6 +32,8 @@ export default defineConfig({
     { name: 'w390', use: { viewport: { width: 390, height: 844 }, isMobile: false, hasTouch: false } },
     { name: 'w768', use: { viewport: { width: 768, height: 1024 }, isMobile: false, hasTouch: false } },
     { name: 'w1440', use: { viewport: { width: 1440, height: 1000 }, isMobile: false, hasTouch: false } },
+    // AD-1308 S3e-D2: the declared wide desktop (as #1369's matrix).
+    { name: 'w1920', use: { viewport: { width: 1920, height: 1080 }, isMobile: false, hasTouch: false } },
   ],
   webServer: {
     command: 'npm run dev -- --config vite.ad1308s3d.config.ts',

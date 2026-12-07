@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { useStore, type PendingApproval } from '../store/useStore';
-import { ChevronDown, ChevronRight, Expand, Close } from './icons/Glyphs';
+import { ChevronDown, ChevronRight, Expand, Close, Pin } from './icons/Glyphs';
 import { TaskCard } from './bridge/BridgeCards';
 import { NotificationCard } from './bridge/BridgeNotifications';
 import { BridgeShutdown } from './bridge/BridgeSystem';
@@ -276,6 +276,8 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
   const pendingApprovals = useStore(s => s.pendingApprovals);
   const refreshApprovals = useStore(s => s.refreshPendingApprovals);
   const approvalResources = useStore(s => s.approvalResources);
+  const bridgePinned = useStore(s => s.bridgePinned);
+  const setBridgePinned = useStore(s => s.setBridgePinned);
   const wasOpen = useRef(open);
   const panelRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -451,6 +453,19 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
               Mark all read
             </Button>
           )}
+          <IconButton
+            label="Pin Bridge"
+            aria-pressed={bridgePinned}
+            title="Keep the Bridge open when the main view changes"
+            onClick={() => setBridgePinned(!bridgePinned)}
+            style={{
+              color: bridgePinned ? color.amber : '#888',
+              fontSize: 16, cursor: 'pointer', padding: '0 4px',
+              lineHeight: 1, textAlign: 'center',
+            }}
+          >
+            <Pin size={12} />
+          </IconButton>
           <IconButton
             label="Close Bridge"
             onClick={onClose}
