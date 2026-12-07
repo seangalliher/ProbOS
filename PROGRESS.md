@@ -1,5 +1,9 @@
 # ProbOS Progress
 
+**BF-1014 (2026-12-07), #1902 -- the HXI cache policy of BF-281 reaches "/" on every OS and the hashed assets on Windows; #1902 stays open until the live recheck.**
+- **Change.** `src/probos/api.py`: `hxi_cache_policy` reads the path `StaticFiles.get_path` gives (`.` for `/`, backslashes on Windows) with `/` as the separator and ignoring case; `CacheAwareStaticFiles` (now module level) sets `no-cache, no-store, must-revalidate` on `/` and `/index.html` and `public, max-age=31536000, immutable` on `assets/*.js|css|woff|woff2`, only on a 200 or 304; `create_app(runtime, *, ui_dist=None)` serves `ui_dist` or `HXI_DIST_DIR`. Before, `/` got no `Cache-Control` on any OS and hashed assets got none on Windows, so a browser could reuse a stale root document after a `ui/` rebuild. Tests mount a temporary dist through the real `create_app` and check the backslash form on every OS (`tests/test_bf1014_hxi_cache_policy.py`). Contract `prompts/bf-1014-hxi-cache-policy.md`.
+- **Not done.** The Captain restarts the vessel; the orchestrator then sends `HEAD /` (expects `no-cache, no-store, must-revalidate`), `HEAD /index.html` (same) and `HEAD /assets/<current index-*.js>` (expects `public, max-age=31536000, immutable`) to port 18900 and records the headers on #1902.
+
 **BF-1044 (2026-12-07), #2081 -- open: three test fakes of os.scandir hand a file descriptor to the real function.**
 - **The change.** `_refusing_scandir` (tests/test_bf918_tts_retention.py) and the two ad1391 fakes, now `_scandir_failing_in_sub` and `_scandir_recording_below` (tests/test_ad1391_map_capture.py), pass an int straight to the real os.scandir before any path rule.
 - **Why.** On Linux shutil.rmtree lists through os.scandir(fd); the BF-326 janitor's teardown rmtree likely ran while the BF-918 fake was installed and raised TypeError (PR #2063, CI run 47565326188).
