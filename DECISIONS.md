@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1391 S3b-R2 -- a selected gate bounds its collection with an ignore hook, not with file arguments (2026-12-08, #1968)
+
+- **Signal.** A2 (2026-12-08, 559 files, 12 workers): 1,771 to 1,784 s of collection per worker against 610 to 646 s of tests. One process paid about 1.0 s per file argument from 1 to 40 files; all of `tests/` as one argument took 119.3 s for 61,202 nodes. pytest 9.0.3 collects the parent directory of a file argument again outside its collection cache (`_pytest/main.py:956-961`), so each argument in `tests/` is one pass over about 2,000 entries.
+- **Choice.** Every run passes `tests/`; a selected run names its targets file in `PROBOS_GATE_TARGETS_PATH`, and the gate plugin's `pytest_ignore_collect` keeps the listed files and the directories holding them (the hook pytest-testmon uses to skip files with no affected test). Rejected: a `pytest_collection_modifyitems` filter (every worker still imports every test file, and the proof refuses removed items); an inverse `--ignore` list (about 1,430 paths, each compared by pytest's default hook against every entry); directory arguments (most test files sit directly in `tests/`); several pytest runs (each starts its own workers, and the proof covers one run).
+- **Input.** An environment variable set for the run's pytest only, as the plugin's other inputs are; the plugin adds no option. `_PYTEST_CONTROL_ENV` strips an inherited value from every child, so a gate test inside a selected run cannot inherit the outer targets.
+- **Fault.** A targets file that cannot be read or lists no file stops the session (exit 4, no receipt). Not a fall-back: the plan is already selected, and the full suite under a selected plan is not the run that was planned.
+- **Proof.** For a selected run the files of the collected node ids must equal the targets. A hook that ignored nothing would otherwise run the full suite under a selected receipt.
+- **Supersedes** S3b's "whole files through one argument file" for how the files reach pytest. The `pytest>=8.2` floors stay.
+- **Reversal.** Revert the commit.
+
 ### BF-1010 -- the Captain's order on one fault, and a store start that dismisses caller-input faults (2026-12-08, #1896)
 
 - **Authority.** The order is a Captain order as the stop and identity-key routes are: the router's `require_crew_scope` (401 for a missing or wrong token), then 403 while no crew-scope token is configured (AD-1343's rule: no order through an open gate).
