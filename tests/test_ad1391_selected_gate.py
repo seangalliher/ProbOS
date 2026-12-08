@@ -298,9 +298,12 @@ def test_a_one_module_change_selects_its_map_tests_and_the_smoke_set(selected_ru
     assert (selection["full_node_count"], selection["collected_file_count"]) == (len(TESTS), len(TESTS))
     assert _junit_files(run) == set(SELECTED), "only the selected files ran"
     assert _phases(run) == ["preflight", "pytest-collect", "pytest-full"]
-    argument_files = [token for token in run.manifest["command"] if token.startswith("@")]
-    assert len(argument_files) == 1 and "tests/" not in run.manifest["command"]
-    assert Path(argument_files[0][1:]).read_text(encoding="utf-8").splitlines() == SELECTED
+    # AD-1391 S3b-R2 (#1968): the run passes tests/ and the plugin keeps only the files its targets file lists.
+    assert run.manifest["command"][4] == "tests/"
+    assert not any(token.startswith("@") for token in run.manifest["command"])
+    junit = run.planted.repo / run.manifest["junit_path"]
+    targets = junit.with_name(f"{junit.stem}-targets.txt")
+    assert targets.read_text(encoding="utf-8").splitlines() == SELECTED
 
 
 def test_a_selected_run_writes_a_selected_receipt_and_marks_its_evidence(selected_run: GateRun) -> None:
@@ -455,6 +458,30 @@ def test_a_red_selected_run_writes_no_receipt_and_never_counts(
     assert run.manifest["failed_nodeids"] == ["tests/test_alpha.py::test_double"]
     assert not run.receipt.exists() and not run.selected_receipt.exists()
     assert flake.load_run(run.manifest_path) is None, "a red selected run never pairs in the record"
+
+
+def test_a_selected_run_whose_collection_is_not_its_targets_is_refused(
+    gate: ModuleType,
+    selector: ModuleType,
+    testmap_store: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AD-1391 S3b-R2 (#1968): the run's plugin is not told the targets, so every worker collects the whole suite."""
+    planted = _planted(tmp_path, selector, testmap_store, work=ALPHA_COMMENT)
+    pytest_env = gate._pytest_subprocess_env
+
+    def unfiltered(
+        repo_root: Path, collection_dir: Path, *, worker_exit_log: Path, targets_path: Path | None = None
+    ) -> dict[str, str]:
+        return pytest_env(repo_root, collection_dir, worker_exit_log=worker_exit_log)
+
+    monkeypatch.setattr(gate, "_pytest_subprocess_env", unfiltered)
+    run = _run(gate, planted, monkeypatch, "s3b-r2-unfiltered")
+    assert run.code == 5
+    assert "a selected run's collection does not equal its targets" in run.manifest["error"]
+    assert _junit_files(run) == set(TESTS), "premise: without the variable the run collected every test file"
+    assert not run.receipt.exists() and not run.selected_receipt.exists()
 
 
 def test_a_run_without_select_writes_no_selection_key_and_never_loads_the_selector(
@@ -664,18 +691,16 @@ def test_the_census_command_collects_only_with_the_runs_settings(gate: ModuleTyp
     assert "-n" not in census and not any(token.startswith("--junitxml") for token in census)
 
 
-def test_the_run_targets_are_tests_or_one_argument_file(gate: ModuleType, tmp_path: Path) -> None:
-    targets = tmp_path / "x-targets.txt"
+def test_every_run_passes_tests_and_the_declared_floors_hold(gate: ModuleType) -> None:
     default = inspect.signature(gate._build_full_command).parameters["targets"].default
+    assert default == ("tests/",)
     fallback = gate.SelectionPlan(selected=False, targets=("tests/",), reasons=("map-missing",), record={"a": 1})
     selected = gate.SelectionPlan(selected=True, targets=("tests/test_a.py",), reasons=(), record={"b": 2})
-    assert gate._run_targets(None, targets) == default == ("tests/",)
-    assert gate._run_targets(fallback, targets) == default
-    assert gate._run_targets(selected, targets) == (f"@{targets.resolve()}",)
     assert fallback.manifest_keys() == {"selection_fallback": {"a": 1}}
     assert selected.manifest_keys() == {"selection": {"b": 2}}
-    # Amendment 3 (RV1-F1): pytest reads an @ argument file from 8.2 on (pytest 8.2.0, #11871), so both dev
-    # declarations require it; an environment the floor allowed would otherwise refuse the selected run (exit 4).
+    # Amendment 3 (RV1-F1) raised both dev floors to pytest 8.2 for the @ argument file the selected run then passed.
+    # AD-1391 S3b-R2 (#1968): every run now passes tests/ (the plugin reads a selected run's targets file), and the
+    # floors stay as declared: this slice changes no dependency.
     import tomllib
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
