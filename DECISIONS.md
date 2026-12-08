@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1021 -- the content firewall shares BF-922's id rule and does not scan the Captain (2026-12-08, #1954)
+
+- **Id rule.** One definition: the firewall calls `output_grounding.ungrounded_ids` and `shown_hex_runs`, as AD-529 meant it to reuse BF-204's pattern; BF-922 (#1639) had already changed that pattern to need a letter a-f after live measurement. Rejected: a second copy of the lookahead in the firewall (two copies drifting is how this defect arose); a list of id shapes (8-character UUID groups, 7-40 character hashes), which misses six-character inventions; an exemption for ids next to a store word ("EventLog", "row"), because invented ids are written beside store words.
+- **Cost.** An invented id with no letter is no longer counted: about 6% of random six-character and 2% of eight-character hex strings have none. A real id with no letter (a UUID group such as `80593080`) is no longer counted either.
+- **Grounding.** Still the thread context only. Rejected: store lookups (the firewall is synchronous, deterministic and holds no store). Deferred: adding the thread's opening post to a reply's context, which changes `MessageStore.create_post`'s thread query.
+- **Captain.** The author id `captain` is not scanned. A flag on it labelled the one text the crew is told to trust and fed a quarantine count for an author who is not crew. Any caller that can post as `captain` (the Ward Room API takes the author id from the request) can already post under any agent id, so the exemption gives no actor new reach. Rejected: a trust record for `captain` (it reads as a trust claim, and other trust consumers would see it); scanning without labelling (it needs a metadata column the posts table lacks).
+- **Label.** Stays text at the start of the body; metadata for agents' posts is a follow-up.
+- **Reversal.** Revert the commit.
+
 ### BF-1033 -- the stasis record is one interval: Shutdown its start, Resume its end, Duration their difference (2026-12-08, #1981)
 
 - **Resume.** The end of the vessel clock's boot stasis: the instant Phase 4 starts the clock, early in boot. The ledger that ages memory (BF-1018) ends the stasis there, so the record and the ledger agree. Rejected: boot complete, which differs from the ledger by the boot again; process start, an instant nothing else uses.
