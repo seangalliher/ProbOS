@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1047 -- one stop owns the process exit, and a bounded stop says how it ended (2026-12-08, #2106, slice 1)
+
+- **Who ends the process.** The path whose `runtime.stop()` entered `shutdown()` first. A Bridge request that finds a stop running (`shutdown_has_started`, checked after its start delay with no await before `runtime.stop()`) neither stops nor exits, and answers as before. A hung Bridge stop has no bound and is ended from outside the process. Rejected: a second request that waits and exits through the same step (the first request's exit ends both); a new HTTP status (no caller reads the body); a lock or task handle in app state (it misses a stop the console or server path began).
+- **Step reached.** `shutdown()`'s step guard (`_RollbackSteps`) records each named step's label on the runtime, and the sidecar loop records each sidecar; `shutdown_step_reached` reads it. Work outside the guards is placed by its own INFO lines. Rejected: an INFO line per step (about 70 a stop); a phase enum (a second state machine); a `CancelledError` handler around the whole `shutdown()` body (a reindent of a function whose AST tests pin).
+- **The line.** One WARNING line on the `probos.stop` logger in both `__main__` paths, written in a `finally` before `os._exit(0)`, for every outcome; the logger has its own WARNING level, so a root level of ERROR or CRITICAL does not hide it. The console path lets an interruption of its stop propagate after the line, as before. After a stop record, neither it nor the route's `calling os._exit(0)` line means an outside kill, unless the write failed or a root level above WARNING hid the route's lines.
+- **Not decided here.** Whether the AD-573 freeze moves into Phase 1 or the bound changes: slice 2, on the lines of a few live stops.
+
 ### AD-1391 S3b-R2 -- a selected gate bounds its collection with an ignore hook, not with file arguments (2026-12-08, #1968)
 
 - **Signal.** A2 (2026-12-08, 559 files, 12 workers): 1,771 to 1,784 s of collection per worker against 610 to 646 s of tests. One process paid about 1.0 s per file argument from 1 to 40 files; all of `tests/` as one argument took 119.3 s for 61,202 nodes. pytest 9.0.3 collects the parent directory of a file argument again outside its collection cache (`_pytest/main.py:956-961`), so each argument in `tests/` is one pass over about 2,000 entries.

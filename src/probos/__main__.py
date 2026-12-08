@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
@@ -63,6 +64,8 @@ from probos.experience.shell import ProbOSShell
 from probos.skills.nature import SKILL_NATURE_DIR
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     import httpx
 
     from probos.config import SystemConfig
@@ -738,6 +741,90 @@ async def _boot_runtime(
     return runtime, config, console
 
 
+# BF-1047 (#2106): the probos.log record of how the console or server path's bounded runtime.stop()
+# ended, written just before that path ends the process with os._exit(0). The console messages stay as
+# they were. With the route's "/api/system/shutdown calling os._exit(0)" line, a stop the process ends
+# itself leaves one such line after "ProbOS shutting down..."; a stop record with neither was ended from
+# outside the process, unless the write failed or a root level above WARNING hid the route's lines.
+_STOP_LOG = logging.getLogger("probos.stop")
+# Its own level: the configuration accepts a root level of ERROR or CRITICAL, which would hide the line
+# from the INFO file handler.
+_STOP_LOG.setLevel(logging.WARNING)
+_STOP_RETURNED = "runtime.stop() returned"
+_STOP_BOUND = "the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)"
+_STOP_RAISED = "runtime.stop() raised"
+_STOP_INTERRUPTED = "runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)"
+_STOP_UNFINISHED = "runtime.stop() did not finish (the task awaiting it was cancelled)"
+
+
+def _log_runtime_stop_end(
+    path: str,
+    outcome: str,
+    started: float,
+    runtime: ProbOSRuntime,
+    error: BaseException | None,
+) -> None:
+    """BF-1047: write the probos.stop line of ``_await_runtime_stop``.
+
+    It never raises: the caller's os._exit(0) follows it.
+    """
+    try:
+        # Imported at the call, as ProbOSRuntime.stop() imports shutdown().
+        from probos.startup.shutdown import shutdown_step_reached
+
+        _STOP_LOG.warning(
+            "BF-1047: %s; the %s path ends the process next (os._exit), %.1f s after the bounded "
+            "stop began; last named shutdown step entered: %r",
+            outcome,
+            path,
+            time.monotonic() - started,
+            shutdown_step_reached(runtime),
+            exc_info=error,
+        )
+    except Exception:  # a line that cannot be written must not keep the process from ending
+        pass
+
+
+async def _await_runtime_stop(
+    runtime: ProbOSRuntime,
+    console: Console,
+    path: str,
+    bounded_stop: Awaitable[None],
+) -> bool:
+    """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
+
+    ``bounded_stop`` is the caller's ``runtime.stop()`` bounded to 10 s by ``asyncio.wait_for``, and ``path``
+    is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
+    console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
+    it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
+    the path, the seconds since the bounded stop began and the last named teardown step ``shutdown()``
+    had entered. A cancellation of the awaiting task, and an interruption on the console path,
+    propagate after the line. Returns True only when runtime.stop() returned.
+    """
+    started = time.monotonic()
+    outcome = _STOP_UNFINISHED
+    error: BaseException | None = None
+    try:
+        await bounded_stop
+        outcome = _STOP_RETURNED
+        console.print(" [green]done[/green]")
+    except asyncio.TimeoutError:
+        outcome = _STOP_BOUND
+        console.print(" [yellow]timed out (10s)[/yellow]")
+    except (KeyboardInterrupt, SystemExit):
+        outcome = _STOP_INTERRUPTED
+        if path != "server":
+            raise
+        console.print(" [yellow]interrupted[/yellow]")
+    except Exception as e:
+        outcome = _STOP_RAISED
+        error = e
+        console.print(f" [yellow]warn: {e}[/yellow]")
+    finally:
+        _log_runtime_stop_end(path, outcome, started, runtime, error)
+    return outcome == _STOP_RETURNED
+
+
 async def _boot_and_run(config_path: Path | None = None, fresh: bool = False, data_dir: Path | None = None, verbose: bool = False) -> None:
     """Boot runtime and launch interactive shell."""
     runtime, config, console = await _boot_runtime(config_path, fresh, data_dir, verbose=verbose)
@@ -774,12 +861,12 @@ async def _boot_and_run(config_path: Path | None = None, fresh: bool = False, da
         console.print("\n[bold red]ProbOS shutting down...[/bold red]")
         console.print("  [dim]Stopping runtime...[/dim]", end="")
         try:
-            await asyncio.wait_for(runtime.stop(reason=getattr(shell, '_quit_reason', '')), timeout=10)
-            console.print(" [green]done[/green]")
-        except asyncio.TimeoutError:
-            console.print(" [yellow]timed out (10s)[/yellow]")
-        except Exception as e:
-            console.print(f" [yellow]warn: {e}[/yellow]")
+            await _await_runtime_stop(
+                runtime,
+                console,
+                "console",
+                asyncio.wait_for(runtime.stop(reason=getattr(shell, '_quit_reason', '')), timeout=10),
+            )
         finally:
             console.print("[dim]ProbOS stopped.[/dim]")
             os._exit(0)
@@ -1060,15 +1147,9 @@ async def _serve(
         console.print("  [dim]Stopping runtime...[/dim]", end="")
         runtime_closed = False
         try:
-            await asyncio.wait_for(runtime.stop(), timeout=10)
-            runtime_closed = True
-            console.print(" [green]done[/green]")
-        except asyncio.TimeoutError:
-            console.print(" [yellow]timed out (10s)[/yellow]")
-        except (KeyboardInterrupt, SystemExit):
-            console.print(" [yellow]interrupted[/yellow]")
-        except Exception as e:
-            console.print(f" [yellow]warn: {e}[/yellow]")
+            runtime_closed = await _await_runtime_stop(
+                runtime, console, "server", asyncio.wait_for(runtime.stop(), timeout=10),
+            )
         finally:
             console.print("[dim]ProbOS stopped.[/dim]")
             # AD-1341 S1 A6 (F1): the pidfile goes only now, once runtime.stop() has returned and its writers have
