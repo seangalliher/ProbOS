@@ -85,8 +85,9 @@ class DrillCalendar:
 
         It returns at once when ``self._store is None`` or a load has already succeeded. When
         the store raises in ``start()`` (it cannot be opened or read, its ``user_version`` is
-        neither 0 nor ``SCHEMA_VERSION``, or ``PRAGMA quick_check`` answers anything but
-        ``ok``) or the replay raises (a ``scheduled`` row for a drill already seen, or another
+        below 0 or above ``SCHEMA_VERSION``, ``PRAGMA quick_check`` answers anything but ``ok``,
+        a version-0 file already holds a schema object, or the migration to ``SCHEMA_VERSION``
+        raises) or the replay raises (a ``scheduled`` row for a drill already seen, or another
         row for a drill not yet seen), the error is logged, no stored drill is loaded and
         ``persistence`` stays ``"unknown"``, so nothing is written to the store; drills
         scheduled from then on are kept in memory only.
@@ -106,7 +107,8 @@ class DrillCalendar:
         for drill_id, entry in drills.items():
             self._drills[drill_id] = entry
             head, _, number = drill_id.rpartition("-")
-            if head == "drill" and number.isdigit():
+            # AD-628i S2: ASCII digits only; str.isdigit() is also True for characters int() refuses (a superscript two).
+            if head == "drill" and number.isascii() and number.isdigit():
                 self._next_id = max(self._next_id, int(number))
         self._loaded = True
         self.confirmed_intact_at = self._wall_fn()
@@ -210,6 +212,10 @@ class DrillCalendar:
 
     def list_drills_for_agent(self, agent_id: str) -> list[DrillEntry]:
         return [e for e in self._drills.values() if e.agent_id == agent_id]
+
+    def drills(self) -> list[DrillEntry]:
+        """AD-628i S2: every drill, in the order it was first scheduled or loaded."""
+        return list(self._drills.values())
 
     def _record(self, entry: DrillEntry, actor: str) -> None:
         """Queue one change-record row holding ``entry`` as it is now, only when ``persistence`` is ``"intact"``."""

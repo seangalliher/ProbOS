@@ -40,6 +40,23 @@ async def cmd_readiness(runtime: ProbOSRuntime, console: Console, args: str) -> 
         logger.warning("AD-628h: readiness report failed", exc_info=True)
         console.print("[red]Readiness report unavailable[/red]")
         return
+    # AD-628i S2: the drill due check's last pass, printed before the table, which stays the last thing printed.
+    check = report.drill_check
+    if check is None:
+        console.print("Drill check: no pass recorded")
+    else:
+        from datetime import datetime
+
+        when = datetime.fromtimestamp(check.wall).isoformat(sep=" ", timespec="seconds")
+        if check.persistence == "unknown":
+            console.print(
+                f"[red]Drill readiness unknown: the drill calendar could not be read or written (checked {when})[/red]"
+            )
+        else:
+            console.print(
+                f"Drill check: last run {when}; {len(check.executed)} executed and {len(check.missed)} marked missed "
+                f"in that pass; {check.excused} drills moved later by a recorded stasis (not missed)"
+            )
     table = Table(
         title=f"Ship Readiness — {report.c_rating} (composite {report.composite_score:.2f})",
         box=ROUNDED,
