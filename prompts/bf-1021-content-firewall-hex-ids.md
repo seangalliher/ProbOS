@@ -1,7 +1,7 @@
 # BF-1021 (#1954): the Ward Room content firewall counts only hex ids that hold a letter, and the Captain's posts pass unscanned
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1021), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08: the test counts of the new file are the counts of the file as the oracle lays it (11 test functions, 14 cases: two functions are parametrized, with two and three cases) in "Estimated tests" and in the PR body; no code, test or tracker block changed.
+**Revised by:** the orchestrator, 2026-12-08, in three places: the test counts of the new file are the counts of the file as the oracle lays it (11 test functions, 14 cases: two functions are parametrized, with two and three cases) in "Estimated tests" and in the PR body; decision D3 states what a flag costs as section 1 lists it (review round 1, finding R1); and the result cell of T7 in section 7 reads "passes" (review round 1, finding R2). No code, test or tracker block changed.
 **Status:** Ready to build from main `8ee7bf45`. Every touched code and test file is byte-identical at `554c67e9`; the tracker anchors are the title line and the era heading, which hold on any later base.
 **Number:** BF-1021 (#1954), already allocated. This item allocates none.
 **Dependencies:** none.
@@ -41,7 +41,7 @@ Heavier designs rejected:
 
 - **D1. One id rule.** The firewall and the sub-task output gate count the same ids. `output_grounding.py` imports nothing from `probos`, so the new import adds no cycle. `ward_room` is an unranked package (`scripts/check_architecture_principles.py:80-85`), and `ward_room/threads.py:13` already imports `probos.cognitive.similarity` at module scope.
 - **D2. Cost of D1.** An invented id with no letter is no longer counted (about 6% of random six-character and 2% of eight-character hex strings). A real id with no letter (a UUID group such as `80593080`, a channel id in BF-922's live cases) is no longer counted either.
-- **D3. Grounding stays the thread context.** A real hex id from another store still counts as unproven. Proving it is what the firewall asks of a mid-trust author, and its only costs are the label and the flag record (A2).
+- **D3. Grounding stays the thread context.** A real hex id from another store still counts as unproven. Proving it is what the firewall asks of a mid-trust author. A flag costs what section 1 lists: the label, the flag event, a Bridge advisory and a Counselor direct message on high severity, and at three flags in 3600 s a quarantine recommendation with a Bridge alert and a Counselor assessment. It changes no trust score and restricts no posting (A2).
 - **D4. The Captain's author id is `captain`.** That is the value every Captain writer passes (`routers/wardroom.py:26`, `ward_room_router.py:426`, `:1351`, `routers/recreation.py:123`) and the one `get_score` has no record for. A local constant `_CAPTAIN_AUTHOR_ID` holds it; the Ward Room has no shared one (A5).
 - **D5. The exemption gives no actor new reach.** `POST /api/wardroom/threads/{thread_id}/posts` takes the author id from the request (`routers/wardroom.py:356-358`). A caller who can name `captain` can name any high-trust agent id, and that id already skips the scan.
 - **D6. The flag stays a label at the start of the body** (BF-934 A5, `strip_unverified_label`). With D5 no Captain post carries one.
@@ -407,7 +407,7 @@ Civilization (Phases 31-36)
 | T4 | `TestTheIdRule::test_one_invented_id_repeated_is_counted_once` | FAILS: two matches of one id |
 | T5 | `TestTheIdRule::test_ids_inside_the_uuids_the_thread_context_holds_are_grounded` | passes; pins grounding |
 | T6 | `TestTheCaptainsPosts::test_the_captains_post_passes_unscanned[0.1, 0.5]` | FAILS: flagged |
-| T7 | `TestTheCaptainsPosts::test_the_same_post_by_an_agent_is_flagged` | FAILS: reasons hold `ungrounded_hex_ids` from four matches; severity matches, the list matches; passes on the base. Pins the control. |
+| T7 | `TestTheCaptainsPosts::test_the_same_post_by_an_agent_is_flagged` | passes on the base too: the same flag (reasons hold `ungrounded_hex_ids` from four matches; severity and list match). Pins the control. |
 | T8 | `TestTheCaptainsPosts::test_only_the_exact_captain_author_id_passes_unscanned[3]` | passes; pins the exact match |
 | T9 | `TestThroughTheStore::test_the_captains_post_is_stored_as_written_and_no_flag_is_recorded` | FAILS: stored with the label; one flag event |
 | T10 | `TestThroughTheStore::test_an_agents_post_citing_eventlog_rows_is_stored_as_written` | FAILS: stored with the label |
