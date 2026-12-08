@@ -1,12 +1,12 @@
 # BF-1019 (#1930): the crew-wide drift check keeps its last run across restarts, is due on vessel-active time and reports its state
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1019), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08, in two places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`).
+**Revised by:** the orchestrator, 2026-12-08, in three places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`); and section 6 gains block T-2 (`tests/test_ad1270e1_config_facade.py`, listed in the section 9.2 command, pins the facade baseline's `field_definitions` at 1909), found by the orchestrator's first run of that command at the build, where it failed with 1911 against 1909.
 **Status:** Ready to build from main `554c67e9`. No Builder: the orchestrator lays section 6 with the oracle and regenerates section 7's files by their scripts.
 **Number:** BF-1019 (#1930), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (`runtime.vessel_clock`), merged. AD-1374 (#1929) is not a dependency: automatic runs stay off until it lands.
-**Scope:** one commit: the 14 files of section 6, the 2 generated files of section 7, the ledger pair.
-**Estimated tests:** 17 new (`tests/test_bf1019_drift_scheduler_first_check.py`); 2 test doubles updated.
+**Scope:** one commit: the 15 files of section 6, the 2 generated files of section 7, the ledger pair.
+**Estimated tests:** 17 new (`tests/test_bf1019_drift_scheduler_first_check.py`); 2 test doubles updated; 1 pinned count moved.
 
 ## 1. Problem
 
@@ -975,6 +975,22 @@ class _Scheduler:
         return MagicMock(state="fresh", last_run_wall=self.last_run_time)
 ```
 
+### Section 11a: `tests/test_ad1270e1_config_facade.py`
+
+**T-2.** The facade baseline's pinned field count moves with the two new settings.
+
+SEARCH:
+```python
+    # BF-1017 S2 (#1909) adds BridgeAlertConfig's divergence_similarity_band and divergence_standing_period (1907 -> 1909).
+    assert counts["field_definitions"] == 1909  # BF-1017 S2 (#1909): 1907 -> 1909; AD-1206 intentionally adds github_repository.
+```
+REPLACE:
+```python
+    # BF-1017 S2 (#1909) adds BridgeAlertConfig's divergence_similarity_band and divergence_standing_period (1907 -> 1909).
+    # BF-1019 (#1930) adds QualificationConfig's drift_check_settle_seconds and drift_check_auto_run (1909 -> 1911).
+    assert counts["field_definitions"] == 1911  # BF-1019 (#1930): 1909 -> 1911; AD-1206 intentionally adds github_repository.
+```
+
 ### Section 12: `tests/test_bf1019_drift_scheduler_first_check.py` (N-1, new file, full)
 
 ```python
@@ -1575,6 +1591,9 @@ The wiring test is an AST pin. The cross-seam evidence is the live check in sect
 Updated doubles:
 - `tests/test_qualify_command.py::_make_scheduler`
 - `tests/test_bf990_qualification_drift_alert_edge.py::_Scheduler`
+
+Updated pin:
+- `tests/test_ad1270e1_config_facade.py::test_committed_baseline_records_the_measured_surface`: `field_definitions` 1909 to 1911 (T-2).
 
 ## 9. Gates (the orchestrator runs all of them)
 
