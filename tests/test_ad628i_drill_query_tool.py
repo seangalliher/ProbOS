@@ -2,7 +2,8 @@
 says why it is empty.
 
 Every store lives in the test's own temporary directory: no test reads or writes the vessel's data directory. Wall
-time is a settable function; no test starts the due-drill check's loop.
+time is a settable function; no test starts the due-drill check's loop. The standing-orders tests read this
+repository's ``config/standing_orders`` through the real loader.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from probos.cognitive import standing_orders
 from probos.cognitive.agent_mode import PLAN_MODE_TOOL_IDS
 from probos.cognitive.agentic_dispatch import _GATED_TOOL_IDS, WorkItemAgenticExecutor
 from probos.cognitive.decomposer import _CAPABILITY_GAP_RE
@@ -21,8 +23,11 @@ from probos.cognitive.dm.earlier_lookup import LOOKUP_TOOL_IDS
 from probos.cognitive.drill_calendar import DrillCalendar
 from probos.cognitive.drill_calendar_store import DRILL_CALENDAR_DB
 from probos.cognitive.drill_due_checker import GRACE_SECONDS, DrillPass
+from probos.cognitive.standing_orders import get_step_instructions
+from probos.cognitive.step_instruction_router import StepInstructionRouter
 from probos.cognitive.swe_harness.tool_call import TextBlock, ToolCallRequest, ToolUseBlock
 from probos.cognitive.training_officer import TrainingAgent
+from probos.config import StepInstructionConfig, SystemConfig
 from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, VesselClock
 from probos.tools import drill_query_tool as module
 from probos.tools.drill_query_tool import (
@@ -56,6 +61,15 @@ from probos.types import LLMResponse
 from tests.test_ad1139_oracle_query_tool import _NoToolLLM, _agentic_runtime
 from tests.test_ad628i_drill_due_checker import B0, DAY, HOUR, _calendar, _checker, _harness, _rows, _Wall
 
+ORDERS = Path(__file__).resolve().parents[1] / "config" / "standing_orders"
+# The lines of Tucker's standing orders a lapse check depends on; they quote the tool's own id and empty answer.
+ORDER_LINES = (
+    f"For a drill lapse check, call the {TOOL_ID} tool:",
+    f'Only its answer "{NO_DRILLS}" means an empty calendar.',
+    f"When {TOOL_ID} is not in your tool list",
+    "say that the lapse check needs it rather than inferring a lapse or a clean record.",
+)
+
 
 def _stamp(t: float) -> str:
     return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -87,6 +101,50 @@ class _QueryLLM:
             call = ToolCallRequest(name=TOOL_ID, arguments={}, id="drill-query-call")
             return LLMResponse(content="", tokens_used=1, content_blocks=[ToolUseBlock(tool_call=call)])
         return LLMResponse(content="checked", tokens_used=1, content_blocks=[TextBlock(text="checked")])
+
+
+def _repository_orders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loader reads this repository's orders, with no directive, skill, billet, task or step state that another
+    test left in the module."""
+    monkeypatch.setattr(standing_orders, "_DEFAULT_ORDERS_DIR", ORDERS)
+    for name in ("_directive_store", "_skill_catalog", "_billet_registry", "_task_context", "_step_router"):
+        monkeypatch.setattr(standing_orders, name, None)
+    standing_orders.clear_cache()
+
+
+class _Captured(Exception):
+    """Raised by ``_CaptureLLM`` once it holds the request, so the turn ends before any reply handling."""
+
+
+class _CaptureLLM:
+    """Keeps each request it is sent, then raises ``_Captured``."""
+
+    def __init__(self) -> None:
+        self.requests: list[Any] = []
+
+    async def complete(self, request: Any, **_kwargs: object) -> LLMResponse:
+        self.requests.append(request)
+        raise _Captured
+
+
+async def _user_message(observation: dict[str, Any]) -> str:
+    """The user message is not under test, so the builder's per-intent context is left out."""
+    del observation
+    return "Run a drill lapse check."
+
+
+def _tucker(llm: _CaptureLLM) -> TrainingAgent:
+    """A real Training Officer on a runtime with the default settings (``dm_agentic`` off, so a direct message is one
+    pass), with the user-message builder replaced."""
+    agent = TrainingAgent(agent_id="tucker-1")
+    agent.callsign = "Tucker"
+    agent._runtime = SimpleNamespace(
+        config=SystemConfig(), cognitive_journal=None, episodic_memory=None, ontology=None, trust_network=None,
+        recreation_service=None,
+    )
+    agent._llm_client = llm
+    agent._build_user_message = _user_message  # type: ignore[method-assign]
+    return agent
 
 
 # --- honest when empty --------------------------------------------------------------------------------
@@ -375,7 +433,8 @@ async def test_registration_scopes_the_tool_to_the_crew_departments_and_a_captai
         await permissions.stop()
 
 
-async def test_tucker_runs_the_lapse_check_from_his_own_tools_in_a_dm_turn(tmp_path: Path) -> None:
+async def test_the_executor_offers_the_tool_in_scope_and_hands_its_answer_to_the_next_request(tmp_path: Path) -> None:
+    """The executor a work item runs, given what a work item passes: Tucker's class instructions."""
     wall = _Wall(B0)
     calendar, store = await _calendar(tmp_path / DRILL_CALENDAR_DB, wall)
     permissions = ToolPermissionStore()
@@ -389,7 +448,7 @@ async def test_tucker_runs_the_lapse_check_from_his_own_tools_in_a_dm_turn(tmp_p
         llm = _QueryLLM()
         outcome = await WorkItemAgenticExecutor(llm_client=llm).run(
             agent_id="tucker-1",
-            instructions="Run a drill lapse check.",
+            instructions=TrainingAgent.instructions,
             task_text="Are any drills lapsed?",
             runtime=runtime,
             department="operations",
@@ -397,7 +456,8 @@ async def test_tucker_runs_the_lapse_check_from_his_own_tools_in_a_dm_turn(tmp_p
             max_iterations=3,
             tier="standard",
         )
-        assert TOOL_ID in {tool["function"]["name"] for tool in llm.requests[0].tools}
+        offered = {tool["function"]["name"]: tool["function"]["description"] for tool in llm.requests[0].tools}
+        assert f"'{NO_DRILLS}' only of a calendar that was read and holds none" in offered[TOOL_ID]
         assert len(llm.requests) == 2 and NO_DRILLS in llm.requests[1].prompt
         assert outcome.denied_tools == [] and outcome.stopped_reason == "complete"
 
@@ -418,17 +478,52 @@ async def test_tucker_runs_the_lapse_check_from_his_own_tools_in_a_dm_turn(tmp_p
         await store.stop()
 
 
+@pytest.mark.parametrize(
+    ("intent", "params"),
+    [
+        ("direct_message", {"text": "Run a drill lapse check."}),
+        ("ward_room_notification", {"channel_name": "operations", "author_callsign": "Captain"}),
+        ("ward_room_notification", {"is_dm_channel": True, "author_callsign": "Captain"}),
+        ("proactive_think", {}),
+        ("readiness_status", {}),
+    ],
+    ids=["direct-message", "ward-room", "ward-room-dm", "proactive", "typed-intent"],
+)
+async def test_tuckers_standing_orders_reach_every_prompt_his_turns_compose(
+    monkeypatch: pytest.MonkeyPatch, intent: str, params: dict[str, Any],
+) -> None:
+    """Through the real ``TrainingAgent._decide_via_llm``: each order line is in the system prompt it sends, once, so
+    the class instructions carry no second copy."""
+    _repository_orders(monkeypatch)
+    llm = _CaptureLLM()
+    with pytest.raises(_Captured):
+        await _tucker(llm)._decide_via_llm({"intent": intent, "intent_id": f"{intent}-1", "params": params})
+    assert len(llm.requests) == 1
+    system = llm.requests[0].system_prompt
+    assert "## Personal Standing Orders" in system
+    assert [system.count(line) for line in ORDER_LINES] == [1, 1, 1, 1]
+
+
+@pytest.mark.parametrize("routed", [False, True], ids=["router-off", "router-on"])
+@pytest.mark.parametrize("step", ["analyze", "compose"])
+def test_tuckers_chain_steps_carry_his_standing_orders(
+    monkeypatch: pytest.MonkeyPatch, step: str, routed: bool,
+) -> None:
+    """The sub-task chain composes each step's system prompt with ``get_step_instructions`` and the agent's type; with
+    the step router on, an untagged tier is kept."""
+    _repository_orders(monkeypatch)
+    if routed:
+        monkeypatch.setattr(standing_orders, "_step_router", StepInstructionRouter(StepInstructionConfig(enabled=True)))
+    text = get_step_instructions(agent_type=TrainingAgent.agent_type, hardcoded_instructions="", step_name=step)
+    assert [text.count(line) for line in ORDER_LINES] == [1, 1, 1, 1]
+
+
 def test_the_tool_is_a_gated_routine_lookup_that_plan_mode_may_call() -> None:
     assert TOOL_ID == "drill_query"
     assert tool_tier(TOOL_ID, reads_confined=False) == TIER_ROUTINE
     assert TOOL_ID in PLAN_MODE_TOOL_IDS
     assert TOOL_ID in _GATED_TOOL_IDS
     assert TOOL_ID in LOOKUP_TOOL_IDS
-
-
-def test_the_training_officer_is_told_to_run_a_lapse_check_with_the_tool() -> None:
-    assert f"call the {TOOL_ID} tool" in TrainingAgent.instructions
-    assert f"'{NO_DRILLS}'" in TrainingAgent.instructions
 
 
 def test_no_text_the_tool_gives_reads_as_a_capability_gap() -> None:
