@@ -572,6 +572,56 @@ def _row_to_report(row: Any) -> FaultReport:
     )
 
 
+#: BF-1010 (#1896): the resolution a fault store start records on a caller-input fault it dismisses.
+CALLER_INPUT_RECLASSIFIED = "caller input, reclassified under AD-1356 S1.2 / BF-948"
+
+
+async def dismiss_caller_input_faults(store: "FaultReportStore") -> int:
+    """BF-1010 (#1896): dismiss every ``open`` or ``diagnosing`` fault whose error ``is_caller_input_error`` marks.
+
+    Such a fault was filed before AD-1356 S1.2 and BF-948 taught both detectors to skip a caller's
+    input error and a policy's refusal; the detectors file none today, so nothing else moves it out
+    of the Bridge list. Each record goes through ``FaultReportStore.resolve`` with ``expect_open``,
+    so it keeps its data, gains ``CALLER_INPUT_RECLASSIFIED`` and the time, and emits
+    ``FAULT_RESOLVED``; a record no longer open is left as it is. Returns the number moved.
+
+    Log-and-degrade: a failure to list the faults, or on one record, is logged at WARNING and the
+    other records are still tried. Nothing raises to the caller, so the store's start stands.
+    """
+    try:
+        candidates = [
+            report for report in store.list_open()
+            if is_caller_input_error(report.tool_id, report.error_text)
+        ]
+    except Exception:
+        logger.warning(
+            "BF-1010: could not list the open faults to dismiss caller-input ones; "
+            "they stay open until the next start", exc_info=True,
+        )
+        return 0
+    moved = 0
+    for report in candidates:
+        try:
+            done = await store.resolve(
+                report.id, status="dismissed", resolution=CALLER_INPUT_RECLASSIFIED,
+                expect_open=True,
+            )
+        except Exception:
+            logger.warning(
+                "BF-1010: could not dismiss caller-input fault %s; it stays open "
+                "until the next start", report.id, exc_info=True,
+            )
+            continue
+        if done is not None:
+            moved += 1
+    if moved:
+        logger.info(
+            "BF-1010: dismissed %d open fault(s) whose error marks the caller's input "
+            "or a policy's refusal; each record is kept with its resolution", moved,
+        )
+    return moved
+
+
 class FaultReportStore:
     """Durable, coalescing store of fault reports.
 
@@ -657,6 +707,8 @@ class FaultReportStore:
                     exc_info=True,
                 )
             raise
+        # BF-1010 (#1896): after the lock block, because ``resolve`` takes the persistence lock to write.
+        await dismiss_caller_input_faults(self)
 
     async def _migrate_observed_as_column(self) -> None:
         """AD-1269: add ``observed_as`` to a pre-AD-1269 15-column table.
@@ -915,8 +967,14 @@ class FaultReportStore:
 
     async def resolve(
         self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
+        expect_open: bool = False,
     ) -> FaultReport | None:
-        """Move a fault out of ``open``. Returns None when nothing matched."""
+        """Move a fault out of ``open``. Returns None when nothing matched.
+
+        BF-1010: with ``expect_open`` the fault moves only while its status is ``open`` or
+        ``diagnosing``; otherwise it is left as it is and None is returned. The check and the
+        change run under the same lock, so two such callers cannot both move one open fault.
+        """
         async with self._fault_observer.transition():
             report = self._cache.get(signature_or_id)
             if report is None:
@@ -925,6 +983,8 @@ class FaultReportStore:
                     None,
                 )
             if report is None:
+                return None
+            if expect_open and report.status not in ("open", "diagnosing"):
                 return None
             report.status = status
             report.resolution = str(resolution or "")[:_ERROR_MAX]

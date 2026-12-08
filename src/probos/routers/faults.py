@@ -1,15 +1,21 @@
-"""AD-1207: authenticated, read-only fault observations for the Bridge."""
+"""AD-1207: authenticated fault observations for the Bridge.
+
+BF-1010 (#1896): ``POST /api/faults/{fault_id}/resolution`` is the Captain's order to dismiss one
+open fault or mark it repaired, with a reason; the record stays in the store.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import replace
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from probos.cognitive.trace_analysis import analyse_trace, load_trace
+from probos.credential_store import crew_scope_token
 from probos.diagnostic_safety import SanitisedTraceReader, sanitise_diagnostic_value
 from probos.fault_issue_filings import IssueFiling, IssueReceipt, valid_issue_receipt, valid_occurrence_count
 from probos.fault_report import FaultReport, FaultStatus
@@ -73,6 +79,33 @@ class FaultDetailResponse(BaseModel):
     fault: FaultDetail
 
 
+class FaultResolutionRequest(BaseModel):
+    """BF-1010: the Captain's order on one fault: the status it moves to and why."""
+
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["dismissed", "repaired"]
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_has_text(cls, value: str) -> str:
+        """The reason without its outer whitespace; a reason of whitespace only is refused."""
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("reason_required")
+        return stripped
+
+
+class FaultResolution(BaseModel):
+    """BF-1010: the fault after the Captain's order."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: FaultID
+    status: Literal["dismissed", "repaired"]
+    resolution: str = Field(max_length=2000)
+    resolved_at: float = Field(allow_inf_nan=False)
+
+
 class FilingReader(Protocol):
     async def get(self, signature: str) -> IssueFiling | None: ...
 
@@ -83,6 +116,15 @@ class FaultReader(Protocol):
     def list_open(self) -> list[FaultReport]: ...
 
     def get(self, signature_or_id: str) -> FaultReport | None: ...
+
+
+class FaultWriter(FaultReader, Protocol):
+    """BF-1010: a fault store the Captain's order can move a fault in."""
+
+    async def resolve(
+        self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
+        expect_open: bool = False,
+    ) -> FaultReport | None: ...
 
 
 def _warn_trace_unavailable() -> None:
@@ -105,6 +147,52 @@ def _store(runtime: Any) -> FaultReader:
     if store is None:
         raise _unavailable()
     return store
+
+
+# BF-1010 (#1896): the Captain's order on one fault.
+_TOKEN_REQUIRED = "fault_resolution_requires_crew_scope_token"
+_BEARER_REQUIRED = "fault_resolution_requires_bearer_header"
+_AUDIT_CATEGORY = "fault_resolution"
+
+
+async def _captain_order(request: Request, runtime: Any = Depends(get_runtime)) -> None:
+    """BF-1010: admit a Captain order on a fault; runs after the router's ``require_crew_scope``.
+
+    403 ``fault_resolution_requires_crew_scope_token`` while no crew-scope token is configured,
+    because ``require_crew_scope`` lets every caller through then (AD-1343's rule). Then 403
+    ``fault_resolution_requires_bearer_header`` unless the request carries an ``Authorization``
+    header that starts with ``Bearer ``: the token AD-706a accepts in the query string is refused
+    here, because a link or a form can carry a URL and cannot set that header.
+    """
+    if not crew_scope_token(runtime):  # AD-1343: no Captain order through an open gate
+        raise HTTPException(status_code=403, detail=_TOKEN_REQUIRED)
+    if not (request.headers.get("authorization") or "").startswith("Bearer "):
+        raise HTTPException(status_code=403, detail=_BEARER_REQUIRED)
+
+
+def _audit_resolution(runtime: Any, fault: FaultReport, *, status: str, reason: str) -> None:
+    """Append the Captain's order to the audit log; log-and-degrade, never refuse (AD-1196's pattern)."""
+    audit_log = getattr(runtime, "audit_log", None)
+    if audit_log is None:
+        logger.warning(
+            "BF-1010: the Captain's order on fault %s took effect but is not audited: "
+            "no audit log is wired", fault.id,
+        )
+        return
+    detail = {
+        "v": 1, "by": "captain", "fault_id": fault.id, "signature": fault.signature,
+        "tool_id": fault.tool_id, "status": status, "reason": reason,
+    }
+    try:
+        audit_log.append(
+            category=_AUDIT_CATEGORY,
+            detail=json.dumps(detail, sort_keys=True, separators=(",", ":")),
+        )
+    except Exception:
+        logger.warning(
+            "BF-1010: auditing the Captain's order on fault %s failed; the order itself stands",
+            fault.id, exc_info=True,
+        )
 
 
 def _clip(value: str, limit: int, field: str, clipped: list[str]) -> str:
@@ -230,3 +318,43 @@ async def get_fault(
         raise _unavailable() from None
     response.headers["Cache-Control"] = "no-store"
     return FaultDetailResponse(fault=detail)
+
+
+@router.post("/{fault_id}/resolution", response_model=FaultResolution)
+async def record_fault_resolution(
+    body: FaultResolutionRequest,
+    response: Response,
+    fault_id: str = Path(pattern=r"^[0-9a-f]{12}$"),
+    runtime: Any = Depends(get_runtime),
+    _captain: None = Depends(_captain_order),
+) -> FaultResolution:
+    """BF-1010: the Captain dismisses one open fault or marks it repaired, with a reason.
+
+    The record stays in the store with ``Captain: <reason>`` as its resolution and leaves the
+    Bridge list. 404 for an unknown id; 409 ``fault_not_open`` for a fault that is no longer
+    ``open`` or ``diagnosing`` (its record is not changed); 503 while the store is absent or
+    raises. The store emits ``FAULT_RESOLVED``; this route emits nothing.
+    """
+    store = cast(FaultWriter, _store(runtime))
+    try:
+        found = store.get(fault_id)
+    except Exception:
+        raise _unavailable() from None
+    if found is None:
+        raise HTTPException(404, "fault_not_found", headers={"Cache-Control": "no-store"})
+    try:
+        moved = await store.resolve(
+            found.id, status=body.status, resolution=f"Captain: {body.reason}", expect_open=True,
+        )
+    except Exception:
+        raise _unavailable() from None
+    if moved is None:
+        raise HTTPException(409, "fault_not_open", headers={"Cache-Control": "no-store"})
+    result = FaultResolution(
+        id=moved.id, status=body.status, resolution=moved.resolution,
+        resolved_at=moved.resolved_at,
+    )
+    logger.info("BF-1010: the Captain moved fault %s to %s", moved.id, body.status)
+    _audit_resolution(runtime, moved, status=body.status, reason=body.reason)
+    response.headers["Cache-Control"] = "no-store"
+    return result
