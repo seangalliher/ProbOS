@@ -13,6 +13,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from probos.cognitive.contradiction_detector import detect_contradictions
 from probos.cognitive.episode_clustering import cluster_episodes
@@ -1207,7 +1208,10 @@ class DreamingEngine:
                             shared_summary = " ".join(sorted(shared_words)[:30]) if shared_words else "(computed intersection)"
                             import datetime as _dt
                             ts_slug = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
-                            report_path = f"reports/convergence/convergence-{ts_slug}.md"
+                            # BF-1007 (#1875): the second alone repeats when one dream finds two components in it, or
+                            # two dreams run in it, and write_entry then rewrites the first report in place. Eight hex
+                            # digits of a fresh uuid4 end each name, as AD-554's report name does (proactive.py).
+                            report_path = f"reports/convergence/convergence-{ts_slug}-{uuid4().hex[:8]}.md"
                             report_content = (
                                 f"## Convergence Report\n\n"
                                 f"**Agents:** {', '.join(sorted(cluster_agents))}\n\n"
