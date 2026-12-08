@@ -1,7 +1,7 @@
 # BF-1047 (#2106), slice 1: a second shutdown request does not end a running stop, and a bounded stop writes how it ended, with the step it reached
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-08 -- read-only consult (bf1047), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08 -- the probos.stop logger carries its own WARNING level so no root level hides its line; the console path again lets an interruption of its stop propagate; T2 parks both route tasks in the delay; T9 leaves no logging state behind (D3, P-MN-3, T2, T5, T9, T10, M3, M17, M18)
+**Revised by:** the orchestrator, 2026-12-08 -- the probos.stop logger carries its own WARNING level so no root level hides its line; the console path again lets an interruption of its stop propagate; T2 parks both route tasks in the delay; T9 leaves no logging state behind; the helper's docstring names the 10 s bound without the call text that `tests/test_bf781_isolation_claims.py` counts (D3, P-MN-3, T2, T5, T9, T10, M3, M17, M18, sections 4, 5, 9, 10, 11)
 **Status:** Ready to build from main `0617f8b4`. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1047 (#2106), already allocated. This item allocates none. #2106 stays OPEN after this slice (section 14).
 **Dependencies:** BF-598 (the re-entry guard), BF-1041 (#2068, the unclean-stop record), both merged.
@@ -59,6 +59,7 @@ Heavier designs rejected:
 | UI tests | `ui/src/components/bridge/__tests__/BridgeSystemComms.ad1202.test.tsx:144-174`, `ui/e2e/ad1202-bridge-stations.spec.ts:83` | unchanged |
 | Route tests | `tests/test_api_system.py:93-113` | unchanged answer; the task is still dropped at the end of each TestClient request |
 | `__main__` source pins | `tests/test_bf207_shutdown_episodic_integrity.py:298-314` | still match `runtime.stop(reason=`, `timeout=10`, `runtime.stop(), timeout=10`, `adapter.stop(), timeout=5` |
+| `__main__` source count | `tests/test_bf781_isolation_claims.py:373-383` | counts the stop call sites with the regex `asyncio\.wait_for\(runtime\.stop\(.{0,80}?\), timeout=(\d+)` over the whole file and expects exactly `["10", "10"]`, the two call sites: the helper's docstring names the bound without that call text, so the count stays two |
 | Step-guard AST tests | `tests/test_issue1419_failed_start_rollback.py:1416-1499` | unchanged: no keyword on a `steps(...)` call; the sidecar call keeps `on_failure=` |
 | `_RollbackSteps` built alone | `test_issue1419:1620`, `:2208`; `test_ad1326_procedure_ledger.py:945` | unchanged (`runtime` defaults to None) |
 | Sidecar helper callers | `test_ad1286_wiring.py:177-276`, `test_ad1213`, `test_ad1214`, `test_ad1228`, `test_bf296` | unchanged signature; the runtime double gets one more attribute |
@@ -85,9 +86,9 @@ Total: 10 functions, 16 cases.
 
 **Focused check.**
 ```
-d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1047_shutdown_freeze.py tests/test_api_system.py tests/test_bf207_shutdown_episodic_integrity.py tests/test_bf598_shutdown_idempotency.py tests/test_issue1419_failed_start_rollback.py tests/test_ad1326_procedure_ledger.py tests/test_ad1286_wiring.py tests/test_ad1214_decision_pre_clearance.py tests/test_ad1213_delegated_approvals.py tests/test_ad1228_standing_interests.py tests/test_bf296_shutdown_phase_ordering.py tests/test_ad1270_working_memory_cognition.py tests/test_bf1041_unclean_stop.py tests/test_ad654d_internal_emitters.py tests/test_ad654a_async_dispatch.py tests/test_ad1278_audit_durability.py tests/test_ad722b_5a_federation_telemetry_relay.py tests/test_ad738g_s2_kokoro_prewarm.py tests/test_ad959_shutdown_light_consolidation.py tests/test_bf602_ward_room_shutdown_quiesce.py tests/test_bf918_attachment_io.py tests/test_bf918_tts_latency.py tests/test_ad1135_setup_cli.py tests/test_bf925_guard_names.py -q -n 0
+d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1047_shutdown_freeze.py tests/test_api_system.py tests/test_bf207_shutdown_episodic_integrity.py tests/test_bf598_shutdown_idempotency.py tests/test_issue1419_failed_start_rollback.py tests/test_ad1326_procedure_ledger.py tests/test_ad1286_wiring.py tests/test_ad1214_decision_pre_clearance.py tests/test_ad1213_delegated_approvals.py tests/test_ad1228_standing_interests.py tests/test_bf296_shutdown_phase_ordering.py tests/test_ad1270_working_memory_cognition.py tests/test_bf1041_unclean_stop.py tests/test_ad654d_internal_emitters.py tests/test_ad654a_async_dispatch.py tests/test_ad1278_audit_durability.py tests/test_ad722b_5a_federation_telemetry_relay.py tests/test_ad738g_s2_kokoro_prewarm.py tests/test_ad959_shutdown_light_consolidation.py tests/test_bf602_ward_room_shutdown_quiesce.py tests/test_bf918_attachment_io.py tests/test_bf918_tts_latency.py tests/test_ad1135_setup_cli.py tests/test_bf925_guard_names.py tests/test_bf781_isolation_claims.py -q -n 0
 ```
-How the set was built: ripgrep over `tests/` for `_RollbackSteps`, `_stop_runtime_sqlite_sidecars`, `getsource(shutdown` and `getsource(shutdown_mod`, `system/shutdown`, `_boot_and_run` and `getsource(main_mod` (22 files), plus `test_ad1270_working_memory_cognition.py` (the real `shutdown()` on `BareRuntime`), `test_bf925_guard_names.py` (the two new `getattr` guards) and the new file. Limit: the about 20 other files that import `probos.routers.system` see one more module import; they are left to the broad gate.
+How the set was built: ripgrep over `tests/` for `_RollbackSteps`, `_stop_runtime_sqlite_sidecars`, `getsource(shutdown` and `getsource(shutdown_mod`, `system/shutdown`, `_boot_and_run` and `getsource(main_mod` (22 files), plus `test_ad1270_working_memory_cognition.py` (the real `shutdown()` on `BareRuntime`), `test_bf925_guard_names.py` (the two new `getattr` guards), `test_bf781_isolation_claims.py` (a regex count of the stop call sites over `__main__.py`; a regex written with escaped parentheses is not found by a search for the call text, so it was found with the second search below) and the new file. The second search is over the paths of the three changed files: `git grep -l -E "__main__\.py|startup/shutdown\.py|routers/system\.py" -- tests` (39 files, the AD-1346 censuses, the BF-207, BF-598 and BF-781 pins among them). Limit: the files of that search that the focused command does not name, and the about 20 other files that import `probos.routers.system`, are left to the broad gate.
 
 ## 6. Implementation
 
@@ -458,7 +459,7 @@ async def _await_runtime_stop(
 ) -> bool:
     """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
 
-    ``bounded_stop`` is the caller's ``asyncio.wait_for(runtime.stop(...), timeout=10)`` and ``path``
+    ``bounded_stop`` is the caller's ``runtime.stop()`` bounded to 10 s by ``asyncio.wait_for``, and ``path``
     is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
     console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
     it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
@@ -1112,6 +1113,7 @@ Properties for the Diff Reviewer:
 5. Exactly one `probos.stop` line is written per bounded stop, in a `finally`, for every outcome including a cancellation; writing it cannot raise, so `os._exit(0)` always follows. The logger has its own WARNING level, so the line reaches the INFO file handler at every root level the configuration accepts.
 6. The recorded step name is the last `steps(...)` label or `"<label> stop"` sidecar entered; `shutdown_step_reached` returns "" for an absent or non-str value; `shutdown_has_started` is True only for the bool True.
 7. No new task, connection, class method, or import from a ranked layer into a lower one.
+8. No text of `__main__.py` other than the two `asyncio.wait_for(runtime.stop(...), timeout=10)` call sites matches the regex that `tests/test_bf781_isolation_claims.py` counts (`asyncio\.wait_for\(runtime\.stop\(.{0,80}?\), timeout=(\d+)`): the helper's docstring names the bound in other words.
 
 PR body (the orchestrator keeps #2106 open after this slice):
 ```
@@ -1146,6 +1148,7 @@ Tracking: `PROGRESS.md` (P-1), `DECISIONS.md` (D-1), the AD/BF ledger pair regen
 - Tests read:
   - `tests/test_api_system.py:16-55`, 93-113.
   - `tests/test_bf207_shutdown_episodic_integrity.py:295-314`.
+  - `tests/test_bf781_isolation_claims.py:357-383` (`TestShutdownReportsTheRealOuterTimeout`: the regex count of the two stop call sites of `__main__.py`).
   - `tests/test_bf598_shutdown_idempotency.py:226-237`.
   - `tests/test_issue1419_failed_start_rollback.py`: 96-115, 405-406, 1276-1290, 1416-1499, 1618-1629.
   - `tests/fixtures/runtime_lifecycle.py:494-574` (`BareRuntime`; `__getattr__` returns None).
@@ -1180,9 +1183,9 @@ Tracking: `PROGRESS.md` (P-1), `DECISIONS.md` (D-1), the AD/BF ledger pair regen
   - RUN: ripgrep `_shutdown_started` over `src/probos`.
   - FOUND: `runtime.py:1602` (set), `:3929` (read), `shutdown.py:1000` (read), `:1007` (set).
   - HOLDS: yes.
-- **A6. CLAIM:** only `test_bf207` pins the `__main__` stop lines.
-  - RUN: ripgrep `wait_for\(runtime\.stop|timed out \(10s\)|runtime_closed|Stopping runtime|_boot_and_run|ProbOS stopped` over `tests`.
-  - FOUND: `test_bf207:298-314` (kept by P-MN-4 and P-MN-5); `test_ad1135_setup_cli.py:1561` (replaces `_boot_and_run`); `wait_for(runtime.stop(), timeout=600)` in four AD-1346 tests (their own runtimes).
+- **A6. CLAIM:** two tests read the stop call text of `__main__.py`: `test_bf207` (substring pins) and `test_bf781_isolation_claims.py` (a regex count of the call sites); no other test counts or matches it.
+  - RUN: ripgrep `wait_for\(runtime\.stop|timed out \(10s\)|runtime_closed|Stopping runtime|_boot_and_run|ProbOS stopped` over `tests` (this search misses a regex written with escaped parentheses, as BF-781's is); then `git grep -l -E "__main__\.py|startup/shutdown\.py|routers/system\.py" -- tests` (39 files), all of which the broad gate ran against the head of section 6 before the docstring was reworded: 61153 passed and one failure, `test_bf781_isolation_claims.py::TestShutdownReportsTheRealOuterTimeout::test_the_number_the_correction_depends_on` (it found the docstring's call text as a third site).
+  - FOUND: `test_bf207:298-314` (kept by P-MN-4 and P-MN-5); `test_bf781_isolation_claims.py:373-383` (kept by the docstring wording of P-MN-3); `test_ad1135_setup_cli.py:1561` (replaces `_boot_and_run`); `wait_for(runtime.stop(), timeout=600)` in four AD-1346 tests (their own runtimes).
   - HOLDS: yes.
 - **A7. CLAIM:** the route's exit line is not pinned by a test.
   - RUN: ripgrep `calling os._exit` over `tests`.

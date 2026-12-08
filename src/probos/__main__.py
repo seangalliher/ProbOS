@@ -793,7 +793,7 @@ async def _await_runtime_stop(
 ) -> bool:
     """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
 
-    ``bounded_stop`` is the caller's ``asyncio.wait_for(runtime.stop(...), timeout=10)`` and ``path``
+    ``bounded_stop`` is the caller's ``runtime.stop()`` bounded to 10 s by ``asyncio.wait_for``, and ``path``
     is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
     console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
     it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
