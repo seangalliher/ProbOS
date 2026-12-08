@@ -10,13 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from datetime import datetime, timezone
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Callable
 
 from probos.startup.results import FinalizationResult
 from probos.tools.browser.lifecycle import BrowserActor, BrowserAuthorityBasis, BrowserOwnerRegistry
-from probos.utils import format_duration
 from probos.crew_utils import is_crew_agent
 from probos.startup.crew_start import announce_fresh_start, is_new_crew_start
 from probos.credential_store import crew_scope_token
@@ -4409,7 +4407,7 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
     swallowed, so every count was 0 and no crew member read "You have N episodic memories from
     before stasis."
     """
-    from probos.cognitive.orientation import count_agent_episodes
+    from probos.cognitive.orientation import count_agent_episodes, stasis_record_fields
 
     oriented = 0
     try:
@@ -4418,14 +4416,10 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
         if hasattr(runtime, 'callsign_registry') and runtime.callsign_registry:
             _all_crew_names = runtime.callsign_registry.all_callsigns()
 
-        # BF-144: Compute authoritative stasis timestamps (once, before agent loop)
-        _shutdown_str = ""
-        _resume_str = ""
-        if runtime._previous_session and "shutdown_time_utc" in runtime._previous_session:
-            _shutdown_str = datetime.fromtimestamp(
-                runtime._previous_session["shutdown_time_utc"], tz=timezone.utc
-            ).strftime("%Y-%m-%d %H:%M:%S UTC")
-            _resume_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        # BF-144 / BF-1033: the stasis record's Duration, Shutdown and Resume come from the one interval
+        # Phase 4 measured (runtime._stasis_interval), so Duration is Resume minus Shutdown however
+        # long the boot ran after Phase 4. Nothing here reads a clock.
+        _stasis_s, _shutdown_str, _resume_str = stasis_record_fields(runtime._stasis_interval)
 
         for agent in runtime.registry.all():
             if is_crew_agent(agent, runtime.ontology):
@@ -4444,7 +4438,7 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
                 _ctx = runtime._orientation_service.build_orientation(
                     agent,
                     lifecycle_state="stasis_recovery",
-                    stasis_duration=runtime._stasis_duration,
+                    stasis_duration=_stasis_s,  # BF-1033: Resume minus Shutdown, in whole seconds
                     stasis_shutdown_utc=_shutdown_str,       # BF-144
                     stasis_resume_utc=_resume_str,           # BF-144
                     episodic_memory_count=_ep_count,
@@ -6710,19 +6704,10 @@ async def finalize_startup(
             all_hands = await runtime.ward_room.get_channel_by_name("All Hands")
             if all_hands:
                     if runtime._lifecycle_state == "stasis_recovery":
-                        dur = format_duration(runtime._stasis_duration)
-                        prev = runtime._previous_session
-                        shutdown_str = datetime.fromtimestamp(
-                            prev["shutdown_time_utc"], tz=timezone.utc
-                        ).strftime("%Y-%m-%d %H:%M:%S UTC") if prev else "unknown"
+                        # BF-1033: the post shows the same interval as the warm-boot stasis record.
+                        from probos.cognitive.orientation import stasis_recovery_announcement
                         title = "Stasis Recovery — All Hands"
-                        body = (
-                            f"All hands: The ship has returned from stasis. "
-                            f"Stasis duration: {dur}. "
-                            f"Previous session ended: {shutdown_str}. "
-                            f"All crew identities and memories are intact. "
-                            f"Resume normal operations."
-                        )
+                        body = stasis_recovery_announcement(runtime._stasis_interval)
                     elif runtime._lifecycle_state in ("first_boot", "reset"):  # BF-941: Phase 5 marks a new crew "reset"
                         title = "System Online — First Activation"
                         body = "This is the maiden voyage. All systems operational."

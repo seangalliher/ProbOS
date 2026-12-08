@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1033 -- the stasis record is one interval: Shutdown its start, Resume its end, Duration their difference (2026-12-08, #1981)
+
+- **Resume.** The end of the vessel clock's boot stasis: the instant Phase 4 starts the clock, early in boot. The ledger that ages memory (BF-1018) ends the stasis there, so the record and the ledger agree. Rejected: boot complete, which differs from the ledger by the boot again; process start, an instant nothing else uses.
+- **Shutdown.** The interval's start, the later of the clock's last-alive mark and the session record's shutdown time. Rejected: the session record's time with Duration measured from it, which returns a crashed session's uptime to the record.
+- **Whole seconds.** Both ends are cut to the second and Duration is their difference, so the rendered record agrees with itself exactly; the record also shows Duration in seconds.
+- **No clock.** When the clock cannot start, Phase 4 measures from the session record's shutdown time to one instant it reads. A shutdown time that is not finite or not before that instant gives no interval, and the record says "not measured".
+- **For BF-1041.** `source == "heartbeat"` does not mean an unclean stop: a clean stop writes the clock's final mark after the session record. An unclean stop needs its own flag.
+
 ### BF-1007 -- a dream's convergence report names end in a uuid4 tag (2026-12-08, #1875)
 
 - *Scope.* `src/probos/cognitive/dreaming.py` (Step 7g's report name; the module import `from uuid import uuid4`) and `tests/test_bf1007_convergence_report_names.py`. Contract `prompts/bf-1007-convergence-report-names.md`.
