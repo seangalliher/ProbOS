@@ -442,6 +442,8 @@ async def _stop_runtime_sqlite_sidecars(
         service = getattr(runtime, attribute, None)
         if service is None:
             continue
+        # BF-1047: a stop that hangs here names the sidecar it was stopping (shutdown_step_reached).
+        _record_step_reached(runtime, f"{label} stop")
         try:
             await service.stop()
         except Exception:
@@ -642,10 +644,44 @@ def _abandon_last_resort(task: asyncio.Task[Any], what: str, reason: str) -> Non
     )
 
 
+def _record_step_reached(runtime: Any, step: str) -> None:
+    """BF-1047 (#2106): keep on the runtime the name of the teardown step shutdown() is entering.
+
+    ``_RollbackSteps`` calls it for every named step it guards and ``_stop_runtime_sqlite_sidecars``
+    for each sidecar it stops, so the name is that of the last step entered, finished or not.
+    """
+    runtime._shutdown_step_reached = step
+
+
+def shutdown_step_reached(runtime: Any) -> str:
+    """BF-1047 (#2106): the last named teardown step ``shutdown()`` entered on ``runtime``.
+
+    The names are the labels of the ``steps(...)`` guards in ``shutdown()`` and ``"<label> stop"`` for
+    each runtime SQLite sidecar. Work outside those guards (the Phase 1 waits and consolidation, the
+    AD-825 drain, the AD-824 sweep, the AD-820 marker, the AD-573 freeze) has no name here; its INFO
+    lines in probos.log place it. Returns "" when the attribute is absent or is not a str: a runtime
+    whose shutdown() has entered no named step, or a test double that answers every name.
+    """
+    step = getattr(runtime, "_shutdown_step_reached", "")
+    return step if isinstance(step, str) else ""
+
+
+def shutdown_has_started(runtime: Any) -> bool:
+    """BF-1047 (#2106): True once a ``shutdown()`` of ``runtime`` has passed its BF-598 guard.
+
+    ``shutdown()`` sets ``_shutdown_started`` before its first await, so of the callers that read False
+    and then call ``runtime.stop()`` with no await in between, exactly one runs the teardown. Only the
+    bool True counts: a runtime built before the field existed, or a test double that answers every
+    name, reads False.
+    """
+    return getattr(runtime, "_shutdown_started", False) is True
+
+
 class _RollbackSteps:
     """BF-882 (#1419): ``shutdown()``'s steps, best-effort in a rollback, transparent otherwise.
 
-    ``with steps("name", component):`` around one teardown step does nothing at all when
+    ``with steps("name", component):`` around one teardown step records the step's name on the
+    runtime given to the guard (``shutdown_step_reached``, BF-1047) and does nothing else when
     ``rollback`` is False, so a normal stop is the function it was: a failing step
     propagates, with the same traceback and the same log lines. In a rollback a step that
     raises is logged, naming the step and the exception, and the rollback goes on to the
@@ -684,8 +720,11 @@ class _RollbackSteps:
     arrives after the count has risen is the caller's cancellation and propagates.
     """
 
-    def __init__(self, rollback: bool) -> None:
+    def __init__(self, rollback: bool, runtime: Any = None) -> None:
         self._rollback = rollback
+        # BF-1047: the runtime whose step record each named step updates, in a normal stop and in a
+        # rollback alike. None (a guard built on its own, as some tests do) records nothing.
+        self._runtime = runtime
         # Only a rollback reads the running task: a normal stop must not depend on it.
         self._task = asyncio.current_task() if rollback else None
         self._cancelling_at_entry = (
@@ -697,6 +736,8 @@ class _RollbackSteps:
     def __call__(
         self, step: str, component: Any = None,
     ) -> contextlib.AbstractContextManager[None]:
+        if self._runtime is not None:
+            _record_step_reached(self._runtime, step)
         if not self._rollback:
             return contextlib.nullcontext()
         return self._best_effort(step, component)
@@ -1006,7 +1047,7 @@ async def shutdown(
         return
     runtime._shutdown_started = True
     deferred_shutdown_cancellation: asyncio.CancelledError | None = None
-    steps = _RollbackSteps(rollback)
+    steps = _RollbackSteps(rollback, runtime=runtime)
     if rollback:
         # A rollback is the teardown of a start that failed. Set here as well as by
         # rollback_failed_start so that a direct call is flagged too: two steps below must
