@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #1969 and #2089 -- the return of a Ward Room write is its receipt (2026-12-08)
+
+- **Receipt.** `create_thread` and `create_post` return once their commit completed; every step after the commit runs under one log-and-degrade guard, and a cancellation propagates. A return means stored and an `Exception` means the commit did not complete. No return type, parameter or column changes for the 35 `create_thread` callers and the 15 `create_post` call lines. Rejected: an idempotency key (a column, an index and a migration, and it still finds an uncommitted row on the shared connection); a receipt type (a new return type for every caller); keeping the router's lookup and counts behind the guard (they could only meet the pending-row case, where they answer wrongly either way).
+- **Pending rows.** A statement or commit that raises after the INSERT can leave the row pending on the Ward Room's one shared connection. The connection has no write lock, so a rollback would discard other writers' statements; none is added. The router reports the row not posted (BF-1009's rule), so the worst outcome is a second post, never an alert counted as posted that is not stored.
+- **Ring log.** One records-history entry per key between `resolve_alert` calls; a later build replaces the entry.
+- **Watch limits.** No time bound on the delivery (a bound cancels a post whose commit may still complete); one post per boot while the level holds (the Captain's suppression is persisted since BF-1017 S4).
+
 ### BF-1047 -- one stop owns the process exit, and a bounded stop says how it ended (2026-12-08, #2106, slice 1)
 
 - **Who ends the process.** The path whose `runtime.stop()` entered `shutdown()` first. A Bridge request that finds a stop running (`shutdown_has_started`, checked after its start delay with no await before `runtime.stop()`) neither stops nor exits, and answers as before. A hung Bridge stop has no bound and is ended from outside the process. Rejected: a second request that waits and exits through the same step (the first request's exit ends both); a new HTTP status (no caller reads the body); a lock or task handle in app state (it misses a stop the console or server path began).
