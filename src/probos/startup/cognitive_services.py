@@ -657,6 +657,15 @@ async def init_cognitive_services(
         if lifecycle_state == "stasis_recovery" and boot_stasis is not None:
             stasis_interval = boot_stasis
             logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(boot_stasis.seconds))
+            # BF-1041: the clock read how the run before this boot stopped (its vessel_run row).
+            if boot_stasis.stop == "unclean":
+                logger.warning(
+                    "BF-1041: the previous stop was unclean: that run never saved the vessel clock's final mark, "
+                    "so the stasis starts at the last mark it saved and may be up to %.0f s longer than the true stasis",
+                    boot_stasis.heartbeat_seconds,
+                )
+            else:
+                logger.info("BF-1041: the previous stop was %s", boot_stasis.stop)
     except Exception:
         logger.warning(
             "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "

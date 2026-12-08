@@ -2640,6 +2640,9 @@ async def test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis
         # BF-1033: the runtime holds the one interval Phase 4 measured, and the duration is its length.
         assert second._stasis_interval is not None
         assert second._stasis_interval.seconds == second._stasis_duration
+        # BF-1041: the session before the failed start stopped the clock, and a rollback that started it
+        # stops it too, so the stop before this boot reads clean.
+        assert second._stasis_interval.stop == "clean"
     finally:
         await second.stop()
 

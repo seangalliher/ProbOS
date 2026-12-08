@@ -202,7 +202,7 @@ async def test_a_cancelled_stop_still_closes_the_connection(tmp_path: Path) -> N
     assert db is not None  # premise: the clock holds its connection
     in_final_write = asyncio.Event()
 
-    async def stuck_write() -> None:  # a final mark write that never ends: the shutdown bound cancels the stop
+    async def stuck_write(*, clean: bool = False) -> None:  # a final mark write that never ends: the shutdown bound cancels the stop
         in_final_write.set()
         await asyncio.sleep(60)
 

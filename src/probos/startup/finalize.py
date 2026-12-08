@@ -4407,7 +4407,7 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
     swallowed, so every count was 0 and no crew member read "You have N episodic memories from
     before stasis."
     """
-    from probos.cognitive.orientation import count_agent_episodes, stasis_record_fields
+    from probos.cognitive.orientation import count_agent_episodes, stasis_record_fields, stasis_stop_note
 
     oriented = 0
     try:
@@ -4441,6 +4441,7 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
                     stasis_duration=_stasis_s,  # BF-1033: Resume minus Shutdown, in whole seconds
                     stasis_shutdown_utc=_shutdown_str,       # BF-144
                     stasis_resume_utc=_resume_str,           # BF-144
+                    stasis_stop_note=stasis_stop_note(runtime._stasis_interval),  # BF-1041: "" unless unclean
                     episodic_memory_count=_ep_count,
                     trust_score=_trust,
                     crew_names=_crew_names,

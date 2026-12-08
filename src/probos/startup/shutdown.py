@@ -2049,15 +2049,6 @@ async def shutdown(
             await _activation_tracker.stop()
         runtime._activation_tracker = None
 
-    # BF-1018: stop the vessel clock: the heartbeat ends and a final last-alive mark is written.
-    # The runtime drops its reference, as for every component; a consumer that holds the clock
-    # keeps converting from the intervals in memory.
-    _vessel_clock = getattr(runtime, "vessel_clock", None)
-    if _vessel_clock is not None:
-        with steps("vessel clock stop", _vessel_clock):
-            await _vessel_clock.stop()
-        runtime.vessel_clock = None
-
     # Stop Cognitive Skill Catalog (AD-596a)
     if runtime.cognitive_skill_catalog:
         with steps("cognitive skill catalog stop", runtime.cognitive_skill_catalog):
@@ -2147,6 +2138,17 @@ async def shutdown(
                 logger.info("AD-573: Froze working memory for %d agents", len(states))
         except Exception as e:
             logger.warning("AD-573: Working memory freeze failed: %s", e)
+
+    # BF-1018: stop the vessel clock: the heartbeat ends and a final last-alive mark is written.
+    # BF-1041: the same commit marks this run's stop clean, so the step follows the working-memory
+    # freeze above: a stop that ends before the freeze leaves the run marked running, and the next
+    # boot reads it as unclean. The runtime drops its reference, as for every component; a consumer
+    # that holds the clock keeps converting from the intervals in memory.
+    _vessel_clock = getattr(runtime, "vessel_clock", None)
+    if _vessel_clock is not None:
+        with steps("vessel clock stop", _vessel_clock):
+            await _vessel_clock.stop()
+        runtime.vessel_clock = None
 
     # Stop all pools, then drain any previously scheduled or concurrent
     # IntentBus work while NATS is still available. Failures retain the pool

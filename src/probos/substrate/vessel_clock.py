@@ -31,7 +31,7 @@ import bisect
 import logging
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS vessel_alive (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     last_alive_wall REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS vessel_run (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    stopped_clean INTEGER NOT NULL CHECK (stopped_clean IN (0, 1))
+);
 """
 
 
@@ -76,11 +80,22 @@ class StasisInterval:
 
     ``source`` names the mark that bounded the start: ``"heartbeat"`` (the clock's own
     last-alive mark) or ``"session_record"`` (the shutdown time in ``session_last.json``).
+
+    BF-1041: ``stop`` says how the run before the stasis ended: ``"clean"`` (its clock's
+    ``stop()`` saved the final mark), ``"unclean"`` (that run started the clock and never
+    saved the final mark) or ``"unrecorded"`` (nothing says: a ledger from before BF-1041,
+    a clock with no database, an interval measured without the clock, or a row loaded from
+    the ledger, which keeps no stop). After an unclean stop the vessel stopped after
+    ``start_wall``, within ``heartbeat_seconds`` of it when the heartbeat kept time.
+    ``heartbeat_seconds`` is the period of the clock that recorded the interval; the runtime
+    builds every clock with the default period. Neither field takes part in equality.
     """
 
     start_wall: float
     end_wall: float
     source: str
+    stop: str = field(default="unrecorded", compare=False)
+    heartbeat_seconds: float = field(default=0.0, compare=False)
 
     @property
     def seconds(self) -> float:
@@ -182,11 +197,15 @@ class VesselClock:
             raise ValueError("BF-1018: the wall clock returned a non-finite time")
         previous_shutdown_wall = _finite(previous_shutdown_wall)  # a corrupt record never reaches the ledger
         last_alive: float | None = None
+        previous_stop = "unrecorded"  # BF-1041: no database, or a ledger with no vessel_run row
         if self._db_path:
             self._db = await self._connection_factory.connect(self._db_path)
             await self._db.executescript(_SCHEMA)
             await self._db.commit()
-            last_alive = _finite(await self._load())
+            loaded_alive, loaded_clean = await self._load()
+            last_alive = _finite(loaded_alive)
+            if loaded_clean is not None:
+                previous_stop = "clean" if loaded_clean else "unclean"
         marks = [
             (float(mark), source)
             for mark, source in ((last_alive, "heartbeat"), (previous_shutdown_wall, "session_record"))
@@ -198,7 +217,9 @@ class VesselClock:
             if self._ends and begin < self._ends[-1]:
                 begin = self._ends[-1]  # never count a recorded stasis twice
             if begin < now:
-                interval = StasisInterval(begin, now, source)
+                interval = StasisInterval(
+                    begin, now, source, stop=previous_stop, heartbeat_seconds=self._heartbeat_seconds,
+                )
         if self._db is not None:
             if interval is not None:
                 # Both marks the start was chosen from are kept, for audit and the #1927 restart series.
@@ -214,6 +235,11 @@ class VesselClock:
                 "INSERT INTO vessel_alive (id, last_alive_wall) VALUES (1, ?) "
                 "ON CONFLICT(id) DO UPDATE SET last_alive_wall = excluded.last_alive_wall",
                 (now,),
+            )
+            # BF-1041: this run is running until a stop() saves its final mark; same commit as the mark.
+            await self._db.execute(
+                "INSERT INTO vessel_run (id, stopped_clean) VALUES (1, 0) "
+                "ON CONFLICT(id) DO UPDATE SET stopped_clean = excluded.stopped_clean",
             )
             await self._db.commit()
             self._heartbeat_task = asyncio.create_task(
@@ -236,13 +262,17 @@ class VesselClock:
                 pass
         if self._db is not None:
             try:
-                await self._write_mark()
+                await self._write_mark(clean=True)  # BF-1041: the final mark and the clean stop, one commit
             finally:
                 db, self._db = self._db, None  # a cancelled stop() (the shutdown bound) still closes the handle
                 await db.close()
 
-    async def _load(self) -> float | None:
-        """Read the recorded stasis intervals and the last-alive mark."""
+    async def _load(self) -> tuple[float | None, bool | None]:
+        """Read the recorded stasis intervals, the last-alive mark and the previous run's stop flag.
+
+        BF-1041: the flag is True when the previous run's ``stop()`` saved its final mark, False
+        when that run started the clock and never did, and None when no run has written it.
+        """
         cursor = await self._db.execute(
             "SELECT start_wall, end_wall, source FROM stasis_interval ORDER BY start_wall, id",
         )
@@ -251,7 +281,9 @@ class VesselClock:
         self._index()
         cursor = await self._db.execute("SELECT last_alive_wall FROM vessel_alive WHERE id = 1")
         row = await cursor.fetchone()
-        return float(row[0]) if row else None
+        cursor = await self._db.execute("SELECT stopped_clean FROM vessel_run WHERE id = 1")
+        stop_row = await cursor.fetchone()
+        return (float(row[0]) if row else None), (None if stop_row is None else stop_row[0] == 1)
 
     def _index(self) -> None:
         """Rebuild the sorted lists that ``to_active`` and ``from_active`` bisect."""
@@ -268,11 +300,13 @@ class VesselClock:
             await asyncio.sleep(self._heartbeat_seconds)
             await self._write_mark()
 
-    async def _write_mark(self) -> None:
+    async def _write_mark(self, *, clean: bool = False) -> None:
         """Persist the last-alive mark (log-and-degrade).
 
         A missed mark only moves a later crash's stasis start earlier, so memory ages
-        less, never more.
+        less, never more. BF-1041: ``clean=True`` (the final mark of ``stop()``) also
+        marks this run's stop clean, in the same commit; when that write fails, neither
+        is saved and the next boot reads the stop as unclean.
         """
         if self._db is None:
             return
@@ -283,6 +317,8 @@ class VesselClock:
             await self._db.execute(
                 "UPDATE vessel_alive SET last_alive_wall = ? WHERE id = 1", (mark,),
             )
+            if clean:
+                await self._db.execute("UPDATE vessel_run SET stopped_clean = 1 WHERE id = 1")
             await self._db.commit()
         except Exception:
             if not self._mark_failing:
