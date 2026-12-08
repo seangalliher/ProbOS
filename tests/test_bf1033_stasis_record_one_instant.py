@@ -216,6 +216,7 @@ async def test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record
         pytest.param(-math.inf, False, None, "stasis_recovery", id="record-at-minus-infinity-no-clock"),
         pytest.param(None, False, None, "first_boot", id="no-record-no-clock"),
         pytest.param("yesterday", True, None, "first_boot", id="record-time-not-a-number"),
+        pytest.param(10**400, True, None, "first_boot", id="record-time-too-large-for-a-float"),
     ],
 )
 async def test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration(
@@ -262,3 +263,19 @@ def test_the_all_hands_post_shows_the_same_interval_as_the_record() -> None:
     unmeasured = stasis_recovery_announcement(None)
     assert "Stasis duration: not measured." in unmeasured
     assert "Stasis began: unknown; ended: unknown." in unmeasured
+
+
+def test_an_interval_inside_one_whole_second_is_a_measured_zero_in_the_record_and_the_post() -> None:
+    interval = StasisInterval(B0 + 0.1, B0 + 0.8, "heartbeat")
+    seconds, shutdown, resume = stasis_record_fields(interval)
+    assert (seconds, shutdown, resume) == (0.0, _stamp(B0), _stamp(B0))  # premise: measured, inside one second
+    service = OrientationService(config=SystemConfig())
+    agent = SimpleNamespace(callsign="Troi", agent_type="counselor", rank="Lieutenant", _birth_timestamp=None)
+    ctx = service.build_orientation(
+        agent, lifecycle_state="stasis_recovery",
+        stasis_duration=seconds, stasis_shutdown_utc=shutdown, stasis_resume_utc=resume,
+    )
+    text = service.render_warm_boot_orientation(ctx)
+    assert f"  Duration: 0s (0 s)\n  Shutdown: {shutdown}" in text
+    assert "not measured" not in text
+    assert "Stasis duration: 0s." in stasis_recovery_announcement(interval)

@@ -1,11 +1,11 @@
 # BF-1033 (#1981): the stasis record's Duration, Shutdown and Resume come from one interval
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1033), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08: (1) the tracker blocks P-1 and D-1 anchor on the top of their files, because entries were added above the AD-628i S2 entry the consult anchored on; (2) the test helper `_phase_four` also turns `config.archive` off, as the Phase 4 test of `tests/test_bf1018_vessel_clock.py` does, because Phase 4 otherwise opens the Ship's Archive and each of the ten tests that call it left that connection open (a ResourceWarning for each; checked by running the file); no other block changed.
+**Revised by:** the orchestrator, 2026-12-08: (1) the tracker blocks P-1 and D-1 anchor on the top of their files, because entries were added above the AD-628i S2 entry the consult anchored on; (2) the test helper `_phase_four` also turns `config.archive` off, as the Phase 4 test of `tests/test_bf1018_vessel_clock.py` does, because Phase 4 otherwise opens the Ship's Archive and each of the ten tests that call it left that connection open (a ResourceWarning for each; checked by running the file); (3) after review round 1 of the build: the Duration line of the record names a measured interval that lies inside one whole second `0s (0 s)` instead of "not measured" (O-3, T9); the session record's shutdown time is converted to a float once, where the record is accepted, so an integer no float can hold leaves a first boot as it did before this change, instead of ending Phase 4 (C-2, C-2a, C-4, the T6 case `record-time-too-large-for-a-float`); and the initial `stasis_duration = 0.0` that Phase 4 now always overwrites is deleted (C-2a); no other block changed.
 **Status:** Ready to build from main `8ee7bf45` (tree `8ab6d3d8`); the 24 code and test blocks also apply unchanged on the later main. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1033 (#1981), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (#1927, merged 2026-12-07): the vessel clock this record reads.
-**Estimated tests:** 8 new test functions (13 cases) in `tests/test_bf1033_stasis_record_one_instant.py`; 2 new assertions in `tests/test_issue1419_failed_start_rollback.py`; 1 runtime field added to a test namespace in `tests/test_bf923_episodic_recall_callers.py`.
+**Estimated tests:** 9 new test functions (15 cases) in `tests/test_bf1033_stasis_record_one_instant.py`; 2 new assertions in `tests/test_issue1419_failed_start_rollback.py`; 1 runtime field added to a test namespace in `tests/test_bf923_episodic_recall_callers.py`.
 
 ---
 
@@ -36,6 +36,7 @@ The record shows one interval. Phase 4 already holds it (`boot_stasis`); it now 
 - **Finalize reads no clock** for the record or for the All Hands post.
 - **Clock failure.** When the clock cannot start, Phase 4 builds the interval from the session record's shutdown time to one `time.time()` it reads there.
 - **No measurable stasis.** When no stasis can be measured (a shutdown time that is not finite, or not before the resume instant), there is no interval: `_stasis_duration` is 0.0, the record says "not measured" and shows no stamps, and the post says "not measured" and "unknown".
+- **A stasis inside one whole second.** An interval whose two ends fall in the same whole second was measured: the record shows both stamps and `Duration: 0s (0 s)`, and the post says `Stasis duration: 0s.` The record says "not measured" only when it carries neither a Duration nor a Resume stamp.
 
 Heavier designs rejected:
 - **Resume at boot complete.** It needs the ledger's stasis end moved or a second instant kept, and the ledger already ages memory from the Phase 4 instant.
@@ -47,7 +48,7 @@ Heavier designs rejected:
 - **D1. Resume is the clock's stasis end (Phase 4).** The record, the ledger and `_stasis_duration` share it.
 - **D2. Shutdown is the interval's start:** the later of the clock's last-alive mark and the session record's shutdown time. The session record's time alone is rejected: with Duration measured from it, a crashed session's uptime returns to the record, against BF-1018.
 - **D3. Whole seconds.** `stasis_record_fields` cuts both ends to the second and takes their difference. `_stasis_duration` stays the exact `interval.seconds` for its other readers (they differ by under 1 s).
-- **D4. A record without a numeric `shutdown_time_utc` keeps the boot a first boot.** This was true before through a TypeError or KeyError in the subtraction, and is now an explicit check.
+- **D4. A record without a numeric `shutdown_time_utc`, or with an integer no float can hold, keeps the boot a first boot.** This was true before through a TypeError, KeyError or OverflowError in the subtraction, and is now an explicit check; the time is converted to a float once, there.
 - **D5. Clock-failure fallback** from the session record's shutdown time to one Phase 4 instant, when that time is finite and earlier.
 - **D6. No interval means no stamps.** The record and the post say "not measured". Phase 4 logs a warning when the boot is a stasis recovery with no interval.
 - **D7. The BF-1018 boot line is byte-identical** and is logged only when the clock recorded the interval. The restart series of #1927 reads it.
@@ -76,9 +77,10 @@ Heavier designs rejected:
 | T3 | `test_a_slow_boot_after_phase_four_does_not_move_the_record_and_it_agrees_with_itself` | Phase 4 (real clock, ledger under tmp_path) -> runtime fields -> `_orient_crew_after_stasis` -> rendered text |
 | T4 | `test_the_record_starts_at_the_clocks_last_mark_when_a_clean_stop_wrote_it_after_the_session_record` | the same chain; heartbeat source |
 | T5 | `test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record_to_one_instant` | the same chain; fallback |
-| T6 | `test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration` (6 cases) | Phase 4 |
+| T6 | `test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration` (7 cases) | Phase 4 |
 | T7 | `test_a_first_boot_reports_no_stasis_even_when_the_clock_recorded_one` | Phase 4 |
 | T8 | `test_the_all_hands_post_shows_the_same_interval_as_the_record` | `stasis_recovery_announcement` |
+| T9 | `test_an_interval_inside_one_whole_second_is_a_measured_zero_in_the_record_and_the_post` | `stasis_record_fields` -> `build_orientation` -> render; `stasis_recovery_announcement` |
 | E1 | `test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis_recovery_from_the_failed_start` (edited) | real `ProbOSRuntime.start()`: the runtime holds the interval |
 | E2 | `test_the_warm_boot_orientation_tells_each_agent_its_own_episode_count` (namespace gains `_stasis_interval=None`) | unchanged assertions |
 
@@ -133,11 +135,28 @@ SEARCH:
 ```
 REPLACE:
 ```python
-            # BF-1033: a record whose shutdown time is missing or not a number leaves this boot a first
-            # boot (KeyError or TypeError, logged below). The stasis is measured once, after the clock starts.
+            # BF-1033: a record whose shutdown time is missing, not a number, or an integer too large for a
+            # float leaves this boot a first boot (KeyError, TypeError or OverflowError, logged below). The
+            # stasis is measured once, after the clock starts.
             if not isinstance(previous_session["shutdown_time_utc"], (int, float)):
                 raise TypeError("the session record's shutdown_time_utc is not a number")
+            _shutdown_wall = float(previous_session["shutdown_time_utc"])
             lifecycle_state = "stasis_recovery"
+```
+
+**C-2a** (the record's shutdown time is declared with the lifecycle state; the initial duration is deleted)
+
+SEARCH:
+```python
+    lifecycle_state = "first_boot"
+    stasis_duration = 0.0
+    previous_session = None
+```
+REPLACE:
+```python
+    lifecycle_state = "first_boot"
+    previous_session = None
+    _shutdown_wall: float | None = None  # BF-1033: the session record's shutdown time, set where the record is accepted
 ```
 
 **C-3** (the AD-502 detection line no longer logs a duration)
@@ -181,8 +200,6 @@ REPLACE:
     # BF-1033: the same interval is the stasis record the crew read. Shutdown is its start, Resume its
     # end (the instant the clock starts here, early in boot) and Duration its length; finalize renders
     # it from runtime._stasis_interval and reads no clock of its own.
-    _recorded_shutdown = previous_session.get("shutdown_time_utc") if isinstance(previous_session, dict) else None
-    _shutdown_wall = float(_recorded_shutdown) if isinstance(_recorded_shutdown, (int, float)) else None
     stasis_interval: StasisInterval | None = None
     try:
         boot_stasis = await vessel_clock.start(previous_shutdown_wall=_shutdown_wall)
@@ -394,7 +411,8 @@ SEARCH:
 REPLACE:
 ```python
         # BF-1033: the whole seconds follow the rounded form, so a reader can check Duration = Resume - Shutdown.
-        if ctx.stasis_duration_seconds > 0:
+        # An interval inside one whole second has Duration 0 and a Resume stamp: it was measured.
+        if ctx.stasis_duration_seconds > 0 or ctx.stasis_resume_utc:
             dur_str = f"{format_duration(ctx.stasis_duration_seconds)} ({int(ctx.stasis_duration_seconds)} s)"
         else:
             dur_str = "not measured (this boot recorded no stasis interval)"
@@ -784,6 +802,7 @@ async def test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record
         pytest.param(-math.inf, False, None, "stasis_recovery", id="record-at-minus-infinity-no-clock"),
         pytest.param(None, False, None, "first_boot", id="no-record-no-clock"),
         pytest.param("yesterday", True, None, "first_boot", id="record-time-not-a-number"),
+        pytest.param(10**400, True, None, "first_boot", id="record-time-too-large-for-a-float"),
     ],
 )
 async def test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration(
@@ -830,6 +849,22 @@ def test_the_all_hands_post_shows_the_same_interval_as_the_record() -> None:
     unmeasured = stasis_recovery_announcement(None)
     assert "Stasis duration: not measured." in unmeasured
     assert "Stasis began: unknown; ended: unknown." in unmeasured
+
+
+def test_an_interval_inside_one_whole_second_is_a_measured_zero_in_the_record_and_the_post() -> None:
+    interval = StasisInterval(B0 + 0.1, B0 + 0.8, "heartbeat")
+    seconds, shutdown, resume = stasis_record_fields(interval)
+    assert (seconds, shutdown, resume) == (0.0, _stamp(B0), _stamp(B0))  # premise: measured, inside one second
+    service = OrientationService(config=SystemConfig())
+    agent = SimpleNamespace(callsign="Troi", agent_type="counselor", rank="Lieutenant", _birth_timestamp=None)
+    ctx = service.build_orientation(
+        agent, lifecycle_state="stasis_recovery",
+        stasis_duration=seconds, stasis_shutdown_utc=shutdown, stasis_resume_utc=resume,
+    )
+    text = service.render_warm_boot_orientation(ctx)
+    assert f"  Duration: 0s (0 s)\n  Shutdown: {shutdown}" in text
+    assert "not measured" not in text
+    assert "Stasis duration: 0s." in stasis_recovery_announcement(interval)
 ```
 
 ### Section 9: `PROGRESS.md`
@@ -898,6 +933,8 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 | M16 | F-4: `stasis_duration=runtime._stasis_duration` | T3 (61 s vs stamps 62 s), T4 (59 vs 60) |
 | M17 | O-2: `stasis_recovery_announcement` drops `if ended` | T8 (`not measured`) |
 | M18 | F-5/F-6: the post's call site reverted inside `finalize_startup` | not killed by a test (the post sits deep inside `finalize_startup`); review property 3 and the live check |
+| M19 | O-3: the measured test returns to `ctx.stasis_duration_seconds > 0` alone | T9 (`0s (0 s)`) |
+| M20 | C-2: `_shutdown_wall = float(previous_session["shutdown_time_utc"])` becomes `_shutdown_wall = previous_session["shutdown_time_utc"]` | T6 `record-time-too-large-for-a-float` (the boot stays a stasis recovery) |
 
 ## 8. What This Does NOT Change
 
@@ -905,15 +942,15 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 - The EventLog `stopping` and `started` rows (their own instants; Resume precedes `started` by the boot after Phase 4, and the record says Resume is early in boot).
 - The BF-1018 boot line `BF-1018: vessel-active clock recorded a stasis of %s` (the #1927 restart series reads it).
 - `OrientationService.build_orientation` signature and `OrientationContext` fields.
-- Lifecycle detection for a missing, unreadable or non-numeric record (stays `first_boot`).
+- Lifecycle detection for a missing, unreadable, non-numeric or unrepresentable record (stays `first_boot`).
 - BF-1041 (#2068): the clean flag, the unclean wording, the bounded estimate. AD-1375 (#1932): the stasis history.
 - Registry counts stay `declarations=28, store modules=75, undeclared=47, baselined=47` (no store). Architecture counts stay `srp-size=93, layer-import=0, db-connect=30, unowned-task=13`: no class gains a method (three module functions in `orientation.py`), the new imports go to Substrate (allowed to every layer) under `TYPE_CHECKING`, and the change adds no connection or task.
 
 ## 9. Acceptance Criteria
 
 1. Section 6 applies byte for byte at `8ee7bf45`; every `.py` parses.
-2. The focused check (section 5) passes; T1-T8 and E1, E2 pass.
-3. M1-M17 are each killed by the test named in section 7.
+2. The focused check (section 5) passes; T1-T9 and E1, E2 pass.
+3. M1-M17, M19 and M20 are each killed by the test named in section 7.
 4. One broad gate with a receipt (the orchestrator's).
 5. After the merge and the Captain's restart, the live check in section 12 holds.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -924,7 +961,7 @@ Properties for the Diff Reviewer:
 3. The All Hands stasis post's text comes from `stasis_recovery_announcement(runtime._stasis_interval)` and nothing else.
 4. `_stasis_duration` equals `_stasis_interval.seconds`, or 0.0 when the interval is None.
 5. The BF-1018 boot line is byte-identical and is logged only when the clock recorded the interval.
-6. A record whose `shutdown_time_utc` is missing or not a number leaves the boot `first_boot`.
+6. A record whose `shutdown_time_utc` is missing, not a number, or an integer no float can hold leaves the boot `first_boot`; Phase 4 never raises for a value of the record.
 7. No ledger, session-record or EventLog write changes.
 
 ## 10. Verified Against Codebase (2026-12-07, base `8ee7bf45`)

@@ -626,16 +626,18 @@ async def init_cognitive_services(
     # initialization before this check runs, so it was always true after a
     # reset, misclassifying first_boot as "restart".
     lifecycle_state = "first_boot"
-    stasis_duration = 0.0
     previous_session = None
+    _shutdown_wall: float | None = None  # BF-1033: the session record's shutdown time, set where the record is accepted
     try:
         session_path = data_dir / "session_last.json"
         if session_path.exists():
             previous_session = json.loads(session_path.read_text())
-            # BF-1033: a record whose shutdown time is missing or not a number leaves this boot a first
-            # boot (KeyError or TypeError, logged below). The stasis is measured once, after the clock starts.
+            # BF-1033: a record whose shutdown time is missing, not a number, or an integer too large for a
+            # float leaves this boot a first boot (KeyError, TypeError or OverflowError, logged below). The
+            # stasis is measured once, after the clock starts.
             if not isinstance(previous_session["shutdown_time_utc"], (int, float)):
                 raise TypeError("the session record's shutdown_time_utc is not a number")
+            _shutdown_wall = float(previous_session["shutdown_time_utc"])
             lifecycle_state = "stasis_recovery"
             logger.info("AD-502: Stasis recovery detected — the session record was read; the stasis is measured once the vessel clock starts")
         else:
@@ -649,8 +651,6 @@ async def init_cognitive_services(
     # BF-1033: the same interval is the stasis record the crew read. Shutdown is its start, Resume its
     # end (the instant the clock starts here, early in boot) and Duration its length; finalize renders
     # it from runtime._stasis_interval and reads no clock of its own.
-    _recorded_shutdown = previous_session.get("shutdown_time_utc") if isinstance(previous_session, dict) else None
-    _shutdown_wall = float(_recorded_shutdown) if isinstance(_recorded_shutdown, (int, float)) else None
     stasis_interval: StasisInterval | None = None
     try:
         boot_stasis = await vessel_clock.start(previous_shutdown_wall=_shutdown_wall)

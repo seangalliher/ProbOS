@@ -455,7 +455,8 @@ class OrientationService:
 
         # Section 1: Stasis Record (BF-144: structured authoritative data)
         # BF-1033: the whole seconds follow the rounded form, so a reader can check Duration = Resume - Shutdown.
-        if ctx.stasis_duration_seconds > 0:
+        # An interval inside one whole second has Duration 0 and a Resume stamp: it was measured.
+        if ctx.stasis_duration_seconds > 0 or ctx.stasis_resume_utc:
             dur_str = f"{format_duration(ctx.stasis_duration_seconds)} ({int(ctx.stasis_duration_seconds)} s)"
         else:
             dur_str = "not measured (this boot recorded no stasis interval)"
