@@ -4119,7 +4119,10 @@ class ProactiveCognitiveLoop:
         """AD-554: Create and deliver a divergence BridgeAlert.
 
         BF-1017 S3 (#1909): ``post_bridge_alert`` returns a thread id, the empty string (no readable id) or None.
-        ``record_divergence_post`` gets that value, or None for an ``Exception``; a ``CancelledError`` gets no call.
+        ``record_divergence_post`` gets that value, or None for an ``Exception``. #2089 A4: a ``CancelledError`` also
+        reports None, which removes the raise's in-flight entry and puts back the record it replaced, and then
+        propagates. The cancelled post may be stored (its commit can complete before the cancellation arrives); the
+        next raise of the key then posts the advisory a second time, as after a failed post (BF-1009's rule).
         """
         rt = self._runtime
         if not rt or not hasattr(rt, 'bridge_alerts') or not rt.bridge_alerts:
@@ -4132,6 +4135,9 @@ class ProactiveCognitiveLoop:
             thread_id: str | None = None
             try:
                 thread_id = await rt.ward_room_router.post_bridge_alert(alert)
+            except asyncio.CancelledError:  # #2089 A4: report the post as not made, then let the cancellation through
+                rt.bridge_alerts.record_divergence_post(alert, None)
+                raise
             except Exception:  # BF-1017 S3: log and degrade; record_divergence_post then gets None (D6)
                 logger.warning("AD-554: Divergence bridge alert delivery failed", exc_info=True)
             rt.bridge_alerts.record_divergence_post(alert, thread_id)

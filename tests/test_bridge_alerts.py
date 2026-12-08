@@ -1,8 +1,6 @@
 """Tests for Bridge Alert Service (AD-410)."""
 
 import logging
-import time
-from types import SimpleNamespace
 
 import pytest
 from unittest.mock import MagicMock, AsyncMock
@@ -452,35 +450,20 @@ class TestAlertDelivery:
             r.name == "probos.ward_room_router" and "records_history_stopped" in r.getMessage() for r in caplog.records
         )
 
-    @pytest.mark.parametrize("lookup", ["stored", "not stored", "lookup raises"])
-    async def test_a_post_that_raises_is_looked_up_and_counts_only_when_stored(self, lookup, caplog):
-        """BF-1009: create_thread can raise after its commit; only a thread the lookup finds counts as posted."""
-        title = "[ALERT] Ship's Records git: history has stopped"
-        later, earlier = time.time() + 60.0, time.time() - 60.0
-        near_misses = [  # each differs from the posted thread in one field
-            SimpleNamespace(author_id="captain", title=title, created_at=earlier),
-            SimpleNamespace(author_id="captain", title="[ALERT] Another alert", created_at=later),
-            SimpleNamespace(author_id="crew-1", title=title, created_at=later),
-        ]
-        # BF-1017 S3 (#1909): the lookup returns the stored thread's id.
-        stored = [SimpleNamespace(id="thread-stored", author_id="captain", title=title, created_at=later)] if lookup == "stored" else []
+    async def test_a_post_that_raises_is_not_posted_and_no_thread_is_looked_up(self, caplog):
+        """BF-1009, #1969: create_thread raises only before its commit completed (a step after it is guarded in the store), so the alert counts as not posted and the router looks no thread up."""
         ward_room, event_log, notify_fn = _bf1009_ward_room(), MagicMock(spec=EventLog), MagicMock()
         event_log.log = AsyncMock()
         ward_room.create_thread = AsyncMock(side_effect=RuntimeError("the thread-created listener failed"))
-        ward_room.list_threads = AsyncMock(
-            return_value=near_misses + stored,
-            side_effect=RuntimeError("database is locked") if lookup == "lookup raises" else None,
-        )
+        ward_room.list_threads = AsyncMock()
         caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
 
         posted = await _bf1009_router(ward_room, event_log, notify_fn).deliver_bridge_alert(_bf1009_alert())
 
-        ward_room.list_threads.assert_awaited_once_with("ship-ch")
-        assert posted is (lookup == "stored")
-        assert (notify_fn.call_count, event_log.log.await_count) == ((1, 1) if lookup == "stored" else (0, 0))
-        messages = [r.getMessage() for r in caplog.records if r.name == "probos.ward_room_router"]
-        assert any("WR post failed" in m for m in messages) is (lookup != "stored")
-        assert any("raised after its commit" in m for m in messages) is (lookup == "stored")
+        assert posted is False
+        ward_room.list_threads.assert_not_awaited()
+        assert (notify_fn.call_count, event_log.log.await_count) == (0, 0)
+        assert any("WR post failed" in r.getMessage() for r in caplog.records if r.name == "probos.ward_room_router")
 
 
 def _bf1009_alert() -> BridgeAlert:

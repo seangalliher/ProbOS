@@ -163,7 +163,11 @@ class MessageStore:
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
     ) -> WardRoomPost:
-        """Reply to thread or nested reply to post."""
+        """Reply to thread or nested reply to post, and return the post once its commit completed.
+
+        #2089 A2: the steps after the commit (``_after_post_commit``) log and degrade an ``Exception``, so a return
+        means the post is stored and an ``Exception`` means the commit did not complete. A cancellation propagates.
+        """
         if not self._db:
             raise ValueError("Ward Room not initialized")
 
@@ -242,7 +246,20 @@ class MessageStore:
             (author_id,),
         )
         await self._db.commit()
+        try:
+            await self._after_post_commit(post, thread_channel_id, peer_matches)
+        except Exception:  # #2089 A2: log and degrade; the post is stored, and a raise would report it not posted
+            logger.warning("Ward Room post %s is stored; a step after its commit failed", post.id, exc_info=True)
+        return post
 
+    async def _after_post_commit(
+        self, post: WardRoomPost, thread_channel_id: str, peer_matches: list[dict[str, Any]],
+    ) -> None:
+        """The steps of ``create_post`` after its commit, in order: the post-created event, the mention TaskEvents,
+        the peer-repetition event, the cascade and echo checks, the two episodes and the Hebbian links. A step that
+        raises ends the rest; ``create_post`` logs it."""
+        thread_id, author_id, parent_id = post.thread_id, post.author_id, post.parent_id
+        author_callsign, body = post.author_callsign, post.body
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_POST_CREATED, {
             "post_id": post.id,
@@ -470,7 +487,6 @@ class MessageStore:
                                 })
             except Exception:
                 logger.debug("Failed to record Hebbian social interaction", exc_info=True)
-        return post
 
     async def get_post(self, post_id: str) -> dict[str, Any] | None:
         """Return a single post by ID, or None if not found. AD-426."""

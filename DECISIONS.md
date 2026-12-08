@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### #2089 slice 2 -- a cancelled divergence post is reported, and the Bridge Alert state file owns its names and descriptors (2026-12-08)
+
+- **Cancellation (A4).** `_emit_divergence_bridge_alert` reports a cancelled post as None and re-raises. The cancelled post may be stored, so BF-1009's rule (an outcome that is not known is reported as not posted) applies, and the worst outcome is a second post. Rejected: a `finally` that reports a thread id (none is known at cancellation); writing in-flight raises to the state file (a new section for an event of shutdown).
+- **Archived channels (A5).** No change. `archive_channel` has two callers, both in `assignment.py`, each archiving the custom channel its assignment created; Bridge alerts post to the ship channel or a department channel, whose lookups skip archived channels.
+- **Aside name (D1).** An exclusive create (`os.O_CREAT | os.O_EXCL`) reserves the name, and the rename replaces the empty reservation. Rejected: a no-clobber rename (the standard library has none that holds on both Windows and POSIX); a lock file (a second file with its own stale rule).
+- **Descriptor (D2).** The `mkstemp` descriptor is released at once and the file is opened by name. Rejected: `os.close(fd)` after a failed `os.fdopen`, because `io.open` releases the descriptor itself when the failure comes after it wrapped it, so a second release hits a free number or one another thread reused (CPython met both halves: bpo-21058, bpo-39318); `NamedTemporaryFile(delete=False)` (its write is no point of the AD-1346 file-write scan).
+- **Backup (D3).** Accepted limit: the database backup copies `*.db` files only, and a data directory restored without `bridge_alert_state.json` starts as at first boot. Covering named state files is a question for the backup inventory (AD-1265), not this item.
+
+### #1969 and #2089 -- the return of a Ward Room write is its receipt (2026-12-08)
+
+- **Receipt.** `create_thread` and `create_post` return once their commit completed; every step after the commit runs under one log-and-degrade guard, and a cancellation propagates. A return means stored and an `Exception` means the commit did not complete. No return type, parameter or column changes for the 35 `create_thread` callers and the 15 `create_post` call lines. Rejected: an idempotency key (a column, an index and a migration, and it still finds an uncommitted row on the shared connection); a receipt type (a new return type for every caller); keeping the router's lookup and counts behind the guard (they could only meet the pending-row case, where they answer wrongly either way).
+- **Pending rows.** A statement or commit that raises after the INSERT can leave the row pending on the Ward Room's one shared connection. The connection has no write lock, so a rollback would discard other writers' statements; none is added. The router reports the row not posted (BF-1009's rule), so the worst outcome is a second post, never an alert counted as posted that is not stored.
+- **Ring log.** One records-history entry per key between `resolve_alert` calls; a later build replaces the entry.
+- **Watch limits.** No time bound on the delivery (a bound cancels a post whose commit may still complete); one post per boot while the level holds (the Captain's suppression is persisted since BF-1017 S4).
+
 ### BF-1047 -- one stop owns the process exit, and a bounded stop says how it ended (2026-12-08, #2106, slice 1)
 
 - **Who ends the process.** The path whose `runtime.stop()` entered `shutdown()` first. A Bridge request that finds a stop running (`shutdown_has_started`, checked after its start delay with no await before `runtime.stop()`) neither stops nor exits, and answers as before. A hung Bridge stop has no bound and is ended from outside the process. Rejected: a second request that waits and exits through the same step (the first request's exit ends both); a new HTTP status (no caller reads the body); a lock or task handle in app state (it misses a stop the console or server path began).

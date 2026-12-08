@@ -169,6 +169,8 @@ class BridgeAlertService:
         self._recent: dict[str, float] = {}     # dedup_key -> monotonic timestamp
         self._alert_log: list[BridgeAlert] = []
         self._max_log = 200
+        # #1969 F2: the ring-log entry of each records-history key built since resolve_alert last saw that key.
+        self._records_history_logged: dict[str, BridgeAlert] = {}
 
         # AD-580: Suppression state
         self._dismissed: dict[str, float] = {}   # dedup_key -> expiry monotonic timestamp
@@ -262,6 +264,7 @@ class BridgeAlertService:
         self._resolved[dedup_key] = self._clock()
         # BF-1017: a key marked done loses its standing divergence advisory; its next raise opens a new one.
         self._divergence_standing.pop(dedup_key, None)
+        self._records_history_logged.pop(dedup_key, None)  # #1969 F2: the key's next build is a new log entry
         self._write_state()  # BF-1017 S4 (#1909)
         logger.info("Alert resolved: %s", dedup_key)
 
@@ -934,8 +937,8 @@ class BridgeAlertService:
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
         """BF-1017 S3 (#1909): apply the outcome of the post of ``alert`` to the raise ``check_divergence`` filed.
 
-        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
-        id of the thread it counts the alert as posted in, or the empty string): the raise's
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised or was cancelled
+        (#2089 A4). A string (the id of the thread it counts the alert as posted in, or the empty string): the raise's
         record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
         replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
         record is still the key's record, the record it replaced is put back unchanged, or the key's record is
@@ -955,8 +958,9 @@ class BridgeAlertService:
             raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
             self._write_state()  # BF-1017 S4 (#1909): write the settled state (see the docstring)
             return
-        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
-        for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):
+        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor. #2089 B2: the
+        # loop replaces values of keys it iterates and adds or removes no key, so it iterates the dict itself.
+        for other_id, (pending, predecessor) in self._divergence_in_flight.items():
             if predecessor is raised:
                 self._divergence_in_flight[other_id] = (pending, replaced)
         if self._divergence_standing.get(alert.dedup_key) is not raised:
@@ -1143,6 +1147,8 @@ class BridgeAlertService:
         carries the doctor's lines. A stale lock (``fail``) is an ALERT and a warn reading an ADVISORY; a part that
         could not be read raises nothing (``alert_level``). ``RecordsHistoryWatch`` asks once per level, after
         ``is_suppressed``, and resolves the key itself (AD-580) when the readings are back under their thresholds.
+        #1969 F2: the ring log holds one entry per key until ``resolve_alert``; a build of a key with an entry
+        replaces that entry, so a delivery the router refuses at each recheck adds no entries.
         """
         level = reading.alert_level
         key = RECORDS_HISTORY_KEYS.get(level)
@@ -1165,6 +1171,10 @@ class BridgeAlertService:
             department="engineering",
             dedup_key=key,
         )
+        previous = self._records_history_logged.get(key)  # #1969 F2: one ring-log entry per key (docstring)
+        if previous is not None:
+            self._alert_log = [entry for entry in self._alert_log if entry is not previous]
+        self._records_history_logged[key] = a
         self._record(a)
         return [a]
 

@@ -93,7 +93,7 @@ Callsigns are chosen by the agents themselves at commissioning, so they differ f
 | `/conn` | Delegate the conn: `/conn <callsign>`, `/conn return`, `/conn status`, `/conn log` |
 | `/night-orders` | Guidance while the Captain is away: `/night-orders <template> [ttl_hours]`, `expire`, `status` |
 | `/watch` | Watch bill status |
-| `/alert` | Bridge alert suppression: dismiss, resolve, mute, unmute, list |
+| `/alert` | Bridge alert suppression: dismiss, resolve, mute, unmute, list. Suppression outlives a restart. The Ship's Records history alert keeps its raised state in memory: while the history stays stopped, each restart posts it once more unless it is suppressed. |
 | `/grant` | Clearance grants: issue, revoke, list |
 | `/tool-access` | Tool permissions: grant, restrict, revoke, break-lock, list, check |
 

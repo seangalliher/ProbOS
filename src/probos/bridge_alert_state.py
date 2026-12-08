@@ -9,11 +9,21 @@ Times. With ``wall_now`` and ``mono_now`` read together, a monotonic time ``t`` 
 dismissal expiry ``w`` is read as ``mono_now + (w - wall_now)`` and dropped when it is not after ``wall_now``.
 
 Failures. ``load`` returns an empty state for a missing file and raises nothing. It logs at ERROR a file it cannot
-read, and a file it cannot decode as version 1, which it tries to rename to the first name of ``<name>.corrupt``,
-``<name>.corrupt.1``, and on, that does not exist when checked; when that fails the file stays in place. It drops a
-record with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
-temporary file; a delete that fails leaves that file. A failure of ``os.fdopen`` can leave its descriptor open; while
-it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
+read, and a file it cannot decode as version 1, which it tries to move aside (``_set_aside``): it reserves the first of
+``<name>.corrupt``, ``<name>.corrupt.1``, and on, that it can create as a new file (``os.O_EXCL``), and renames the file
+onto that name; when the rename fails it deletes the name it reserved, and the file stays in place. It drops a record
+with a bad field and logs the count at WARNING. ``save`` logs a failed write at WARNING and tries to delete its
+temporary file; a delete that fails leaves that file. ``save`` releases the descriptor of ``tempfile.mkstemp`` before
+it opens the temporary file by name, so no failure leaves a descriptor that holds the file (#2089 D2).
+
+Two runtimes on one data directory (the interactive shell takes no pidfile; F-286 on #1523) that both find the file
+undecodable each reserve their own name, and the second rename finds no file and is logged. A runtime that stalls
+between its reservation and its rename until the other has written a new state file moves that new file onto its
+reserved name: both files are kept, and the state path is absent until the next write of either runtime (#2089 D1).
+
+Backup (#2089 D3, an accepted limit). The database backup (AD-466, AD-1265; ``infrastructure/backup_inventory.py``)
+copies ``*.db`` files only, so no snapshot holds this file. A data directory restored without it starts with the state
+of a first boot: no suppression and no standing advisory, so alerts are raised again.
 """
 
 from __future__ import annotations
@@ -174,17 +184,32 @@ def decode(document: Any, *, wall_now: float, mono_now: float) -> tuple[AlertSta
 
 
 def _set_aside(path: Path) -> Path | None:
-    """Rename ``path`` to the first of ``<name>.corrupt``, ``<name>.corrupt.1``, ... that does not exist when checked
-    (``os.replace`` overwrites a name created after the check); None when a check or the rename fails (``path`` stays)."""
+    """Rename ``path`` onto the first of ``<name>.corrupt``, ``<name>.corrupt.1``, ... that this call reserves.
+
+    #2089 D1: a name is reserved by creating it with ``os.O_CREAT | os.O_EXCL``, which raises ``FileExistsError`` when
+    the name exists, also when another process created it a moment before; the next number is then tried, and
+    ``os.replace`` moves ``path`` onto the empty file this call created. Returns None when a reservation raises another
+    ``OSError`` or the rename fails (``path`` stays); a name reserved for a rename that failed is deleted, and a delete
+    that fails leaves that empty file.
+    """
+    aside = path.with_name(path.name + ".corrupt")
+    reserved = False
     try:
-        aside = path.with_name(path.name + ".corrupt")
         number = 0
-        while aside.exists():
-            number += 1
-            aside = path.with_name(f"{path.name}.corrupt.{number}")
+        while True:
+            try:
+                os.close(os.open(aside, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except FileExistsError:
+                number += 1
+                aside = path.with_name(f"{path.name}.corrupt.{number}")
+        reserved = True
         os.replace(path, aside)
     except OSError:
         logger.error("BF-1017 S4: the undecodable state file %s could not be renamed", path, exc_info=True)
+        if reserved:
+            with contextlib.suppress(OSError):
+                os.unlink(aside)
         return None
     return aside
 
@@ -228,14 +253,16 @@ def save(path: Path, document: dict[str, Any]) -> bool:
     """Write ``document`` to ``path`` through a temporary file in its directory and ``os.replace``.
 
     Returns True when the file was replaced. On a failure it logs a WARNING, tries to delete the temporary file and
-    returns False. A delete that fails leaves the temporary file. A failure of ``os.fdopen`` can leave the descriptor
-    open; while it is open, the delete fails on Windows (the file stays) and removes the name on POSIX.
+    returns False. A delete that fails leaves the temporary file. #2089 D2: the descriptor ``tempfile.mkstemp`` returns
+    is released at once and the temporary file is opened by name, so ``open`` owns the only descriptor this write
+    holds, and a failed open holds none.
     """
     tmp: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(path.parent))
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.close(fd)  # #2089 D2: the name is reserved; the open below owns its own descriptor
+        with open(tmp, "w", encoding="utf-8") as handle:
             json.dump(document, handle, sort_keys=True)
         os.replace(tmp, path)
         return True

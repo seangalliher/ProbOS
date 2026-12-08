@@ -235,7 +235,7 @@ FILE_WRITE_FILES: Final[dict[str, Pending | OutsideRuntime | System]] = {
     "src/probos/voice/wake_word_trainer.py": System(SHIP, "WakeWordTrainer.train deletes the positive training samples directory: no text"),
     "src/probos/warm_boot.py": System(SHIP, "WarmBootService.restore and _load_skill_handler delete the temporary file they loaded restored agent or skill source from: no text"),
     # BF-1017 S4 (#1909): the ship's (D239).
-    "src/probos/bridge_alert_state.py": System(SHIP, "save writes the suppression state and standing divergence advisories of BridgeAlertService: dedup keys, wall-clock times, similarities, department names and Ward Room thread ids, with no author id (D239), through a temporary file it tries to delete after a failed write; load tries to rename an undecodable file aside"),
+    "src/probos/bridge_alert_state.py": System(SHIP, "save writes the suppression state and standing divergence advisories of BridgeAlertService: dedup keys, wall-clock times, similarities, department names and Ward Room thread ids, with no author id (D239), through a temporary file it opens by name and tries to delete after a failed write; load reserves an aside name with an exclusive create, renames an undecodable file onto it, and deletes the reservation when the rename fails"),
     # Agent-attributed (D239, D269, D274): M3e4d's (register R113, R136).
     "src/probos/avatars/proposal_history.py": _AGENT_ATTRIBUTED_FILE,
     "src/probos/avatars/vision_proposal_history.py": _AGENT_ATTRIBUTED_FILE,
