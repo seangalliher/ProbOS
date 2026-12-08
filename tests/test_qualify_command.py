@@ -88,8 +88,11 @@ def _make_store(summary: dict | None = None, baseline: TestResult | None = None)
 def _make_scheduler(crew_ids: list[str] | None = None, running: bool = True):
     scheduler = MagicMock()
     scheduler._get_crew_agent_ids = MagicMock(return_value=crew_ids or ["agent-1"])
-    scheduler._last_run_time = time.time() - 60
-    scheduler._running = running
+    # BF-1019: /qualify status reads the scheduler's state through check_status().
+    scheduler.check_status = MagicMock(return_value=SimpleNamespace(
+        state="fresh", last_run_wall=time.time() - 60, active_age_seconds=60.0,
+        due_in_seconds=604740.0, interval_seconds=604800.0, running=running, automatic=False,
+    ))
     scheduler.run_now = AsyncMock(return_value=[])
     return scheduler
 

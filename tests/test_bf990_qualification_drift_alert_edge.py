@@ -43,7 +43,7 @@ def _clear_decision_cache():
 
 
 class _Scheduler:
-    """The two members of ``DriftScheduler`` the Vitals Monitor reads."""
+    """The members of ``DriftScheduler`` the Vitals Monitor reads: ``latest_reports`` and ``check_status()``."""
 
     def __init__(self, reports: dict[str, DriftReport] | None = None) -> None:
         self.reports: dict[str, DriftReport] = dict(reports or {})
@@ -52,6 +52,10 @@ class _Scheduler:
     @property
     def latest_reports(self) -> dict[str, DriftReport]:
         return dict(self.reports)
+
+    def check_status(self) -> MagicMock:
+        """BF-1019: the two fields of ``DriftCheckStatus`` the Vitals Monitor reads."""
+        return MagicMock(state="fresh", last_run_wall=self.last_run_time)
 
 
 class _DeliveringBus(_MockIntentBus):

@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1908
-  field_definitions: 1909
+  canonical_dump_leaves: 1910
+  field_definitions: 1911
   incidental: 13
   own_models: 232
   owned: 301
   public_names: 314
-canonical_dump_sha256: 1f66c5a12f7e48c9433a2ee65cf26cbb6125b0288be720c95b2f6543639f9f1c
+canonical_dump_sha256: cbce6303218b0dbb1875b71007327ca0a406a21ade8d66ecd9fc60660afd1ee4
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -2982,7 +2982,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 6f930fccfed80e53a8870e2e7607eb18f75947b26a6beb3780a113a56aba965a
+    schema_sha256: 7e15d54edf6c2a76518f776efd60fd2138c2d74f4fa82e6cf2dd22da38345a07
     fields:
     - {default: 'True', name: enabled}
     - {default: 'True', name: baseline_auto_capture}
@@ -2999,6 +2999,8 @@ models:
     - {default: '20', name: drift_history_window}
     - {default: '3600.0', name: drift_cooldown_seconds}
     - {default: '[1, 2, 3]', name: drift_check_tiers}
+    - {default: '900.0', name: drift_check_settle_seconds}
+    - {default: 'False', name: drift_check_auto_run}
     - {default: '''config/manuals/peer_observation_conduct.yaml''', name: peer_observation_module_path}
     - {default: 'False', name: peer_observation_certification_required}
   QualityRouterConfig:
@@ -3471,7 +3473,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 3bbbae4c90c161669ff26ddfb7ce21b8c21ff4a9d6af6f3b323e02d838bbf5e0
+    schema_sha256: dd11bc6ae02449e1b7be7734a5cf388b85c5b679f8641ed8f115a9075eecf210
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

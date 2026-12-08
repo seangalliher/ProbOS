@@ -312,4 +312,29 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
             "read is never written. Reset tier 2 removes it; a soft reset keeps it."
         ),
     ),
+    StoreDeclaration(
+        id="cognitive.qualification",
+        title="Crew qualification results and the crew-wide drift check record (AD-566a, BF-1019)",
+        owner_module="probos.cognitive.qualification",
+        owner_symbol="QualificationStore",
+        canonical_path="qualification_results.db",
+        criticality=StoreCriticality.OPTIONAL,
+        lifecycle_owner="probos.runtime.ProbOSRuntime.start",
+        retention=StoreRetention.UNBOUNDED,
+        backup="included",
+        restore="point-in-time",
+        retention_note=(
+            "No delete path: the module holds no DELETE FROM. qualification_results keeps every "
+            "test result, because drift analysis reads each agent's recent history against its "
+            "baseline (7,225 rows on the reference vessel, per issue 1930); set_baseline updates "
+            "only the is_baseline flag. drift_check_run is append-only, one small row per "
+            "finished crew-wide check (weekly by default)."
+        ),
+        notes=(
+            "Started in ProbOSRuntime.start (AD-566a); a start failure leaves the runtime without "
+            "the harness and the drift scheduler. Stopped by shutdown() (step 'qualification store "
+            "stop'), after the drift scheduler. BF-1019's drift_check_run is created at start when "
+            "missing, so a file from before it gains the table on the next boot."
+        ),
+    ),
 )
