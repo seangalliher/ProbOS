@@ -381,6 +381,10 @@ async def _off_observation(
     # BF-1017 S2 (#1909) adds the divergence advisory's band and standing period after this capture.
     assert config["bridge_alerts"].pop("divergence_similarity_band") == 0.15
     assert config["bridge_alerts"].pop("divergence_standing_period") == 86400.0
+    # BF-1019 (#1930) adds the drift check's settle delay and its consent gate after this capture. The drift scheduler is
+    # started in ProbOSRuntime.start, which this observation never calls.
+    assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
+    assert config["qualification"].pop("drift_check_auto_run") is False
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

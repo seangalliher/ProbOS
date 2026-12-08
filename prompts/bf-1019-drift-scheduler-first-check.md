@@ -1,7 +1,7 @@
 # BF-1019 (#1930): the crew-wide drift check keeps its last run across restarts, is due on vessel-active time and reports its state
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1019), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08, in three places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`); and section 6 gains block T-2 (`tests/test_ad1270e1_config_facade.py`, listed in the section 9.2 command, pins the facade baseline's `field_definitions` at 1909), found by the orchestrator's first run of that command at the build, where it failed with 1911 against 1909. Round 1 of the review (2026-12-08) adds a fourth: a scheduled crew-wide check does not start while another crew-wide check is running (D9: a counter, a guard in `run_now`, the check's body moved to `_execute_check`, three tests and mutation rows M26 to M29), and the unused `scheduler._running` line of the `/qualify` test double is deleted (T-1).
+**Revised by:** the orchestrator, 2026-12-08, in three places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`); and section 6 gains block T-2 (`tests/test_ad1270e1_config_facade.py`, listed in the section 9.2 command, pins the facade baseline's `field_definitions` at 1909), found by the orchestrator's first run of that command at the build, where it failed with 1911 against 1909. Round 1 of the review (2026-12-08) adds a fourth: a scheduled crew-wide check does not start while another crew-wide check is running (D9: a counter, a guard in `run_now`, the check's body moved to `_execute_check`, three tests and mutation rows M26 to M29), and the unused `scheduler._running` line of the `/qualify` test double is deleted (T-1). The broad gate of 2026-12-08 adds a fifth: three tests of `tests/test_ad1152_agentic_correlation.py` failed because the golden's digest covers the default `SystemConfig` dump and the two new settings were not popped from it, so section 6 gains block T-3 (the two pops; the golden is unchanged) and the section 9.2 command lists that file.
 **Status:** Ready to build from main `554c67e9`. No Builder: the orchestrator lays section 6 with the oracle and regenerates section 7's files by their scripts.
 **Number:** BF-1019 (#1930), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (`runtime.vessel_clock`), merged. AD-1374 (#1929) is not a dependency: automatic runs stay off until it lands.
@@ -1010,6 +1010,23 @@ REPLACE:
     assert counts["field_definitions"] == 1911  # BF-1019 (#1930): 1909 -> 1911; AD-1206 intentionally adds github_repository.
 ```
 
+### Section 11b: `tests/test_ad1152_agentic_correlation.py`
+
+**T-3.** The AD-1152 default-off golden pins the digest of the default `SystemConfig` dump after `_off_observation` has popped each field added since the golden was captured (`default_config_sha256`, `tests/test_ad1152_agentic_correlation.py:591`; the rule for the next author is `_DEFAULT_CONFIG_RULE` at `:53-60`). The two new settings are two more such fields. The broad gate of 2026-12-08 found this: three tests failed on the unpopped dump (`test_default_off_matches_pinned_base` and the two `test_default_off_golden_pins_only_descriptor_owner_platform` cases). Pop them with their defaults asserted; the golden file stays as it is.
+
+SEARCH:
+```python
+    assert config["bridge_alerts"].pop("divergence_standing_period") == 86400.0
+```
+REPLACE:
+```python
+    assert config["bridge_alerts"].pop("divergence_standing_period") == 86400.0
+    # BF-1019 (#1930) adds the drift check's settle delay and its consent gate after this capture. The drift scheduler is
+    # started in ProbOSRuntime.start, which this observation never calls.
+    assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
+    assert config["qualification"].pop("drift_check_auto_run") is False
+```
+
 ### Section 12: `tests/test_bf1019_drift_scheduler_first_check.py` (N-1, new file, full)
 
 ```python
@@ -1696,6 +1713,7 @@ Updated doubles:
 
 Updated pin:
 - `tests/test_ad1270e1_config_facade.py::test_committed_baseline_records_the_measured_surface`: `field_definitions` 1909 to 1911 (T-2).
+- `tests/test_ad1152_agentic_correlation.py::_off_observation`: pops the two new settings with their defaults asserted, so the default-configuration digest of `tests/fixtures/ad1152_agentic_off_golden.json` still holds (T-3).
 
 ## 9. Gates (the orchestrator runs all of them)
 
@@ -1710,7 +1728,7 @@ Updated pin:
 ### 9.2 Focused checks on the candidate
 
 ```text
-d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1019_drift_scheduler_first_check.py tests/test_ad566c_drift_detection.py tests/test_ad566e_collective_tests.py tests/test_qualify_command.py tests/test_bf990_qualification_drift_alert_edge.py tests/test_ad1185_config_profiles.py tests/test_ad1256_store_registry.py tests/test_ad1270e1_config_facade.py tests/test_ad1346_admission_store_census.py tests/test_issue1419_failed_start_rollback.py -n 0 -q
+d:/ProbOS/.venv/Scripts/pytest.exe tests/test_bf1019_drift_scheduler_first_check.py tests/test_ad566c_drift_detection.py tests/test_ad566e_collective_tests.py tests/test_qualify_command.py tests/test_bf990_qualification_drift_alert_edge.py tests/test_ad1185_config_profiles.py tests/test_ad1256_store_registry.py tests/test_ad1270e1_config_facade.py tests/test_ad1346_admission_store_census.py tests/test_issue1419_failed_start_rollback.py tests/test_ad1152_agentic_correlation.py -n 0 -q
 rg -l -g 'test_*.py' -e 'DriftScheduler' -e 'DriftCheckStatus' -e 'QualificationStore' -e 'QualificationConfig' -e 'VitalsMonitorAgent' -e 'cmd_qualify' -e 'drift_check_' -e '_drift_scheduler' -e 'storage_declarations' tests
 d:/ProbOS/.venv/Scripts/pytest.exe <each file the rg command lists> -n 8 -q
 d:/ProbOS/.venv/Scripts/python.exe scripts/check_store_registry.py --check
@@ -1723,7 +1741,7 @@ d:/ProbOS/.venv/Scripts/python.exe -P scripts/gen_ad_ledger.py --check
 
 How the set was built:
 - The `rg` line lists every test file that names a changed symbol. At the base it lists 42 files.
-- The first line adds the checkers' own tests.
+- The first line adds the checkers' own tests, and `tests/test_ad1152_agentic_correlation.py`, whose golden pins the digest of the whole default `SystemConfig` dump: a change that adds a configuration field adds that file to its focused command (the broad gate of 2026-12-08 found it, with 3 failures at the first gate of this change).
 - Limit: a test that reaches the scheduler only through a booted runtime, without naming a symbol, is not listed. `test_issue1419_failed_start_rollback.py` is added by hand for that reason.
 
 Retriage a parallel failure at `-n 0`.
@@ -1904,6 +1922,7 @@ crew_utils.py:58-76           counselor is crew
 test_medical_team.py:37-102   _MockPool, _MockRuntime
 test_bf990...py:45-54         _Scheduler double
 test_qualify_command.py:88-94 _make_scheduler
+test_ad1152_agentic_correlation.py:53-60, :200-383, :591  _DEFAULT_CONFIG_RULE, _off_observation pops, default_config_sha256 (added 2026-12-08, after the first broad gate)
 ```
 
 ## 16. Absence Verified (2026-12-07)
@@ -1928,6 +1947,11 @@ CLAIM: no test pins the qualification store's table list or the store-declaratio
 RUN:   Grep sqlite_master|_SCHEMA in the qualification tests; Grep declaration counts in tests
 FOUND: none for qualification.py
 HOLDS: yes
+
+CLAIM (added 2026-12-08, after the first broad gate): only the facade baseline test (T-2) and the AD-1152 golden (T-3) pin the default SystemConfig dump
+RUN:   the broad gate at head 19752127: 61,009 passed, 190 skipped, 3 failed
+FOUND: the 3 failures are the AD-1152 golden's (the default-configuration digest); no other test failed on the two new settings
+HOLDS: yes, for that head; the same three tests fail alone at -n 0 in 6 s
 ```
 
 ## 17. Prior Art and Blind Spots
