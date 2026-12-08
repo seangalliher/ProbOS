@@ -71,6 +71,7 @@ _PYTEST_CONTROL_ENV = frozenset(
     {
         "PROBOS_GATE_CENSUS_PATH",
         "PROBOS_GATE_COLLECTION_DIR",
+        "PROBOS_GATE_TARGETS_PATH",
         "PROBOS_GATE_WORKER_EXIT_LOG",
         "PYTEST_ADDOPTS",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
@@ -143,6 +144,10 @@ _SELECTED_RECEIPT_KIND = "selected"
 _DEFAULT_BASE_REF = "origin/main"
 _COLLECT_PHASE = "pytest-collect"
 _CENSUS_ENV = "PROBOS_GATE_CENSUS_PATH"
+# AD-1391 S3b-R2 (#1968): names a selected run's targets file to scripts/_gate_pytest_plugin.py, which then collects
+# only the files it lists. Only a selected run's pytest-full phase sets it (_run_targets_path); _PYTEST_CONTROL_ENV
+# strips an inherited value from every child.
+_TARGETS_ENV = "PROBOS_GATE_TARGETS_PATH"
 # A selection naming more than this percentage of the collected test files runs the full suite (design decision 1).
 _SELECTED_FILE_SHARE_PERCENT = 60
 # The wrapper's own fall-back reasons, beside the selector's rule ids (select_tests.FAIL_BROAD_RULES); never shared.
@@ -914,13 +919,25 @@ def _subprocess_env(repo_root: Path) -> dict[str, str]:
 
 
 def _pytest_subprocess_env(
-    repo_root: Path, collection_dir: Path, *, worker_exit_log: Path
+    repo_root: Path,
+    collection_dir: Path,
+    *,
+    worker_exit_log: Path,
+    targets_path: Path | None = None,
 ) -> dict[str, str]:
+    """The environment of a gate's pytest run.
+
+    AD-1391 S3b-R2 (#1968): ``targets_path``, given only for a selected run's ``pytest-full`` phase
+    (``_run_targets_path``), is named in ``_TARGETS_ENV``, and the plugin then collects only the files it lists.
+    Without it the variable is absent: ``_subprocess_env`` strips an inherited value (``_PYTEST_CONTROL_ENV``).
+    """
     env = _subprocess_env(repo_root)
     env["PYTHONPATH"] = _pytest_pythonpath(repo_root)
     env["PROBOS_GATE_COLLECTION_DIR"] = str(collection_dir.resolve())
     env["PYTHONPYCACHEPREFIX"] = str((collection_dir / "pycache").resolve())
     env["PROBOS_GATE_WORKER_EXIT_LOG"] = str(worker_exit_log.resolve())
+    if targets_path is not None:
+        env[_TARGETS_ENV] = str(targets_path.resolve())
     return env
 
 
@@ -1301,7 +1318,8 @@ def _build_full_command(
     paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
     ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
     for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
-    AD-1391 S3b (#1968): a selected run passes one ``@`` argument file as ``targets`` (``_run_targets``).
+    AD-1391 S3b-R2 (#1968): a selected run passes ``tests/`` as well; the plugin collects only the files its targets
+    file lists (``_run_targets_path``, ``_TARGETS_ENV``).
     """
     command = [
         *_pytest_bootstrap(repo_root),
@@ -1540,6 +1558,7 @@ def _validate_collection_manifests(
     serial: SerialEvidence | None = None,
     serial_process_timing: bool = False,
     selection: dict[str, object] | None = None,
+    selected_targets: Sequence[str] | None = None,
 ) -> CollectionTotals:
     """Prove that every collected node ran exactly once, then write the collection artefact.
 
@@ -1551,6 +1570,9 @@ def _validate_collection_manifests(
 
     AD-1391 S3b (#1968): ``selection``, given only for a selected run, becomes the artefact's ``selection`` key, so a
     reader that needs the full suite's collection refuses the artefact. The proof itself is unchanged.
+
+    AD-1391 S3b-R2 (#1968): ``selected_targets``, given only for a selected run, must equal the files of the collected
+    node ids; any difference refuses the run.
     """
     paths = sorted(collection_dir.glob("gw*.json"))
     expected_ids = {f"gw{index}" for index in range(expected_workers)}
@@ -1658,6 +1680,19 @@ def _validate_collection_manifests(
             "pytest collection omitted required release test files: "
             + ", ".join(missing_files[:12])
         )
+    # AD-1391 S3b-R2 (#1968): a selected run passes tests/ and the plugin's ignore hook keeps its targets, so the
+    # proof checks that it did: the files of the collected node ids are exactly the targets. A hook that ignored
+    # nothing would otherwise run the whole suite under a selected receipt, and one that ignored a target would leave
+    # that file unrun (the check above requires only the targets the tracked census holds).
+    if selected_targets is not None:
+        node_files = {node.split("::", 1)[0] for node in collected}
+        target_files = set(selected_targets)
+        if node_files != target_files:
+            raise RuntimeError(
+                "a selected run's collection does not equal its targets: "
+                f"outside={sorted(node_files - target_files)[:8]} "
+                f"missing={sorted(target_files - node_files)[:8]}"
+            )
 
     executed: set[str] = set()
     worker_counts: dict[str, int] = {}
@@ -2638,15 +2673,17 @@ def _plan_selection(
     return SelectionPlan(selected=True, targets=targets, reasons=(), record=record)
 
 
-def _run_targets(plan: SelectionPlan | None, targets_path: Path) -> tuple[str, ...]:
-    """The run's pytest targets: ``tests/`` (``_build_full_command``'s default) without a plan, a fall-back plan's
-    own (``tests/``), or for a selected run one ``@`` argument file listing its targets (pytest reads one argument per
-    line), so a long selection never meets the Windows command-line limit."""
-    if plan is None:
-        return ("tests/",)
-    if not plan.selected:
-        return plan.targets
-    return (f"@{targets_path.resolve()}",)
+def _run_targets_path(plan: SelectionPlan | None, targets_path: Path) -> Path | None:
+    """The targets file the run's plugin reads (``_TARGETS_ENV``): ``targets_path``, which ``_plan_selection`` wrote,
+    for a selected run; ``None`` without a plan or for a fall-back, whose run collects all of ``tests/``.
+
+    AD-1391 S3b-R2 (#1968): every run passes ``tests/`` to pytest (``_build_full_command``'s default). A selected run
+    passed its files as arguments in one ``@`` file before, and pytest collected the parent directory of each one
+    again, outside its collection cache: about one second per file in every worker.
+    """
+    if plan is None or not plan.selected:
+        return None
+    return targets_path
 
 
 def _selection_line(plan: SelectionPlan) -> str:
@@ -2964,7 +3001,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                     if args.serial_process_timing
                                     else None
                                 ),
-                                targets=_run_targets(selection_plan, targets_path),
                             )
                             pytest_exit_code = _execute_phase(
                                 PhaseSpec("pytest-full", full_command),
@@ -2974,6 +3010,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                     gate_root,
                                     collection_dir,
                                     worker_exit_log=worker_exit_log_path,
+                                    targets_path=_run_targets_path(selection_plan, targets_path),
                                 ),
                                 results=phases,
                             )
@@ -3084,6 +3121,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                             serial=serial_evidence,
                                             serial_process_timing=args.serial_process_timing,
                                             selection=_collection_selection(selection_plan),
+                                            selected_targets=(
+                                                selection_plan.targets
+                                                if selection_plan is not None and selection_plan.selected
+                                                else None
+                                            ),
                                         )
                                     )
                                 except RuntimeError as exc:

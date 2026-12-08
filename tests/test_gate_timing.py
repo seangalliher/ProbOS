@@ -505,7 +505,9 @@ def test_only_the_collection_guard_in_the_plugin_can_raise() -> None:
         if isinstance(node, ast.FunctionDef)
         and any(isinstance(child, ast.Raise) for child in ast.walk(node))
     }
-    assert raising == {"pytest_collection_modifyitems"}
+    # AD-1391 S3b-R2 (#1968): pytest_configure raises too, and only as a control: a selected gate's targets file that
+    # cannot be read or lists no file stops the session (exit 4). The measurement hooks still never raise.
+    assert raising == {"pytest_collection_modifyitems", "pytest_configure"}
 
 
 def _fresh_plugin(name: str) -> ModuleType:
