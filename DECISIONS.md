@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1043 -- a DM from another agent is secondhand for the whole episode (2026-12-08, #2072)
+
+- **Label.** The action episode for a DM holds the sender's text and the agent's reply in one record; the whole record is SECONDHAND when the sender is another agent. Rejected: DIRECT with a content-level source_type (recall would still print `[direct]`, which is what the agent reads); two episodes per exchange (doubles AD-430c's one record per action, and no reader needs the split).
+- **Grading.** The episode carries source_type agent_inference, so the store derives confidence 0.5. Without it the store back-fills agent_inference and keeps 1.0 (AD-871's rule for an episode with no source_type). Today confidence is read only by the composite recall rerank, which is off and has no confidence weight by default.
+- **Who is first-hand.** A named set of direct_message senders: the Captain's inline mention ("hxi"), a paired external channel ("channel"), the DM follow-up nudge ("pacing_scheduler"). Any other sender that is not the agent itself is secondhand, so a new sender is secondhand until it is listed. A channel DM can come from a visiting officer, and the channel path does not carry the sender's identity, so it stays direct.
+- **Missing source.** Slice 2 decides the default for an empty or absent source.
+
 ### BF-1041 -- an unclean stop is a run that never saved the vessel clock's final mark (2026-12-08, #2068)
 
 - **Signal.** One `vessel_run` row in `vessel_clock.db`: 0 from `start()`, 1 in the commit of the final mark of `stop()`. A ledger without the row reads "unrecorded", never unclean. Rejected: a marker in `session_last.json` (it is written at the start of a stop, and any record makes the next boot a stasis recovery, BF-882); a column on `vessel_alive` (an ALTER on every existing ledger); deriving it from the marks (a clean stop and a kill both start the interval at a clock mark); the AD-820 marker (never set at boot; "partial" refuses the next boot).
