@@ -38,6 +38,11 @@ _INSTRUCTIONS = (
     "weakest skill.\n"
     "3. Cite the cognitive zone (GREEN/AMBER/RED) so the operator knows whether "
     "this is routine maintenance or urgent intervention.\n\n"
+    "For a drill lapse check, call the drill_query tool: it lists each drill as missed, due, "
+    "scheduled or executed, by agent, and says first whether the drill calendar was read intact. "
+    "Only its answer 'No drills have been scheduled.' means an empty calendar. When drill_query is "
+    "not in your tool list (direct-message conversations offer it), say that the lapse check needs "
+    "it rather than inferring a lapse or a clean record.\n\n"
     "Respond with concrete, no-nonsense readiness analysis."
 )
 
