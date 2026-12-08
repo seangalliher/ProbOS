@@ -395,6 +395,9 @@ class ThreadManager:
                     "author": row[1] or "unknown",
                     "title": row[2][:200],
                     "body": row[3][:500],
+                    # BF-1020 S1 (#1931): the whole lengths before the cuts above, for the cut notice.
+                    "title_chars": len(row[2]),
+                    "body_chars": len(row[3]),
                     "created_at": row[4],
                     "thread_mode": row[5],
                     "net_score": row[6],
@@ -414,6 +417,7 @@ class ThreadManager:
                     "type": "reply",
                     "author": row[1] or "unknown",
                     "body": row[2][:500],
+                    "body_chars": len(row[2]),  # BF-1020 S1 (#1931): the whole body's length, for the cut notice
                     "created_at": row[3],
                     "net_score": row[4],
                     "post_id": row[0],

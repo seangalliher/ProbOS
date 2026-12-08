@@ -9706,7 +9706,8 @@ class CognitiveAgent(BaseAgent):
             sm_parts.append("Your recent posts (review before adding):")
             for p in recent_posts:
                 age_str = f"[{p['age']} ago]" if p.get("age") else ""
-                sm_parts.append(f"  - {age_str} {p['body']}")
+                notice = p.get("cut_notice")  # BF-1020 S1 (#1931): "" or absent when the preview is the whole post
+                sm_parts.append(f"  - {age_str} {p['body']}" + (f" {notice}" if notice else ""))
         sim = self_mon.get("self_similarity")
         if sim is not None:
             sm_parts.append(f"Self-similarity across recent posts: {sim:.2f}")
@@ -11610,7 +11611,8 @@ class CognitiveAgent(BaseAgent):
                     pt_parts.append("Your recent posts (review before adding to the discussion):")
                     for p in recent_posts:
                         age_str = f"[{p['age']} ago]" if p.get("age") else ""
-                        pt_parts.append(f"  - {age_str} {p['body']}")
+                        notice = p.get("cut_notice")  # BF-1020 S1 (#1931): "" or absent when the preview is the whole post
+                        pt_parts.append(f"  - {age_str} {p['body']}" + (f" {notice}" if notice else ""))
 
                 # Self-similarity
                 sim = self_mon.get("self_similarity")
