@@ -188,6 +188,11 @@ class VitalsMonitorAgent(HeartbeatAgent):
         critical_drift: frozenset[tuple[str, float]] = frozenset()
         _drift_scheduler = getattr(rt, "_drift_scheduler", None)
         if _drift_scheduler:
+            # BF-1019: the crew-wide check's state on every pulse ("never", "fresh", "stale" or
+            # "unknown") and the wall time of the last check (None when none is recorded).
+            _check = _drift_scheduler.check_status()
+            metrics["qualification_check_state"] = _check.state
+            metrics["qualification_last_check"] = _check.last_run_wall
             _reports = _drift_scheduler.latest_reports
             if _reports:
                 critical_drift = frozenset(
@@ -202,7 +207,6 @@ class VitalsMonitorAgent(HeartbeatAgent):
                 )
                 metrics["qualification_drift_warning_count"] = drift_agents_warning
                 metrics["qualification_drift_critical_count"] = drift_agents_critical
-                metrics["qualification_last_check"] = _drift_scheduler.last_run_time
 
         # BF-069: LLM proxy health
         llm_health: dict[str, Any] = {"overall": "unknown", "tiers": {}}

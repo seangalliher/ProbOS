@@ -50,9 +50,6 @@ undeclared_stores:
   tables:
   - procedure_lineage_parents
   - procedure_records
-- module: probos.cognitive.qualification
-  tables:
-  - qualification_results
 - module: probos.cognitive.retrieval_practice
   tables:
   - retrieval_schedules

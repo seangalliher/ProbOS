@@ -3649,13 +3649,20 @@ class QualificationConfig(BaseModel):
 
     # AD-566c: Drift Detection Pipeline
     drift_check_enabled: bool = True
-    drift_check_interval_seconds: float = 604800.0  # 1 week
+    # BF-1019: the interval between crew-wide checks, in vessel-active seconds (1 week).
+    drift_check_interval_seconds: float = Field(default=604800.0, gt=0.0)
     drift_warning_sigma: float = 2.0    # Counselor alert threshold
     drift_critical_sigma: float = 3.0   # Bridge/Captain alert threshold
     drift_min_samples: int = 3          # Minimum data points before drift analysis
     drift_history_window: int = 20      # Max historical results for stats
     drift_cooldown_seconds: float = 3600.0  # Min time between alerts per agent+test
     drift_check_tiers: list[int] = [1, 2, 3]  # AD-566d/e: Which tiers the drift scheduler runs
+    # BF-1019: each boot looks first after this many seconds; an overdue check starts then.
+    drift_check_settle_seconds: float = Field(default=900.0, gt=0.0, le=86400.0)
+    # BF-1019: the scheduler starts a due crew-wide check itself only when this is true. A
+    # qualification test reaches the crew without the trial disclosure AD-1374 (#1929) adds,
+    # so the default is false; /qualify run starts a check by hand.
+    drift_check_auto_run: bool = False
 
     # AD-729b: peer-observation conduct training module path + gate.
     peer_observation_module_path: str = Field(

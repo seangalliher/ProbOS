@@ -11,8 +11,10 @@ from rich.panel import Panel
 from rich.table import Table
 
 from probos.cognitive.qualification import CREW_AGENT_ID
+from probos.utils import format_duration
 
 if TYPE_CHECKING:
+    from probos.cognitive.drift_detector import DriftCheckStatus
     from probos.runtime import ProbOSRuntime
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,21 @@ def _fmt_ts(ts: float) -> str:
     if not ts:
         return "-"
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _describe_check(check: DriftCheckStatus) -> str:
+    """BF-1019: the crew-wide drift check's state in one line; ages are vessel-active time."""
+    if check.state == "unknown":
+        text = "[yellow]unknown[/yellow] (the qualification store could not be read)"
+    elif check.state == "never":
+        text = "[yellow]never run[/yellow] (no crew-wide check recorded)"
+    elif check.state == "stale":
+        text = f"[yellow]stale[/yellow] ({format_duration(check.active_age_seconds or 0.0)} since the last check)"
+    else:
+        text = f"[green]fresh[/green] (next due in {format_duration(check.due_in_seconds or 0.0)})"
+    if not check.automatic:
+        text += "  |  automatic runs off: /qualify run starts one"
+    return text
 
 
 async def cmd_qualify(runtime: Any, console: Console, args: str) -> None:
@@ -94,14 +111,15 @@ async def _status(runtime: Any, console: Console, harness: Any) -> None:
     scheduler = getattr(runtime, "_drift_scheduler", None)
     if scheduler:
         crew_ids = scheduler._get_crew_agent_ids()
-        last_run = scheduler._last_run_time
-        running = scheduler._running
+        check = scheduler.check_status()
+        running = check.running
         console.print(
             f"  Crew agents: [cyan]{len(crew_ids)}[/cyan]  |  "
             f"Drift scheduler: [{'green' if running else 'dim'}]"
             f"{'running' if running else 'stopped'}[/{'green' if running else 'dim'}]  |  "
-            f"Last run: [dim]{_fmt_ts(last_run)}[/dim]"
+            f"Last run: [dim]{_fmt_ts(check.last_run_wall or 0.0)}[/dim]"
         )
+        console.print(f"  Crew-wide drift check: {_describe_check(check)}")
     else:
         console.print("  [dim]Drift scheduler not initialized.[/dim]")
 

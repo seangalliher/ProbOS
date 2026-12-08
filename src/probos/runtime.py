@@ -3278,6 +3278,8 @@ class ProbOSRuntime:
                     emit_event_fn=self._emit_event,
                     config=self.config.qualification,
                     runtime=self,
+                    store=self._qualification_store,
+                    clock=self.vessel_clock,
                 )
                 await self._drift_scheduler.start()
             except Exception as e:

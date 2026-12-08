@@ -140,6 +140,13 @@ CREATE INDEX IF NOT EXISTS idx_qual_agent_test
 
 CREATE INDEX IF NOT EXISTS idx_qual_agent_baseline
     ON qualification_results(agent_id, is_baseline);
+
+CREATE TABLE IF NOT EXISTS drift_check_run (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    finished_at REAL NOT NULL,
+    run_kind TEXT NOT NULL,
+    agent_count INTEGER NOT NULL
+);
 """
 
 
@@ -266,6 +273,36 @@ class QualificationStore:
         )
         rows = await cursor.fetchall()
         return [_row_to_result(r) for r in rows]
+
+    async def record_drift_check(
+        self, finished_at: float, *, run_kind: str, agent_count: int,
+    ) -> None:
+        """BF-1019: append one finished crew-wide drift check (``run_kind`` "scheduled" or "on_demand").
+
+        A store that is not started records nothing; a database error propagates to the caller.
+        """
+        if self._db is None:
+            return
+        await self._db.execute(
+            "INSERT INTO drift_check_run (finished_at, run_kind, agent_count) VALUES (?, ?, ?)",
+            (float(finished_at), run_kind, int(agent_count)),
+        )
+        await self._db.commit()
+
+    async def last_drift_check(self) -> float | None:
+        """BF-1019: wall time of the last crew-wide drift check written, or None when none is.
+
+        The last row written wins, so a wall clock that moved back cannot hide a newer check
+        behind an older, larger time. A store that is not started returns None; a database
+        error propagates to the caller.
+        """
+        if self._db is None:
+            return None
+        cursor = await self._db.execute(
+            "SELECT finished_at FROM drift_check_run ORDER BY id DESC LIMIT 1"
+        )
+        row = await cursor.fetchone()
+        return float(row[0]) if row else None
 
     async def get_agent_summary(self, agent_id: str) -> dict:
         """Aggregate summary across all tests for an agent."""
