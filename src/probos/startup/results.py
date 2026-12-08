@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from probos.skill_framework import AgentSkillService, SkillRegistry
     from probos.skill_request import SkillRequestStore  # AD-906
     from probos.substrate.scaler import PoolScaler
+    from probos.substrate.vessel_clock import StasisInterval  # BF-1033
     from probos.tools.permissions import ToolPermissionStore
     from probos.tools.registry import ToolRegistry
     from probos.ward_room import WardRoomService
@@ -131,6 +132,7 @@ class CognitiveServicesResult:
     previous_session: dict[str, Any] | None
     semantic_layer: "SemanticKnowledgeLayer | None"
     activation_tracker: Any = None  # AD-567d
+    stasis_interval: "StasisInterval | None" = None  # BF-1033: the one interval the stasis record shows
     social_verification: Any = None  # AD-567f
     orientation_service: Any = None  # AD-567g
     oracle_service: Any = None  # AD-462e

@@ -13,11 +13,15 @@ Three lifecycle modes:
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from probos.utils import format_duration
+
+if TYPE_CHECKING:
+    from probos.substrate.vessel_clock import StasisInterval
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +149,37 @@ async def count_agent_episodes(episodic_memory: Any, agent: Any) -> int:
             exc_info=True,
         )
         return 0
+
+
+def stasis_record_fields(interval: StasisInterval | None) -> tuple[float, str, str]:
+    """BF-1033: the stasis record's Duration (seconds), Shutdown and Resume (UTC stamps), from one interval.
+
+    Shutdown is the interval's start and Resume its end, each cut to the whole second it falls in.
+    Duration is Resume minus Shutdown in those whole seconds, so the rendered record agrees with
+    itself to the second. With no interval nothing was measured: ``(0.0, "", "")``.
+    """
+    if interval is None:
+        return 0.0, "", ""
+    shutdown_s = math.floor(interval.start_wall)
+    resume_s = math.floor(interval.end_wall)
+    return float(resume_s - shutdown_s), _utc_stamp(shutdown_s), _utc_stamp(resume_s)
+
+
+def _utc_stamp(wall_s: int) -> str:
+    return datetime.fromtimestamp(wall_s, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def stasis_recovery_announcement(interval: StasisInterval | None) -> str:
+    """BF-1033: the All Hands stasis-recovery text, from the same interval as the warm-boot stasis record."""
+    seconds, began, ended = stasis_record_fields(interval)
+    duration = format_duration(seconds) if ended else "not measured"
+    return (
+        "All hands: The ship has returned from stasis. "
+        f"Stasis duration: {duration}. "
+        f"Stasis began: {began or 'unknown'}; ended: {ended or 'unknown'}. "
+        "All crew identities and memories are intact. "
+        "Resume normal operations."
+    )
 
 
 class OrientationService:
@@ -419,15 +454,24 @@ class OrientationService:
         parts: list[str] = []
 
         # Section 1: Stasis Record (BF-144: structured authoritative data)
-        dur_str = format_duration(ctx.stasis_duration_seconds) if ctx.stasis_duration_seconds > 0 else "a brief period"
+        # BF-1033: the whole seconds follow the rounded form, so a reader can check Duration = Resume - Shutdown.
+        if ctx.stasis_duration_seconds > 0:
+            dur_str = f"{format_duration(ctx.stasis_duration_seconds)} ({int(ctx.stasis_duration_seconds)} s)"
+        else:
+            dur_str = "not measured (this boot recorded no stasis interval)"
         stasis_lines = [
             "STASIS RECORD (AUTHORITATIVE — cite this, do not estimate):",
             f"  Duration: {dur_str}",
         ]
         if ctx.stasis_shutdown_utc:
-            stasis_lines.append(f"  Shutdown: {ctx.stasis_shutdown_utc}")
+            stasis_lines.append(
+                f"  Shutdown: {ctx.stasis_shutdown_utc} (the last moment the vessel was known to be running)"
+            )
         if ctx.stasis_resume_utc:
-            stasis_lines.append(f"  Resume: {ctx.stasis_resume_utc}")
+            stasis_lines.append(
+                f"  Resume: {ctx.stasis_resume_utc} (when the stasis ended, early in boot; "
+                "Duration is Resume minus Shutdown)"
+            )
         stasis_lines.extend([
             "",
             f"Your identity and memories are intact — you are still {ctx.callsign or 'yourself'}"

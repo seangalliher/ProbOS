@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from probos.startup.results import CognitiveServicesResult
 from probos.substrate.identity import generate_pool_ids
-from probos.substrate.vessel_clock import VesselClock
+from probos.substrate.vessel_clock import StasisInterval, VesselClock
 from probos.utils import format_duration
 
 if TYPE_CHECKING:
@@ -631,9 +632,12 @@ async def init_cognitive_services(
         session_path = data_dir / "session_last.json"
         if session_path.exists():
             previous_session = json.loads(session_path.read_text())
-            stasis_duration = time.time() - previous_session["shutdown_time_utc"]
+            # BF-1033: a record whose shutdown time is missing or not a number leaves this boot a first
+            # boot (KeyError or TypeError, logged below). The stasis is measured once, after the clock starts.
+            if not isinstance(previous_session["shutdown_time_utc"], (int, float)):
+                raise TypeError("the session record's shutdown_time_utc is not a number")
             lifecycle_state = "stasis_recovery"
-            logger.info("AD-502: Stasis recovery detected — stasis duration: %s", format_duration(stasis_duration))
+            logger.info("AD-502: Stasis recovery detected — the session record was read; the stasis is measured once the vessel clock starts")
         else:
             logger.info("AD-502: No session record — first boot (maiden voyage)")
     except Exception:
@@ -642,19 +646,37 @@ async def init_cognitive_services(
     # BF-1018: record this boot's stasis once. It starts at the later of the clock's last heartbeat
     # and the session record's shutdown time, so a crash that left a stale record no longer
     # inflates it; several stases in a row add one ledger row each.
+    # BF-1033: the same interval is the stasis record the crew read. Shutdown is its start, Resume its
+    # end (the instant the clock starts here, early in boot) and Duration its length; finalize renders
+    # it from runtime._stasis_interval and reads no clock of its own.
     _recorded_shutdown = previous_session.get("shutdown_time_utc") if isinstance(previous_session, dict) else None
+    _shutdown_wall = float(_recorded_shutdown) if isinstance(_recorded_shutdown, (int, float)) else None
+    stasis_interval: StasisInterval | None = None
     try:
-        boot_stasis = await vessel_clock.start(
-            previous_shutdown_wall=float(_recorded_shutdown) if isinstance(_recorded_shutdown, (int, float)) else None,
-        )
+        boot_stasis = await vessel_clock.start(previous_shutdown_wall=_shutdown_wall)
         if lifecycle_state == "stasis_recovery" and boot_stasis is not None:
-            stasis_duration = boot_stasis.seconds
-            logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(stasis_duration))
+            stasis_interval = boot_stasis
+            logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(boot_stasis.seconds))
     except Exception:
         logger.warning(
             "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "
             "which may be partly wall-clock, and may never be recorded",
             exc_info=True,
+        )
+        # BF-1033: without the clock, the record runs from the session record's shutdown time to one
+        # instant read here. A numeric shutdown time is what made this boot a stasis recovery above.
+        _resume_wall = time.time()
+        if _shutdown_wall is not None and math.isfinite(_shutdown_wall) and _shutdown_wall < _resume_wall:
+            stasis_interval = StasisInterval(_shutdown_wall, _resume_wall, "session_record")
+            logger.info(
+                "BF-1033: stasis of %s measured from the session record, without the vessel clock",
+                format_duration(stasis_interval.seconds),
+            )
+    stasis_duration = stasis_interval.seconds if stasis_interval is not None else 0.0
+    if lifecycle_state == "stasis_recovery" and stasis_interval is None:
+        logger.warning(
+            "BF-1033: stasis recovery with no measured stasis: the last mark before this boot is not "
+            "a finite time earlier than the boot; the stasis record shows no Duration, Shutdown or Resume"
         )
 
     # Initialize Ship's Records (AD-434)
@@ -836,6 +858,7 @@ async def init_cognitive_services(
         lifecycle_state=lifecycle_state,
         stasis_duration=stasis_duration,
         previous_session=previous_session,
+        stasis_interval=stasis_interval,  # BF-1033: the one interval the stasis record shows
         semantic_layer=None,  # created in structural_services phase
         activation_tracker=activation_tracker,  # AD-567d
         social_verification=social_verification,  # AD-567f

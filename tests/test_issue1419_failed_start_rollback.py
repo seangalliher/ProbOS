@@ -2637,6 +2637,9 @@ async def test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis
         assert second._previous_session["shutdown_time_utc"] == refreshed["shutdown_time_utc"]
         assert second._previous_session["reason"] == "startup_failed"
         assert 0.0 <= second._stasis_duration < 3600.0  # a day old if the stamp had not been refreshed
+        # BF-1033: the runtime holds the one interval Phase 4 measured, and the duration is its length.
+        assert second._stasis_interval is not None
+        assert second._stasis_interval.seconds == second._stasis_duration
     finally:
         await second.stop()
 

@@ -178,6 +178,7 @@ if TYPE_CHECKING:
     from probos.assignment import AssignmentService
     from probos.bridge_alerts import BridgeAlertService
     from probos.records_history_watch import RecordsHistoryWatch  # BF-1009
+    from probos.substrate.vessel_clock import StasisInterval  # BF-1033
     from probos.capability_request import CapabilityRequestStore
     from probos.clearance_grants import ClearanceGrantStore
     from probos.cognitive.agent_patcher import AgentPatcher
@@ -632,6 +633,7 @@ class ProbOSRuntime:
     _lifecycle_state: str
     _stasis_duration: float
     _previous_session: dict | None
+    _stasis_interval: StasisInterval | None
     _night_orders_mgr: NightOrdersManager | None
     _last_request_time: float
 
@@ -1603,6 +1605,7 @@ class ProbOSRuntime:
         self._start_failed: bool = False
         self._stasis_duration: float = 0.0
         self._previous_session: dict | None = None
+        self._stasis_interval: StasisInterval | None = None  # BF-1033: set at Phase 4
         # BF-1018: the vessel-active clock (substrate/vessel_clock.py); built and started at Phase 4.
         self.vessel_clock: Any = None
 
@@ -3115,6 +3118,7 @@ class ProbOSRuntime:
         self._lifecycle_state = cog.lifecycle_state
         self._stasis_duration = cog.stasis_duration
         self._previous_session = cog.previous_session
+        self._stasis_interval = cog.stasis_interval  # BF-1033: the record's one interval
 
         # AD-722d: instantiate the records-writer once records_store is
         # available. Two-phase wiring — the attribute was declared as None
