@@ -10059,9 +10059,15 @@ class CognitiveAgent(BaseAgent):
         """AD-646: Agent-intrinsic cognitive state — runs for ALL chain executions.
 
         Produces baseline self-knowledge from agent attributes and runtime
-        services. Zero dependency on context_parts (which only proactive.py
-        populates). Ward Room chains get temporal awareness, working memory,
-        trust metrics, ontology, and confabulation guards.
+        services. Every entry builds without context_parts (which only
+        proactive.py populates). Ward Room chains get temporal awareness,
+        working memory, trust metrics, ontology, and confabulation guards.
+
+        Two entries read context_parts when they are present: the cold-start
+        note (AD-1077, ``system_note``) and ``_sensorium_agent_metrics``
+        (BF-1040 (#2064), with ``earned_agency.initiative_calibration`` at
+        ``shadow`` or ``on``: the proactive LLM link state, through
+        ``_proactive_llm_status``, which reads ``operational`` without them).
 
         AD-723 v1 (producer-side): this is now a thin shim around
         ``_dispatch_sensorium_sync(CHAIN_BASELINE, ...)``. Each former

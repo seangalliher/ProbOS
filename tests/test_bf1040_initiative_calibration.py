@@ -160,12 +160,12 @@ def test_the_tally_writes_a_line_at_the_first_build_every_lowered_build_and_ever
     level = InitiativeLevel.PROACTIVE
 
     written = [tally.record(level, level) for _ in range(INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS)]
-    lowered = tally.record(level, InitiativeLevel.CONTRIBUTORY)
+    lowered = [tally.record(level, InitiativeLevel.CONTRIBUTORY) for _ in range(2)]
 
     assert INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS == 100
     assert [index + 1 for index, wrote in enumerate(written) if wrote] == [1, 100]
-    assert lowered is True
-    assert (tally.builds, tally.clamped) == (101, 1)
+    assert lowered == [True, True]
+    assert (tally.builds, tally.clamped) == (102, 2)
 
 
 @pytest.mark.parametrize("llm_status", ["operational", "recovering", "", "unknown"])

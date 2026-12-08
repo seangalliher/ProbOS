@@ -2,6 +2,7 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-08 -- read-only consult (bf1040), saved by the orchestrator
 **Revised by:** the orchestrator, 2026-12-08 -- mechanical re-anchoring of the configuration pins and counts at main `c0c0be83` (the merge of #2105, which added two configuration fields); no design change
+**Revised by:** the orchestrator, 2026-12-08, after review round 1, on the Architect's decision (consult bf1040-r1) -- P-CA-5 corrects the `_build_cognitive_baseline` docstring (F2; its wording is the orchestrator's, set after enumerating the 13 CHAIN_BASELINE entries: two read context_parts, AD-1077's cold-start note and `_sensorium_agent_metrics`, so "No entry is built from context_parts" would also be false); T6 pins the cumulative `clamped` count with M18 (gap a); F1 and gaps b-d are recorded, not fixed
 **Status:** Ready to build from main `c0c0be83`.
 **Number:** BF-1040 (#2064), already allocated. This item allocates none.
 **Dependencies:** none (builds on main `c0c0be83`).
@@ -401,6 +402,29 @@ REPLACE:
                 f"Your trust: {trust_val} | Initiative: {initiative_text} | "
 ```
 
+**P-CA-5** (`src/probos/cognitive/cognitive_agent.py`): the baseline docstring no longer claims it never reads the context parts (review round 1, F2).
+
+SEARCH:
+```
+        Produces baseline self-knowledge from agent attributes and runtime
+        services. Zero dependency on context_parts (which only proactive.py
+        populates). Ward Room chains get temporal awareness, working memory,
+        trust metrics, ontology, and confabulation guards.
+```
+REPLACE:
+```
+        Produces baseline self-knowledge from agent attributes and runtime
+        services. Every entry builds without context_parts (which only
+        proactive.py populates). Ward Room chains get temporal awareness,
+        working memory, trust metrics, ontology, and confabulation guards.
+
+        Two entries read context_parts when they are present: the cold-start
+        note (AD-1077, ``system_note``) and ``_sensorium_agent_metrics``
+        (BF-1040 (#2064), with ``earned_agency.initiative_calibration`` at
+        ``shadow`` or ``on``: the proactive LLM link state, through
+        ``_proactive_llm_status``, which reads ``operational`` without them).
+```
+
 ### Section 4: tests
 
 CREATE: `tests/test_bf1040_initiative_calibration.py`
@@ -568,12 +592,12 @@ def test_the_tally_writes_a_line_at_the_first_build_every_lowered_build_and_ever
     level = InitiativeLevel.PROACTIVE
 
     written = [tally.record(level, level) for _ in range(INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS)]
-    lowered = tally.record(level, InitiativeLevel.CONTRIBUTORY)
+    lowered = [tally.record(level, InitiativeLevel.CONTRIBUTORY) for _ in range(2)]
 
     assert INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS == 100
     assert [index + 1 for index, wrote in enumerate(written) if wrote] == [1, 100]
-    assert lowered is True
-    assert (tally.builds, tally.clamped) == (101, 1)
+    assert lowered == [True, True]
+    assert (tally.builds, tally.clamped) == (102, 2)
 
 
 @pytest.mark.parametrize("llm_status", ["operational", "recovering", "", "unknown"])
@@ -743,7 +767,7 @@ The new file fails to import on the base source (`calibrated_initiative_level`, 
 | T3 | `test_on_shows_the_lowered_level_and_the_level_it_was_lowered_from[degraded, offline]` | on | the lowered line with its reason; the log line shows the lowered level |
 | T4 | `test_on_with_no_link_state_in_the_observation_shows_the_ad674_line` | on, empty observation (a Ward Room chain) | no clamp; the first-build line with `confidence=1.00` |
 | T5 | `test_a_degraded_proactive_cycle_lowers_the_status_the_chain_reads_and_a_healthy_cycle_restores_it` | real `_build_cognitive_state` with the proactive loop's context parts | the issue's acceptance: low confidence through the real path; the tally persists across builds; a healthy cycle writes no line |
-| T6 | `test_the_tally_writes_a_line_at_the_first_build_every_lowered_build_and_every_hundredth_build` | `InitiativeCalibrationTally` | lines at builds 1 and 100 and at a lowered build; counts |
+| T6 | `test_the_tally_writes_a_line_at_the_first_build_every_lowered_build_and_every_hundredth_build` | `InitiativeCalibrationTally` | lines at builds 1 and 100 and at each of two lowered builds; cumulative counts `(102, 2)` (the Captain's decision reads `clamped=`) |
 | T7 | `test_a_link_state_other_than_degraded_or_offline_leaves_every_confidence_at_one[operational, recovering, "", unknown]` | `uncertainty_from_llm_status` | all three factors 1.0; no clamp |
 | T8 | `test_degraded_lowers_one_level_and_offline_two_through_ad675` | the mapping through `calibrate_initiative` | 0.3 and 0.1 in `health_confidence`; the other two factors 1.0 |
 | T9 | `test_the_setting_defaults_off_and_refuses_a_value_it_does_not_name` | `EarnedAgencyConfig`, `SystemConfig` | default `off`; `enabled` is refused |
@@ -781,6 +805,7 @@ Each mutant is applied alone to the post-build source, and the focused check is 
 | M15 | agent: delete the `if shown_level != base_level:` block (no reason text) | T3, T5 |
 | M16 | `logger.info` -> `logger.debug` in `calibrated_initiative_level` | T2, T3, T4 |
 | M17 | field default `"off"` -> `"shadow"` | T1, T9 |
+| M18 | `record`: `self.clamped += 1` -> `self.clamped = 1` (the count stops being cumulative) | T6 |
 
 ## 9. Focused check and process facts
 
@@ -885,7 +910,7 @@ Refs #2064 (the orchestrator ends the issue by hand after the live check).
 
 1. Section 6 is applied as written; the oracle's files match it byte for byte. G-1's diff is exactly the one in section 9.
 2. The focused check (section 9) passes; the new file fails on the base source.
-3. M1-M17 are each killed by the tests named in section 8.
+3. M1-M18 are each killed by the tests named in section 8.
 4. Registry, architecture and profile counts equal those in section 9.
 5. One broad gate with a receipt (the orchestrator's).
 6. The live check (section 12) is recorded on #2064.
