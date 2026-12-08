@@ -46,6 +46,25 @@ invokes **51 journal transactions / 153 SQL statements**. The review measured
 **26.88 ms in-memory only**; this is not a disk-backed or contended latency
 guarantee. This slice makes no performance change.
 
+## The Captain's order on one fault (BF-1010)
+
+`POST /api/faults/{fault_id}/resolution` takes `{"status": "dismissed" | "repaired", "reason": "..."}`.
+The reason is 1 to 500 characters as sent and must hold text once its outer whitespace is
+stripped. After the router's `require_crew_scope` (401 for a missing or wrong token), the route
+answers 403 `fault_resolution_requires_crew_scope_token` while no crew-scope token is configured
+and 403 `fault_resolution_requires_bearer_header` unless the token came in the
+`Authorization: Bearer` header; the query-string token the reads accept is refused for an order.
+It moves an `open` or `diagnosing` fault through `FaultReportStore.resolve` with `expect_open`,
+stores `Captain: <reason>` as the resolution, appends one `fault_resolution` entry to the audit
+log and answers 200 with `{id, status, resolution, resolved_at}`. An unknown id answers 404
+`fault_not_found`; a fault no longer open answers 409 `fault_not_open` and is not changed; an
+absent store answers 503. The record stays in the store and leaves the list. A later occurrence
+of its signature opens a new record.
+
+Each fault store start dismisses every `open` or `diagnosing` record whose error carries its own
+tool's caller-input or policy-refusal mark (`is_caller_input_error`), with the resolution
+`caller input, reclassified under AD-1356 S1.2 / BF-948`.
+
 ## Shared privacy boundary
 
 `diagnostic_safety.py` exposes `sanitise_diagnostic_value`,

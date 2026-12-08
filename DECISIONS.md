@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1010 -- the Captain's order on one fault, and a store start that dismisses caller-input faults (2026-12-08, #1896)
+
+- **Authority.** The order is a Captain order as the stop and identity-key routes are: the router's `require_crew_scope` (401 for a missing or wrong token), then 403 while no crew-scope token is configured (AD-1343's rule: no order through an open gate).
+- **CSRF.** The route answers 403 unless the token came in the `Authorization: Bearer` header. The token is not a cookie, so no browser attaches it; another origin cannot set the header without a CORS preflight the origin list refuses; the query-string token AD-706a accepts for reads is refused because a link or a form can carry a URL. Rejected: `routers/config.py`'s single-use `X-Probos-CSRF` token (a second secret beside a credential that is already not ambient, module state, a read before every order); an Origin allowlist (it repeats CORS, and non-browser callers send none).
+- **Shape.** One route with a body, not two verbs: one code path. A fault no longer `open` or `diagnosing` answers 409 and is not changed, because a repeat would overwrite the first reason and time. The reason is required (1-500 characters) because the record has no actor column; the stored resolution reads `Captain: <reason>`.
+- **Audit.** One `fault_resolution` entry in the audit log (fault id, signature, tool, status, reason, `by: captain`), log-and-degrade as AD-1196's key actions. The store's `FAULT_RESOLVED` stays the one event; the route emits none.
+- **Start pass.** A module function, `dismiss_caller_input_faults`, awaited at the end of `FaultReportStore.start()` after the persistence lock is released. Not a method: the class has 15 direct methods, the srp-size limit. Through `resolve(..., expect_open=True)`, not a raw UPDATE, so the event, the cache and the observer's candidate move with the row. Rejected: a startup step in `startup/communication.py` (a second owner the store tests do not reach).
+- **Check and change.** `resolve`'s `expect_open` checks the status under the lock that makes the change, so two such callers cannot both move one open fault, and a record moved after the start pass listed it is left as it is.
+- **Recurrence.** Unchanged: `file_fault` coalesces only onto an `open` or `diagnosing` record, so a dismissed signature's next occurrence opens a new record.
+- **Reversal.** Revert the commit. Records already dismissed stay `dismissed` with their resolution; no record is deleted.
+
 ### BF-1040 -- AD-675's calibrate_initiative runs on the chain status line, shadow-first, fed by the LLM link state (2026-12-08, #2064)
 
 - **Seam.** The status line `Your trust | Initiative | Agency | Rank` is the only production caller of `resolve_initiative_level`, and its readers are prompt text. Calibration therefore changes what the model reads, as AD-675's decision on assertiveness asks. Rejected: a gate that reads the level (a permission change outside AD-675); calibration inside `resolve_initiative_level` (it couples the trust mapping to confidence for every future caller).
