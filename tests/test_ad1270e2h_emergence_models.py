@@ -207,6 +207,8 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AgentTierConfig': {   'crew_
     'CounselorConfig': {   'trust_delta_threshold': 0.15,
                            'sweep_max_agents': 50},
     'EarnedAgencyConfig': {   'enabled': False,
+                              # BF-1040 (#2064): added after the move.
+                              'initiative_calibration': 'off',
                               'initiative_trust_thresholds': {   'responsive': 0.3,
                                                                  'contributory': 0.5,
                                                                  'proactive': 0.7}},

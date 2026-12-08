@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     from probos.cognitive.thought_store import ThoughtStore
     from probos.cognitive.turn_promotion import PromotedTurnContinuations
     from probos.config import MemoryBudgetConfig
+    from probos.earned_agency import InitiativeCalibrationTally
 
 logger = logging.getLogger(__name__)
 
@@ -1138,6 +1139,24 @@ def _notebook_block_lines(nb_content: Mapping[str, Any]) -> list[str]:
     return [f"<notebook {attributes}>", nb_content["snippet"], "</notebook>"]
 
 
+def _proactive_llm_status(observation: Mapping[str, Any] | None) -> str:
+    """BF-1040 (#2064): the proactive loop's AD-576 LLM link state carried by a chain observation.
+
+    ``ProactiveCognitiveLoop._gather_context`` puts ``infrastructure_status`` (with ``llm_status``) in its context
+    parts only while its link state is not ``"operational"``, and ``_build_cognitive_state`` passes those parts in
+    as ``observation["_context_parts"]``. An observation without them (a Ward Room chain, or a proactive cycle on a
+    healthy link) reads ``"operational"``, as does a part that is not a dict or a state that is not a str.
+    """
+    context_parts = observation.get("_context_parts") if observation else None
+    if not isinstance(context_parts, dict):
+        return "operational"
+    infrastructure = context_parts.get("infrastructure_status")
+    if not isinstance(infrastructure, dict):
+        return "operational"
+    status = infrastructure.get("llm_status")
+    return status if isinstance(status, str) else "operational"
+
+
 class CognitiveAgent(BaseAgent):
     # AD-647b v1: agents that own a registered ProcessChainDefinition set
     # this to the chain_id ("name" of the definition). When set, the
@@ -1166,6 +1185,8 @@ class CognitiveAgent(BaseAgent):
     _task_context: Any = None
     _question_classifier: QuestionClassifier | None = None
     _retrieval_strategy_selector: RetrievalStrategySelector | None = None
+    # BF-1040 (#2064): this agent's shadow-log counts, made at its first calibrated build (earned_agency).
+    _initiative_tally: InitiativeCalibrationTally | None = None
 
     # AD-666: Agent Sensorium Registry — formal inventory of context injections.
     # AD-723 v1 (producer-side): the registry is now a dispatch table. Each
@@ -9495,34 +9516,73 @@ class CognitiveAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     def _sensorium_agent_metrics(self, observation: dict) -> str:
-        """AD-723 extraction of baseline step 3: trust / initiative / agency / rank."""
-        del observation
+        """AD-723 extraction of baseline step 3: trust / initiative / agency / rank.
+
+        BF-1040 (#2064): with ``earned_agency.initiative_calibration`` at ``shadow`` or ``on``, the AD-674 level
+        also passes through AD-675's ``calibrate_initiative``, with the proactive loop's LLM link state
+        (``_proactive_llm_status``) as its confidence source. ``shadow`` shows the AD-674 level and logs both;
+        ``on`` shows the calibrated level and the level it was lowered from. At ``off`` (the default) neither
+        is computed and the line is the AD-674 line.
+        """
         try:
             rt = getattr(self, "_runtime", None)
             trust_val: float | str = 0.5
             rank_val = "ensign"
             agency_val = "ensign"
-            initiative_val = 0
+            initiative_text = "0"
             if rt and hasattr(rt, "trust_network"):
                 from probos.crew_profile import Rank
-                from probos.earned_agency import agency_from_rank, resolve_initiative_level
+                from probos.earned_agency import (
+                    InitiativeCalibrationTally,
+                    agency_from_rank,
+                    calibrated_initiative_level,
+                    resolve_initiative_level,
+                )
                 from probos.config import format_trust
                 trust_val = rt.trust_network.get_score(self.id)
                 rank_val = Rank.from_trust(trust_val).value
                 agency_val = agency_from_rank(Rank.from_trust(trust_val)).value
-                thresholds = (
-                    rt.config.earned_agency.initiative_trust_thresholds
+                earned_agency = (
+                    rt.config.earned_agency
                     if rt is not None and getattr(rt, "config", None) is not None
                     else None
                 )
-                initiative_val = resolve_initiative_level(
+                base_level = resolve_initiative_level(
                     Rank.from_trust(trust_val),
                     trust_val,
-                    thresholds=thresholds,
-                ).value
+                    thresholds=earned_agency.initiative_trust_thresholds if earned_agency is not None else None,
+                )
+                shown_level = base_level
+                llm_status = "operational"
+                mode = earned_agency.initiative_calibration if earned_agency is not None else "off"
+                # BF-1040: only "shadow" and "on" calibrate; any other value (the default "off") computes nothing.
+                if mode == "shadow" or mode == "on":
+                    try:
+                        llm_status = _proactive_llm_status(observation)
+                        if self._initiative_tally is None:
+                            self._initiative_tally = InitiativeCalibrationTally()
+                        shown_level = calibrated_initiative_level(
+                            base_level,
+                            mode=mode,
+                            llm_status=llm_status,
+                            tally=self._initiative_tally,
+                            agent_id=self.id,
+                        )
+                    except Exception:
+                        shown_level = base_level
+                        logger.warning(
+                            "BF-1040: initiative calibration failed for %s; showing the AD-674 level",
+                            self.id,
+                            exc_info=True,
+                        )
+                initiative_text = str(shown_level.value)
+                if shown_level != base_level:
+                    initiative_text += (
+                        f" (lowered from {base_level.value} while the communications array is {llm_status})"
+                    )
                 trust_val = format_trust(trust_val)
             return (
-                f"Your trust: {trust_val} | Initiative: {initiative_val} | "
+                f"Your trust: {trust_val} | Initiative: {initiative_text} | "
                 f"Agency: {agency_val} | "
                 f"Rank: {rank_val}"
             )

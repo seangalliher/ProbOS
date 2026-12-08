@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1910
-  field_definitions: 1911
+  canonical_dump_leaves: 1911
+  field_definitions: 1912
   incidental: 13
   own_models: 232
   owned: 301
   public_names: 314
-canonical_dump_sha256: cbce6303218b0dbb1875b71007327ca0a406a21ade8d66ecd9fc60660afd1ee4
+canonical_dump_sha256: 5919cf99e3f1be6e944e06932afea371c7748a9d6d88256ae61edad409ecd0f4
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1725,9 +1725,10 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 9e5761f79edf8304082df4e960536f5532dedf8247bf5f781c24df7b3e1fd7fe
+    schema_sha256: 7ed8dbb76f7a4396a7b25540b1da0ae44d327d415f7f1a8607735370e6c4ff7a
     fields:
     - {default: 'False', name: enabled}
+    - {default: '''off''', name: initiative_calibration}
     - {default: '{''responsive'': 0.3, ''contributory'': 0.5, ''proactive'': 0.7}', name: initiative_trust_thresholds}
   EdgeBackfillConfig:
     qualname: EdgeBackfillConfig
@@ -3473,7 +3474,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: dd11bc6ae02449e1b7be7734a5cf388b85c5b679f8641ed8f115a9075eecf210
+    schema_sha256: 05d516a399a735fc2dc2e4832d75903cfb4866a360bba9cdf9a396c677cff76d
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}
