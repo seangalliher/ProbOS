@@ -1,10 +1,11 @@
 # BF-1047 (#2106), slice 1: a second shutdown request does not end a running stop, and a bounded stop writes how it ended, with the step it reached
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-08 -- read-only consult (bf1047), saved by the orchestrator
+**Revised by:** the orchestrator, 2026-12-08 -- the probos.stop logger carries its own WARNING level so no root level hides its line; the console path again lets an interruption of its stop propagate; T2 parks both route tasks in the delay (D3, P-MN-3, T2, T5, T9, T10, M3, M17, M18)
 **Status:** Ready to build from main `0617f8b4`. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1047 (#2106), already allocated. This item allocates none. #2106 stays OPEN after this slice (section 14).
 **Dependencies:** BF-598 (the re-entry guard), BF-1041 (#2068, the unclean-stop record), both merged.
-**Estimated tests:** 8 new test functions (11 cases) in `tests/test_bf1047_shutdown_freeze.py`; no existing test changes.
+**Estimated tests:** 10 new test functions (16 cases) in `tests/test_bf1047_shutdown_freeze.py`; no existing test changes.
 
 ---
 
@@ -32,9 +33,9 @@ About 5 s of the 10 s bound are constant waits (the settle, 1 s, 2 s) before tea
 
 1. **The first stop owns the exit.** `_do_shutdown` waits `SHUTDOWN_START_DELAY_S` (1.0 s, as before), then checks `shutdown_has_started(runtime)`. True: it logs `BF-1047: /api/system/shutdown found a stop already running: ...` and returns, calling neither `runtime.stop()` nor the exit. False: it awaits `runtime.stop()` and ends the process through `_exit_process(0)` (`os._exit`). No await separates the check from `runtime.stop()`, and `shutdown()` sets `_shutdown_started` before its first await (`shutdown.py:1000-1007`), so exactly one route task passes the check, and none passes it while a console or server stop runs. Every request still answers `{"status": "shutting_down", "reason": ...}`.
 2. **The step reached.** `_RollbackSteps` takes the runtime and records each named step's label on it (`_record_step_reached`) in a normal stop and in a rollback; the sidecar loop records `"<label> stop"` for each sidecar it stops. `shutdown_step_reached(runtime)` returns the last name, or "" when the attribute is absent or is not a str.
-3. **The line.** Both `__main__` paths keep `asyncio.wait_for(runtime.stop(...), timeout=10)` at the call site and await it through `_await_runtime_stop`, which prints the console message each path printed before and, in a `finally`, writes one WARNING line to the `probos.stop` logger: `BF-1047: <outcome>; the <path> path ends the process next (os._exit), <s> s after the bounded stop began; last named shutdown step entered: '<step>'`. The outcomes are `runtime.stop() returned`, `the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)`, `runtime.stop() raised` (with the traceback), `runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)` and `runtime.stop() did not finish (the task awaiting it was cancelled)`.
+3. **The line.** Both `__main__` paths keep `asyncio.wait_for(runtime.stop(...), timeout=10)` at the call site and await it through `_await_runtime_stop`, which prints the console message each path printed before and, in a `finally`, writes one WARNING line to the `probos.stop` logger: `BF-1047: <outcome>; the <path> path ends the process next (os._exit), <s> s after the bounded stop began; last named shutdown step entered: '<step>'`. The outcomes are `runtime.stop() returned`, `the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)`, `runtime.stop() raised` (with the traceback), `runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)` and `runtime.stop() did not finish (the task awaiting it was cancelled)`. The `probos.stop` logger has its own WARNING level, so a root level above WARNING (the configuration accepts ERROR and CRITICAL) does not hide the line from the INFO file handler. The console path lets an interruption of its stop propagate to its `finally` as it did before (after the line, with no console message); the server path prints `interrupted`, as before.
 
-After a stop record, the route's `calling os._exit(0)` line or one `BF-1047: ...` stop line marks every end the process makes itself; a stop record with neither was ended from outside.
+After a stop record, the route's `calling os._exit(0)` line or one `BF-1047: ...` stop line marks every end the process makes itself; a stop record with neither was ended from outside the process, unless the write of the line failed or a root level above WARNING hid the route's lines (they use the module logger, which has no level of its own).
 
 Heavier designs rejected:
 - a second request that waits and exits through the same step: the first request's `os._exit` ends both, so it adds code and no effect;
@@ -47,8 +48,8 @@ Heavier designs rejected:
 
 - **D1. The exit belongs to the path whose `runtime.stop()` entered `shutdown()` first.** A Bridge request that finds a stop running neither stops nor exits. A hung route stop has no bound and is ended from outside the process.
 - **D2. The step reached is the last named step entered,** finished or not: every `steps(...)` label and each sidecar. Work outside those guards (the Phase 1 waits and consolidation, the drain, the sweep, the marker, the freeze) has no name here; its INFO lines in `probos.log` place it.
-- **D3. One WARNING line for every outcome of the bounded stop,** written in a `finally`, so a cancelled stop is recorded too. Writing it never raises; the `os._exit(0)` after it always runs.
-- **D4. Unchanged:** the teardown order, the 10 s bound, the 1 s start delay, the route's answer, the BF-598 guard, the console messages.
+- **D3. One WARNING line for every outcome of the bounded stop,** written in a `finally`, so a cancelled stop is recorded too. Writing it never raises; the `os._exit(0)` after it always runs. The logger has its own WARNING level so no root level above WARNING hides the line. The console path's interruption propagates after the line, as before; the server path prints it.
+- **D4. Unchanged:** the teardown order, the 10 s bound, the 1 s start delay, the route's answer, the BF-598 guard, the console messages (including that the console path printed nothing for an interruption of its stop).
 
 ## 4. Consumers
 
@@ -68,17 +69,19 @@ Heavier designs rejected:
 | # | Test | Crosses |
 |---|---|---|
 | T1 | `test_a_second_request_during_a_held_stop_does_not_end_the_process_before_the_first_stop_returns` | real app, route, held `stop()`, exit replaced |
-| T2 | `test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end_the_process_once` | the same, both tasks asleep in the delay |
+| T2 | `test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end_the_process_once` | the same, both tasks parked in the delay by a gated `asyncio.sleep` |
 | T3 | `test_a_request_during_a_stop_another_path_began_neither_stops_nor_ends_the_process` | route with the flag already set |
 | T4 | `test_the_bound_ending_a_stop_that_hangs_in_a_step_writes_that_step_to_the_stop_log` (2 cases: `sidecar`, `named-step`) | real `shutdown()` on a bare runtime -> step record -> `wait_for` bound -> `_await_runtime_stop` -> log |
-| T5 | `test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes_one_stop_line` (3 cases: `returned`, `raised`, `interrupted`) | `_await_runtime_stop` |
+| T5 | `test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes_one_stop_line` (3 cases: `returned` and `raised` on the console path, `interrupted` on the server path) | `_await_runtime_stop` |
 | T6 | `test_a_cancelled_bounded_stop_still_writes_its_line_and_the_cancellation_goes_on` | `_await_runtime_stop` cancelled |
 | T7 | `test_the_readers_report_nothing_for_a_runtime_whose_shutdown_never_began` | both readers on three doubles |
 | T8 | `test_the_route_ends_the_process_with_os_exit_after_a_one_second_delay_by_default` | route defaults |
+| T9 | `test_the_stop_line_reaches_probos_log_at_every_accepted_root_level` (4 cases: `INFO`, `WARNING`, `ERROR`, `CRITICAL`) | the real `_setup_logging` handlers over a temporary data directory -> `_log_runtime_stop_end` -> the log file |
+| T10 | `test_an_interruption_of_the_console_paths_stop_propagates_after_its_line_and_prints_nothing` | `_await_runtime_stop` on the console path |
 
-Total: 8 functions, 11 cases.
+Total: 10 functions, 16 cases.
 
-**Determinism.** A held stop waits on an `asyncio.Event`; every wait in a test has a 10 s ceiling and returns as soon as its event is set. T4 bounds a stop that never returns with `wait_for(..., 0.01)`, so the bound always fires after the step is reached. T2 runs the route's own delay at 0.2 s: its assertions hold whatever the timing, and the mutant M3 is killed when both answers return inside the delay. The route's exit is replaced through `probos.routers.system._exit_process`; `os` is not patched.
+**Determinism.** A held stop waits on an `asyncio.Event`; every wait in a test has a 10 s ceiling and returns as soon as its event is set. T4 bounds a stop that never returns with `wait_for(..., 0.01)`, so the bound always fires after the step is reached. T2 replaces the route module's `asyncio` with a proxy whose `sleep` records its delay and waits for an event: it releases the two route tasks only after both are parked in the delay, so the mutant M3 is killed whatever the scheduling. The route's exit is replaced through `probos.routers.system._exit_process`; `os` is not patched. T9 puts the root logger's handlers and level back afterwards.
 
 **Focused check.**
 ```
@@ -405,10 +408,13 @@ REPLACE:
 ```python
 # BF-1047 (#2106): the probos.log record of how the console or server path's bounded runtime.stop()
 # ended, written just before that path ends the process with os._exit(0). The console messages stay as
-# they were. With the route's "/api/system/shutdown calling os._exit(0)" line, every stop the process
-# ends itself leaves one such line after "ProbOS shutting down..."; a stop record with neither was ended
-# from outside the process.
+# they were. With the route's "/api/system/shutdown calling os._exit(0)" line, a stop the process ends
+# itself leaves one such line after "ProbOS shutting down..."; a stop record with neither was ended from
+# outside the process, unless the write failed or a root level above WARNING hid the route's lines.
 _STOP_LOG = logging.getLogger("probos.stop")
+# Its own level: the configuration accepts a root level of ERROR or CRITICAL, which would hide the line
+# from the INFO file handler.
+_STOP_LOG.setLevel(logging.WARNING)
 _STOP_RETURNED = "runtime.stop() returned"
 _STOP_BOUND = "the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)"
 _STOP_RAISED = "runtime.stop() raised"
@@ -453,11 +459,12 @@ async def _await_runtime_stop(
     """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
 
     ``bounded_stop`` is the caller's ``asyncio.wait_for(runtime.stop(...), timeout=10)`` and ``path``
-    is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before. In
-    a ``finally`` it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``):
-    the outcome, the path, the seconds since the bounded stop began and the last named teardown step
-    ``shutdown()`` had entered. A cancellation of the awaiting task propagates after the line. Returns
-    True only when runtime.stop() returned.
+    is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
+    console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
+    it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
+    the path, the seconds since the bounded stop began and the last named teardown step ``shutdown()``
+    had entered. A cancellation of the awaiting task, and an interruption on the console path,
+    propagate after the line. Returns True only when runtime.stop() returned.
     """
     started = time.monotonic()
     outcome = _STOP_UNFINISHED
@@ -471,6 +478,8 @@ async def _await_runtime_stop(
         console.print(" [yellow]timed out (10s)[/yellow]")
     except (KeyboardInterrupt, SystemExit):
         outcome = _STOP_INTERRUPTED
+        if path != "server":
+            raise
         console.print(" [yellow]interrupted[/yellow]")
     except Exception as e:
         outcome = _STOP_RAISED
@@ -570,6 +579,8 @@ import asyncio
 import io
 import logging
 import os
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -580,6 +591,7 @@ from httpx import ASGITransport, AsyncClient
 from rich.console import Console
 
 import probos.__main__ as main_module
+import probos.runtime as runtime_module
 from probos.api import create_app
 from probos.config import MemoryConfig, SystemConfig
 from probos.routers import system as system_routes
@@ -590,6 +602,7 @@ from tests.fixtures.runtime_lifecycle import BareRuntime
 _ROUTE_LOGGER = "probos.routers.system"
 _STOP_LOGGER = "probos.stop"
 _SHUTDOWN = "/api/system/shutdown"
+_LIBRARY_LOGGERS = ("asyncio", "aiosqlite", "httpx", "httpcore")
 
 
 def _no_waits() -> SystemConfig:
@@ -627,6 +640,25 @@ class _HangingStop:
     async def stop(self) -> None:
         self.entered.set()
         await asyncio.Event().wait()
+
+
+class _GatedAsyncio:
+    """The route module's ``asyncio`` with ``sleep`` parked: each call records its delay and waits for
+    ``release``; ``both_parked`` is set when two tasks are inside it. Every other name is asyncio's own."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+        self.both_parked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+        if len(self.delays) == 2:
+            self.both_parked.set()
+        await self.release.wait()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
 
 
 def _route_runtime() -> Any:
@@ -709,11 +741,11 @@ async def test_a_second_request_during_a_held_stop_does_not_end_the_process_befo
 async def test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end_the_process_once(
     monkeypatch: pytest.MonkeyPatch, exits: list[int], caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Two presses inside the start delay: both tasks are asleep when the second answer returns. The
-    first to wake runs the stop; the second wakes after it and finds the stop running. A check made
-    before the delay would let both call runtime.stop(). The assertions hold whatever the timing; both
-    answers normally return well inside the 0.2 s delay."""
-    monkeypatch.setattr(system_routes, "SHUTDOWN_START_DELAY_S", 0.2)
+    """Two presses inside the start delay. A gated asyncio.sleep parks both route tasks in the delay and
+    releases them only when both are parked. The first to wake runs the stop; the second wakes after it
+    and finds the stop running. A check made before the delay would let both call runtime.stop()."""
+    gate = _GatedAsyncio()
+    monkeypatch.setattr(system_routes, "asyncio", gate)
     caplog.set_level(logging.WARNING, logger=_ROUTE_LOGGER)
     runtime = _route_runtime()
     held = _HeldStop(runtime)
@@ -724,6 +756,11 @@ async def test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end
         await client.post(_SHUTDOWN, json={"reason": "first"})
         await client.post(_SHUTDOWN, json={"reason": "second"})
         assert len(scheduled) == 2
+        await asyncio.wait_for(gate.both_parked.wait(), timeout=10)
+        assert gate.delays == [system_routes.SHUTDOWN_START_DELAY_S] * 2
+        assert held.calls == []
+
+        gate.release.set()
         await asyncio.wait_for(held.entered.wait(), timeout=10)
         await asyncio.wait_for(scheduled[1], timeout=10)
 
@@ -817,12 +854,13 @@ async def _stop_interrupted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("make_stop", "returned", "printed", "outcome", "with_traceback"),
+    ("make_stop", "path", "returned", "printed", "outcome", "with_traceback"),
     [
-        (_stop_returns, True, " done", "runtime.stop() returned", False),
-        (_stop_raises, False, " warn: boom", "runtime.stop() raised", True),
+        (_stop_returns, "console", True, " done", "runtime.stop() returned", False),
+        (_stop_raises, "console", False, " warn: boom", "runtime.stop() raised", True),
         (
             _stop_interrupted,
+            "server",
             False,
             " interrupted",
             "runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)",
@@ -834,19 +872,21 @@ async def _stop_interrupted() -> None:
 async def test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes_one_stop_line(
     caplog: pytest.LogCaptureFixture,
     make_stop: Any,
+    path: str,
     returned: bool,
     printed: str,
     outcome: str,
     with_traceback: bool,
 ) -> None:
-    """Each outcome prints the console message the paths printed before and writes one line naming the
-    outcome, the path and the step reached; only a stop that raised carries its traceback."""
+    """Each outcome prints the console message the path printed before (an interruption is the server
+    path's) and writes one line naming the outcome, the path and the step reached; only a stop that
+    raised carries its traceback."""
     caplog.set_level(logging.WARNING, logger=_STOP_LOGGER)
     out = io.StringIO()
     runtime = SimpleNamespace(_shutdown_step_reached="ACM stop")
 
     result = await main_module._await_runtime_stop(
-        runtime, Console(file=out, width=200), "console", make_stop(),
+        runtime, Console(file=out, width=200), path, make_stop(),
     )
 
     assert result is returned
@@ -854,9 +894,30 @@ async def test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes
     [record] = _stop_lines(caplog)
     message = record.getMessage()
     assert record.levelno == logging.WARNING
-    assert message.startswith(f"BF-1047: {outcome}; the console path ends the process next (os._exit), ")
+    assert message.startswith(f"BF-1047: {outcome}; the {path} path ends the process next (os._exit), ")
     assert message.endswith("s after the bounded stop began; last named shutdown step entered: 'ACM stop'")
     assert (record.exc_info is not None) is with_traceback
+
+
+async def test_an_interruption_of_the_console_paths_stop_propagates_after_its_line_and_prints_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The console path never caught an interruption of its stop: it went on to its finally, which ends
+    the process. It still does, after the line."""
+    caplog.set_level(logging.WARNING, logger=_STOP_LOGGER)
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit):
+        await main_module._await_runtime_stop(
+            SimpleNamespace(), Console(file=out, width=200), "console", _stop_interrupted(),
+        )
+
+    assert out.getvalue() == ""
+    [record] = _stop_lines(caplog)
+    assert record.getMessage().startswith(
+        "BF-1047: runtime.stop() was interrupted (KeyboardInterrupt or SystemExit); "
+        "the console path ends the process next (os._exit), "
+    )
 
 
 async def test_a_cancelled_bounded_stop_still_writes_its_line_and_the_cancellation_goes_on(
@@ -901,6 +962,51 @@ def test_the_readers_report_nothing_for_a_runtime_whose_shutdown_never_began(tmp
 def test_the_route_ends_the_process_with_os_exit_after_a_one_second_delay_by_default() -> None:
     assert system_routes._exit_process is os._exit
     assert system_routes.SHUTDOWN_START_DELAY_S == 1.0
+
+
+@pytest.fixture
+def real_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """The probos.log that the real _setup_logging writes, over a temporary data directory.
+
+    The root logger's handlers and level, and the levels _setup_logging sets on four library loggers,
+    are put back afterwards.
+    """
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    library_levels = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
+    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: tmp_path)
+    yield tmp_path / "logs" / "probos.log"
+    for handler in root.handlers[:]:
+        if handler not in handlers and isinstance(handler, logging.FileHandler):
+            handler.close()
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    for name, previous in library_levels.items():
+        logging.getLogger(name).setLevel(previous)
+
+
+@pytest.mark.parametrize("level", ["INFO", "WARNING", "ERROR", "CRITICAL"])
+def test_the_stop_line_reaches_probos_log_at_every_accepted_root_level(
+    real_log_file: Path, level: str,
+) -> None:
+    """The real handlers of _setup_logging: the root logger takes the configured level and the file
+    handler takes INFO and above. The line is written on the probos.stop logger, which has its own
+    WARNING level, so it reaches the file at each root level the configuration accepts."""
+    main_module._setup_logging(level)
+    root = logging.getLogger()
+    assert root.level == getattr(logging, level)
+
+    main_module._log_runtime_stop_end(
+        "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
+    )
+    for handler in root.handlers:
+        handler.flush()
+
+    lines = [
+        line for line in real_log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
+    ]
+    assert len(lines) == 1
+    assert "WARNING" in lines[0] and "probos.stop" in lines[0]
 ```
 
 ### Section 5: `PROGRESS.md`
@@ -919,7 +1025,7 @@ REPLACE:
 - **Cause.** The live log (2026-09-21 to 2026-12-01) holds 22 stop records and 12 working-memory freeze lines. Three stops were ended by a second `/api/system/shutdown` request: its `runtime.stop()` returned at once through the BF-598 guard and its `os._exit(0)` ended the first stop before the freeze. Seven stalled in Phase 2 after `AD-1286: ElasticTeamStore stopped` with no request in the log; the 10 s bound of the console and server paths printed its outcome only to the console, so the file log could not tell the bound, a raised step and an outside kill apart.
 - **Change.** After its 1 s start delay, a `/api/system/shutdown` request that finds `shutdown_has_started(runtime)` True calls neither `runtime.stop()` nor the exit and logs `BF-1047: /api/system/shutdown found a stop already running`; the answer is unchanged. The process exit belongs to the path whose `runtime.stop()` entered `shutdown()` first. `shutdown()` records the last named teardown step it entered (every `steps(...)` label and each runtime SQLite sidecar), read by `shutdown_step_reached(runtime)`. Both `__main__` paths keep `asyncio.wait_for(runtime.stop(...), timeout=10)` and their console messages, and write one `probos.stop` WARNING line before `os._exit(0)`: the outcome (returned, the 10 s bound, raised, interrupted, cancelled), the seconds since the bounded stop began and the step reached.
 - **Unchanged.** The teardown order, the 10 s bound, the start delay, the route's answer, the BF-598 guard.
-- **Open.** Slice 2 (where the working-memory freeze stands, or the bound) waits on the new lines from a few live stops; #2106 stays open. Tests `tests/test_bf1047_shutdown_freeze.py` (11 cases). Contract `prompts/bf-1047-shutdown-freeze.md`.
+- **Open.** Slice 2 (where the working-memory freeze stands, or the bound) waits on the new lines from a few live stops; #2106 stays open. Tests `tests/test_bf1047_shutdown_freeze.py` (16 cases). Contract `prompts/bf-1047-shutdown-freeze.md`.
 ```
 
 ### Section 6: `DECISIONS.md`
@@ -938,7 +1044,7 @@ Civilization (Phases 31-36)
 
 - **Who ends the process.** The path whose `runtime.stop()` entered `shutdown()` first. A Bridge request that finds a stop running (`shutdown_has_started`, checked after its start delay with no await before `runtime.stop()`) neither stops nor exits, and answers as before. A hung Bridge stop has no bound and is ended from outside the process. Rejected: a second request that waits and exits through the same step (the first request's exit ends both); a new HTTP status (no caller reads the body); a lock or task handle in app state (it misses a stop the console or server path began).
 - **Step reached.** `shutdown()`'s step guard (`_RollbackSteps`) records each named step's label on the runtime, and the sidecar loop records each sidecar; `shutdown_step_reached` reads it. Work outside the guards is placed by its own INFO lines. Rejected: an INFO line per step (about 70 a stop); a phase enum (a second state machine); a `CancelledError` handler around the whole `shutdown()` body (a reindent of a function whose AST tests pin).
-- **The line.** One WARNING line on the `probos.stop` logger in both `__main__` paths, written in a `finally` before `os._exit(0)`, for every outcome. After a stop record, neither it nor the route's `calling os._exit(0)` line means an outside kill.
+- **The line.** One WARNING line on the `probos.stop` logger in both `__main__` paths, written in a `finally` before `os._exit(0)`, for every outcome; the logger has its own WARNING level, so a root level of ERROR or CRITICAL does not hide it. The console path lets an interruption of its stop propagate after the line, as before. After a stop record, neither it nor the route's `calling os._exit(0)` line means an outside kill, unless the write failed or a root level above WARNING hid the route's lines.
 - **Not decided here.** Whether the AD-573 freeze moves into Phase 1 or the bound changes: slice 2, on the lines of a few live stops.
 ```
 
@@ -952,7 +1058,7 @@ Each mutant is applied to the post-build source alone, and `tests/test_bf1047_sh
 |---|---|---|
 | M1 | P-RS-4: the `if shutdown_has_started(runtime):` block deleted | T1, T2, T3 |
 | M2 | P-RS-4: the check moved after `await runtime.stop(...)` | T1 (`calls`), T3 (stop awaited) |
-| M3 | P-RS-4: the check moved before `await asyncio.sleep(SHUTDOWN_START_DELAY_S)` | T2 (when both answers return inside the 0.2 s delay) |
+| M3 | P-RS-4: the check moved before `await asyncio.sleep(SHUTDOWN_START_DELAY_S)` | T2 (both tasks have checked before they are released from the delay) |
 | M4 | P-RS-4: `_exit_process(0)` deleted | T1 (`exits == [0]`) |
 | M5 | P-RS-3: `_exit_process` bound to `lambda status: None` | T8 |
 | M6 | P-SD-2: `is True` replaced by `bool(...)` in `shutdown_has_started` | T7 |
@@ -965,7 +1071,9 @@ Each mutant is applied to the post-build source alone, and `tests/test_bf1047_sh
 | M13 | P-MN-3: the `_log_runtime_stop_end` call deleted | T4, T5, T6 |
 | M14 | P-MN-3: the call moved from the `finally` to after the try statement | T6 |
 | M15 | P-MN-3: `exc_info=error` removed | T5 `raised` |
-| M16 | P-MN-3: the `(KeyboardInterrupt, SystemExit)` branch deleted | T5 `interrupted` (the SystemExit escapes: fails or errors) |
+| M16 | P-MN-3: the `(KeyboardInterrupt, SystemExit)` branch deleted | T5 `interrupted` (the SystemExit escapes: fails or errors), T10 (the line names an unfinished stop) |
+| M17 | P-MN-3: `_STOP_LOG.setLevel(logging.WARNING)` deleted | T9 `ERROR`, `CRITICAL` |
+| M18 | P-MN-3: `if path != "server":` and its `raise` deleted (the console path prints and swallows an interruption) | T10 |
 
 Not killed by a test: P-MN-4 or P-MN-5 passing the other path's name, or the server path ignoring the helper's return; these are review properties 3 and 4.
 
@@ -985,8 +1093,8 @@ Not killed by a test: P-MN-4 or P-MN-5 passing the other path's name, or the ser
 ## 9. Acceptance Criteria
 
 1. Section 6 applies byte for byte at `0617f8b4`; every `.py` parses.
-2. The focused check (section 5) passes; T1 to T8 (11 cases) pass.
-3. M1 to M16 are each killed by the test named in section 7.
+2. The focused check (section 5) passes; T1 to T10 (16 cases) pass.
+3. M1 to M18 are each killed by the test named in section 7.
 4. One broad gate with a receipt (the orchestrator's).
 5. After the merge, the live check in section 12 holds.
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -994,9 +1102,9 @@ Not killed by a test: P-MN-4 or P-MN-5 passing the other path's name, or the ser
 Properties for the Diff Reviewer:
 1. In `_do_shutdown` the `shutdown_has_started(runtime)` check comes after the start delay and immediately before `await runtime.stop(...)`, with no await between them; a task that reads True calls neither `runtime.stop()` nor `_exit_process`, and every request's answer is unchanged.
 2. `shutdown()` still sets `_shutdown_started` before its first await, and `_RollbackSteps.__call__` still returns `nullcontext()` in a normal stop: the only new effect of a step guard is the name it records.
-3. Each `__main__` path keeps `asyncio.wait_for(runtime.stop(...), timeout=10)` at its call site, prints the same console messages, and passes its own path name (`"console"` in `_boot_and_run`, `"server"` in `_serve`).
+3. Each `__main__` path keeps `asyncio.wait_for(runtime.stop(...), timeout=10)` at its call site, prints the same console messages (the console path prints nothing for an interruption of its stop and lets it propagate to its `finally`, as before; the server path prints `interrupted`), and passes its own path name (`"console"` in `_boot_and_run`, `"server"` in `_serve`).
 4. The server path's `runtime_closed` is True only when `_await_runtime_stop` saw `runtime.stop()` return, so the pidfile is removed only then.
-5. Exactly one `probos.stop` line is written per bounded stop, in a `finally`, for every outcome including a cancellation; writing it cannot raise, so `os._exit(0)` always follows.
+5. Exactly one `probos.stop` line is written per bounded stop, in a `finally`, for every outcome including a cancellation; writing it cannot raise, so `os._exit(0)` always follows. The logger has its own WARNING level, so the line reaches the INFO file handler at every root level the configuration accepts.
 6. The recorded step name is the last `steps(...)` label or `"<label> stop"` sidecar entered; `shutdown_step_reached` returns "" for an absent or non-str value; `shutdown_has_started` is True only for the bool True.
 7. No new task, connection, class method, or import from a ranked layer into a lower one.
 
@@ -1088,7 +1196,7 @@ Tracking: `PROGRESS.md` (P-1), `DECISIONS.md` (D-1), the AD/BF ledger pair regen
   2. Stop through the Bridge (SHUTDOWN, CONFIRM), then press it again within a few seconds. In `logs\probos.log`, after `ProbOS shutting down...`: two `/api/system/shutdown invoked` lines, one `BF-1047: /api/system/shutdown found a stop already running`, then `AD-573: Froze working memory for N agents` before the single `/api/system/shutdown calling os._exit(0)`.
   3. Restart. `probos.log` shows `BF-1041: the previous stop was clean`, and a crew member's STASIS RECORD has no `Stop:` line.
   4. Over the following days, stop two or three times through Ctrl+C in the serve console (or `/quit` in the shell). After each `ProbOS shutting down...` there is one `BF-1047: <outcome>; the server path (or console path) ends the process next (os._exit), N s after the bounded stop began; last named shutdown step entered: '<step>'` line. Note whether `AD-573: Froze working memory` came before it, and the next boot's `BF-1041: the previous stop was ...` line.
-  5. Repaired for slice 1: no stop is ended by a second Bridge request, and every stop record is followed by one end line: the route's exit line or one BF-1047 stop line. A stop record with neither was ended from outside. The orchestrator records on #2106 each bounded stop's outcome, seconds and step: that is slice 2's input.
+  5. Repaired for slice 1: no stop is ended by a second Bridge request, and every stop record is followed by one end line: the route's exit line or one BF-1047 stop line. A stop record with neither was ended from outside, unless the write failed or a root level above WARNING hid the route's lines (the stop line itself is not hidden). The orchestrator records on #2106 each bounded stop's outcome, seconds and step: that is slice 2's input.
 
 ## 13. Prior Art and Blind Spots
 

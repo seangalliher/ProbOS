@@ -743,10 +743,13 @@ async def _boot_runtime(
 
 # BF-1047 (#2106): the probos.log record of how the console or server path's bounded runtime.stop()
 # ended, written just before that path ends the process with os._exit(0). The console messages stay as
-# they were. With the route's "/api/system/shutdown calling os._exit(0)" line, every stop the process
-# ends itself leaves one such line after "ProbOS shutting down..."; a stop record with neither was ended
-# from outside the process.
+# they were. With the route's "/api/system/shutdown calling os._exit(0)" line, a stop the process ends
+# itself leaves one such line after "ProbOS shutting down..."; a stop record with neither was ended from
+# outside the process, unless the write failed or a root level above WARNING hid the route's lines.
 _STOP_LOG = logging.getLogger("probos.stop")
+# Its own level: the configuration accepts a root level of ERROR or CRITICAL, which would hide the line
+# from the INFO file handler.
+_STOP_LOG.setLevel(logging.WARNING)
 _STOP_RETURNED = "runtime.stop() returned"
 _STOP_BOUND = "the 10 s bound ended runtime.stop() (wait_for raised TimeoutError)"
 _STOP_RAISED = "runtime.stop() raised"
@@ -791,11 +794,12 @@ async def _await_runtime_stop(
     """BF-1047: await the caller's bounded runtime.stop(), print its outcome and log it.
 
     ``bounded_stop`` is the caller's ``asyncio.wait_for(runtime.stop(...), timeout=10)`` and ``path``
-    is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before. In
-    a ``finally`` it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``):
-    the outcome, the path, the seconds since the bounded stop began and the last named teardown step
-    ``shutdown()`` had entered. A cancellation of the awaiting task propagates after the line. Returns
-    True only when runtime.stop() returned.
+    is ``"console"`` or ``"server"``. The console messages are the ones both paths printed before: the
+    console path printed nothing for an interruption of its stop and lets it propagate. In a ``finally``
+    it writes one WARNING line to the ``probos.stop`` logger (``_log_runtime_stop_end``): the outcome,
+    the path, the seconds since the bounded stop began and the last named teardown step ``shutdown()``
+    had entered. A cancellation of the awaiting task, and an interruption on the console path,
+    propagate after the line. Returns True only when runtime.stop() returned.
     """
     started = time.monotonic()
     outcome = _STOP_UNFINISHED
@@ -809,6 +813,8 @@ async def _await_runtime_stop(
         console.print(" [yellow]timed out (10s)[/yellow]")
     except (KeyboardInterrupt, SystemExit):
         outcome = _STOP_INTERRUPTED
+        if path != "server":
+            raise
         console.print(" [yellow]interrupted[/yellow]")
     except Exception as e:
         outcome = _STOP_RAISED

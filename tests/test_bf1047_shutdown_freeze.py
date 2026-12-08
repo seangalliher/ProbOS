@@ -16,6 +16,8 @@ import asyncio
 import io
 import logging
 import os
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,6 +28,7 @@ from httpx import ASGITransport, AsyncClient
 from rich.console import Console
 
 import probos.__main__ as main_module
+import probos.runtime as runtime_module
 from probos.api import create_app
 from probos.config import MemoryConfig, SystemConfig
 from probos.routers import system as system_routes
@@ -36,6 +39,7 @@ from tests.fixtures.runtime_lifecycle import BareRuntime
 _ROUTE_LOGGER = "probos.routers.system"
 _STOP_LOGGER = "probos.stop"
 _SHUTDOWN = "/api/system/shutdown"
+_LIBRARY_LOGGERS = ("asyncio", "aiosqlite", "httpx", "httpcore")
 
 
 def _no_waits() -> SystemConfig:
@@ -73,6 +77,25 @@ class _HangingStop:
     async def stop(self) -> None:
         self.entered.set()
         await asyncio.Event().wait()
+
+
+class _GatedAsyncio:
+    """The route module's ``asyncio`` with ``sleep`` parked: each call records its delay and waits for
+    ``release``; ``both_parked`` is set when two tasks are inside it. Every other name is asyncio's own."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+        self.both_parked = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+        if len(self.delays) == 2:
+            self.both_parked.set()
+        await self.release.wait()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
 
 
 def _route_runtime() -> Any:
@@ -155,11 +178,11 @@ async def test_a_second_request_during_a_held_stop_does_not_end_the_process_befo
 async def test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end_the_process_once(
     monkeypatch: pytest.MonkeyPatch, exits: list[int], caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Two presses inside the start delay: both tasks are asleep when the second answer returns. The
-    first to wake runs the stop; the second wakes after it and finds the stop running. A check made
-    before the delay would let both call runtime.stop(). The assertions hold whatever the timing; both
-    answers normally return well inside the 0.2 s delay."""
-    monkeypatch.setattr(system_routes, "SHUTDOWN_START_DELAY_S", 0.2)
+    """Two presses inside the start delay. A gated asyncio.sleep parks both route tasks in the delay and
+    releases them only when both are parked. The first to wake runs the stop; the second wakes after it
+    and finds the stop running. A check made before the delay would let both call runtime.stop()."""
+    gate = _GatedAsyncio()
+    monkeypatch.setattr(system_routes, "asyncio", gate)
     caplog.set_level(logging.WARNING, logger=_ROUTE_LOGGER)
     runtime = _route_runtime()
     held = _HeldStop(runtime)
@@ -170,6 +193,11 @@ async def test_two_requests_answered_inside_the_start_delay_run_one_stop_and_end
         await client.post(_SHUTDOWN, json={"reason": "first"})
         await client.post(_SHUTDOWN, json={"reason": "second"})
         assert len(scheduled) == 2
+        await asyncio.wait_for(gate.both_parked.wait(), timeout=10)
+        assert gate.delays == [system_routes.SHUTDOWN_START_DELAY_S] * 2
+        assert held.calls == []
+
+        gate.release.set()
         await asyncio.wait_for(held.entered.wait(), timeout=10)
         await asyncio.wait_for(scheduled[1], timeout=10)
 
@@ -263,12 +291,13 @@ async def _stop_interrupted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("make_stop", "returned", "printed", "outcome", "with_traceback"),
+    ("make_stop", "path", "returned", "printed", "outcome", "with_traceback"),
     [
-        (_stop_returns, True, " done", "runtime.stop() returned", False),
-        (_stop_raises, False, " warn: boom", "runtime.stop() raised", True),
+        (_stop_returns, "console", True, " done", "runtime.stop() returned", False),
+        (_stop_raises, "console", False, " warn: boom", "runtime.stop() raised", True),
         (
             _stop_interrupted,
+            "server",
             False,
             " interrupted",
             "runtime.stop() was interrupted (KeyboardInterrupt or SystemExit)",
@@ -280,19 +309,21 @@ async def _stop_interrupted() -> None:
 async def test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes_one_stop_line(
     caplog: pytest.LogCaptureFixture,
     make_stop: Any,
+    path: str,
     returned: bool,
     printed: str,
     outcome: str,
     with_traceback: bool,
 ) -> None:
-    """Each outcome prints the console message the paths printed before and writes one line naming the
-    outcome, the path and the step reached; only a stop that raised carries its traceback."""
+    """Each outcome prints the console message the path printed before (an interruption is the server
+    path's) and writes one line naming the outcome, the path and the step reached; only a stop that
+    raised carries its traceback."""
     caplog.set_level(logging.WARNING, logger=_STOP_LOGGER)
     out = io.StringIO()
     runtime = SimpleNamespace(_shutdown_step_reached="ACM stop")
 
     result = await main_module._await_runtime_stop(
-        runtime, Console(file=out, width=200), "console", make_stop(),
+        runtime, Console(file=out, width=200), path, make_stop(),
     )
 
     assert result is returned
@@ -300,9 +331,30 @@ async def test_each_end_of_the_bounded_stop_keeps_its_console_message_and_writes
     [record] = _stop_lines(caplog)
     message = record.getMessage()
     assert record.levelno == logging.WARNING
-    assert message.startswith(f"BF-1047: {outcome}; the console path ends the process next (os._exit), ")
+    assert message.startswith(f"BF-1047: {outcome}; the {path} path ends the process next (os._exit), ")
     assert message.endswith("s after the bounded stop began; last named shutdown step entered: 'ACM stop'")
     assert (record.exc_info is not None) is with_traceback
+
+
+async def test_an_interruption_of_the_console_paths_stop_propagates_after_its_line_and_prints_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The console path never caught an interruption of its stop: it went on to its finally, which ends
+    the process. It still does, after the line."""
+    caplog.set_level(logging.WARNING, logger=_STOP_LOGGER)
+    out = io.StringIO()
+
+    with pytest.raises(SystemExit):
+        await main_module._await_runtime_stop(
+            SimpleNamespace(), Console(file=out, width=200), "console", _stop_interrupted(),
+        )
+
+    assert out.getvalue() == ""
+    [record] = _stop_lines(caplog)
+    assert record.getMessage().startswith(
+        "BF-1047: runtime.stop() was interrupted (KeyboardInterrupt or SystemExit); "
+        "the console path ends the process next (os._exit), "
+    )
 
 
 async def test_a_cancelled_bounded_stop_still_writes_its_line_and_the_cancellation_goes_on(
@@ -347,3 +399,48 @@ def test_the_readers_report_nothing_for_a_runtime_whose_shutdown_never_began(tmp
 def test_the_route_ends_the_process_with_os_exit_after_a_one_second_delay_by_default() -> None:
     assert system_routes._exit_process is os._exit
     assert system_routes.SHUTDOWN_START_DELAY_S == 1.0
+
+
+@pytest.fixture
+def real_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """The probos.log that the real _setup_logging writes, over a temporary data directory.
+
+    The root logger's handlers and level, and the levels _setup_logging sets on four library loggers,
+    are put back afterwards.
+    """
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    library_levels = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
+    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: tmp_path)
+    yield tmp_path / "logs" / "probos.log"
+    for handler in root.handlers[:]:
+        if handler not in handlers and isinstance(handler, logging.FileHandler):
+            handler.close()
+    root.handlers[:] = handlers
+    root.setLevel(level)
+    for name, previous in library_levels.items():
+        logging.getLogger(name).setLevel(previous)
+
+
+@pytest.mark.parametrize("level", ["INFO", "WARNING", "ERROR", "CRITICAL"])
+def test_the_stop_line_reaches_probos_log_at_every_accepted_root_level(
+    real_log_file: Path, level: str,
+) -> None:
+    """The real handlers of _setup_logging: the root logger takes the configured level and the file
+    handler takes INFO and above. The line is written on the probos.stop logger, which has its own
+    WARNING level, so it reaches the file at each root level the configuration accepts."""
+    main_module._setup_logging(level)
+    root = logging.getLogger()
+    assert root.level == getattr(logging, level)
+
+    main_module._log_runtime_stop_end(
+        "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
+    )
+    for handler in root.handlers:
+        handler.flush()
+
+    lines = [
+        line for line in real_log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
+    ]
+    assert len(lines) == 1
+    assert "WARNING" in lines[0] and "probos.stop" in lines[0]
