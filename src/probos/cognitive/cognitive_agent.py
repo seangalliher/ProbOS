@@ -396,6 +396,15 @@ _CACHE_MISSES: dict[str, int] = {}
 # and catalog state. Toggle on to diagnose skill injection issues.
 _SKILL_DEBUG = os.environ.get("PROBOS_SKILL_DEBUG", "").lower() in ("1", "true", "yes")
 
+# BF-1043: the direct_message senders whose message the recipient records as its
+# own experience. "hxi" is the Captain's inline mention in the HXI chat,
+# "channel" a paired external channel, "pacing_scheduler" the ship's DM
+# follow-up nudge. "captain" and "hxi_profile" are not listed:
+# _store_action_episode returns before tagging for them, and their own paths
+# store the episode. Any other sender that is not the agent itself (another
+# agent's type, a federation node) makes the episode SECONDHAND.
+_FIRST_HAND_DM_SENDERS: frozenset[str] = frozenset({"hxi", "channel", "pacing_scheduler"})
+
 # AD-632f: Intents eligible for multi-step sub-task chain activation.
 _CHAIN_ELIGIBLE_INTENTS: frozenset[str] = frozenset({
     "ward_room_notification",
@@ -12875,9 +12884,15 @@ class CognitiveAgent(BaseAgent):
             # AD-567b: SECONDHAND source wiring
             # If this action was triggered by another agent's communication,
             # tag the resulting episode as secondhand.
+            # BF-1043: a direct_message counts too, unless its sender is in
+            # _FIRST_HAND_DM_SENDERS. A secondhand episode is graded
+            # agent_inference, so the store derives confidence 0.5.
             _source = MemorySource.DIRECT
+            _source_type = ""
             _trigger_from = params.get("from", "")
-            if _trigger_from and intent.intent not in ("direct_message",):
+            if _trigger_from and not (
+                intent.intent == "direct_message" and _trigger_from in _FIRST_HAND_DM_SENDERS
+            ):
                 # Check if trigger agent is someone else
                 _my_ids = {
                     getattr(self, 'sovereign_id', None) or self.id,
@@ -12889,6 +12904,7 @@ class CognitiveAgent(BaseAgent):
                 _my_ids.discard(None)
                 if _trigger_from not in _my_ids:
                     _source = MemorySource.SECONDHAND
+                    _source_type = "agent_inference"
 
             episode = Episode(
                 user_input=f"[Action: {intent.intent}] {callsign or self.agent_type}: {str(query_text)[:200]}",
@@ -12916,6 +12932,7 @@ class CognitiveAgent(BaseAgent):
                 dag_summary=self._build_episode_dag_summary(observation),  # AD-568e
                 reflection=f"{callsign or self.agent_type} handled {intent.intent}: {result_text[:100]}",
                 source=_source,
+                source_type=_source_type,  # BF-1043: "" (back-filled at store) unless secondhand
                 anchors=AnchorFrame(
                     channel="action",
                     department=_dept,
