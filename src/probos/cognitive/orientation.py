@@ -49,6 +49,7 @@ class OrientationContext:
     # BF-144: Authoritative timestamps for stasis recovery
     stasis_shutdown_utc: str = ""   # ISO format, e.g. "2026-04-10 18:15:34 UTC"
     stasis_resume_utc: str = ""     # ISO format, e.g. "2026-04-10 18:21:53 UTC"
+    stasis_stop_note: str = ""  # BF-1041: the record's Stop text after an unclean stop, else ""
     # Cognitive grounding
     episodic_memory_count: int = 0  # how many episodes this agent has
     has_baseline_trust: bool = True  # trust == prior (0.5)?
@@ -169,15 +170,45 @@ def _utc_stamp(wall_s: int) -> str:
     return datetime.fromtimestamp(wall_s, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def stasis_stop_note(interval: StasisInterval | None) -> str:
+    """BF-1041: the stasis record's Stop text after an unclean stop; "" for a clean or unrecorded stop, or no interval.
+
+    An unclean stop is a run that started the vessel clock and never saved its final mark, which
+    shutdown() saves after the working-memory freeze. The interval starts at the last mark that run
+    saved; the vessel stopped after it, within one heartbeat period when the heartbeat kept time, so
+    Duration is at most about one period longer than the true stasis.
+    """
+    if interval is None or interval.stop != "unclean":
+        return ""
+    seconds, _, _ = stasis_record_fields(interval)
+    longest = int(seconds)
+    period = math.ceil(interval.heartbeat_seconds)
+    shortest = max(0, longest - period)
+    return (
+        "unclean. The previous session did not complete its shutdown (a crash, a kill, a power loss, "
+        "or a shutdown cut short). The vessel stopped after the last moment it was known to be running, "
+        f"within {period} s of it if its heartbeat kept time, so the true stasis is between about "
+        f"{shortest} s and {longest} s. Its Entering Stasis announcement, shutdown memory consolidation "
+        "and working-memory freeze may not have run: the working memory restored at this boot comes from "
+        "the last shutdown that saved it, which may be older than the previous session."
+    )
+
+
 def stasis_recovery_announcement(interval: StasisInterval | None) -> str:
-    """BF-1033: the All Hands stasis-recovery text, from the same interval as the warm-boot stasis record."""
+    """BF-1033: the All Hands stasis-recovery text, from the same interval as the warm-boot stasis record.
+
+    BF-1041: after an unclean stop the post carries the record's Stop text in place of the sentence
+    that crew memories are intact.
+    """
     seconds, began, ended = stasis_record_fields(interval)
     duration = format_duration(seconds) if ended else "not measured"
+    stop_note = stasis_stop_note(interval)
+    ending = f"Stop: {stop_note} " if stop_note else "All crew identities and memories are intact. "
     return (
         "All hands: The ship has returned from stasis. "
         f"Stasis duration: {duration}. "
         f"Stasis began: {began or 'unknown'}; ended: {ended or 'unknown'}. "
-        "All crew identities and memories are intact. "
+        f"{ending}"
         "Resume normal operations."
     )
 
@@ -197,6 +228,7 @@ class OrientationService:
         stasis_duration: float = 0.0,
         stasis_shutdown_utc: str = "",    # BF-144
         stasis_resume_utc: str = "",      # BF-144
+        stasis_stop_note: str = "",  # BF-1041
         crew_count: int = 0,
         departments: list[str] | None = None,
         episodic_memory_count: int = 0,
@@ -274,6 +306,7 @@ class OrientationService:
             stasis_duration_seconds=stasis_duration,
             stasis_shutdown_utc=stasis_shutdown_utc,
             stasis_resume_utc=stasis_resume_utc,
+            stasis_stop_note=stasis_stop_note,
             episodic_memory_count=episodic_memory_count,
             has_baseline_trust=abs(trust_score - 0.5) < 0.01,
             social_verification_available=getattr(
@@ -473,9 +506,13 @@ class OrientationService:
                 f"  Resume: {ctx.stasis_resume_utc} (when the stasis ended, early in boot; "
                 "Duration is Resume minus Shutdown)"
             )
+        if ctx.stasis_stop_note:  # BF-1041: only after an unclean stop
+            stasis_lines.append(f"  Stop: {ctx.stasis_stop_note}")
         stasis_lines.extend([
             "",
-            f"Your identity and memories are intact — you are still {ctx.callsign or 'yourself'}"
+            # BF-1041: after an unclean stop the Stop line says the working memory may be older than the previous session
+            f"{'Your identity is intact' if ctx.stasis_stop_note else 'Your identity and memories are intact'}"
+            f" — you are still {ctx.callsign or 'yourself'}"
             f"{', ' + ctx.post + ' in ' + ctx.department if ctx.post and ctx.department else ''}.",
         ])
         if ctx.episodic_memory_count > 0:
@@ -498,7 +535,7 @@ class OrientationService:
             parts.append(
                 "ARCHITECTURE REMINDER:\n"
                 "- Memories are retrieved via cosine similarity, not by 'strength' or 'emotion.'\n"
-                "- Nothing processed during your stasis — memories are exactly as they were.\n"
+                f"- Nothing processed during your stasis{'.' if ctx.stasis_stop_note else ' — memories are exactly as they were.'}\n"
                 "- Dream consolidation runs now (at startup), not during offline time.\n"
                 "- Trust is a Bayesian numeric score, not a feeling.\n"
                 "- Your cognition is discrete inference cycles, not continuous awareness."

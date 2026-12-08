@@ -10,6 +10,15 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1041 -- an unclean stop is a run that never saved the vessel clock's final mark (2026-12-08, #2068)
+
+- **Signal.** One `vessel_run` row in `vessel_clock.db`: 0 from `start()`, 1 in the commit of the final mark of `stop()`. A ledger without the row reads "unrecorded", never unclean. Rejected: a marker in `session_last.json` (it is written at the start of a stop, and any record makes the next boot a stasis recovery, BF-882); a column on `vessel_alive` (an ALTER on every existing ledger); deriving it from the marks (a clean stop and a kill both start the interval at a clock mark); the AD-820 marker (never set at boot; "partial" refuses the next boot).
+- **Where the clock stops.** After the working-memory freeze, so a stop that ends before the freeze reads unclean. The live log (2026-09-21 to 2026-12-01) holds 22 stop records; 10 end before the freeze (8 in shutdown Phase 2, 2 in Phase 1).
+- **Bound.** The last mark precedes the stop, so Duration over-states the stasis by up to one heartbeat period: the record says "between about N - period s and N s".
+- **Wording.** Only what holds for every unclean stop: the announcement, consolidation and freeze may not have run, and the working memory restored comes from the last shutdown that saved it. The header stays AUTHORITATIVE: the record states its own bound.
+- **Orientation.** After an unclean stop the identity sentence reads "Your identity is intact" and the architecture reminder's line ends "Nothing processed during your stasis.": the Stop line says the working memory restored may be older than the previous session, and the same prompt must not promise that the memories are as they were. A clean or unrecorded stop keeps both sentences. The cold-start manifest's sentence about memories while offline is rendered only for a cold start and is unchanged.
+- **Cancelled stop.** The final mark and the clean flag share one commit. A cancellation that lands before the COMMIT is submitted rolls both back (the next boot reads unclean); one that lands after it is submitted, queued or running, does not stop it (the connection's one worker thread runs it before the close queued after it), and both are saved (the next boot reads clean).
+
 ### BF-1019 -- the crew-wide drift check keeps its last run in the qualification store and is due on vessel-active time; automatic runs wait for AD-1374 (2026-12-08, #1930)
 
 - **Order.** Built before AD-1374 (#1929), with automatic runs behind `qualification.drift_check_auto_run`, default false. The record, the schedule and the visible state carry no disclosure question. An automatic check would start crew-wide qualification tests without the trial disclosure the Captain's rule of 2026-10-20 requires (#1123). Rejected: automatic runs on (that starts undisclosed tests on the whole crew by schedule, which is the Captain's decision), and AD-1374 S1 first (it would hold the record and the state behind a larger slice). AD-1374 S1, or the Captain in `config/system.yaml`, turns automatic runs on.

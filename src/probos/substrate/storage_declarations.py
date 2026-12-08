@@ -26,8 +26,10 @@ STORE_DECLARATIONS: tuple[StoreDeclaration, ...] = (
         restore="point-in-time",
         retention_note=(
             "Append-only by design: one stasis_interval row per boot that "
-            "follows a stop, and one vessel_alive row the heartbeat updates "
-            "in place. Each interval row keeps the two marks its start was "
+            "follows a stop, one vessel_alive row the heartbeat updates in "
+            "place, and one vessel_run row (BF-1041) that start() sets to "
+            "running and a stop() that saves its final mark sets to stopped "
+            "clean. Each interval row keeps the two marks its start was "
             "chosen from. Deleting an interval would make every earlier memory "
             "older in vessel-active time, so the module holds no DELETE FROM. "
             "Growth is one small row per restart."
