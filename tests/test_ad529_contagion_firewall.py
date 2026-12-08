@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from probos.cognitive.output_grounding import cited_ids
 from probos.config import FirewallConfig
 from probos.events import EventType
 from probos.ward_room.content_firewall import (
     ContentFirewall,
     ScanResult,
     _FABRICATED_METRIC_RE,
-    _HEX_ID_RE,
     _PHANTOM_THREAD_RE,
 )
 
@@ -668,9 +668,11 @@ class TestRegexPatterns:
     """Verify the regex patterns match expected content."""
 
     def test_hex_id_pattern(self):
-        assert _HEX_ID_RE.findall("deadbeef and cafebabe") == ["deadbeef", "cafebabe"]
-        assert _HEX_ID_RE.findall("abc") == []  # too short (< 6)
-        assert _HEX_ID_RE.findall("abcdef") == ["abcdef"]
+        # BF-1021: the firewall counts the ids BF-922's output gate counts (output_grounding.cited_ids).
+        assert cited_ids("deadbeef and cafebabe") == ("deadbeef", "cafebabe")
+        assert cited_ids("abc") == ()  # too short (< 6)
+        assert cited_ids("abcdef") == ("abcdef",)
+        assert cited_ids("rows 417153 and 417158") == ()  # BF-1021: a decimal number is not an id
 
     def test_phantom_thread_pattern(self):
         assert _PHANTOM_THREAD_RE.findall("thread abc123def is interesting")
