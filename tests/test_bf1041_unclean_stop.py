@@ -418,8 +418,11 @@ async def test_a_stop_cancelled_while_its_final_write_runs_saves_the_mark_and_th
     tmp_path: Path, held: str, last_mark: float, stopped_clean: int, next_boot: str,
 ) -> None:
     """stop() writes the final mark and the clean flag in one commit. A cancellation that lands before the
-    COMMIT starts rolls both back; one that lands while SQLite runs the COMMIT does not stop it, and both
-    are saved. The SQLite worker thread is held at the statement named by ``held`` while the task is cancelled."""
+    COMMIT is submitted rolls both back; one that lands after it is submitted, queued or running, does not
+    stop it, and both are saved: aiosqlite runs each call in submission order on one worker thread, and the
+    close stop() queues next runs after the COMMIT. The worker is held at the statement named by ``held``
+    (before submission: the flag update; after it: the COMMIT, running) while the task is cancelled. The
+    queued-not-started state differs from the running one only by its place in that FIFO queue."""
     ledger = tmp_path / VESSEL_CLOCK_DB
     wall = _Wall(B0)
     clock = VesselClock(db_path=str(ledger), wall_fn=wall)

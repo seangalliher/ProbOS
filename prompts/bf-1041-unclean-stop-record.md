@@ -3,7 +3,8 @@
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1041), saved by the orchestrator
 **Status:** Ready to build from main `bb06f9ad`; the 26 edits of section 6 also apply, unchanged, at main `e4d29590`. Re-verify the anchors in "Check again at build time".
 **Corrected by:** the orchestrator, 2026-12-08: the live-log counts in sections 1, 6 (D-1), 12 and 13 re-counted from the retained log (22 stop records, 10 without a freeze); the case count of the new test file (12, not 13).
-**Revised by:** the orchestrator, 2026-12-08, after review round 1: the warm-boot orientation leaves out its two sentences that the memories are unchanged after an unclean stop (D7, block O-6, test T10, mutants M20 to M23), and the cancellation row of the section 2 table is split by where a cancellation lands (test T11, mutants M24 and M25).
+**Revised by:** the orchestrator, 2026-12-08, after review round 1: the warm-boot orientation leaves out its two sentences that the memories are unchanged after an unclean stop (D7, blocks O-6 and O-7, test T10, mutants M20 to M23), and the cancellation row of the section 2 table is split by where a cancellation lands (test T11, mutants M9 and M24).
+**Revised by:** the orchestrator, 2026-12-08, after review round 2, on the Architect's decision: the cancellation rows are split at the COMMIT's submission, not at its start (section 2 table, T11 docstring, property 9, D-1); D7 and section 8 name the orientation onboarding sets after boot as out of scope (follow-up).
 **Number:** BF-1041 (#2068), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (#1927, the vessel clock) and BF-1033 (#1981, the one-interval record), both merged.
 **Estimated tests:** 11 new test functions (16 cases) in `tests/test_bf1041_unclean_stop.py`; 1 new assertion in `tests/test_issue1419_failed_start_rollback.py`; 1 stub signature in `tests/test_bf1018_vessel_clock.py`.
@@ -42,8 +43,8 @@ After an unclean stop:
 |---|---|---|---|---|
 | clean stop | written at the stop's start | final mark after the freeze | 1 | clean, interval from the final mark |
 | stop cut short before the clock step (10 s bound, kill) | written at the stop's start | last heartbeat | 0 | unclean, from the later of the two |
-| `stop()` cancelled before its final commit starts | written | final write rolled back | 0 | unclean |
-| `stop()` cancelled while its final commit runs | written | final mark and flag both saved (SQLite finishes the commit in its worker thread) | 1 | clean, interval from the final mark |
+| `stop()` cancelled before its final COMMIT is submitted | written | final write rolled back (the connection closes with no commit) | 0 | unclean |
+| `stop()` cancelled after its final COMMIT is submitted (queued or running) | written | final mark and flag both saved (the connection's one worker thread runs the COMMIT before the close queued after it) | 1 | clean, interval from the final mark |
 | kill during the run | the previous session's record | last heartbeat | 0 | unclean, from the heartbeat |
 | failed start rolled back after Phase 4 (BF-137, BF-882) | refreshed if it exists, never created | rollback's final mark | 1 | clean |
 | failed start before Phase 4 | refreshed if it exists | unchanged | unchanged | what the run before it left |
@@ -65,7 +66,7 @@ Heavier designs rejected:
 - **D4. The bound runs downward.** The true stasis is between about N minus ceil(period) and N seconds, never below 0, where N is the record's whole-second Duration. The period is the interval's `heartbeat_seconds`, the period of the clock that recorded it; the runtime builds every clock with the default.
 - **D5. The clean-stop record and post are byte-identical to the base.** The header stays AUTHORITATIVE.
 - **D6. `_lifecycle_state`, `_stasis_duration`, the HXI scalars and the BF-1018 boot line are unchanged.**
-- **D7. After an unclean stop the warm-boot orientation promises nothing about the memories.** The Stop line says the working memory restored may be older than the previous session, so the identity sentence reads "Your identity is intact" and the architecture reminder's line ends "Nothing processed during your stasis." A clean or unrecorded stop keeps both sentences, byte for byte.
+- **D7. After an unclean stop the warm-boot orientation promises nothing about the memories.** The Stop line says the working memory restored may be older than the previous session, so the identity sentence reads "Your identity is intact" and the architecture reminder's line ends "Nothing processed during your stasis." A clean or unrecorded stop keeps both sentences, byte for byte. D7 covers the orientation `_orient_crew_after_stasis` sets at boot, the only one that shows the stasis record; the orientation onboarding sets for an agent wired after boot is out of scope (section 8).
 
 ## 4. Consumers
 
@@ -1068,8 +1069,11 @@ async def test_a_stop_cancelled_while_its_final_write_runs_saves_the_mark_and_th
     tmp_path: Path, held: str, last_mark: float, stopped_clean: int, next_boot: str,
 ) -> None:
     """stop() writes the final mark and the clean flag in one commit. A cancellation that lands before the
-    COMMIT starts rolls both back; one that lands while SQLite runs the COMMIT does not stop it, and both
-    are saved. The SQLite worker thread is held at the statement named by ``held`` while the task is cancelled."""
+    COMMIT is submitted rolls both back; one that lands after it is submitted, queued or running, does not
+    stop it, and both are saved: aiosqlite runs each call in submission order on one worker thread, and the
+    close stop() queues next runs after the COMMIT. The worker is held at the statement named by ``held``
+    (before submission: the flag update; after it: the COMMIT, running) while the task is cancelled. The
+    queued-not-started state differs from the running one only by its place in that FIFO queue."""
     ledger = tmp_path / VESSEL_CLOCK_DB
     wall = _Wall(B0)
     clock = VesselClock(db_path=str(ledger), wall_fn=wall)
@@ -1141,7 +1145,7 @@ Civilization (Phases 31-36)
 - **Bound.** The last mark precedes the stop, so Duration over-states the stasis by up to one heartbeat period: the record says "between about N - period s and N s".
 - **Wording.** Only what holds for every unclean stop: the announcement, consolidation and freeze may not have run, and the working memory restored comes from the last shutdown that saved it. The header stays AUTHORITATIVE: the record states its own bound.
 - **Orientation.** After an unclean stop the identity sentence reads "Your identity is intact" and the architecture reminder's line ends "Nothing processed during your stasis.": the Stop line says the working memory restored may be older than the previous session, and the same prompt must not promise that the memories are as they were. A clean or unrecorded stop keeps both sentences. The cold-start manifest's sentence about memories while offline is rendered only for a cold start and is unchanged.
-- **Cancelled stop.** The final mark and the clean flag share one commit. A cancellation that lands before the COMMIT starts rolls both back (the next boot reads unclean); one that lands while SQLite runs the COMMIT does not stop it, and both are saved (the next boot reads clean).
+- **Cancelled stop.** The final mark and the clean flag share one commit. A cancellation that lands before the COMMIT is submitted rolls both back (the next boot reads unclean); one that lands after it is submitted, queued or running, does not stop it (the connection's one worker thread runs it before the close queued after it), and both are saved (the next boot reads clean).
 ```
 
 After P-1 and D-1, regenerate the AD/BF ledger pair with `scripts/gen_ad_ledger.py` (not a block).
@@ -1188,6 +1192,7 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 - The HXI, the content firewall and the drift check.
 - The clean-stop STASIS RECORD and All Hands text (byte for byte), and the record's header.
 - The warm-boot orientation for a clean or unrecorded stop (byte for byte), the cold-start orientation with its manifest sentence about memories while offline (`orientation.py:337`), and the proactive orientation texts.
+- The orientation `AgentOnboardingService.wire_agent` sets for a crew agent wired after boot (`agent_onboarding.py:349-381`: a pool recycle or a crew member added later). It shows no stasis record. Its warm text's promises that the memories are unchanged are false after every recycle, clean boot or not, because the replacement starts with an empty working memory (`cognitive_agent.py:1470`) and no restore runs after boot (`finalize.py:6739-6773`). Recorded for the wave's follow-up (review round 2, R2-1).
 - Registry counts at the base: `declarations=28, store modules=75, undeclared=47, baselined=47`, delta 0 each. The new table sits in a store module that is already declared.
 - Architecture counts: `srp-size=93, layer-import=0, db-connect=30, unowned-task=13`, delta 0 each. `VesselClock` keeps 14 direct methods. One module function is added in `orientation.py`. No connection or task is added.
 
@@ -1209,7 +1214,7 @@ Properties for the Diff Reviewer:
 6. `StasisInterval` equality, `_lifecycle_state`, `_stasis_duration`, the stasis rows and the BF-1018 boot line are unchanged.
 7. No new connection, task or `VesselClock` method.
 8. After an unclean stop the warm-boot orientation holds neither "Your identity and memories are intact" nor "exactly as they were"; for a clean or unrecorded stop it is byte-identical to the base, with both sentences.
-9. A cancellation of `stop()` before its final COMMIT starts leaves the previous mark and flag 0 (the next boot reads unclean); one that lands while the COMMIT runs leaves the final mark and flag 1 (the next boot reads clean). The two values are never split.
+9. A cancellation of `stop()` before its final COMMIT is submitted leaves the previous mark and flag 0 (the next boot reads unclean); one that lands after the COMMIT is submitted, queued or running, leaves the final mark and flag 1 (the next boot reads clean). The two values are never split.
 
 PR body (the orchestrator ends #2068 by hand after the live check):
 ```
