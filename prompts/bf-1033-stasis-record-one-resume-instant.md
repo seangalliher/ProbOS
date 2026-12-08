@@ -1,11 +1,11 @@
 # BF-1033 (#1981): the stasis record's Duration, Shutdown and Resume come from one interval
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1033), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08: (1) the tracker blocks P-1 and D-1 anchor on the top of their files, because entries were added above the AD-628i S2 entry the consult anchored on; (2) the test helper `_phase_four` also turns `config.archive` off, as the Phase 4 test of `tests/test_bf1018_vessel_clock.py` does, because Phase 4 otherwise opens the Ship's Archive and each of the ten tests that call it left that connection open (a ResourceWarning for each; checked by running the file); (3) after review round 1 of the build: the Duration line of the record names a measured interval that lies inside one whole second `0s (0 s)` instead of "not measured" (O-3, T9); the session record's shutdown time is converted to a float once, where the record is accepted, so an integer no float can hold leaves a first boot as it did before this change, instead of ending Phase 4 (C-2, C-2a, C-4, the T6 case `record-time-too-large-for-a-float`); and the initial `stasis_duration = 0.0` that Phase 4 now always overwrites is deleted (C-2a); no other block changed.
+**Revised by:** the orchestrator, 2026-12-08: (1) the tracker blocks P-1 and D-1 anchor on the top of their files, because entries were added above the AD-628i S2 entry the consult anchored on; (2) the test helper `_phase_four` also turns `config.archive` off, as the Phase 4 test of `tests/test_bf1018_vessel_clock.py` does, because Phase 4 otherwise opens the Ship's Archive and each of the ten tests that call it left that connection open (a ResourceWarning for each; checked by running the file); (3) after review round 1 of the build: the Duration line of the record names a measured interval that lies inside one whole second `0s (0 s)` instead of "not measured" (O-3, T9); the session record's shutdown time is converted to a float once, where the record is accepted, so an integer no float can hold leaves a first boot as it did before this change, instead of ending Phase 4 (C-2, C-2a, C-4, the T6 cases `record-time-a-numeric-string` and `record-time-too-large-for-a-float`); and the initial `stasis_duration = 0.0` that Phase 4 now always overwrites is deleted (C-2a); no other block changed.
 **Status:** Ready to build from main `8ee7bf45` (tree `8ab6d3d8`); the 24 code and test blocks also apply unchanged on the later main. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1033 (#1981), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (#1927, merged 2026-12-07): the vessel clock this record reads.
-**Estimated tests:** 9 new test functions (15 cases) in `tests/test_bf1033_stasis_record_one_instant.py`; 2 new assertions in `tests/test_issue1419_failed_start_rollback.py`; 1 runtime field added to a test namespace in `tests/test_bf923_episodic_recall_callers.py`.
+**Estimated tests:** 9 new test functions (16 cases) in `tests/test_bf1033_stasis_record_one_instant.py`; 2 new assertions in `tests/test_issue1419_failed_start_rollback.py`; 1 runtime field added to a test namespace in `tests/test_bf923_episodic_recall_callers.py`.
 
 ---
 
@@ -77,7 +77,7 @@ Heavier designs rejected:
 | T3 | `test_a_slow_boot_after_phase_four_does_not_move_the_record_and_it_agrees_with_itself` | Phase 4 (real clock, ledger under tmp_path) -> runtime fields -> `_orient_crew_after_stasis` -> rendered text |
 | T4 | `test_the_record_starts_at_the_clocks_last_mark_when_a_clean_stop_wrote_it_after_the_session_record` | the same chain; heartbeat source |
 | T5 | `test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record_to_one_instant` | the same chain; fallback |
-| T6 | `test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration` (7 cases) | Phase 4 |
+| T6 | `test_no_measurable_stasis_leaves_no_interval_and_a_zero_duration` (8 cases) | Phase 4 |
 | T7 | `test_a_first_boot_reports_no_stasis_even_when_the_clock_recorded_one` | Phase 4 |
 | T8 | `test_the_all_hands_post_shows_the_same_interval_as_the_record` | `stasis_recovery_announcement` |
 | T9 | `test_an_interval_inside_one_whole_second_is_a_measured_zero_in_the_record_and_the_post` | `stasis_record_fields` -> `build_orientation` -> render; `stasis_recovery_announcement` |
@@ -802,6 +802,7 @@ async def test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record
         pytest.param(-math.inf, False, None, "stasis_recovery", id="record-at-minus-infinity-no-clock"),
         pytest.param(None, False, None, "first_boot", id="no-record-no-clock"),
         pytest.param("yesterday", True, None, "first_boot", id="record-time-not-a-number"),
+        pytest.param(str(int(B0 - 60)), True, None, "first_boot", id="record-time-a-numeric-string"),
         pytest.param(10**400, True, None, "first_boot", id="record-time-too-large-for-a-float"),
     ],
 )
@@ -915,7 +916,7 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 
 | # | Mutant | Killed by |
 |---|---|---|
-| M1 | C-2: delete the `isinstance(previous_session["shutdown_time_utc"], (int, float))` check | T6 `record-time-not-a-number` (lifecycle) |
+| M1 | C-2: delete the `isinstance(previous_session["shutdown_time_utc"], (int, float))` check | T6 `record-time-a-numeric-string` (lifecycle: `float()` accepts the string, so only the check rejects it) |
 | M2 | C-4: delete `and boot_stasis is not None` | T6 `clock-mark-after-the-boot` (AttributeError -> fallback builds an interval) |
 | M3 | C-4: delete `lifecycle_state == "stasis_recovery" and` in the clock branch | T7 |
 | M4 | C-4: delete `and _shutdown_wall < _resume_wall` | T6 `record-after-the-boot-no-clock` |
@@ -934,7 +935,7 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 | M17 | O-2: `stasis_recovery_announcement` drops `if ended` | T8 (`not measured`) |
 | M18 | F-5/F-6: the post's call site reverted inside `finalize_startup` | not killed by a test (the post sits deep inside `finalize_startup`); review property 3 and the live check |
 | M19 | O-3: the measured test returns to `ctx.stasis_duration_seconds > 0` alone | T9 (`0s (0 s)`) |
-| M20 | C-2: `_shutdown_wall = float(previous_session["shutdown_time_utc"])` becomes `_shutdown_wall = previous_session["shutdown_time_utc"]` | T6 `record-time-too-large-for-a-float` (the boot stays a stasis recovery) |
+| M20 | C-2: `_shutdown_wall = float(previous_session["shutdown_time_utc"])` becomes `_shutdown_wall = previous_session["shutdown_time_utc"]` | T6 `record-time-too-large-for-a-float` (Phase 4 no longer leaves a first boot: the int reaches the clock and the fallback's `math.isfinite`, which raise OverflowError) |
 
 ## 8. What This Does NOT Change
 

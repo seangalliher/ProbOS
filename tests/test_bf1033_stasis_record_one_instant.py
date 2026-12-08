@@ -216,6 +216,7 @@ async def test_a_clock_that_cannot_start_leaves_a_record_from_the_session_record
         pytest.param(-math.inf, False, None, "stasis_recovery", id="record-at-minus-infinity-no-clock"),
         pytest.param(None, False, None, "first_boot", id="no-record-no-clock"),
         pytest.param("yesterday", True, None, "first_boot", id="record-time-not-a-number"),
+        pytest.param(str(int(B0 - 60)), True, None, "first_boot", id="record-time-a-numeric-string"),
         pytest.param(10**400, True, None, "first_boot", id="record-time-too-large-for-a-float"),
     ],
 )
