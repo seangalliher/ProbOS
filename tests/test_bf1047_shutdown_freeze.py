@@ -18,6 +18,7 @@ import logging
 import os
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -34,12 +35,12 @@ from probos.config import MemoryConfig, SystemConfig
 from probos.routers import system as system_routes
 from probos.runtime import ProbOSRuntime
 from probos.startup.shutdown import shutdown, shutdown_has_started, shutdown_step_reached
+from tests.fixtures.logger_levels import restored_logger_levels
 from tests.fixtures.runtime_lifecycle import BareRuntime
 
 _ROUTE_LOGGER = "probos.routers.system"
 _STOP_LOGGER = "probos.stop"
 _SHUTDOWN = "/api/system/shutdown"
-_LIBRARY_LOGGERS = ("asyncio", "aiosqlite", "httpx", "httpcore")
 
 
 def _no_waits() -> SystemConfig:
@@ -401,46 +402,50 @@ def test_the_route_ends_the_process_with_os_exit_after_a_one_second_delay_by_def
     assert system_routes.SHUTDOWN_START_DELAY_S == 1.0
 
 
-@pytest.fixture
-def real_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """The probos.log that the real _setup_logging writes, over a temporary data directory.
+@contextmanager
+def _real_logging(level: str, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Run the real _setup_logging(level) over ``data_dir`` and yield the probos.log it writes.
 
-    The root logger's handlers and level, and the levels _setup_logging sets on four library loggers,
-    are put back afterwards.
+    The root logger's handlers are taken off first, as tests/test_bf748_file_log_carries_the_date.py
+    does, so the redacting formatter that _setup_logging installs touches only the handlers it adds.
+    Afterwards the file handler is closed and the root handlers, the root level and every named
+    logger's level are put back (BF-993: _setup_logging pins eleven loggers at WARNING).
     """
     root = logging.getLogger()
-    handlers, level = root.handlers[:], root.level
-    library_levels = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
-    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: tmp_path)
-    yield tmp_path / "logs" / "probos.log"
-    for handler in root.handlers[:]:
-        if handler not in handlers and isinstance(handler, logging.FileHandler):
-            handler.close()
-    root.handlers[:] = handlers
-    root.setLevel(level)
-    for name, previous in library_levels.items():
-        logging.getLogger(name).setLevel(previous)
+    handlers, root_level = root.handlers[:], root.level
+    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: data_dir)
+    root.handlers[:] = []
+    try:
+        with restored_logger_levels():
+            main_module._setup_logging(level)
+            yield data_dir / "logs" / "probos.log"
+    finally:
+        for handler in root.handlers[:]:
+            if isinstance(handler, logging.FileHandler):
+                handler.close()
+        root.handlers[:] = handlers
+        root.setLevel(root_level)
 
 
 @pytest.mark.parametrize("level", ["INFO", "WARNING", "ERROR", "CRITICAL"])
 def test_the_stop_line_reaches_probos_log_at_every_accepted_root_level(
-    real_log_file: Path, level: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str,
 ) -> None:
     """The real handlers of _setup_logging: the root logger takes the configured level and the file
     handler takes INFO and above. The line is written on the probos.stop logger, which has its own
     WARNING level, so it reaches the file at each root level the configuration accepts."""
-    main_module._setup_logging(level)
-    root = logging.getLogger()
-    assert root.level == getattr(logging, level)
+    with _real_logging(level, tmp_path, monkeypatch) as log_file:
+        root = logging.getLogger()
+        assert root.level == getattr(logging, level)
 
-    main_module._log_runtime_stop_end(
-        "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
-    )
-    for handler in root.handlers:
-        handler.flush()
+        main_module._log_runtime_stop_end(
+            "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
+        )
+        for handler in root.handlers:
+            handler.flush()
+        lines = [
+            line for line in log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
+        ]
 
-    lines = [
-        line for line in real_log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
-    ]
     assert len(lines) == 1
     assert "WARNING" in lines[0] and "probos.stop" in lines[0]

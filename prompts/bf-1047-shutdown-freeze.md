@@ -1,7 +1,7 @@
 # BF-1047 (#2106), slice 1: a second shutdown request does not end a running stop, and a bounded stop writes how it ended, with the step it reached
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-08 -- read-only consult (bf1047), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08 -- the probos.stop logger carries its own WARNING level so no root level hides its line; the console path again lets an interruption of its stop propagate; T2 parks both route tasks in the delay (D3, P-MN-3, T2, T5, T9, T10, M3, M17, M18)
+**Revised by:** the orchestrator, 2026-12-08 -- the probos.stop logger carries its own WARNING level so no root level hides its line; the console path again lets an interruption of its stop propagate; T2 parks both route tasks in the delay; T9 leaves no logging state behind (D3, P-MN-3, T2, T5, T9, T10, M3, M17, M18)
 **Status:** Ready to build from main `0617f8b4`. Re-verify the anchors in "Check again at build time".
 **Number:** BF-1047 (#2106), already allocated. This item allocates none. #2106 stays OPEN after this slice (section 14).
 **Dependencies:** BF-598 (the re-entry guard), BF-1041 (#2068, the unclean-stop record), both merged.
@@ -81,7 +81,7 @@ Heavier designs rejected:
 
 Total: 10 functions, 16 cases.
 
-**Determinism.** A held stop waits on an `asyncio.Event`; every wait in a test has a 10 s ceiling and returns as soon as its event is set. T4 bounds a stop that never returns with `wait_for(..., 0.01)`, so the bound always fires after the step is reached. T2 replaces the route module's `asyncio` with a proxy whose `sleep` records its delay and waits for an event: it releases the two route tasks only after both are parked in the delay, so the mutant M3 is killed whatever the scheduling. The route's exit is replaced through `probos.routers.system._exit_process`; `os` is not patched. T9 puts the root logger's handlers and level back afterwards.
+**Determinism.** A held stop waits on an `asyncio.Event`; every wait in a test has a 10 s ceiling and returns as soon as its event is set. T4 bounds a stop that never returns with `wait_for(..., 0.01)`, so the bound always fires after the step is reached. T2 replaces the route module's `asyncio` with a proxy whose `sleep` records its delay and waits for an event: it releases the two route tasks only after both are parked in the delay, so the mutant M3 is killed whatever the scheduling. The route's exit is replaced through `probos.routers.system._exit_process`; `os` is not patched. T9 takes the root logger's handlers off for the test, as `tests/test_bf748_file_log_carries_the_date.py` does, so the redacting formatter that `_setup_logging` installs touches only the handlers it adds; afterwards it puts back the root handlers, the root level and every named logger's level (`tests/fixtures/logger_levels.py`, BF-993: `_setup_logging` pins eleven loggers at WARNING) and closes the file handler it opened.
 
 **Focused check.**
 ```
@@ -581,6 +581,7 @@ import logging
 import os
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -597,12 +598,12 @@ from probos.config import MemoryConfig, SystemConfig
 from probos.routers import system as system_routes
 from probos.runtime import ProbOSRuntime
 from probos.startup.shutdown import shutdown, shutdown_has_started, shutdown_step_reached
+from tests.fixtures.logger_levels import restored_logger_levels
 from tests.fixtures.runtime_lifecycle import BareRuntime
 
 _ROUTE_LOGGER = "probos.routers.system"
 _STOP_LOGGER = "probos.stop"
 _SHUTDOWN = "/api/system/shutdown"
-_LIBRARY_LOGGERS = ("asyncio", "aiosqlite", "httpx", "httpcore")
 
 
 def _no_waits() -> SystemConfig:
@@ -964,47 +965,51 @@ def test_the_route_ends_the_process_with_os_exit_after_a_one_second_delay_by_def
     assert system_routes.SHUTDOWN_START_DELAY_S == 1.0
 
 
-@pytest.fixture
-def real_log_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """The probos.log that the real _setup_logging writes, over a temporary data directory.
+@contextmanager
+def _real_logging(level: str, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Run the real _setup_logging(level) over ``data_dir`` and yield the probos.log it writes.
 
-    The root logger's handlers and level, and the levels _setup_logging sets on four library loggers,
-    are put back afterwards.
+    The root logger's handlers are taken off first, as tests/test_bf748_file_log_carries_the_date.py
+    does, so the redacting formatter that _setup_logging installs touches only the handlers it adds.
+    Afterwards the file handler is closed and the root handlers, the root level and every named
+    logger's level are put back (BF-993: _setup_logging pins eleven loggers at WARNING).
     """
     root = logging.getLogger()
-    handlers, level = root.handlers[:], root.level
-    library_levels = {name: logging.getLogger(name).level for name in _LIBRARY_LOGGERS}
-    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: tmp_path)
-    yield tmp_path / "logs" / "probos.log"
-    for handler in root.handlers[:]:
-        if handler not in handlers and isinstance(handler, logging.FileHandler):
-            handler.close()
-    root.handlers[:] = handlers
-    root.setLevel(level)
-    for name, previous in library_levels.items():
-        logging.getLogger(name).setLevel(previous)
+    handlers, root_level = root.handlers[:], root.level
+    monkeypatch.setattr(runtime_module, "_platform_data_dir", lambda: data_dir)
+    root.handlers[:] = []
+    try:
+        with restored_logger_levels():
+            main_module._setup_logging(level)
+            yield data_dir / "logs" / "probos.log"
+    finally:
+        for handler in root.handlers[:]:
+            if isinstance(handler, logging.FileHandler):
+                handler.close()
+        root.handlers[:] = handlers
+        root.setLevel(root_level)
 
 
 @pytest.mark.parametrize("level", ["INFO", "WARNING", "ERROR", "CRITICAL"])
 def test_the_stop_line_reaches_probos_log_at_every_accepted_root_level(
-    real_log_file: Path, level: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str,
 ) -> None:
     """The real handlers of _setup_logging: the root logger takes the configured level and the file
     handler takes INFO and above. The line is written on the probos.stop logger, which has its own
     WARNING level, so it reaches the file at each root level the configuration accepts."""
-    main_module._setup_logging(level)
-    root = logging.getLogger()
-    assert root.level == getattr(logging, level)
+    with _real_logging(level, tmp_path, monkeypatch) as log_file:
+        root = logging.getLogger()
+        assert root.level == getattr(logging, level)
 
-    main_module._log_runtime_stop_end(
-        "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
-    )
-    for handler in root.handlers:
-        handler.flush()
+        main_module._log_runtime_stop_end(
+            "console", "runtime.stop() returned", time.monotonic(), SimpleNamespace(), None,
+        )
+        for handler in root.handlers:
+            handler.flush()
+        lines = [
+            line for line in log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
+        ]
 
-    lines = [
-        line for line in real_log_file.read_text(encoding="utf-8").splitlines() if "BF-1047:" in line
-    ]
     assert len(lines) == 1
     assert "WARNING" in lines[0] and "probos.stop" in lines[0]
 ```
@@ -1147,6 +1152,8 @@ Tracking: `PROGRESS.md` (P-1), `DECISIONS.md` (D-1), the AD/BF ledger pair regen
   - `tests/test_ad1270_working_memory_cognition.py:786-820` (the real `shutdown()` on `BareRuntime` runs to the end).
   - `tests/test_builder_api.py:157-169` (tracker spy with `ASGITransport`).
   - `tests/test_ad654d_internal_emitters.py:349-363` (the AST slice is the recreation block only).
+  - `tests/fixtures/logger_levels.py` (`restored_logger_levels`, BF-993: `_setup_logging` pins eleven named loggers at WARNING, `__main__.py:187-197`) and `tests/test_bf748_file_log_carries_the_date.py:27-44` (the root handlers taken off around a real `_setup_logging`; T9 follows it).
+  - `src/probos/security/pii_redaction.py:84-104` (`apply_redaction_to_handlers` replaces the formatter of every handler on the root logger).
 - `pyproject.toml`: `requires-python = ">=3.12"` `:9`; `asyncio_mode = "auto"` `:181`; `addopts` `:196`.
 - `docs/development/architecture-baseline.yaml:12-17` (ranked layers).
 - Live log: `probos.log.3:8243-8251`; `probos.log.1:18680-18707`.
