@@ -381,6 +381,9 @@ async def _off_observation(
     # BF-1017 S2 (#1909) adds the divergence advisory's band and standing period after this capture.
     assert config["bridge_alerts"].pop("divergence_similarity_band") == 0.15
     assert config["bridge_alerts"].pop("divergence_standing_period") == 86400.0
+    # BF-1040 (#2064) adds the initiative calibration mode after this capture. It is "off" by default, and while off the
+    # chain sensorium computes and logs nothing new; this agentic-loop observation builds no chain sensorium.
+    assert config["earned_agency"].pop("initiative_calibration") == "off"
     # BF-1019 (#1930) adds the drift check's settle delay and its consent gate after this capture. The drift scheduler is
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["qualification"].pop("drift_check_settle_seconds") == 900.0

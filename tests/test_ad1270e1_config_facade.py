@@ -1592,7 +1592,8 @@ def test_committed_baseline_records_the_measured_surface(
     # AD-1378 S2 L4a (#1935) adds LessonsConfig's six fields and SystemConfig.lessons (1900 -> 1907).
     # BF-1017 S2 (#1909) adds BridgeAlertConfig's divergence_similarity_band and divergence_standing_period (1907 -> 1909).
     # BF-1019 (#1930) adds QualificationConfig's drift_check_settle_seconds and drift_check_auto_run (1909 -> 1911).
-    assert counts["field_definitions"] == 1911  # BF-1019 (#1930): 1909 -> 1911; AD-1206 intentionally adds github_repository.
+    # BF-1040 (#2064) adds EarnedAgencyConfig.initiative_calibration (1911 -> 1912).
+    assert counts["field_definitions"] == 1912  # BF-1040 (#2064): 1911 -> 1912; AD-1206 intentionally adds github_repository.
     assert counts["aliased_fields"] == 1
     # AD-1270 (#1324) slice 4c removes the BootCampPhaseConfig model (names 310 -> 309, models 230 -> 229).
     # AD-1346 M3c (#1604) adds AdmissionConfig (309 -> 310, 229 -> 230).

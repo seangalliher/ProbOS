@@ -51,6 +51,7 @@ from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#190
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
 from probos.ward_room.content_firewall import strip_unverified_label  # BF-934 A5
+from probos.ward_room.cut_notice import SELF_POST_PREVIEW_CHARS, activity_text, preview_cut_notice  # BF-1020 S1 (#1931)
 
 if TYPE_CHECKING:
     from probos.cognitive.novelty_gate import NoveltyGate
@@ -2356,15 +2357,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": a["type"],
                                     "author": a["author"],
-                                    # BF-224: Include both title AND body for threads.
-                                    # Previously used title-only via a.get("title", a.get("body", "")),
-                                    # so agents could never read thread body content.
-                                    "body": (f"[{(a.get('post_id', a.get('id', '')) or '')[:8]}] " if a.get("post_id", a.get("id")) else "")
-                                        + (
-                                            (a["title"] + "\n" + a["body"])[:500]
-                                            if a.get("title") and a.get("body")
-                                            else (a.get("title") or a.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(a),
                                     "net_score": a.get("net_score", 0),       # AD-426
                                     "post_id": a.get("post_id", a.get("id", "")),  # AD-426
                                     "thread_id": a.get("thread_id", ""),  # AD-437
@@ -2397,13 +2391,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": item["type"],
                                     "author": item.get("author", "unknown"),
-                                    # BF-224: Include both title AND body for threads
-                                    "body": (f"[{(item.get('post_id', item.get('id', '')) or '')[:8]}] " if item.get("post_id", item.get("id")) else "")
-                                        + (
-                                            (item["title"] + "\n" + item["body"])[:500]
-                                            if item.get("title") and item.get("body")
-                                            else (item.get("title") or item.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(item),
                                     "channel": "All Hands",
                                     "net_score": item.get("net_score", 0),       # AD-426
                                     "post_id": item.get("post_id", item.get("id", "")),  # AD-426
@@ -2441,13 +2430,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": item["type"],
                                     "author": item.get("author", "unknown"),
-                                    # BF-224: Include both title AND body for threads
-                                    "body": (f"[{(item.get('post_id', item.get('id', '')) or '')[:8]}] " if item.get("post_id", item.get("id")) else "")
-                                        + (
-                                            (item["title"] + "\n" + item["body"])[:500]
-                                            if item.get("title") and item.get("body")
-                                            else (item.get("title") or item.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(item),
                                     "channel": "Recreation",
                                     "net_score": item.get("net_score", 0),
                                     "post_id": item.get("post_id", item.get("id", "")),
@@ -2824,8 +2808,10 @@ class ProactiveCognitiveLoop:
                 if posts:
                     result["recent_posts"] = [
                         {
-                            "body": p["body"][:150],
+                            "body": p["body"][:SELF_POST_PREVIEW_CHARS],
                             "age": format_duration(time.time() - p["created_at"]),
+                            # BF-1020 S1 (#1931): "" for a whole post; names no id. Kept out of "body", which the similarity below reads.
+                            "cut_notice": preview_cut_notice(p["body"][:SELF_POST_PREVIEW_CHARS], len(p["body"])),
                         }
                         for p in posts
                     ]
