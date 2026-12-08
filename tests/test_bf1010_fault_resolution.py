@@ -34,6 +34,7 @@ from probos.security.audit import AuditLog
 TOKEN = "correct"
 CAPTAIN = {"Authorization": f"Bearer {TOKEN}"}
 REAL = {"tool_id": "browser", "error_text": "Opening the page failed: unknown action"}
+OTHER = {"tool_id": "shell", "error_text": "the command was not found"}
 #: The error texts and recorded agents of the three records in the live store (a copy read on 2026-12-08).
 LIVE = (
     ("event_log_query_invalid:filter_required", "data_analyst_science_data_analyst_0"),
@@ -279,11 +280,12 @@ async def test_a_new_occurrence_of_a_dismissed_signature_opens_a_fresh_record(tm
 
 async def test_expect_open_moves_only_an_open_or_diagnosing_fault() -> None:
     store = FaultReportStore()
-    fault = await store.file_fault(**REAL)
-    await store.resolve(fault.id, status="repaired", resolution="verified")
-    stamped = fault.resolved_at
-    assert await store.resolve(fault.id, status="dismissed", resolution="again", expect_open=True) is None
-    assert (fault.status, fault.resolution, fault.resolved_at) == ("repaired", "verified", stamped)
+    for settled, other, fields in (("repaired", "dismissed", REAL), ("dismissed", "repaired", OTHER)):
+        fault = await store.file_fault(**fields)
+        await store.resolve(fault.id, status=settled, resolution="first")
+        stamped = fault.resolved_at
+        assert await store.resolve(fault.id, status=other, resolution="again", expect_open=True) is None
+        assert (fault.status, fault.resolution, fault.resolved_at) == (settled, "first", stamped)
     diagnosing = await store.file_fault(tool_id="shell", error_text="exit status was not zero")
     await store.resolve(diagnosing.id, status="diagnosing")
     assert await store.resolve(
@@ -377,12 +379,13 @@ async def test_a_reason_of_500_characters_is_stored_whole(rig: SimpleNamespace) 
 async def test_an_unknown_fault_is_404_and_a_fault_no_longer_open_is_409(rig: SimpleNamespace) -> None:
     response = await _order(rig, "abcdefabcdef")
     assert (response.status_code, response.json()) == (404, {"detail": "fault_not_found"})
-    fault = await rig.store.file_fault(**REAL)
-    await rig.store.resolve(fault.id, status="repaired", resolution="verified")
-    stamped = fault.resolved_at
-    response = await _order(rig, fault.id)
-    assert (response.status_code, response.json()) == (409, {"detail": "fault_not_open"})
-    assert (fault.status, fault.resolution, fault.resolved_at) == ("repaired", "verified", stamped)
+    for settled, fields in (("repaired", REAL), ("dismissed", OTHER)):
+        fault = await rig.store.file_fault(**fields)
+        await rig.store.resolve(fault.id, status=settled, resolution="first")
+        stamped = fault.resolved_at
+        response = await _order(rig, fault.id)
+        assert (response.status_code, response.json()) == (409, {"detail": "fault_not_open"})
+        assert (fault.status, fault.resolution, fault.resolved_at) == (settled, "first", stamped)
     assert (await _order(rig, "BAD")).status_code == 422
     assert _audited(rig) == []
 

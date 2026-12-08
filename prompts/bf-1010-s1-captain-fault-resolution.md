@@ -64,7 +64,8 @@ Rejected heavier designs, one line each:
 |---|---|---|
 | AD-1173 verification | `cognitive/repair_verification.py:266` | Calls `resolve` without `expect_open`; unchanged. |
 | Repair dispatcher | `cognitive/repair_dispatch.py:124-130` | Returns on `fault_resolved`; sees three more at the first live start. |
-| Event persistence | `event_persistence.py:258` | Persists `FAULT_RESOLVED`; unchanged. |
+| Event persistence | `event_persistence.py:258` | Lists `FAULT_RESOLVED` as grandfathered, with no declared class, so `DurableEventRouter` does not admit it (`substrate/durable_events.py:59`); unchanged. |
+| Issue filings | `fault_issue_filings.py:142`, `:194`, `:257` | `_read_fault` selects a fault by id, signature and tool with no status test, so `claim` and `decline` still accept a dismissed record; unchanged. |
 | Fault reads | `routers/faults.py:173-232` | A dismissed or repaired record leaves the list; the detail shows its status. Code unchanged. |
 | Bridge | `ui/src/components/BridgePanel.tsx:268-269`, `:532-542` | Hides the Faults section at a confirmed total of 0. Code unchanged. |
 | AD-1207 replay tests | `tests/test_ad1207_fault_visibility.py` | No record they file carries a caller-input mark (A3); unchanged. |
@@ -484,6 +485,7 @@ from probos.security.audit import AuditLog
 TOKEN = "correct"
 CAPTAIN = {"Authorization": f"Bearer {TOKEN}"}
 REAL = {"tool_id": "browser", "error_text": "Opening the page failed: unknown action"}
+OTHER = {"tool_id": "shell", "error_text": "the command was not found"}
 #: The error texts and recorded agents of the three records in the live store (a copy read on 2026-12-08).
 LIVE = (
     ("event_log_query_invalid:filter_required", "data_analyst_science_data_analyst_0"),
@@ -729,11 +731,12 @@ async def test_a_new_occurrence_of_a_dismissed_signature_opens_a_fresh_record(tm
 
 async def test_expect_open_moves_only_an_open_or_diagnosing_fault() -> None:
     store = FaultReportStore()
-    fault = await store.file_fault(**REAL)
-    await store.resolve(fault.id, status="repaired", resolution="verified")
-    stamped = fault.resolved_at
-    assert await store.resolve(fault.id, status="dismissed", resolution="again", expect_open=True) is None
-    assert (fault.status, fault.resolution, fault.resolved_at) == ("repaired", "verified", stamped)
+    for settled, other, fields in (("repaired", "dismissed", REAL), ("dismissed", "repaired", OTHER)):
+        fault = await store.file_fault(**fields)
+        await store.resolve(fault.id, status=settled, resolution="first")
+        stamped = fault.resolved_at
+        assert await store.resolve(fault.id, status=other, resolution="again", expect_open=True) is None
+        assert (fault.status, fault.resolution, fault.resolved_at) == (settled, "first", stamped)
     diagnosing = await store.file_fault(tool_id="shell", error_text="exit status was not zero")
     await store.resolve(diagnosing.id, status="diagnosing")
     assert await store.resolve(
@@ -827,12 +830,13 @@ async def test_a_reason_of_500_characters_is_stored_whole(rig: SimpleNamespace) 
 async def test_an_unknown_fault_is_404_and_a_fault_no_longer_open_is_409(rig: SimpleNamespace) -> None:
     response = await _order(rig, "abcdefabcdef")
     assert (response.status_code, response.json()) == (404, {"detail": "fault_not_found"})
-    fault = await rig.store.file_fault(**REAL)
-    await rig.store.resolve(fault.id, status="repaired", resolution="verified")
-    stamped = fault.resolved_at
-    response = await _order(rig, fault.id)
-    assert (response.status_code, response.json()) == (409, {"detail": "fault_not_open"})
-    assert (fault.status, fault.resolution, fault.resolved_at) == ("repaired", "verified", stamped)
+    for settled, fields in (("repaired", REAL), ("dismissed", OTHER)):
+        fault = await rig.store.file_fault(**fields)
+        await rig.store.resolve(fault.id, status=settled, resolution="first")
+        stamped = fault.resolved_at
+        response = await _order(rig, fault.id)
+        assert (response.status_code, response.json()) == (409, {"detail": "fault_not_open"})
+        assert (fault.status, fault.resolution, fault.resolved_at) == (settled, "first", stamped)
     assert (await _order(rig, "BAD")).status_code == 422
     assert _audited(rig) == []
 
@@ -978,14 +982,14 @@ On the base source the new file fails at import (`CALLER_INPUT_RECLASSIFIED` and
 | T5 | `test_start_completes_when_the_faults_cannot_be_listed` | 1 | `list_open` raises during start: start returns, the store loads and coalesces, a WARNING. |
 | T6 | `test_the_pass_leaves_a_fault_moved_after_it_was_listed` | 1 | A listed fault repaired before the pass reaches it keeps `repaired`, `verified` and its time. |
 | T7 | `test_a_new_occurrence_of_a_dismissed_signature_opens_a_fresh_record` | 1 | New id, occurrences 1, old record kept on disk; after a restart the list holds the new one. |
-| T8 | `test_expect_open_moves_only_an_open_or_diagnosing_fault` | 1 | `expect_open` returns None for `repaired` and moves `diagnosing`. |
+| T8 | `test_expect_open_moves_only_an_open_or_diagnosing_fault` | 1 | `expect_open` returns None for a `repaired` and for a `dismissed` fault and changes neither; it moves `diagnosing`. |
 | T9 | `test_the_captain_moves_a_real_fault_with_a_reason_and_it_leaves_the_bridge_list` | 2 | `dismissed` and `repaired`: 200 body, stored `Captain: <stripped reason>`, list total 0, detail status, one audit entry with its exact detail. |
 | T10 | `test_a_caller_without_the_crew_scope_token_is_refused` | 3 | No header, a wrong bearer, a Basic header: 401, fault open, no audit entry. |
 | T11 | `test_a_token_in_the_query_string_is_not_a_captain_order` | 1 | `?token=` with no header: 403 `fault_resolution_requires_bearer_header`; the list read with `?token=` still answers 200. |
 | T12 | `test_no_order_is_taken_while_no_crew_scope_token_is_configured` | 1 | No token configured, with and without a header: 403 `fault_resolution_requires_crew_scope_token`. |
 | T13 | `test_an_order_without_a_valid_status_and_reason_is_refused` | 7 | Missing, empty, whitespace-only, 501-character reason; status `open`, `diagnosing`; an extra field: 422, fault open. |
 | T14 | `test_a_reason_of_500_characters_is_stored_whole` | 1 | 200; resolution is `Captain: ` and 500 characters. |
-| T15 | `test_an_unknown_fault_is_404_and_a_fault_no_longer_open_is_409` | 1 | 404 `fault_not_found`; 409 `fault_not_open` with the record unchanged; 422 for `BAD`. |
+| T15 | `test_an_unknown_fault_is_404_and_a_fault_no_longer_open_is_409` | 1 | 404 `fault_not_found`; 409 `fault_not_open` for a `repaired` and for a `dismissed` fault, each unchanged; 422 for `BAD`. |
 | T16 | `test_an_absent_fault_store_answers_503` | 1 | 503 `fault_store_unavailable`. |
 | T17 | `test_the_live_records_leave_the_list_at_start_and_the_captain_dismisses_the_real_one` | 1 | The three live-shaped records and a real one, a restart, then the real API: list total 1, detail `dismissed` for the three, the Captain's dismissal brings the total to 0, rows on disk agree. |
 | T18 | `test_an_order_stands_when_it_cannot_be_audited` | 2 | No audit log, a raising audit log: 200, fault dismissed, a WARNING naming the fault. |
@@ -1016,6 +1020,7 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 | M16 | `routers/faults.py` | `status=body.status,` in the `resolve` call -> `status="dismissed",` | T9 (`repaired` case) |
 | M17 | `routers/faults.py` | delete `if moved is None:` and its raise | T15 |
 | M18 | `routers/faults.py` | delete `if found is None:` and its raise | T15 |
+| M19 | `fault_report.py` | `report.status not in ("open", "diagnosing")` in that guard -> `report.status == "repaired"` | T8, T15 |
 
 The start pass's second-start idempotence holds through two guards: `list_open`'s status filter and `expect_open`. Removing either alone leaves T2 green; M6 and M3 with M5 are the observable mutants.
 
@@ -1116,7 +1121,7 @@ Refs #1896 (slice 2 and the live check remain; the orchestrator ends the issue b
 
 1. Section 6 is applied as written; the oracle's files match it byte for byte.
 2. The focused check (section 9) passes, and the new file fails at import on the base source.
-3. M1-M18 are each killed by the tests named in section 8.
+3. M1-M19 are each killed by the tests named in section 8.
 4. Registry and architecture counts equal those in section 9.
 5. One broad gate with a receipt (the orchestrator's).
 6. The live check (section 12) is recorded on #1896.
@@ -1155,7 +1160,8 @@ Refs #1896 (slice 2 and the live check remain; the orchestrator ends the issue b
 - `src/probos/security/url_guard.py:193`: loopback refused.
 - `src/probos/cognitive/repair_verification.py:251-284`: `verify_and_close`, the one `src/` caller of `resolve` (:266).
 - `src/probos/cognitive/repair_dispatch.py:124-130`: `fault_resolved` returns.
-- `src/probos/events.py:245`: `FAULT_RESOLVED`. `src/probos/event_persistence.py:258`.
+- `src/probos/events.py:245`: `FAULT_RESOLVED`. `src/probos/event_persistence.py:258`: the name is in the grandfathered set, with no declared class.
+- `src/probos/fault_issue_filings.py:142`: `_read_fault`, called by `claim` (:194) and `decline` (:257); no status test.
 - `src/probos/startup/communication.py:676-681`: the store is built and started. `src/probos/startup/finalize.py:3541`: the repair wiring.
 - `ui/src/components/BridgePanel.tsx`: :268-269 `faultsKnown`, `faultsEmpty`; :532-542 the Faults section.
 - `scripts/check_architecture_principles.py`: :155 source root `src`; :187-188 `SRP_MAX_BODY_LINES = 500`, `SRP_MAX_DIRECT_METHODS = 15`; :557-569 direct-method count.
@@ -1191,6 +1197,10 @@ Refs #1896 (slice 2 and the live check remain; the orchestrator ends the issue b
 - **A6. CLAIM:** the Captain's other orders carry no CSRF token.
   - RUN: Grep `csrf|CSRF|X-Requested|Origin` over `src/probos/routers`.
   - FOUND: `config.py` (its own POST), `cloud_pickers.py` and `mcp_servers.py` (OAuth state), and `procedures.py:81` (text).
+  - HOLDS: yes.
+- **A7. CLAIM:** `FAULT_RESOLVED` has no declared persistence class, so `DurableEventRouter` does not admit it.
+  - RUN: Grep `FAULT_RESOLVED` over `src/probos/event_persistence.py`.
+  - FOUND: `:258` only, inside `GRANDFATHERED` (:119). It is in neither `DECLARATIONS` (:47) nor `OWNER_RECORDS` (:106). `is_routed` (:477) needs a declared `DURABLE` class, and `ROUTED_VALUES` (`substrate/durable_events.py:59`) holds the members for which it is true.
   - HOLDS: yes.
 
 ## 18. Check again at build time
