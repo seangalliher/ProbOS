@@ -3803,6 +3803,17 @@ class ProbOSRuntime:
         if self.drill_due_checker is not None and self.readiness_reporter is not None:
             self.readiness_reporter.attach_drill_check(self.drill_due_checker)
 
+        # AD-628i S3 (#1928): the read-only drill query, registered after the due-drill check so that it reports that
+        # check's last pass. Registered with or without a calendar, so an agent asking hears that there is none.
+        from probos.tools.drill_query_tool import register_drill_query_tool
+
+        register_drill_query_tool(
+            self.tool_registry,
+            calendar=self.drill_calendar,
+            checker=self.drill_due_checker,
+            clock=self.vessel_clock,
+        )
+
         # BF-906: every crew member must now hold an ACM lifecycle record and a
         # commissioning; a breach is an ERROR naming the agents, never silent.
         await report_crew_invariant(runtime=self)

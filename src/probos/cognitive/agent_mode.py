@@ -77,6 +77,7 @@ PLAN_MODE_TOOL_IDS: frozenset[str] = frozenset({
     "recall_artifact",
     "oracle_query",
     "read_record",  # BF-1015 S1: reads one Ship's Records entry; no write path
+    "drill_query",  # AD-628i S3: reads the drill calendar; no write path
     "self_query",
     "message_receipts",
     "discover_work_items",
