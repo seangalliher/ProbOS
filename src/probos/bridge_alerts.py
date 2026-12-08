@@ -937,8 +937,8 @@ class BridgeAlertService:
     def record_divergence_post(self, alert: BridgeAlert, thread_id: str | None) -> None:
         """BF-1017 S3 (#1909): apply the outcome of the post of ``alert`` to the raise ``check_divergence`` filed.
 
-        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised. A string (the
-        id of the thread it counts the alert as posted in, or the empty string): the raise's
+        ``thread_id`` is what ``WardRoomRouter.post_bridge_alert`` returned, None also when it raised or was cancelled
+        (#2089 A4). A string (the id of the thread it counts the alert as posted in, or the empty string): the raise's
         record takes it as its ``thread_id`` (None for the empty string). None: every other in-flight entry whose
         replaced record is this raise's record takes this raise's replaced record instead; then, if this raise's
         record is still the key's record, the record it replaced is put back unchanged, or the key's record is
@@ -958,8 +958,9 @@ class BridgeAlertService:
             raised.thread_id = thread_id or None  # BF-1017 S3 r1: "" is a post whose thread id could not be read
             self._write_state()  # BF-1017 S4 (#1909): write the settled state (see the docstring)
             return
-        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor
-        for other_id, (pending, predecessor) in list(self._divergence_in_flight.items()):
+        # BF-1017 S3 r1: entries whose predecessor is this unposted raise take this raise's predecessor. #2089 B2: the
+        # loop replaces values of keys it iterates and adds or removes no key, so it iterates the dict itself.
+        for other_id, (pending, predecessor) in self._divergence_in_flight.items():
             if predecessor is raised:
                 self._divergence_in_flight[other_id] = (pending, replaced)
         if self._divergence_standing.get(alert.dedup_key) is not raised:

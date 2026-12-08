@@ -9,10 +9,13 @@ reads them back into its own monotonic times: each restart below builds one whos
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
 import os
+import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -68,6 +71,16 @@ def _am(similarity: float) -> dict[str, Any]:
 
 def _state_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.name == STATE_LOGGER]
+
+
+class _Os:
+    """``probos.bridge_alert_state``'s ``os`` in a test: the real module, with the functions given by name replaced."""
+
+    def __init__(self, **replaced: Any) -> None:
+        self._replaced = replaced
+
+    def __getattr__(self, name: str) -> Any:
+        return self._replaced[name] if name in self._replaced else getattr(os, name)
 
 
 # ---------------------------------------------------------------- AD-580 state across a restart
@@ -293,19 +306,55 @@ def test_a_failed_check_of_an_aside_name_leaves_the_file_and_raises_nothing(
 ) -> None:
     path = tmp_path / STATE_FILENAME
     path.write_bytes(b"{not json")
-    real_exists = Path.exists
 
-    def exists(self: Path, *args: Any, **kwargs: Any) -> bool:
-        if self.name.startswith(STATE_FILENAME + ".corrupt"):
-            raise PermissionError("the aside name cannot be checked")  # test value
-        return real_exists(self, *args, **kwargs)
+    def refuse(target: Any, flags: int, *args: Any) -> int:
+        raise PermissionError("the aside name cannot be created")  # test value
 
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr("probos.bridge_alert_state.os", _Os(open=refuse))  # #2089 D1: the reservation is the check
     with caplog.at_level(logging.DEBUG, logger=STATE_LOGGER):
         svc = _service(path, _Clock(1_000.0), _Clock(WALL_START))
     assert [r.levelno for r in _state_records(caplog)] == [logging.ERROR, logging.ERROR]
     assert path.read_bytes() == b"{not json"
     assert [p.name for p in tmp_path.iterdir()] == [STATE_FILENAME]
+    assert svc.list_suppressed() == []
+
+
+def test_an_aside_name_created_before_its_reservation_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+    first_aside = tmp_path / (STATE_FILENAME + ".corrupt")
+
+    def open_after_another_runtime(target: Any, flags: int, *args: Any) -> int:
+        if Path(target) == first_aside and not first_aside.exists():
+            first_aside.write_bytes(b"another runtime's copy")  # test value: it takes the name first
+        return os.open(target, flags, *args)
+
+    monkeypatch.setattr("probos.bridge_alert_state.os", _Os(open=open_after_another_runtime))
+    with caplog.at_level(logging.DEBUG, logger=STATE_LOGGER):
+        _service(path, _Clock(1_000.0), _Clock(WALL_START))
+    assert [r.levelno for r in _state_records(caplog)] == [logging.ERROR]  # the undecodable file, once
+    assert first_aside.read_bytes() == b"another runtime's copy"
+    assert (tmp_path / (STATE_FILENAME + ".corrupt.1")).read_bytes() == b"{not json"
+    assert not path.exists()
+
+
+def test_a_failed_rename_deletes_its_reservation_and_leaves_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+
+    def refuse(src: Any, dst: Any) -> None:
+        raise PermissionError("the file is held by another process")  # test value
+
+    monkeypatch.setattr("probos.bridge_alert_state.os", _Os(replace=refuse))
+    with caplog.at_level(logging.DEBUG, logger=STATE_LOGGER):
+        svc = _service(path, _Clock(1_000.0), _Clock(WALL_START))
+    assert [r.levelno for r in _state_records(caplog)] == [logging.ERROR, logging.ERROR]
+    assert [p.name for p in tmp_path.iterdir()] == [STATE_FILENAME]  # the reserved name is deleted
+    assert path.read_bytes() == b"{not json"
     assert svc.list_suppressed() == []
 
 
@@ -422,9 +471,7 @@ def test_a_failed_write_raises_nothing_and_the_next_change_writes_the_state(
     def refuse(src: str, dst: Path) -> None:
         raise PermissionError("the file is held by another process")  # test value
 
-    monkeypatch.setattr(
-        "probos.bridge_alert_state.os", SimpleNamespace(fdopen=os.fdopen, replace=refuse, unlink=os.unlink)
-    )
+    monkeypatch.setattr("probos.bridge_alert_state.os", _Os(replace=refuse))
     with caplog.at_level(logging.WARNING, logger=STATE_LOGGER):
         svc.mute_alert(KEY_AK)  # a mutator
         [alert] = svc.check_divergence(_am(0.15))
@@ -439,21 +486,56 @@ def test_a_failed_write_raises_nothing_and_the_next_change_writes_the_state(
     assert on_disk["divergence_standing"][KEY_AM]["thread_id"] == "thread-1"
 
 
+def test_a_failed_open_of_the_temporary_file_leaves_no_descriptor_and_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from probos import bridge_alert_state
+
+    made: list[tuple[int, tuple[int, int]]] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        fd, name = real_mkstemp(*args, **kwargs)
+        held = os.fstat(fd)
+        made.append((fd, (held.st_dev, held.st_ino)))
+        return fd, name
+
+    def refuse_open(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("the temporary file cannot be opened")  # test value
+
+    monkeypatch.setattr(tempfile, "mkstemp", mkstemp)
+    monkeypatch.setattr(bridge_alert_state, "open", refuse_open, raising=False)  # the module's open, not the builtin
+    with caplog.at_level(logging.WARNING, logger=STATE_LOGGER):
+        assert bridge_alert_state.save(tmp_path / STATE_FILENAME, {"version": 1}) is False
+    [(fd, identity)] = made
+    assert [r.levelno for r in _state_records(caplog)] == [logging.WARNING]
+    assert list(tmp_path.iterdir()) == []  # deleted; on Windows a descriptor still held would keep the file
+    with contextlib.suppress(OSError):  # an OSError: the descriptor is released
+        reused = os.fstat(fd)
+        assert (reused.st_dev, reused.st_ino) != identity  # the number now names another file
+
+
 # ---------------------------------------------------------------- startup and shutdown
 
 
-async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path) -> None:
+def _communication_config() -> Any:
+    """A ``SystemConfig`` with the Ward Room and Bridge Alerts on and every unrelated startup activity off."""
     from probos.config import SystemConfig
-    from probos.startup.communication import init_communication
-    from probos.substrate.registry import AgentRegistry
 
-    path = tmp_path / STATE_FILENAME
-    path.write_text(json.dumps({"version": 1, "muted": [KEY_AK]}), encoding="utf-8")
     config = SystemConfig()
     config.bridge_alerts.enabled = True
     config.ward_room.enabled = True
     for section in ("workforce", "persistent_tasks", "assignments", "cognitive_journal", "knowledge_edges", "skill_requests"):
         getattr(config, section).enabled = False
+    return config
+
+
+@contextlib.asynccontextmanager
+async def _communication(config: Any, data_dir: Path) -> AsyncIterator[Any]:
+    """The real ``init_communication`` over ``data_dir``; afterwards its tasks are cancelled and its services stopped."""
+    from probos.startup.communication import init_communication
+    from probos.substrate.registry import AgentRegistry
+
     tasks: list[asyncio.Task[Any]] = []
 
     async def unused(*args: Any, **kwargs: Any) -> None:
@@ -461,8 +543,8 @@ async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path
 
     comm = await init_communication(
         config=config,
-        data_dir=tmp_path,
-        checkpoint_dir=tmp_path / "checkpoints",
+        data_dir=data_dir,
+        checkpoint_dir=data_dir / "checkpoints",
         registry=AgentRegistry(),
         identity_registry=None,
         episodic_memory=None,
@@ -476,10 +558,7 @@ async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path
         background_register=tasks.append,
     )
     try:
-        assert comm.bridge_alerts is not None
-        assert comm.bridge_alerts.list_suppressed() == [{"dedup_key": KEY_AK, "mode": "muted"}]
-        comm.bridge_alerts.mute_alert(OTHER_KEY)
-        assert _file(path)["muted"] == sorted([KEY_AK, OTHER_KEY])
+        yield comm
     finally:
         for task in tasks:
             task.cancel()
@@ -489,6 +568,38 @@ async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path
             stop = getattr(getattr(comm, item.name), "stop", None)
             if callable(stop):
                 await stop()
+
+
+async def test_init_communication_loads_and_writes_the_state_file(tmp_path: Path) -> None:
+    path = tmp_path / STATE_FILENAME
+    path.write_text(json.dumps({"version": 1, "muted": [KEY_AK]}), encoding="utf-8")
+    async with _communication(_communication_config(), tmp_path) as comm:
+        assert comm.bridge_alerts is not None
+        assert comm.bridge_alerts.list_suppressed() == [{"dedup_key": KEY_AK, "mode": "muted"}]
+        comm.bridge_alerts.mute_alert(OTHER_KEY)
+        assert _file(path)["muted"] == sorted([KEY_AK, OTHER_KEY])
+
+
+async def test_init_communication_passes_the_divergence_settings_to_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    received: list[dict[str, Any]] = []
+
+    class _Recorded(BridgeAlertService):
+        """The real service; it keeps the keyword arguments it was built with."""
+
+        def __init__(self, **kwargs: Any) -> None:
+            received.append(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr("probos.bridge_alerts.BridgeAlertService", _Recorded)  # read by init_communication's import
+    config = _communication_config()
+    config.bridge_alerts.divergence_similarity_band = 0.4  # test values; the defaults are 0.15 and 86400.0
+    config.bridge_alerts.divergence_standing_period = 1_234.0
+    async with _communication(config, tmp_path) as comm:
+        assert type(comm.bridge_alerts) is _Recorded  # premise: init_communication built the service it imports
+    [kwargs] = received
+    assert (kwargs.get("divergence_similarity_band"), kwargs.get("divergence_standing_period")) == (0.4, 1_234.0)
 
 
 @pytest.mark.parametrize("rollback", [False, True], ids=["shutdown", "rollback"])

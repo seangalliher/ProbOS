@@ -176,15 +176,17 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         "write_text": 58,
         "write_bytes": 7,
         # BF-1017 S4 (#1909) (bridge_alert_state.py): unlink +1 (the temporary file), replace +2 (save, _set_aside), fdopen +1.
-        "unlink": 72,
+        # #2089 D1 and D2 (bridge_alert_state.py): open +2 (_set_aside's exclusive create, save's open by name), unlink +1
+        # (_set_aside deletes a reservation whose rename failed), fdopen -1 (save opens its temporary file by name).
+        "unlink": 73,
         "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
         "replace": 28,
         "rename": 2,
-        "open": 22,
-        "fdopen": 11,
+        "open": 24,
+        "fdopen": 10,
         "write": 2,
         "link": 4,
         "write_new": 3,
