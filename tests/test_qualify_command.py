@@ -93,7 +93,6 @@ def _make_scheduler(crew_ids: list[str] | None = None, running: bool = True):
         state="fresh", last_run_wall=time.time() - 60, active_age_seconds=60.0,
         due_in_seconds=604740.0, interval_seconds=604800.0, running=running, automatic=False,
     ))
-    scheduler._running = running
     scheduler.run_now = AsyncMock(return_value=[])
     return scheduler
 

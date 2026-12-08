@@ -1,12 +1,12 @@
 # BF-1019 (#1930): the crew-wide drift check keeps its last run across restarts, is due on vessel-active time and reports its state
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-07 -- read-only consult (bf1019), saved by the orchestrator
-**Revised by:** the orchestrator, 2026-12-08, in three places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`); and section 6 gains block T-2 (`tests/test_ad1270e1_config_facade.py`, listed in the section 9.2 command, pins the facade baseline's `field_definitions` at 1909), found by the orchestrator's first run of that command at the build, where it failed with 1911 against 1909.
+**Revised by:** the orchestrator, 2026-12-08, in three places: the last code fence of the DECISIONS block at the end of section 6 (the saved answer lacked it), and the ordinals of mutation rows M21 and M22 in section 9.3 (their locators occur more than once in `runtime.py`); and section 6 gains block T-2 (`tests/test_ad1270e1_config_facade.py`, listed in the section 9.2 command, pins the facade baseline's `field_definitions` at 1909), found by the orchestrator's first run of that command at the build, where it failed with 1911 against 1909. Round 1 of the review (2026-12-08) adds a fourth: a scheduled crew-wide check does not start while another crew-wide check is running (D9: a counter, a guard in `run_now`, the check's body moved to `_execute_check`, three tests and mutation rows M26 to M29), and the unused `scheduler._running` line of the `/qualify` test double is deleted (T-1).
 **Status:** Ready to build from main `554c67e9`. No Builder: the orchestrator lays section 6 with the oracle and regenerates section 7's files by their scripts.
 **Number:** BF-1019 (#1930), already allocated. This item allocates none.
 **Dependencies:** BF-1018 (`runtime.vessel_clock`), merged. AD-1374 (#1929) is not a dependency: automatic runs stay off until it lands.
 **Scope:** one commit: the 15 files of section 6, the 2 generated files of section 7, the ledger pair.
-**Estimated tests:** 17 new (`tests/test_bf1019_drift_scheduler_first_check.py`); 2 test doubles updated; 1 pinned count moved.
+**Estimated tests:** 20 new (`tests/test_bf1019_drift_scheduler_first_check.py`); 2 test doubles updated; 1 pinned count moved.
 
 ## 1. Problem
 
@@ -45,6 +45,7 @@ Rejected, one line each:
 | D6 | An unreadable store gives `unknown`, logged once per scheduler, and no automatic check | A read failure must not start a crew-wide check on every boot |
 | D7 | `_run_cycle` calls `run_now(run_kind="scheduled")` | One body records a check; the two copies were identical |
 | D8 | Baselines unchanged | A re-baseline is the Captain's choice after the first disclosed check |
+| D9 | A scheduled crew-wide check does not start while another crew-wide check is running: `run_now(run_kind="scheduled")` returns no reports, and the loop looks again after the settling delay. An on-demand check and a check of named agents are never held back | The loop's due test reads the last finished check, so a manual check that is still running looks like none; a second check would repeat every test against the same crew and record two checks in one interval |
 
 ## 4. Commit
 
@@ -369,6 +370,7 @@ REPLACE:
         self._last_run_known = store is None
         self._read_failure_logged = False
         self._hold_logged = False
+        self._crew_checks_running = 0  # crew-wide checks in flight, scheduled or on demand
         self._latest_reports: dict[str, DriftReport] = {}
 
     async def start(self) -> None:
@@ -570,11 +572,16 @@ REPLACE:
 
         With ``agent_ids`` None the check covers the crew and, once it finishes, is recorded as
         the last crew-wide check, in memory and in the store. A check of named agents is not.
+        A scheduled crew-wide check does not start while another crew-wide check is running: it
+        returns no reports, and the loop looks again after the settling delay.
         """
         if not self._runtime:
             return []
 
         crew_wide = agent_ids is None
+        if crew_wide and run_kind == "scheduled" and self._crew_checks_running:
+            logger.info("BF-1019: a crew-wide check is running; the scheduled check waits for the next look")
+            return []
         if agent_ids is None:
             agent_ids = self._get_crew_agent_ids()
         if not agent_ids:
@@ -587,6 +594,19 @@ REPLACE:
         if not test_names:
             return []
 
+        # No await lies between the guard above and the count below, so two starts cannot both pass it.
+        if crew_wide:
+            self._crew_checks_running += 1
+        try:
+            return await self._execute_check(agent_ids, test_names, crew_wide, run_kind)
+        finally:
+            if crew_wide:
+                self._crew_checks_running -= 1
+
+    async def _execute_check(
+        self, agent_ids: list[str], test_names: list[str], crew_wide: bool, run_kind: str
+    ) -> list[DriftReport]:
+        """The work of one check: the tiers for each agent, the collective tests, the analysis and, for a crew-wide check, its record."""
         # Run tests for each configured tier
         for agent_id in agent_ids:
             for tier in sorted(self._drift_tiers):
@@ -937,7 +957,6 @@ REPLACE:
         state="fresh", last_run_wall=time.time() - 60, active_age_seconds=60.0,
         due_in_seconds=604740.0, interval_seconds=604800.0, running=running, automatic=False,
     ))
-    scheduler._running = running
 ```
 
 ### Section 11: `tests/test_bf990_qualification_drift_alert_edge.py`
@@ -1062,6 +1081,19 @@ class _Harness:
         return []
 
 
+class _HeldHarness(_Harness):
+    """A harness whose tier runs wait on ``release``, so a test can hold a check in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def run_tier(self, agent_id: str, tier: int, runtime: Any) -> list:
+        self.tier_runs.append((agent_id, tier))
+        await self.release.wait()
+        return []
+
+
 class _Detector:
     """Reports no drift; raises on the analysis calls numbered in ``fail_calls`` (1-based)."""
 
@@ -1177,6 +1209,16 @@ async def _status_only(now: list[float], store: Any, **options: Any) -> DriftSch
     scheduler = _scheduler(now, store=store, config=_config(drift_check_enabled=False, **options))
     await scheduler.start()
     return scheduler
+
+
+async def _until(predicate: Any) -> None:
+    """Hand control to the event loop until ``predicate()`` holds; a hang fails after 5 s of wall time."""
+
+    async def spin() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), timeout=5.0)
 
 
 async def _store(path: Path) -> QualificationStore:
@@ -1296,6 +1338,63 @@ async def test_a_check_that_raises_is_tried_again_one_interval_later(tmp_path: P
         _, boot = await _run_boot(now, 1500.0, store=store, harness=_Harness(), detector=_Detector(fail_calls=(1,)))
         assert boot.delays == [SETTLE, INTERVAL, INTERVAL]
         assert await store.last_drift_check() == 1010.0
+    finally:
+        await store.stop()
+
+
+async def test_a_scheduled_check_does_not_start_while_a_crew_wide_check_is_running(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _HeldHarness()
+        scheduler = _scheduler(now, store=store, harness=harness)
+        first = asyncio.create_task(scheduler.run_now())
+        await _until(lambda: len(harness.tier_runs) == 1)
+        now[0] = 1010.0
+        assert await asyncio.wait_for(scheduler.run_now(run_kind="scheduled"), timeout=5.0) == []
+        assert harness.tier_runs == [("agent-1", 1)]
+        # An on-demand check is the Captain's own request: it runs beside the first.
+        second = asyncio.create_task(scheduler.run_now())
+        await _until(lambda: len(harness.tier_runs) == 2)
+        harness.release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=5.0)
+        # Both have finished, so the count is back to zero and a scheduled check starts again.
+        await scheduler.run_now(run_kind="scheduled")
+        assert len(harness.tier_runs) == 3
+        assert [kind for _, kind, _ in _recorded_rows(tmp_path)] == ["on_demand", "on_demand", "scheduled"]
+    finally:
+        await store.stop()
+
+
+async def test_a_crew_wide_check_that_raises_is_not_counted_as_running(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _Harness()
+        scheduler = _scheduler(now, store=store, harness=harness, detector=_Detector(fail_calls=(1,)))
+        with pytest.raises(RuntimeError):
+            await scheduler.run_now()
+        assert _recorded_rows(tmp_path) == []
+        await scheduler.run_now(run_kind="scheduled")
+        assert len(harness.tier_runs) == 2
+        assert [kind for _, kind, _ in _recorded_rows(tmp_path)] == ["scheduled"]
+    finally:
+        await store.stop()
+
+
+async def test_a_check_of_named_agents_does_not_hold_back_a_scheduled_check(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _HeldHarness()
+        scheduler = _scheduler(now, store=store, harness=harness)
+        named = asyncio.create_task(scheduler.run_now(["agent-1"]))
+        await _until(lambda: len(harness.tier_runs) == 1)
+        scheduled = asyncio.create_task(scheduler.run_now(run_kind="scheduled"))
+        await _until(lambda: len(harness.tier_runs) == 2)
+        harness.release.set()
+        await asyncio.wait_for(asyncio.gather(named, scheduled), timeout=5.0)
+        assert _recorded_rows(tmp_path) == [(1000.0, "scheduled", 1)]
     finally:
         await store.stop()
 
@@ -1519,7 +1618,7 @@ REPLACE:
 # ProbOS Progress
 
 **BF-1019 (2026-12-07), #1930 -- the crew-wide qualification check keeps its last run across restarts, is due on vessel-active time and reports "never", "fresh", "stale" or "unknown"; automatic runs stay off until AD-1374's disclosure.**
-- **Schedule.** `DriftScheduler` (`cognitive/drift_detector.py`) slept the whole `drift_check_interval_seconds` (7 days) before its first look and kept the last check's time in memory, so a vessel restarted more often than weekly never ran one (per #1930 the newest result on the live vessel is from 2026-04-12). Each boot now reads the last crew-wide check from `QualificationStore`, looks first after `drift_check_settle_seconds` (new, 900 s), then waits for the rest of the interval on `runtime.vessel_clock` (BF-1018), so a stasis neither makes a check due nor counts toward it. A new crew's fresh-start window, a store that cannot be read and an empty crew each postpone a due check to the next look; a check that raises is tried again one interval later.
+- **Schedule.** `DriftScheduler` (`cognitive/drift_detector.py`) slept the whole `drift_check_interval_seconds` (7 days) before its first look and kept the last check's time in memory, so a vessel restarted more often than weekly never ran one (per #1930 the newest result on the live vessel is from 2026-04-12). Each boot now reads the last crew-wide check from `QualificationStore`, looks first after `drift_check_settle_seconds` (new, 900 s), then waits for the rest of the interval on `runtime.vessel_clock` (BF-1018), so a stasis neither makes a check due nor counts toward it. A new crew's fresh-start window, a store that cannot be read and an empty crew each postpone a due check to the next look; a check that raises is tried again one interval later. A scheduled check does not start while another crew-wide check (an on-demand one) is running.
 - **Record.** New table `drift_check_run` in `qualification_results.db`: one row per finished crew-wide check (wall time, `scheduled` or `on_demand`, agent count), written by the scheduled check and by `/qualify run` without a callsign. A one-agent run and a drill are not crew-wide checks. The store is now declared (`cognitive.qualification`) and its baseline row is removed.
 - **Automatic runs off.** New `qualification.drift_check_auto_run`, default false, classified `consent-gate`: a qualification test reaches the crew without the trial disclosure AD-1374 (#1929) adds, which the Captain's rule of 2026-10-20 (#1123) requires. A due check waits, the scheduler logs that once, and `/qualify run` starts one by hand.
 - **Visible.** The vitals carry `qualification_check_state` and `qualification_last_check` (None when no check is recorded) on every pulse; `/qualify status` prints the state, its vessel-active age and whether automatic runs are on.
@@ -1543,7 +1642,7 @@ Civilization (Phases 31-36)
 - **Order.** Built before AD-1374 (#1929), with automatic runs behind `qualification.drift_check_auto_run`, default false. The record, the schedule and the visible state carry no disclosure question. An automatic check would start crew-wide qualification tests without the trial disclosure the Captain's rule of 2026-10-20 requires (#1123). Rejected: automatic runs on (that starts undisclosed tests on the whole crew by schedule, which is the Captain's decision), and AD-1374 S1 first (it would hold the record and the state behind a larger slice). AD-1374 S1, or the Captain in `config/system.yaml`, turns automatic runs on.
 - **Record.** One append-only table, `drift_check_run`, in `qualification_results.db`, through the store's existing connection: no new database file or connection. Only a finished crew-wide check counts (the scheduled check and `run_now()` with no agent list, which `/qualify run` calls); one-agent runs and drills do not, so they cannot keep the crew-wide check looking fresh. The last row written wins. Rejected: the newest `qualification_results` row (a drill or a one-agent run would count), and a file beside the database (outside the `ConnectionFactory`). The record begins with this change, so the live vessel reads "never" until its first check.
 - **Due.** Age is `VesselClock.active_elapsed` from the last check's wall time, or wall time without a clock; due when it reaches `drift_check_interval_seconds`. A stasis adds no age. Stases before BF-1018 are not in the ledger.
-- **Loop.** First look after `drift_check_settle_seconds` (900 s, in (0, 86400]); after each look the wait is the larger of the settling delay and the time until due. A due check is postponed while the store cannot be read (read again at each look, logged once), while `is_cold_start` is true and while no crew agent is registered. A check that raises is tried again one interval later.
+- **Loop.** First look after `drift_check_settle_seconds` (900 s, in (0, 86400]); after each look the wait is the larger of the settling delay and the time until due. A due check is postponed while the store cannot be read (read again at each look, logged once), while `is_cold_start` is true and while no crew agent is registered. A check that raises is tried again one interval later. A scheduled check does not start while another crew-wide check is running (a count of crew-wide checks in flight; the loop looks again after the settling delay); an on-demand check and a check of named agents are never held back by it.
 - **State.** `DriftCheckStatus`: `unknown`, `never`, `fresh` or `stale`, with the last check's wall time, its vessel-active age and the time until due. The vitals carry the state and the wall time on every pulse; `/qualify status` reads `check_status()`.
 - **Baselines.** Unchanged. The first check compares against the April 2026 results, taken under other models and prompts and, where a slot's crew member changed, another agent; its drift signals measure that gap more than a change in the current crew. Whether to set new baselines after the first disclosed check is the Captain's decision.
 - **Reversal.** Revert the commit; the `drift_check_run` table stays in `qualification_results.db` and nothing reads it.
@@ -1564,7 +1663,7 @@ Any other change from these scripts is a stop.
 
 ## 8. Tests
 
-`tests/test_bf1019_drift_scheduler_first_check.py`, 17 tests:
+`tests/test_bf1019_drift_scheduler_first_check.py`, 20 tests:
 
 | Group | Test | What it shows |
 |---|---|---|
@@ -1576,6 +1675,9 @@ Any other change from these scripts is a stop.
 | | `test_a_check_that_raises_is_tried_again_one_interval_later` | A raising check waits one interval |
 | | `test_with_automatic_runs_off_a_due_check_waits_and_is_logged_once` | Automatic runs off: nothing runs, and the hold is logged once |
 | | `test_an_unreadable_store_reports_unknown_and_starts_no_check_until_it_reads` | An unreadable store reports `unknown`; the check runs once the store reads |
+| | `test_a_scheduled_check_does_not_start_while_a_crew_wide_check_is_running` | A held on-demand check: a scheduled one returns no reports and starts nothing; a second on-demand check still runs; the count returns to zero |
+| | `test_a_crew_wide_check_that_raises_is_not_counted_as_running` | A check that raises leaves no count behind: a scheduled check runs afterwards |
+| | `test_a_check_of_named_agents_does_not_hold_back_a_scheduled_check` | A held one-agent check does not block a scheduled check |
 | Record | `test_the_last_check_survives_a_restart_through_the_store` | The last check survives a restart |
 | | `test_an_on_demand_crew_check_is_recorded_and_a_named_agent_check_is_not` | `on_demand` is recorded; a named-agent check is not |
 | | `test_the_store_returns_the_last_check_written_and_nothing_before_the_first` | The last row written wins; nothing before the first |
@@ -1603,7 +1705,7 @@ Updated pin:
   - The base `DriftScheduler` takes no `store` keyword.
   - The base store has no `record_drift_check`.
   - The base vitals and `/qualify` lack the state.
-- On the candidate all 17 pass.
+- On the candidate all 20 pass.
 
 ### 9.2 Focused checks on the candidate
 
@@ -1629,7 +1731,7 @@ Retriage a parallel failure at `-n 0`.
 Expected counts:
 - Store registry: declarations=29, store modules=75, undeclared=46, baselined=46.
 - Architecture: srp-size=93, layer-import=0, db-connect=30, unowned-task=13, all unchanged.
-- Methods: `DriftScheduler` 13 (was 10), `QualificationStore` 11 (was 9).
+- Methods: `DriftScheduler` 14 (was 10), `QualificationStore` 11 (was 9).
 
 ### 9.3 Mutation rows
 
@@ -1664,6 +1766,10 @@ Rules for the rows:
 | M23 | config | `drift_check_settle_seconds: float = Field(default=900.0, gt=0.0, le=86400.0)` | `drift_check_settle_seconds: float = 900.0` | settings |
 | M24 | config | `drift_check_auto_run: bool = False` | `drift_check_auto_run: bool = True` | settings; `test_ad1185_config_profiles.py::test_the_measured_census_matches_the_manifest_header` |
 | M25 | commands_qualification | `if not check.automatic:` | `if False:` | qualify status |
+| M26 | drift_detector | `if crew_wide and run_kind == "scheduled" and self._crew_checks_running:` | `if False:` | overlap |
+| M27 | drift_detector | `self._crew_checks_running -= 1` | (deleted) | overlap, raises-not-counted |
+| M28 | drift_detector | the two lines `if crew_wide:` and `self._crew_checks_running += 1` | `self._crew_checks_running += 1` | named-agents-not-held |
+| M29 | drift_detector | `if crew_wide and run_kind == "scheduled" and self._crew_checks_running:` | `if crew_wide and self._crew_checks_running:` | overlap (the second on-demand check) |
 
 ### 9.4 The gate
 `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label bf-1019 --receipt logs/gates/bf-1019.receipt.json`, once, on the committed head.
@@ -1675,6 +1781,7 @@ Rules for the rows:
 - The check is due on vessel-active time.
 - An overdue check starts one settling delay after boot, and only when `drift_check_auto_run` is true.
 - The state is visible.
+- A scheduled crew-wide check does not start while another crew-wide check is running.
 
 **Consumers that must accept it:**
 - `VitalsMonitorAgent.collect_metrics`
@@ -1702,6 +1809,7 @@ Rules for the rows:
    - The declaration's fields are true of the code.
    - Exactly one baseline row is removed.
 9. **Out of scope.** The probes, the harness, `cognitive_agent.py` and AD-1374's scope are unchanged.
+10. **No overlap.** A scheduled crew-wide check does not start while another crew-wide check is running, however it was started; the count of crew-wide checks in flight is back to zero when a check ends, raises or is cancelled; an on-demand check and a check of named agents are never held back by it.
 
 ## 11. What this does NOT change
 
@@ -1709,6 +1817,7 @@ Rules for the rows:
 - AD-1374's disclosure and labelled trace.
 - `communication_benchmarks.frequency_hours`: it stays, and a follow-up removes it together with its `config/system.yaml` line.
 - Baselines.
+- A manual crew-wide check that starts while a scheduled one runs: it is not refused, as before.
 - A Bridge or Medical alert for a stale check: a follow-up using the BF-1009 pattern, after AD-1374 S1.
 - `config/system.yaml`: no key is added. The defaults apply.
 
@@ -1843,7 +1952,7 @@ HOLDS: yes
 
 ## 18. Acceptance Criteria
 
-- The 17 new tests and every focused file pass.
+- The 20 new tests and every focused file pass.
 - All checkers pass with the expected counts.
 - The mutation rows are killed.
 - The generated files change only as section 7 says.

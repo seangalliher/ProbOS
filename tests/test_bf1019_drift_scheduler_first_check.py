@@ -66,6 +66,19 @@ class _Harness:
         return []
 
 
+class _HeldHarness(_Harness):
+    """A harness whose tier runs wait on ``release``, so a test can hold a check in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+
+    async def run_tier(self, agent_id: str, tier: int, runtime: Any) -> list:
+        self.tier_runs.append((agent_id, tier))
+        await self.release.wait()
+        return []
+
+
 class _Detector:
     """Reports no drift; raises on the analysis calls numbered in ``fail_calls`` (1-based)."""
 
@@ -181,6 +194,16 @@ async def _status_only(now: list[float], store: Any, **options: Any) -> DriftSch
     scheduler = _scheduler(now, store=store, config=_config(drift_check_enabled=False, **options))
     await scheduler.start()
     return scheduler
+
+
+async def _until(predicate: Any) -> None:
+    """Hand control to the event loop until ``predicate()`` holds; a hang fails after 5 s of wall time."""
+
+    async def spin() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(spin(), timeout=5.0)
 
 
 async def _store(path: Path) -> QualificationStore:
@@ -300,6 +323,63 @@ async def test_a_check_that_raises_is_tried_again_one_interval_later(tmp_path: P
         _, boot = await _run_boot(now, 1500.0, store=store, harness=_Harness(), detector=_Detector(fail_calls=(1,)))
         assert boot.delays == [SETTLE, INTERVAL, INTERVAL]
         assert await store.last_drift_check() == 1010.0
+    finally:
+        await store.stop()
+
+
+async def test_a_scheduled_check_does_not_start_while_a_crew_wide_check_is_running(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _HeldHarness()
+        scheduler = _scheduler(now, store=store, harness=harness)
+        first = asyncio.create_task(scheduler.run_now())
+        await _until(lambda: len(harness.tier_runs) == 1)
+        now[0] = 1010.0
+        assert await asyncio.wait_for(scheduler.run_now(run_kind="scheduled"), timeout=5.0) == []
+        assert harness.tier_runs == [("agent-1", 1)]
+        # An on-demand check is the Captain's own request: it runs beside the first.
+        second = asyncio.create_task(scheduler.run_now())
+        await _until(lambda: len(harness.tier_runs) == 2)
+        harness.release.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=5.0)
+        # Both have finished, so the count is back to zero and a scheduled check starts again.
+        await scheduler.run_now(run_kind="scheduled")
+        assert len(harness.tier_runs) == 3
+        assert [kind for _, kind, _ in _recorded_rows(tmp_path)] == ["on_demand", "on_demand", "scheduled"]
+    finally:
+        await store.stop()
+
+
+async def test_a_crew_wide_check_that_raises_is_not_counted_as_running(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _Harness()
+        scheduler = _scheduler(now, store=store, harness=harness, detector=_Detector(fail_calls=(1,)))
+        with pytest.raises(RuntimeError):
+            await scheduler.run_now()
+        assert _recorded_rows(tmp_path) == []
+        await scheduler.run_now(run_kind="scheduled")
+        assert len(harness.tier_runs) == 2
+        assert [kind for _, kind, _ in _recorded_rows(tmp_path)] == ["scheduled"]
+    finally:
+        await store.stop()
+
+
+async def test_a_check_of_named_agents_does_not_hold_back_a_scheduled_check(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    try:
+        now = [1000.0]
+        harness = _HeldHarness()
+        scheduler = _scheduler(now, store=store, harness=harness)
+        named = asyncio.create_task(scheduler.run_now(["agent-1"]))
+        await _until(lambda: len(harness.tier_runs) == 1)
+        scheduled = asyncio.create_task(scheduler.run_now(run_kind="scheduled"))
+        await _until(lambda: len(harness.tier_runs) == 2)
+        harness.release.set()
+        await asyncio.wait_for(asyncio.gather(named, scheduled), timeout=5.0)
+        assert _recorded_rows(tmp_path) == [(1000.0, "scheduled", 1)]
     finally:
         await store.stop()
 

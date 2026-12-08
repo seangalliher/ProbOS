@@ -328,6 +328,7 @@ class DriftScheduler:
         self._last_run_known = store is None
         self._read_failure_logged = False
         self._hold_logged = False
+        self._crew_checks_running = 0  # crew-wide checks in flight, scheduled or on demand
         self._latest_reports: dict[str, DriftReport] = {}
 
     async def start(self) -> None:
@@ -408,11 +409,16 @@ class DriftScheduler:
 
         With ``agent_ids`` None the check covers the crew and, once it finishes, is recorded as
         the last crew-wide check, in memory and in the store. A check of named agents is not.
+        A scheduled crew-wide check does not start while another crew-wide check is running: it
+        returns no reports, and the loop looks again after the settling delay.
         """
         if not self._runtime:
             return []
 
         crew_wide = agent_ids is None
+        if crew_wide and run_kind == "scheduled" and self._crew_checks_running:
+            logger.info("BF-1019: a crew-wide check is running; the scheduled check waits for the next look")
+            return []
         if agent_ids is None:
             agent_ids = self._get_crew_agent_ids()
         if not agent_ids:
@@ -425,6 +431,19 @@ class DriftScheduler:
         if not test_names:
             return []
 
+        # No await lies between the guard above and the count below, so two starts cannot both pass it.
+        if crew_wide:
+            self._crew_checks_running += 1
+        try:
+            return await self._execute_check(agent_ids, test_names, crew_wide, run_kind)
+        finally:
+            if crew_wide:
+                self._crew_checks_running -= 1
+
+    async def _execute_check(
+        self, agent_ids: list[str], test_names: list[str], crew_wide: bool, run_kind: str
+    ) -> list[DriftReport]:
+        """The work of one check: the tiers for each agent, the collective tests, the analysis and, for a crew-wide check, its record."""
         # Run tests for each configured tier
         for agent_id in agent_ids:
             for tier in sorted(self._drift_tiers):
