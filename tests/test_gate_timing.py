@@ -136,10 +136,12 @@ class RealRun:
 
 
 def _isolated_env(workers_dir: Path) -> dict[str, str]:
+    # A gate test can run inside a selected run, whose environment names that run's targets file. It lists none of
+    # this session's files, so its plugin would collect nothing here: no gate variable of the running process is kept.
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE"))
+        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE", "PROBOS_GATE_"))
     }
     env["PYTHONPATH"] = str(REPO_ROOT)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -227,6 +229,23 @@ def _worker_payloads(run: RealRun) -> dict[str, dict[str, Any]]:
         name: json.loads((run.workers_dir / f"{name}.json").read_text(encoding="utf-8"))
         for name in ("gw0", "gw1")
     }
+
+
+def test_a_real_run_inside_a_selected_run_does_not_inherit_its_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate test runs inside a selected run's pytest-full phase: its environment names that run's targets file."""
+    outer = tmp_path / "outer-targets.txt"
+    outer.write_text("tests/test_a_file_of_the_outer_run.py\n", encoding="utf-8")
+    monkeypatch.setenv("PROBOS_GATE_TARGETS_PATH", str(outer))
+    root = tmp_path / "nested"
+    root.mkdir()
+
+    run = _run_real_gate(root, {"test_alpha.py": _ALPHA, "test_beta.py": _BETA})
+
+    assert os.environ["PROBOS_GATE_TARGETS_PATH"] == str(outer), "premise: the outer run's variable is set here"
+    assert sorted(path.name for path in run.workers_dir.glob("gw*.json")) == ["gw0.json", "gw1.json"], run.output[-1500:]
+    assert run.returncode == 0, run.output[-1500:]
 
 
 # ---------------------------------------------------------------------------

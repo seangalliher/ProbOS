@@ -1,6 +1,7 @@
 # AD-1391 S3b-R2 (#1968): a selected gate passes `tests/` and the gate plugin ignores what its targets do not need
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-08 -- read-only consult (s3br2), saved by the orchestrator
+**Revised by:** the orchestrator, 2026-12-08 -- the tests that start a pytest session with the gate plugin hand it no gate variable of the running process (D3, P-T-6 to P-T-8, T8, G2, M13, M14)
 **File in the repository:** `prompts/ad-1391-s3b-r2-selected-collection.md`
 **Status:** Ready to build from main `e60a6936`; its `scripts/` equal main's tip `c87236d0`.
 **Owning issue:** #1968. Commit and PR text say `Refs #1968`.
@@ -9,9 +10,10 @@
 **Estimated tests:**
 - New file `tests/test_ad1391_s3b_r2_collection.py`: 6 test functions, 21 cases (three parametrized: 10, 4 and 4 cases).
 - `tests/test_ad1391_selected_gate.py`: 1 new function (1 case), 2 functions changed. The file goes from 17 functions / 51 cases to 18 / 52.
-- `tests/test_gate_timing.py`: 1 assertion changed; count unchanged.
-- New cases in all: 22.
-**Blocks:** 18 (9 gate, 2 plugin, 5 test, 2 tracker).
+- `tests/test_gate_timing.py`: 1 assertion changed and 1 new function (1 case); the planted session's environment drops every `PROBOS_GATE_` name. The file gains one function.
+- `tests/test_bf1006_gate_worker_exit_log.py`: 1 function changed (2 cases); count unchanged.
+- New cases in all: 23.
+**Blocks:** 21 (9 gate, 2 plugin, 8 test, 2 tracker).
 **Line endings:** the new test file is LF and ASCII. Every existing file this contract edits is checked out with CRLF in the Captain's worktrees, so each SEARCH matches after normalising line endings, and an edited file keeps the line endings it had.
 
 ---
@@ -43,7 +45,7 @@ The selected run cost more than the full run it was meant to shorten. No hook of
 3. **The ignore hook.** `pytest_ignore_collect` (`tryfirst`) ignores every path that is neither a listed file nor a directory holding one. For those it returns `None`, so pytest's own rules still decide them.
 4. **A bad targets file stops the session.** If the file cannot be read or lists no file, the session stops with `pytest.UsageError` (exit 4).
 5. **The proof gains one check.** For a selected run, the files of the collected node ids must equal the targets.
-6. **An inherited value is stripped.** `_PYTEST_CONTROL_ENV` gains the variable, so `_subprocess_env` removes an inherited value from every child.
+6. **An inherited value is stripped.** `_PYTEST_CONTROL_ENV` gains the variable, so `_subprocess_env` removes an inherited value from every child. The two tests that start a pytest session with the gate plugin drop every `PROBOS_GATE_` name from that session's environment.
 
 Heavier designs rejected:
 - **A collection filter in `pytest_collection_modifyitems`:** every worker still imports every test file, and the proof refuses removed items.
@@ -62,7 +64,9 @@ Heavier designs rejected:
   - The plugin adds no option (`tests/test_gate_timing.py:482-490`).
   - Workers inherit the environment; their `gwN.json` files already depend on that (`_gate_pytest_plugin.py:354-389`).
   - Only `_pytest_subprocess_env(..., targets_path=...)` sets it, and only `main`'s `pytest-full` phase of a selected run passes a path (`_run_targets_path`).
-- **D3. An inherited value never reaches a child.** The variable joins `_PYTEST_CONTROL_ENV` (`:70-81`). Otherwise a gate test that runs inside a selected outer run (the real runs of `tests/test_ad1391_selected_gate.py`) would filter its planted repository by the outer targets.
+- **D3. An inherited value never reaches a child, and no test hands one to a session it starts.**
+  - The variable joins `_PYTEST_CONTROL_ENV` (`:70-81`), so every child the wrapper starts gets an environment without it. Otherwise a gate test that runs inside a selected outer run (the real runs of `tests/test_ad1391_selected_gate.py`) would filter its planted repository by the outer targets.
+  - Two tests start a pytest session with `-p scripts._gate_pytest_plugin` themselves and build its environment from `os.environ`: `tests/test_gate_timing.py` (`_isolated_env`) and `tests/test_bf1006_gate_worker_exit_log.py` (its real-run test). Inside a selected run that environment names the outer targets file, which lists none of the planted files, so the plugin would ignore every planted file and the session would collect nothing (exit 5). Both drop every `PROBOS_GATE_` name from the environment they hand to the session (P-T-6, P-T-8); T8 and G2 start such a session with the outer variable set.
 - **D4. A bad targets file fails the run; it is not a fall-back.**
   - The wrapper writes the file before the run (`:2630`), so a file that cannot be read or lists nothing is a fault on this host.
   - The plan is already selected. A full collection under a selected plan is not the run that was planned, and the proof (D5) would refuse it anyway.
@@ -85,6 +89,7 @@ Heavier designs rejected:
 | Census | `_census_subprocess_env`, `:934-940` | Unchanged; an inherited variable is stripped (D3) |
 | Manifest `command` readers | `gate_flake_record.py:297` (`-n` only) | Unchanged; selected manifests are excluded by key presence anyway |
 | Nightly bisect and other users of `subprocess_env` | `run_test_gate.py:2729` | Strip the variable too (D3) |
+| Tests that start a pytest session with the gate plugin | `tests/test_gate_timing.py` (`_isolated_env`), `tests/test_bf1006_gate_worker_exit_log.py` (the real-run test) | The session's environment holds no `PROBOS_GATE_` name of the running process (D3) |
 
 ## 5. Builder
 
@@ -752,6 +757,98 @@ REPLACE:
     assert raising == {"pytest_collection_modifyitems", "pytest_configure"}
 ```
 
+**P-T-6** (`tests/test_gate_timing.py`): the planted session's environment carries no gate variable of the running process.
+
+SEARCH:
+```
+def _isolated_env(workers_dir: Path) -> dict[str, str]:
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE"))
+    }
+```
+REPLACE:
+```
+def _isolated_env(workers_dir: Path) -> dict[str, str]:
+    # A gate test can run inside a selected run, whose environment names that run's targets file. It lists none of
+    # this session's files, so its plugin would collect nothing here: no gate variable of the running process is kept.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE", "PROBOS_GATE_"))
+    }
+```
+
+**P-T-7** (`tests/test_gate_timing.py`): a real run started inside a selected run, after the real-run fixtures.
+
+SEARCH:
+```
+# ---------------------------------------------------------------------------
+# Synthetic per-worker evidence and JUnit reports
+```
+REPLACE:
+```
+def test_a_real_run_inside_a_selected_run_does_not_inherit_its_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gate test runs inside a selected run's pytest-full phase: its environment names that run's targets file."""
+    outer = tmp_path / "outer-targets.txt"
+    outer.write_text("tests/test_a_file_of_the_outer_run.py\n", encoding="utf-8")
+    monkeypatch.setenv("PROBOS_GATE_TARGETS_PATH", str(outer))
+    root = tmp_path / "nested"
+    root.mkdir()
+
+    run = _run_real_gate(root, {"test_alpha.py": _ALPHA, "test_beta.py": _BETA})
+
+    assert os.environ["PROBOS_GATE_TARGETS_PATH"] == str(outer), "premise: the outer run's variable is set here"
+    assert sorted(path.name for path in run.workers_dir.glob("gw*.json")) == ["gw0.json", "gw1.json"], run.output[-1500:]
+    assert run.returncode == 0, run.output[-1500:]
+
+
+# ---------------------------------------------------------------------------
+# Synthetic per-worker evidence and JUnit reports
+```
+
+**P-T-8** (`tests/test_bf1006_gate_worker_exit_log.py`): the real run starts inside a selected run.
+
+SEARCH:
+```
+def test_a_real_run_logs_each_exit_and_the_wrapper_counts_the_lost_worker(
+    gate: ModuleType, tmp_path: Path, dies: bool, lost: int
+) -> None:
+    suite = tmp_path / "t"
+    suite.mkdir()
+    (suite / "test_alpha.py").write_text(_ALPHA, encoding="utf-8")
+    (suite / "test_other.py").write_text(_DIES if dies else _ALPHA.replace("test_", "test_b_"), encoding="utf-8")
+    log = tmp_path / "run.workers.jsonl"
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE"))}
+    env.update({"PYTHONPATH": str(REPO_ROOT), "PYTHONDONTWRITEBYTECODE": "1", EXIT_LOG_ENV: str(log)})
+    env.pop("PROBOS_GATE_COLLECTION_DIR", None)
+```
+REPLACE:
+```
+def test_a_real_run_logs_each_exit_and_the_wrapper_counts_the_lost_worker(
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dies: bool, lost: int
+) -> None:
+    suite = tmp_path / "t"
+    suite.mkdir()
+    (suite / "test_alpha.py").write_text(_ALPHA, encoding="utf-8")
+    (suite / "test_other.py").write_text(_DIES if dies else _ALPHA.replace("test_", "test_b_"), encoding="utf-8")
+    log = tmp_path / "run.workers.jsonl"
+    # The run starts inside a selected run: that run's targets file lists none of this session's files, so no gate
+    # variable of the running process reaches the session (its plugin would collect nothing: exit 5).
+    outer = tmp_path / "outer-targets.txt"
+    outer.write_text("tests/test_a_file_of_the_outer_run.py\n", encoding="utf-8")
+    monkeypatch.setenv("PROBOS_GATE_TARGETS_PATH", str(outer))
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE", "PROBOS_GATE_"))
+    }
+    env.update({"PYTHONPATH": str(REPO_ROOT), "PYTHONDONTWRITEBYTECODE": "1", EXIT_LOG_ENV: str(log)})
+```
+
 ### Section 4: trackers
 
 **P-TR-1** (`PROGRESS.md`): directly under the title line (`PROGRESS.md:1`, once).
@@ -768,7 +865,7 @@ REPLACE:
 - **Cause.** S3b passed the selected files to pytest as arguments in one `@` file. pytest 9.0.3 collects the parent directory of each file argument again, outside its collection cache, so each argument in `tests/` (about 2,000 entries) cost one pass over that directory: about 1.0 s per file in one process, about 3.2 s in each of 12 workers. A2's run (559 files, 2026-12-08) spent 1,771 to 1,784 s per worker collecting and 610 to 646 s running tests.
 - **Change.** Every run passes `tests/`. A selected run names its targets file in `PROBOS_GATE_TARGETS_PATH` for its pytest run only; `scripts/_gate_pytest_plugin.py` reads it once per process (`pytest_configure`), and its `pytest_ignore_collect` keeps the listed files and the directories that hold them. A targets file that cannot be read or lists no file stops the session (exit 4). The proof refuses a selected run whose collected node files are not its targets. `_PYTEST_CONTROL_ENV` strips an inherited value from every child.
 - **Unchanged.** A run without `--select` and a fall-back: the same command, environment, proof, manifest and receipt. A selected run's manifest, receipt and collection artefact keep their keys; its `command` reads `tests/`. Per-worker collection seconds in the manifest are slice S3b-R3.
-- **Tests.** `tests/test_ad1391_s3b_r2_collection.py` (6 functions, 21 cases; one real collection per form shows both collect the same nodes); in `tests/test_ad1391_selected_gate.py` one new real run (the plugin not told the targets: refused) and two changed tests; one changed source scan in `tests/test_gate_timing.py`. Live check A3 on #1968. Contract `prompts/ad-1391-s3b-r2-selected-collection.md`.
+- **Tests.** `tests/test_ad1391_s3b_r2_collection.py` (6 functions, 21 cases; one real collection per form shows both collect the same nodes); in `tests/test_ad1391_selected_gate.py` one new real run (the plugin not told the targets: refused) and two changed tests; in `tests/test_gate_timing.py` one changed source scan and one new real run started inside a selected run (it does not inherit that run's targets); the real-run test of `tests/test_bf1006_gate_worker_exit_log.py` now starts inside a selected run too. Live check A3 on #1968. Contract `prompts/ad-1391-s3b-r2-selected-collection.md`.
 ```
 
 **P-TR-2** (`DECISIONS.md`): directly under the Era V heading. The SEARCH is the ASCII part of the heading (`DECISIONS.md:11`, once).
@@ -785,7 +882,7 @@ Civilization (Phases 31-36)
 
 - **Signal.** A2 (2026-12-08, 559 files, 12 workers): 1,771 to 1,784 s of collection per worker against 610 to 646 s of tests. One process paid about 1.0 s per file argument from 1 to 40 files; all of `tests/` as one argument took 119.3 s for 61,202 nodes. pytest 9.0.3 collects the parent directory of a file argument again outside its collection cache (`_pytest/main.py:956-961`), so each argument in `tests/` is one pass over about 2,000 entries.
 - **Choice.** Every run passes `tests/`; a selected run names its targets file in `PROBOS_GATE_TARGETS_PATH`, and the gate plugin's `pytest_ignore_collect` keeps the listed files and the directories holding them (the hook pytest-testmon uses to skip files with no affected test). Rejected: a `pytest_collection_modifyitems` filter (every worker still imports every test file, and the proof refuses removed items); an inverse `--ignore` list (about 1,430 paths, each compared by pytest's default hook against every entry); directory arguments (most test files sit directly in `tests/`); several pytest runs (each starts its own workers, and the proof covers one run).
-- **Input.** An environment variable set for the run's pytest only, as the plugin's other inputs are; the plugin adds no option. `_PYTEST_CONTROL_ENV` strips an inherited value from every child, so a gate test inside a selected run cannot inherit the outer targets.
+- **Input.** An environment variable set for the run's pytest only, as the plugin's other inputs are; the plugin adds no option. `_PYTEST_CONTROL_ENV` strips an inherited value from every child the wrapper starts, and the two tests that start a pytest session with the gate plugin themselves (`tests/test_gate_timing.py`, `tests/test_bf1006_gate_worker_exit_log.py`) drop every `PROBOS_GATE_` name from that session's environment, so a gate test inside a selected run cannot hand the outer targets to a session of its own.
 - **Fault.** A targets file that cannot be read or lists no file stops the session (exit 4, no receipt). Not a fall-back: the plan is already selected, and the full suite under a selected plan is not the run that was planned.
 - **Proof.** For a selected run the files of the collected node ids must equal the targets. A hook that ignored nothing would otherwise run the full suite under a selected receipt.
 - **Supersedes** S3b's "whole files through one argument file" for how the files reach pytest. The `pytest>=8.2` floors stay.
@@ -794,7 +891,7 @@ Civilization (Phases 31-36)
 
 ## 7. Tests
 
-New file: 6 functions, 21 cases. `tests/test_ad1391_selected_gate.py`: 1 new function and 2 changed (18 functions, 52 cases after). `tests/test_gate_timing.py`: 1 assertion changed.
+New file: 6 functions, 21 cases. `tests/test_ad1391_selected_gate.py`: 1 new function and 2 changed (18 functions, 52 cases after). `tests/test_gate_timing.py`: 1 assertion changed and 1 new function. `tests/test_bf1006_gate_worker_exit_log.py`: 1 function changed (2 cases).
 
 | # | Test | Result on the base source |
 |---|---|---|
@@ -808,10 +905,12 @@ New file: 6 functions, 21 cases. `tests/test_ad1391_selected_gate.py`: 1 new fun
 | S1 | `test_a_one_module_change_selects_its_map_tests_and_the_smoke_set` (changed; reads the shared selected run, `selected_run`) | FAILS: the base command holds the `@` token |
 | S2 | `test_every_run_passes_tests_and_the_declared_floors_hold` (replaces `test_the_run_targets_are_tests_or_one_argument_file`) | passes on the base |
 | G1 | `tests/test_gate_timing.py::test_only_the_collection_guard_in_the_plugin_can_raise` (changed) | FAILS: the base plugin has no `pytest_configure` |
+| T8 | `tests/test_gate_timing.py::test_a_real_run_inside_a_selected_run_does_not_inherit_its_targets` (real run, 2 workers, the outer variable set) | passes on the base (the base plugin does not read the variable); FAILS when `_isolated_env` keeps the name (M13): exit 5, no test ran |
+| G2 | `tests/test_bf1006_gate_worker_exit_log.py::test_a_real_run_logs_each_exit_and_the_wrapper_counts_the_lost_worker` [2 cases] (changed: the outer variable is set) | passes on the base; FAILS when its environment keeps the name (M14): exit 5, no test ran |
 | E1 | `test_each_fall_back_runs_the_full_suite_and_writes_a_counted_schema_1_receipt` [9], `test_a_run_without_select_writes_no_selection_key_and_never_loads_the_selector`, `test_a_red_selected_run_writes_no_receipt_and_never_counts` | must pass unchanged (D7) |
 | E2 | `tests/test_ad1391_serial_pass.py:850` (the exact full command), `tests/test_run_test_gate.py::test_subprocess_env_strips_hidden_pytest_controls`, `tests/test_bf1006_gate_worker_exit_log.py::test_the_pytest_child_gets_the_exit_log_and_this_process_temp` | must pass unchanged |
 
-All tests are deterministic, with no clock sleeps and no model calls. T1 and T7 start real pytest processes; T1 has a 300 s timeout.
+All tests are deterministic, with no clock sleeps and no model calls. T1, T7, T8 and G2 start real pytest processes; T1 has a 300 s timeout.
 
 ## 8. Mutation table
 
@@ -831,6 +930,8 @@ Each mutant is applied alone to the post-build source, and the focused check is 
 | M10 | the check compares only `node_files - target_files` | T5[missing] |
 | M11 | the check compares only `target_files - node_files` | T5[outside], T7 |
 | M12 | `main` passes `selected_targets=None` | T7 |
+| M13 | `"PROBOS_GATE_"` removed from the names `_isolated_env` drops | T8 |
+| M14 | `"PROBOS_GATE_"` removed from the names the real-run test of `tests/test_bf1006_gate_worker_exit_log.py` drops | G2[clean], G2[a-worker-dies] |
 
 ## 9. Focused check and process facts
 
@@ -839,6 +940,7 @@ Each mutant is applied alone to the post-build source, and the focused check is 
 
 **How the set was built:**
 - Grep over `tests/` for `_gate_pytest_plugin`: 8 files.
+- Grep over `tests/` for `scripts._gate_pytest_plugin`, the tests that start a pytest session with the plugin: `test_gate_timing.py` and `test_bf1006_gate_worker_exit_log.py` (both changed here and in the set); `test_ad1391_serial_pass.py` only asserts on the built command.
 - Grep for `_pytest_subprocess_env|_run_targets|_validate_collection_manifests|_PYTEST_CONTROL_ENV|_build_full_command`: `test_ad1391_serial_pass.py`, `test_bf1006_gate_worker_exit_log.py`, `test_ad1270f_duration_scheduler.py`, `test_run_test_gate.py`, `test_ad1391_selected_gate.py`.
 - The source scans of `scripts/run_test_gate.py`: `test_ad1270f_impact_selector.py:3750`, `test_ad1391_s5_standing_orders.py:75`, `test_ad1270b_architecture_fitness.py:1212`.
 - The two files that name `run_test_gate` for the serial marker.
@@ -852,7 +954,7 @@ Each mutant is applied alone to the post-build source, and the focused check is 
 
 **The ledger pair:** `scripts/gen_ad_ledger.py` regenerates it after the tracker blocks; it is not a block.
 
-**Review and gate:** the slice edits the gate's own code, which is a shared contract. Every review round reviews the whole candidate. The slice's broad gate is a full gate with a receipt (S5 is not in effect): `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-s3b-r2 --receipt logs/gates/ad-1391-s3b-r2.receipt.json`. In that run the hook is inactive and the command is the one T1-E2 pin.
+**Review and gate:** the slice edits the gate's own code, which is a shared contract. The first review round reviews the whole candidate; a repair round reviews its delta, unless the repair changes a shared contract. The slice's broad gate is a full gate with a receipt (S5 is not in effect): `d:/ProbOS/.venv/Scripts/python.exe scripts/run_test_gate.py --label ad-1391-s3b-r2 --receipt logs/gates/ad-1391-s3b-r2.receipt.json`. In that run the hook is inactive and the command is the one T1-E2 pin.
 
 ## 10. Live check (A3, the orchestrator's, after the merge)
 
@@ -876,6 +978,7 @@ If any worker exceeds 358 s, the slice is not repaired: that is a hard stop to t
 - `pytest_ignore_collect` returns `None` when no targets were read; `None` for a listed file or a directory holding one; `True` otherwise.
 - For a selected run, the proof refuses any difference between the collected node-id files and the targets, before it writes the artefact.
 - `_PYTEST_CONTROL_ENV` holds the variable.
+- Each test that starts a pytest session with `-p scripts._gate_pytest_plugin` (`tests/test_gate_timing.py` through `_isolated_env`, and the real-run test of `tests/test_bf1006_gate_worker_exit_log.py`) hands it an environment without any `PROBOS_GATE_` name of the running process.
 - Only the files in sections 1-4 change.
 
 ## 12. What This Does NOT Change
@@ -898,8 +1001,8 @@ If any worker exceeds 358 s, the slice is not repaired: that is a hard stop to t
 ## 14. Acceptance Criteria
 
 1. Section 6 is applied as written; the oracle's files match it byte for byte.
-2. The focused check passes. T1-T7, S1 and G1 fail on the base source as section 7 says.
-3. M1-M12 are each killed by the tests named in section 8.
+2. The focused check passes. T1-T8, S1, G1 and G2 pass or fail on the base source as section 7 says.
+3. M1-M14 are each killed by the tests named in section 8.
 4. Registry and architecture counts equal those in section 9.
 5. One full broad gate with a receipt (the orchestrator's).
 6. A3 (section 10) is recorded on #1968.
@@ -948,10 +1051,10 @@ If any worker exceeds 358 s, the slice is not repaired: that is a hard stop to t
   - :460-480 no `--select`
   - :647-653 names agree
   - :667-691 the run-targets test and the floors
-- `tests/test_gate_timing.py`: :482-490 no `pytest_addoption`; :499-508 the raising set; :1316, :1325 exact budget pins.
+- `tests/test_gate_timing.py`: :482-490 no `pytest_addoption`; :499-508 the raising set; :1316, :1325 exact budget pins; :138-147 `_isolated_env` copies `os.environ` without the `PYTEST_`, `COV_CORE` and `COVERAGE` names and starts the session with `-p scripts._gate_pytest_plugin` (:167).
 - `tests/test_ad1391_serial_pass.py:850` exact full command.
 - `tests/test_run_test_gate.py:469-477` control env stripped.
-- `tests/test_bf1006_gate_worker_exit_log.py:193` keyword call.
+- `tests/test_bf1006_gate_worker_exit_log.py:193` keyword call; :397-401 the real-run test builds its environment from `os.environ` the same way and starts the session with the plugin.
 - `tests/test_ad1270f_impact_selector.py:3750-3805` source scan (no `select_tests` string added here).
 - `tests/conftest.py:40` `collect_ignore_glob`, :68 `pytest_configure`, :363 `pytest_collection_modifyitems`.
 - `tests/ablation/conftest.py:30` `collect_ignore_glob`.
@@ -999,6 +1102,11 @@ If any worker exceeds 358 s, the slice is not repaired: that is a hard stop to t
   - RUN: Grep `pytest|xdist|testmon`.
   - FOUND: only header lines.
   - HOLDS: yes.
+- **A8.**
+  - CLAIM: two tests start a pytest session with the gate plugin and build its environment from `os.environ`; no other file starts one.
+  - RUN: Grep `scripts\._gate_pytest_plugin` over `tests/` and `scripts/`; `git grep` for the plugin's name outside `.md`, `tests/*.py` and `scripts/*.py`.
+  - FOUND: `test_gate_timing.py:167` and `test_bf1006_gate_worker_exit_log.py:401` (sessions, handled by P-T-6 and P-T-8); `test_ad1391_serial_pass.py:858` asserts on the built command; `test_ad1391_selected_gate.py:689` asserts on the census command; `run_test_gate.py:1329`, `:1356` build the wrapper's own commands; nothing in `.github/`, `pyproject.toml` or any conftest.
+  - HOLDS: yes.
 
 ## 17. Check again at build time
 
@@ -1018,7 +1126,7 @@ If any worker exceeds 358 s, the slice is not repaired: that is a hard stop to t
   - Context only: pytest 8's collection rework, in which Session collects the initial directories and then matches nodes ([pytest #11904](https://github.com/pytest-dev/pytest/issues/11904)). The per-argument re-collection is read from 9.0.3's source (section 15), not from an upstream report.
   - `docs/research/reference-projects.md` has no pytest, xdist or testmon row (A7), as of 2026-12-08. Overdue rows were not enumerated: this is ProbOS gate plumbing.
 - **Blind spots.**
-  1. A gate test running inside a selected outer run would inherit the outer targets. D3 strips the variable, and T6 pins that.
+  1. A gate test running inside a selected outer run has the outer targets file in its environment. The wrapper's own builders strip it (D3, T6). The two tests that start a pytest session with the gate plugin themselves drop every `PROBOS_GATE_` name from that session's environment (T8, G2); A8 lists the other uses of the plugin's name, none of which starts a session. A new test that starts such a session must do the same.
   2. An inert hook would pass a full suite as a selected run. D5's check, with T7, prevents that.
   3. Initial conftests differ between the forms: file anchors loaded `tests/ablation/conftest.py` early (`config/__init__.py:591-608`); with `tests/` it loads when its directory is collected (`runner.py:388`). Its only module-level effect is `collect_ignore_glob` (`tests/ablation/conftest.py:30`), which is read at that point in both forms.
   4. Targets are no longer initial paths, so pytest's default ignore rules and `python_files` apply to them. The census applied the same rules, and T1 shows the same node set.
