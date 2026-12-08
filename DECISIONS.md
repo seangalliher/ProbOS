@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1040 -- AD-675's calibrate_initiative runs on the chain status line, shadow-first, fed by the LLM link state (2026-12-08, #2064)
+
+- **Seam.** The status line `Your trust | Initiative | Agency | Rank` is the only production caller of `resolve_initiative_level`, and its readers are prompt text. Calibration therefore changes what the model reads, as AD-675's decision on assertiveness asks. Rejected: a gate that reads the level (a permission change outside AD-675); calibration inside `resolve_initiative_level` (it couples the trust mapping to confidence for every future caller).
+- **Source.** A stand-in: the proactive loop's AD-576 LLM link state, measured outside the agent and already in the chain observation; AD-675's rationale names LLM stress. `degraded` 0.3 and `offline` 0.1 are positions in AD-675's bands, not probabilities. It is ship-wide and reaches proactive chains only. Rejected: self-reported confidence (AD-1408: 73% predicted against 35% actual); trust (already in the level); `get_health_status()` (it logs on each read while degraded); AD-444's tracker (per Records entry). Deferred: recalled episodes' AD-871 confidence. AD-1409 (#2013) replaces the source.
+- **Setting.** `earned_agency.initiative_calibration`: `off` (default), `shadow`, `on`; one string, not two booleans, so no "on without a log" state exists. Any other value computes nothing.
+- **Record.** One INFO line at an agent's first calibrated build, at each lowered build and at every 100th, with cumulative `builds` and `clamped`; every lowered build is on the record (#2012, Watchman rule 4). `on` tells the model the level it was lowered from and why.
+- **Reversal.** Set `off`, or revert the commit.
+
 ### BF-1020 S1 -- a Ward Room item the proactive context shows cut states its counts, and names no id (2026-12-08, #1931)
 
 - *Scope.* New `src/probos/ward_room/cut_notice.py`; `ward_room/threads.py` (`get_recent_activity` items); `proactive.py` (the department, All Hands and Recreation items; self-monitoring's own-post previews); `cognitive/cognitive_agent.py` (the two renderers of those previews); `tests/test_bf1020_s1_cut_notices.py`. Contract `prompts/bf-1020-s1-ward-room-cut-notices.md`.
