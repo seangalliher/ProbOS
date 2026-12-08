@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-628i S3 -- the drill calendar is read through one read-only tool that names what it could not read (2026-12-08, #1928)
+
+- **Owner.** `DrillQueryTool` (`tools/drill_query_tool.py`), given the runtime's calendar, due-drill checker and vessel clock, and registered by `register_drill_query_tool` in `ProbOSRuntime.start` right after the checker starts. It owns no task and no store, so `shutdown()` has no step for it. It adds no calendar method (`DrillCalendar` stays at 13 of 15): it reads `drills()`, `active_seconds_until_due`, `persistence` and `confirmed_intact_at`, and S2's `miss_counts` and `stasis_moved`.
+- **Registration.** With or without a calendar, so an agent asking hears that there is none. Rejected: registration in the communication phase (`startup/communication.py`), which runs before the calendar and the checker exist; and a tool holding the runtime, which would reach through it instead of being given its inputs.
+- **Permission.** The six crew departments, read from ensign upward (the scope of `oracle_query` and `read_record`), and listed in `_GATED_TOOL_IDS`. Rejected: Operations only (a Captain's grant does not reach outside the registration's departments, so the crew who asked for the check would have no route); a `restricted_to` of the Training Officer's type (the offer passes no agent types to `check_permission`, so the allowlist would offer the tool to nobody).
+- **Answer.** Text, one fact per line: the calendar's state, the check's state, a tally, misses by agent and test, the drills (missed, due, scheduled, executed) and counts by agent. "No drills have been scheduled." only when the calendar holds no drill and is intact or not stored; no calendar, an unreadable calendar and a filter that matches nothing each have their own sentence. Rejected: a JSON result (the caveat lines would become fields the model may skip) and an error for an absent or unreadable calendar (fault detection would count it as a tool defect).
+- **Teaching.** One paragraph in `TrainingAgent`'s instructions names the tool for a lapse check and says what to say when it is not offered. Rejected: a new intent or handler (the tool is the check).
+
 ### AD-628i S2 -- the due-drill check owns the missed transition and its notice; the Training Officer hears of each miss once (2026-12-07, #1928)
 
 - **Owner.** `DrillDueChecker` (`cognitive/drill_due_checker.py`) owns its loop task, its heartbeat (`last_run_wall`, `last_pass`) and the notice transition: it is the only writer of `drill_notice`. The runtime holds it as `runtime.drill_due_checker`. Tests call `run_once()`; the loop only waits between passes.
