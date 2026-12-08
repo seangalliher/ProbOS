@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1007 -- a dream's convergence report names end in a uuid4 tag (2026-12-08, #1875)
+
+- *Scope.* `src/probos/cognitive/dreaming.py` (Step 7g's report name; the module import `from uuid import uuid4`) and `tests/test_bf1007_convergence_report_names.py`. Contract `prompts/bf-1007-convergence-report-names.md`.
+- *Name.* `convergence-<%Y%m%d-%H%M%S>-<uuid4().hex[:8]>.md`, the AD-554 shape (`proactive.py:4048-4051`). Unique across dreams as well as within one; the time still leads, so a sort by name is a sort by second.
+- *Seam.* The tag source is the module name `dreaming.uuid4`, which a test replaces; no constructor argument and no helper.
+- *Rejected.* A per-dream component number (repeats when two dreams run in one second); a content digest (two dreams over unchanged notes in one second write one name again); a finer clock or uuid7 (narrows the window without removing it; uuid7 needs Python 3.14); `write_entry` refusing to replace a file (it rewrites in place by design, AD-550).
+- *Reversal.* Revert the commit; reports written meanwhile keep their tagged names, which every reader accepts.
+
 ### AD-628i S3 -- the drill calendar is read through one read-only tool that names what it could not read (2026-12-08, #1928)
 
 - **Owner.** `DrillQueryTool` (`tools/drill_query_tool.py`), given the runtime's calendar, due-drill checker and vessel clock, and registered by `register_drill_query_tool` in `ProbOSRuntime.start` right after the checker starts. It owns no task and no store, so `shutdown()` has no step for it. It adds no calendar method (`DrillCalendar` stays at 13 of 15): it reads `drills()`, `active_seconds_until_due`, `persistence` and `confirmed_intact_at`, and S2's `miss_counts` and `stasis_moved`.
