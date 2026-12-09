@@ -391,8 +391,10 @@ def test_the_recorder_is_wired_only_with_a_real_journal_and_a_ward_room(
 
 
 def test_finalize_wires_the_recorder_before_the_nats_event_wiring() -> None:
-    """Source scan of production source (a parsed AST; the order is a shared contract no unit run can observe): a
-    listener added after ``_setup_nats_event_subscriptions`` gets no subscription over NATS."""
+    """Source scan of production source (a parsed AST; the order is a shared contract no unit run can observe): the
+    recorder is wired once, before ``_setup_nats_event_subscriptions``, the order D6 chose. The scan pins that order
+    only; a listener added after that wiring also gets a NATS subscription when NATS is connected
+    (``add_event_listener``)."""
     tree = ast.parse((_SRC / "startup" / "finalize.py").read_bytes())
     body = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "finalize_startup")
 
