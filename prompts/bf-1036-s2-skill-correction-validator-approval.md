@@ -1,11 +1,11 @@
 # BF-1036 (#2010), slice 2: a correction of a designed skill reaches the skill agent; a correction the runtime finds on its own asks for approval first
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09 -- read-only consult (bf1036c), saved by the orchestrator
-**Revised by:** orchestrator (Copilot), 2026-12-09: section 8, M4's killers corrected from T1, T5, T17 to T1, T17 (measured on the built tree in scratch, 21 of 22 mutants killed as named: T5's model-error reply returns before `_clean_source`, so under M4 the tests that fail are T1 to T4 and T17); no design change. Revised again by orchestrator (Copilot), 2026-12-09 17:15Z: the Status line moved to main `690250a6` (slice 1, BF-1030 S3b and AD-1393 S1 merged) after the oracle applied all 29 edits on that tree and emitted the same file blobs as on the S3b head, and the Number line records BF-1048 (#2119), filed since; no design change. Revised by `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment for S2 review round 1: F1 fixed (a declined correction gets its own `correction_declined` status, which every refusal reply carries and `approval_refusal` reads; a declined design is unchanged and recorded as #2116 AE1), F2 fixed (the patched skill's temporary module is UTF-8), F3 fixed (both correction-detector callers judge the execution they show the detector; the design callers are recorded as #2116 AE2), F4 corrected (the approval ordering, the pipeline's 11 methods, the baseline column), F5 deleted (size), F6 fixed (`total > 0`), G1 fixed (the new module joins the fast-teardown pinned set and the census joins the focused check), for 35 edits, 19 functions, 21 cases and 20 focused files. Revised again by orchestrator (Copilot), 2026-12-09 18:34Z: the baseline column of section 7 is measured, not read (the new tests ran on main `690250a6`'s source and on the round-1 head, in scratch), and T10's row says what failed; acceptance line 2 names every test that fails on the round-1 head (T11, T12, T17, T18, T19); A10's grep covers `src/probos` (`warm_boot.py` writes UTF-8 too); property 4 says what is the same; D12 and section 11 name the code they mean and A10 to A13 name the head their lines are from; no design change.
+**Revised by:** orchestrator (Copilot), 2026-12-09: section 8, M4's killers corrected from T1, T5, T17 to T1, T17 (measured on the built tree in scratch, 21 of 22 mutants killed as named: T5's model-error reply returns before `_clean_source`, so under M4 the tests that fail are T1 to T4 and T17); no design change. Revised again by orchestrator (Copilot), 2026-12-09 17:15Z: the Status line moved to main `690250a6` (slice 1, BF-1030 S3b and AD-1393 S1 merged) after the oracle applied all 29 edits on that tree and emitted the same file blobs as on the S3b head, and the Number line records BF-1048 (#2119), filed since; no design change. Revised by `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment for S2 review round 1: F1 fixed (a declined correction gets its own `correction_declined` status, which every refusal reply carries and `approval_refusal` reads; a declined design is unchanged and recorded as #2116 AE1), F2 fixed (the patched skill's temporary module is UTF-8), F3 fixed (both correction-detector callers judge the execution they show the detector; the design callers are recorded as #2116 AE2), F4 corrected (the approval ordering, the pipeline's 11 methods, the baseline column), F5 deleted (size), F6 fixed (`total > 0`), G1 fixed (the new module joins the fast-teardown pinned set and the census joins the focused check), for 35 edits, 19 functions, 21 cases and 20 focused files. Revised again by orchestrator (Copilot), 2026-12-09 18:34Z: the baseline column of section 7 is measured, not read (the new tests ran on main `690250a6`'s source and on the round-1 head, in scratch), and T10's row says what failed; acceptance line 2 names every test that fails on the round-1 head (T11, T12, T17, T18, T19); A10's grep covers `src/probos` (`warm_boot.py` writes UTF-8 too); property 4 says what is the same; D12 and section 11 name the code they mean and A10 to A13 name the head their lines are from; no design change. Revised by `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment for S2 review round 2 (consult s2r2): R2-F1 fixed (`retrying_correction` counts running retries; the flag was lowered by the first of two overlapping retries to end) and its family fixed with it (`apply_correction` and `/correct` read the request they patch and retry before their first await, and a refused correction restores the previous text only while the runtime's text is still its own); R2-F2 fixed (A4 counts 14 sites; D1's clause is a code-size choice, not a saving); property 2, section 4's reader row and section 18's console note corrected; three limits of main's model recorded as #2116 AE3; for 23 functions, 27 cases, M1-M34 and 20 focused files. Revised again by orchestrator (Copilot), 2026-12-09 19:57Z: section 7's rows and counts for T20 to T23 are measured (base 38 of 76, round-1 head 13, round-2 head 6, each failure named), D1's sentence says what it means, two mentions of the old flag read "guard", and section 11 names the order in which two refused corrections leave a text that never ran; no design change.
 **Status:** Ready to build from main `690250a6` (slice 1, BF-1030 S3b and AD-1393 S1 merged). Every SEARCH outside the trackers names source or test lines that S3b and S1 do not touch.
 **Number:** BF-1036 (#2010), already allocated. This item allocates none (the highest BF was BF-1047 when this was drafted; BF-1048 was filed since, #2119). This is slice 2 of 2; the issue closes after the live check.
 **Dependencies:** slice 1 (PR #2117, merged).
-**Estimated tests:** 1 new file, `tests/test_bf1036_s2_skill_correction_reachable.py`, with 19 test functions and 21 cases. Five existing test files change: the fakes in `test_agent_patcher.py` and `test_correction_detector.py`, one test in `test_correction_runtime.py`, and the fast-teardown pinned set in `tests/fixtures/runtime_factory.py` and `tests/test_ad1270f_shutdown_grace.py`.
+**Estimated tests:** 1 new file, `tests/test_bf1036_s2_skill_correction_reachable.py`, with 23 test functions and 27 cases. Five existing test files change: the fakes in `test_agent_patcher.py` and `test_correction_detector.py`, one test in `test_correction_runtime.py`, and the fast-teardown pinned set in `tests/fixtures/runtime_factory.py` and `tests/test_ad1270f_shutdown_grace.py`.
 
 ---
 
@@ -42,8 +42,9 @@ Behind these, once they are fixed:
    - Both detection callers tell the detector whether the execution they show it succeeded, judged from that execution (D12).
 3. **Store:** `apply_correction` skips `store_agent` and the Oracle `agent` write for a skill (S2-D2).
 4. **Retry:**
-   - The runtime keeps the previous request's text for the detector, the patch and the retry.
-   - `SelfModManager.retrying_correction` is True while the retry runs, and the runtime does not look for a correction then.
+   - The runtime keeps the previous request's text for the detector, the patch and the retry. `/correct` reads the request's text once, before its first await, and `apply_correction` reads the request to retry before its own first await (round 2).
+   - `SelfModManager.retrying_correction` is True while any correction's retry runs (a count of running retries), and the runtime does not look for a correction then.
+   - A refused correction restores the previous request's text only while the runtime's text is still its own (round 2).
    - `/correct` reports the retry from `node_count`/`completed_count`.
 
 Heavier designs rejected:
@@ -57,7 +58,7 @@ Heavier designs rejected:
 - **D1 (S2-D1). The patcher validates with the validator the design used.**
   - `AgentPatcher(..., *, skill_validator=None)`.
   - `strategy == "skill"` calls `skill_validator.validate(source, record.intent_name)`; other strategies keep `CodeValidator`.
-  - With no skill validator wired, a skill patch fails with "Validation failed: no skill validator is wired". The model is still asked once, which is cheaper than a second check before the call; production always wires it.
+  - With no skill validator wired, a skill patch fails with "Validation failed: no skill validator is wired". The model is still asked once before that failure, because the check sits with the validation after the reply: one place decides, at the cost of the call (a code-size choice, not a saving; a check before the call would save the call). Production always wires it.
 - **D2 (S2-D2). No agent record for a skill.** `store_agent` and the Oracle `agent` write run only when `strategy != "skill"`. The skill's attach already ran `store_skill` and the Oracle `skill` write (`runtime.py:7011-7035`).
 - **D3 (S2-D3, widened). Approval, for every strategy.**
   - `approve_correction(agent_type, intent_name, explanation)` returns None (go ahead) or `(status, reply)`.
@@ -68,14 +69,15 @@ Heavier designs rejected:
 - **D4. The refusal reply.**
   - Shape: `{"results": {}, "input", "response": reply, "self_mod": {"status", "error": reply}, "correction": {"success": False, ..., "changes": reply}}`.
   - Every refusal carries `"self_mod"` with the status `approve_correction` returned. `approval_refusal` reads both correction statuses, so a task scheduler, cron or persistent task records the request as refused, not run, and a refused DAG resume keeps its checkpoint (`task_scheduler.py:151`, `workflow_cron.py:206`, `persistent_tasks.py:398`/`:505`). Nothing ran in either case. (Round 1 attached it only to `APPROVAL_UNAVAILABLE`; a declined correction then read as completed work.)
-  - `_last_execution_text` goes back to the previous request, because nothing ran.
-- **D5 (S2-D4).** Test 17 crosses every changed seam of an applied correction: the real `cmd_correct`, `CorrectionDetector`, `find_designed_record`, `AgentPatcher` with the real validators, `apply_correction`, the runtime's `_add_skill_to_agents`, a real `KnowledgeStore` and a `SkillBasedAgent`. Test 19 crosses a declined correction into the real `TaskScheduler` and `PersistentTaskStore.resume_dag`.
+  - `_last_execution_text` goes back to the previous request, because nothing ran, but only while it is still this request's own text (`if self._last_execution_text is text`). Another request may have started while this one waited on the detector or the approval and written its own text; an unconditional restore put the previous request back over it (round 2). The check is identity, not equality: a concurrent request with the same text passes its own string, and only a caller that re-submits this very object, which is the same request text, cannot be told apart.
+- **D5 (S2-D4).** Test 17 crosses every changed seam of an applied correction: the real `cmd_correct`, `CorrectionDetector`, `find_designed_record`, `AgentPatcher` with the real validators, `apply_correction`, the runtime's `_add_skill_to_agents`, a real `KnowledgeStore` and a `SkillBasedAgent`. Test 19 crosses a declined correction into the real `TaskScheduler` and `PersistentTaskStore.resume_dag`. Tests 20 to 23 cross the overlaps of round 2: two retries through the runtime's guard, a second caller during the attach, and a request during the runtime's and `/correct`'s detection.
 - **D6. Read `LLMResponse.content`.** The patcher fails on `response.error` with "LLM call failed: <error>", as the design path refuses an error reply (`skill_designer.py:119-124`).
 - **D7. Previous text and the retry guard.**
-  - `process_natural_language` keeps `previous_text` before `:5930` overwrites it.
-  - The detector, the patch and the manager's retry use it.
-  - `SelfModManager.retrying_correction` is set in a `try/finally` around the retry. The runtime skips detection while it is True.
-  - Limit: a request that arrives during another request's retry is not checked for a correction.
+  - `process_natural_language` keeps `previous_text` before `:5930` overwrites it; `/correct` reads `last_text` before its first await. The detector, the patch and the manager's retry use that copy, so a request that runs while the detector or the patcher waits on the model does not change which request is patched and retried (round 2).
+  - `apply_correction` reads the request to retry at its top, before its first await. Both callers set it just before the call, and another correction's caller can set it again while the attach or the store awaits (round 2).
+  - `SelfModManager.retrying_correction` is True while any correction's retry runs. It counts running retries: raised as the last statement before the retry's `try`, lowered in its `finally`, so every exit (return, raise, cancellation) lowers it once and it never goes below zero. A flag was lowered by the first of two overlapping retries to end while the other still ran (round 2, R2-F1). The runtime skips detection while it is True.
+  - Rejected: a `contextvars.ContextVar` guard. It would check a request that arrives during another's retry, which changes who is checked; the defect does not need it.
+  - Limit: a request that arrives while any correction's retry runs is not checked for a correction.
 - **D8. A skill record is found by its intent.** `find_designed_record(agent_type, intent_name="")` matches an agent record by type and a skill record only by `intent_name`. A skill is never matched by type alone, because several skills share one type and the wrong one would be patched.
 - **D9. The shell records the request text.** `process_with_feedback` sets `runtime._last_execution_text = text` beside `_last_execution`, in the renderer's existing style (`renderer.py:523`).
 - **D10. `/correct` reports the retry** from `node_count` and `completed_count`. Success is no error, `node_count > 0` and all nodes completed.
@@ -95,7 +97,7 @@ Heavier designs rejected:
 | Attended console approval | `experience/commands/approval_callbacks.py:94-110` | Asked "Correct designed agent: … Approve? [y/n]" when a process with a console callback detects a correction. |
 | Design path | `self_mod.py:126-240`, `:473-677` | Unchanged |
 | Warm boot | `warm_boot.py:190-215`, `:509` | Restores the patched `skills/<intent>.py`. No `agents/` file for a skill. |
-| Feedback/introspection readers of `_last_execution_text` | `self_mod_manager.py:309`, `runtime.py:6486` | After a shell request they now see that request's text instead of None or a stale one. |
+| Feedback reader of the runtime's `_last_execution_text` | `runtime.py:6486` (`record_feedback`) | After a shell request it sees that request's text instead of None or a stale one. The manager's `format_execution_context` (`self_mod_manager.py:309`) reads the manager's copy, which only a correction sets (#2116 AE2): unchanged. |
 
 ## 5. Builder
 
@@ -215,7 +217,7 @@ def approval_refusal(result: object) -> str | None:
 
 ### Section 2: `src/probos/self_mod_manager.py`
 
-**P-MG-1** (`src/probos/self_mod_manager.py`): the retry flag.
+**P-MG-1** (`src/probos/self_mod_manager.py`): the count of running retries (round 2: a count, not a flag).
 
 SEARCH:
 ```
@@ -228,9 +230,10 @@ REPLACE:
         # These are set by runtime since they reference runtime state
         self._last_execution: dict[str, Any] | None = None
         self._last_execution_text: str | None = None
-        # BF-1036: True while apply_correction re-runs the corrected request; the runtime
-        # does not look for a correction in that run.
-        self._retrying_correction = False
+        # BF-1036: how many apply_correction retries are running; the runtime does not look
+        # for a correction while any runs. A count, not a flag: two corrections' retries can
+        # overlap, and the first to end must not lift the guard for the other (round 2).
+        self._retrying_corrections = 0
 ```
 
 **P-MG-2** (`src/probos/self_mod_manager.py`): no agent record for a skill.
@@ -282,10 +285,14 @@ REPLACE:
                 )
 ```
 
-**P-MG-3** (`src/probos/self_mod_manager.py`): the retry runs with the flag set.
+**P-MG-3** (`src/probos/self_mod_manager.py`): the retry runs counted; the late read of the request is gone (P-MG-6 reads it at the top).
 
 SEARCH:
 ```
+        # Auto-retry the original request
+        retry_result = None
+        retried = False
+        original_text = self._last_execution_text
         if original_text:
             try:
                 retried = True
@@ -297,8 +304,13 @@ SEARCH:
 ```
 REPLACE:
 ```
+        # Auto-retry the original request
+        retry_result = None
+        retried = False
         if original_text:
-            self._retrying_correction = True
+            # BF-1036: the last statement before the try, so every exit (return, raise,
+            # cancellation) lowers the count exactly once in the finally.
+            self._retrying_corrections += 1
             try:
                 retried = True
                 retry_result = await self._process_natural_language_fn(
@@ -307,10 +319,10 @@ REPLACE:
             except Exception as exc:
                 retry_result = {"error": str(exc)}
             finally:
-                self._retrying_correction = False
+                self._retrying_corrections -= 1
 ```
 
-**P-MG-4** (`src/probos/self_mod_manager.py`): a skill record is found by its intent; the flag is readable.
+**P-MG-4** (`src/probos/self_mod_manager.py`): a skill record is found by its intent; the retry guard is readable.
 
 SEARCH:
 ```
@@ -352,8 +364,8 @@ REPLACE:
 
     @property
     def retrying_correction(self) -> bool:
-        """True while ``apply_correction`` re-runs the corrected request (BF-1036)."""
-        return self._retrying_correction
+        """True while any ``apply_correction`` re-runs its corrected request (BF-1036)."""
+        return self._retrying_corrections > 0
 ```
 
 **P-MG-5** (`src/probos/self_mod_manager.py`): the success of the execution a caller names (round 1, F3).
@@ -379,6 +391,27 @@ REPLACE:
         if not execution:
             return False
         dag = execution.get("dag")
+```
+
+**P-MG-6** (`src/probos/self_mod_manager.py`): the request to retry is read before the first await (round 2).
+
+SEARCH:
+```
+        strategy = original_record.strategy
+        agent_type = original_record.agent_type
+
+        try:
+```
+REPLACE:
+```
+        strategy = original_record.strategy
+        agent_type = original_record.agent_type
+        # BF-1036: the request to retry, read before the first await. Both callers set it just
+        # before this call; another correction's caller can set it again while this one awaits
+        # its attach or its store (round 2).
+        original_text = self._last_execution_text
+
+        try:
 ```
 
 ### Section 3: `src/probos/runtime.py`
@@ -474,7 +507,11 @@ REPLACE:
                         )
                         if refusal is not None:
                             status, detail = refusal
-                            self._last_execution_text = previous_text  # nothing ran
+                            # BF-1036: the previous request is the last one again, unless another
+                            # request started during this one's awaits and wrote its own text
+                            # (round 2). Identity, not equality: that request passed its own string.
+                            if self._last_execution_text is text:
+                                self._last_execution_text = previous_text  # nothing ran
                             return {
                                 "results": {},
                                 "input": text,
@@ -766,20 +803,63 @@ REPLACE:
             if not retry.get("error") and total > 0 and ok == total:
 ```
 
-**P-CP-3** (`src/probos/experience/commands/commands_plan.py`): the detector is told the success of the execution it is shown (round 1, F3).
+**P-CP-3** (`src/probos/experience/commands/commands_plan.py`): the detector is told the success of the execution it is shown (round 1, F3); the request is read once, before the first await (round 2).
 
 SEARCH:
 ```
+    # Detect correction signal
+    correction = await runtime._correction_detector.detect(
+        user_text=args,
+        last_execution_text=runtime._last_execution_text,
         last_execution_dag=runtime._last_execution,
         last_execution_success=runtime.self_mod_manager.was_last_execution_successful() if runtime.self_mod_manager else False,
     )
 ```
 REPLACE:
 ```
+    # BF-1036: the request this correction refers to, read once before the first await. Another
+    # request can start while the detector or the patcher waits on the model and overwrite the
+    # runtime's copy; the patch and the retry use this one (round 2).
+    last_text = runtime._last_execution_text
+
+    # Detect correction signal
+    correction = await runtime._correction_detector.detect(
+        user_text=args,
+        last_execution_text=last_text,
         last_execution_dag=runtime._last_execution,
         # BF-1036: the success of the execution the detector is shown, not the manager's copy.
         last_execution_success=runtime.self_mod_manager.was_last_execution_successful(runtime._last_execution) if runtime.self_mod_manager else False,
     )
+```
+
+**P-CP-4** (`src/probos/experience/commands/commands_plan.py`): the patch uses that request (round 2).
+
+SEARCH:
+```
+    patch_result = await runtime._agent_patcher.patch(
+        record, correction, runtime._last_execution_text or args,
+    )
+```
+REPLACE:
+```
+    patch_result = await runtime._agent_patcher.patch(
+        record, correction, last_text or args,
+    )
+```
+
+**P-CP-5** (`src/probos/experience/commands/commands_plan.py`): the retry uses that request (round 2).
+
+SEARCH:
+```
+        runtime.self_mod_manager._last_execution = runtime._last_execution
+        runtime.self_mod_manager._last_execution_text = runtime._last_execution_text
+        result = await runtime.self_mod_manager.apply_correction(
+```
+REPLACE:
+```
+        runtime.self_mod_manager._last_execution = runtime._last_execution
+        runtime.self_mod_manager._last_execution_text = last_text
+        result = await runtime.self_mod_manager.apply_correction(
 ```
 
 ### Section 9: tests
@@ -884,7 +964,7 @@ REPLACE:
         return LLMResponse(content=self._response)
 ```
 
-**P-T-7** (`tests/test_correction_runtime.py`): the runtime path now asks for approval and checks the retry flag.
+**P-T-7** (`tests/test_correction_runtime.py`): the runtime path now asks for approval and checks the retry guard.
 
 SEARCH:
 ```
@@ -917,6 +997,7 @@ and before the patch-generation call, and a refusal reads as not run to the task
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -959,6 +1040,7 @@ from tests.fixtures.experience_shell import runtime  # noqa: F401 -- pytest fixt
 
 PREVIOUS_REQUEST = "fetch https://example.org"
 CORRECTION_TEXT = "no, use http not https"
+OTHER_REQUEST = "count the words on example.org"
 EXPLANATION = "Use http, not https"
 ORIGINAL_SOURCE = (
     "from probos.types import IntentResult\n"
@@ -1204,7 +1286,7 @@ class TestTheDetector:
 
 
 class TestTheManager:
-    """The record a correction names, what is stored, and the retry flag."""
+    """The record a correction names, what is stored, and the retry guard."""
 
     def test_a_skill_record_is_found_by_its_intent_not_its_agent_type(self):
         fetch, count, agent = _skill_record("fetch_page"), _skill_record("count_words"), _agent_record()
@@ -1254,6 +1336,63 @@ class TestTheManager:
         assert seen == [True]
         assert manager.retrying_correction is False
         assert (result.success, result.retry_result) == (True, {"error": "retry failed"})
+
+    @pytest.mark.parametrize("how", ["returns", "raises", "cancelled"])
+    async def test_overlapping_retries_keep_correction_checks_suspended_until_the_last_one_ends(self, how):
+        # Round 2, R2-F1: the first of two overlapping retries to end must not lift the guard for the other.
+        texts = ("first corrected request", "second corrected request")
+        entered = {text: asyncio.Event() for text in texts}
+        release = {text: asyncio.Event() for text in texts}
+
+        async def retry(text: str, on_event: Any = None) -> dict:
+            entered[text].set()
+            await release[text].wait()
+            if text == texts[1]:
+                return await rt.process_natural_language(text, on_event=on_event)
+            if how == "raises":
+                raise RuntimeError("retry failed")
+            return {"node_count": 1, "completed_count": 1}
+
+        detect = AsyncMock(return_value=None)
+        manager = _manager(attach=AsyncMock(), retry=AsyncMock(side_effect=retry))
+        rt = _bare_runtime(detect=detect, manager=manager, pipeline=_pipeline(), patcher=SimpleNamespace(patch=AsyncMock()))
+
+        manager._last_execution_text = texts[0]  # as the first correction's caller sets it
+        first = asyncio.create_task(manager.apply_correction(_signal(), _patch(), _skill_record()))
+        await entered[texts[0]].wait()
+        manager._last_execution_text = texts[1]  # as the second correction's caller sets it
+        second = asyncio.create_task(manager.apply_correction(_signal(), _patch(), _skill_record()))
+        await entered[texts[1]].wait()
+        assert manager.retrying_correction is True
+
+        if how == "cancelled":
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            release[texts[0]].set()
+            await first
+        assert manager.retrying_correction is True  # the second retry still runs
+
+        release[texts[1]].set()
+        result = await second
+
+        detect.assert_not_awaited()  # the second retry passed the runtime's correction check unchecked
+        assert manager.retrying_correction is False
+        assert (result.success, result.retried) == (True, True)
+
+    async def test_a_correction_retries_the_request_set_before_it_when_another_is_set_during_its_attach(self):
+        async def attach(skill: Any, *, target_agent_type: str) -> None:
+            manager._last_execution_text = OTHER_REQUEST  # a second correction's caller, while this attach awaits
+
+        retry = AsyncMock(return_value={"node_count": 1, "completed_count": 1})
+        manager = _manager(attach=attach, retry=retry)
+        manager._last_execution_text = PREVIOUS_REQUEST  # as the runtime and /correct set it
+
+        result = await manager.apply_correction(_signal(), _patch(), _skill_record())
+
+        assert (result.success, result.retried) == (True, True)
+        retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
 
 
 class TestTheRuntimeApproval:
@@ -1345,6 +1484,27 @@ class TestTheRuntimeApproval:
             await rt.process_natural_language(CORRECTION_TEXT)
 
         patcher.patch.assert_awaited_once()
+
+    async def test_a_refused_correction_does_not_restore_over_a_request_that_ran_during_its_detection(self):
+        record = _skill_record()
+        pipeline = _pipeline(record)
+        patcher = SimpleNamespace(patch=AsyncMock())
+
+        async def detect(*, user_text: str, **_kwargs: Any) -> CorrectionSignal | None:
+            if user_text != CORRECTION_TEXT:
+                return None
+            # Another request starts and runs while this detection waits on the model (round 2).
+            with pytest.raises(_PastTheCorrectionCheck):
+                await rt.process_natural_language(OTHER_REQUEST)
+            return _signal()
+
+        rt = _bare_runtime(detect=detect, manager=_manager(pipeline), pipeline=pipeline, patcher=patcher)
+
+        reply = await rt.process_natural_language(CORRECTION_TEXT)
+
+        patcher.patch.assert_not_awaited()
+        assert reply["self_mod"] == {"status": APPROVAL_UNAVAILABLE, "error": CORRECTION_APPROVAL_UNAVAILABLE_DETAIL}
+        assert rt._last_execution_text == OTHER_REQUEST
 
 
 class TestTheUnattendedConsumers:
@@ -1446,6 +1606,27 @@ class TestTheShellCorrection:
         assert [request.tier for request in model.requests] == ["fast", "standard"]
         assert "Execution success: yes" in model.requests[0].prompt  # the shell's execution, not the manager's copy
         retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
+
+    async def test_a_shell_correction_patches_and_retries_its_own_request_when_another_runs_during_detection(self):
+        retry = AsyncMock(return_value={"node_count": 1, "completed_count": 1})
+        manager = _manager(_pipeline(_skill_record()), attach=AsyncMock(), retry=retry)
+        patcher = SimpleNamespace(patch=AsyncMock(return_value=_patch()))
+
+        async def detect(**_kwargs: Any) -> CorrectionSignal:
+            host._last_execution_text = OTHER_REQUEST  # another request starts while the detector waits on the model
+            return _signal()
+
+        host = SimpleNamespace(
+            _last_execution={"dag": _dag()}, _last_execution_text=PREVIOUS_REQUEST,
+            _correction_detector=SimpleNamespace(detect=detect), _agent_patcher=patcher, self_mod_manager=manager,
+        )
+        console = Console(file=StringIO(), width=200)
+
+        await commands_plan.cmd_correct(host, console, "use http, not https")
+
+        assert patcher.patch.await_args.args[2] == PREVIOUS_REQUEST
+        retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
+        assert "Retry successful — 1/1 tasks completed" in console.file.getvalue()
 ```
 
 **P-T-9** (`tests/fixtures/runtime_factory.py`): the new module receives fast teardown through the `runtime` fixture it imports (round 1, G1).
@@ -1498,9 +1679,9 @@ REPLACE:
 **BF-1036 (2026-12-09), #2010, slice 2 -- a correction of a designed skill reaches the skill agent, and a correction the runtime finds on its own asks for approval first, as a design does.**
 - **Reach.** Four defects stopped every correction. The correction detector and the agent patcher read the model's `LLMResponse` as a string, so every live detection returned None. The interactive shell never recorded the request its last execution ran, which `/correct` needs. A skill record was looked up by an agent type the detector cannot name. `AgentPatcher` checked a skill with `CodeValidator`, which needs a `BaseAgent` subclass. Now both read `LLMResponse.content` (an error reply is a failed patch), the shell records the request text, a skill record is found by its intent, and the patcher checks a skill with the `SkillValidator` startup builds; with none wired it refuses. The patcher writes a skill's temporary module as UTF-8 (the locale encoding, cp1252 on Windows, broke a skill with non-ASCII text), and the detector is told whether the execution it is shown succeeded (it read the manager's copy, synced only when a correction is applied, so it said "no" after a success).
 - **Approval.** A correction the runtime detects on its own passes `SelfModificationPipeline.approve_correction` after the detector classifies it and before the patch-generation model call, for every strategy. With `require_user_approval` on and no callback it is refused with BF-877's `approval_unavailable` marker; a declined or failing callback refuses it with a new `correction_declined` marker. `approval_refusal` reads both, so a scheduled task, cron trigger or persistent task records the request as not run and a refused DAG resume keeps its checkpoint. A declined design still reads as run to them, as before (#2116 AE1). `/correct` is the Captain's explicit approval. This closes #2116 Y1 (an agent correction hot-swapped without approval), which the detector fix would otherwise have made reachable.
-- **Retry.** The runtime's correction retries the previous request (it retried the correction text) and does not look for a correction during that retry. `/correct` reports the retry from `node_count`/`completed_count`; every retry read as failed before.
+- **Retry.** The runtime's correction retries the previous request (it retried the correction text) and does not look for a correction while any correction's retry runs (a count of running retries: a flag was lowered by the first of two overlapping retries to end). Each correction patches and retries the request its caller saw before its first await, so a request that runs meanwhile cannot take its place, and a refused correction restores the previous request's text only if no other request wrote its own meanwhile. `/correct` reports the retry from `node_count`/`completed_count`; every retry read as failed before.
 - **Store.** `apply_correction` writes no `agents/` record and no Oracle `agent` record for a skill; its attach stored it under `skills/`.
-- **Guard.** `tests/test_bf1036_s2_skill_correction_reachable.py` (19 tests, 21 cases; one drives a declined correction through the real task scheduler and DAG resume). The module joins the fast-teardown pinned set (`tests/fixtures/runtime_factory.py`). The fakes in `tests/test_agent_patcher.py` and `tests/test_correction_detector.py` now return `LLMResponse`. Live check: the Captain's, on a scratch data directory. Contract `prompts/bf-1036-s2-skill-correction-validator-approval.md`.
+- **Guard.** `tests/test_bf1036_s2_skill_correction_reachable.py` (23 tests, 27 cases; one drives a declined correction through the real task scheduler and DAG resume, four drive overlapping requests). The module joins the fast-teardown pinned set (`tests/fixtures/runtime_factory.py`). The fakes in `tests/test_agent_patcher.py` and `tests/test_correction_detector.py` now return `LLMResponse`. Live check: the Captain's, on a scratch data directory. Contract `prompts/bf-1036-s2-skill-correction-validator-approval.md`.
 ```
 
 **P-TR-2** (`DECISIONS.md`): directly under the Era V heading. The SEARCH is the ASCII part of the heading (once).
@@ -1519,7 +1700,7 @@ Civilization (Phases 31-36)
 - **Validator by strategy.** `AgentPatcher(..., skill_validator=)`. A skill is checked with `SkillValidator.validate(source, intent_name)`; with none wired it is refused. Startup passes the `SkillValidator` it builds and the pipeline's public `validator`/`sandbox`.
 - **A skill is found by its intent.** Skills share the agent type they attach to, so matching a skill by type could patch the wrong skill. The detector names the intent it saw run.
 - **No agent record for a skill.** `store_agent` and the Oracle `agent` write run for agents only; a skill's attach stores it.
-- **Retry.** The previous request is detected against, patched against and retried. `retrying_correction` suspends detection during the retry, so a retry is never taken for another correction. Limit: a request arriving during another's retry is not checked for a correction.
+- **Retry.** The previous request is detected against, patched against and retried. `retrying_correction` counts the retries running and suspends detection while any runs, so a retry is never taken for another correction; a flag was lowered by the first of two overlapping retries to end. Each correction reads the request it refers to before its first await (the runtime, `/correct`, `apply_correction`), so a request that runs meanwhile cannot take its place, and a refused correction restores the previous request's text only while the text is still its own. Rejected: a `contextvars` guard (it would also check a request that arrives during another's retry, which changes who is checked). Limit: a request arriving while any retry runs is not checked for a correction.
 - **Shell text.** The renderer records the request text with the execution, in its existing AD-34 style. Rejected: detection on the renderer path (`/correct` is the shell's correction path).
 - **Detector's success value.** `was_last_execution_successful(execution)` judges the execution the detector is shown; the manager's copy is synced only when a correction is applied. The design-flow callers keep the manager's copy (#2116 AE2).
 - **UTF-8 temporary module** for a patched skill, as the design path and the sandbox write theirs.
@@ -1539,7 +1720,7 @@ Civilization (Phases 31-36)
 | T7 | `TestTheManager::test_a_skill_record_is_found_by_its_intent_not_its_agent_type` | FAILS: `TypeError` (no `intent_name`) |
 | T8 | `TestTheManager::test_a_skill_correction_writes_no_agent_record` | FAILS: `store_agent` awaited |
 | T9 | `TestTheManager::test_an_agent_correction_still_writes_its_agent_record` | passes; the control |
-| T10 | `TestTheManager::test_the_retry_runs_with_correction_checks_suspended` | FAILS: the flag is never seen raised (`seen` is `[]`, not `[True]`: the base manager has no `retrying_correction`) |
+| T10 | `TestTheManager::test_the_retry_runs_with_correction_checks_suspended` | FAILS: the guard is never seen raised (`seen` is `[]`, not `[True]`: the base manager has no `retrying_correction`) |
 | T11 | `TestTheRuntimeApproval::test_with_approval_required_and_no_callback_a_detected_correction_is_refused` [skill, new_agent] | FAILS: the patch is awaited (the base looks the record up by its agent type and asks no approval). Also fails on the round-1 head: the detector is told `last_execution_success` is False |
 | T12 | `TestTheRuntimeApproval::test_a_declined_correction_is_refused_with_the_declined_marker` [declines, raises] | FAILS: `_PastTheCorrectionCheck` is raised (the base lookup by agent type `fetch_page` finds no skill). Also fails on the round-1 head: no `self_mod` marker |
 | T13 | `TestTheRuntimeApproval::test_an_approved_correction_is_patched_and_retries_the_previous_request_once` | FAILS: as T12 |
@@ -1549,10 +1730,14 @@ Civilization (Phases 31-36)
 | T17 | `TestTheShellCorrection::test_a_shell_correction_of_a_designed_skill_reaches_the_skill_agent_and_the_store` | FAILS: `TypeError` (no `skill_validator` keyword) when the patcher is built. Also fails on the round-1 head: the detector's prompt says `Execution success: no` |
 | T18 | `TestThePatcher::test_a_skill_patch_with_non_ascii_text_is_compiled_from_a_utf8_file` | FAILS: `TypeError` (no `skill_validator` keyword). On the round-1 head it fails on any host: the temporary file is opened with no encoding |
 | T19 | `TestTheUnattendedConsumers::test_a_declined_correction_fails_its_scheduled_task_and_keeps_its_resume_checkpoint` | FAILS: the callback is never asked (as T12). On the round-1 head: the task completes and the checkpoint is deleted |
+| T20 | `TestTheManager::test_overlapping_retries_keep_correction_checks_suspended_until_the_last_one_ends` [returns, raises, cancelled] | FAILS (all three cases): `AttributeError: 'SelfModManager' object has no attribute 'retrying_correction'` on the base source. On the round-1 and round-2 heads `assert False is True`, where the test asks whether the guard is still raised after the first retry ended: it is not, while the second retry still runs |
+| T21 | `TestTheManager::test_a_correction_retries_the_request_set_before_it_when_another_is_set_during_its_attach` | FAILS on the base source, the round-1 head and the round-2 head alike: the retry is awaited with `OTHER_REQUEST` (`Expected: mock('fetch https://example.org', on_event=None)`, `Actual: mock('count the words on example.org', on_event=None)`; all three read the request after the attach) |
+| T22 | `TestTheRuntimeApproval::test_a_refused_correction_does_not_restore_over_a_request_that_ran_during_its_detection` | FAILS on the base source with `_PastTheCorrectionCheck` (as T12: the base runtime does not stop at a correction check). On the round-1 and round-2 heads `_last_execution_text` is `PREVIOUS_REQUEST`, not `OTHER_REQUEST`: the restore put the previous request back over the one that ran |
+| T23 | `TestTheShellCorrection::test_a_shell_correction_patches_and_retries_its_own_request_when_another_runs_during_detection` | FAILS on the base source: `AttributeError: 'NoneType' object has no attribute 'args'` (the patch is never awaited; the base looks the record up by agent type). On the round-1 and round-2 heads the patch's third argument is `OTHER_REQUEST`, not `PREVIOUS_REQUEST` |
 | E1 | `test_agent_patcher.py`, `test_correction_detector.py` with the new fakes | Their patch/detect cases fail on the base source: the fakes now return the real type |
 | E2 | the other files in section 9 | must pass |
 
-19 functions, 21 cases. No clock sleeps and no model calls; two tests boot the standard runtime fixture. Every row is a measured failure, not a reading (2026-12-09, scratch worktree, `-n 0`). On the source with the eight changed modules reverted to main `690250a6`, and the new constants of `self_mod.py` stubbed because the test module cannot be collected without them, 32 of the 70 cases in the four test files fail: 20 of the 21 cases of the new file (T9 passes) and 12 cases of the two changed files (E1). On the round-1 head `bcf509df`, with only `CORRECTION_DECLINED` stubbed, 7 cases fail: T11 (both cases), T12 (both), T17, T18 and T19.
+23 functions, 27 cases. No clock sleeps and no model calls (T20 orders its two retries with `asyncio.Event`s); two tests boot the standard runtime fixture. Every row is a measured failure, not a reading (2026-12-09, scratch worktree, `-n 0`). On the source with the eight changed modules reverted to main `690250a6`, and the new constants of `self_mod.py` stubbed because the test module cannot be collected without them, 38 of the 76 cases in the four test files fail: 26 of the 27 cases of the new file (T9 passes) and 12 cases of the two changed files (E1). On the round-1 head `bcf509df`, with only `CORRECTION_DECLINED` stubbed, 13 cases fail: T11 (both cases), T12 (both), T17, T18, T19 and the six cases of T20 to T23. On the round-2 head `b81b3e25`, the 6 cases of T20 to T23 fail and no other case of the new file.
 
 ## 8. Mutation table
 
@@ -1568,15 +1753,15 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 | M6 | the detector parses `resp` | T6, T17 |
 | M7 | `find_designed_record` matches every record by `agent_type` (the base logic) | T7, T17 |
 | M8 | `if strategy != "skill":` is removed (store and Oracle always run) | T8, T17 |
-| M9 | the `finally:` reset moves into the `try` after the call | T10 |
-| M10 | the `retrying_correction` clause is removed from the runtime condition | T13 |
+| M9 | `finally:` (`self_mod_manager.py`) becomes `else:` (the count is lowered only when the retry returns) | T10, T20[raises], T20[cancelled] |
+| M10 | the `retrying_correction` clause is removed from the runtime condition | T13, T20 |
 | M11 | `self_mod_manager._last_execution_text = previous_text` becomes `= self._last_execution_text` | T13 |
 | M12 | `refusal = (...)` becomes `refusal = None` | T11, T12, T19 |
 | M13 | `approve_correction`'s no-callback branch returns None | T11 |
 | M14 | `approve_correction`'s `except` sets `approved = True` | T12[raises] |
 | M15 | `approve_correction`'s `require_user_approval` early return is deleted | T14 |
 | M16 | the line `"self_mod": {"status": status, "error": detail},` is deleted | T11, T12, T19 |
-| M17 | `self._last_execution_text = previous_text  # nothing ran` is deleted | T11 |
+| M17 | `self._last_execution_text = previous_text  # nothing ran` becomes `pass  # nothing ran` (deleting it would leave the `if` without a body) | T11 |
 | M18 | the detector gets `last_execution_text=text` | T11 |
 | M19 | the renderer's new assignment is deleted | T15 |
 | M20 | `skill_validator=skill_validator` is deleted at startup | T16 |
@@ -1588,8 +1773,14 @@ Each mutant is applied to the post-build source alone, and the focused check is 
 | M26 | `last_execution_success=self.self_mod_manager.was_last_execution_successful(self._last_execution) if self.self_mod_manager else False,` becomes the same line with `was_last_execution_successful()` | T11 |
 | M27 | `last_execution_success=runtime.self_mod_manager.was_last_execution_successful(runtime._last_execution) if runtime.self_mod_manager else False,` becomes the same line with `was_last_execution_successful()` | T17 |
 | M28 | `execution = self._last_execution if execution is None else execution` becomes `execution = self._last_execution` | T11, T17 |
+| M29 | `self._retrying_corrections -= 1` becomes `self._retrying_corrections = 0` (a flag again) | T20 |
+| M30 | `self._retrying_corrections += 1` becomes `self._retrying_corrections = 1` | T20 |
+| M31 | `original_text = self._last_execution_text` (`self_mod_manager.py`) is deleted, and `retried = False` becomes `retried = False; original_text = self._last_execution_text` (the read after the attach, as at the base) | T21 |
+| M32 | `if self._last_execution_text is text:` becomes `if True:` | T22 |
+| M33 | `record, correction, last_text or args,` becomes `record, correction, runtime._last_execution_text or args,` | T23 |
+| M34 | `runtime.self_mod_manager._last_execution_text = last_text` becomes `runtime.self_mod_manager._last_execution_text = runtime._last_execution_text` | T23 |
 
-Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result carries a negative count; production counts are lengths.
+Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result carries a negative count; production counts are lengths. Not mutated either: the restore's `is` (an `==` differs only when a concurrent request passes this very string object, which is the same text).
 
 ## 9. Focused check and process facts
 
@@ -1611,14 +1802,14 @@ Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result ca
 ## 10. Review properties (for the Diff Reviewer)
 
 1. For any record whose `strategy` is `skill`, `AgentPatcher.patch` never calls `CodeValidator.validate`. It calls `SkillValidator.validate(source, record.intent_name)` exactly once, or returns failure when none is wired. Other strategies keep `CodeValidator` and the sandbox.
-2. `AgentPatcher.patch` and `CorrectionDetector.detect` read only `LLMResponse.content`. An `LLMResponse.error` gives a failed `PatchResult`.
+2. `CorrectionDetector.detect` reads only `LLMResponse.content`. `AgentPatcher.patch` reads its `content` and its `error`; an `error` gives a failed `PatchResult`. Neither passes the `LLMResponse` itself where text is expected.
 3. In `process_natural_language`, no `AgentPatcher.patch` call happens for a detected correction unless `approve_correction` returned None. With no pipeline it refuses.
 4. `approve_correction` matches `handle_unhandled_intent`'s gate (`self_mod.py:197-240`):
    - not required → None;
    - no callback → `APPROVAL_UNAVAILABLE` and a WARNING;
    - callback raises or declines → `CORRECTION_DECLINED` (the design's record says `rejected_by_user`; the gate's rule, decline or raise means not approved, is the same).
-5. Every refusal reply carries `self_mod = {"status", "error"}`: `APPROVAL_UNAVAILABLE` when no callback is wired, `CORRECTION_DECLINED` when the callback declined or raised. In every refusal, `approval_refusal` and `extract_response_text` return the refusal text, and `_last_execution_text` is restored. `approval_refusal` still returns None for a declined design (`rejected_by_user`).
-6. While `apply_correction`'s retry runs, `retrying_correction` is True, and False after it on every path. The runtime does not call the detector then.
+5. Every refusal reply carries `self_mod = {"status", "error"}`: `APPROVAL_UNAVAILABLE` when no callback is wired, `CORRECTION_DECLINED` when the callback declined or raised. In every refusal, `approval_refusal` and `extract_response_text` return the refusal text, and `_last_execution_text` is restored to the previous request unless another request has written its own since (`is text`). `approval_refusal` still returns None for a declined design (`rejected_by_user`).
+6. While any `apply_correction` retry runs, `retrying_correction` is True; it turns False only when the last running retry ends. The count of running retries is raised once, as the last statement before each retry's `try`, and lowered once in its `finally`, so no path (return, raise, cancellation) leaves it raised or takes it below zero. The runtime does not call the detector while it is True.
 7. `find_designed_record` never returns a skill record unless `intent_name` equals the record's intent. Agent records match by type, as before.
 8. For a skill record, `apply_correction` calls neither `store_agent` nor the Oracle `agent` write. For other strategies both run as before.
 9. `/correct` asks no approval. It reports success only when the retry has no `error`, `node_count > 0` and `completed_count == node_count`.
@@ -1626,6 +1817,7 @@ Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result ca
 11. `AgentPatcher._patch_skill` opens its temporary module with `encoding="utf-8"`.
 12. The runtime's and `/correct`'s detection calls pass `was_last_execution_successful` the execution they give the detector. Its other callers are unchanged.
 13. `tests/test_bf1036_s2_skill_correction_reachable.py` is in both pinned fast-teardown lists, and no test body in it reads what `stop()` leaves behind.
+14. Each correction patches and retries the request its caller saw before its first await: the runtime's `previous_text`, `/correct`'s `last_text`, and `apply_correction` reads the manager's text before its first await. No read of `_last_execution_text` in these three follows an `await` of the same function.
 
 ## 11. What This Does NOT Change
 
@@ -1638,17 +1830,18 @@ Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result ca
 - **A declined design** (`rejected_by_user`) still reads as completed work to the task scheduler, cron and persistent tasks, as at the base; the consumers' BF-877 WARNINGs say "a design it needs" for a correction refusal too (#2116 AE1, P2, ordinary in an attended process).
 - **Design-flow readers of the manager's execution copy** (the design path of `process_natural_language`, `routers/chat.py:1537`, `nl_gap_triage.py:58`) see None until a correction is applied, so designs get no AD-235 execution context until then and a stale copy of the correction's execution after it (#2116 AE2, P3, ordinary).
 - **`approval_refusal`'s empty-error fallback** returns the design's text for either correction status; only an injected reply has an empty error.
+- **Overlapping requests in main's model** (#2116 AE3, recorded, not changed here): (a) a request's text is written when it starts and its execution when it ends (`runtime.py:5932`, `:6346`), so a correction that starts while another request still runs can be shown one request's text with another's DAG, and two corrections refused while they overlap can leave the first one's text, which never ran, as the last request (each restores the text it saw at its start; the restore is skipped when another request wrote since) (P3; a correction sent while another request runs); (b) two corrections of one record at once can finish their attach, store and record update out of order, since `apply_correction` holds no per-record lock (P3; two corrections of the same agent or skill at once); (c) the console approval callback is not serialized, so with two prompts pending an answer can reach the other prompt (`approval_callbacks.py:94-110`; designs share it; P3; only the console-only shell, `__main__.py:838`, wires it, with a background request). The manager's execution copy, synced after the callers' awaits (`runtime.py:6036`, `commands_plan.py:298`), is read by no correction code, only by the design flows (#2116 AE2).
 
 ## 12. Tracking
 
 - `PROGRESS.md` (P-TR-1) and `DECISIONS.md` (P-TR-2). The ledger pair is regenerated after them. No roadmap row.
-- On merge, tick #2116 Y1. Record the AA3 update and the limits of section 11 on #2116, with AE1 and AE2 filed as #2116 Part AE items. #2010 closes after the live check.
+- On merge, tick #2116 Y1. Record the AA3 update and the limits of section 11 on #2116, with AE1, AE2 and AE3 filed as #2116 Part AE items. #2010 closes after the live check.
 
 ## 13. Acceptance Criteria
 
 1. Section 6 is applied as written; the oracle's files match it byte for byte.
-2. The focused check passes. T1-T8 and T10-T19 fail on the base source; T11, T12, T17, T18 and T19 also fail on the round-1 head `bcf509df` (measured, section 7).
-3. M1-M28 are each killed by the tests named in section 8.
+2. The focused check passes. T1-T8 and T10-T23 fail on the base source; T11, T12, T17, T18 and T19 also fail on the round-1 head `bcf509df`, and T20 (all three cases), T21, T22 and T23 on the round-2 head `b81b3e25` (measured, section 7).
+3. M1-M34 are each killed by the tests named in section 8.
 4. Registry and architecture counts are equal before and after.
 5. One broad gate with a receipt (the orchestrator's).
 6. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -1709,7 +1902,7 @@ Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result ca
   - HOLDS: yes.
 - **A4. CLAIM:** designed records are not restored at warm boot.
   - RUN: Grep `DesignedAgentRecord\(` over `src/probos`.
-  - FOUND: `cognitive/self_mod.py` only (13 sites).
+  - FOUND: `cognitive/self_mod.py` only (14 sites; `git grep -n -F 'DesignedAgentRecord(' 690250a6 -- src/probos`, also 14 at the round-2 head).
   - HOLDS: yes.
 - **A5. CLAIM:** only two test files build the detector or the patcher, and their fakes return `str`.
   - RUN: Grep `AgentPatcher\(|CorrectionDetector\(` over `tests/` (count).
@@ -1748,6 +1941,10 @@ Not mutated: `total > 0` in `/correct` (round 1, F6). Only an injected result ca
   - RUN: Grep `was_last_execution_successful` over `*.py`.
   - FOUND: `test_correction_runtime.py:578` (`MagicMock`, any arguments); `test_ad1194_unified_capability_triage.py:1506` (`lambda: ok`, served to `nl_gap_triage.successful_execution_context`, unchanged).
   - HOLDS: yes.
+- **A14. CLAIM (round 2, head `b81b3e25`):** the correction path's shared request state is written and read only where D4, D7 and section 11 say.
+  - RUN: Grep `_last_execution_text|_last_execution\b|retrying_correction` over `src/probos`; Grep `apply_correction\(` over `src/probos` and `tests/`; Grep `_user_approval_fn` over `src/probos`.
+  - FOUND: the runtime's text written at `runtime.py:5932` (request start), `:6014` (the refusal restore), `:6448` (`execute_proposal`), `renderer.py:526`; the manager's text and execution written only at `runtime.py:6036-6037` and `commands_plan.py:298-299`, each just before `apply_correction`, whose only callers are `runtime.py:6038` and `commands_plan.py:300` (tests set the field before the call); read in `apply_correction` at `self_mod_manager.py:160`, after the attach await (`:107`/`:111`) and, for an agent, the store (`:140`, `:148`); `/correct` re-reads the runtime's text after its detect and patch awaits (`commands_plan.py:282`, `:299`); the guard written at `self_mod_manager.py:90`, `:162`, `:171` and read at `runtime.py:5982`; the approval callback awaited at `self_mod.py:243` (design) and `:730` (`approve_correction`), wired only by `shell.py:158` when `self_mod_console_approval` (`__main__.py:838`).
+  - HOLDS: yes; each is fixed here (D4, D7) or recorded (section 11: AE2, AE3).
 
 ## 16. Check again at build time
 
@@ -1795,7 +1992,8 @@ Run it on a scratch data directory, never the vessel's. Stop the vessel first: t
 - **Internal:** AD-229/230/232 (detector, patcher, detection before decomposition), BF-877 (the approval-unavailable refusal and its consumers), AD-1194 (`pre_approved`), slice 1 of this issue.
 - **Blind spots:**
   - **Typed clients.** `llm_client: Any` let both misreads pass type checking. Considered and deferred: typing these parameters as `BaseLLMClient`, or scanning for other callers that treat `LLMResponse` as `str` (for #2116).
-  - **Console prompt under a spinner.** A process with a console callback and HXI chat could prompt at the console mid-request. `user_self_mod_approval` does not stop the renderer's spinner (`approval_callbacks.py:94-110`). This is the same for designs.
-  - **The retry-window guard.** A request arriving during another request's retry is not checked for a correction (D7).
+  - **Console prompt under a spinner.** The only process with a console callback is the console-only shell (`__main__.py:838`; `serve` wires none, `:1086`). A background request there (a scheduled task or cron) could prompt at the console mid-request, and `user_self_mod_approval` does not stop the renderer's spinner (`approval_callbacks.py:94-110`); two prompts at once are #2116 AE3 (c). This is the same for designs.
+  - **The retry-window guard.** A request arriving while any correction's retry runs is not checked for a correction (D7).
+  - **Overlapping requests (round 2).** A shared flag, a read of the request after an await and an unconditional restore each let one request's run change another's correction. The request is now read before the first await, the guard counts, and the restore checks identity (D4, D7); the limits of main's model are #2116 AE3.
   - **Refusal kinds × consumers (round 1).** The marker was first attached to one refusal kind only; a declined correction read as completed work. Each refusal kind now has a status `approval_refusal` reads, and T19 crosses one into the real consumers. A declined design is the same gap at the base (#2116 AE1).
   - **Locale encoding.** A temporary module written in the locale encoding breaks a non-ASCII skill on Windows (D13).
