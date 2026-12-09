@@ -1285,9 +1285,9 @@ class ProactiveCognitiveLoop:
                 if tid in self._notified_dm_threads:
                     continue
 
-                # BF-1048 (#2119): the notice is from the unread post's author (the thread's last post, or the thread
-                # when it has none). dm["author_id"] is the thread's author, which is this agent when it opened the
-                # thread itself.
+                # BF-1048 (#2119): the notice is from the unread post's author (the thread's last post that is not a
+                # System notice, or the thread when it has none). dm["author_id"] is the thread's author, which is this
+                # agent when it opened the thread itself.
                 unread_author_id = dm["last_author_id"]
                 unread_author_callsign = dm["last_author_callsign"]
 
@@ -1297,8 +1297,10 @@ class ProactiveCognitiveLoop:
                 # and BF-244 ontology callsign sync. If a future AD introduces a
                 # canonical captain DID or `is_captain(rt, author_id)` helper,
                 # this check should switch to identity-based.
+                # BF-1048 (#2119): or by the author id the router treats as the Captain's (ward_room_router.py
+                # route_event), so a Captain post with no callsign, as an API client can post, is exempt as well.
                 author_callsign = (unread_author_callsign or "").strip().lower()
-                if author_callsign != "captain":
+                if author_callsign != "captain" and unread_author_id != "captain":
                     wr_config = getattr(
                         getattr(rt, 'config', None), 'ward_room', None,
                     )
