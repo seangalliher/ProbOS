@@ -436,6 +436,8 @@ class ThreadManager:
         author_callsign: str = "",
         thread_mode: str = "discuss",
         max_responders: int = 0,
+        *,
+        grounding: str = "",
     ) -> WardRoomThread:
         """Create thread in channel and return it once its commit completed.
 
@@ -470,10 +472,12 @@ class ThreadManager:
 
         # AD-529: Content firewall scan (after restriction check, before INSERT)
         if self._content_firewall:
-            # Thread context for new threads = title only
+            # Thread context for new threads = the title and the ids the author's own found lookups returned
+            # (BF-1020 S2, ``LookupGrounding``); "" leaves the title alone.
             _thread_ctx = title or ""
             _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body, thread_context=_thread_ctx,
+                author_id=author_id, body=body,
+                thread_context=" ".join(part for part in (_thread_ctx, grounding) if part),
             )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"

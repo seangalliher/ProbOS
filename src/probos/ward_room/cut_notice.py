@@ -4,6 +4,11 @@ The proactive context (``proactive.py``) shows each Ward Room channel item up to
 characters, and each of the agent's own recent posts up to :data:`SELF_POST_PREVIEW_CHARS` characters as a preview.
 An item shown shorter than its whole text carries one notice: the characters shown and the whole length.
 
+BF-1020 S4: the notification thread context (``ward_room_router.py``) shows a thread's last replies after one line
+that counts the replies before them (:func:`earlier_replies_notice`). That line also names no id and no reader: the
+context reaches the one-shot reply path, which offers no lookup, and ``ward_room_lookup`` lists only a thread's
+last replies.
+
 A notice names no id; a channel item already starts with its ``[1a2b3c4d]`` mark. An id in the notice would be a
 citation two gates check: the content firewall flags ``thread <hex>`` that the thread does not hold
 (``ward_room/content_firewall.py``), and BF-922's output gate suppresses an output that cites an id COMPOSE was not
@@ -12,13 +17,15 @@ run of six or more hex characters.
 
 The counts are stated by ``snippet_cut_text`` (``knowledge/records_store.py``, BF-1015 S2), imported, so Ship's
 Records and the Ward Room state them in one form. The clause "the rest is not shown here" is the one BF-1015's
-notebook read-back notice ends with (``proactive._READ_BACK_REST``). The notice names no reader: ``ward_room_lookup``
-(``ward_room/lookup.py``) shows a post up to ``MAX_BODY_CHARS`` (400) characters, fewer than this context shows.
+notebook read-back notice ends with (``proactive._READ_BACK_REST``). The notice names no reader, because it also
+reaches the one-shot proactive think, which offers none. BF-1020 S2: ``ward_room_lookup`` (``ward_room/lookup.py``)
+reads a post whole in sections, and the chain's activity section, whose ANALYZE step offers that lookup, ends with
+:data:`READER_LINE` when an item in it is cut (:func:`reader_line`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from probos.knowledge.records_store import snippet_cut_text
@@ -32,6 +39,17 @@ _MARK_CHARS = 8
 
 _ACTIVITY_CUT = "[cut: {counts} of this {kind}; the rest is not shown here.]"
 _PREVIEW_CUT = "[preview: {counts} of your post; the rest is not shown here.]"
+#: BF-1020 S2: how an activity item's notice line starts inside the item's text (it always follows a newline).
+_NOTICE_LINE_START = "\n[cut: "
+#: BF-1020 S2: the chain's activity section ends with this line when an item in it is cut. It names no id.
+READER_LINE = (
+    "(An item that ends with [cut: ...] can be read whole with ward_room_lookup: give its post: id as "
+    "ward_room_lookup_ref.)"
+)
+
+
+#: BF-1020 S4: the line before the replies the notification thread context shows, when earlier replies are left out.
+_EARLIER_REPLIES = "[replies: the last {shown} of {total} are shown; {earlier} earlier {noun} not shown here.]"
 
 
 def _mark(item: Mapping[str, Any]) -> str:
@@ -62,6 +80,20 @@ def preview_cut_notice(shown: str, total: object) -> str:
     """
     counts = _counts(shown, total)
     return _PREVIEW_CUT.format(counts=counts) if counts else ""
+
+
+def earlier_replies_notice(shown: int, total: int) -> str:
+    """BF-1020 S4 (#1931): the line before the last ``shown`` of a thread's ``total`` replies in the notification context.
+
+    "" when no reply comes before them: ``total`` at or below ``shown``, ``shown`` below 1, or either count not an
+    int (a bool is not one). The counts are written with ``{:,}``, as the S1 notice writes them, so the line holds no
+    run of more than three digits; it names no id and no reader.
+    """
+    if type(shown) is not int or type(total) is not int or shown < 1 or total <= shown:
+        return ""
+    earlier = total - shown
+    noun = "reply is" if earlier == 1 else "replies are"
+    return _EARLIER_REPLIES.format(shown=f"{shown:,}", total=f"{total:,}", earlier=f"{earlier:,}", noun=noun)
 
 
 def _whole_chars(item: Mapping[str, Any], title: str, body: str) -> int | None:
@@ -102,3 +134,13 @@ def activity_text(item: Mapping[str, Any]) -> str:
         return head + shown
     kind = "thread" if item.get("type") == "thread" else "post"
     return f"{head}{shown}\n" + _ACTIVITY_CUT.format(counts=counts, kind=kind)
+
+
+def reader_line(bodies: Iterable[object]) -> str:
+    """BF-1020 S2 (#1931): :data:`READER_LINE` when one of ``bodies`` holds a cut notice line, else "".
+
+    A body is an activity item's text as :func:`activity_text` builds it, where a notice is always its own line. A
+    body that is not a str holds none. A body that quotes a notice line also counts: the line says only what the
+    lookup does for an item that ends with a notice, so it holds wherever it is shown.
+    """
+    return READER_LINE if any(type(body) is str and _NOTICE_LINE_START in body for body in bodies) else ""

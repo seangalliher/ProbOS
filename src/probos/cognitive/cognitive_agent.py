@@ -6021,14 +6021,18 @@ class CognitiveAgent(BaseAgent):
         from probos.cognitive.sub_task import SubTaskChain, SubTaskSpec, SubTaskType
 
         ref = ""
+        offset: object = None
         for r in reversed(triage_results):
             if r.sub_task_type == SubTaskType.ANALYZE and r.success and r.result:
                 raw_ref = r.result.get("ward_room_lookup_ref")
                 ref = raw_ref.strip() if isinstance(raw_ref, str) else ""
+                # BF-1020 S2 (#1931): the section asked for, from the same ANALYZE result; the lookup parses it.
+                offset = r.result.get("ward_room_lookup_offset")
                 break
         if not ref:
             return
         observation["ward_room_lookup_ref"] = ref
+        observation["ward_room_lookup_offset"] = offset
         observation["_ward_room_lookup_fired"] = True
         if self._sub_task_executor is None:
             return
@@ -9944,6 +9948,12 @@ class CognitiveAgent(BaseAgent):
                 f"  - {prefix}{ids}{score_str} {a.get('author', '?')}{channel}: "
                 f"{a.get('body', '?')}"
             )
+        # BF-1020 S2 (#1931): when an item here is cut, one line names the read that shows it whole.
+        from probos.ward_room.cut_notice import reader_line  # at use, as sub_tasks/query.py imports the lookup
+
+        line = reader_line(item.get("body") for item in wr_activity)
+        if line:
+            wr_lines.append(line)
         return "\n".join(wr_lines)
 
     def _sensorium_situation_recent_alerts(self, observation: dict) -> str | None:

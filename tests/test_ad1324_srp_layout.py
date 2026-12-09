@@ -37,7 +37,11 @@ MAX_LINES = 500
 # AD-1378 S1 H4 (#1935) re-added the EventType srp-size row: two hearing events took the span from 500 to 504; the
 # architecture checker requires the row and its pin to follow in the same commit. The pin before H4 was
 # 02ec8781458e100a185f9fc86f13ec4c3f61c8c92ba19d7745053ead2e6379c3.
-ARCHITECTURE_BASELINE_SHA256 = "200a0198ed357a207c5ad3161cb6b67f01d760a464c1886110cb6e84aec0c7e9"
+# BF-1020 S2 (#1931) added the lines trigger to the WardRoomService srp-size row: its class body is 500 lines and
+# the lookup grounding wiring takes it to 507 (the trigger is more than 500); the architecture checker requires the
+# row and its pin to follow in the same commit. The pin before BF-1020 S2 was
+# 200a0198ed357a207c5ad3161cb6b67f01d760a464c1886110cb6e84aec0c7e9.
+ARCHITECTURE_BASELINE_SHA256 = "a315e2f411ea4f03b978bb1d651292df2e945db9fbb498616cec9a0891ee69ef"
 
 TARGETS = [
     ("swe_harness/agentic_loop.py", "AgenticLoop", 13),

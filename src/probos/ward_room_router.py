@@ -34,6 +34,37 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: BF-1020 S4 (#1931): the notification thread context shows this many of a thread's latest replies.
+_CONTEXT_REPLIES = 5
+
+
+def _reply_time(post: Any) -> float:
+    """BF-1020 S4: a reply's ``created_at`` when it is an int or a float (a bool is neither), else 0.0."""
+    value = post.get("created_at") if isinstance(post, dict) else getattr(post, "created_at", None)
+    return float(value) if type(value) in (int, float) else 0.0
+
+
+def _replies_in_order(posts: object) -> list[Any]:
+    """BF-1020 S4 (#1931): every reply in ``get_thread``'s post tree, oldest first.
+
+    ``get_thread`` lists a reply made to a post under that post's ``children``, not at the top level, so the top
+    level alone leaves such replies out (the HXI's reply button sends a ``parent_id``). The walk takes each
+    top-level post and then its children, depth first; a stable sort by ``_reply_time`` then puts the replies in
+    the order they were written, and replies with the same time keep the walk's order. A ``posts`` value that is
+    not a list or tuple holds no replies, and a ``children`` value that is not one adds none.
+    """
+    if not isinstance(posts, (list, tuple)):
+        return []
+    walked: list[Any] = []
+    stack = list(reversed(posts))
+    while stack:
+        post = stack.pop()
+        walked.append(post)
+        children = post.get("children") if isinstance(post, dict) else getattr(post, "children", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(reversed(children))
+    return sorted(walked, key=_reply_time)
+
 
 class WardRoomRouter:
     """Routes Ward Room events to crew agents via intents."""
@@ -545,8 +576,23 @@ class WardRoomRouter:
                 title = title or (thread_obj.get("title", "") if isinstance(thread_obj, dict) else getattr(thread_obj, "title", ""))
                 body = thread_obj.get("body", "") if isinstance(thread_obj, dict) else getattr(thread_obj, "body", "")
                 thread_context = f"Thread: {title}\n{body}"
-                # Include recent posts (last 5) for context
-                recent_posts = posts[-5:] if len(posts) > 5 else posts
+                # BF-1020 S4 (#1931): every reply, a reply made to a post included, oldest first. The last
+                # _CONTEXT_REPLIES are shown, after one line that counts the replies before them.
+                from probos.ward_room.cut_notice import earlier_replies_notice  # at use, as cognitive_agent.py imports it
+
+                replies = _replies_in_order(posts)
+                recent_posts = replies[-_CONTEXT_REPLIES:]
+                stored = thread_detail.get("total_post_count")
+                total = stored if type(stored) is int and stored >= len(replies) else len(replies)
+                notice = earlier_replies_notice(len(recent_posts), total)
+                if notice:
+                    thread_context += "\n" + notice
+                    # Logged while the context is built, before BF-201's cap and the recipient checks: it says what
+                    # the context holds, not that anyone received it.
+                    logger.info(
+                        "BF-1020 S4: notification context for thread %s prepared with the last %d of %d replies",
+                        thread_id[:8], len(recent_posts), total,
+                    )
                 for p in recent_posts:
                     p_id = p.get("id", "") if isinstance(p, dict) else getattr(p, "id", "")
                     p_callsign = p.get("author_callsign", "") if isinstance(p, dict) else getattr(p, "author_callsign", "")
