@@ -684,6 +684,10 @@ class WardRoomRouter:
         # Phase 1: Pre-filter eligible agents and build intents
         # ---------------------------------------------------------------
         eligible: list[tuple[str, IntentMessage]] = []
+        # AD-1393 S1b (#1973): the post that set this routing off, carried to each notice as ``trigger_post_id`` ("" for
+        # a new thread, whose id is the trigger). Not as ``post_id``: the agent's reply reads that key as the post it
+        # nests under (ward_room_pipeline.py), and nesting does not change here.
+        trigger_post_id = data.get("post_id") or ""
 
         for agent_id in target_agent_ids:
             # BF-156/157: @mentioned agents and DM recipients bypass cooldown/caps.
@@ -757,6 +761,7 @@ class WardRoomRouter:
                     "was_mentioned": agent_id in mentioned_agent_ids,
                     "is_captain": is_captain,  # AD-654b: For Priority.classify()
                     "is_dm_channel": getattr(channel, 'channel_type', '') == "dm",
+                    "trigger_post_id": trigger_post_id,  # AD-1393 S1b (#1973)
                 },
                 context=thread_context,
                 target_agent_id=agent_id,

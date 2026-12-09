@@ -10,6 +10,21 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1393 S1a -- each cognitive cycle records why it ran (2026-12-09, #1973)
+
+- *Scope.* New `src/probos/cognitive/cycle_cause.py`; `cognitive/journal.py` (`_SCHEMA_CYCLE_CAUSES`, `record_cycle_cause`, `prune`); `cognitive_agent.py` (`_run_cycle_bound_lifecycle`); new `tests/test_ad1393_s1a_cycle_causes.py`; the research report committed. Contract `prompts/ad-1393-s1a-cycle-causes.md`.
+- *Order.* AD-1393 S1 ships before AD-1394 (reversing the 2026-11-30 queue order, an Architect decision): the baseline week counts from S1's merge, and the Ezri trial needs it. AD-1394's per-type override defaults to `{}`; the Captain turns Ezri on after the baseline week.
+- *One call site.* The cause is taken where the cycle id is issued and bound (`_run_cycle_bound_lifecycle`); every other bind uses an id that already exists again. Consultations (AD-594), work-item runs (AD-1347, paused) and a perceive outside a bound cycle write no cause; S2 counts them as untagged.
+- *One row, no setting.* One INSERT per cycle after the lifecycle, the same cost class as the journal's per-call rows; no row when the cycle is cancelled during its lifecycle, and a cancellation that lands in the write may leave the row, which is true (shielding and undoing the write were rejected: an unowned task, and awaits while cancelled). No setting: it is measurement, gated by `cognitive_journal.enabled`. Rejected: a cause column per journal row, a buffered writer task, the OpenTelemetry SDK, and a Ward Room schema change.
+- *Report errata* (the report is committed unaltered as the Captain's text): line 9's "30 s per-agent cooldown" is the Captain-triggered cooldown, and agent-triggered posts get 45 s (`ward_room_router.py:41`, `:561`). Line 11's "a third of the proactive rate" is 3x the cooldown measured from the last post, not the last cycle (`proactive.py:1371`, `:1642`; #1974).
+
+### AD-1393 S1b -- each Ward Room post records the cycle that made it, each notice its trigger post (2026-12-09, #1973)
+
+- *Scope.* New `src/probos/cognitive/cycle_posts.py`; `cognitive/journal.py` (`_SCHEMA_CYCLE_POSTS`, `record_cycle_post`, `prune`); `ward_room/messages.py` (post event, `get_unread_dms`), `ward_room/threads.py` (thread event); `ward_room_router.py`, `cognitive/drill_due_checker.py`, `proactive.py` (`trigger_post_id`); `startup/finalize.py` (`_wire_cycle_post_recorder`); new `tests/test_ad1393_s1b_cycle_posts.py`. Contract `prompts/ad-1393-s1b-cycle-posts.md`.
+- *Recorded, never guessed.* A row holds the id bound at the Ward Room writer ("" = untagged). A routing task can inherit a poster's context, so S2 counts a post as a cycle's only when its author is the cycle's agent.
+- *Param name.* `trigger_post_id`, never `post_id`: the agent's reply reads `post_id` as the post it nests under, and nesting does not change here.
+- *Reconciliation cut.* A daily count needs a count of all posts and threads created in a window, which the Ward Room does not have (its one windowed post count, `count_all_posts_by_author`, counts one author's posts); S2 computes recording coverage on demand. Rejected: a `cycle_id` column on Ward Room posts (a migration for data pruned after 7 days), the Ward Room writing the journal (a layer dependency), recording at the 55 post call sites.
+
 ### BF-1030 S3b -- short-bound stall-watchdog tests end their stalls away from every dump; the plugin keeps its re-arm policy (2026-12-09, #1869, #1967)
 
 - **Rule.** A test that arms the stall watchdog with a short bound keeps every planned Python wake in a dumped process (the end of a stall, the controller's 2 s poll in xdist's loop) at least 0.5 s from a whole multiple of the bound after the last arm, and a stall spans one dump and blocks in one C call. Pinned by `test_the_stall_doubles_wake_away_from_every_dump`.

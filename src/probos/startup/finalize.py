@@ -4460,6 +4460,24 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
     return oriented
 
 
+def _wire_cycle_post_recorder(*, runtime: Any) -> bool:
+    """AD-1393 S1b (#1973): record which cycle made each Ward Room post and thread in the journal's ``cycle_posts``.
+
+    Adds ``cycle_posts.cycle_post_listener`` for the post-created and thread-created events when the runtime has a real
+    ``CognitiveJournal`` (``cognitive_journal.enabled``; the type is checked, so a test runtime's mock is not one) and a
+    Ward Room. Called before the NATS event wiring, so the listener gets its subscription. Returns whether it was wired.
+    """
+    from probos.cognitive.cycle_posts import CYCLE_POST_EVENT_TYPES, cycle_post_listener
+    from probos.cognitive.journal import CognitiveJournal
+
+    journal = getattr(runtime, "cognitive_journal", None)
+    if not issubclass(type(journal), CognitiveJournal) or getattr(runtime, "ward_room", None) is None:
+        return False
+    runtime.add_event_listener(cycle_post_listener(journal), event_types=CYCLE_POST_EVENT_TYPES)
+    logger.info("AD-1393 S1b: Ward Room posts and threads are recorded with the cycle that made them")
+    return True
+
+
 async def finalize_startup(
     *,
     runtime: Any,  # ProbOSRuntime — passed as Any to avoid circular import
@@ -7145,6 +7163,9 @@ async def finalize_startup(
             exc_info=True,
         )
         runtime.conversation_pacing_scheduler = None
+
+    # AD-1393 S1b (#1973): which cycle made each Ward Room post and thread; added before the NATS wiring below.
+    _wire_cycle_post_recorder(runtime=runtime)
 
     # AD-637d: System Events subscription wiring (stream ensured in startup/nats.py)
     # Placed after ALL add_event_listener() calls (game completion, Counselor, etc.)

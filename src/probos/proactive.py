@@ -1329,6 +1329,10 @@ class ProactiveCognitiveLoop:
                     "title": dm["title"],
                     "body": dm["body"],
                 }
+                # AD-1393 S1b (#1973): the unread post, so the cycle this notice starts records it as its trigger; a
+                # thread with no post yet is its own trigger. The event stays thread-created, so a reply nests under nothing.
+                if dm.get("last_post_id"):
+                    event_data["post_id"] = dm["last_post_id"]
                 # AD-575c: flag DMs whose forwarded body mentions this agent
                 # (e.g. "Captain said about you: @<callsign>"). Read-only
                 # check; preserves upstream content.

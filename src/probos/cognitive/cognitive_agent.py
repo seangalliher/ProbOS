@@ -33,6 +33,7 @@ from probos.cognitive import context_manifest  # AD-1357
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import decision_billet  # BF-934
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
+from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
 from probos.recreation import history as game_history  # AD-1358 S1
@@ -7717,12 +7718,35 @@ class CognitiveAgent(BaseAgent):
         id the runtime's registry issued; a result the lifecycle built by hand (the compound replay's early return) gets
         it from ``_carry_cycle_id``. Every cycle binds its own: an inline cycle of another agent binds its own and the
         reset gives this one's back. The reset is in the ``finally``, so it runs on return, raise and cancellation.
+
+        AD-1393 S1a (#1973): the cycle's cause (``cycle_cause.classify_cause``, taken before the lifecycle runs) is
+        written to the journal's ``cycle_causes`` under the same id when the lifecycle returns (with what it returned)
+        or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
+        row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
+        still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
+        cause, the journal and the start time are read before the bind, so ``try`` is the statement after
+        ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
+        injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
         """
         cycle_id = self._issue_cycle_id()
+        cause = classify_cause(intent)
+        journal = getattr(getattr(self, "_runtime", None), "cognitive_journal", None)
+        started_at = time.time()
         token = bind_cycle(cycle_id)
         try:
-            result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
+            try:
+                result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
+            except Exception:
+                await record_cycle_cause(
+                    journal, cycle_id=cycle_id, agent_id=self.id, agent_type=self.agent_type, cause=cause,
+                    started_at=started_at, ended_at=time.time(), outcome=OUTCOME_ERROR,
+                )
+                raise
             _carry_cycle_id(result, cycle_id)
+            await record_cycle_cause(
+                journal, cycle_id=cycle_id, agent_id=self.id, agent_type=self.agent_type, cause=cause,
+                started_at=started_at, ended_at=time.time(), outcome=cycle_outcome(result),
+            )
             return result
         finally:
             unbind_cycle(token)

@@ -283,6 +283,7 @@ class MessageStore:
             "parent_id": parent_id,
             "author_callsign": author_callsign,
             "mentions": extract_mentions(body),
+            "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the post is made; "" outside one
         })
 
         # AD-654d: Emit mention TaskEvent for each @mentioned agent
@@ -927,7 +928,7 @@ class MessageStore:
         params.append(limit)
         async with self._db.execute(
             "SELECT t.id, t.channel_id, t.author_id, t.author_callsign, "
-            "       t.title, t.body, t.created_at "
+            "       t.title, t.body, t.created_at, lp.id "
             "FROM threads t "
             "JOIN channels c ON c.id = t.channel_id "
             # The thread's last post: greatest created_at, and among equal
@@ -960,5 +961,7 @@ class MessageStore:
                     "title": row[4],
                     "body": row[5],
                     "created_at": row[6],
+                    # AD-1393 S1b (#1973): the unread post (the thread's last), "" when the thread has no post yet
+                    "last_post_id": row[7] or "",
                 })
             return results
