@@ -6011,7 +6011,11 @@ class ProbOSRuntime:
                         )
                         if refusal is not None:
                             status, detail = refusal
-                            self._last_execution_text = previous_text  # nothing ran
+                            # BF-1036: the previous request is the last one again, unless another
+                            # request started during this one's awaits and wrote its own text
+                            # (round 2). Identity, not equality: that request passed its own string.
+                            if self._last_execution_text is text:
+                                self._last_execution_text = previous_text  # nothing ran
                             return {
                                 "results": {},
                                 "input": text,

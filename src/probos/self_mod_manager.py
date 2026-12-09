@@ -85,9 +85,10 @@ class SelfModManager:
         # These are set by runtime since they reference runtime state
         self._last_execution: dict[str, Any] | None = None
         self._last_execution_text: str | None = None
-        # BF-1036: True while apply_correction re-runs the corrected request; the runtime
-        # does not look for a correction in that run.
-        self._retrying_correction = False
+        # BF-1036: how many apply_correction retries are running; the runtime does not look
+        # for a correction while any runs. A count, not a flag: two corrections' retries can
+        # overlap, and the first to end must not lift the guard for the other (round 2).
+        self._retrying_corrections = 0
 
     async def apply_correction(
         self,
@@ -101,6 +102,10 @@ class SelfModManager:
 
         strategy = original_record.strategy
         agent_type = original_record.agent_type
+        # BF-1036: the request to retry, read before the first await. Both callers set it just
+        # before this call; another correction's caller can set it again while this one awaits
+        # its attach or its store (round 2).
+        original_text = self._last_execution_text
 
         try:
             if strategy == "skill":
@@ -157,9 +162,10 @@ class SelfModManager:
         # Auto-retry the original request
         retry_result = None
         retried = False
-        original_text = self._last_execution_text
         if original_text:
-            self._retrying_correction = True
+            # BF-1036: the last statement before the try, so every exit (return, raise,
+            # cancellation) lowers the count exactly once in the finally.
+            self._retrying_corrections += 1
             try:
                 retried = True
                 retry_result = await self._process_natural_language_fn(
@@ -168,7 +174,7 @@ class SelfModManager:
             except Exception as exc:
                 retry_result = {"error": str(exc)}
             finally:
-                self._retrying_correction = False
+                self._retrying_corrections -= 1
 
         # Record correction feedback (AD-234)
         retry_success = bool(
@@ -303,8 +309,8 @@ class SelfModManager:
 
     @property
     def retrying_correction(self) -> bool:
-        """True while ``apply_correction`` re-runs the corrected request (BF-1036)."""
-        return self._retrying_correction
+        """True while any ``apply_correction`` re-runs its corrected request (BF-1036)."""
+        return self._retrying_corrections > 0
 
     def was_last_execution_successful(self, execution: dict[str, Any] | None = None) -> bool:
         """Check whether an execution had any failed nodes.

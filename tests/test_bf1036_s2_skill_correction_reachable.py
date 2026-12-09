@@ -10,6 +10,7 @@ and before the patch-generation call, and a refusal reads as not run to the task
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -52,6 +53,7 @@ from tests.fixtures.experience_shell import runtime  # noqa: F401 -- pytest fixt
 
 PREVIOUS_REQUEST = "fetch https://example.org"
 CORRECTION_TEXT = "no, use http not https"
+OTHER_REQUEST = "count the words on example.org"
 EXPLANATION = "Use http, not https"
 ORIGINAL_SOURCE = (
     "from probos.types import IntentResult\n"
@@ -297,7 +299,7 @@ class TestTheDetector:
 
 
 class TestTheManager:
-    """The record a correction names, what is stored, and the retry flag."""
+    """The record a correction names, what is stored, and the retry guard."""
 
     def test_a_skill_record_is_found_by_its_intent_not_its_agent_type(self):
         fetch, count, agent = _skill_record("fetch_page"), _skill_record("count_words"), _agent_record()
@@ -347,6 +349,63 @@ class TestTheManager:
         assert seen == [True]
         assert manager.retrying_correction is False
         assert (result.success, result.retry_result) == (True, {"error": "retry failed"})
+
+    @pytest.mark.parametrize("how", ["returns", "raises", "cancelled"])
+    async def test_overlapping_retries_keep_correction_checks_suspended_until_the_last_one_ends(self, how):
+        # Round 2, R2-F1: the first of two overlapping retries to end must not lift the guard for the other.
+        texts = ("first corrected request", "second corrected request")
+        entered = {text: asyncio.Event() for text in texts}
+        release = {text: asyncio.Event() for text in texts}
+
+        async def retry(text: str, on_event: Any = None) -> dict:
+            entered[text].set()
+            await release[text].wait()
+            if text == texts[1]:
+                return await rt.process_natural_language(text, on_event=on_event)
+            if how == "raises":
+                raise RuntimeError("retry failed")
+            return {"node_count": 1, "completed_count": 1}
+
+        detect = AsyncMock(return_value=None)
+        manager = _manager(attach=AsyncMock(), retry=AsyncMock(side_effect=retry))
+        rt = _bare_runtime(detect=detect, manager=manager, pipeline=_pipeline(), patcher=SimpleNamespace(patch=AsyncMock()))
+
+        manager._last_execution_text = texts[0]  # as the first correction's caller sets it
+        first = asyncio.create_task(manager.apply_correction(_signal(), _patch(), _skill_record()))
+        await entered[texts[0]].wait()
+        manager._last_execution_text = texts[1]  # as the second correction's caller sets it
+        second = asyncio.create_task(manager.apply_correction(_signal(), _patch(), _skill_record()))
+        await entered[texts[1]].wait()
+        assert manager.retrying_correction is True
+
+        if how == "cancelled":
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+        else:
+            release[texts[0]].set()
+            await first
+        assert manager.retrying_correction is True  # the second retry still runs
+
+        release[texts[1]].set()
+        result = await second
+
+        detect.assert_not_awaited()  # the second retry passed the runtime's correction check unchecked
+        assert manager.retrying_correction is False
+        assert (result.success, result.retried) == (True, True)
+
+    async def test_a_correction_retries_the_request_set_before_it_when_another_is_set_during_its_attach(self):
+        async def attach(skill: Any, *, target_agent_type: str) -> None:
+            manager._last_execution_text = OTHER_REQUEST  # a second correction's caller, while this attach awaits
+
+        retry = AsyncMock(return_value={"node_count": 1, "completed_count": 1})
+        manager = _manager(attach=attach, retry=retry)
+        manager._last_execution_text = PREVIOUS_REQUEST  # as the runtime and /correct set it
+
+        result = await manager.apply_correction(_signal(), _patch(), _skill_record())
+
+        assert (result.success, result.retried) == (True, True)
+        retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
 
 
 class TestTheRuntimeApproval:
@@ -438,6 +497,27 @@ class TestTheRuntimeApproval:
             await rt.process_natural_language(CORRECTION_TEXT)
 
         patcher.patch.assert_awaited_once()
+
+    async def test_a_refused_correction_does_not_restore_over_a_request_that_ran_during_its_detection(self):
+        record = _skill_record()
+        pipeline = _pipeline(record)
+        patcher = SimpleNamespace(patch=AsyncMock())
+
+        async def detect(*, user_text: str, **_kwargs: Any) -> CorrectionSignal | None:
+            if user_text != CORRECTION_TEXT:
+                return None
+            # Another request starts and runs while this detection waits on the model (round 2).
+            with pytest.raises(_PastTheCorrectionCheck):
+                await rt.process_natural_language(OTHER_REQUEST)
+            return _signal()
+
+        rt = _bare_runtime(detect=detect, manager=_manager(pipeline), pipeline=pipeline, patcher=patcher)
+
+        reply = await rt.process_natural_language(CORRECTION_TEXT)
+
+        patcher.patch.assert_not_awaited()
+        assert reply["self_mod"] == {"status": APPROVAL_UNAVAILABLE, "error": CORRECTION_APPROVAL_UNAVAILABLE_DETAIL}
+        assert rt._last_execution_text == OTHER_REQUEST
 
 
 class TestTheUnattendedConsumers:
@@ -539,3 +619,24 @@ class TestTheShellCorrection:
         assert [request.tier for request in model.requests] == ["fast", "standard"]
         assert "Execution success: yes" in model.requests[0].prompt  # the shell's execution, not the manager's copy
         retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
+
+    async def test_a_shell_correction_patches_and_retries_its_own_request_when_another_runs_during_detection(self):
+        retry = AsyncMock(return_value={"node_count": 1, "completed_count": 1})
+        manager = _manager(_pipeline(_skill_record()), attach=AsyncMock(), retry=retry)
+        patcher = SimpleNamespace(patch=AsyncMock(return_value=_patch()))
+
+        async def detect(**_kwargs: Any) -> CorrectionSignal:
+            host._last_execution_text = OTHER_REQUEST  # another request starts while the detector waits on the model
+            return _signal()
+
+        host = SimpleNamespace(
+            _last_execution={"dag": _dag()}, _last_execution_text=PREVIOUS_REQUEST,
+            _correction_detector=SimpleNamespace(detect=detect), _agent_patcher=patcher, self_mod_manager=manager,
+        )
+        console = Console(file=StringIO(), width=200)
+
+        await commands_plan.cmd_correct(host, console, "use http, not https")
+
+        assert patcher.patch.await_args.args[2] == PREVIOUS_REQUEST
+        retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)
+        assert "Retry successful — 1/1 tasks completed" in console.file.getvalue()

@@ -243,10 +243,15 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
         console.print("[yellow]Correction detection is not enabled.[/yellow]")
         return
 
+    # BF-1036: the request this correction refers to, read once before the first await. Another
+    # request can start while the detector or the patcher waits on the model and overwrite the
+    # runtime's copy; the patch and the retry use this one (round 2).
+    last_text = runtime._last_execution_text
+
     # Detect correction signal
     correction = await runtime._correction_detector.detect(
         user_text=args,
-        last_execution_text=runtime._last_execution_text,
+        last_execution_text=last_text,
         last_execution_dag=runtime._last_execution,
         # BF-1036: the success of the execution the detector is shown, not the manager's copy.
         last_execution_success=runtime.self_mod_manager.was_last_execution_successful(runtime._last_execution) if runtime.self_mod_manager else False,
@@ -279,7 +284,7 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
     # Patch the agent
     console.print("[dim]Generating patched agent...[/dim]")
     patch_result = await runtime._agent_patcher.patch(
-        record, correction, runtime._last_execution_text or args,
+        record, correction, last_text or args,
     )
 
     if not patch_result.success:
@@ -296,7 +301,7 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
     # Apply correction (hot-reload + retry)
     if runtime.self_mod_manager:
         runtime.self_mod_manager._last_execution = runtime._last_execution
-        runtime.self_mod_manager._last_execution_text = runtime._last_execution_text
+        runtime.self_mod_manager._last_execution_text = last_text
         result = await runtime.self_mod_manager.apply_correction(
             correction, patch_result, record,
         )
