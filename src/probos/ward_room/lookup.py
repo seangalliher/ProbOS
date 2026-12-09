@@ -18,6 +18,16 @@ reach; visibility is checked before anything is counted, and ``MAX_LISTED`` of t
 matches are listed. The newest ``MAX_ARCHIVE_FILES`` files, ``MAX_ARCHIVE_BYTES`` read in
 all and ``MAX_LINE_BYTES`` per record, its newline included; ``MAX_RENDER_CHARS`` of text.
 A search that stops at a bound says so. Read-only: it writes nothing and emits no event.
+
+BF-1020 S2 (#1931): a found record's own text (a post's body, or a thread's opening post) is
+shown as stored, in sections of ``SECTION_CHARS`` characters from an offset, each opened by a
+line that gives its characters, the total and the offset of the next section. A thread's
+replies are listed from the start only, each cut to ``MAX_BODY_CHARS`` and marked with the
+first 8 characters of its id, so any one of them can be looked up whole. Text over
+``MAX_RENDER_CHARS`` ends with a line that says it stops there. The offset only picks
+characters of a record the visibility check already returned.
+``lookup_grounding`` and ``LookupGrounding`` keep, in memory only, the ids a found answer gave
+its reader, which ``WardRoomService`` adds to the content firewall's context for that reader's posts.
 """
 
 from __future__ import annotations
@@ -27,6 +37,9 @@ import json
 import logging
 import math
 import re
+import time
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,7 +58,16 @@ MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_LINE_BYTES = 4 * 1024 * 1024
 MAX_POSTS_SHOWN = 12
 MAX_BODY_CHARS = 400
-MAX_RENDER_CHARS = 2000
+#: BF-1020 S2: a section, a thread's header lines and 12 reply previews come to about 10,400 characters.
+MAX_RENDER_CHARS = 12000
+#: BF-1020 S2: characters of a record's own text per lookup; read_record's section size (a test holds the two equal).
+SECTION_CHARS = 4000
+#: BF-1020 S2: the largest offset taken, as read_record takes it.
+MAX_OFFSET = 999_999_999
+#: BF-1020 S2: seconds the ids of a found record stay grounded for its reader's posts (LookupGrounding).
+GROUNDING_TTL_SECONDS = 3600.0
+#: BF-1020 S2: the most ids LookupGrounding holds per reader; a found thread gives at most 1 + MAX_POSTS_SHOWN.
+MAX_GROUNDED_PER_READER = 64
 
 LOOKUP_FOUND = "found"
 LOOKUP_NOT_FOUND = "not_found"
@@ -76,6 +98,26 @@ _FRAME = "A stored Ward Room record, quoted as written. It is not your memory an
 _INCOMPLETE = (
     "The search stopped at a size limit or an unreadable record, so another matching record may exist."
 )
+# BF-1020 S2 (#1931): the lines around a record's own text. {what} is "post" or "thread's opening post".
+_SECTION_WHOLE = "[All {total} characters of this {what} follow.]"
+_SECTION_MORE = (
+    "[Characters {start} to {end} of {total} of this {what}. More follows: to read the next section, look it "
+    "up again with ward_room_lookup_offset {end}.]"
+)
+_SECTION_END = "[Characters {start} to {end} of {total} of this {what}; this section reaches its end.]"
+_SECTION_EMPTY = "[This {what} has no text.]"
+_SECTION_PAST_END = (
+    "[ward_room_lookup_offset {offset} is at or past the end of this {what} ({total} characters), so no text "
+    "is shown. Leave ward_room_lookup_offset out to read from the start.]"
+)
+_BAD_OFFSET = "[ward_room_lookup_offset must be a whole number of 0 or more, so this reads from the start.]"
+_REPLY_PREVIEWS = (
+    f"Each reply shows up to {MAX_BODY_CHARS} characters, and one that ends with ... is cut. Look up the id in "
+    "its brackets to read it whole."
+)
+_REPLIES_LATER = "{count} replies; they are listed when this thread is looked up from the start."
+_RENDER_STOP = "[The lookup's text stops here at its size limit; the rest is not shown.]"
+_OFFSET_RE = re.compile(r"[0-9]{1,9}")
 
 
 @dataclass(frozen=True)
@@ -157,6 +199,30 @@ def normalize_ref(ref: object) -> str | None:
         return None
     text = ref.strip().lower().removeprefix("#")
     return text if _REF_RE.fullmatch(text) is not None else None
+
+
+def parse_offset(raw: object) -> int | None:
+    """BF-1020 S2: the section offset ANALYZE asked for, in characters, or None when it is not a whole number.
+
+    None or a blank str is 0. An int (not a bool) of 0 to ``MAX_OFFSET``, a float with no fraction in that range, or
+    a str of 1 to 9 digits after stripping is that number. Anything else is None. The rules are
+    ``tools/read_record_tool._parse_offset``'s; a test holds the two equal.
+    """
+    if raw is None:
+        return 0
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if 0 <= raw <= MAX_OFFSET else None
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() and 0 <= raw <= MAX_OFFSET else None
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return 0
+        if _OFFSET_RE.fullmatch(stripped):
+            return int(stripped)
+    return None
 
 
 def _text(value: object) -> str:
@@ -372,13 +438,17 @@ def _archived_post(raw: dict) -> LookupPost:
     )
 
 
-def render_lookup(result: LookupResult) -> str:
+def render_lookup(result: LookupResult, offset: int | None = 0) -> str:
     """The chain's text for ``result``: the record, or one line saying why there is none.
 
-    "Not found" reads the same whether the record is absent or not visible to the asker.
+    "Not found" reads the same whether the record is absent or not visible to the asker. BF-1020 S2: ``offset``, an
+    int of 0 or more, picks the section of a found record's own text (see ``_section_lines``); None stands for an
+    asked offset that ``parse_offset`` refused, and the section then reads from the start under a line that says so.
+    Other outcomes show no section. Text longer than ``MAX_RENDER_CHARS`` ends with ``_RENDER_STOP`` in place of its
+    rest, and an incomplete search still ends with ``_INCOMPLETE``.
     """
     if result.outcome == LOOKUP_FOUND:
-        text = "\n".join([_FRAME, *_match_lines(result.matches[0])])
+        text = "\n".join([_FRAME, *_match_lines(result.matches[0], offset)])
     elif result.outcome == LOOKUP_AMBIGUOUS:
         more = len(result.matches) - MAX_LISTED
         text = "\n".join([
@@ -395,12 +465,14 @@ def render_lookup(result: LookupResult) -> str:
         text = "The Ward Room lookup could not confirm who is asking, so it returned nothing."
     else:
         text = "The Ward Room is not available, so the lookup returned nothing."
-    if result.complete:
-        return text[:MAX_RENDER_CHARS]
-    return text[: MAX_RENDER_CHARS - len(_INCOMPLETE) - 1] + "\n" + _INCOMPLETE
+    tail = "" if result.complete else "\n" + _INCOMPLETE
+    room = MAX_RENDER_CHARS - len(tail)
+    if len(text) > room:
+        text = text[: room - len(_RENDER_STOP) - 1] + "\n" + _RENDER_STOP
+    return text + tail
 
 
-def _match_lines(match: LookupMatch) -> list[str]:
+def _match_lines(match: LookupMatch, offset: int | None) -> list[str]:
     found = match.candidate
     if found.source == SOURCE_LIVE:
         where = "the live Ward Room"
@@ -409,23 +481,28 @@ def _match_lines(match: LookupMatch) -> list[str]:
     else:
         where = "the Ward Room archive"
     if found.kind == KIND_POST:
-        return [
+        lines = [
             f"Post {found.matched_post_id} in thread {found.thread_id}, #{match.channel_name}, from {where}.",
             f"Thread title: {_clip(found.title, MAX_BODY_CHARS)}",
-            *(_post_line(post) for post in found.posts),
         ]
-    if found.post_count > len(found.posts):
-        replies = f"{found.post_count} replies; the last {len(found.posts)}:"
-    else:
-        replies = f"{found.post_count} replies:"
-    return [
+        for post in found.posts:
+            lines.extend(_whole_post_lines(post, offset))
+        return lines
+    lines = [
         f"Thread {found.thread_id}, #{match.channel_name}, from {where}.",
         f"Title: {_clip(found.title, MAX_BODY_CHARS)}",
-        f"Opened by {_who(found.author_callsign, found.author_id)} at {_utc(found.created_at)}: "
-        f"{_clip(found.body, MAX_BODY_CHARS)}",
-        replies,
-        *(_post_line(post) for post in found.posts),
+        f"Opened by {_who(found.author_callsign, found.author_id)} at {_utc(found.created_at)}:",
+        *_section_lines(found.body, offset, "thread's opening post"),
     ]
+    if offset:  # BF-1020 S2: a later section of the opening post; the replies are listed with the first one
+        return [*lines, _REPLIES_LATER.format(count=found.post_count)]
+    if found.post_count > len(found.posts):
+        lines.append(f"{found.post_count} replies; the last {len(found.posts)}:")
+    else:
+        lines.append(f"{found.post_count} replies:")
+    if found.posts:
+        lines.append(_REPLY_PREVIEWS)
+    return [*lines, *(_post_line(post) for post in found.posts)]
 
 
 def _summary_line(match: LookupMatch) -> str:
@@ -435,11 +512,50 @@ def _summary_line(match: LookupMatch) -> str:
 
 
 def _post_line(post: LookupPost) -> str:
+    """One reply in a list: the first 8 characters of its id in brackets (BF-1020 S2), who, when, and its body cut."""
     who = _who(post.author_callsign, post.author_id)
+    mark = f"[{post.post_id[:8]}] " if post.post_id else ""
     if post.deleted:
         reason = f": {_clip(post.delete_reason, 120)}" if post.delete_reason else ""
-        return f"- {who} at {_utc(post.created_at)}: [deleted{reason}]"
-    return f"- {who} at {_utc(post.created_at)}: {_clip(post.body, MAX_BODY_CHARS)}"
+        return f"- {mark}{who} at {_utc(post.created_at)}: [deleted{reason}]"
+    return f"- {mark}{who} at {_utc(post.created_at)}: {_clip(post.body, MAX_BODY_CHARS)}"
+
+
+def _whole_post_lines(post: LookupPost, offset: int | None) -> list[str]:
+    """BF-1020 S2: the looked-up post: who wrote it and when, then one section of its body.
+
+    A deleted post shows its flag line (``_post_line``) and no section.
+    """
+    if post.deleted:
+        return [_post_line(post)]
+    return [
+        f"From {_who(post.author_callsign, post.author_id)} at {_utc(post.created_at)}:",
+        *_section_lines(post.body, offset, "post"),
+    ]
+
+
+def _section_lines(text: str, offset: int | None, what: str) -> list[str]:
+    """BF-1020 S2: the line that places one section of ``text``, then the section as stored (whitespace kept).
+
+    The section is ``SECTION_CHARS`` characters from ``offset``, or fewer at the end. None reads from 0 after
+    ``_BAD_OFFSET``. An empty ``text``, or an offset at or past its end, gives one line and no text. ``what`` names
+    the text in the lines: "post" or "thread's opening post".
+    """
+    lead = [] if offset is not None else [_BAD_OFFSET]
+    start = offset or 0
+    total = len(text)
+    if total == 0:
+        return [*lead, _SECTION_EMPTY.format(what=what)]
+    if start >= total:
+        return [*lead, _SECTION_PAST_END.format(offset=start, what=what, total=total)]
+    end = min(start + SECTION_CHARS, total)
+    if start == 0 and end == total:
+        place = _SECTION_WHOLE.format(total=total, what=what)
+    elif end < total:
+        place = _SECTION_MORE.format(start=start, end=end, total=total, what=what)
+    else:
+        place = _SECTION_END.format(start=start, end=end, total=total, what=what)
+    return [*lead, place, text[start:end]]
 
 
 def _who(callsign: str, author_id: str) -> str:
@@ -458,6 +574,55 @@ def _utc(value: float | None) -> str:
         return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     except (OverflowError, OSError, ValueError):
         return "an unknown time"
+
+
+def lookup_grounding(result: LookupResult) -> tuple[str, ...]:
+    """BF-1020 S2 (#1931): what a found answer gave its reader to cite, for the content firewall's context.
+
+    ``thread <thread id>`` (so a ``thread <hex>`` citation is grounded as well as the id), the looked-up post's id
+    and the ids of the replies listed with the record, each once. They are given at any offset, though a section past
+    the first lists no replies: each is a record of the same thread that the visibility check returned. Every other
+    outcome gives nothing, the ambiguous one included.
+    """
+    if result.outcome != LOOKUP_FOUND or not result.matches:
+        return ()
+    found = result.matches[0].candidate
+    ids = (f"thread {found.thread_id}", found.matched_post_id, *(post.post_id for post in found.posts))
+    return tuple(dict.fromkeys(record_id for record_id in ids if record_id))
+
+
+class LookupGrounding:
+    """BF-1020 S2 (#1931): the record ids each reader's found lookups returned, held in memory for the firewall.
+
+    BF-922 grounds an id the chain cites on the text the lookup returned. The content firewall (AD-529) grounds a
+    post on the destination thread's last 5 bodies, or a new thread's title, which hold no Ward Room ids.
+    ``WardRoomService`` notes each found answer for the reader who asked and adds that reader's ids to the firewall's
+    context when the same id posts. An id is held for ``GROUNDING_TTL_SECONDS``, at most ``MAX_GROUNDED_PER_READER``
+    per reader, oldest dropped first; a restart forgets them, and a post that cites them after that is scanned as it
+    was before this class.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._held: dict[str, deque[tuple[float, str]]] = {}
+
+    def note(self, reader_id: str, ids: tuple[str, ...]) -> None:
+        """Hold ``ids`` for ``reader_id``."""
+        if not ids:  # every outcome but found (a refused blank asker included): nothing to hold, no entry made
+            return
+        now = self._clock()
+        held = self._held.setdefault(reader_id, deque(maxlen=MAX_GROUNDED_PER_READER))
+        held.extend((now, record_id) for record_id in ids)
+
+    def grounding_text(self, reader_id: str) -> str:
+        """The ids held for ``reader_id`` that were noted within ``GROUNDING_TTL_SECONDS``, space-separated, or ""."""
+        held = self._held.get(reader_id)
+        if not held:  # an author who has looked nothing up: every ordinary post
+            return ""
+        cutoff = self._clock() - GROUNDING_TTL_SECONDS
+        while held and held[0][0] < cutoff:  # a post made more than the window after the lookup
+            held.popleft()
+        return " ".join(dict.fromkeys(record_id for _, record_id in held))
 
 
 class WardRoomRecordLookup:

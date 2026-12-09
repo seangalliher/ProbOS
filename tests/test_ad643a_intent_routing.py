@@ -512,20 +512,20 @@ class TestAnalyzePromptUpdates:
         assert "endorse" in user
 
     def test_situation_review_says_6_keys(self):
-        """Situation review prompt says '8 keys' (AD-696 oracle_query_text; AD-1347 S4 ward_room_lookup_ref, both optional)."""
+        """Situation review prompt says '9 keys' (AD-696 oracle_query_text; AD-1347 S4 ward_room_lookup_ref; BF-1020 S2 ward_room_lookup_offset; all optional)."""
         from probos.cognitive.sub_tasks.analyze import _build_situation_review_prompt
         _, user = _build_situation_review_prompt(
             {"context": "test"}, [], "TestAgent", "Science",
         )
-        assert "8 keys" in user  # AD-1347 S4: was 7; the optional ward_room_lookup_ref joined
+        assert "9 keys" in user  # AD-1347 S4: was 7, then 8; BF-1020 S2: the optional ward_room_lookup_offset joined
 
     def test_thread_analysis_says_7_keys(self):
-        """Thread analysis prompt says '9 keys' (AD-696 oracle_query_text; AD-1347 S4 ward_room_lookup_ref, both optional)."""
+        """Thread analysis prompt says '10 keys' (AD-696 oracle_query_text; AD-1347 S4 ward_room_lookup_ref; BF-1020 S2 ward_room_lookup_offset; all optional)."""
         from probos.cognitive.sub_tasks.analyze import _build_thread_analysis_prompt
         _, user = _build_thread_analysis_prompt(
             {"context": "test", "params": {}}, [], "TestAgent", "Science",
         )
-        assert "9 keys" in user  # AD-1347 S4: was 8; the optional ward_room_lookup_ref joined
+        assert "10 keys" in user  # AD-1347 S4: was 8, then 9; BF-1020 S2: the optional ward_room_lookup_offset joined
 
 
 # ===========================================================================

@@ -162,6 +162,7 @@ class MessageStore:
     async def create_post(
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
+        *, grounding: str = "",
     ) -> WardRoomPost:
         """Reply to thread or nested reply to post, and return the post once its commit completed.
 
@@ -207,8 +208,11 @@ class MessageStore:
                     _thread_ctx = " ".join(r[0] for r in _ctx_rows if r[0])
             except Exception:
                 pass  # Degrade gracefully — scan without context
+            # BF-1020 S2: ``grounding`` holds the ids the author's own found lookups returned (``LookupGrounding``);
+            # it is "" for an author who looked nothing up, and the context is then the bodies alone.
             _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body, thread_context=_thread_ctx,
+                author_id=author_id, body=body,
+                thread_context=" ".join(part for part in (_thread_ctx, grounding) if part),
             )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"

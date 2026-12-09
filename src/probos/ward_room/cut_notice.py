@@ -12,13 +12,15 @@ run of six or more hex characters.
 
 The counts are stated by ``snippet_cut_text`` (``knowledge/records_store.py``, BF-1015 S2), imported, so Ship's
 Records and the Ward Room state them in one form. The clause "the rest is not shown here" is the one BF-1015's
-notebook read-back notice ends with (``proactive._READ_BACK_REST``). The notice names no reader: ``ward_room_lookup``
-(``ward_room/lookup.py``) shows a post up to ``MAX_BODY_CHARS`` (400) characters, fewer than this context shows.
+notebook read-back notice ends with (``proactive._READ_BACK_REST``). The notice names no reader, because it also
+reaches the one-shot proactive think, which offers none. BF-1020 S2: ``ward_room_lookup`` (``ward_room/lookup.py``)
+reads a post whole in sections, and the chain's activity section, whose ANALYZE step offers that lookup, ends with
+:data:`READER_LINE` when an item in it is cut (:func:`reader_line`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from probos.knowledge.records_store import snippet_cut_text
@@ -32,6 +34,13 @@ _MARK_CHARS = 8
 
 _ACTIVITY_CUT = "[cut: {counts} of this {kind}; the rest is not shown here.]"
 _PREVIEW_CUT = "[preview: {counts} of your post; the rest is not shown here.]"
+#: BF-1020 S2: how an activity item's notice line starts inside the item's text (it always follows a newline).
+_NOTICE_LINE_START = "\n[cut: "
+#: BF-1020 S2: the chain's activity section ends with this line when an item in it is cut. It names no id.
+READER_LINE = (
+    "(An item that ends with [cut: ...] can be read whole with ward_room_lookup: give its post: id as "
+    "ward_room_lookup_ref.)"
+)
 
 
 def _mark(item: Mapping[str, Any]) -> str:
@@ -102,3 +111,13 @@ def activity_text(item: Mapping[str, Any]) -> str:
         return head + shown
     kind = "thread" if item.get("type") == "thread" else "post"
     return f"{head}{shown}\n" + _ACTIVITY_CUT.format(counts=counts, kind=kind)
+
+
+def reader_line(bodies: Iterable[object]) -> str:
+    """BF-1020 S2 (#1931): :data:`READER_LINE` when one of ``bodies`` holds a cut notice line, else "".
+
+    A body is an activity item's text as :func:`activity_text` builds it, where a notice is always its own line. A
+    body that is not a str holds none. A body that quotes a notice line also counts: the line says only what the
+    lookup does for an item that ends with a notice, so it holds wherever it is shown.
+    """
+    return READER_LINE if any(type(body) is str and _NOTICE_LINE_START in body for body in bodies) else ""
