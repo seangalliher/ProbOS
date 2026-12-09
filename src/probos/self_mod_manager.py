@@ -233,7 +233,13 @@ class SelfModManager:
         patch_result: Any,
         record: Any,
     ) -> None:
-        """Hot-swap a patched skill handler."""
+        """Attach a patched skill where the designed skill was attached (BF-1036).
+
+        The skill keeps the descriptor the intent already has, so the decomposer keeps its
+        description and params; with none found, the correction's explanation describes it.
+        The attach is awaited: an exception from it reaches ``apply_correction``, which
+        reports the failure and leaves the record as it was.
+        """
         from probos.types import IntentDescriptor, Skill
 
         intent_name = correction.target_intent or record.intent_name
@@ -241,23 +247,30 @@ class SelfModManager:
 
         if handler is None:
             raise ValueError("PatchResult has no handler")
+        if self._add_skill_to_agents_fn is None:
+            raise ValueError("no skill attach function is wired")
 
-        # Build a replacement skill
-        new_skill = Skill(
-            name=intent_name,
-            descriptor=IntentDescriptor(
+        descriptor = next(
+            (d for d in self._collect_intent_descriptors_fn() if d.name == intent_name),
+            None,
+        )
+        if descriptor is None:
+            descriptor = IntentDescriptor(
                 name=intent_name,
                 description=correction.explanation or record.intent_name,
-            ),
+            )
+
+        new_skill = Skill(
+            name=intent_name,
+            descriptor=descriptor,
             source_code=patch_result.patched_source,
             handler=handler,
             created_at=time.time(),
             origin="patched",
         )
 
-        # Find agents with the old skill and replace it
-        if self._add_skill_to_agents_fn:
-            self._add_skill_to_agents_fn(new_skill)
+        # The design attached the skill with target_agent_type=record.agent_type (cognitive/self_mod.py).
+        await self._add_skill_to_agents_fn(new_skill, target_agent_type=record.agent_type)
 
     def find_designed_record(self, agent_type: str) -> Any:
         """Find the most recent active DesignedAgentRecord for an agent type."""

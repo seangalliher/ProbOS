@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1036 -- a skill correction awaits its attach, targets the designed type, keeps the intent's descriptor; a skill agent replaces by name (2026-12-08, #2010)
+
+- **Await.** `_apply_skill_correction` awaits the attach. Its exception reaches `apply_correction`'s `except`, which returns the failure before the record is marked `patched`. No attach function wired is a failure (`ValueError`); rejected: skipping it, which reports a patched skill no agent holds.
+- **Target.** `record.agent_type` is the `target_agent_type` the design passed (`cognitive/self_mod.py:642`, `:666`). Without it a skill designed for a crew agent type went to the skills pool beside the unpatched original.
+- **Descriptor.** A correction changes the handler, not the intent's contract: the first attached descriptor of the name is reused. Rejected: the correction's explanation as the description with no params, which the decomposer and `store_skill` would then carry.
+- **Replace by name.** The agent owns its skill list: `SkillBasedAgent.add_skill` calls `remove_skill` for an attached name, as `CognitiveAgent.add_skill` replaces by name. Rejected: removing the old skill from `SelfModManager` (it repeats the runtime's target search); changing the handler on the attached `Skill` in place (persistence, refresh and the Oracle record would not run).
+- **Persist.** Default True, as the design path stores. `store_skill` overwrites the source and descriptor of the name; `index_skill` upserts by id.
+- **Slice 2.** `AgentPatcher` checks a skill with `SkillValidator` (it uses `CodeValidator`, which needs a `BaseAgent` subclass), and `apply_correction` skips `store_agent` and the Oracle `agent` write for a skill record.
+- **Reversal.** Revert the commit.
+
 ### AD-1391 S3b-R3 -- a selected gate records its run's collection seconds in its selection record (2026-12-08, #1968)
 
 - **Signal.** A2 (2026-12-08) was diagnosed by reading each worker's `gwN.json` by hand: the manifest recorded no per-worker collection time. The week-one review and the live check A3 need it, with the pytest and xdist versions, since the cost depends on pytest's collection.
