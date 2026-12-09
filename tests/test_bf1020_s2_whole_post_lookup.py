@@ -556,7 +556,8 @@ async def test_ids_a_lookup_returned_are_grounded_when_its_reader_cites_them_els
 
     assert (await wr.lookup_record(FORGE, source.id[:8])).outcome == LOOKUP_FOUND
 
-    assert (await write(LAFORGE, cited)).startswith(LABEL), "premise: the destination's context holds none of them"
+    # Chapel wrote none of the cited records, so BF-1020 S3's own-record grounding gives her nothing.
+    assert (await write(CHAPEL, cited)).startswith(LABEL), "premise: the destination's context holds none of them"
     assert await write(FORGE, cited) == cited
     assert (await write(FORGE, invented)).startswith(LABEL + "ungrounded_hex_ids")
 
@@ -601,6 +602,7 @@ async def test_a_reply_that_cites_ids_its_chain_looked_up_is_stored_with_no_labe
     record = compose.prompts[-1].split("## Ward Room Record (looked up by id)", 1)[1].split("\n## ", 1)[0]
     assert all(f"[{post.id[:8]}]" in record for post in readings), "premise: the chain showed the reader both marks"
     assert readings[0].id in wr._lookup_grounding.grounding_text(agent.id), "premise: noted under the agent's id"
-    assert (await wr.create_post(other.id, LAFORGE, cited)).body.startswith(LABEL), "premise: not grounded otherwise"
+    # Chapel wrote none of the cited records (LaForge did; BF-1020 S3 grounds an author's own records).
+    assert (await wr.create_post(other.id, CHAPEL, cited)).body.startswith(LABEL), "premise: not grounded otherwise"
     # The author id every chain posting path passes (ward_room_pipeline.py:389, proactive.py:3774).
     assert (await wr.create_post(dest.id, agent.id, cited, author_callsign="Forge")).body == cited

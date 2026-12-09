@@ -475,10 +475,19 @@ class ThreadManager:
             # Thread context for new threads = the title and the ids the author's own found lookups returned
             # (BF-1020 S2, ``LookupGrounding``); "" leaves the title alone.
             _thread_ctx = title or ""
-            _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body,
-                thread_context=" ".join(part for part in (_thread_ctx, grounding) if part),
-            )
+            _fw_ctx = " ".join(part for part in (_thread_ctx, grounding) if part)
+            _scan = self._content_firewall.scan_post(author_id=author_id, body=body, thread_context=_fw_ctx)
+            if _scan.flagged:
+                # BF-1020 S3 (#1931): the ids of the author's own records the body names are added and the body is
+                # scanned again (``lookup.own_record_grounding``); imported at use, as this module imports cut_notice.
+                from probos.ward_room.lookup import own_record_grounding
+
+                _own = await own_record_grounding(self._db, author_id, body)
+                if _own:
+                    _scan = self._content_firewall.scan_post(
+                        author_id=author_id, body=body,
+                        thread_context=" ".join(part for part in (_fw_ctx, _own) if part),
+                    )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"
                 self._content_firewall.record_flag(author_id, _scan)
@@ -607,6 +616,11 @@ class ThreadManager:
                     if ch.get("id") == channel_id:
                         ch_name = ch.get("name", "")
                         break
+                # BF-1020 S3 (#1931): user_input ends with the title, the start of the thread's text as the S1 notice
+                # counts it (the title, a newline and the body); imported at use, as ward_room_router.py imports it.
+                from probos.ward_room.cut_notice import episode_text_counts
+
+                text_counts = episode_text_counts(title, f"{title}\n{body}" if title and body else (title or body))
                 episode = Episode(
                     user_input=f"[Ward Room] {ch_name} — {author_callsign or author_id}: {title}",
                     timestamp=time.time(),
@@ -619,6 +633,7 @@ class ThreadManager:
                         "thread_id": thread.id,
                         "is_reply": False,
                         "thread_mode": thread_mode,
+                        **text_counts,  # BF-1020 S3 (#1931): wr_text_chars and wr_kept_chars
                     }],
                     reflection=f"{author_callsign or author_id} posted to {ch_name}: {title[:100]}",
                     source="direct",

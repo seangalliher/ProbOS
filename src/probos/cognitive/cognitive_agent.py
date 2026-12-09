@@ -10661,6 +10661,9 @@ class CognitiveAgent(BaseAgent):
                 "[verified] = corroborated by ship's log, [unverified] = not yet corroborated.",
                 "",
             ]
+        # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
+        from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY
+
         for mem in memories:
             # Anchor header line (AD-567b)
             anchor_parts = []
@@ -10683,6 +10686,11 @@ class CognitiveAgent(BaseAgent):
 
             lines.append(header)
             lines.append(f"    {mem.get('input', '') or mem.get('reflection', '')}")
+            # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record, and says when
+            # part of it is not shown here. The recall builders set it; a value that is not a non-empty str adds nothing.
+            source_line = mem.get(MEMORY_SOURCE_KEY)
+            if type(source_line) is str and source_line:
+                lines.append(f"    {source_line}")
             # AD-1226: one extra line, only when this episode carries a ref to
             # something the agent produced. Default-OFF ⇒ "" ⇒ nothing appended
             # ⇒ this section is byte-identical to AD-568c. Called as a module
@@ -11791,6 +11799,15 @@ class CognitiveAgent(BaseAgent):
         """
         # Skip proactive_think — already has memory context from proactive loop
         if intent.intent == "proactive_think":
+            # BF-1020 S3 (#1931): no second recall. The proactive loop's memories and their framing travel in
+            # params["context_parts"] (ProactiveCognitiveLoop._gather_context), and both chain entries format memories
+            # from the observation's top level only (BF-189), so they are carried there. The single-call proactive
+            # path reads context_parts and never these two keys, so nothing renders twice.
+            context_parts = intent.params.get("context_parts")
+            if isinstance(context_parts, dict):
+                for key in ("recent_memories", "_source_framing"):
+                    if key in context_parts:
+                        observation[key] = context_parts[key]
             return observation
 
         # Guard: need runtime + episodic memory + crew check
@@ -12287,6 +12304,9 @@ class CognitiveAgent(BaseAgent):
                 # ``_format_produced_line`` has nothing to render ⇒ the memory
                 # section is byte-identical.
                 _outcome_refs_on = _recall_outcome_refs_on(self._runtime)
+                # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
+                from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY, episode_source_notice
+
                 for ep in episodes:
                     mem = {
                         "input": ep.user_input[:200] if ep.user_input else "",
@@ -12309,6 +12329,11 @@ class CognitiveAgent(BaseAgent):
                         mem["anchor_department"] = anchors.department or ""
                         mem["anchor_participants"] = ", ".join(anchors.participants) if anchors.participants else ""
                         mem["anchor_trigger"] = anchors.trigger_type or ""
+                    # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record, and
+                    # says when the 200 characters of input shown here leave part of it out.
+                    source_line = episode_source_notice(ep, 200)
+                    if source_line:
+                        mem[MEMORY_SOURCE_KEY] = source_line
 
                     # AD-541 Pillar 1: Cross-check against EventLog
                     mem["verified"] = False

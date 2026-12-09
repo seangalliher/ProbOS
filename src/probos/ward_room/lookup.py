@@ -591,6 +591,65 @@ def lookup_grounding(result: LookupResult) -> tuple[str, ...]:
     return tuple(dict.fromkeys(record_id for record_id in ids if record_id))
 
 
+#: BF-1020 S3 (#1931): how many runs of a flagged body ``own_record_grounding`` asks the tables about; a run past it is
+#: scanned as before.
+MAX_OWN_RUNS_CHECKED = 8
+
+
+async def own_record_grounding(db: Any, author_id: str, body: str) -> str:
+    """BF-1020 S3 (#1931): the ids of the author's own posts and threads that ``body`` names.
+
+    A recalled memory of the author's own post or thread names it by the first 8 characters of its id, on paths that
+    offer no lookup too, and the content firewall's context (the destination's bodies or a new thread's title, and S2's
+    ``LookupGrounding`` ids) need not hold it. ``MessageStore.create_post`` and ``ThreadManager.create_thread`` call
+    this only after the firewall flagged a body, and scan again with its answer added.
+
+    Each distinct run of six or more hex characters in ``body`` (``output_grounding.shown_hex_runs``) is asked about,
+    runs with a letter a-f first, at most ``MAX_OWN_RUNS_CHECKED``, whether or not the context already holds it: the
+    firewall's two id checks ground differently (the hex check accepts an id inside any run of the context, the phantom
+    check needs the text ``thread <id>``), so a run the context holds as a bare id can still be the one a flag names.
+    The answer is the ids of the posts and threads ``author_id`` wrote whose id starts with such a run, a thread also
+    as ``thread <id>``, each once. Only that author's records are given: an invented id and another author's record are
+    scanned as before, and the label tells the author nothing about a record it did not write. A record no longer in
+    the tables (pruned to the archive) is not found. "" when the body holds no run, there is no author or no database,
+    or a query fails (logged; the first scan then stands).
+    """
+    from probos.cognitive.output_grounding import shown_hex_runs  # at use, as _requester imports is_sovereign_identity_key
+
+    if db is None or type(author_id) is not str or not author_id:
+        return ""
+    # stable: the body's order within each group
+    runs = sorted(shown_hex_runs(body), key=str.isdigit)[:MAX_OWN_RUNS_CHECKED]
+    if not runs:
+        return ""
+    found: dict[str, None] = {}
+    try:
+        for run in runs:
+            async with db.execute(
+                "SELECT id FROM posts WHERE author_id = ? AND substr(id, 1, ?) = ? LIMIT ?",
+                (author_id, len(run), run, MAX_RAW_MATCHES),
+            ) as cursor:
+                rows = await cursor.fetchall()
+            found.update((row[0], None) for row in rows)
+            async with db.execute(
+                "SELECT id FROM threads WHERE author_id = ? AND substr(id, 1, ?) = ? LIMIT ?",
+                (author_id, len(run), run, MAX_RAW_MATCHES),
+            ) as cursor:
+                rows = await cursor.fetchall()
+            found.update((f"thread {row[0]}", None) for row in rows)
+    except Exception:
+        logger.warning(
+            "BF-1020 S3: own-record grounding for %s failed; the first scan stands", author_id[:8], exc_info=True,
+        )
+        return ""
+    if found:
+        logger.info(
+            "BF-1020 S3: a post by %s names %d of its own records; they are added to the firewall's context",
+            author_id[:8], len(found),
+        )
+    return " ".join(found)
+
+
 class LookupGrounding:
     """BF-1020 S2 (#1931): the record ids each reader's found lookups returned, held in memory for the firewall.
 
