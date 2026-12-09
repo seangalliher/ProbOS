@@ -1,8 +1,8 @@
 # AD-1393 S1b (#1973, slice 1b of AD-1393 S1): each Ward Room post and thread records the cycle that made it, and each notice the post that set it off
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09
-**Revised by:** the orchestrator (Copilot SDK, Sonnet 5.5), 2026-12-09: review round 1 of S1a was repaired (its amendment A2, commit `840a95f0`), so the base, the S1a lines the PR body quotes (never raises, cancellation, test counts) and the S1a-head citations follow that head. No S1b decision changed. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment B1: S1a's round-1 classes (F1 cancellation, F2 an odd input raising before a `try`) checked against S1b: the listener and `record_cycle_post` claims now read "raises no Exception; a cancellation goes on", the row is built inside the listener's `try`, the time converts without a raise (`_seconds`), the event type is read by exact type; D10, R6, L3, L4 and M34-M39 added; P1 holds unchanged. The orchestrator, 2026-12-09, after S1a's mutation campaign: L4 waits for the write with a bound (`asyncio.wait_for(store.written.wait(), timeout=10)`), because a test that hangs when the write is never made is ended by pytest-timeout's thread method, which on Windows kills the whole pytest process instead of failing the test (measured on S1a's I6 under mutant M20: 183 s and no result); a test that fails fast has a verdict. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment B2 (S1a review round 2, R2-1 to R2-3, checked against S1b): R2-1 does not apply (`cycle_post_row` reads no attribute of the event, only exact dicts through `.get`; `record_cycle_post` reads the row's fields inside its `try`, J5); D10's "cannot raise" and "the listener's first statement is its `try`" narrowed; the claim that a cancellation inside aiosqlite's await cannot be landed is withdrawn: L5 lands one with S1a's `_BlocksInTheInsert` and kills M40; S1a's quoted lines and counts follow A3. 23 functions, 39 cases. The orchestrator, 2026-12-09: S1b is laid on S1a's head after A3 (`0488bc42`); blind spot B3 is corrected after the BF-082 probe (BF-1048, #2119: the notice goes to the replier or to nobody, not to the unread agent as a non-Captain); the mutation rows M2 and M23 name only the tests that kill them (campaign c1 on the interim candidate: E1 makes its thread outside a cycle and emits no other event type); the evidence lines into S1a's files follow the new head.
-**Status:** ready to build. **Base:** the S1a candidate `0488bc42` (tree `c0c59f88`) on main `4bf3d151`. **Dependencies:** AD-1393 S1a (batch partner: `cycle_causes.trigger_post_id`, `classify_cause`, `MAX_ID_CHARS`); AD-1360 (`cycle_trace`); BF-708 (borrowed-method hosts). **Estimated tests:** 23 new functions, 39 cases, in `tests/test_ad1393_s1b_cycle_posts.py`; no existing test changes.
+**Revised by:** the orchestrator (Copilot SDK, Sonnet 5.5), 2026-12-09: review round 1 of S1a was repaired (its amendment A2, commit `840a95f0`), so the base, the S1a lines the PR body quotes (never raises, cancellation, test counts) and the S1a-head citations follow that head. No S1b decision changed. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment B1: S1a's round-1 classes (F1 cancellation, F2 an odd input raising before a `try`) checked against S1b: the listener and `record_cycle_post` claims now read "raises no Exception; a cancellation goes on", the row is built inside the listener's `try`, the time converts without a raise (`_seconds`), the event type is read by exact type; D10, R6, L3, L4 and M34-M39 added; P1 holds unchanged. The orchestrator, 2026-12-09, after S1a's mutation campaign: L4 waits for the write with a bound (`asyncio.wait_for(store.written.wait(), timeout=10)`), because a test that hangs when the write is never made is ended by pytest-timeout's thread method, which on Windows kills the whole pytest process instead of failing the test (measured on S1a's I6 under mutant M20: 183 s and no result); a test that fails fast has a verdict. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment B2 (S1a review round 2, R2-1 to R2-3, checked against S1b): R2-1 does not apply (`cycle_post_row` reads no attribute of the event, only exact dicts through `.get`; `record_cycle_post` reads the row's fields inside its `try`, J5); D10's "cannot raise" and "the listener's first statement is its `try`" narrowed; the claim that a cancellation inside aiosqlite's await cannot be landed is withdrawn: L5 lands one with S1a's `_BlocksInTheInsert` and kills M40; S1a's quoted lines and counts follow A3. 23 functions, 39 cases. The orchestrator, 2026-12-09: S1b is laid on S1a's head after A3 (`0488bc42`); blind spot B3 is corrected after the BF-082 probe (BF-1048, #2119: the notice goes to the replier or to nobody, not to the unread agent as a non-Captain); the mutation rows M2 and M23 name only the tests that kill them (campaign c1 on the interim candidate: E1 makes its thread outside a cycle and emits no other event type); the evidence lines into S1a's files follow the new head. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment B3 (S1b review round 1, F1 to F3): F1 is a pre-existing consumer defect outside S1b (`EvidenceCollector._extract_payload` does not unwrap the runtime's `data`, so the default-off classifier skips the runtime's post event at its key check) and goes to #2116 as AD2; the consumers row says so. F2 is narrowed with no code change, as S1a's R2-1: `cycle_post_row` checks each value it reads by exact type but not the dicts' keys, a str-subclass key's `__eq__` can raise inside `dict.get`, and the listener's `try` contains it; L3 now feeds two such events with no patch (23 functions, 40 cases), R6's name says values, and M14 is also killed by L3. F3: D8 states the per-event task and the NATS subscriptions the runtime makes for the listener, and AV15 shows S1b's code adds no task-creation site, no connection and no baseline key.
+**Status:** ready to build. **Base:** the S1a candidate `0488bc42` (tree `c0c59f88`) on main `4bf3d151`. **Dependencies:** AD-1393 S1a (batch partner: `cycle_causes.trigger_post_id`, `classify_cause`, `MAX_ID_CHARS`); AD-1360 (`cycle_trace`); BF-708 (borrowed-method hosts). **Estimated tests:** 23 new functions, 40 cases, in `tests/test_ad1393_s1b_cycle_posts.py`; no existing test changes.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
 
 ## 1. Problem
@@ -15,7 +15,7 @@ S2 cannot compute loop gain, reply share or posts per cycle from S1a's rows alon
 
 - **Ward Room writers:** each created event gains `"cycle_id": current_cycle_id()` ("" outside any bound id).
 - **New `src/probos/cognitive/cycle_posts.py`:**
-  - `cycle_post_row(event)`: reads exact types only (no subclass, no mock); no I/O but the clock.
+  - `cycle_post_row(event)`: checks each value it reads by exact type (no subclass, no mock); no I/O but the clock. It does not check the dicts' keys: `dict.get` may run a str-subclass key's `__eq__`, which the listener's `try` contains (D10, L3).
   - `cycle_post_listener(journal)`: the runtime event listener; raises no Exception (a cancellation goes on).
 - **`cognitive/journal.py`:**
   - Table `cycle_posts`, created if missing, with three indexes.
@@ -53,11 +53,12 @@ Heavier designs not taken:
 - **D8 Layers and architecture.**
   - `cycle_posts` imports `cycle_cause` (for `MAX_ID_CHARS`), `journal` and `probos.events` (core); `journal` imports nothing from it.
   - `cycle_trace` is already imported by both writers (`messages.py:12`, `threads.py:14`).
-  - No new task, no database connection, no new srp-size key: every class touched is baselined with lines and methods (`architecture-baseline.yaml:579`, `870`, `1010`, `1028`, `1037`).
+  - S1b's code adds no task-creation site and no database connection (AV15); its rows go through the journal's connection (`record_cycle_post`, `self._db`). The runtime runs the listener as it runs every event listener: on the in-memory path one held task per post-created or thread-created event, which ends when the listener returns (D6, `runtime.py:2026-2028`); with NATS, `_setup_nats_event_subscriptions` starts one subscribe task (`runtime.py:1950`) that adds one JetStream subscription per event type, without a durable name (`runtime.py:1920-1928`).
+  - No new srp-size key: every class touched is baselined with lines and methods (`architecture-baseline.yaml:579`, `870`, `1010`, `1028`, `1037`), and S1b does not change the baseline (AV15).
 - **D9 No setting.** Measurement only, gated by `cognitive_journal.enabled` (no real journal, no listener). Nothing the crew sees changes.
 - **D10 Nothing new raises at the writers or before a `try`** (S1a round 1, F1 and F2).
   - `current_cycle_id()` is `ContextVar.get` with the default "" (`cycle_trace.py:37`, `:57-59`). Only `bind_cycle` (an exact non-empty `str`, `:64-66`) and `cycle_scope` (a `str`, `:88-89`) set it (AV13), so it returns a `str`, and `ContextVar.get` with a default does not raise. Each writer reads it synchronously in its event payload, after its commit (`messages.py:263`, `threads.py:521`) and inside the `try` that logs a failed after-commit step (`messages.py:264-267`, `threads.py:522-525`). It adds no `await`, so no new point where a writer can be cancelled: a writer stores, returns and raises as at base (P1).
-  - S1b binds nothing. Before its `try` the listener only assigns `post_id = ""`; `cycle_post_row` reads exact types only and converts the time without a raise (`_seconds`: an int too large for a float, which `float` and `math.isfinite` reject with OverflowError, is `now()`).
+  - S1b binds nothing. Before its `try` the listener only assigns `post_id = ""`; it calls `cycle_post_row` inside the `try`. The builder checks each value it reads by exact type and converts the time without a raise (`_seconds`: an int too large for a float, which `float` and `math.isfinite` reject with OverflowError, is `now()`). It does not check the dicts' keys: when an exact dict holds a str-subclass key equal to a name it looks up, `dict.get` runs that key's `__eq__`, and what that raises stays in the listener's `try` (L3, both dicts, no patch). The events the runtime delivers have exact `str` keys: the two writers (AV12) build their payloads with literal keys (`messages.py:279`, `threads.py:535`), the runtime wraps them under literal keys (`runtime.py:1980`), and the NATS path decodes JSON (`nats_bus.py:1021`).
 
 ## 4. Consumers
 
@@ -65,7 +66,7 @@ Heavier designs not taken:
 |---|---|
 | `WardRoomRouter.route_event` / `_route_to_agents` | Reads `post_id` from the event; params gain one key; routing unchanged |
 | HXI WebSocket (`ws_event_stream.py:43-56` allowlist covers two other events; `useStore.ts:4135-4148` reads `thread_id`) | Extra key ignored |
-| EvidenceCollector (`evidence_collector.py:113-119`) | Required-key check; extra key ignored |
+| EvidenceCollector (`on_ward_room_post`, registered only when `emergence_collector.enabled`, default False: `config_models/emergence.py:136`, `finalize.py:1352-1402`) | Unchanged by S1b. `_extract_payload` (`evidence_collector.py:284-294`) takes a `payload` dict or the event as flat, not the runtime's `data` (`runtime.py:1980`), so its required-key check (`:113-123`) skips the runtime's post event with or without `cycle_id`; pre-existing, #2116 AD2 |
 | JetStream WARDROOM / SYSTEM_EVENTS, durable router (`event_persistence.py:453,455` undeclared) | Opaque JSON; not persisted |
 | `cycle_cause.classify_cause` and its body `_classify` (S1a) | Fills `trigger_post_id`; classes unchanged |
 | `_self_post_ward_room_response` (`cognitive_agent.py:7700`) | Still reads no `post_id`: replies nest as before |
@@ -74,7 +75,7 @@ Heavier designs not taken:
 
 ## 5. Tests
 
-`tests/test_ad1393_s1b_cycle_posts.py`: 23 functions, 39 cases.
+`tests/test_ad1393_s1b_cycle_posts.py`: 23 functions, 40 cases.
 
 | Id | Test | Cases |
 |---|---|---|
@@ -83,7 +84,7 @@ Heavier designs not taken:
 | R3 | `test_events_that_are_not_a_post_or_thread_make_no_row` | 6 |
 | R4 | `test_the_row_time_is_the_events_time_or_now` | 4 |
 | R5 | `test_an_id_that_is_not_a_str_is_recorded_untagged` | 3 |
-| R6 | `test_the_row_builder_reads_only_exact_types_and_converts_any_time_without_a_raise` | 4 |
+| R6 | `test_the_row_builder_reads_only_values_of_exact_types_and_converts_any_time_without_a_raise` | 4 |
 | J1 | `test_the_journal_keeps_the_first_row_for_a_post` | 1 |
 | J2 | `test_a_journal_from_before_this_change_gains_the_table_and_keeps_its_rows` | 1 |
 | J3 | `test_prune_drops_post_rows_past_the_retention` | 1 |
@@ -91,7 +92,7 @@ Heavier designs not taken:
 | J5 | `test_an_unstarted_journal_or_a_row_without_fields_records_nothing_and_raises_nothing` | 1 |
 | L1 | `test_the_listener_writes_one_row_per_post_or_thread_event_and_passes_over_others` | 1 |
 | L2 | `test_a_write_that_raises_is_logged_and_passed_over` | 1 |
-| L3 | `test_an_event_the_row_builder_cannot_read_is_logged_and_passed_over` | 1 |
+| L3 | `test_an_event_the_row_builder_cannot_read_is_logged_and_passed_over` | 2 |
 | L4 | `test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_posts_row` | 1 |
 | L5 | `test_a_cancel_inside_the_journals_post_insert_goes_on_through_its_handler` | 1 |
 | W1 | `test_the_recorder_is_wired_only_with_a_real_journal_and_a_ward_room` | 4 |
@@ -120,8 +121,10 @@ The Ward Room's two writers (``MessageStore.create_post``, ``ThreadManager.creat
 or thread is made on its created event as ``cycle_id`` (``cycle_trace.current_cycle_id()``: a cognitive cycle's, a
 finished cycle's bound again by ``cycle_scope``, an HXI entry id, or "" outside all of them). This module holds two parts:
 
-* ``cycle_post_row`` maps such an event to a ``CyclePost``, or None for any other event. It reads exact types only (a
-  subclass or a mock of one is not one) and does no I/O but the clock.
+* ``cycle_post_row`` maps such an event to a ``CyclePost``, or None for any other event. It checks each value it
+  reads by exact type (a subclass or a mock of one is not one) and does no I/O but the clock. It does not check the
+  dicts' keys: ``dict.get`` may run a str-subclass key's ``__eq__``, and the listener's ``try`` contains what that
+  raises.
 * ``cycle_post_listener`` returns the runtime event listener that writes the row through
   ``CognitiveJournal.record_cycle_post``. It raises no Exception; a cancellation goes on.
 
@@ -186,8 +189,9 @@ def cycle_post_row(event: object, *, now: Callable[[], float] = time.time) -> Cy
     ``event`` is the runtime's event dict (``{"type", "data", "timestamp"}``, the same over NATS and in memory). A post's
     row is keyed by the post id, a thread's by the thread id. ``created_at`` is the event's ``timestamp`` when it is a
     finite int or float that converts (a bool is not), else ``now()``. Ids are cut to ``MAX_ID_CHARS``; a non-str id is
-    "". Only exact types are read (a ``dict`` event and data, a ``str`` type and ids): a subclass or a mock of one is
-    not one. No I/O but ``now()``.
+    "". Each value read is checked by exact type (a ``dict`` event and data, a ``str`` type and ids): a subclass or a
+    mock of one is not one. The dicts' keys are not checked: ``dict.get`` may run a str-subclass key's ``__eq__``,
+    which can raise; ``cycle_post_listener`` builds the row inside its ``try``. No I/O but ``now()``.
     """
     if type(event) is not dict:
         return None
@@ -734,7 +738,8 @@ def test_an_id_that_is_not_a_str_is_recorded_untagged(cycle_id: Any) -> None:
 
 
 class _OddStr(str):
-    """A str subclass whose comparison raises: only an exact str is read."""
+    """A str subclass whose comparison raises: as the type or an id it is not read (R6); as a dict key, ``dict.get``
+    runs its ``__eq__`` and the listener's ``try`` contains the raise (L3)."""
 
     def __eq__(self, other: object) -> bool:
         raise RuntimeError("compared")
@@ -762,7 +767,7 @@ class _OddDict(dict):  # type: ignore[type-arg]
     ),
     pytest.param(_event(_POST_EVENT, post_id=_OddStr("post-1"), thread_id="thread-1"), None, id="id-a-str-subclass"),
 ])
-def test_the_row_builder_reads_only_exact_types_and_converts_any_time_without_a_raise(
+def test_the_row_builder_reads_only_values_of_exact_types_and_converts_any_time_without_a_raise(
     event: Any, expected: float | None,
 ) -> None:
     row = cycle_post_row(event, now=lambda: 42.0)
@@ -862,17 +867,27 @@ async def test_a_write_that_raises_is_logged_and_passed_over(
     assert "AD-1393 S1b: post post-1 was not recorded" in caplog.text
 
 
+@pytest.mark.parametrize("event", [
+    pytest.param(
+        {"type": _POST_EVENT, _OddStr("data"): {"post_id": "post-1", "thread_id": "thread-1"}, "timestamp": 1.0},
+        id="event-key-a-str-subclass",
+    ),
+    pytest.param(
+        {"type": _POST_EVENT, "data": {_OddStr("post_id"): "post-1", "thread_id": "thread-1"}, "timestamp": 1.0},
+        id="data-key-a-str-subclass",
+    ),
+])
 async def test_an_event_the_row_builder_cannot_read_is_logged_and_passed_over(
-    journal: CognitiveJournal, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    event: dict[Any, Any], journal: CognitiveJournal, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # An exact dict holding a str-subclass key: ``dict.get`` compares the name it looks up with that key, which runs the
+    # key's ``__eq__`` inside ``cycle_post_row`` (no patch). The listener's ``try`` contains what it raises.
     listener = cycle_post_listener(journal)
-    with (
-        patch("probos.cognitive.cycle_posts.cycle_post_row", side_effect=RuntimeError("odd")),
-        caplog.at_level(logging.DEBUG, logger="probos.cognitive.cycle_posts"),
-    ):
-        await listener(_event(_POST_EVENT, post_id="post-1", thread_id="thread-1"))
-    assert _rows(tmp_path / "cognitive_journal.db") == {}
+    with caplog.at_level(logging.DEBUG, logger="probos.cognitive.cycle_posts"):
+        await listener(event)
+    assert "RuntimeError: compared" in caplog.text  # the builder raised from the key's __eq__, not elsewhere
     assert "AD-1393 S1b: post (unread event) was not recorded" in caplog.text
+    assert _rows(tmp_path / "cognitive_journal.db") == {}
 
 
 class _HoldsAfterThePostWrite(CognitiveJournal):
@@ -1170,7 +1185,7 @@ The ledger pair is regenerated afterwards by `scripts/gen_ad_ledger.py` (not a b
 | M11 | `isfinite` dropped | R4 not-finite |
 | M12 | timestamp ignored (always `now()`) | R1; R4 int |
 | M13 | a non-str cycle id kept (`str(...)`) | R5 |
-| M14 | listener `except` removed | L2 |
+| M14 | listener `except` removed | L2; L3 |
 | M15 | `OR IGNORE` -> `OR REPLACE` | J1 |
 | M16 | table not created in `start` | J1; J2 |
 | M17 | an index dropped | J2 |
@@ -1238,7 +1253,7 @@ Then:
 - Diff Reviewer properties:
   - **P1:** for any post or thread, the Ward Room stores, returns and raises exactly as at base; each created event's payload is a superset of the base payload, with `cycle_id` equal to `current_cycle_id()` at the writer.
   - **P2:** every `ward_room_notification` the router builds has `trigger_post_id` (the event's `post_id`, or ""), and none has a `post_id` key. `notice_intent`'s params equal the router's for a new thread.
-  - **P3:** at most one `cycle_posts` row per post or thread id. A second delivery keeps the first row. The listener and `CognitiveJournal.record_cycle_post` raise no Exception for any event or row; a cancellation goes on through both (L4, L5; one that lands after the INSERT is queued may leave the row, which is true of the post). `cycle_post_row` reads exact types only and builds the row inside the listener's `try`. The listener is added only with a real `CognitiveJournal` and a Ward Room, before `_setup_nats_event_subscriptions`.
+  - **P3:** at most one `cycle_posts` row per post or thread id. A second delivery keeps the first row. The listener and `CognitiveJournal.record_cycle_post` raise no Exception for any event or row; a cancellation goes on through both (L4, L5; one that lands after the INSERT is queued may leave the row, which is true of the post). The listener builds the row inside its `try`: `cycle_post_row` checks each value it reads by exact type, and what a str-subclass key's `__eq__` raises in its `dict.get` lookups stays in that `try` (L3). The listener is added only with a real `CognitiveJournal` and a Ward Room, before `_setup_nats_event_subscriptions`.
   - **P4:** the table holds no text from a post or thread; ids are cut to 128 characters.
   - **P5:** start on a journal from before this change keeps every row and adds the table and its three indexes. Prune uses the journal's `retention_days` and `max_rows`.
   - **P6:** no existing test file changes. No test calls an LLM, reads live data or sleeps; L5's barrier on aiosqlite's worker thread waits on an event the test sets, bounded at 10 s.
@@ -1260,7 +1275,7 @@ S1b
 - The daily reconciliation moves to S2 as on-demand recording coverage.
 
 - No setting and nothing the crew sees changes. The baseline week counts from this merge.
-- Tests: tests/test_ad1393_s1a_cycle_causes.py (19 functions, 49 cases), tests/test_ad1393_s1b_cycle_posts.py (23 functions, 39 cases); real journal, Ward Room, router and handle_intent on tmp_path; no LLM. One test joins a notice's cycle to the cycle that made its post.
+- Tests: tests/test_ad1393_s1a_cycle_causes.py (19 functions, 49 cases), tests/test_ad1393_s1b_cycle_posts.py (23 functions, 40 cases); real journal, Ward Room, router and handle_intent on tmp_path; no LLM. One test joins a notice's cycle to the cycle that made its post.
 
 Refs #1973
 ```
@@ -1307,7 +1322,8 @@ Read cognitive/cycle_cause.py:71-146    classify_cause wraps _classify, which re
 Read cognitive/storage_declarations.py:68-91   cognitive.journal declaration, no table list
 Read ws_event_stream.py:43-56, :470-542        exact-key allowlist (two other events only)
 Read ui/src/store/useStore.ts:4135-4148        HXI reads thread_id only
-Read cognitive/evidence_collector.py:113-119   required-key check
+Read cognitive/evidence_collector.py:113-123, :284-294   required-key check; _extract_payload takes payload or flat, not data (consumers row)
+Read startup/finalize.py:1337-1402; config_models/emergence.py:136   collector listener only when emergence_collector.enabled (default False)
 Read event_persistence.py:453, :455     both events undeclared (not durable)
 Read events.py:798-828                  typed dataclasses (unused by the producer)
 Read scripts/check_architecture_principles.py:42-55, :187-188   no magnitude gated; srp thresholds 500/15
@@ -1322,6 +1338,8 @@ Read types.py:58-87                     IntentMessage, IntentResult fields
 Read cycle_trace.py:37, :57-66, :88-89  ContextVar default ""; bind_cycle exact non-empty str; cycle_scope binds a str (D10)
 Read ward_room/messages.py:263-268, threads.py:521-526   commit, then the after-commit step in a try that logs Exception (D10)
 Read runtime.py:1909-1918, :1998-2014   NATS callback awaits the listener under except Exception; NATS and local paths exclusive (D6)
+Read runtime.py:1920-1928, :1950, :2016-2031   one JetStream subscription per listed type (durable None); subscribe task; one held task per local call (D8)
+Read mesh/nats_bus.py:1019-1021         JetStream handler decodes json.loads(msg.data) (exact str keys, D10)
 Read startup/communication.py:471-509   _ward_room_emit: emit_event_fn synchronous; router only in tasks (D10)
 Read cognitive/cycle_cause.py:67-103    S1a's _text, classify_cause guard, _epoch (the pattern R6, L3, L4 mirror)
 Read tests/test_ad1393_s1a_cycle_causes.py:449-481   S1a I6's holding journal (L4's model)
@@ -1375,6 +1393,11 @@ AV13 CLAIM: only bind_cycle and cycle_scope set CURRENT_CYCLE_ID (so current_cyc
      HOLDS: yes
 AV14 CLAIM: nothing awaits or cancels the in-memory listener tasks (a cancelled listener task propagates to no caller)
      RUN:   Grep src "_event_listener_tasks" -> runtime.py:1474, :2027-2028, :2048-2049, :2219 (escalation adds its own task)
+     HOLDS: yes
+AV15 CLAIM: S1b's source adds no task-creation site and no database connection, and S1b changes no architecture baseline or config
+     RUN:   git diff 0488bc42 3ce9a0ca -- src/probos/ | grep -n -E "^\+.*(connect\(|create_task|ensure_future|call_later|add_done_callback|Thread\()" -> none
+     RUN:   Grep src/probos/cognitive/cycle_posts.py "connect|create_task|ensure_future|call_later|Thread\(" -> none
+     RUN:   git diff 0488bc42 3ce9a0ca --stat -- docs/development/architecture-baseline.yaml config/ -> none
      HOLDS: yes
 ```
 
