@@ -349,6 +349,7 @@ def notice_intent(thread: Any, agent_id: str) -> IntentMessage:
             "was_mentioned": True,
             "is_captain": False,
             "is_dm_channel": False,
+            "trigger_post_id": "",  # AD-1393 S1b (#1973): a new thread has no post; the router sends the same
         },
         context=f"Thread: {thread.title}\n{thread.body}",
         target_agent_id=agent_id,

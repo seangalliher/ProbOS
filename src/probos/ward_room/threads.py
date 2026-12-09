@@ -540,6 +540,7 @@ class ThreadManager:
             "author_callsign": author_callsign,
             "thread_mode": thread_mode,
             "mentions": extract_mentions(body),
+            "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the thread is made; "" outside one
         })
 
         # AD-654d: Emit mention TaskEvent for each @mentioned agent
