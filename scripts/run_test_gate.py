@@ -7,6 +7,7 @@ import argparse
 import ast
 import fnmatch
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import locale
@@ -141,6 +142,12 @@ _FALLBACK_KEY = "selection_fallback"
 _RECEIPT_SUFFIX = ".receipt.json"
 _SELECTED_RECEIPT_SUFFIX = ".selected.receipt.json"
 _SELECTED_RECEIPT_KIND = "selected"
+# AD-1391 S3b-R3 (#1968): the key of a --select run's selection or selection_fallback record that holds its run's
+# per-worker collection seconds and the pytest and xdist versions they were measured under (_run_collection). The
+# receipt's "collection" names the collection artefact and the record's "collect_seconds" the census, hence the name.
+_RUN_COLLECTION_KEY = "run_collection"
+# (the block's key, the distribution importlib.metadata finds it under)
+_RUN_COLLECTION_DISTRIBUTIONS: tuple[tuple[str, str], ...] = (("pytest", "pytest"), ("xdist", "pytest-xdist"))
 _DEFAULT_BASE_REF = "origin/main"
 _COLLECT_PHASE = "pytest-collect"
 _CENSUS_ENV = "PROBOS_GATE_CENSUS_PATH"
@@ -2709,6 +2716,92 @@ def _collection_selection(plan: SelectionPlan | None) -> dict[str, object] | Non
     }
 
 
+def _installed_versions(distribution: str) -> tuple[str, ...]:
+    """AD-1391 S3b-R3 (#1968): the distinct versions this interpreter's ``purelib`` (site-packages, where
+    ``_pytest_bootstrap`` requires the gate's pytest to be) records for ``distribution``, sorted; empty when it
+    records none. A record is not the import: a ``purelib`` can hold several records of one name (a leftover
+    ``dist-info``, an ``egg-info`` beside it), and nothing here says which of them the gate's child imports, so a
+    caller reads a version only when exactly one is returned."""
+    purelib = sysconfig.get_paths()["purelib"]
+    found = importlib.metadata.distributions(name=distribution, path=[purelib])
+    return tuple(sorted({record.version for record in found if record.version}))
+
+
+def _run_collection(collection_dir: Path, *, expected_workers: int) -> dict[str, object]:
+    """AD-1391 S3b-R3 (#1968): the ``run_collection`` block of a ``--select`` run's record. Report-only.
+
+    ``pytest`` and ``xdist`` are the version the interpreter's site-packages records for each (``_installed_versions``):
+    ``None`` when it records none or more than one, and ``error`` says which.
+    ``worker_collection_seconds`` maps each of ``gw0..gw(N-1)`` to its collection time, ``collection_finished`` minus
+    ``session_start`` on that worker's monotonic clock (``_gate_timing.collection_seconds``), rounded to milliseconds;
+    a worker whose file is missing or invalid, or whose ``timing`` block is absent, rejected or lacks either stamp,
+    maps to ``None``. ``error`` is ``None`` when every value is present, and otherwise says what is missing, with the
+    loader's own texts. Anything this raises but ``KeyboardInterrupt`` becomes a block whose values are ``None`` and
+    whose ``error`` names the exception, so the record never changes the gate's outcome.
+    """
+    try:
+        timing = _load_gate_timing()
+        worker_ids = [f"gw{index}" for index in range(expected_workers)]
+        load = timing.load_worker_evidence(collection_dir, worker_ids)
+        measured = {worker.worker: timing.collection_seconds(worker) for worker in load.workers}
+        seconds: dict[str, float | None] = {}
+        for worker_id in worker_ids:
+            value = measured.get(worker_id)
+            seconds[worker_id] = None if value is None else round(value, 3)
+        installed = {key: _installed_versions(name) for key, name in _RUN_COLLECTION_DISTRIBUTIONS}
+        versions = {key: (found[0] if len(found) == 1 else None) for key, found in installed.items()}
+        problems = [*load.errors, *load.warnings]
+        missing = [worker_id for worker_id, value in seconds.items() if value is None]
+        if missing:
+            problems.insert(0, "no collection seconds for " + ", ".join(missing))
+        for key, name in _RUN_COLLECTION_DISTRIBUTIONS:
+            if not installed[key]:
+                problems.append(f"no {name} distribution in this interpreter's site-packages")
+            elif len(installed[key]) > 1:
+                several = ", ".join(installed[key])
+                problems.append(f"{name} has several versions in this interpreter's site-packages: {several}")
+        block: dict[str, object] = {
+            **versions,
+            "worker_collection_seconds": seconds,
+            "error": "; ".join(problems)[:_DURATION_BUDGET_ERROR_LIMIT] if problems else None,
+        }
+        return json.loads(json.dumps(block, allow_nan=False))
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # report-only work must not replace the gate's outcome
+        return {
+            "pytest": None,
+            "xdist": None,
+            "worker_collection_seconds": None,
+            "error": _safe_exception_text(exc),
+        }
+
+
+def _plan_with_run_collection(
+    plan: SelectionPlan,
+    *,
+    collection_dir: Path,
+    collection_totals: CollectionTotals | None,
+    expected_workers: int,
+) -> SelectionPlan:
+    """AD-1391 S3b-R3 (#1968): ``plan`` with its record's ``run_collection`` set: ``_run_collection``'s block, read
+    from the gw0..gwN-1 files the proof accepted, or ``None`` when the proof did not pass (``collection_totals`` is
+    ``None``). Report-only and called after the gate's clock stops, as the duration budget is: anything this raises
+    but ``KeyboardInterrupt`` leaves ``plan`` as it was, so a fault in the report never costs the run its manifest or
+    its receipt."""
+    try:
+        block = (
+            None
+            if collection_totals is None
+            else _run_collection(collection_dir, expected_workers=expected_workers)
+        )
+        return replace(plan, record={**plan.record, _RUN_COLLECTION_KEY: block})
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # report-only work must not replace the gate's outcome
+        return plan
+
+
 def _execute_phase(
     spec: PhaseSpec,
     *,
@@ -3216,6 +3309,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
             collection_totals=collection_totals,
             expected_workers=args.workers,
         )
+        if selection_plan is not None:
+            # AD-1391 S3b-R3 (#1968): the --select run's record gains its run's collection record.
+            selection_plan = _plan_with_run_collection(
+                selection_plan,
+                collection_dir=collection_dir,
+                collection_totals=collection_totals,
+                expected_workers=args.workers,
+            )
         flake_listed = _flake_listed(repo_root, failed_nodeids)
         log_text = (
             log_path.read_text(encoding="utf-8", errors="replace")
