@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
@@ -169,11 +170,31 @@ class _OwnTime(datetime):
 
 
 class _Unreadable:
-    """An intent whose name raises when read."""
+    """An intent whose name's getter raises RuntimeError (not AttributeError): ``classify_cause``'s guard makes it
+    ``other``."""
 
     @property
     def intent(self) -> str:
         raise RuntimeError("ad1393: unreadable")
+
+
+class _AbsentFields:
+    """A Ward Room notice whose params, id and time getters raise AttributeError. They read as absent, as a missing
+    field does (``getattr``'s default), so it is a ``reaction`` with time 0.0, not ``other``."""
+
+    intent = "ward_room_notification"
+
+    @property
+    def params(self) -> dict[str, Any]:
+        raise AttributeError("ad1393: params")
+
+    @property
+    def id(self) -> str:
+        raise AttributeError("ad1393: id")
+
+    @property
+    def created_at(self) -> datetime:
+        raise AttributeError("ad1393: created_at")
 
 
 def _dm_at(created: Any) -> SimpleNamespace:
@@ -187,10 +208,11 @@ def _dm_at(created: Any) -> SimpleNamespace:
         (_dm_at(_OwnTime(2026, 12, 9, tzinfo=timezone.utc)), ("priority", "dm", 0.0)),
         (_dm_at(MagicMock(spec=datetime)), ("priority", "dm", 0.0)),
         (_Unreadable(), ("other", "", 0.0)),
+        (_AbsentFields(), ("reaction", "", 0.0)),
     ],
-    ids=["offset-raises", "datetime-subclass", "spec-mock-datetime", "unreadable-intent"],
+    ids=["offset-raises", "datetime-subclass", "spec-mock-datetime", "unreadable-intent", "attribute-error-reads-as-absent"],
 )
-def test_the_classifier_never_raises_and_reads_only_an_exact_datetime(
+def test_the_classifier_raises_no_exception_and_reads_only_an_exact_datetime(
     intent: Any, expected: tuple[str, str, float],
 ) -> None:
     cause = classify_cause(intent)
@@ -401,7 +423,7 @@ async def test_a_cycle_cancelled_while_its_lifecycle_runs_writes_no_row(journal:
     agent = _agent(journal)
     with patch.object(type(agent), "_run_cognitive_lifecycle", _waits):
         task = asyncio.create_task(agent.handle_intent(_intent("direct_message", text="status?")))
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), timeout=10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -447,7 +469,10 @@ async def test_without_a_real_journal_the_cycle_returns_its_result_unchanged(jou
 
 
 class _HoldsAfterTheWrite(CognitiveJournal):
-    """A real journal whose cause write commits its row and then holds: a cancellation that lands in the write."""
+    """A real journal whose first cause write commits its row and then holds, so the cancellation lands in the cycle's
+    await of the write after ``CognitiveJournal.record_cycle_cause`` has returned (I7 lands one inside that method).
+    A later write, which only a mutant makes, returns at once, so a write in a cancelled cycle's cleanup cannot hold
+    the test."""
 
     def __init__(self, db_path: str) -> None:
         super().__init__(db_path=db_path)
@@ -455,6 +480,8 @@ class _HoldsAfterTheWrite(CognitiveJournal):
 
     async def record_cycle_cause(self, **fields: Any) -> None:
         await super().record_cycle_cause(**fields)
+        if self.written.is_set():
+            return
         self.written.set()
         await asyncio.Event().wait()
 
@@ -471,7 +498,7 @@ async def test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_an
     try:
         with patch.object(type(agent), "_run_cognitive_lifecycle", _answers):
             task = asyncio.create_task(agent.handle_intent(intent))
-            await store.written.wait()
+            await asyncio.wait_for(store.written.wait(), timeout=10)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -479,3 +506,67 @@ async def test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_an
         await store.stop()
     [row] = _rows(store.db_path)
     assert (row["intent_id"], row["cause"], row["outcome"]) == (intent.id, "priority", "answered")
+
+
+class _BlocksInTheInsert(CognitiveJournal):
+    """A real journal whose first INSERT into ``table`` stops on aiosqlite's worker thread until ``release`` is set.
+
+    A SQLite trace callback (aiosqlite's public ``set_trace_callback``) runs on that thread as each statement starts.
+    On the first INSERT into ``table`` it signals ``inside`` to the loop and waits for ``release``, 10 s at most, so a
+    failed test cannot hold the thread. A cancellation then lands while the journal's own ``try`` awaits the INSERT.
+    Shared with S1b's L5.
+    """
+
+    def __init__(self, db_path: str, table: str) -> None:
+        super().__init__(db_path=db_path)
+        self.statement = f"INTO {table}"
+        self.inside = asyncio.Event()
+        self.release = threading.Event()
+        self.held = False
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    async def start(self) -> None:
+        await super().start()
+        self.loop = asyncio.get_running_loop()
+        db: Any = self._db
+        await db.set_trace_callback(self._trace)
+
+    def _trace(self, statement: str) -> None:  # on aiosqlite's worker thread
+        if self.held or self.loop is None or self.statement not in statement:
+            return
+        self.held = True
+        self.loop.call_soon_threadsafe(self.inside.set)
+        self.release.wait(timeout=10)
+
+
+async def test_a_cancel_inside_the_journals_insert_goes_on_through_its_handler(tmp_path: Path) -> None:
+    """The cancellation lands while the INSERT runs on aiosqlite's thread, inside ``CognitiveJournal.record_cycle_cause``'s
+    own ``try`` (I6's lands after that method returned). It goes on; released, the INSERT finishes, and the next commit
+    (another cycle's row) keeps the cancelled cycle's ``answered`` row."""
+    store = _BlocksInTheInsert(str(tmp_path / "cognitive_journal.db"), "cycle_causes")
+    await store.start()
+
+    async def _answers(self: Any, intent: Any, csi: Any = None, se: Any = None) -> IntentResult:
+        return IntentResult(intent_id=intent.id, agent_id=self.id, success=True, result="Reported.")
+
+    agent = _agent(store)
+    intent = _intent("direct_message", text="status?")
+    try:
+        with patch.object(type(agent), "_run_cognitive_lifecycle", _answers):
+            task = asyncio.create_task(agent.handle_intent(intent))
+            await asyncio.wait_for(store.inside.wait(), timeout=10)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        store.release.set()
+        await store.record_cycle_cause(
+            cycle_id="cccccccccccc", agent_id=_AGENT, agent_type="test_agent",
+            cause=classify_cause(_intent("proactive_think", duty=None)), started_at=1.0, ended_at=2.0, outcome="none",
+        )
+    finally:
+        store.release.set()
+        await store.stop()
+    rows = _rows(store.db_path)
+    [cycle] = [row for row in rows if row["intent_id"] == intent.id]
+    assert (cycle["cause"], cycle["outcome"]) == ("priority", "answered")
+    assert {row["cycle_id"] for row in rows} == {cycle["cycle_id"], "cccccccccccc"}

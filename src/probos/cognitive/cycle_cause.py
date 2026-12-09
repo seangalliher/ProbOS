@@ -6,13 +6,16 @@ The crew attention budget (AD-1392, #1972) is measured before anything changes. 
 a column here. This module holds three parts:
 
 * ``classify_cause`` maps an intent to a ``CycleCause``: the cause class, a sub-kind and the ids of what set it off.
-  It reads exact types only (a subclass or a mock of one does not count), so a test runtime's MagicMock classifies as
-  ``other``, and it never raises: an intent it cannot read is ``other``, a time it cannot convert 0.0.
+  It counts exact types only (a subclass or a mock of one does not count), so a test runtime's MagicMock classifies
+  as ``other``. It raises no ``Exception``: a field that is missing, or whose getter raises ``AttributeError``, reads
+  as absent (``getattr``'s default); any other ``Exception`` while classifying gives ``other``; a time it cannot
+  convert is 0.0.
 * ``cycle_outcome`` names what the cycle returned in one word.
 * ``record_cycle_cause`` writes the cycle's row through ``CognitiveJournal.record_cycle_cause``. It raises no Exception;
   a cancellation goes on.
 
-Measurement only: nothing here admits, delays or changes a cycle. ``call`` is reserved for AD-1390's call marker
+Measurement only: nothing here admits, refuses or changes a cycle or what it returns; its one write is awaited inside
+the cycle, as the journal's per-call rows are. ``call`` is reserved for AD-1390's call marker
 (#1966); nothing classifies as it yet.
 """
 
@@ -77,8 +80,10 @@ def classify_cause(intent: object) -> CycleCause:
     * anything else: ``other``; the intent column names it.
 
     Only exact types count: ``True`` (not a truthy value), a ``dict`` of params, a ``str`` id, a ``datetime`` (not a
-    subclass or a mock of one). Never raises: an intent whose fields raise when read is ``other`` (logged at DEBUG), and
-    a time that does not convert is 0.0, so nothing here can stop a cycle.
+    subclass or a mock of one). Raises no ``Exception``. A field that is missing, or whose getter raises
+    ``AttributeError``, reads as absent, as ``getattr``'s default makes it (an empty name, so ``other``; empty params;
+    an empty id; time 0.0). Any other ``Exception`` while classifying gives ``other`` (logged at DEBUG), and a time
+    that does not convert is 0.0. A ``BaseException`` that is not an ``Exception`` goes on.
     """
     try:
         return _classify(intent)

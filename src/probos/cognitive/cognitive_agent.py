@@ -7724,8 +7724,9 @@ class CognitiveAgent(BaseAgent):
         or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
         row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
         still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
-        cause, the journal and the start time are read before the bind (``classify_cause`` never raises), so the
-        ``try`` follows ``bind_cycle`` at once and the reset always runs.
+        cause, the journal and the start time are read before the bind, so ``try`` is the statement after
+        ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
+        injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
         """
         cycle_id = self._issue_cycle_id()
         cause = classify_cause(intent)
