@@ -38,6 +38,15 @@ APPROVAL_UNAVAILABLE_DETAIL = (
     "Captain."
 )
 
+# BF-1036: the replies to a correction the runtime detected on its own and did not apply.
+# The shell's /correct is the Captain's explicit approval and is not asked again.
+CORRECTION_APPROVAL_UNAVAILABLE_DETAIL = (
+    "Not corrected: changing a designed agent needs the Captain's approval. None is on "
+    "record for this correction, and this process has no approval prompt. Apply it with "
+    "/correct at the shell."
+)
+CORRECTION_DECLINED_DETAIL = "Not corrected: the Captain declined the correction."
+
 
 def approval_refusal(result: object) -> str | None:
     """BF-877: the refusal text when an NL ``result`` carries a design refused for want of approval, else None."""
@@ -679,6 +688,42 @@ class SelfModificationPipeline:
     def set_user_approval_fn(self, fn: Callable[[str], Awaitable[bool]] | None) -> None:
         """Install, or clear with ``None``, the callback that approves a design (BF-877)."""
         self._user_approval_fn = fn
+
+    async def approve_correction(
+        self, agent_type: str, intent_name: str, explanation: str,
+    ) -> tuple[str, str] | None:
+        """BF-1036: the design's approval policy for a correction the runtime detected on its own.
+
+        None means the correction may be applied: approval is not required, or the callback
+        approved it. Otherwise ``(status, reply)``: ``APPROVAL_UNAVAILABLE`` when approval is
+        required and no callback is wired (as BF-877 refuses a design), ``"rejected_by_user"``
+        when the callback declined or raised. The runtime asks before any model call. The
+        shell's ``/correct`` is the Captain's explicit approval, as ``pre_approved`` is for a
+        design, and does not call this.
+        """
+        if not self._config.require_user_approval:
+            return None
+        if self._user_approval_fn is None:
+            logger.warning(
+                "BF-1036: refused a correction of designed agent %r (intent %r): "
+                "self_mod.require_user_approval is on and no approval callback is wired "
+                "in this process; nothing was patched. Apply it with /correct at the shell.",
+                agent_type, intent_name,
+            )
+            return APPROVAL_UNAVAILABLE, CORRECTION_APPROVAL_UNAVAILABLE_DETAIL
+        description = (
+            f"Correct designed agent: {agent_type}\n"
+            f"Intent: {intent_name}\n"
+            f"Correction: {explanation}"
+        )
+        try:
+            approved = await self._user_approval_fn(description)
+        except Exception:
+            logger.warning("Approval callback failed, treating as declined", exc_info=True)
+            approved = False
+        if not approved:
+            return "rejected_by_user", CORRECTION_DECLINED_DETAIL
+        return None
 
     def designed_agents(self) -> list[DesignedAgentRecord]:
         """Return all designed agent records (active and removed)."""

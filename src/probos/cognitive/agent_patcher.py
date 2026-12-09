@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from probos.cognitive.correction_detector import CorrectionSignal
     from probos.cognitive.sandbox import SandboxRunner
     from probos.cognitive.self_mod import DesignedAgentRecord
+    from probos.cognitive.skill_validator import SkillValidator
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +72,15 @@ class AgentPatcher:
         llm_client: Any,
         code_validator: CodeValidator,
         sandbox: SandboxRunner,
+        *,
+        skill_validator: SkillValidator | None = None,
     ) -> None:
         self._llm_client = llm_client
         self._validator = code_validator
         self._sandbox = sandbox
+        # BF-1036: a skill patch is checked as the design checked it. None refuses every
+        # skill patch.
+        self._skill_validator = skill_validator
 
     async def patch(
         self,
@@ -85,8 +91,9 @@ class AgentPatcher:
         """Generate a patched version of the agent source code.
 
         1. Send the original source + correction to the LLM
-        2. Validate the patched code (same CodeValidator as self-mod)
-        3. Test in sandbox (same SandboxRunner as self-mod)
+        2. Validate the patched code with the validator the design used: CodeValidator
+           for an agent, SkillValidator for a skill (BF-1036)
+        3. Test an agent in the sandbox (same SandboxRunner as self-mod); compile a skill
         4. Return PatchResult with the new source + compiled class/handler
         """
         import json as _json
@@ -106,7 +113,7 @@ class AgentPatcher:
         try:
             from probos.types import LLMRequest
 
-            patched_source = await self._llm_client.complete(
+            response = await self._llm_client.complete(
                 LLMRequest(
                     prompt=prompt,
                     tier="standard",
@@ -121,7 +128,15 @@ class AgentPatcher:
                 original_source=original_source,
             )
 
-        patched_source = self._clean_source(patched_source)
+        # BF-1036: complete() returns an LLMResponse; the patched source is its text.
+        if response.error:
+            logger.warning("AgentPatcher LLM call failed: %s", response.error)
+            return PatchResult(
+                success=False,
+                error=f"LLM call failed: {response.error}",
+                original_source=original_source,
+            )
+        patched_source = self._clean_source(response.content)
 
         if not patched_source.strip():
             return PatchResult(
@@ -130,8 +145,14 @@ class AgentPatcher:
                 original_source=original_source,
             )
 
-        # 2. Validate
-        errors = self._validator.validate(patched_source)
+        # 2. Validate with the validator the design used (BF-1036): a skill is one handler
+        # function, which CodeValidator refuses for want of a BaseAgent subclass.
+        if strategy != "skill":
+            errors = self._validator.validate(patched_source)
+        elif self._skill_validator is not None:
+            errors = self._skill_validator.validate(patched_source, record.intent_name)
+        else:
+            errors = ["no skill validator is wired"]
         if errors:
             return PatchResult(
                 success=False,

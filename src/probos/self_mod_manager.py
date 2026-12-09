@@ -85,6 +85,9 @@ class SelfModManager:
         # These are set by runtime since they reference runtime state
         self._last_execution: dict[str, Any] | None = None
         self._last_execution_text: str | None = None
+        # BF-1036: True while apply_correction re-runs the corrected request; the runtime
+        # does not look for a correction in that run.
+        self._retrying_correction = False
 
     async def apply_correction(
         self,
@@ -129,31 +132,34 @@ class SelfModManager:
             except Exception:
                 logger.warning("Failed to refresh decomposer descriptors — self-modified agent may not be routable", exc_info=True)
 
-        # Persist to knowledge store
-        if self._knowledge_store:
-            try:
-                await self._knowledge_store.store_agent(
-                    original_record, patch_result.patched_source,
+        # Persist an agent to the knowledge store. A skill is not an agent: its attach already
+        # stored it under skills/ and wrote its Oracle record (BF-1036).
+        if strategy != "skill":
+            if self._knowledge_store:
+                try:
+                    await self._knowledge_store.store_agent(
+                        original_record, patch_result.patched_source,
+                    )
+                except Exception:
+                    logger.warning("Failed to persist patched agent — may be lost on restart", exc_info=True)
+            # AD-686b: route through Oracle write-path
+            oracle = getattr(self._runtime, "oracle", None) or getattr(self._runtime, "_oracle_service", None)
+            if oracle is not None:
+                await oracle.write_semantic(
+                    "agent",
+                    agent_type=original_record.agent_type,
+                    intent_name=original_record.intent_name,
+                    description=original_record.intent_name,
+                    strategy=original_record.strategy,
+                    source_snippet=patch_result.patched_source[:200] if patch_result.patched_source else "",
                 )
-            except Exception:
-                logger.warning("Failed to persist patched agent — may be lost on restart", exc_info=True)
-        # AD-686b: route through Oracle write-path
-        oracle = getattr(self._runtime, "oracle", None) or getattr(self._runtime, "_oracle_service", None)
-        if oracle is not None:
-            await oracle.write_semantic(
-                "agent",
-                agent_type=original_record.agent_type,
-                intent_name=original_record.intent_name,
-                description=original_record.intent_name,
-                strategy=original_record.strategy,
-                source_snippet=patch_result.patched_source[:200] if patch_result.patched_source else "",
-            )
 
         # Auto-retry the original request
         retry_result = None
         retried = False
         original_text = self._last_execution_text
         if original_text:
+            self._retrying_correction = True
             try:
                 retried = True
                 retry_result = await self._process_natural_language_fn(
@@ -161,6 +167,8 @@ class SelfModManager:
                 )
             except Exception as exc:
                 retry_result = {"error": str(exc)}
+            finally:
+                self._retrying_correction = False
 
         # Record correction feedback (AD-234)
         retry_success = bool(
@@ -272,18 +280,31 @@ class SelfModManager:
         # The design attached the skill with target_agent_type=record.agent_type (cognitive/self_mod.py).
         await self._add_skill_to_agents_fn(new_skill, target_agent_type=record.agent_type)
 
-    def find_designed_record(self, agent_type: str) -> Any:
-        """Find the most recent active DesignedAgentRecord for an agent type."""
+    def find_designed_record(self, agent_type: str, intent_name: str = "") -> Any:
+        """Find the most recent active or patched DesignedAgentRecord a correction names.
+
+        An agent record is found by its agent type. A skill record is found by its intent
+        (BF-1036): skills share the agent type they were attached to, and a correction names
+        the intent it saw run, so a skill is never matched by agent type alone.
+        """
         if not self._self_mod_pipeline:
             return None
         records = self._self_mod_pipeline._records
         # Search in reverse (most recent first)
         for record in reversed(records):
-            if record.agent_type == agent_type and record.status in (
-                "active", "patched",
-            ):
+            if record.status not in ("active", "patched"):
+                continue
+            if record.strategy == "skill":
+                if intent_name and record.intent_name == intent_name:
+                    return record
+            elif record.agent_type == agent_type:
                 return record
         return None
+
+    @property
+    def retrying_correction(self) -> bool:
+        """True while ``apply_correction`` re-runs the corrected request (BF-1036)."""
+        return self._retrying_correction
 
     def was_last_execution_successful(self) -> bool:
         """Check whether the last execution had any failed nodes."""

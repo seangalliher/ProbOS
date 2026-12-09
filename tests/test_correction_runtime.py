@@ -577,7 +577,11 @@ class TestCorrectionBeforeDecompose:
         mock_mgr.find_designed_record = MagicMock(return_value=_FakeRecord())
         mock_mgr.was_last_execution_successful = MagicMock(return_value=True)
         mock_mgr.apply_correction = AsyncMock(return_value=correction_result)
+        mock_mgr.retrying_correction = False  # BF-1036: not inside a correction's retry
         rt.self_mod_manager = mock_mgr
+        # BF-1036: the correction is approved (the approval check runs before the patch).
+        rt.self_mod_pipeline = MagicMock()
+        rt.self_mod_pipeline.approve_correction = AsyncMock(return_value=None)
 
         # Patcher succeeds
         rt._agent_patcher = AsyncMock()

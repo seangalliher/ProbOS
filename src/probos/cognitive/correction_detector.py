@@ -103,7 +103,9 @@ class CorrectionDetector:
             resp = await self._llm_client.complete(
                 LLMRequest(prompt=prompt, tier="fast", max_tokens=512),
             )
-            return self._parse_response(resp)
+            # BF-1036: complete() returns an LLMResponse; parse its text. Parsing the response
+            # object raised inside this try, so every detection returned None.
+            return self._parse_response(resp.content)
         except Exception:
             logger.debug("CorrectionDetector LLM call failed", exc_info=True)
             return None

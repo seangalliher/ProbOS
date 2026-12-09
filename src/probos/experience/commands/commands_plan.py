@@ -259,7 +259,11 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
         return
 
     # Find designed agent record
-    record = runtime.self_mod_manager.find_designed_record(correction.target_agent_type) if runtime.self_mod_manager else None
+    # BF-1036: a skill record is found by the intent the correction names. /correct is the
+    # Captain's explicit approval, so the runtime's approval check is not asked here.
+    record = runtime.self_mod_manager.find_designed_record(
+        correction.target_agent_type, intent_name=correction.target_intent,
+    ) if runtime.self_mod_manager else None
     if record is None:
         console.print(
             f"[yellow]No designed agent found for '{correction.target_agent_type}'. "
@@ -306,9 +310,12 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
         if result.changes_description:
             console.print(f"  [dim]Changed: {result.changes_description}[/dim]")
         if result.retried:
-            if result.retry_result and result.retry_result.get("success"):
-                total = result.retry_result.get("total", 0)
-                ok = result.retry_result.get("completed", 0)
+            # BF-1036: an NL result carries node_count and completed_count; it has no
+            # "success", "total" or "completed" key, so every retry read as failed.
+            retry = result.retry_result or {}
+            total = retry.get("node_count", 0)
+            ok = retry.get("completed_count", 0)
+            if not retry.get("error") and total and ok == total:
                 console.print(
                     f"  [dim]Retrying original request...[/dim]"
                 )
