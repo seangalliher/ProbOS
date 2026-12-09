@@ -155,6 +155,8 @@ class TestProactiveCycleUnreadDms:
                 "channel_id": "ch-dm",
                 "author_id": "agent-aaa",
                 "author_callsign": "Bones",
+                "last_author_id": "agent-aaa",  # BF-1048: no reply, so the thread's author
+                "last_author_callsign": "Bones",
                 "title": "Urgent",
                 "body": "Need your input",
                 "created_at": 1000.0,
@@ -197,6 +199,8 @@ class TestProactiveCycleUnreadDms:
                 "channel_id": "ch-dm",
                 "author_id": "agent-aaa",
                 "author_callsign": "Bones",
+                "last_author_id": "agent-aaa",  # BF-1048: no reply, so the thread's author
+                "last_author_callsign": "Bones",
                 "title": "Urgent",
                 "body": "Need your input",
                 "created_at": 1000.0,
