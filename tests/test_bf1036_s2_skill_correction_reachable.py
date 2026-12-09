@@ -498,17 +498,24 @@ class TestTheRuntimeApproval:
 
         patcher.patch.assert_awaited_once()
 
-    async def test_a_refused_correction_does_not_restore_over_a_request_that_ran_during_its_detection(self):
+    @pytest.mark.parametrize("concurrent", ["different", "equal"])
+    async def test_a_refused_correction_does_not_restore_over_a_request_that_ran_during_its_detection(self, concurrent):
         record = _skill_record()
         pipeline = _pipeline(record)
         patcher = SimpleNamespace(patch=AsyncMock())
+        # Round 3, R3-F1: an equal text in a distinct string object is what tells `is` from `==`.
+        other = OTHER_REQUEST if concurrent == "different" else "".join(list(CORRECTION_TEXT))
+        if concurrent == "equal":
+            assert other == CORRECTION_TEXT and other is not CORRECTION_TEXT
+        checked: list[str] = []
 
         async def detect(*, user_text: str, **_kwargs: Any) -> CorrectionSignal | None:
-            if user_text != CORRECTION_TEXT:
-                return None
+            checked.append(user_text)
+            if len(checked) > 1:
+                return None  # the concurrent request's own check
             # Another request starts and runs while this detection waits on the model (round 2).
             with pytest.raises(_PastTheCorrectionCheck):
-                await rt.process_natural_language(OTHER_REQUEST)
+                await rt.process_natural_language(other)
             return _signal()
 
         rt = _bare_runtime(detect=detect, manager=_manager(pipeline), pipeline=pipeline, patcher=patcher)
@@ -517,7 +524,8 @@ class TestTheRuntimeApproval:
 
         patcher.patch.assert_not_awaited()
         assert reply["self_mod"] == {"status": APPROVAL_UNAVAILABLE, "error": CORRECTION_APPROVAL_UNAVAILABLE_DETAIL}
-        assert rt._last_execution_text == OTHER_REQUEST
+        assert len(checked) == 2
+        assert rt._last_execution_text is other
 
 
 class TestTheUnattendedConsumers:
