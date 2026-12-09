@@ -5,15 +5,16 @@ or thread is made on its created event as ``cycle_id`` (``cycle_trace.current_cy
 finished cycle's bound again by ``cycle_scope``, an HXI entry id, or "" outside all of them). This module holds two parts:
 
 * ``cycle_post_row`` maps such an event to a ``CyclePost``, or None for any other event. It checks each value it
-  reads by exact type (a subclass or a mock of one is not one) and does no I/O but the clock. It does not check the
-  dicts' keys: ``dict.get`` may run a str-subclass key's ``__eq__``, and the listener's ``try`` contains what that
-  raises.
+  reads from the event by exact type (a subclass or a mock of one is not one) and calls ``now()`` (the clock) when
+  the event's time is missing or unusable. It does not check the dicts' keys: ``dict.get`` may run a stored key's
+  ``__eq__`` (a str subclass equal in value to a name it looks up, for one), which may raise or do I/O; the
+  listener's ``try`` contains an Exception from it, not work it has already done.
 * ``cycle_post_listener`` returns the runtime event listener that writes the row through
   ``CognitiveJournal.record_cycle_post``. It raises no Exception; a cancellation goes on.
 
 The row holds the id it was given, never a guess; "" is untagged. A routing task can inherit a poster's context, so a
 system notice may carry that poster's id under another author: AD-1393 S2 counts a post as a cycle's only when its
-``author_id`` is the cycle's agent. Measurement only: nothing here changes a post, a thread or a notification.
+``author_id`` is the cycle's agent. Measurement only: this module's code changes no post, thread or notification.
 """
 
 from __future__ import annotations
@@ -72,9 +73,11 @@ def cycle_post_row(event: object, *, now: Callable[[], float] = time.time) -> Cy
     ``event`` is the runtime's event dict (``{"type", "data", "timestamp"}``, the same over NATS and in memory). A post's
     row is keyed by the post id, a thread's by the thread id. ``created_at`` is the event's ``timestamp`` when it is a
     finite int or float that converts (a bool is not), else ``now()``. Ids are cut to ``MAX_ID_CHARS``; a non-str id is
-    "". Each value read is checked by exact type (a ``dict`` event and data, a ``str`` type and ids): a subclass or a
-    mock of one is not one. The dicts' keys are not checked: ``dict.get`` may run a str-subclass key's ``__eq__``,
-    which can raise; ``cycle_post_listener`` builds the row inside its ``try``. No I/O but ``now()``.
+    "". Each value read from the event is checked by exact type (a ``dict`` event and data, a ``str`` type and ids):
+    a subclass or a mock of one is not one. The dicts' keys are not checked: ``dict.get`` may run a stored key's
+    ``__eq__`` (a str subclass equal in value to a name it looks up, for one), which may raise or do I/O;
+    ``cycle_post_listener`` builds the row inside its ``try``, which contains an Exception from it, not work already
+    done.
     """
     if type(event) is not dict:
         return None
