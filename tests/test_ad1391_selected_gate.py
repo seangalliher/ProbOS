@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import importlib.metadata
 import importlib.util
 import inspect
 import json
@@ -320,6 +321,28 @@ def test_a_selected_run_writes_a_selected_receipt_and_marks_its_evidence(selecte
     assert artefact["selection"]["kind"] == "selected" and artefact["selection"]["full_node_count"] == len(TESTS)
 
 
+def test_a_selected_run_records_each_workers_collection_seconds(selected_run: GateRun, gate: ModuleType) -> None:
+    """AD-1391 S3b-R3 (#1968): the record holds each worker's collection seconds and the versions behind them; the
+    manifest's block is what _run_collection computes from the run's own worker files, and the receipt carries it."""
+    run = selected_run
+    assert run.code == 0, run.manifest["error"]
+    block = run.manifest["selection"]["run_collection"]
+    assert (block["pytest"], block["xdist"]) == (
+        importlib.metadata.version("pytest"),
+        importlib.metadata.version("pytest-xdist"),
+    )
+    assert block["error"] is None
+    seconds = block["worker_collection_seconds"]
+    assert sorted(seconds) == ["gw0", "gw1"]
+    assert all(isinstance(value, float) and value >= 0.0 for value in seconds.values()), seconds
+    junit = run.planted.repo / run.manifest["junit_path"]
+    assert gate._run_collection(junit.with_suffix(".collection-workers"), expected_workers=2) == block
+    receipt = json.loads(run.selected_receipt.read_text(encoding="utf-8"))
+    assert receipt["selection"]["run_collection"] == block
+    artefact = json.loads((run.planted.repo / run.manifest["collection_path"]).read_text(encoding="utf-8"))
+    assert "run_collection" not in artefact["selection"], "the collection artefact keeps its keys"
+
+
 def test_every_full_reader_refuses_the_selected_runs_evidence(
     selected_run: GateRun,
     selector: ModuleType,
@@ -431,6 +454,11 @@ def test_each_fall_back_runs_the_full_suite_and_writes_a_counted_schema_1_receip
     assert "selection" not in run.manifest, "a fall-back never carries the key the flake record excludes on"
     fallback = run.manifest["selection_fallback"]
     assert reason in fallback["reasons"] and fallback["details"], fallback
+    # AD-1391 S3b-R3 (#1968): a fall-back records the collection seconds of its full run's workers. Its schema-1
+    # receipt carries no selection (below), so the block is in the manifest only.
+    collection = fallback["run_collection"]
+    assert collection["error"] is None and sorted(collection["worker_collection_seconds"]) == ["gw0", "gw1"]
+    assert all(value >= 0.0 for value in collection["worker_collection_seconds"].values()), collection
     receipt = json.loads(run.receipt.read_text(encoding="utf-8"))
     assert receipt["schema_version"] == 1 and "receipt_kind" not in receipt and "selection" not in receipt
     assert not run.selected_receipt.exists()
@@ -456,6 +484,7 @@ def test_a_red_selected_run_writes_no_receipt_and_never_counts(
     assert run.code == 1
     assert run.manifest["selection"]["targets"] == SELECTED
     assert run.manifest["failed_nodeids"] == ["tests/test_alpha.py::test_double"]
+    assert run.manifest["selection"]["run_collection"] is None, "a red run's worker files were never validated"
     assert not run.receipt.exists() and not run.selected_receipt.exists()
     assert flake.load_run(run.manifest_path) is None, "a red selected run never pairs in the record"
 
@@ -480,8 +509,38 @@ def test_a_selected_run_whose_collection_is_not_its_targets_is_refused(
     run = _run(gate, planted, monkeypatch, "s3b-r2-unfiltered")
     assert run.code == 5
     assert "a selected run's collection does not equal its targets" in run.manifest["error"]
+    assert run.manifest["selection"]["run_collection"] is None, "the proof refused the run"
     assert _junit_files(run) == set(TESTS), "premise: without the variable the run collected every test file"
     assert not run.receipt.exists() and not run.selected_receipt.exists()
+
+
+def test_a_fault_while_adding_the_record_leaves_the_run_its_manifest_and_receipt(
+    gate: ModuleType,
+    selector: ModuleType,
+    testmap_store: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AD-1391 S3b-R3 (#1968): the record is report-only. A fault in adding it to the plan costs a passing run
+    neither its exit code, its manifest nor its selected receipt; the record is left as it was."""
+    planted = _planted(tmp_path, selector, testmap_store, work=ALPHA_COMMENT)
+    replace = gate.replace
+    faults: list[str] = []
+
+    def broken(plan: Any, **changes: Any) -> Any:
+        if isinstance(plan, gate.SelectionPlan) and gate._RUN_COLLECTION_KEY in changes.get("record", {}):
+            faults.append("planted")
+            raise RuntimeError("a planted fault")
+        return replace(plan, **changes)
+
+    monkeypatch.setattr(gate, "replace", broken)
+    run = _run(gate, planted, monkeypatch, "s3b-r3-fault")
+    assert faults == ["planted"], "premise: the run reached the assembly and the fault fired once"
+    assert run.code == 0, run.manifest["error"]
+    assert run.manifest["selection"]["targets"] == SELECTED
+    assert "run_collection" not in run.manifest["selection"]
+    receipt = json.loads(run.selected_receipt.read_text(encoding="utf-8"))
+    assert receipt["selection"] == run.manifest["selection"]
 
 
 def test_a_run_without_select_writes_no_selection_key_and_never_loads_the_selector(

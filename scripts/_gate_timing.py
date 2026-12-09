@@ -475,6 +475,18 @@ def _wall(events: Mapping[str, Stamp | None], name: str) -> float | None:
     return None if stamp is None else stamp["wall"]
 
 
+def collection_seconds(worker: WorkerEvidence) -> float | None:
+    """A worker's collection time in raw seconds: ``collection_finished`` minus ``session_start`` on the worker's
+    monotonic clock, from its validated ``timing`` block; ``None`` without one or when either stamp is null.
+
+    AD-1391 S3b-R3 (#1968): the gate wrapper records it per worker for a ``--select`` run (``run_collection``), and
+    ``_busy_of`` reports the same value as ``collection_seconds``.
+    """
+    if worker.timing is None:
+        return None
+    return _span(worker.timing.events, "collection_finished", "session_start")
+
+
 @dataclass(frozen=True)
 class _WorkerBusy:
     """One worker's busy time in raw seconds; ``_render_worker`` rounds it."""
@@ -523,7 +535,7 @@ def _busy_of(worker: WorkerEvidence, junit: JUnitTimes) -> _WorkerBusy:
         events = timing.events
         active = _span(events, "last_test_end", "first_test_start")
         timeline = {
-            "collection_seconds": _span(events, "collection_finished", "session_start"),
+            "collection_seconds": collection_seconds(worker),
             "start_wait_seconds": _span(events, "first_test_start", "collection_finished"),
             "active_span_seconds": active,
             # A validated block fits its span to within _MONOTONIC_EPSILON_SECONDS,
