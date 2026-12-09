@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1391 S3b-R3 -- a selected gate records its run's collection seconds in its selection record (2026-12-08, #1968)
+
+- **Signal.** A2 (2026-12-08) was diagnosed by reading each worker's `gwN.json` by hand: the manifest recorded no per-worker collection time. The week-one review and the live check A3 need it, with the pytest and xdist versions, since the cost depends on pytest's collection.
+- **Choice.** The block lives in the `selection` or `selection_fallback` record as `run_collection`, so the selected receipt carries it through `selection` and no reader meets a new top-level key; the name keeps it apart from the receipt's `collection` artefact and the census's `collect_seconds`. The seconds are `collection_finished - session_start` per worker, read through `_gate_timing.load_worker_evidence` and its new `collection_seconds`, which the gate-balance timeline shares. The versions come from the interpreter's `purelib`, where the gate's bootstrap requires pytest to be, and are recorded only when its records agree on one (a `purelib` can hold several records of a name, and nothing says which the child imports). Rejected: a top-level manifest key (a selected receipt would need one too); the collection artefact (written inside the proof); `duration_budget` (every full manifest would change); `plugin_loaded` or `first_test_start` as the start (worker start-up and scheduling wait are not collection).
+- **Report-only.** Built after the gate's clock stops, as the duration budget is; anything building it raises but Ctrl+C becomes an error text, a fault in adding it to the plan leaves the plan as it was, and a missing value is `null` with its reason. The week-one thresholds and the S5 status line are unchanged.
+- **Reversal.** Revert the commit.
+
 ### BF-1020 S3 -- a recalled Ward Room memory names its source record by id and says when its text is cut (2026-12-09, #1931)
 
 - *Scope.* `ward_room/cut_notice.py` (`episode_text_counts`, `episode_source_notice`, `EPISODE_TEXT_CHARS`, `EPISODE_KEPT_CHARS`, `MEMORY_SOURCE_KEY`), `ward_room/messages.py` and `ward_room/threads.py` (the reply and thread episodes' outcome), `proactive.py` and `cognitive/cognitive_agent.py` (the two recall builders, `_format_memory_section` and `_recall_relevant_memories`' proactive return); new `tests/test_bf1020_s3_episode_sources.py`. Contract `prompts/bf-1020-s3-episode-sources.md`.
