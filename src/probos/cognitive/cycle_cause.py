@@ -6,9 +6,11 @@ The crew attention budget (AD-1392, #1972) is measured before anything changes. 
 a column here. This module holds three parts:
 
 * ``classify_cause`` maps an intent to a ``CycleCause``: the cause class, a sub-kind and the ids of what set it off.
-  It is pure and reads exact types only, so a test runtime's MagicMock classifies as ``other``.
+  It reads exact types only (a subclass or a mock of one does not count), so a test runtime's MagicMock classifies as
+  ``other``, and it never raises: an intent it cannot read is ``other``, a time it cannot convert 0.0.
 * ``cycle_outcome`` names what the cycle returned in one word.
-* ``record_cycle_cause`` writes the cycle's row through ``CognitiveJournal.record_cycle_cause``. It never raises.
+* ``record_cycle_cause`` writes the cycle's row through ``CognitiveJournal.record_cycle_cause``. It raises no Exception;
+  a cancellation goes on.
 
 Measurement only: nothing here admits, delays or changes a cycle. ``call`` is reserved for AD-1390's call marker
 (#1966); nothing classifies as it yet.
@@ -74,13 +76,33 @@ def classify_cause(intent: object) -> CycleCause:
     * ``direct_message``: ``priority``/``dm``.
     * anything else: ``other``; the intent column names it.
 
-    Only exact types count: ``True`` (not a truthy value), a ``dict`` of params, a ``str`` id, a ``datetime``.
+    Only exact types count: ``True`` (not a truthy value), a ``dict`` of params, a ``str`` id, a ``datetime`` (not a
+    subclass or a mock of one). Never raises: an intent whose fields raise when read is ``other`` (logged at DEBUG), and
+    a time that does not convert is 0.0, so nothing here can stop a cycle.
     """
+    try:
+        return _classify(intent)
+    except Exception:
+        logger.debug("AD-1393 S1a: an intent could not be classified; counted as other", exc_info=True)
+        return CycleCause(cause=CAUSE_OTHER)
+
+
+def _epoch(value: object) -> float:
+    """``value`` as POSIX time when it is exactly a ``datetime``, else 0.0 with no call. 0.0 also when it does not
+    convert: a naive ``datetime.min`` raises OSError on Windows, and a zone's ``utcoffset`` may raise."""
+    if type(value) is datetime:
+        try:
+            return value.timestamp()
+        except Exception:
+            return 0.0
+    return 0.0
+
+
+def _classify(intent: object) -> CycleCause:
     name = _text(getattr(intent, "intent", None))
     raw = getattr(intent, "params", None)
     params = raw if type(raw) is dict else {}
-    created = getattr(intent, "created_at", None)
-    created_at = created.timestamp() if isinstance(created, datetime) else 0.0
+    created_at = _epoch(getattr(intent, "created_at", None))
     thread = post = author = duty_id = ""
     if name == "ward_room_notification":
         thread = _text(params.get("thread_id"))
@@ -146,8 +168,9 @@ async def record_cycle_cause(
     """Write the finished cycle's row through ``journal``.
 
     Passed over, with no call, when ``journal`` is not a real ``CognitiveJournal`` (None, or a test runtime's mock,
-    spec'd or not: the type is checked, not ``isinstance``) or ``cycle_id`` is blank. Never raises: a failure is logged
-    at DEBUG, as the journal's own rows are, and AD-1393 S2's count of untagged cycles shows it.
+    spec'd or not: the type is checked, not ``isinstance``) or ``cycle_id`` is blank. Raises no Exception: a failure is
+    logged at DEBUG, as the journal's own rows are, and AD-1393 S2's count of untagged cycles shows it. A cancellation
+    goes on.
     """
     if not issubclass(type(journal), CognitiveJournal) or type(cycle_id) is not str or not cycle_id:
         return

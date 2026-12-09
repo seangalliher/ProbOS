@@ -7,7 +7,7 @@ import contextlib
 import logging
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -145,6 +145,56 @@ def test_the_cause_carries_the_trigger_ids_and_the_intent_time() -> None:
 )
 def test_the_outcome_names_what_the_cycle_returned(result: Any, expected: str) -> None:
     assert cycle_outcome(result) == expected
+
+
+class _NoOffset(tzinfo):
+    """A zone whose offset cannot be read, so ``timestamp()`` of an exact ``datetime`` in it raises on any host (a naive
+    ``datetime.min`` raises OSError on Windows the same way)."""
+
+    def utcoffset(self, dt: datetime | None) -> Any:
+        raise ValueError("ad1393: no offset")
+
+    def dst(self, dt: datetime | None) -> Any:
+        return None
+
+    def tzname(self, dt: datetime | None) -> Any:
+        return None
+
+
+class _OwnTime(datetime):
+    """A ``datetime`` subclass: not counted, so its ``timestamp`` is never read."""
+
+    def timestamp(self) -> float:
+        return 1.0
+
+
+class _Unreadable:
+    """An intent whose name raises when read."""
+
+    @property
+    def intent(self) -> str:
+        raise RuntimeError("ad1393: unreadable")
+
+
+def _dm_at(created: Any) -> SimpleNamespace:
+    return SimpleNamespace(intent="direct_message", params={}, id="x", created_at=created)
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected"),
+    [
+        (_dm_at(datetime(2026, 12, 9, tzinfo=_NoOffset())), ("priority", "dm", 0.0)),
+        (_dm_at(_OwnTime(2026, 12, 9, tzinfo=timezone.utc)), ("priority", "dm", 0.0)),
+        (_dm_at(MagicMock(spec=datetime)), ("priority", "dm", 0.0)),
+        (_Unreadable(), ("other", "", 0.0)),
+    ],
+    ids=["offset-raises", "datetime-subclass", "spec-mock-datetime", "unreadable-intent"],
+)
+def test_the_classifier_never_raises_and_reads_only_an_exact_datetime(
+    intent: Any, expected: tuple[str, str, float],
+) -> None:
+    cause = classify_cause(intent)
+    assert (cause.cause, cause.sub_kind, cause.intent_created_at) == expected
 
 
 # -- J: the journal table ----------------------------------------------------------------------------------------------
@@ -340,7 +390,7 @@ async def test_a_lifecycle_that_raises_writes_an_error_row_and_raises(journal: C
     assert current_cycle_id() == ""
 
 
-async def test_a_cancelled_cycle_writes_no_row(journal: CognitiveJournal) -> None:
+async def test_a_cycle_cancelled_while_its_lifecycle_runs_writes_no_row(journal: CognitiveJournal) -> None:
     entered = asyncio.Event()
 
     async def _waits(self: Any, intent: Any, csi: Any = None, se: Any = None) -> IntentResult:
@@ -394,3 +444,38 @@ async def test_without_a_real_journal_the_cycle_returns_its_result_unchanged(jou
     assert got is expected and got.result == "Reported."
     if journal_like is not None:
         assert journal_like.record_cycle_cause.call_count == 0
+
+
+class _HoldsAfterTheWrite(CognitiveJournal):
+    """A real journal whose cause write commits its row and then holds: a cancellation that lands in the write."""
+
+    def __init__(self, db_path: str) -> None:
+        super().__init__(db_path=db_path)
+        self.written = asyncio.Event()
+
+    async def record_cycle_cause(self, **fields: Any) -> None:
+        await super().record_cycle_cause(**fields)
+        self.written.set()
+        await asyncio.Event().wait()
+
+
+async def test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_answered_row(tmp_path: Path) -> None:
+    store = _HoldsAfterTheWrite(str(tmp_path / "cognitive_journal.db"))
+    await store.start()
+
+    async def _answers(self: Any, intent: Any, csi: Any = None, se: Any = None) -> IntentResult:
+        return IntentResult(intent_id=intent.id, agent_id=self.id, success=True, result="Reported.")
+
+    agent = _agent(store)
+    intent = _intent("direct_message", text="status?")
+    try:
+        with patch.object(type(agent), "_run_cognitive_lifecycle", _answers):
+            task = asyncio.create_task(agent.handle_intent(intent))
+            await store.written.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    finally:
+        await store.stop()
+    [row] = _rows(store.db_path)
+    assert (row["intent_id"], row["cause"], row["outcome"]) == (intent.id, "priority", "answered")

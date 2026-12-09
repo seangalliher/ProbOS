@@ -535,7 +535,8 @@ class CognitiveJournal:
 
         ``cause`` is a ``cycle_cause.CycleCause`` or any object with its fields (this module imports nothing from
         that one). ``cycle_id`` is the AD-492 id the cycle's journal rows carry as ``correlation_id``, so its token cost
-        is a join. A second row for the same cycle is ignored; the first is kept. Fire-and-forget: never raises.
+        is a join. A second row for the same cycle is ignored; the first is kept. Raises no Exception (logged at DEBUG).
+        A cancellation goes on; one that lands after the INSERT is queued on aiosqlite's thread may still leave the row.
         """
         if not self._db:
             return
