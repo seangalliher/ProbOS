@@ -4,8 +4,10 @@ The Ward Room's two writers (``MessageStore.create_post``, ``ThreadManager.creat
 or thread is made on its created event as ``cycle_id`` (``cycle_trace.current_cycle_id()``: a cognitive cycle's, a
 finished cycle's bound again by ``cycle_scope``, an HXI entry id, or "" outside all of them). This module holds two parts:
 
-* ``cycle_post_row`` maps such an event to a ``CyclePost``, or None for any other event. It reads exact types only (a
-  subclass or a mock of one is not one) and does no I/O but the clock.
+* ``cycle_post_row`` maps such an event to a ``CyclePost``, or None for any other event. It checks each value it
+  reads by exact type (a subclass or a mock of one is not one) and does no I/O but the clock. It does not check the
+  dicts' keys: ``dict.get`` may run a str-subclass key's ``__eq__``, and the listener's ``try`` contains what that
+  raises.
 * ``cycle_post_listener`` returns the runtime event listener that writes the row through
   ``CognitiveJournal.record_cycle_post``. It raises no Exception; a cancellation goes on.
 
@@ -70,8 +72,9 @@ def cycle_post_row(event: object, *, now: Callable[[], float] = time.time) -> Cy
     ``event`` is the runtime's event dict (``{"type", "data", "timestamp"}``, the same over NATS and in memory). A post's
     row is keyed by the post id, a thread's by the thread id. ``created_at`` is the event's ``timestamp`` when it is a
     finite int or float that converts (a bool is not), else ``now()``. Ids are cut to ``MAX_ID_CHARS``; a non-str id is
-    "". Only exact types are read (a ``dict`` event and data, a ``str`` type and ids): a subclass or a mock of one is
-    not one. No I/O but ``now()``.
+    "". Each value read is checked by exact type (a ``dict`` event and data, a ``str`` type and ids): a subclass or a
+    mock of one is not one. The dicts' keys are not checked: ``dict.get`` may run a str-subclass key's ``__eq__``,
+    which can raise; ``cycle_post_listener`` builds the row inside its ``try``. No I/O but ``now()``.
     """
     if type(event) is not dict:
         return None

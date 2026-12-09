@@ -158,7 +158,8 @@ def test_an_id_that_is_not_a_str_is_recorded_untagged(cycle_id: Any) -> None:
 
 
 class _OddStr(str):
-    """A str subclass whose comparison raises: only an exact str is read."""
+    """A str subclass whose comparison raises: as the type or an id it is not read (R6); as a dict key, ``dict.get``
+    runs its ``__eq__`` and the listener's ``try`` contains the raise (L3)."""
 
     def __eq__(self, other: object) -> bool:
         raise RuntimeError("compared")
@@ -186,7 +187,7 @@ class _OddDict(dict):  # type: ignore[type-arg]
     ),
     pytest.param(_event(_POST_EVENT, post_id=_OddStr("post-1"), thread_id="thread-1"), None, id="id-a-str-subclass"),
 ])
-def test_the_row_builder_reads_only_exact_types_and_converts_any_time_without_a_raise(
+def test_the_row_builder_reads_only_values_of_exact_types_and_converts_any_time_without_a_raise(
     event: Any, expected: float | None,
 ) -> None:
     row = cycle_post_row(event, now=lambda: 42.0)
@@ -286,17 +287,27 @@ async def test_a_write_that_raises_is_logged_and_passed_over(
     assert "AD-1393 S1b: post post-1 was not recorded" in caplog.text
 
 
+@pytest.mark.parametrize("event", [
+    pytest.param(
+        {"type": _POST_EVENT, _OddStr("data"): {"post_id": "post-1", "thread_id": "thread-1"}, "timestamp": 1.0},
+        id="event-key-a-str-subclass",
+    ),
+    pytest.param(
+        {"type": _POST_EVENT, "data": {_OddStr("post_id"): "post-1", "thread_id": "thread-1"}, "timestamp": 1.0},
+        id="data-key-a-str-subclass",
+    ),
+])
 async def test_an_event_the_row_builder_cannot_read_is_logged_and_passed_over(
-    journal: CognitiveJournal, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+    event: dict[Any, Any], journal: CognitiveJournal, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
+    # An exact dict holding a str-subclass key: ``dict.get`` compares the name it looks up with that key, which runs the
+    # key's ``__eq__`` inside ``cycle_post_row`` (no patch). The listener's ``try`` contains what it raises.
     listener = cycle_post_listener(journal)
-    with (
-        patch("probos.cognitive.cycle_posts.cycle_post_row", side_effect=RuntimeError("odd")),
-        caplog.at_level(logging.DEBUG, logger="probos.cognitive.cycle_posts"),
-    ):
-        await listener(_event(_POST_EVENT, post_id="post-1", thread_id="thread-1"))
-    assert _rows(tmp_path / "cognitive_journal.db") == {}
+    with caplog.at_level(logging.DEBUG, logger="probos.cognitive.cycle_posts"):
+        await listener(event)
+    assert "RuntimeError: compared" in caplog.text  # the builder raised from the key's __eq__, not elsewhere
     assert "AD-1393 S1b: post (unread event) was not recorded" in caplog.text
+    assert _rows(tmp_path / "cognitive_journal.db") == {}
 
 
 class _HoldsAfterThePostWrite(CognitiveJournal):
