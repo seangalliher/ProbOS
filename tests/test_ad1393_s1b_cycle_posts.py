@@ -90,9 +90,13 @@ class _Host:
         self.ward_room = ward_room
 
     async def drain(self) -> None:
-        """Await every listener task the host started (never a sleep)."""
+        """Await every listener task the host started (never a sleep), pruning the finished ones (BF-987)."""
         while self._event_listener_tasks:
-            await asyncio.gather(*tuple(self._event_listener_tasks))
+            pending = tuple(self._event_listener_tasks)
+            try:
+                await asyncio.gather(*pending)
+            finally:
+                self._event_listener_tasks.difference_update(task for task in pending if task.done())
 
 
 # -- R: the row an event makes ---------------------------------------------------------------------------------------
