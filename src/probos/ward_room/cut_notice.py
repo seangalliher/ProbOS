@@ -4,6 +4,11 @@ The proactive context (``proactive.py``) shows each Ward Room channel item up to
 characters, and each of the agent's own recent posts up to :data:`SELF_POST_PREVIEW_CHARS` characters as a preview.
 An item shown shorter than its whole text carries one notice: the characters shown and the whole length.
 
+BF-1020 S4: the notification thread context (``ward_room_router.py``) shows a thread's last replies after one line
+that counts the replies before them (:func:`earlier_replies_notice`). That line also names no id and no reader: the
+context reaches the one-shot reply path, which offers no lookup, and ``ward_room_lookup`` lists only a thread's
+last replies.
+
 A notice names no id; a channel item already starts with its ``[1a2b3c4d]`` mark. An id in the notice would be a
 citation two gates check: the content firewall flags ``thread <hex>`` that the thread does not hold
 (``ward_room/content_firewall.py``), and BF-922's output gate suppresses an output that cites an id COMPOSE was not
@@ -43,6 +48,10 @@ READER_LINE = (
 )
 
 
+#: BF-1020 S4: the line before the replies the notification thread context shows, when earlier replies are left out.
+_EARLIER_REPLIES = "[replies: the last {shown} of {total} are shown; {earlier} earlier {noun} not shown here.]"
+
+
 def _mark(item: Mapping[str, Any]) -> str:
     """``"[<id8>] "`` for the item's ``post_id``, or its ``id`` when it has no ``post_id`` key; else "".
 
@@ -71,6 +80,20 @@ def preview_cut_notice(shown: str, total: object) -> str:
     """
     counts = _counts(shown, total)
     return _PREVIEW_CUT.format(counts=counts) if counts else ""
+
+
+def earlier_replies_notice(shown: int, total: int) -> str:
+    """BF-1020 S4 (#1931): the line before the last ``shown`` of a thread's ``total`` replies in the notification context.
+
+    "" when no reply comes before them: ``total`` at or below ``shown``, ``shown`` below 1, or either count not an
+    int (a bool is not one). The counts are written with ``{:,}``, as the S1 notice writes them, so the line holds no
+    run of more than three digits; it names no id and no reader.
+    """
+    if type(shown) is not int or type(total) is not int or shown < 1 or total <= shown:
+        return ""
+    earlier = total - shown
+    noun = "reply is" if earlier == 1 else "replies are"
+    return _EARLIER_REPLIES.format(shown=f"{shown:,}", total=f"{total:,}", earlier=f"{earlier:,}", noun=noun)
 
 
 def _whole_chars(item: Mapping[str, Any], title: str, body: str) -> int | None:
