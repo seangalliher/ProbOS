@@ -4,8 +4,8 @@
 **Revised by:** orchestrator (Copilot), 2026-12-09: the case count 41 corrected to 42 (the sum of section 5's table, confirmed by running the new file) and non-ASCII punctuation made ASCII; no design change.
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09: amendment A1, test I1 only: the three recorded times come from a step clock (`_StepClock`) and the order check is strict, so M24 and M25 are killed on a host whose `time.time()` ticks coarser than a cycle; production code and counts unchanged.
 **Revised by:** orchestrator (Copilot), 2026-12-09: the build base moved from `5180b85e` to `4bf3d151` (BF-1036 slice 1 and BF-1030 S3b merged, as section 12 expected). Since `5180b85e` the four files this change edits (`cognitive_agent.py`, `journal.py`, `PROGRESS.md`, `DECISIONS.md`) changed in two commits only, both tracker entries (`git log 5180b85e..4bf3d151` over them); the two code files are identical, and the oracle applies every block of section 6 once at the tree of `4bf3d151`. No design change.
-**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09: amendment A2, review round 1 repair. F1: the write is kept and the claim corrected (a cancellation that lands in the write may leave the row, which is true of the cycle; D4, P2), pinned by I6. F2: `classify_cause` never raises (exact `datetime` only, a time that does not convert is 0.0, an unreadable intent is `other`), and the cause, journal and start time are read before `bind_cycle` so the `try` follows it at once (D10), pinned by U5. Mutants M26-M29; 18 functions, 47 cases.
-**Status:** ready to build. **Base:** main `4bf3d151`. **Dependencies:** AD-1360 (merged: `cycle_trace`, `_run_cycle_bound_lifecycle`); BF-901 (merged: `token_source`). Batch partner: AD-1393 S1b (one gate, one merge). **Estimated tests:** 18 new functions, 47 cases, in `tests/test_ad1393_s1a_cycle_causes.py`; no existing test changes.
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09: amendment A2, review round 1 repair. F1: the write is kept and the claim corrected (a cancellation that lands in the write may leave the row, which is true of the cycle; D4, P2), pinned by I6. F2: `classify_cause` raises no Exception (exact `datetime` only, a time that does not convert is 0.0, an unreadable intent is `other`; A3 below states the exact guard), and the cause, journal and start time are read before `bind_cycle` so the `try` follows it at once (D10), pinned by U5. Mutants M26-M29; 18 functions, 47 cases. The orchestrator, 2026-12-09, after the mutation campaign of amendment A2 (M20 and M22 gave no verdict: I6's holding journal waits for a cancellation that the mutant never lets arrive, and pytest-timeout's thread method then kills the whole pytest process on Windows instead of failing the test): I6's journal holds on its first write only and every wait for the code under test is bounded (`asyncio.wait_for(..., timeout=10)` in I3 and I6), so a regression fails the test and the run keeps its verdict. No function or case is added. `claude-architect` (Claude Code, Opus 5.5), 2026-12-09, amendment A3, review round 2 repair (R2-1 to R2-3, each a claim of A2): `classify_cause` is described as it behaves (raises no Exception; a field that is missing, or whose getter raises AttributeError, reads as absent; any other Exception gives `other`), pinned by a fifth U5 case (M30); D10, the lifecycle docstring and P1 state the binding guarantee (a read before `bind_cycle` raises only under an injected getter or clock, and then nothing is bound), not an unconditional lifecycle entry; the claim that a cancellation inside aiosqlite's await cannot be landed is withdrawn: I7 lands one on aiosqlite's worker thread through its public `set_trace_callback` and kills M31 (the journal's own `except BaseException`). Production code changes in docstrings only. 19 functions, 49 cases. The orchestrator, 2026-12-09: A3 applied as the Architect wrote it; the A2 sentence above on F2 now says "raises no Exception" (the same narrowing); no other change.
+**Status:** ready to build. **Base:** main `4bf3d151`. **Dependencies:** AD-1360 (merged: `cycle_trace`, `_run_cycle_bound_lifecycle`); BF-901 (merged: `token_source`). Batch partner: AD-1393 S1b (one gate, one merge). **Estimated tests:** 19 new functions, 49 cases, in `tests/test_ad1393_s1a_cycle_causes.py`; no existing test changes.
 **Allocates:** no AD or BF number (AD-1393 is #1973).
 
 ## 1. Problem
@@ -19,7 +19,7 @@ AD-1392 (#1972) cannot be measured. Nothing records why a cognitive cycle ran: w
 ## 2. Solution
 
 - New `src/probos/cognitive/cycle_cause.py`:
-  - `classify_cause(intent) -> CycleCause`: reads exact types only (no subclass, no mock); never raises.
+  - `classify_cause(intent) -> CycleCause`: counts exact types only (no subclass, no mock); raises no Exception (a field that is missing, or whose getter raises `AttributeError`, reads as absent; any other `Exception` gives `other`).
   - `cycle_outcome(result) -> str`.
   - `record_cycle_cause(journal, ...)`: raises no Exception (a cancellation goes on); passes over anything that is not a real `CognitiveJournal`.
 - `cognitive/journal.py`:
@@ -71,11 +71,11 @@ Heavier designs not taken:
   - `CognitiveJournal` gains one method. It is already baselined srp-size debt with triggers lines and methods (`architecture-baseline.yaml:578-586`); the checker gates no magnitude (`check_architecture_principles.py:42`).
   - `CognitiveAgent` gains no method.
   - No new database connection and no task. The store-writes census lists `journal.py` as one file row (`fixtures/ad1346_store_census.py:119`), and `cycle_cause.py` holds no SQL.
-- **D10 Nothing between the bind and the `try`** (round 1 F2). `classify_cause` never raises:
+- **D10 Nothing between the bind and the `try`** (round 1 F2; narrowed in round 2). `classify_cause` raises no `Exception`:
   - Only an exact `datetime` is converted; a subclass or a mock of one gives 0.0 with no call.
   - A time that does not convert gives 0.0 (a naive `datetime.min` raises OSError on Windows; a zone's `utcoffset` may raise).
-  - An intent whose fields raise when read is `other`, logged at DEBUG.
-  - The cause, the journal and `started_at` are read before `bind_cycle` (still inside the AD-672 slot, `:8443-8444`), and `try:` is the next statement, so the bound id is always reset and the lifecycle always runs.
+  - A field that is missing, or whose getter raises `AttributeError`, reads as absent, as `getattr`'s default makes it (Python's meaning of `AttributeError`: `hasattr` is False): an empty name (so `other`), params `{}`, an empty id, time 0.0. A real `IntentMessage` has all four as plain dataclass fields (`types.py:61-67`). Any other `Exception` while classifying gives `other`, logged at DEBUG. A `BaseException` that is not an `Exception` goes on.
+  - The cause, the journal and `started_at` are read before `bind_cycle` (still inside the AD-672 slot, `:8443-8444`), and `try:` is the statement after it, so once `bind_cycle` has returned the `finally` resets the binding on return, raise and cancellation. With the real runtime and clock those reads do not raise. Under injection they can: an intent getter raising a `BaseException` that is not an `Exception`, a runtime getter raising other than `AttributeError`, or a clock that raises; as at base, `_issue_cycle_id` and `bind_cycle` (which raises before it sets, `cycle_trace.py:64-66`) can too. Such a raise comes before anything is bound: the caller's binding is kept, no lifecycle runs, no row is written, and the exception goes on to the caller. This is a guarantee about the binding, not that the lifecycle is entered.
 
 ## 4. Consumers
 
@@ -89,7 +89,7 @@ Heavier designs not taken:
 
 ## 5. Tests
 
-`tests/test_ad1393_s1a_cycle_causes.py`: 18 functions, 47 cases.
+`tests/test_ad1393_s1a_cycle_causes.py`: 19 functions, 49 cases.
 
 | Id | Test | Cases |
 |---|---|---|
@@ -97,7 +97,7 @@ Heavier designs not taken:
 | U2 | `test_only_exact_values_make_a_priority_or_a_duty` | 6 |
 | U3 | `test_the_cause_carries_the_trigger_ids_and_the_intent_time` | 1 |
 | U4 | `test_the_outcome_names_what_the_cycle_returned` | 6 |
-| U5 | `test_the_classifier_never_raises_and_reads_only_an_exact_datetime` | 4 |
+| U5 | `test_the_classifier_raises_no_exception_and_reads_only_an_exact_datetime` | 5 |
 | J1 | `test_the_journal_keeps_the_first_row_for_a_cycle` | 1 |
 | J2 | `test_a_journal_from_before_this_change_gains_the_table_and_keeps_its_rows` | 1 |
 | J3 | `test_prune_drops_cause_rows_past_the_retention` | 1 |
@@ -111,8 +111,9 @@ Heavier designs not taken:
 | I4 | `test_the_cause_row_joins_its_cycles_journal_rows_by_id` | 1 |
 | I5 | `test_without_a_real_journal_the_cycle_returns_its_result_unchanged` | 2 |
 | I6 | `test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_answered_row` | 1 |
+| I7 | `test_a_cancel_inside_the_journals_insert_goes_on_through_its_handler` | 1 |
 
-Real `CognitiveJournal` on `tmp_path`, real `handle_intent`. No LLM runs, nothing sleeps, no live data is read.
+Real `CognitiveJournal` on `tmp_path`, real `handle_intent`. No LLM runs, nothing sleeps (I7 holds aiosqlite's worker thread on an event the test sets, bounded at 10 s), no live data is read.
 
 ## 6. Implementation
 
@@ -132,13 +133,16 @@ The crew attention budget (AD-1392, #1972) is measured before anything changes. 
 a column here. This module holds three parts:
 
 * ``classify_cause`` maps an intent to a ``CycleCause``: the cause class, a sub-kind and the ids of what set it off.
-  It reads exact types only (a subclass or a mock of one does not count), so a test runtime's MagicMock classifies as
-  ``other``, and it never raises: an intent it cannot read is ``other``, a time it cannot convert 0.0.
+  It counts exact types only (a subclass or a mock of one does not count), so a test runtime's MagicMock classifies
+  as ``other``. It raises no ``Exception``: a field that is missing, or whose getter raises ``AttributeError``, reads
+  as absent (``getattr``'s default); any other ``Exception`` while classifying gives ``other``; a time it cannot
+  convert is 0.0.
 * ``cycle_outcome`` names what the cycle returned in one word.
 * ``record_cycle_cause`` writes the cycle's row through ``CognitiveJournal.record_cycle_cause``. It raises no Exception;
   a cancellation goes on.
 
-Measurement only: nothing here admits, delays or changes a cycle. ``call`` is reserved for AD-1390's call marker
+Measurement only: nothing here admits, refuses or changes a cycle or what it returns; its one write is awaited inside
+the cycle, as the journal's per-call rows are. ``call`` is reserved for AD-1390's call marker
 (#1966); nothing classifies as it yet.
 """
 
@@ -203,8 +207,10 @@ def classify_cause(intent: object) -> CycleCause:
     * anything else: ``other``; the intent column names it.
 
     Only exact types count: ``True`` (not a truthy value), a ``dict`` of params, a ``str`` id, a ``datetime`` (not a
-    subclass or a mock of one). Never raises: an intent whose fields raise when read is ``other`` (logged at DEBUG), and
-    a time that does not convert is 0.0, so nothing here can stop a cycle.
+    subclass or a mock of one). Raises no ``Exception``. A field that is missing, or whose getter raises
+    ``AttributeError``, reads as absent, as ``getattr``'s default makes it (an empty name, so ``other``; empty params;
+    an empty id; time 0.0). Any other ``Exception`` while classifying gives ``other`` (logged at DEBUG), and a time
+    that does not convert is 0.0. A ``BaseException`` that is not an ``Exception`` goes on.
     """
     try:
         return _classify(intent)
@@ -506,8 +512,9 @@ REPLACE:
         or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
         row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
         still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
-        cause, the journal and the start time are read before the bind (``classify_cause`` never raises), so the
-        ``try`` follows ``bind_cycle`` at once and the reset always runs.
+        cause, the journal and the start time are read before the bind, so ``try`` is the statement after
+        ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
+        injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
         """
         cycle_id = self._issue_cycle_id()
         cause = classify_cause(intent)
@@ -545,6 +552,7 @@ import asyncio
 import contextlib
 import logging
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
@@ -708,11 +716,31 @@ class _OwnTime(datetime):
 
 
 class _Unreadable:
-    """An intent whose name raises when read."""
+    """An intent whose name's getter raises RuntimeError (not AttributeError): ``classify_cause``'s guard makes it
+    ``other``."""
 
     @property
     def intent(self) -> str:
         raise RuntimeError("ad1393: unreadable")
+
+
+class _AbsentFields:
+    """A Ward Room notice whose params, id and time getters raise AttributeError. They read as absent, as a missing
+    field does (``getattr``'s default), so it is a ``reaction`` with time 0.0, not ``other``."""
+
+    intent = "ward_room_notification"
+
+    @property
+    def params(self) -> dict[str, Any]:
+        raise AttributeError("ad1393: params")
+
+    @property
+    def id(self) -> str:
+        raise AttributeError("ad1393: id")
+
+    @property
+    def created_at(self) -> datetime:
+        raise AttributeError("ad1393: created_at")
 
 
 def _dm_at(created: Any) -> SimpleNamespace:
@@ -726,10 +754,11 @@ def _dm_at(created: Any) -> SimpleNamespace:
         (_dm_at(_OwnTime(2026, 12, 9, tzinfo=timezone.utc)), ("priority", "dm", 0.0)),
         (_dm_at(MagicMock(spec=datetime)), ("priority", "dm", 0.0)),
         (_Unreadable(), ("other", "", 0.0)),
+        (_AbsentFields(), ("reaction", "", 0.0)),
     ],
-    ids=["offset-raises", "datetime-subclass", "spec-mock-datetime", "unreadable-intent"],
+    ids=["offset-raises", "datetime-subclass", "spec-mock-datetime", "unreadable-intent", "attribute-error-reads-as-absent"],
 )
-def test_the_classifier_never_raises_and_reads_only_an_exact_datetime(
+def test_the_classifier_raises_no_exception_and_reads_only_an_exact_datetime(
     intent: Any, expected: tuple[str, str, float],
 ) -> None:
     cause = classify_cause(intent)
@@ -940,7 +969,7 @@ async def test_a_cycle_cancelled_while_its_lifecycle_runs_writes_no_row(journal:
     agent = _agent(journal)
     with patch.object(type(agent), "_run_cognitive_lifecycle", _waits):
         task = asyncio.create_task(agent.handle_intent(_intent("direct_message", text="status?")))
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), timeout=10)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -986,7 +1015,10 @@ async def test_without_a_real_journal_the_cycle_returns_its_result_unchanged(jou
 
 
 class _HoldsAfterTheWrite(CognitiveJournal):
-    """A real journal whose cause write commits its row and then holds: a cancellation that lands in the write."""
+    """A real journal whose first cause write commits its row and then holds, so the cancellation lands in the cycle's
+    await of the write after ``CognitiveJournal.record_cycle_cause`` has returned (I7 lands one inside that method).
+    A later write, which only a mutant makes, returns at once, so a write in a cancelled cycle's cleanup cannot hold
+    the test."""
 
     def __init__(self, db_path: str) -> None:
         super().__init__(db_path=db_path)
@@ -994,6 +1026,8 @@ class _HoldsAfterTheWrite(CognitiveJournal):
 
     async def record_cycle_cause(self, **fields: Any) -> None:
         await super().record_cycle_cause(**fields)
+        if self.written.is_set():
+            return
         self.written.set()
         await asyncio.Event().wait()
 
@@ -1010,7 +1044,7 @@ async def test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_an
     try:
         with patch.object(type(agent), "_run_cognitive_lifecycle", _answers):
             task = asyncio.create_task(agent.handle_intent(intent))
-            await store.written.wait()
+            await asyncio.wait_for(store.written.wait(), timeout=10)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -1018,6 +1052,70 @@ async def test_a_cancel_that_lands_in_the_write_goes_on_and_leaves_the_cycles_an
         await store.stop()
     [row] = _rows(store.db_path)
     assert (row["intent_id"], row["cause"], row["outcome"]) == (intent.id, "priority", "answered")
+
+
+class _BlocksInTheInsert(CognitiveJournal):
+    """A real journal whose first INSERT into ``table`` stops on aiosqlite's worker thread until ``release`` is set.
+
+    A SQLite trace callback (aiosqlite's public ``set_trace_callback``) runs on that thread as each statement starts.
+    On the first INSERT into ``table`` it signals ``inside`` to the loop and waits for ``release``, 10 s at most, so a
+    failed test cannot hold the thread. A cancellation then lands while the journal's own ``try`` awaits the INSERT.
+    Shared with S1b's L5.
+    """
+
+    def __init__(self, db_path: str, table: str) -> None:
+        super().__init__(db_path=db_path)
+        self.statement = f"INTO {table}"
+        self.inside = asyncio.Event()
+        self.release = threading.Event()
+        self.held = False
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    async def start(self) -> None:
+        await super().start()
+        self.loop = asyncio.get_running_loop()
+        db: Any = self._db
+        await db.set_trace_callback(self._trace)
+
+    def _trace(self, statement: str) -> None:  # on aiosqlite's worker thread
+        if self.held or self.loop is None or self.statement not in statement:
+            return
+        self.held = True
+        self.loop.call_soon_threadsafe(self.inside.set)
+        self.release.wait(timeout=10)
+
+
+async def test_a_cancel_inside_the_journals_insert_goes_on_through_its_handler(tmp_path: Path) -> None:
+    """The cancellation lands while the INSERT runs on aiosqlite's thread, inside ``CognitiveJournal.record_cycle_cause``'s
+    own ``try`` (I6's lands after that method returned). It goes on; released, the INSERT finishes, and the next commit
+    (another cycle's row) keeps the cancelled cycle's ``answered`` row."""
+    store = _BlocksInTheInsert(str(tmp_path / "cognitive_journal.db"), "cycle_causes")
+    await store.start()
+
+    async def _answers(self: Any, intent: Any, csi: Any = None, se: Any = None) -> IntentResult:
+        return IntentResult(intent_id=intent.id, agent_id=self.id, success=True, result="Reported.")
+
+    agent = _agent(store)
+    intent = _intent("direct_message", text="status?")
+    try:
+        with patch.object(type(agent), "_run_cognitive_lifecycle", _answers):
+            task = asyncio.create_task(agent.handle_intent(intent))
+            await asyncio.wait_for(store.inside.wait(), timeout=10)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        store.release.set()
+        await store.record_cycle_cause(
+            cycle_id="cccccccccccc", agent_id=_AGENT, agent_type="test_agent",
+            cause=classify_cause(_intent("proactive_think", duty=None)), started_at=1.0, ended_at=2.0, outcome="none",
+        )
+    finally:
+        store.release.set()
+        await store.stop()
+    rows = _rows(store.db_path)
+    [cycle] = [row for row in rows if row["intent_id"] == intent.id]
+    assert (cycle["cause"], cycle["outcome"]) == ("priority", "answered")
+    assert {row["cycle_id"] for row in rows} == {cycle["cycle_id"], "cccccccccccc"}
 ```
 
 ### Section 5: trackers
@@ -1033,7 +1131,7 @@ REPLACE:
 # ProbOS Progress
 
 **AD-1393 S1a (2026-12-09), #1973 -- each cognitive cycle records why it ran (reaction, duty, free, priority, other) under the id its journal rows carry, so the crew attention budget is measured before anything changes.**
-- **The change.** New `cognitive/cycle_cause.py`: `classify_cause` (Ward Room notification: priority/captain, priority/mention, priority/crew_dm or reaction; proactive think: duty or free; game move: free/game; direct message: priority/dm; else other; `call` reserved for AD-1390), `cycle_outcome`, and `record_cycle_cause`, which raises no Exception and passes over anything that is not a real journal; `classify_cause` never raises. `cognitive/journal.py`: table `cycle_causes` (created if missing; ids, classes, times and an outcome word, no text) with the journal's retention and row cap. `cognitive_agent._run_cycle_bound_lifecycle` writes one row per cycle after the lifecycle returns, or an `error` row when it raises; a cycle cancelled while its lifecycle runs writes none (a cancellation that lands in the write itself may leave the row, which is true of the cycle). A cycle's token cost is the join `cycle_causes.cycle_id = journal.correlation_id`. Commits the research report `docs/research/crew-attention-budget-research.md`.
+- **The change.** New `cognitive/cycle_cause.py`: `classify_cause` (Ward Room notification: priority/captain, priority/mention, priority/crew_dm or reaction; proactive think: duty or free; game move: free/game; direct message: priority/dm; else other; `call` reserved for AD-1390), `cycle_outcome`, and `record_cycle_cause`, which raises no Exception and passes over anything that is not a real journal; `classify_cause` raises no Exception (a missing field, or one whose getter raises AttributeError, reads as absent; any other Exception gives other). `cognitive/journal.py`: table `cycle_causes` (created if missing; ids, classes, times and an outcome word, no text) with the journal's retention and row cap. `cognitive_agent._run_cycle_bound_lifecycle` writes one row per cycle after the lifecycle returns, or an `error` row when it raises; a cycle cancelled while its lifecycle runs writes none (a cancellation that lands in the write itself may leave the row, which is true of the cycle). A cycle's token cost is the join `cycle_causes.cycle_id = journal.correlation_id`. Commits the research report `docs/research/crew-attention-budget-research.md`.
 - **Not in this change.** The trigger post id (S1b sets `trigger_post_id`; the column is empty until then), posts per cycle (S1b), metrics and API (S2), the shadow scheduler (S3), the free-time prompt (AD-1394). No setting; nothing the crew sees changes. Guard `tests/test_ad1393_s1a_cycle_causes.py`. Contract `prompts/ad-1393-s1a-cycle-causes.md`.
 ```
 
@@ -1091,13 +1189,14 @@ The ledger pair is regenerated afterwards by `scripts/gen_ad_ledger.py` (not a b
 | M27 | `_epoch`'s `type(value) is datetime` -> `isinstance(value, datetime)` | U5 datetime-subclass, spec-mock-datetime |
 | M28 | `_epoch`'s `try`/`except` removed | U5 offset-raises (the cause falls to `other`) |
 | M29 | `classify_cause`'s guard removed (`_classify` called bare) | U5 unreadable-intent |
+| M30 | a field read without `getattr`'s default (`intent.params`, `intent.id` or `intent.created_at`) | U5 attribute-error-reads-as-absent |
+| M31 | `CognitiveJournal.record_cycle_cause`'s `except Exception` -> `except BaseException` (the cancellation swallowed) | I7 |
 
-U1 to U5, J1 to J5, W1 to W2 and I1 to I6 are the tests in section 5's order.
+U1 to U5, J1 to J5, W1 to W2 and I1 to I7 are the tests in section 5's order.
 
 Not killed, and recorded:
-- `getattr(getattr(self, "_runtime", None), ...)` narrowed to `self._runtime.cognitive_journal`. Every test agent sets `_runtime`.
-- `CognitiveJournal.record_cycle_cause`'s `except Exception` -> `except BaseException`. A cancellation inside aiosqlite's await cannot be landed deterministically; review property P1 holds it.
-- The cause, journal or `started_at` read moved back between `bind_cycle` and the `try`. Nothing there can raise now (`classify_cause` never raises; `cognitive_journal` is a plain attribute, `runtime.py:1197`); D10 and review hold it.
+- `getattr(getattr(self, "_runtime", None), ...)` narrowed to `self._runtime.cognitive_journal`. Every agent this file builds sets `_runtime` (`_agent`).
+- The cause, journal or `started_at` read moved back between `bind_cycle` and the `try`. With the real runtime and clock none of the three raises (`classify_cause` raises no Exception for a real `IntentMessage`; `cognitive_journal` is a plain attribute, `runtime.py:1197`; `time.time`), and no test in this file gives `handle_intent` a getter or clock that raises, so no test tells the two orders apart; D10 and review hold it.
 
 ## 8. Focused command and gate
 
@@ -1128,23 +1227,23 @@ Then:
 - Every block in section 6 applies, and each SEARCH occurs exactly once on the build base (`4bf3d151`; the oracle also applied them at `5180b85e`).
 - The focused command passes. The architecture counts are unchanged except `CognitiveJournal`'s method count, which is not gated (D9).
 - Diff Reviewer properties:
-  - **P1:** for any intent and any lifecycle outcome, `handle_intent` returns the same object and raises the same exception as at base, including an intent whose fields raise when read or whose time does not convert. Cancellation still propagates. Nothing stands between `bind_cycle` and the `try` (D10).
+  - **P1:** for any lifecycle outcome and any intent whose field getters raise nothing but `Exception`s, with the runtime's `cognitive_journal` and the clock read without a raise (a plain attribute, `runtime.py:1197`, and `time.time`), `handle_intent` returns the same object and raises the same exception as at base, including an intent whose fields raise an `Exception` when read or whose time does not convert. Cancellation still propagates, from the lifecycle and from the write (I3, I6, I7). `try:` is the statement after `bind_cycle` (D10); a statement before the bind raises only under an injected getter or clock, and then nothing is bound.
   - **P2:** at most one `cycle_causes` row per cycle id. None when the cycle is cancelled while its lifecycle runs; a cancellation that lands while the row is written propagates and may leave that one row, with the outcome the lifecycle produced. The row's `cycle_id` equals the id bound during the lifecycle and the `correlation_id` on the result's metadata.
-  - **P3:** `record_cycle_cause` makes no call on None or on any mock (spec'd or not). It and `CognitiveJournal.record_cycle_cause` raise no Exception; a cancellation goes on through both. `classify_cause` never raises.
+  - **P3:** `record_cycle_cause` makes no call on None or on any mock (spec'd or not). It and `CognitiveJournal.record_cycle_cause` raise no Exception; a cancellation goes on through both (I6, I7). `classify_cause` raises no Exception: a field that is missing, or whose getter raises `AttributeError`, reads as absent; any other `Exception` gives `other`.
   - **P4:** the table holds no free text from a post, a prompt or a reply. `intent` is the intent name; the ids are cut to 128 characters.
   - **P5:** start on a journal from before this change keeps every existing row and adds the table and its three indexes. A second start changes nothing. Prune uses the same `retention_days` and `max_rows` as the journal.
-  - **P6:** no existing test file changes. No test calls an LLM, reads live data or sleeps.
+  - **P6:** no existing test file changes. No test calls an LLM, reads live data or sleeps; I7's barrier on aiosqlite's worker thread waits on an event the test sets, bounded at 10 s.
 - PR body:
 
 ```
 AD-1393 S1a (#1973): each cognitive cycle records why it ran
 
-- New cognitive/cycle_cause.py: classify_cause (Ward Room notification -> priority/captain, priority/mention, priority/crew_dm or reaction; proactive think -> duty or free; game move -> free/game; DM -> priority/dm; else other; call reserved; never raises), cycle_outcome, and record_cycle_cause (raises no Exception; passes over a missing or mock journal).
+- New cognitive/cycle_cause.py: classify_cause (Ward Room notification -> priority/captain, priority/mention, priority/crew_dm or reaction; proactive think -> duty or free; game move -> free/game; DM -> priority/dm; else other; call reserved; raises no Exception), cycle_outcome, and record_cycle_cause (raises no Exception; passes over a missing or mock journal).
 - cognitive/journal.py: table cycle_causes (created if missing; ids, classes, times, an outcome word; no text), pruned with the journal's retention and row cap.
 - cognitive_agent._run_cycle_bound_lifecycle writes one row per cycle under the id its journal rows carry; an error row when the lifecycle raises; none when cancelled while the lifecycle runs (a cancellation that lands in the write may leave the row, which is true of the cycle). Token cost per cause is the join cycle_causes.cycle_id = journal.correlation_id.
 - Commits docs/research/crew-attention-budget-research.md unaltered (sha256: <recorded by the Builder>).
 - No setting and nothing the crew sees changes. S1b (parent post ids, posts per cycle) completes the batch; the baseline week counts from the batch's merge.
-- Tests: tests/test_ad1393_s1a_cycle_causes.py (18 functions, 47 cases; real journal on tmp_path, real handle_intent; no LLM).
+- Tests: tests/test_ad1393_s1a_cycle_causes.py (19 functions, 49 cases; real journal on tmp_path, real handle_intent; no LLM).
 
 Refs #1973
 ```
@@ -1183,6 +1282,15 @@ Grep pyproject.toml:181             asyncio_mode = "auto"
 Grep PROGRESS.md:1 "# ProbOS Progress" (1 occurrence); DECISIONS.md:11 "Civilization (Phases 31-36)" (1)
 Read ward_room/messages.py:279-286  post-created payload carries post_id (S1b)
 Read config_models/knowledge.py:191 step-instruction router disabled (ship.md reaches every cycle; Q5)
+A3 (2026-12-09, at 840a95f0):
+Read types.py:57-67                 IntentMessage intent, params, id, created_at: plain dataclass fields with defaults
+Read cycle_trace.py:62-66           bind_cycle raises ValueError before it sets (nothing bound)
+Read cognitive_agent.py:1861-1864   _issue_cycle_id: registry.issue or new_cycle_id (before the bind at base too)
+Grep runtime.py:1197                self.cognitive_journal: CognitiveJournal | None = None (a plain attribute)
+Grep journal.py:189                 cycle_causes.cycle_id TEXT PRIMARY KEY
+Read journal.py:309-312             stop: close only (I7 commits through a second write)
+Read .venv aiosqlite/core.py:327-328   Connection.set_trace_callback (public; runs on the worker thread)
+Read .venv aiosqlite/core.py:32-35, :59-66, :150-160   _execute awaits a plain future; a cancelled future's result is dropped
 ```
 
 ## 12. Absence Verified (2026-12-09)
