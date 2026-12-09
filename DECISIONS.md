@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1048 -- an unread-DM notice is from the unread post's author (2026-12-09, #2119)
+
+- **Who the notice is from.** The author of the post that makes the thread unread (the thread's last post, or the thread when it has none), which is the author `get_unread_dms`'s WHERE clause already tested, and what AD-574 designed the reroute to catch. New keys `last_author_id` and `last_author_callsign` sit beside `last_post_id`; `author_id` keeps meaning the thread's author for the `unread_dms` query op. Rejected: redefining `author_id` (changes the query op's meaning); routing as `ward_room_post_created` (the reply would nest under the post).
+- **What follows from the router.** A Captain reply is a Captain event (120 s TTL, Captain priority, the BF-257 exemption, the round counter reset), as the real-time event of the same post already is. A silent agent is reminded about hourly per thread (the BF-082 dedup), at most two threads per check; AD-614 and BF-164 bound an agent that keeps posting, not a silent one.
+- **Kept.** The BF-257 Captain check stays callsign-based. AD-575c's `self_referenced` still reads the thread body; no reader carries it past the router (#2116 Part AF).
+- **Baseline.** This merge is a break in AD-1393's attention-budget baseline (#1973).
+
 ### BF-1036 slice 2 -- a skill correction is validated as the design validated it; a detected correction passes the design's approval policy (2026-12-09, #2010)
 
 - **Approval for every strategy.** `approve_correction` reproduces the design's gate (`cognitive/self_mod.py`, BF-877): approval not required goes ahead; required with no callback is refused (`approval_unavailable`); a declined or raising callback is refused with a status of its own, `correction_declined`. Every refusal carries BF-877's `self_mod` marker and `approval_refusal` reads both statuses, so an unattended consumer records the request as not run; a declined design keeps `rejected_by_user`, which it does not read (#2116 AE1, BF-877's policy). The runtime asks after the detector's classification call and before the patch-generation call. `/correct` is explicit approval, as `pre_approved` is for a design. Widened from skills to every strategy because the detector fix makes the unapproved agent hot-swap (#2116 Y1) reachable. Rejected: a shared approval service (one method suffices; the design gate is unchanged).
