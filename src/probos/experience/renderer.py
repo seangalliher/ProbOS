@@ -521,6 +521,9 @@ class ExecutionRenderer:
 
         # Store execution result for introspection (AD-34 duplication)
         self.runtime._last_execution = execution_result
+        # BF-1036: and the request it ran, which /correct shows the correction detector and
+        # retries; the runtime's own path sets both (ProbOSRuntime.process_natural_language).
+        self.runtime._last_execution_text = text
 
         return execution_result
 

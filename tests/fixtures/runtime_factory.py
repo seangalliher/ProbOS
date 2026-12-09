@@ -89,6 +89,8 @@ FAST_TEARDOWN_EFFECTIVE_MODULES: frozenset[str] = frozenset({
     "tests/test_distribution.py",
     "tests/test_dag_proposal.py",
     "tests/test_escalation.py",
+    # BF-1036: its two booted-runtime tests read nothing stop() leaves behind.
+    "tests/test_bf1036_s2_skill_correction_reachable.py",
 })
 
 

@@ -7,6 +7,7 @@ import json
 import pytest
 
 from probos.cognitive.correction_detector import CorrectionDetector, CorrectionSignal
+from probos.types import LLMResponse
 
 
 # ---------------------------------------------------------------------------
@@ -23,7 +24,8 @@ class _FakeLLMClient:
 
     async def complete(self, request, **_kwargs):
         self.calls.append(request.prompt if hasattr(request, "prompt") else str(request))
-        return self._response
+        # BF-1036: the client returns an LLMResponse; a bare str hid the detector's misread.
+        return LLMResponse(content=self._response)
 
 
 def _make_dag_with_nodes(nodes):

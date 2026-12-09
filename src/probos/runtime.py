@@ -5927,6 +5927,8 @@ class ProbOSRuntime:
 
         # Reset feedback state for new execution (AD-219)
         self._last_feedback_applied = False
+        # BF-1036: the request the previous execution ran, for the correction check below.
+        previous_text = self._last_execution_text
         self._last_execution_text = text
 
         # Snapshot previous execution for introspection (prevents self-overwrite)
@@ -5972,27 +5974,71 @@ class ProbOSRuntime:
         # AD-232: Check for correction BEFORE decomposition.
         # The decomposer may turn "use http not https" into a new intent,
         # so correction detection must run first.
-        if self._correction_detector and self._last_execution is not None:
+        # BF-1036: the previous request (not this text) is what a correction refers to and
+        # retries, and no correction is looked for while a correction's retry runs.
+        if (
+            self._correction_detector
+            and self._last_execution is not None
+            and not (self.self_mod_manager and self.self_mod_manager.retrying_correction)
+        ):
             try:
                 correction = await self._correction_detector.detect(
                     user_text=text,
-                    last_execution_text=self._last_execution_text,
+                    last_execution_text=previous_text,
                     last_execution_dag=self._last_execution,
-                    last_execution_success=self.self_mod_manager.was_last_execution_successful() if self.self_mod_manager else False,
+                    # BF-1036: the success of the execution the detector is shown, not the manager's copy.
+                    last_execution_success=self.self_mod_manager.was_last_execution_successful(self._last_execution) if self.self_mod_manager else False,
                 )
                 if correction:
                     record = self.self_mod_manager.find_designed_record(
                         correction.target_agent_type,
+                        intent_name=correction.target_intent,
                     ) if self.self_mod_manager else None
                     if record and self._agent_patcher:
+                        # BF-1036: the design's approval policy, after the detector's classification
+                        # call and before the patch-generation model call.
+                        from probos.cognitive.self_mod import (
+                            APPROVAL_UNAVAILABLE,
+                            CORRECTION_APPROVAL_UNAVAILABLE_DETAIL,
+                        )
+
+                        refusal = (
+                            await self.self_mod_pipeline.approve_correction(
+                                record.agent_type, record.intent_name, correction.explanation,
+                            )
+                            if self.self_mod_pipeline is not None
+                            else (APPROVAL_UNAVAILABLE, CORRECTION_APPROVAL_UNAVAILABLE_DETAIL)
+                        )
+                        if refusal is not None:
+                            status, detail = refusal
+                            # BF-1036: the previous request is the last one again, unless another
+                            # request started during this one's awaits and wrote its own text
+                            # (round 2). Identity, not equality: that request passed its own string.
+                            if self._last_execution_text is text:
+                                self._last_execution_text = previous_text  # nothing ran
+                            return {
+                                "results": {},
+                                "input": text,
+                                "response": detail,
+                                # BF-877's marker, for either status: approval_refusal reads it, so
+                                # an unattended caller records the request as refused, not run.
+                                "self_mod": {"status": status, "error": detail},
+                                "correction": {
+                                    "success": False,
+                                    "agent_type": record.agent_type,
+                                    "changes": detail,
+                                    "retried": False,
+                                    "retry_result": None,
+                                },
+                            }
                         patch_result = await self._agent_patcher.patch(
                             record, correction,
-                            self._last_execution_text or text,
+                            previous_text or text,
                         )
                         if patch_result.success:
                             if self.self_mod_manager:
                                 self.self_mod_manager._last_execution = self._last_execution
-                                self.self_mod_manager._last_execution_text = self._last_execution_text
+                                self.self_mod_manager._last_execution_text = previous_text
                                 result = await self.self_mod_manager.apply_correction(
                                     correction, patch_result, record,
                                 )

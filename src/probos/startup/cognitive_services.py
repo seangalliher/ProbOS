@@ -243,6 +243,7 @@ async def init_cognitive_services(
     logger.info("Startup [cognitive_services]: starting")
 
     self_mod_pipeline = None
+    skill_validator = None  # BF-1036: also checks a corrected skill (AgentPatcher below)
     behavioral_monitor = None
     system_qa = None
 
@@ -576,8 +577,9 @@ async def init_cognitive_services(
     if self_mod_pipeline:
         agent_patcher = AgentPatcher(
             llm_client=llm_client,
-            code_validator=self_mod_pipeline._validator,
-            sandbox=self_mod_pipeline._sandbox,
+            code_validator=self_mod_pipeline.validator,
+            sandbox=self_mod_pipeline.sandbox,
+            skill_validator=skill_validator,  # BF-1036: a skill patch is checked as the design checked it
         )
 
     # Initialize knowledge store (AD-159) and warm boot (AD-162)
