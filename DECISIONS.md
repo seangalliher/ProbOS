@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1036 slice 2 -- a skill correction is validated as the design validated it; a detected correction passes the design's approval policy (2026-12-09, #2010)
+
+- **Approval for every strategy.** `approve_correction` reproduces the design's gate (`cognitive/self_mod.py`, BF-877): approval not required goes ahead; required with no callback is refused (`approval_unavailable`); a declined or raising callback is refused. The runtime asks before the patch's model call. `/correct` is explicit approval, as `pre_approved` is for a design. Widened from skills to every strategy because the detector fix makes the unapproved agent hot-swap (#2116 Y1) reachable. Rejected: a shared approval service (one method suffices; the design gate is unchanged).
+- **Validator by strategy.** `AgentPatcher(..., skill_validator=)`. A skill is checked with `SkillValidator.validate(source, intent_name)`; with none wired it is refused. Startup passes the `SkillValidator` it builds and the pipeline's public `validator`/`sandbox`.
+- **A skill is found by its intent.** Skills share the agent type they attach to, so matching a skill by type could patch the wrong skill. The detector names the intent it saw run.
+- **No agent record for a skill.** `store_agent` and the Oracle `agent` write run for agents only; a skill's attach stores it.
+- **Retry.** The previous request is detected against, patched against and retried. `retrying_correction` suspends detection during the retry, so a retry is never taken for another correction. Limit: a request arriving during another's retry is not checked for a correction.
+- **Shell text.** The renderer records the request text with the execution, in its existing AD-34 style. Rejected: detection on the renderer path (`/correct` is the shell's correction path).
+- **Reversal.** Revert the commit; corrections become unreachable again.
+
 ### AD-1393 S1a -- each cognitive cycle records why it ran (2026-12-09, #1973)
 
 - *Scope.* New `src/probos/cognitive/cycle_cause.py`; `cognitive/journal.py` (`_SCHEMA_CYCLE_CAUSES`, `record_cycle_cause`, `prune`); `cognitive_agent.py` (`_run_cycle_bound_lifecycle`); new `tests/test_ad1393_s1a_cycle_causes.py`; the research report committed. Contract `prompts/ad-1393-s1a-cycle-causes.md`.
