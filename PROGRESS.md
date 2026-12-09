@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**BF-1030 S3b (2026-12-09), #1869 K-GATE-FLAKE, #1967 -- the stall-watchdog tests end their stalls away from every faulthandler dump.**
+- **Cause (inferred from the BF-1030 S3 measurements, not reproduced on this test).** The nested-xdist stall test lost a worker to an access violation three times (2026-11-28 at 3 workers under load; 2026-12-02 at 8; 2026-12-08 at 12). Both located dumps put the worker's main thread in the call phase's report hook just after its 5 s stall: with a 1 s bound the stall ended on the fifth no-GIL dump.
+- **Change.** Tests only: both stall doubles use a 3 s bound and a 4.5 s stall in one `time.sleep`, so each stall spans one dump about 1.5 s from its end; a new test pins the rule's arithmetic; the flake record lists the test as class A, fixed. The plugin is unchanged.
+- **Residual.** A wake that drifts more than 0.5 s can still meet a dump; on recurrence the test is skipped, with no third timing repair. Tests `tests/test_ci_shard_pytest_plugin.py`. Contract `prompts/bf-1030-s3b-stall-test-dump-phase.md`.
+
 **BF-1036 (2026-12-08), #2010, slice 1 -- a correction of a skill-strategy designed agent attaches the patched skill: the attach is awaited, goes where the designed skill went, keeps the intent's descriptor, and replaces the skill of that name on a skill agent.**
 - **Attach.** `SelfModManager._apply_skill_correction` awaits `add_skill_to_agents_fn(new_skill, target_agent_type=record.agent_type)`. It called the async function without awaiting it, so no agent received the patched skill, nothing was persisted, and `apply_correction` still marked the record `patched` and reported success. An exception from the attach now returns `CorrectionResult(success=False)` with the record unchanged; with no attach function wired the correction fails the same way.
 - **Descriptor.** The patched skill takes the descriptor the intent already has (`collect_intent_descriptors_fn`), so the decomposer keeps its description and params and `store_skill` persists them. With none attached, the correction's explanation describes it, as before.

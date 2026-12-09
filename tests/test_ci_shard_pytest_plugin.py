@@ -7,6 +7,7 @@ release authority; these tests pin the CI proof, not the canonical gate.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -534,13 +535,18 @@ def test_a_red_shard_that_stops_early_is_rejected_for_its_exit_status_and_unexec
 # --- BF-985: the stall watchdog, against controlled doubles that end by themselves ----
 
 # A distinctively named function that blocks for a few seconds and then returns, so every run ends
-# by itself and nothing is killed on the host.
-BLOCKER = (
-    "def _bf985_blocks_here(seconds):\n"
-    "    deadline = time.monotonic() + seconds\n"
-    "    while time.monotonic() < deadline:\n"
-    "        time.sleep(0.05)\n\n\n"
-)
+# by itself and nothing is killed on the host. It blocks in one C call, so its thread runs no Python
+# while a dump reads it.
+BLOCKER = "def _bf985_blocks_here(seconds):\n    time.sleep(seconds)\n\n\n"
+# BF-1030 S3b (#1869, #1967): faulthandler's watchdog reads every thread's frames without the GIL, and a dump that
+# meets a thread running Python can crash the process (BF-1030 S3). The rule for the stall doubles: no Python wake in
+# a dumped process, whether the end of a stall or the controller's poll in xdist's loop, may fall within
+# WAKE_MARGIN_SECONDS of a whole multiple of the bound after the plugin's last arm, and each stall spans one dump.
+# A 1 s bound with a 5 s stall ended the stall on the fifth dump.
+STALL_BOUND_SECONDS = 3
+STALL_BLOCK_SECONDS = 4.5
+XDIST_POLL_SECONDS = 2.0  # xdist DSession.loop_once: self.queue.get(timeout=2.0), timed from the last event
+WAKE_MARGIN_SECONDS = 0.5
 NO_DURATIONS = {"schema_version": 1, "files": {}}
 
 
@@ -552,7 +558,10 @@ def test_a_worker_that_stalls_inside_a_test_is_dumped_by_name_and_the_controller
     cs: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     files = {
-        "suite/test_stalls.py": "import time\n\n\n" + BLOCKER + "def test_stalls_then_returns():\n    _bf985_blocks_here(5)\n",
+        "suite/test_stalls.py": (
+            "import time\n\n\n" + BLOCKER
+            + f"def test_stalls_then_returns():\n    _bf985_blocks_here({STALL_BLOCK_SECONDS})\n"
+        ),
         "suite/test_quick.py": "def test_quick():\n    pass\n",
     }
     tree = make_tree(tmp_path / "tree", files, durations=NO_DURATIONS)
@@ -561,7 +570,7 @@ def test_a_worker_that_stalls_inside_a_test_is_dumped_by_name_and_the_controller
 
     result = run_pytest(
         tree, "suite", "-q", "-n", "2", "--dist=loadfile", *shard_options(1, 1, evidence),
-        f"--probos-shard-stack-dir={stacks}", "--probos-shard-stall-seconds=1",
+        f"--probos-shard-stack-dir={stacks}", f"--probos-shard-stall-seconds={STALL_BOUND_SECONDS}",
     )  # fmt: skip
 
     texts = stack_texts(stacks)
@@ -570,7 +579,8 @@ def test_a_worker_that_stalls_inside_a_test_is_dumped_by_name_and_the_controller
     assert sorted(texts) == ["faulthandler-controller.txt", "faulthandler-gw0.txt", "faulthandler-gw1.txt"]
     stalled = [name for name in ("faulthandler-gw0.txt", "faulthandler-gw1.txt") if "_bf985_blocks_here" in texts[name]]
     assert len(stalled) == 1, texts
-    assert "Timeout (0:00:01" in texts[stalled[0]] and "test_stalls_then_returns" in texts[stalled[0]]
+    assert f"Timeout (0:00:{STALL_BOUND_SECONDS:02d}" in texts[stalled[0]], texts
+    assert "test_stalls_then_returns" in texts[stalled[0]], texts
     # The controller waits in xdist's event loop while the worker blocks.
     assert "dsession.py" in texts["faulthandler-controller.txt"]
     assert "_bf985_blocks_here" not in texts["faulthandler-controller.txt"]
@@ -583,7 +593,7 @@ def test_a_failing_test_leaves_the_watchdog_armed_for_the_silence_after_it(tmp_p
     files = {
         "suite/test_fails.py": (
             "import time\n\nimport pytest\n\n\n" + BLOCKER
-            + "@pytest.fixture\ndef slow_teardown():\n    yield\n    _bf985_blocks_here(4)\n\n\n"
+            + f"@pytest.fixture\ndef slow_teardown():\n    yield\n    _bf985_blocks_here({STALL_BLOCK_SECONDS})\n\n\n"
             "def test_fails_then_tears_down_slowly(slow_teardown):\n    assert False\n"
         ),
     }
@@ -592,13 +602,31 @@ def test_a_failing_test_leaves_the_watchdog_armed_for_the_silence_after_it(tmp_p
 
     result = run_pytest(
         tree, "suite", "-q", "-n", "0", *shard_options(1, 1, tmp_path / "evidence"),
-        f"--probos-shard-stack-dir={stacks}", "--probos-shard-stall-seconds=1",
+        f"--probos-shard-stack-dir={stacks}", f"--probos-shard-stall-seconds={STALL_BOUND_SECONDS}",
     )  # fmt: skip
 
     text = stack_texts(stacks)["faulthandler-controller.txt"]
     assert result.returncode == 1, result.stdout + result.stderr
     assert re.search(r"\b1 failed\b", result.stdout)
     assert "_bf985_blocks_here" in text and "slow_teardown" in text
+    assert f"Timeout (0:00:{STALL_BOUND_SECONDS:02d}" in text, text
+
+
+def test_the_stall_doubles_wake_away_from_every_dump() -> None:
+    """BF-1030 S3b: the rule above BLOCKER, checked on the constants both stall tests use."""
+    bound, stall, margin = STALL_BOUND_SECONDS, STALL_BLOCK_SECONDS, WAKE_MARGIN_SECONDS
+
+    def distance_to_a_dump(seconds: float) -> float:
+        offset = seconds % bound
+        return min(offset, bound - offset)
+
+    assert bound < stall < 2 * bound, "each stall spans exactly one dump"
+    assert distance_to_a_dump(stall) >= margin, stall
+    polls = [XDIST_POLL_SECONDS * step for step in range(1, int(stall // XDIST_POLL_SECONDS) + 1)]
+    assert polls and all(distance_to_a_dump(poll) >= margin for poll in polls), polls
+    function = ast.parse(BLOCKER).body[0]
+    assert isinstance(function, ast.FunctionDef) and len(function.body) == 1, BLOCKER
+    assert ast.unparse(function.body[0]) == "time.sleep(seconds)", "the stall blocks in one C call"
 
 
 # BF-1030 S3 (#1967): the shutdown test's leftover thread blocks in one lock acquire for the life of the process, so

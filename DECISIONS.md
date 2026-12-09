@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1030 S3b -- short-bound stall-watchdog tests end their stalls away from every dump; the plugin keeps its re-arm policy (2026-12-09, #1869, #1967)
+
+- **Rule.** A test that arms the stall watchdog with a short bound keeps every planned Python wake in a dumped process (the end of a stall, the controller's 2 s poll in xdist's loop) at least 0.5 s from a whole multiple of the bound after the last arm, and a stall spans one dump and blocks in one C call. Pinned by `test_the_stall_doubles_wake_away_from_every_dump`.
+- **Plugin unchanged.** The crash needs a no-GIL dump that meets running Python; the tests built that by ending a stall on a dump. In CI the bound is the 600 s default (`ci.yml` passes no stall option). Rejected: no re-arm or a cancel around report hooks (a production change for a test defect); a GIL-holding dumper (it cannot dump a hang that holds the GIL); quarantine now (#1869's "interpreter under load" premise is contradicted by the located dumps, and it would drop the only nested-xdist proof of BF-985); `process_timing` (a phase lock, not load).
+- **On recurrence** after this merges: skip the test naming BF-1030 S3b; no third timing repair.
+
 ### BF-1036 -- a skill correction awaits its attach, targets the designed type, keeps the intent's descriptor; a skill agent replaces by name (2026-12-08, #2010)
 
 - **Await.** `_apply_skill_correction` awaits the attach. Its exception reaches `apply_correction`'s `except`, which returns the failure before the record is marked `patched`. No attach function wired is a failure (`ValueError`); rejected: skipping it, which reports a patched skill no agent holds.
