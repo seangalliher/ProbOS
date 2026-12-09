@@ -4,7 +4,8 @@ Before this slice no correction ran in the live system: the correction detector 
 model's ``LLMResponse`` as a string, the interactive shell never recorded the request text ``/correct`` needs, a
 skill record was looked up by an agent type the detector cannot name, and the patcher checked a skill with
 ``CodeValidator``, which needs a ``BaseAgent`` subclass. A correction the runtime detects on its own had no
-approval check (#2116, Part Y1); it now passes the design's approval policy before any model call.
+approval check (#2116, Part Y1); it now passes the design's approval policy after the detector's classification call
+and before the patch-generation call, and a refusal reads as not run to the task scheduler, cron and persistent tasks.
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import tempfile
 from io import StringIO
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -26,16 +29,19 @@ from probos.cognitive.correction_detector import CorrectionDetector, CorrectionS
 from probos.cognitive.self_mod import (
     APPROVAL_UNAVAILABLE,
     CORRECTION_APPROVAL_UNAVAILABLE_DETAIL,
+    CORRECTION_DECLINED,
     CORRECTION_DECLINED_DETAIL,
     DesignedAgentRecord,
     SelfModificationPipeline,
     approval_refusal,
 )
 from probos.cognitive.skill_validator import SkillValidator
+from probos.cognitive.task_scheduler import TaskScheduler
 from probos.config import KnowledgeConfig, SelfModConfig
 from probos.experience.commands import commands_plan
 from probos.experience.renderer import ExecutionRenderer
 from probos.knowledge.store import KnowledgeStore
+from probos.persistent_tasks import PersistentTaskStore
 from probos.runtime import ProbOSRuntime
 from probos.self_mod_manager import SelfModManager
 from probos.substrate.skill_agent import SkillBasedAgent
@@ -191,6 +197,17 @@ def _patcher(model: _Model, *, skill_validator: Any = "real") -> AgentPatcher:
     )
 
 
+def _checkpoint(directory: Path, dag_id: str) -> Path:
+    """A DAG checkpoint of the correction text with one node still pending (the shape test_bf817 writes)."""
+    path = directory / f"{dag_id}.json"
+    path.write_text(json.dumps({
+        "dag_id": dag_id, "source_text": CORRECTION_TEXT, "created_at": 0.0,
+        "dag_json": {"nodes": [{"id": "a", "intent": "noop", "params": {}, "depends_on": [], "use_consensus": False}]},
+        "node_states": {"a": {"status": "pending", "result": None}},
+    }), encoding="utf-8")
+    return path
+
+
 class TestThePatcher:
     """A skill patch is read from the reply's text and checked with the skill validator."""
 
@@ -241,6 +258,25 @@ class TestThePatcher:
         result = await _patcher(model).patch(_skill_record(), _signal(), PREVIOUS_REQUEST)
 
         assert (result.success, result.error) == (False, "LLM call failed: rate limited")
+
+    async def test_a_skill_patch_with_non_ascii_text_is_compiled_from_a_utf8_file(self, monkeypatch):
+        opened: list[Any] = []
+        make_temporary_file = tempfile.NamedTemporaryFile
+
+        def record_the_encoding(*args: Any, **kwargs: Any) -> Any:
+            opened.append(kwargs.get("encoding"))
+            return make_temporary_file(*args, **kwargs)
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", record_the_encoding)
+        text = "caf\u00e9 \u65e5\u672c\u8a9e"
+        model = _Model(LLMResponse(content=PATCHED_SOURCE.replace('result="http"', f'result="{text}"')))
+
+        result = await _patcher(model).patch(_skill_record(), _signal(), PREVIOUS_REQUEST)
+
+        assert (result.success, result.error) == (True, None)
+        reply = await result.handler(IntentMessage(intent="fetch_page"), llm_client=None)
+        assert reply.result == text
+        assert opened == ["utf-8"]
 
 
 class TestTheDetector:
@@ -334,10 +370,11 @@ class TestTheRuntimeApproval:
         assert extract_response_text(reply) == CORRECTION_APPROVAL_UNAVAILABLE_DETAIL
         assert (record.status, rt._last_execution_text) == ("active", PREVIOUS_REQUEST)
         assert detect.await_args.kwargs["last_execution_text"] == PREVIOUS_REQUEST
+        assert detect.await_args.kwargs["last_execution_success"] is True  # its node completed; the manager holds no copy
         assert "BF-1036: refused a correction" in caplog.text
 
     @pytest.mark.parametrize("how", ["declines", "raises"])
-    async def test_a_declined_correction_is_refused_without_the_unattended_marker(self, how):
+    async def test_a_declined_correction_is_refused_with_the_declined_marker(self, how):
         asked: list[str] = []
 
         async def ask(description: str) -> bool:
@@ -357,7 +394,8 @@ class TestTheRuntimeApproval:
 
         patcher.patch.assert_not_awaited()
         assert (reply["response"], reply["correction"]["changes"]) == (CORRECTION_DECLINED_DETAIL, CORRECTION_DECLINED_DETAIL)
-        assert "self_mod" not in reply
+        assert reply["self_mod"] == {"status": CORRECTION_DECLINED, "error": CORRECTION_DECLINED_DETAIL}
+        assert approval_refusal(reply) == CORRECTION_DECLINED_DETAIL
         assert len(asked) == 1
         assert "skill_agent" in asked[0] and "fetch_page" in asked[0] and EXPLANATION in asked[0]
 
@@ -400,6 +438,38 @@ class TestTheRuntimeApproval:
             await rt.process_natural_language(CORRECTION_TEXT)
 
         patcher.patch.assert_awaited_once()
+
+
+class TestTheUnattendedConsumers:
+    """A declined correction ran nothing: the consumers that read BF-877's marker record it as refused."""
+
+    async def test_a_declined_correction_fails_its_scheduled_task_and_keeps_its_resume_checkpoint(self, tmp_path):
+        asked: list[str] = []
+
+        async def decline(description: str) -> bool:
+            asked.append(description)
+            return False
+
+        record = _skill_record()
+        pipeline = _pipeline(record, approval=decline)
+        patcher = SimpleNamespace(patch=AsyncMock())
+        rt = _bare_runtime(
+            detect=AsyncMock(return_value=_signal()), manager=_manager(pipeline), pipeline=pipeline, patcher=patcher,
+        )
+        scheduler = TaskScheduler(process_fn=rt.process_natural_language)
+        task = scheduler.schedule(CORRECTION_TEXT, delay_seconds=0)
+        checkpoint = _checkpoint(tmp_path, "bf1036declined")
+        store = PersistentTaskStore(process_fn=rt.process_natural_language, checkpoint_dir=str(tmp_path))
+
+        await scheduler._execute_task(task)
+        resumed = await store.resume_dag("bf1036declined")
+
+        assert len(asked) == 2
+        assert (task.status, approval_refusal(task.last_result)) == ("failed", CORRECTION_DECLINED_DETAIL)
+        assert resumed == {"error": CORRECTION_DECLINED_DETAIL, "dag_id": "bf1036declined"}
+        assert checkpoint.exists()
+        patcher.patch.assert_not_awaited()
+        assert record.status == "active"
 
 
 class TestTheBootedShell:
@@ -467,4 +537,5 @@ class TestTheShellCorrection:
         assert list((repo / "agents").iterdir()) == []
         assert [call.args[0] for call in oracle.write_semantic.await_args_list] == ["skill"]
         assert [request.tier for request in model.requests] == ["fast", "standard"]
+        assert "Execution success: yes" in model.requests[0].prompt  # the shell's execution, not the manager's copy
         retry.assert_awaited_once_with(PREVIOUS_REQUEST, on_event=None)

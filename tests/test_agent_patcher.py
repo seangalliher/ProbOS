@@ -71,10 +71,8 @@ class _FakeSkillValidator:
     """Mock SkillValidator (BF-1036): a skill patch is checked with (source, intent_name)."""
     def __init__(self, errors=None):
         self._errors = errors or []
-        self.calls: list = []
 
     def validate(self, source: str, intent_name: str):
-        self.calls.append(intent_name)
         return self._errors
 
 

@@ -5986,7 +5986,8 @@ class ProbOSRuntime:
                     user_text=text,
                     last_execution_text=previous_text,
                     last_execution_dag=self._last_execution,
-                    last_execution_success=self.self_mod_manager.was_last_execution_successful() if self.self_mod_manager else False,
+                    # BF-1036: the success of the execution the detector is shown, not the manager's copy.
+                    last_execution_success=self.self_mod_manager.was_last_execution_successful(self._last_execution) if self.self_mod_manager else False,
                 )
                 if correction:
                     record = self.self_mod_manager.find_designed_record(
@@ -5994,7 +5995,8 @@ class ProbOSRuntime:
                         intent_name=correction.target_intent,
                     ) if self.self_mod_manager else None
                     if record and self._agent_patcher:
-                        # BF-1036: the design's approval policy, before any model patch call.
+                        # BF-1036: the design's approval policy, after the detector's classification
+                        # call and before the patch-generation model call.
                         from probos.cognitive.self_mod import (
                             APPROVAL_UNAVAILABLE,
                             CORRECTION_APPROVAL_UNAVAILABLE_DETAIL,
@@ -6010,10 +6012,13 @@ class ProbOSRuntime:
                         if refusal is not None:
                             status, detail = refusal
                             self._last_execution_text = previous_text  # nothing ran
-                            reply: dict[str, Any] = {
+                            return {
                                 "results": {},
                                 "input": text,
                                 "response": detail,
+                                # BF-877's marker, for either status: approval_refusal reads it, so
+                                # an unattended caller records the request as refused, not run.
+                                "self_mod": {"status": status, "error": detail},
                                 "correction": {
                                     "success": False,
                                     "agent_type": record.agent_type,
@@ -6022,10 +6027,6 @@ class ProbOSRuntime:
                                     "retry_result": None,
                                 },
                             }
-                            if status == APPROVAL_UNAVAILABLE:
-                                # BF-877's marker: an unattended caller reads the request as refused.
-                                reply["self_mod"] = {"status": status, "error": detail}
-                            return reply
                         patch_result = await self._agent_patcher.patch(
                             record, correction,
                             previous_text or text,

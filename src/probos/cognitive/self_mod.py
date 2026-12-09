@@ -38,22 +38,31 @@ APPROVAL_UNAVAILABLE_DETAIL = (
     "Captain."
 )
 
-# BF-1036: the replies to a correction the runtime detected on its own and did not apply.
-# The shell's /correct is the Captain's explicit approval and is not asked again.
+# BF-1036: the statuses and replies of a correction the runtime detected on its own and did
+# not apply. The shell's /correct is the Captain's explicit approval and is not asked again.
+# A declined correction has its own status (a declined design's is "rejected_by_user"), and
+# approval_refusal reads it as it reads APPROVAL_UNAVAILABLE: the request did not run.
 CORRECTION_APPROVAL_UNAVAILABLE_DETAIL = (
     "Not corrected: changing a designed agent needs the Captain's approval. None is on "
     "record for this correction, and this process has no approval prompt. Apply it with "
     "/correct at the shell."
 )
+CORRECTION_DECLINED = "correction_declined"
 CORRECTION_DECLINED_DETAIL = "Not corrected: the Captain declined the correction."
 
 
 def approval_refusal(result: object) -> str | None:
-    """BF-877: the refusal text when an NL ``result`` carries a design refused for want of approval, else None."""
+    """The refusal text when an NL ``result`` ran nothing for want of approval, else None.
+
+    BF-877: a design refused because nobody could approve it. BF-1036: a correction the
+    runtime detected on its own and did not apply, because nobody could approve it or the
+    Captain declined it. A design the Captain declined (``rejected_by_user``) is not read
+    here (#2116 AE1).
+    """
     if not isinstance(result, dict):
         return None
     self_mod = result.get("self_mod")
-    if not isinstance(self_mod, dict) or self_mod.get("status") != APPROVAL_UNAVAILABLE:  # BF-877: only the refusal
+    if not isinstance(self_mod, dict) or self_mod.get("status") not in (APPROVAL_UNAVAILABLE, CORRECTION_DECLINED):
         return None
     error = self_mod.get("error")
     return error if isinstance(error, str) and error else APPROVAL_UNAVAILABLE_DETAIL
@@ -696,10 +705,11 @@ class SelfModificationPipeline:
 
         None means the correction may be applied: approval is not required, or the callback
         approved it. Otherwise ``(status, reply)``: ``APPROVAL_UNAVAILABLE`` when approval is
-        required and no callback is wired (as BF-877 refuses a design), ``"rejected_by_user"``
-        when the callback declined or raised. The runtime asks before any model call. The
-        shell's ``/correct`` is the Captain's explicit approval, as ``pre_approved`` is for a
-        design, and does not call this.
+        required and no callback is wired (as BF-877 refuses a design), ``CORRECTION_DECLINED``
+        when the callback declined or raised. The runtime asks after the detector's
+        classification call and before the patch-generation call. The shell's ``/correct`` is
+        the Captain's explicit approval, as ``pre_approved`` is for a design, and does not
+        call this.
         """
         if not self._config.require_user_approval:
             return None
@@ -722,7 +732,7 @@ class SelfModificationPipeline:
             logger.warning("Approval callback failed, treating as declined", exc_info=True)
             approved = False
         if not approved:
-            return "rejected_by_user", CORRECTION_DECLINED_DETAIL
+            return CORRECTION_DECLINED, CORRECTION_DECLINED_DETAIL
         return None
 
     def designed_agents(self) -> list[DesignedAgentRecord]:

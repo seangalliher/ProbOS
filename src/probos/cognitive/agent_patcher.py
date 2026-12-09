@@ -220,8 +220,10 @@ class AgentPatcher:
         handler = None
         tmp_path = None
         try:
+            # BF-1036: UTF-8, the encoding Python reads source in and the design path writes
+            # (self_mod.py); the locale encoding (cp1252 on Windows) broke a non-ASCII skill.
             with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".py", delete=False,
+                mode="w", suffix=".py", delete=False, encoding="utf-8",
             ) as f:
                 f.write(patched_source)
                 tmp_path = f.name

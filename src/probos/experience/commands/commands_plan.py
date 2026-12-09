@@ -248,7 +248,8 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
         user_text=args,
         last_execution_text=runtime._last_execution_text,
         last_execution_dag=runtime._last_execution,
-        last_execution_success=runtime.self_mod_manager.was_last_execution_successful() if runtime.self_mod_manager else False,
+        # BF-1036: the success of the execution the detector is shown, not the manager's copy.
+        last_execution_success=runtime.self_mod_manager.was_last_execution_successful(runtime._last_execution) if runtime.self_mod_manager else False,
     )
 
     if correction is None:
@@ -315,7 +316,7 @@ async def cmd_correct(runtime: ProbOSRuntime, console: Console, args: str) -> No
             retry = result.retry_result or {}
             total = retry.get("node_count", 0)
             ok = retry.get("completed_count", 0)
-            if not retry.get("error") and total and ok == total:
+            if not retry.get("error") and total > 0 and ok == total:
                 console.print(
                     f"  [dim]Retrying original request...[/dim]"
                 )

@@ -306,11 +306,17 @@ class SelfModManager:
         """True while ``apply_correction`` re-runs the corrected request (BF-1036)."""
         return self._retrying_correction
 
-    def was_last_execution_successful(self) -> bool:
-        """Check whether the last execution had any failed nodes."""
-        if not self._last_execution:
+    def was_last_execution_successful(self, execution: dict[str, Any] | None = None) -> bool:
+        """Check whether an execution had any failed nodes.
+
+        *execution* is the one to judge; without it, the manager's own copy. BF-1036: that
+        copy is synced only before a correction is applied, so the correction detector's two
+        callers pass the execution they show the detector.
+        """
+        execution = self._last_execution if execution is None else execution
+        if not execution:
             return False
-        dag = self._last_execution.get("dag")
+        dag = execution.get("dag")
         if dag is None:
             return True  # No DAG info — assume success
         nodes = getattr(dag, "nodes", [])
