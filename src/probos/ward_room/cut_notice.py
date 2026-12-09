@@ -9,6 +9,15 @@ that counts the replies before them (:func:`earlier_replies_notice`). That line 
 context reaches the one-shot reply path, which offers no lookup, and ``ward_room_lookup`` lists only a thread's
 last replies.
 
+BF-1020 S3: a recalled memory of the agent's own Ward Room post or thread carries one line
+(:func:`episode_source_notice`), the one text here that names an id: the first 8 characters of the record's id, the
+form ``ward_room_lookup`` takes. The reply and thread episodes record the whole length of the record's text and how
+many of its characters they keep (:func:`episode_text_counts`); the line states the characters the recall shows
+against that length. The id is the memory's provenance, shown on every path that renders memories, as a channel
+item's mark is, and the line names no reader. COMPOSE's world text holds the memory section, so BF-922 grounds the
+id, and when the content firewall flags a post citing it, the store grounds its author's own records
+(``lookup.own_record_grounding``). The line never reads ``thread`` before an id.
+
 A notice names no id; a channel item already starts with its ``[1a2b3c4d]`` mark. An id in the notice would be a
 citation two gates check: the content firewall flags ``thread <hex>`` that the thread does not hold
 (``ward_room/content_firewall.py``), and BF-922's output gate suppresses an output that cites an id COMPOSE was not
@@ -94,6 +103,89 @@ def earlier_replies_notice(shown: int, total: int) -> str:
     earlier = total - shown
     noun = "reply is" if earlier == 1 else "replies are"
     return _EARLIER_REPLIES.format(shown=f"{shown:,}", total=f"{total:,}", earlier=f"{earlier:,}", noun=noun)
+
+
+#: BF-1020 S3: the two outcome keys a Ward Room reply or thread episode records (``ward_room/messages.py``,
+#: ``ward_room/threads.py``): the whole length of the record's text, and how many leading characters of that text the
+#: episode's ``user_input`` ends with.
+EPISODE_TEXT_CHARS = "wr_text_chars"
+EPISODE_KEPT_CHARS = "wr_kept_chars"
+#: BF-1020 S3: the key of a recalled memory that carries its line to ``CognitiveAgent._format_memory_section``.
+MEMORY_SOURCE_KEY = "wr_source"
+#: BF-1020 S3: per anchors ``trigger_type``, the tag the store's ``source_origin_id`` starts with and what the line
+#: calls the record. A thread is named by its opening post, the text ``ward_room_lookup`` sections for a thread id, so
+#: the line never reads ``thread`` before an id (the content firewall's phantom-reference check).
+_MEMORY_RECORDS = {
+    "ward_room_reply": ("wr-post:", "your post"),
+    "ward_room_post": ("wr-thread:", "your thread's opening post"),
+}
+_MEMORY_CUT = "[cut: {counts} of {record} {mark}; the rest is not shown here.]"
+_MEMORY_WHOLE = "[source: {record} {mark}.]"
+_MEMORY_UNCOUNTED = "[source: {record} {mark}; its length was not recorded, so part of it may not be shown here.]"
+
+
+def episode_text_counts(kept: str, text: str) -> dict[str, int]:
+    """BF-1020 S3 (#1931): the outcome keys of an episode whose ``user_input`` ends with ``kept``, the start of ``text``.
+
+    ``text`` is the record's text as the S1 notice counts it: a reply's body, or a thread's title, a newline and its
+    body.
+    """
+    return {EPISODE_TEXT_CHARS: len(text), EPISODE_KEPT_CHARS: len(kept)}
+
+
+def _recorded_counts(outcomes: object) -> tuple[int, int] | None:
+    """The first outcome's ``(whole, kept)`` that are ints (a bool is not one) with ``0 <= kept <= whole``; else None."""
+    if not isinstance(outcomes, list):
+        return None
+    for outcome in outcomes:
+        if not isinstance(outcome, dict):
+            continue
+        whole, kept = outcome.get(EPISODE_TEXT_CHARS), outcome.get(EPISODE_KEPT_CHARS)
+        if type(whole) is int and type(kept) is int and 0 <= kept <= whole:
+            return whole, kept
+    return None
+
+
+def episode_source_notice(episode: object, input_shown: object) -> str:
+    """BF-1020 S3 (#1931): the line a recalled memory of the agent's own Ward Room post or thread carries.
+
+    ``input_shown`` is how many leading characters of the episode's ``user_input`` the recall shows. A line is given
+    when the episode's ``anchors`` have the channel ``ward_room``, a ``trigger_type`` in ``_MEMORY_RECORDS`` and a
+    ``source_origin_id`` that starts with that trigger's tag and holds an id after it (the reply and thread episodes
+    the store keeps for the record's author), ``user_input`` is a non-empty str, and ``input_shown`` is an int of 0 or
+    more. Otherwise "".
+
+    With counts recorded (``_recorded_counts``), the record's text starts ``kept`` characters before the end of
+    ``user_input``, and the characters of it among the first ``input_shown`` are the ones shown: the line states them
+    against the whole length when they are fewer, and names the record alone when they are not. Counts whose ``kept``
+    is longer than ``user_input`` give "": that text is not the one the counts describe (a redacted copy). Without
+    counts (an episode stored before BF-1020 S3) the line names the record and says its length was not recorded. The
+    record is named by the first ``_MARK_CHARS`` characters of its id.
+    """
+    anchors = getattr(episode, "anchors", None)
+    trigger = getattr(anchors, "trigger_type", None)
+    origin = getattr(anchors, "source_origin_id", None)
+    if getattr(anchors, "channel", None) != "ward_room" or type(trigger) is not str or type(origin) is not str:
+        return ""
+    tag, record = _MEMORY_RECORDS.get(trigger, ("", ""))
+    record_id = origin[len(tag):] if tag and origin.startswith(tag) else ""
+    raw_input = getattr(episode, "user_input", None)
+    text = raw_input if type(raw_input) is str else ""
+    if not record_id or not text or type(input_shown) is not int or input_shown < 0:
+        return ""
+    mark = record_id[:_MARK_CHARS]
+    counts = _recorded_counts(getattr(episode, "outcomes", None))
+    if counts is None:
+        return _MEMORY_UNCOUNTED.format(record=record, mark=mark)
+    whole, kept = counts
+    if kept > len(text):
+        return ""
+    start = len(text) - kept
+    shown = text[start:max(start, min(len(text), input_shown))]
+    cut = _counts(shown, whole)
+    if cut:
+        return _MEMORY_CUT.format(counts=cut, record=record, mark=mark)
+    return _MEMORY_WHOLE.format(record=record, mark=mark)
 
 
 def _whole_chars(item: Mapping[str, Any], title: str, body: str) -> int | None:

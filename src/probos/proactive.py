@@ -51,7 +51,13 @@ from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#190
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
 from probos.ward_room.content_firewall import strip_unverified_label  # BF-934 A5
-from probos.ward_room.cut_notice import SELF_POST_PREVIEW_CHARS, activity_text, preview_cut_notice  # BF-1020 S1 (#1931)
+from probos.ward_room.cut_notice import (  # BF-1020 S1 and S3 (#1931)
+    MEMORY_SOURCE_KEY,
+    SELF_POST_PREVIEW_CHARS,
+    activity_text,
+    episode_source_notice,
+    preview_cut_notice,
+)
 
 if TYPE_CHECKING:
     from probos.cognitive.novelty_gate import NoveltyGate
@@ -2206,6 +2212,11 @@ class ProactiveCognitiveLoop:
                             mem["anchor_department"] = anchors.department or ""
                             mem["anchor_participants"] = ", ".join(anchors.participants) if anchors.participants else ""
                             mem["anchor_trigger"] = anchors.trigger_type or ""
+                        # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record,
+                        # and says when the 500 characters of input shown here leave part of it out.
+                        source_line = episode_source_notice(ep, 500)
+                        if source_line:
+                            mem[MEMORY_SOURCE_KEY] = source_line
                         memory_list.append(mem)
 
                     context["recent_memories"] = memory_list

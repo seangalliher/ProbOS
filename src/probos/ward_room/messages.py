@@ -210,10 +210,21 @@ class MessageStore:
                 pass  # Degrade gracefully — scan without context
             # BF-1020 S2: ``grounding`` holds the ids the author's own found lookups returned (``LookupGrounding``);
             # it is "" for an author who looked nothing up, and the context is then the bodies alone.
-            _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body,
-                thread_context=" ".join(part for part in (_thread_ctx, grounding) if part),
-            )
+            _fw_ctx = " ".join(part for part in (_thread_ctx, grounding) if part)
+            _scan = self._content_firewall.scan_post(author_id=author_id, body=body, thread_context=_fw_ctx)
+            if _scan.flagged:
+                # BF-1020 S3 (#1931): a recalled memory names the author's own post or thread by its id. The ids of
+                # the author's own records the body names are added (whether or not the context holds them as bare
+                # ids: the phantom check needs ``thread <id>``) and the body is scanned again; the label and
+                # record_flag below see only the last scan. Imported at use, as this module imports cut_notice.
+                from probos.ward_room.lookup import own_record_grounding
+
+                _own = await own_record_grounding(self._db, author_id, body)
+                if _own:
+                    _scan = self._content_firewall.scan_post(
+                        author_id=author_id, body=body,
+                        thread_context=" ".join(part for part in (_fw_ctx, _own) if part),
+                    )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"
                 self._content_firewall.record_flag(author_id, _scan)
@@ -363,6 +374,11 @@ class MessageStore:
                         channel_name = row[1] or ""
                 except Exception:
                     logger.debug("Thread title lookup failed", exc_info=True)
+                # BF-1020 S3 (#1931): the reply's whole length and how many of its characters user_input keeps
+                # (body[:500]); imported at use, as ward_room_router.py imports cut_notice.
+                from probos.ward_room.cut_notice import EPISODE_KEPT_CHARS, EPISODE_TEXT_CHARS, episode_text_counts
+
+                text_counts = episode_text_counts(body[:500], body)
                 episode = Episode(
                     user_input=f"[Ward Room reply] {channel_name} — {author_callsign or author_id}: {body[:500]}",
                     timestamp=time.time(),
@@ -374,6 +390,7 @@ class MessageStore:
                         "thread_title": thread_title,
                         "thread_id": thread_id,
                         "is_reply": True,
+                        **text_counts,  # BF-1020 S3 (#1931): wr_text_chars and wr_kept_chars
                     }],
                     reflection=f"{author_callsign or author_id} replied in thread '{thread_title[:60]}': {body[:300]}",
                     source="direct",
@@ -397,7 +414,13 @@ class MessageStore:
                 )
                 from probos.cognitive.episodic import EpisodicMemory
                 if EpisodicMemory.should_store(episode):
-                    await self._episodic_memory.store(episode)
+                    stored = await self._episodic_memory.store(episode)
+                    if text_counts[EPISODE_TEXT_CHARS] > text_counts[EPISODE_KEPT_CHARS]:
+                        # BF-1020 S3 (#1931): live evidence that a long reply's episode records its counts
+                        logger.info(
+                            "BF-1020 S3: reply episode for post %s keeps %d of the post's %d characters (store: %s)",
+                            post.id[:8], text_counts[EPISODE_KEPT_CHARS], text_counts[EPISODE_TEXT_CHARS], stored,
+                        )
             except Exception:
                 logger.debug("Failed to store reply episode", exc_info=True)
 
