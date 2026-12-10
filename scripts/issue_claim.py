@@ -10,17 +10,20 @@ whose first line is a claim marker:
 
 A takeover's marker adds ``took_over=<lane>``. Who holds an issue is the fold of its markers
 in creation order (``holder_of``): a held marker claims a free issue; a held marker naming the
-holder in ``took_over`` replaces it; the holder's released marker frees the issue; every other
-marker is ignored. Of two lanes that claim at once, the earlier comment wins, and the later
-lane marks its own comment released (``lost``). A heartbeat edits the holder's marker line in
-place.
+holder in ``took_over`` replaces it; the holder's released marker frees the issue unless its
+reason is ``lost``; every other marker is ignored. Of two claims made at once, the earlier
+comment wins, and the later claimant marks its own comment released (``lost``). A ``lost``
+marker frees nothing, so a lane that races itself (two sessions under one lane name) keeps its
+earlier claim. A heartbeat edits the holder's marker line in place.
 
 Only a comment by the repository's owner, a member or a collaborator counts (the repository is
 public), and only when the marker is its whole first line, so a quote or a mention is not a
 claim. A source that could not be read is never taken for a free issue, as in
-``ad_ceiling.py``: a failed ``gh`` or ``git`` call exits 1. The script runs ``gh`` on the lane's
-existing login, never asks ``gh`` for a credential, and redacts anything token-shaped from what
-it prints.
+``ad_ceiling.py``: a failed ``gh`` or ``git`` call, or a result of the wrong shape (an empty
+answer where a JSON list is due, a comment without an id, an edit answered for another comment,
+a worktree list without a worktree), exits 1. The script runs ``gh`` on the lane's existing
+login, never asks ``gh`` for a credential, and redacts anything token-shaped from what it prints,
+usage errors included, and from the notes it posts.
 
 Exit codes: 0 done, held by this lane or free; 1 GitHub or git could not be read or written;
 2 usage; 3 held by another lane; 4 another lane's claim is stale; 5 takeover refused by the
@@ -44,7 +47,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NoReturn
 
 LANES: tuple[str, ...] = ("main", "hxi")
 STALE_AFTER = timedelta(hours=6)
@@ -212,15 +215,17 @@ def holder_of(markers: Sequence[Marker]) -> Holding | None:
     """Who holds the issue: ``markers`` folded in creation order.
 
     A held marker claims a free issue, and a held marker whose ``took_over`` names the holder
-    replaces it. The holder's released marker frees the issue. Every other marker is ignored,
-    so of two claims made at once the earlier comment holds.
+    replaces it. The holder's released marker frees the issue, unless its reason is ``lost``: a
+    ``lost`` marker is a claim that lost its race, and it carries the holder's own lane when one
+    lane races itself. Every other marker is ignored, so of two claims made at once the earlier
+    comment holds.
     """
     holding: Holding | None = None
     for marker in sorted(markers, key=lambda item: (item.created_at, item.comment_id)):
         if marker.state == "held":
             if holding is None or marker.took_over == holding.lane:
                 holding = Holding(marker.lane, marker.branch, marker.since, marker.heartbeat or "", marker.comment_id)
-        elif holding is not None and marker.lane == holding.lane:
+        elif holding is not None and marker.lane == holding.lane and marker.reason != LOST:
             holding = None
     return holding
 
@@ -252,7 +257,11 @@ def _system_run(argv: Sequence[str], stdin: str | None) -> tuple[int, str, str]:
 
 
 def _json_values(text: str) -> list[Any]:
-    """Every JSON value in ``text``, which ``gh api --paginate`` writes one page after another."""
+    """Every JSON value in ``text``: one array, or one array per page.
+
+    ``gh api --paginate`` 2.88.1 wrote the 313 comments of #1968 (4 pages) as one array
+    (2026-12-10); a sequence of page arrays is read the same way. An empty ``text`` gives no value.
+    """
     decoder = json.JSONDecoder()
     values: list[Any] = []
     index = 0
@@ -276,6 +285,26 @@ def _comment_id(out: str) -> int:
     return comment_id
 
 
+def _is_comment(item: Any) -> bool:
+    """True for a comment carrying what the fold reads.
+
+    An int ``id``, a ``created_at`` and an ``author_association`` string, and a string or null
+    ``body``. A comment without them would drop out of the fold unseen, so it is refused instead.
+    """
+    return (
+        isinstance(item, dict)
+        and isinstance(item.get("id"), int)
+        and isinstance(item.get("created_at"), str)
+        and isinstance(item.get("author_association"), str)
+        and (item.get("body") is None or isinstance(item.get("body"), str))
+    )
+
+
+def _is_search_row(row: Any) -> bool:
+    """True for an issue search row: an int ``number`` and a string ``title``."""
+    return isinstance(row, dict) and isinstance(row.get("number"), int) and isinstance(row.get("title"), str)
+
+
 class GitHub:
     """The ``gh`` and ``git`` calls the commands make, through one runner."""
 
@@ -289,15 +318,18 @@ class GitHub:
         return out
 
     def comments(self, issue: int) -> list[dict[str, Any]]:
-        """Every comment of ``issue``, all pages."""
+        """Every comment of ``issue``, all pages. No page, or a malformed comment, raises."""
         out = self._call(["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{issue}/comments?per_page=100"])
         try:
             pages = _json_values(out)
         except json.JSONDecodeError as exc:
             raise ClaimError(f"unparseable comments of #{issue}: {exc}") from exc
-        if not all(isinstance(page, list) for page in pages):
-            raise ClaimError(f"the comments of #{issue} are not a list")
-        return [item for page in pages for item in page if isinstance(item, dict)]
+        if not pages or not all(isinstance(page, list) for page in pages):
+            raise ClaimError(f"the comments of #{issue} are not a list of pages")
+        items = [item for page in pages for item in page]
+        if not all(_is_comment(item) for item in items):
+            raise ClaimError(f"a comment of #{issue} lacks an id, a creation time or an author association")
+        return items
 
     def post(self, issue: int, body: str) -> int:
         """Post ``body`` on ``issue`` and return the new comment's id."""
@@ -308,11 +340,13 @@ class GitHub:
         return _comment_id(out)
 
     def edit(self, comment_id: int, body: str) -> None:
-        """Replace the body of comment ``comment_id``."""
-        self._call(
+        """Replace the body of comment ``comment_id``; GitHub's reply must be that comment."""
+        out = self._call(
             ["gh", "api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{comment_id}", "--input", "-"],
             json.dumps({"body": body}),
         )
+        if _comment_id(out) != comment_id:
+            raise ClaimError(f"the edit of comment {comment_id} was answered for another comment")
 
     def claimed_issues(self) -> list[tuple[int, str]]:
         """Open issues whose comments GitHub's search finds a marker in: candidates, read one by one."""
@@ -321,28 +355,27 @@ class GitHub:
             "--json", "number,title", "--limit", str(SEARCH_LIMIT),
         ])
         try:
-            rows = json.loads(out or "[]")
+            rows = json.loads(out)
         except json.JSONDecodeError as exc:
             raise ClaimError(f"unparseable issue search: {exc}") from exc
-        if not isinstance(rows, list):
-            raise ClaimError("the issue search returned no list")
+        if not isinstance(rows, list) or not all(_is_search_row(row) for row in rows):
+            raise ClaimError("the issue search returned no list of issues with a number and a title")
         if len(rows) >= SEARCH_LIMIT:
             raise ClaimError(f"the issue search returned {len(rows)} issues, its limit; the list would be truncated")
-        return [
-            (row["number"], str(row.get("title") or ""))
-            for row in rows
-            if isinstance(row, dict) and isinstance(row.get("number"), int)
-        ]
+        return [(row["number"], row["title"]) for row in rows]
 
     def branch_check(self, branch: str) -> tuple[bool, str]:
         """Whether taking over ``branch`` discards no work on this host, and what was found.
 
         Refused when the branch has a commit on no remote branch, or the worktree holding it has
-        uncommitted changes. A branch this host does not have holds nothing here to discard.
-        A git failure raises: it is never read as clean.
+        uncommitted changes, untracked files included whatever the status configuration. A branch
+        this host does not have holds nothing here to discard: ``rev-parse --verify --quiet`` exits
+        1 with nothing on stderr. A git failure, or an answer that cannot be read (exit 1 with a
+        diagnostic, such as a broken ref; a worktree list without a worktree record), raises: it is
+        never read as clean.
         """
         code, _out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
-        if code == 1:
+        if code == 1 and not err.strip():
             return True, f"no branch {branch} on this host, so nothing here to discard"
         if code != 0:
             raise ClaimError(f"git rev-parse exited {code}: {err.strip()[:400]}")
@@ -352,11 +385,13 @@ class GitHub:
         if int(count):
             return False, f"{count} commit(s) on {branch} are on no remote branch"
         listing = self._call(["git", "worktree", "list", "--porcelain"]).replace("\r\n", "\n")
-        for block in listing.split("\n\n"):
-            lines = block.strip().split("\n")
-            if lines[0].startswith("worktree ") and f"branch refs/heads/{branch}" in lines:
+        blocks = [block.strip().split("\n") for block in listing.split("\n\n") if block.strip()]
+        if not blocks or not all(lines[0].startswith("worktree ") for lines in blocks):
+            raise ClaimError(f"git worktree list --porcelain gave no worktree record: {listing.strip()[:80]!r}")
+        for lines in blocks:
+            if f"branch refs/heads/{branch}" in lines:
                 path = lines[0][len("worktree "):]
-                if self._call(["git", "-C", path, "status", "--porcelain"]).strip():
+                if self._call(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"]).strip():
                     return False, f"the worktree {path} holding {branch} has uncommitted changes"
                 return True, f"{branch}: every commit is on a remote branch and its worktree {path} is clean"
         return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
@@ -432,7 +467,7 @@ def cmd_claim(
         )
     stamp = _stamp(now)
     if note.strip():
-        parts.append(_one_line(note))
+        parts.append(_one_line(redact(note)))
     comment_id = gh.post(issue, "\n".join([held_line(lane, branch, stamp, stamp, took_over), _held_note(lane), *parts]))
     after = _state(gh, issue)
     if after is None:
@@ -442,7 +477,7 @@ def cmd_claim(
         return Outcome("claim", issue, lane, EXIT_OK, result, f"#{issue}: {result} by {_holding_text(after)}", _view(after, now))
     gh.edit(
         comment_id,
-        f"{released_line(lane, branch, stamp, stamp, LOST)}\n**Lost**: another lane's claim on #{issue} came first.",
+        f"{released_line(lane, branch, stamp, stamp, LOST)}\n**Lost**: an earlier claim on #{issue} came first.",
     )
     return Outcome(
         "claim", issue, lane, EXIT_HELD, "lost_race",
@@ -459,7 +494,7 @@ def cmd_release(gh: GitHub, issue: int, lane: str, reason: str, *, note: str, no
         )
     text = f"**Released** by the `{lane}` lane ({reason})."
     if note.strip():
-        text = f"{text} {_one_line(note)}"
+        text = f"{text} {_one_line(redact(note))}"
     gh.post(issue, f"{released_line(lane, holding.branch, holding.since, _stamp(now), reason)}\n{text}")
     return Outcome("release", issue, lane, EXIT_OK, "released", f"#{issue}: released by {lane} ({reason})")
 
@@ -521,10 +556,22 @@ def _branch(value: str) -> str:
     return value
 
 
+class _Parser(argparse.ArgumentParser):
+    """An argument parser whose usage errors are redacted, since they echo the bad argument.
+
+    ``add_subparsers`` builds each command's parser with this class too (its ``parser_class``
+    defaults to the parent's class), so every usage error passes here. Help and usage text echo
+    no argument and print as before.
+    """
+
+    def error(self, message: str) -> NoReturn:
+        self.exit(2, redact(f"{self.format_usage()}{self.prog}: error: {message}\n"))
+
+
 def _parser() -> argparse.ArgumentParser:
-    common = argparse.ArgumentParser(add_help=False)
+    common = _Parser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object")
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         description="AD-1373: claim a GitHub issue for one lane (exit codes: see the module docstring)"
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -557,6 +604,17 @@ def _dispatch(args: argparse.Namespace, gh: GitHub, now: datetime) -> Outcome:
     return cmd_heartbeat(gh, args.issue, args.lane, args.branch, now)
 
 
+def _failed(args: argparse.Namespace, cause: str) -> Outcome:
+    return Outcome(
+        command=args.command,
+        issue=getattr(args, "issue", None),
+        lane=getattr(args, "lane", None),
+        exit_code=EXIT_UNREADABLE,
+        result="error",
+        message=f"{cause}. This never means the issue is free.",
+    )
+
+
 def main(
     arguments: Sequence[str] | None = None,
     *,
@@ -569,14 +627,9 @@ def main(
     try:
         outcome = _dispatch(args, gh, moment)
     except ClaimError as exc:
-        outcome = Outcome(
-            command=args.command,
-            issue=getattr(args, "issue", None),
-            lane=getattr(args, "lane", None),
-            exit_code=EXIT_UNREADABLE,
-            result="error",
-            message=f"COULD NOT READ OR WRITE GITHUB OR GIT: {exc}. This never means the issue is free.",
-        )
+        outcome = _failed(args, f"COULD NOT READ OR WRITE GITHUB OR GIT: {exc}")
+    except Exception as exc:  # an unforeseen failure: exit 1 too, printed through the redaction
+        outcome = _failed(args, f"UNEXPECTED {type(exc).__name__}: {exc}")
     _say(json.dumps(asdict(outcome), sort_keys=True) if args.json else outcome.message)
     return outcome.exit_code
 
