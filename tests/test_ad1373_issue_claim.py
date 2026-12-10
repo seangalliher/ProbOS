@@ -2,7 +2,7 @@
 
 The command tests drive the script through ``main``, with ``FakeRunner`` standing in for ``gh``
 and ``git``; no test reaches GitHub or the network. Tests also call parts directly: ``holder_of``
-and ``markers_of`` to read the claim state, ``parse_marker`` in the marker tests and
+and ``markers_of`` to read the claim state, ``parse_marker`` in the marker tests, ``GitHub`` in the write test and
 ``_system_run`` in the system runner test, and the lane table test reads the profile. The
 scratch repository tests run real ``git`` on a
 repository and a bare remote under ``tmp_path``, with no host configuration file.
@@ -148,11 +148,15 @@ def hxi_holds(hours_ago: float = 1.0, seconds_ago: int = 0) -> FakeRunner:
     return FakeRunner({ISSUE: [comment(1, held("hxi", OTHER, at(8), at(hours_ago, seconds_ago)), at(8))]})
 
 
+SHA = "0123456789abcdef" * 2 + "01234567"
+REV_PARSE = ("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}")
+REV_LIST = ("rev-list", "--count", f"refs/heads/{OTHER}", "--not", "--remotes")
+WORKTREES = ("worktree", "list", "--porcelain")
 STATUS = ("-C", WORKTREE, "status", "--porcelain", "--untracked-files=all")
 CLEAN_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
-    ("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}"): (0, "abc\n", ""),
-    ("rev-list", "--count", f"refs/heads/{OTHER}", "--not", "--remotes"): (0, "0\n", ""),
-    ("worktree", "list", "--porcelain"): (0, f"worktree {WORKTREE}\nHEAD abc\nbranch refs/heads/{OTHER}\n\n", ""),
+    REV_PARSE: (0, f"{SHA}\n", ""),
+    REV_LIST: (0, "0\n", ""),
+    WORKTREES: (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\n\n", ""),
     STATUS: (0, "", ""),
 }
 ABSENT_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
@@ -729,3 +733,144 @@ def test_an_unreadable_branch_ref_is_not_an_absent_branch(scratch_repository: Pa
 
     assert code == (ic.EXIT_UNREADABLE if broken else ic.EXIT_OK)
     assert len(fake.writes()) == (0 if broken else 1)
+
+
+@pytest.mark.parametrize("command", ["claim", "heartbeat"])
+def test_a_token_shaped_branch_is_refused_before_anything_is_read(
+    command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    branch = "fix/" + TOKEN
+    assert ic._BRANCH.fullmatch(branch) is not None, "premise: the branch characters alone admit it"
+    fake = FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)), at(5))]})
+
+    with pytest.raises(SystemExit) as raised:
+        run(fake, command, str(ISSUE), "--lane", "main", "--branch", branch)
+
+    printed = capsys.readouterr()
+    assert raised.value.code == 2 and TOKEN[:12] not in printed.out + printed.err
+    assert fake.calls == []
+
+
+def test_a_marker_whose_branch_is_token_shaped_is_not_a_claim() -> None:
+    assert ic.parse_marker(comment(1, held("hxi", OTHER, at(1), at(1)), at(1))) is not None, "premise: a plain branch"
+    fake = FakeRunner({ISSUE: [comment(1, held("hxi", "fix/" + TOKEN, at(1), at(1)), at(1))]})
+
+    assert ic.parse_marker(fake.comments[ISSUE][0]) is None
+    assert run(fake, "check", str(ISSUE), "--lane", "main") == ic.EXIT_OK
+
+
+@pytest.mark.parametrize("write", ["post", "edit"])
+def test_no_comment_write_carries_a_token(write: str) -> None:
+    fake = FakeRunner({ISSUE: [comment(1, "An ordinary comment.", at(1))]})
+    github = ic.GitHub(fake)
+
+    with pytest.raises(ic.ClaimError) as raised:
+        if write == "post":
+            github.post(ISSUE, "see " + TOKEN)
+        else:
+            github.edit(1, "see " + TOKEN)
+
+    assert "token-shaped" in str(raised.value) and TOKEN[:12] not in str(raised.value)
+    assert fake.calls == []
+
+
+def test_a_heartbeat_redacts_a_token_in_the_text_it_copies() -> None:
+    fake = FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)) + "\nsee " + TOKEN, at(5))]})
+
+    assert run(fake, "heartbeat", str(ISSUE), "--lane", "main") == ic.EXIT_OK
+
+    assert fake.comments[ISSUE][0]["body"] == held("main", BRANCH, at(5), at()) + "\nsee [redacted]"
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["second-clean", "second-dirty"])
+def test_takeover_reads_every_worktree_holding_the_branch(scratch_repository: Path, dirty: bool) -> None:
+    second = scratch_repository.parent / "second"
+    git("worktree", "add", "--force", str(second), OTHER)
+    listing = git("worktree", "list", "--porcelain")
+    assert listing.count(f"branch refs/heads/{OTHER}\n") == 2, "premise: two worktrees hold the branch"
+    if dirty:
+        (second / "unfinished.txt").write_text("work in progress\n", encoding="utf-8")
+    fake = hxi_holds(hours_ago=7)
+
+    code = ic.main(
+        ["claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover"], runner=with_real_git(fake), now=NOW
+    )
+
+    assert code == (ic.EXIT_BRANCH_WORK if dirty else ic.EXIT_OK)
+    assert len(fake.writes()) == (0 if dirty else 1)
+    assert sum(1 for call in fake.calls if "status" in call) == 2, "both worktrees were read"
+
+
+GIT_ANSWERS: dict[str, tuple[tuple[str, ...], tuple[int, str, str]]] = {
+    "rev-parse-empty": (REV_PARSE, (0, "", "")),
+    "rev-parse-not-an-id": (REV_PARSE, (0, "abc\n", "")),
+    "count-not-ascii": (REV_LIST, (0, "\u0660\n", "")),
+    "worktree-header-only": (WORKTREES, (0, f"worktree {WORKTREE}\n\n", "")),
+    "worktree-head-only": (WORKTREES, (0, f"worktree {WORKTREE}\nHEAD {SHA}\n\n", "")),
+    "worktree-head-not-an-id": (WORKTREES, (0, f"worktree {WORKTREE}\nHEAD abc\nbranch refs/heads/{OTHER}\n\n", "")),
+    "worktree-tab-header": (WORKTREES, (0, f"worktree\t{WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\n\n", "")),
+    "worktree-unknown-label": (
+        WORKTREES, (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\ncolour blue\n\n", "")
+    ),
+    "status-newline": (STATUS, (0, "\n", "")),
+    "status-not-porcelain": (STATUS, (0, "On branch x\nnothing to commit, working tree clean\n", "")),
+}
+
+
+@pytest.mark.parametrize("case", sorted(GIT_ANSWERS))
+def test_a_git_answer_of_an_undocumented_shape_is_not_a_clean_branch(
+    case: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean = hxi_holds(hours_ago=7)
+    clean.git = dict(CLEAN_GIT)
+    assert run(clean, "claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover") == ic.EXIT_OK, (
+        "premise: CLEAN_GIT takes over"
+    )
+    capsys.readouterr()
+    key, answer = GIT_ANSWERS[case]
+    fake = hxi_holds(hours_ago=7)
+    fake.git = {**CLEAN_GIT, key: answer}
+
+    code = run(fake, "claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover", "--json")
+
+    assert code == ic.EXIT_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["message"].startswith(UNREADABLE)
+    assert fake.writes() == []
+
+
+def main_holds() -> FakeRunner:
+    return FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)), at(5))]})
+
+
+HXI_CHECK = ("check", str(ISSUE), "--lane", "hxi")
+WRONG_TYPES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "comment-body-missing": (
+        "gh api --paginate", json.dumps([{"id": 1, "created_at": at(1), "author_association": "OWNER"}]), HXI_CHECK
+    ),
+    "comment-id-boolean": (
+        "gh api --paginate",
+        json.dumps([{"id": True, "body": None, "created_at": at(1), "author_association": "OWNER"}]),
+        HXI_CHECK,
+    ),
+    "comment-time-not-utc": (
+        "gh api --paginate", json.dumps([comment(1, "x", "2026-12-10T05:00:00+00:00")]), HXI_CHECK
+    ),
+    "patch-id-boolean": ("gh api -X PATCH", json.dumps({"id": True}), ("heartbeat", str(ISSUE), "--lane", "main")),
+    "post-id-boolean": (
+        "gh api -X POST", json.dumps({"id": True}), ("release", str(ISSUE), "--lane", "main", "--reason", "closed")
+    ),
+    "search-number-boolean": ("gh issue list", json.dumps([{"number": True, "title": "t"}]), ("list",)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(WRONG_TYPES))
+def test_a_json_answer_of_the_wrong_type_is_refused(case: str, capsys: pytest.CaptureFixture[str]) -> None:
+    prefix, answer, command = WRONG_TYPES[case]
+    assert run(main_holds(), *command) != ic.EXIT_UNREADABLE, "premise: the well-typed answer is read"
+    capsys.readouterr()
+    fake = main_holds()
+    fake.failures[prefix] = (0, answer, "")
+
+    assert run(fake, *command, "--json") == ic.EXIT_UNREADABLE
+
+    assert json.loads(capsys.readouterr().out)["message"].startswith(UNREADABLE)

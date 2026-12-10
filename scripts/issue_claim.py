@@ -18,15 +18,21 @@ earlier claim. A heartbeat edits the holder's marker line in place.
 
 Only a comment by the repository's owner, a member or a collaborator counts (the repository is
 public), and only when the marker is its whole first line, so a quote or a mention is not a
-claim. A source that could not be read is never taken for a free issue, as in
-``ad_ceiling.py``: a failed ``gh`` or ``git`` call, or a result of the wrong shape (an empty
-answer where a JSON list is due, a comment without an id, an edit answered for another comment,
-a worktree list without a worktree), exits 1. The script runs ``gh`` on the lane's existing
-login, never asks ``gh`` for a credential, and redacts anything token-shaped from what it prints,
-usage errors included, and from the notes it posts.
+claim. A source that could not be read is never taken for a free issue or a clean branch, as in
+``ad_ceiling.py``: a failed ``gh`` or ``git`` call, or an answer of a shape the script does not
+read, exits 1. Each answer has one check: ``_is_comment`` and ``_is_search_row`` (an id or issue
+number is a positive JSON integer, never ``true``; ``created_at`` is ``YYYY-MM-DDTHH:MM:SSZ``),
+``_comment_id`` (an edit answered for another comment fails too), ``_OID`` and ``_DIGITS`` for
+``rev-parse`` and ``rev-list``, and ``_worktree_record`` and ``_is_status`` for the shapes git
+documents. The script runs ``gh`` on the lane's existing login, never asks ``gh`` for a
+credential, and redacts anything token-shaped from what it prints, usage errors included. A
+token-shaped ``--branch`` is a usage error and a marker carrying one is not a claim; a note and
+the text a heartbeat copies are redacted; ``GitHub.post`` and ``GitHub.edit`` refuse any body
+that still holds a token-shaped string (exit 1), so none is posted.
 
 Exit codes: 0 done, held by this lane or free; 1 GitHub or git could not be read or written;
-2 usage; 3 held by another lane; 4 another lane's claim is stale; 5 takeover refused by the
+2 usage; 3 held by another lane, or this claim lost its race to an earlier claim (another
+session of this lane included); 4 another lane's claim is stale; 5 takeover refused by the
 branch check; 6 this lane does not hold the issue.
 
 Usage, from the lane's worktree:
@@ -70,6 +76,11 @@ _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 _TOKEN = re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+")
+_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_DIGITS = re.compile(r"[0-9]+")
+_STATUS_LINE = re.compile(r"[ MTADRCU?!]{2} .+")
+_WORKTREE_KEYS = frozenset({"HEAD", "branch", "detached", "bare", "locked", "prunable"})
+_COMMENT_KEYS = frozenset({"id", "body", "created_at", "author_association"})
 _HELD_FIELDS = frozenset({"lane", "state", "branch", "since", "heartbeat"})
 _RELEASED_FIELDS = frozenset({"lane", "state", "branch", "since", "released", "reason"})
 
@@ -139,6 +150,18 @@ def redact(text: str) -> str:
     return _TOKEN.sub("[redacted]", text)
 
 
+def _is_branch(value: str) -> bool:
+    """True for a branch a marker may carry: ``_BRANCH`` characters and nothing token-shaped, since it is posted."""
+    return _BRANCH.fullmatch(value) is not None and _TOKEN.search(value) is None
+
+
+def _outbound(body: str) -> str:
+    """``body`` as it may be written to GitHub; a body still holding a token-shaped string raises."""
+    if _TOKEN.search(body):
+        raise ClaimError("refused to write a comment holding a token-shaped string")
+    return body
+
+
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -183,7 +206,7 @@ def parse_marker(comment: Mapping[str, Any]) -> Marker | None:
     if not required <= set(fields) or not set(fields) <= allowed:
         return None
     lane, branch, took_over, reason = fields["lane"], fields["branch"], fields.get("took_over"), fields.get("reason")
-    if lane not in LANES or not _BRANCH.fullmatch(branch):
+    if lane not in LANES or not _is_branch(branch):
         return None
     second = fields["heartbeat"] if state == "held" else fields["released"]
     if _parse_time(fields["since"]) is None or _parse_time(second) is None:
@@ -274,13 +297,18 @@ def _json_values(text: str) -> list[Any]:
         values.append(value)
 
 
+def _is_id(value: Any) -> bool:
+    """True for a GitHub id or issue number: a positive JSON integer. JSON ``true`` reads as a bool, so it is not one."""
+    return type(value) is int and value > 0
+
+
 def _comment_id(out: str) -> int:
     try:
         payload = json.loads(out)
     except json.JSONDecodeError as exc:
         raise ClaimError(f"unparseable reply to a comment write: {exc}") from exc
     comment_id = payload.get("id") if isinstance(payload, dict) else None
-    if not isinstance(comment_id, int):
+    if not _is_id(comment_id):
         raise ClaimError("a comment write returned no comment id")
     return comment_id
 
@@ -288,21 +316,59 @@ def _comment_id(out: str) -> int:
 def _is_comment(item: Any) -> bool:
     """True for a comment carrying what the fold reads.
 
-    An int ``id``, a ``created_at`` and an ``author_association`` string, and a string or null
-    ``body``. A comment without them would drop out of the fold unseen, so it is refused instead.
+    All four keys present: an ``_is_id`` id, a ``created_at`` of the form ``YYYY-MM-DDTHH:MM:SSZ``
+    (the fold sorts on it), an ``author_association`` string, and a string or null ``body``. A
+    comment without them would drop out of the fold unseen, so it is refused instead.
     """
+    if not isinstance(item, dict) or not _COMMENT_KEYS.issubset(item):
+        return False
+    created, body = item.get("created_at"), item.get("body")
     return (
-        isinstance(item, dict)
-        and isinstance(item.get("id"), int)
-        and isinstance(item.get("created_at"), str)
+        _is_id(item.get("id"))
+        and isinstance(created, str)
+        and _parse_time(created) is not None
         and isinstance(item.get("author_association"), str)
-        and (item.get("body") is None or isinstance(item.get("body"), str))
+        and (body is None or isinstance(body, str))
     )
 
 
 def _is_search_row(row: Any) -> bool:
-    """True for an issue search row: an int ``number`` and a string ``title``."""
-    return isinstance(row, dict) and isinstance(row.get("number"), int) and isinstance(row.get("title"), str)
+    """True for an issue search row: an ``_is_id`` ``number`` and a string ``title``."""
+    return isinstance(row, dict) and _is_id(row.get("number")) and isinstance(row.get("title"), str)
+
+
+def _worktree_record(block: str) -> dict[str, str] | None:
+    """One record of ``git worktree list --porcelain`` in a shape git documents, or None.
+
+    ``worktree <path>`` first; then ``bare``, or ``HEAD <object id>`` with exactly one of
+    ``branch refs/heads/<name>`` and ``detached``; then ``locked`` or ``prunable``, each with or
+    without a reason. A label git does not document, or a repeated one, gives None.
+    """
+    first, *lines = block.split("\n")
+    if not first.startswith("worktree ") or first == "worktree ":
+        return None
+    record = {"worktree": first[len("worktree "):]}
+    for line in lines:
+        key, _, value = line.partition(" ")
+        if key not in _WORKTREE_KEYS or key in record:
+            return None
+        record[key] = value
+    if (set(record) & {"bare", "HEAD", "branch", "detached"}) == {"bare"}:
+        return record if record["bare"] == "" else None
+    if not _OID.fullmatch(record.get("HEAD", "")):
+        return None
+    if ("branch" in record) == ("detached" in record):
+        return None
+    if "detached" in record:
+        return record if record["detached"] == "" else None
+    return record if record["branch"].startswith("refs/heads/") else None
+
+
+def _is_status(out: str) -> bool:
+    """True for ``git status --porcelain`` output: nothing for a clean worktree, else lines ``XY <path>``."""
+    if out == "":
+        return True
+    return all(_STATUS_LINE.fullmatch(line) for line in out.replace("\r\n", "\n").removesuffix("\n").split("\n"))
 
 
 class GitHub:
@@ -332,18 +398,18 @@ class GitHub:
         return items
 
     def post(self, issue: int, body: str) -> int:
-        """Post ``body`` on ``issue`` and return the new comment's id."""
+        """Post ``body`` on ``issue`` (through ``_outbound``) and return the new comment's id."""
         out = self._call(
             ["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue}/comments", "--input", "-"],
-            json.dumps({"body": body}),
+            json.dumps({"body": _outbound(body)}),
         )
         return _comment_id(out)
 
     def edit(self, comment_id: int, body: str) -> None:
-        """Replace the body of comment ``comment_id``; GitHub's reply must be that comment."""
+        """Replace the body of comment ``comment_id`` (through ``_outbound``); GitHub's reply must be that comment."""
         out = self._call(
             ["gh", "api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{comment_id}", "--input", "-"],
-            json.dumps({"body": body}),
+            json.dumps({"body": _outbound(body)}),
         )
         if _comment_id(out) != comment_id:
             raise ClaimError(f"the edit of comment {comment_id} was answered for another comment")
@@ -367,34 +433,48 @@ class GitHub:
     def branch_check(self, branch: str) -> tuple[bool, str]:
         """Whether taking over ``branch`` discards no work on this host, and what was found.
 
-        Refused when the branch has a commit on no remote branch, or the worktree holding it has
-        uncommitted changes, untracked files included whatever the status configuration. A branch
-        this host does not have holds nothing here to discard: ``rev-parse --verify --quiet`` exits
-        1 with nothing on stderr. A git failure, or an answer that cannot be read (exit 1 with a
-        diagnostic, such as a broken ref; a worktree list without a worktree record), raises: it is
+        Refused when the branch has a commit on no remote branch, or any worktree holding it has
+        uncommitted changes, untracked files included whatever the status configuration; every
+        worktree holding it is read. A branch this host does not have holds nothing here to
+        discard: ``rev-parse --verify --quiet`` exits 1 with nothing on stderr. A git failure, or an
+        answer not of the shape git documents (exit 1 with a diagnostic, such as a broken ref; an
+        object id that is not 40 or 64 hex digits; a count that is not ASCII digits; a worktree
+        record ``_worktree_record`` refuses; status lines that are not ``XY <path>``), raises: it is
         never read as clean.
         """
-        code, _out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
+        code, out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
         if code == 1 and not err.strip():
             return True, f"no branch {branch} on this host, so nothing here to discard"
         if code != 0:
             raise ClaimError(f"git rev-parse exited {code}: {err.strip()[:400]}")
+        if not _OID.fullmatch(out.strip()):
+            raise ClaimError(f"git rev-parse gave {out.strip()[:80]!r}, not an object id")
         count = self._call(["git", "rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes"]).strip()
-        if not count.isdigit():
+        if not _DIGITS.fullmatch(count):
             raise ClaimError(f"git rev-list --count gave {count[:80]!r}")
         if int(count):
             return False, f"{count} commit(s) on {branch} are on no remote branch"
         listing = self._call(["git", "worktree", "list", "--porcelain"]).replace("\r\n", "\n")
-        blocks = [block.strip().split("\n") for block in listing.split("\n\n") if block.strip()]
-        if not blocks or not all(lines[0].startswith("worktree ") for lines in blocks):
-            raise ClaimError(f"git worktree list --porcelain gave no worktree record: {listing.strip()[:80]!r}")
-        for lines in blocks:
-            if f"branch refs/heads/{branch}" in lines:
-                path = lines[0][len("worktree "):]
-                if self._call(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"]).strip():
-                    return False, f"the worktree {path} holding {branch} has uncommitted changes"
-                return True, f"{branch}: every commit is on a remote branch and its worktree {path} is clean"
-        return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
+        blocks = [block.strip("\n") for block in listing.split("\n\n") if block.strip("\n")]
+        if not blocks:
+            raise ClaimError("git worktree list --porcelain gave no worktree record")
+        paths: list[str] = []
+        for block in blocks:
+            record = _worktree_record(block)
+            if record is None:
+                raise ClaimError(f"git worktree list --porcelain gave a record git does not document: {block[:80]!r}")
+            if record.get("branch") == f"refs/heads/{branch}":
+                paths.append(record["worktree"])
+        for path in paths:
+            status = self._call(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"])
+            if not _is_status(status):
+                raise ClaimError(f"git status --porcelain in {path} gave {status[:80]!r}")
+            if status:
+                return False, f"the worktree {path} holding {branch} has uncommitted changes"
+        if not paths:
+            return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
+        clean = "; ".join(f"its worktree {path} is clean" for path in paths)
+        return True, f"{branch}: every commit is on a remote branch and {clean}"
 
 
 def _hours() -> int:
@@ -510,7 +590,7 @@ def cmd_heartbeat(gh: GitHub, issue: int, lane: str, branch: str | None, now: da
     record = next(item for item in comments if item.get("id") == holding.comment_id)
     marker = parse_marker(record)
     body = str(record["body"])
-    rest = body.split("\n", 1)[1] if "\n" in body else ""
+    rest = redact(body.split("\n", 1)[1]) if "\n" in body else ""
     renewed = Holding(lane, branch or holding.branch, holding.since, _stamp(now), holding.comment_id)
     first = held_line(lane, renewed.branch, renewed.since, renewed.heartbeat, marker.took_over if marker else None)
     gh.edit(holding.comment_id, f"{first}\n{rest}" if rest else first)
@@ -551,8 +631,8 @@ def _issue(value: str) -> int:
 
 
 def _branch(value: str) -> str:
-    if not _BRANCH.fullmatch(value):
-        raise argparse.ArgumentTypeError("a branch name is letters, digits, '.', '_', '/' or '-'")
+    if not _is_branch(value):
+        raise argparse.ArgumentTypeError("a branch name is letters, digits, '.', '_', '/' or '-', and nothing token-shaped")
     return value
 
 
