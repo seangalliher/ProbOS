@@ -10,6 +10,17 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1373 slices 1 and 2 -- issue claims are comment markers folded in creation order; BF-1039 slice 1, the main lane trims for another lane (2026-12-10, #1906, #2043)
+
+- **Record: a comment marker.** It is the one source of truth, holding branch, start and heartbeat. Rejected: `claimed:<lane>` labels (a repository label per lane, duplicating the comment's state); assignees (every lane uses the Captain's account); Project #2 Status (a second record, covering part of the queue).
+- **Fold, not latest.** GitHub comments have no compare-and-swap, so `claim` posts, re-reads and keeps the earliest held marker since the last release; a later claim marks itself `lost`. A takeover marker names the lane it replaces.
+- **Trust.** Only `OWNER`, `MEMBER` or `COLLABORATOR` comments count (public repository), and only when the marker is the whole first line, so a quote is not a claim. A trusted hand-written marker is a claim: the Captain's override.
+- **Stale after 6 hours** without a heartbeat. The heartbeat edits the marker line in place each time a progress comment falls due. A takeover is allowed only for a stale claim, with `--takeover`, after a branch check on this host; it is recorded on the issue and reported. Limit: a branch on another host is invisible to the check.
+- **A park releases** (a kept claim would go stale anyway). A Captain move is a `moved` release followed by a new claim.
+- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim, `check` cannot.
+- **BF-1039 S1.** The main lane requests a trim when an `extra` entry is due, with its own `session_id`. Until #2043 S2's watcher change, the restart can end the other lane's running turn, and the addendum says so.
+- **Reversal.** Revert the commits; existing claim comments become inert text.
+
 ### BF-1048 -- an unread-DM notice is from the unread post's author (2026-12-09, #2119)
 
 - **Who the notice is from.** The author of the post that makes the thread unread (the thread's last post that is not a System notice, or the thread when it has none): the author `get_unread_dms`'s WHERE clause tests, and what AD-574 designed the reroute to catch. A System notice (author `system`: the router's BF-200 cap and AD-1343 stop notices) is not that post: the last-post join skips it, so it neither makes a thread unread nor names the notice's author (as `message_receipts_tool.py:69` already treats it); mapping a System-last row to the thread's author was rejected (it restores the base only for Captain-opened threads). New keys `last_author_id` and `last_author_callsign` sit beside `last_post_id`; `author_id` keeps meaning the thread's author for the `unread_dms` query op. Rejected: redefining `author_id` (changes the query op's meaning); routing as `ward_room_post_created` (the reply would nest under the post).
