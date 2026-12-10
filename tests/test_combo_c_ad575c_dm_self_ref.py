@@ -54,6 +54,8 @@ def test_self_reference_flag_set_when_callsign_in_body():
         "channel_id": "ch-dm",
         "author_id": "captain",
         "author_callsign": "Captain",
+        "last_author_id": "captain",  # BF-1048: no reply, so the thread's author
+        "last_author_callsign": "Captain",
         "title": "fwd",
         "body": "Captain said about you: @Spock please review",
     }])
@@ -76,6 +78,8 @@ def test_self_reference_flag_absent_when_no_mention():
         "channel_id": "ch-dm",
         "author_id": "captain",
         "author_callsign": "Captain",
+        "last_author_id": "captain",  # BF-1048: no reply, so the thread's author
+        "last_author_callsign": "Captain",
         "title": "fwd",
         "body": "Captain said: meeting at 1500",
     }])
@@ -96,6 +100,8 @@ def test_self_reference_match_is_case_insensitive():
         "channel_id": "ch-dm",
         "author_id": "captain",
         "author_callsign": "Captain",
+        "last_author_id": "captain",  # BF-1048: no reply, so the thread's author
+        "last_author_callsign": "Captain",
         "title": "fwd",
         "body": "Captain mentioned @SPOCK in the briefing",
     }])

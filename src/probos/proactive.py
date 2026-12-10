@@ -1285,26 +1285,34 @@ class ProactiveCognitiveLoop:
                 if tid in self._notified_dm_threads:
                     continue
 
+                # BF-1048 (#2119): the notice is from the unread post's author (the thread's last post that is not a
+                # System notice, or the thread when it has none). dm["author_id"] is the thread's author, which is this
+                # agent when it opened the thread itself.
+                unread_author_id = dm["last_author_id"]
+                unread_author_callsign = dm["last_author_callsign"]
+
                 # BF-257: DM response budget check -- skip Captain DMs.
                 # v1: callsign-based check (case-insensitive). The Captain's
                 # callsign is canonical at "Captain" per AD-499 ShipNamingPolicy
                 # and BF-244 ontology callsign sync. If a future AD introduces a
                 # canonical captain DID or `is_captain(rt, author_id)` helper,
                 # this check should switch to identity-based.
-                author_callsign = (dm.get("author_callsign") or "").strip().lower()
-                if author_callsign != "captain":
+                # BF-1048 (#2119): or by the author id the router treats as the Captain's (ward_room_router.py
+                # route_event), so a Captain post with no callsign, as an API client can post, is exempt as well.
+                author_callsign = (unread_author_callsign or "").strip().lower()
+                if author_callsign != "captain" and unread_author_id != "captain":
                     wr_config = getattr(
                         getattr(rt, 'config', None), 'ward_room', None,
                     )
                     if wr_config:
                         reason = self._dm_response_budget_exceeded(
-                            agent.id, dm["author_id"], wr_config,
+                            agent.id, unread_author_id, wr_config,
                         )
                         if reason:
                             logger.info(
                                 "BF-257: %s DM response to @%s throttled (%s)",
                                 getattr(agent, 'callsign', agent.agent_type),
-                                dm.get("author_callsign", dm["author_id"]),
+                                unread_author_callsign or unread_author_id,
                                 reason,
                             )
                             # Don't add to _notified_dm_threads -- allow retry
@@ -1317,15 +1325,15 @@ class ProactiveCognitiveLoop:
                 now = time.monotonic()
                 self._dm_response_counts.setdefault(agent.id, []).append(now)
                 # Canonical pair key -- A->B and B->A share the same counter.
-                pair_key = ":".join(sorted([agent.id, dm["author_id"]]))
+                pair_key = ":".join(sorted([agent.id, unread_author_id]))
                 self._dm_pair_counts.setdefault(pair_key, []).append(now)
 
                 # Route through existing notification pipeline
                 event_data = {
                     "thread_id": tid,
                     "channel_id": dm["channel_id"],
-                    "author_id": dm["author_id"],
-                    "author_callsign": dm["author_callsign"],
+                    "author_id": unread_author_id,
+                    "author_callsign": unread_author_callsign,
                     "title": dm["title"],
                     "body": dm["body"],
                 }

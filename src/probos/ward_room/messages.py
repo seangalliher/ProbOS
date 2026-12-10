@@ -911,6 +911,13 @@ class MessageStore:
         BF-164: When exchange_limit > 0, exclude threads where this agent
         already has >= exchange_limit posts — those threads are capped by
         AD-614 and the agent can never respond, so they aren't actionable.
+
+        BF-1048 (#2119): ``author_id`` and ``author_callsign`` are the
+        thread's author; ``last_author_id`` and ``last_author_callsign`` are
+        the unread post's: the thread's last post that is not a System notice
+        (author_id 'system'), or the thread when it has no such post. That is
+        the author the WHERE clause tests, so a System notice neither makes a
+        thread unread nor names its author.
         """
         if not self._db:
             return []
@@ -928,7 +935,11 @@ class MessageStore:
         params.append(limit)
         async with self._db.execute(
             "SELECT t.id, t.channel_id, t.author_id, t.author_callsign, "
-            "       t.title, t.body, t.created_at, lp.id "
+            "       t.title, t.body, t.created_at, lp.id, "
+            # BF-1048 (#2119): the unread post's author, the one the WHERE clause below tests. posts.author_id and
+            # posts.author_callsign are NOT NULL, so each falls back to the thread only when the last-post join below
+            # takes no post (the thread has none, or only deleted posts and System notices).
+            "       COALESCE(lp.author_id, t.author_id), COALESCE(lp.author_callsign, t.author_callsign) "
             "FROM threads t "
             "JOIN channels c ON c.id = t.channel_id "
             # The thread's last post: greatest created_at, and among equal
@@ -940,6 +951,10 @@ class MessageStore:
             "LEFT JOIN posts lp ON lp.rowid = ("
             "    SELECT p3.rowid FROM posts p3"
             "    WHERE p3.thread_id = t.id AND p3.deleted = 0"
+            # BF-1048 (#2119): a System notice (author_id 'system', as the router's BF-200 cap and AD-1343 stop notices
+            # and AD-1347's work posts are) is not a turn of the conversation. It does not make the thread unread or
+            # name the notice's author; the WHERE clause, the ORDER BY, last_post_id and both author columns follow this.
+            "      AND p3.author_id != 'system'"
             "    ORDER BY p3.created_at DESC, p3.rowid DESC LIMIT 1"
             ") "
             "WHERE c.channel_type = 'dm' "
@@ -961,7 +976,11 @@ class MessageStore:
                     "title": row[4],
                     "body": row[5],
                     "created_at": row[6],
-                    # AD-1393 S1b (#1973): the unread post (the thread's last), "" when the thread has no post yet
+                    # AD-1393 S1b (#1973): the unread post (the thread's last, BF-1048: not a System notice), "" when the
+                    # thread has no such post
                     "last_post_id": row[7] or "",
+                    # BF-1048 (#2119): who wrote that post (the thread's author when it has none)
+                    "last_author_id": row[8],
+                    "last_author_callsign": row[9],
                 })
             return results
