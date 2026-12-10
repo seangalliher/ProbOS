@@ -172,14 +172,17 @@ def test_m6_partition_admits_nothing_and_heals_without_rekeying(tmp_path: Path) 
             f"premise: the relay recorded both requests within 10 s, the second while dropping it; it recorded "
             f"{recorded}:\n{cluster.explain(cut)}"
         )
-        # #1876 G4 regression check: an unanswered forward (the partition stalls node-2 for node-1) fails with its
-        # whole explanation; pytest would cut a dict message to 240 characters.
+        # #1876 G4 and G5 regression check: an unanswered forward (the partition stalls node-2 for node-1) fails with
+        # its whole explanation; pytest would cut a dict message to 240 characters.
         with pytest.raises(AssertionError) as unanswered:
             assert cut["ok"], cluster.explain(cut)
         shown = str(unanswered.value)
         for needle in (
             '"unknown": 1', '"seconds": ', '"results": ', "1to2 intent_request 2, 2to1 intent_response 1",
             "node-2 intents_received 1", _FORWARD_BEGAN, _FORWARD_ENDED,
+            # G5: the relay sent the first request (its mark precedes its relay of the answer that forward_ok got) and
+            # dropped the second, and node-2's receive loop read only the first
+            "proxy sent 1to2 intent_request 1 of ", "node-2 inbound (status in ", " s): intent_request 1 of ",
         ):
             assert needle in shown, f"the explanation lacks {needle!r}:\n{shown}"
         assert _received(cluster) == 1  # nothing crossed the partition
