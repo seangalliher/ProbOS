@@ -16,7 +16,7 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Delivery.** `AgentWorkingMemory(clock=)`, given by `from_dict` (only the restore crosses a stasis); `EpisodicMemory.set_vessel_clock` at Phase 4 (the memory exists before the clock), with a class default of None for `__new__`-built doubles; `RetrievalPracticeEngine(clock=)` through `init_dreaming`; `MemoryMetabolism(clock=)` through `build_working_memory_cognition`, which `finalize` gives `getattr(runtime, "vessel_clock", None)` as it reads the ontology.
 - **Due practice.** Due when the vessel-active time since `last_practiced` reaches `next_due - last_practiced`; a row with no practice time keeps its wall due time.
 - **Wall time kept.** Age labels (a conclusion shown after a stasis carries its calendar age), birth ages and the orientation and newcomer windows (one calendar definition, read beside the stasis record), AD-574's in-run schedule.
-- **No migration.** AD-873's sweep recomputes strength from the baseline, so its next pass rewrites each stored strength.
+- **No migration.** AD-873's sweep recomputes strength from the baseline, so its next pass rewrites the strength of each episode it visits: the first 500 in collection order (`sweep_episode_decay`, `offset=0`, AD-873's bound, unchanged here). An episode outside that page keeps its stored strength; the one reader of a stored strength is the AD-873 rerank, off by default (`memory.recall_rerank_enabled`). Recorded on #2116 Part AH.
 - **Census.** `docs/development/stasis-census.md`, memory ages only; the service-state half of decision item 1 is S2. B9 (a per-agent archive notice) is not decided here.
 - **Reversal.** Revert the three commits; nothing stored changed.
 
