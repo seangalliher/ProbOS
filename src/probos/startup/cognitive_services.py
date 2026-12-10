@@ -348,6 +348,8 @@ async def init_cognitive_services(
     # database. It is started below, once the session record has been read.
     if vessel_clock is None:
         vessel_clock = VesselClock()
+    if episodic_memory:
+        episodic_memory.set_vessel_clock(vessel_clock)  # AD-1375: recall recency and AD-873 strength age
 
     # AD-567d: Create and wire activation tracker
     activation_tracker = None

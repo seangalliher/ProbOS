@@ -46,10 +46,6 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/emergent_detector.py` | `now - agent_duty_ts` | not classified here (first of three) | S2 | |
 | `src/probos/cognitive/emergent_detector.py` | `now - agent_duty_ts` | not classified here (second of three) | S2 | |
 | `src/probos/cognitive/emergent_detector.py` | `now - agent_duty_ts` | not classified here (third of three) | S2 | |
-| `src/probos/cognitive/episodic.py` | `now - float(ep.timestamp or now)` | AD-873 `sweep_episode_decay`, the strength age (#2116 B4) | F | Converted in S1b. |
-| `src/probos/cognitive/episodic.py` | `now - float(episode.timestamp or now)` | AD-873 `_composite_recall_score`, recency (#2116 B3) | F | Converted in S1b. |
-| `src/probos/cognitive/episodic.py` | `now - ep.timestamp` | `recall_by_anchor_scored`, recency (#2116 B3) | F | Converted in S1b. |
-| `src/probos/cognitive/episodic.py` | `now - ep.timestamp` | `recall_weighted`, recency (#2116 B3) | F | Converted in S1b. |
 | `src/probos/cognitive/insights.py` | `now - req.created_at` | a pending capability request's age | S2 | |
 | `src/probos/cognitive/insights.py` | `now - req.created_at` | a pending skill request's age | S2 | |
 | `src/probos/cognitive/introspective_telemetry.py` | `now - birth` | the telemetry "Age" line | W | A calendar age. |
@@ -62,7 +58,6 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/peer_observation_monitor.py` | `now - obs.timestamp` | not classified here | S2 | |
 | `src/probos/cognitive/provenance.py` | `time.time() - self.content_timestamp` | BF-950 content age and its STALE marker | W | Freshness against a world that changes during a stasis. |
 | `src/probos/cognitive/reconsolidation.py` | `next_review_at <= now` | AD-574 `get_due_reviews` (#2116 B5) | R | The schedule is in memory only, filled by stores of this run (`schedule_review`'s one caller is in `episodic.py`). |
-| `src/probos/cognitive/retrieval_practice.py` | `next_due <= now` | AD-541c `select_episodes_for_practice` (#2116 B6) | F | Converted in S1b. |
 | `src/probos/cognitive/salience_filter.py` | `entry.age_seconds()` | AD-668 recency, scored when an entry is recorded | R | The background stream is not frozen (`to_dict` keeps its count only). |
 | `src/probos/cognitive/self_improvement/evolution_store.py` | `(now - timestamp)` | the docstring of AD-482d lesson recall | F | Low; the code reads `when - ts` (last table but one); #2116 B11. |
 | `src/probos/cognitive/self_telemetry_domains.py` | `(now - timestamp)` | the wellness assessment's age | W | Display. |
@@ -88,6 +83,8 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/drill_calendar.py` | a drill's due time | AD-628i S1 |
 | `src/probos/cognitive/drill_due_checker.py` | `due_active_time` and the miss rule | AD-628i S2 |
 | `src/probos/tools/drill_query_tool.py` | `_miss_lines` | AD-628i S3 |
+| `src/probos/cognitive/episodic.py` | recency of `recall_weighted`, `recall_by_anchor_scored` and AD-873 `_composite_recall_score`; AD-873 `sweep_episode_decay` strength age (#2116 B3, B4) | AD-1375 S1b |
+| `src/probos/cognitive/retrieval_practice.py` | `_schedule_due`, the AD-541c interval from the last practice (#2116 B6) | AD-1375 S1b |
 
 ## Found by other searches (not in the tripwire)
 

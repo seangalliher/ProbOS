@@ -60,6 +60,7 @@ async def init_dreaming(
     records_store: Any = None,  # BF-106: Ship's Records for notebook consolidation
     expertise_directory: Any = None,  # AD-600: transactive memory
     lifecycle_state: str = "",  # BF-941: AD-502's state, the new-crew predicate's first half
+    vessel_clock: Any = None,  # AD-1375: the runtime's VesselClock, for AD-541c due practice
 ) -> tuple[DreamingResult, bool]:
     """Start dreaming/detection subsystems and detect cold start.
 
@@ -133,6 +134,7 @@ async def init_dreaming(
             episodes_per_cycle=config.dreaming.retrieval_episodes_per_cycle,
             counselor_failure_streak=config.dreaming.retrieval_counselor_failure_streak,
             data_dir=data_dir,
+            clock=vessel_clock,
         )
         try:
             await retrieval_practice_engine.start()

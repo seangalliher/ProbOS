@@ -73,6 +73,10 @@ class MockEpisodicMemory:
         """Wire the activation tracker through the real public contract."""
         self._activation_tracker = tracker
 
+    def set_vessel_clock(self, clock: Any) -> None:
+        """AD-1375: stored and never read; startup hands every episodic memory the runtime's clock."""
+        self._vessel_clock = clock
+
     def set_participant_index(self, index: Any) -> None:
         """Wire the participant sidecar owned by episodic-memory lifecycle."""
         self._participant_index = index
