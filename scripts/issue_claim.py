@@ -353,15 +353,15 @@ def _worktree_record(block: str) -> dict[str, str] | None:
         if key not in _WORKTREE_KEYS or key in record:
             return None
         record[key] = value
-    if (set(record) & {"bare", "HEAD", "branch", "detached"}) == {"bare"}:
-        return record if record["bare"] == "" else None
+    if "bare" in record:
+        return record if record["bare"] == "" and not set(record) & {"HEAD", "branch", "detached"} else None
     if not _OID.fullmatch(record.get("HEAD", "")):
         return None
     if ("branch" in record) == ("detached" in record):
         return None
     if "detached" in record:
         return record if record["detached"] == "" else None
-    return record if record["branch"].startswith("refs/heads/") else None
+    return record if record["branch"].startswith("refs/heads/") and record["branch"] != "refs/heads/" else None
 
 
 def _is_status(out: str) -> bool:
@@ -433,27 +433,18 @@ class GitHub:
     def branch_check(self, branch: str) -> tuple[bool, str]:
         """Whether taking over ``branch`` discards no work on this host, and what was found.
 
-        Refused when the branch has a commit on no remote branch, or any worktree holding it has
-        uncommitted changes, untracked files included whatever the status configuration; every
-        worktree holding it is read. A branch this host does not have holds nothing here to
-        discard: ``rev-parse --verify --quiet`` exits 1 with nothing on stderr. A git failure, or an
-        answer not of the shape git documents (exit 1 with a diagnostic, such as a broken ref; an
-        object id that is not 40 or 64 hex digits; a count that is not ASCII digits; a worktree
-        record ``_worktree_record`` refuses; status lines that are not ``XY <path>``), raises: it is
-        never read as clean.
+        It looks for two kinds of work: changes in a worktree holding the branch, untracked files
+        included whatever the status configuration, and commits of the branch on no remote branch.
+        The worktrees are read first, whether or not the branch has a ref: a branch checked out
+        with no commit yet has none and can still hold changes. No approval is returned before
+        every worktree holding the branch has been read; the first with changes refuses. With no
+        ref (``rev-parse --verify --quiet`` exits 1 with nothing on stderr) the commit count is
+        skipped. Not looked for: stashes, ignored files, and commits reachable only from a detached
+        HEAD. A git failure, or an answer not of the shape git documents (a worktree record
+        ``_worktree_record`` refuses; status lines that are not ``XY <path>``; ``rev-parse`` exit 1
+        with a diagnostic, such as a broken ref, or an object id that is not 40 or 64 hex digits; a
+        count that is not ASCII digits), raises: it is never read as clean.
         """
-        code, out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
-        if code == 1 and not err.strip():
-            return True, f"no branch {branch} on this host, so nothing here to discard"
-        if code != 0:
-            raise ClaimError(f"git rev-parse exited {code}: {err.strip()[:400]}")
-        if not _OID.fullmatch(out.strip()):
-            raise ClaimError(f"git rev-parse gave {out.strip()[:80]!r}, not an object id")
-        count = self._call(["git", "rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes"]).strip()
-        if not _DIGITS.fullmatch(count):
-            raise ClaimError(f"git rev-list --count gave {count[:80]!r}")
-        if int(count):
-            return False, f"{count} commit(s) on {branch} are on no remote branch"
         listing = self._call(["git", "worktree", "list", "--porcelain"]).replace("\r\n", "\n")
         blocks = [block.strip("\n") for block in listing.split("\n\n") if block.strip("\n")]
         if not blocks:
@@ -471,10 +462,20 @@ class GitHub:
                 raise ClaimError(f"git status --porcelain in {path} gave {status[:80]!r}")
             if status:
                 return False, f"the worktree {path} holding {branch} has uncommitted changes"
-        if not paths:
-            return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
-        clean = "; ".join(f"its worktree {path} is clean" for path in paths)
-        return True, f"{branch}: every commit is on a remote branch and {clean}"
+        held = "; ".join(f"its worktree {path} is clean" for path in paths) or "no worktree holds it"
+        code, out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
+        if code == 1 and not err.strip():
+            return True, f"no branch {branch} on this host and {held}, so nothing here to discard"
+        if code != 0:
+            raise ClaimError(f"git rev-parse exited {code}: {err.strip()[:400]}")
+        if not _OID.fullmatch(out.strip()):
+            raise ClaimError(f"git rev-parse gave {out.strip()[:80]!r}, not an object id")
+        count = self._call(["git", "rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes"]).strip()
+        if not _DIGITS.fullmatch(count):
+            raise ClaimError(f"git rev-list --count gave {count[:80]!r}")
+        if int(count):
+            return False, f"{count} commit(s) on {branch} are on no remote branch"
+        return True, f"{branch}: every commit is on a remote branch and {held}"
 
 
 def _hours() -> int:

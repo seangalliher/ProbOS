@@ -73,8 +73,10 @@ def first_line(body: str) -> str:
     return body.split("\n", 1)[0]
 
 
-def _issue_of(path: str) -> int:
-    return int(path.split("/issues/", 1)[1].split("/", 1)[0])
+def _issue_of(path: str) -> int | None:
+    """The issue number in a ``gh api`` path; None when it is not digits, a path gh answers with HTTP 404."""
+    number = path.split("/issues/", 1)[1].split("/", 1)[0]
+    return int(number) if number.isdigit() else None
 
 
 class FakeRunner:
@@ -107,11 +109,16 @@ class FakeRunner:
         if call[0] == "git":
             return self.git.get(call[1:], (99, "", f"unexpected git call {call}"))
         if call[:3] == ("gh", "api", "--paginate"):
-            items = self.comments.get(_issue_of(call[3]), [])
+            number = _issue_of(call[3])
+            if number is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
+            items = self.comments.get(number, [])
             pages = [items[start:start + 2] for start in range(0, len(items), 2)] or [[]]
             return 0, "".join(json.dumps(page) for page in pages), ""
         if call[:4] == ("gh", "api", "-X", "POST"):
             number = _issue_of(call[4])
+            if number is None:
+                return 1, "", "gh: Not Found (HTTP 404)"
             if self.on_post is not None:
                 self.on_post(number)
             self.next_id += 1
@@ -160,7 +167,8 @@ CLEAN_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
     STATUS: (0, "", ""),
 }
 ABSENT_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
-    ("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}"): (1, "", ""),
+    REV_PARSE: (1, "", ""),
+    WORKTREES: (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{BRANCH}\n\n", ""),
 }
 
 
@@ -264,7 +272,7 @@ def test_takeover_is_refused_when_the_old_worktree_has_uncommitted_changes() -> 
 
 def test_takeover_is_refused_when_git_cannot_be_read() -> None:
     fake = hxi_holds(hours_ago=7)
-    fake.git = {("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}"): (128, "", "fatal: not a git repository")}
+    fake.git = {**CLEAN_GIT, REV_PARSE: (128, "", "fatal: bad revision")}
 
     assert run(fake, "claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover") == ic.EXIT_UNREADABLE
 
@@ -664,8 +672,9 @@ def with_real_git(fake: FakeRunner) -> Callable[[Sequence[str], str | None], tup
 def scratch_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repository whose worktree holds ``OTHER``, pushed to a bare remote, all under ``tmp_path``.
 
-    Git reads no host configuration file and no inherited ``GIT_*`` variable, so the only
-    configuration in play is what a test sets.
+    Git reads no host configuration file, no inherited ``GIT_*`` variable and nothing under the
+    host's ``XDG_CONFIG_HOME`` (where git looks for its default global excludes and attributes
+    files), so the only configuration in play is what a test sets.
     """
     if shutil.which("git") is None:
         pytest.skip("git is not installed on this host")
@@ -675,6 +684,9 @@ def scratch_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     empty.write_bytes(b"")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    xdg = tmp_path / "xdg-config-empty"
+    xdg.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     remote, work = tmp_path / "remote.git", tmp_path / "work"
     git("init", "-q", "--bare", str(remote))
     git("init", "-q", str(work))
@@ -801,6 +813,30 @@ def test_takeover_reads_every_worktree_holding_the_branch(scratch_repository: Pa
     assert sum(1 for call in fake.calls if "status" in call) == 2, "both worktrees were read"
 
 
+@pytest.mark.parametrize("dirty", [False, True], ids=["unborn-clean", "unborn-dirty"])
+def test_takeover_reads_the_worktree_of_a_branch_with_no_commit(
+    scratch_repository: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    unborn = scratch_repository.parent / "unborn"
+    git("init", "-q", str(unborn))
+    git("-C", str(unborn), "symbolic-ref", "HEAD", f"refs/heads/{GONE}")
+    monkeypatch.chdir(unborn)
+    code, _out, err = ic._system_run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{GONE}"], None)
+    assert code == 1 and not err.strip(), "premise: the branch has no ref"
+    assert f"branch refs/heads/{GONE}\n" in git("worktree", "list", "--porcelain"), "premise: a worktree holds it"
+    if dirty:
+        (unborn / "unfinished.txt").write_text("work in progress\n", encoding="utf-8")
+    fake = FakeRunner({ISSUE: [comment(1, held("hxi", GONE, at(8), at(7)), at(8))]})
+
+    code = ic.main(
+        ["claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover"], runner=with_real_git(fake), now=NOW
+    )
+
+    assert code == (ic.EXIT_BRANCH_WORK if dirty else ic.EXIT_OK)
+    assert len(fake.writes()) == (0 if dirty else 1)
+    assert sum(1 for call in fake.calls if "status" in call) == 1, "the worktree holding the branch was read"
+
+
 GIT_ANSWERS: dict[str, tuple[tuple[str, ...], tuple[int, str, str]]] = {
     "rev-parse-empty": (REV_PARSE, (0, "", "")),
     "rev-parse-not-an-id": (REV_PARSE, (0, "abc\n", "")),
@@ -814,6 +850,10 @@ GIT_ANSWERS: dict[str, tuple[tuple[str, ...], tuple[int, str, str]]] = {
     ),
     "status-newline": (STATUS, (0, "\n", "")),
     "status-not-porcelain": (STATUS, (0, "On branch x\nnothing to commit, working tree clean\n", "")),
+    "worktree-bare-with-branch": (
+        WORKTREES, (0, f"worktree {WORKTREE}\nbare\nHEAD {SHA}\nbranch refs/heads/{OTHER}\n\n", "")
+    ),
+    "worktree-branch-empty": (WORKTREES, (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/\n\n", "")),
 }
 
 
@@ -874,3 +914,4 @@ def test_a_json_answer_of_the_wrong_type_is_refused(case: str, capsys: pytest.Ca
     assert run(fake, *command, "--json") == ic.EXIT_UNREADABLE
 
     assert json.loads(capsys.readouterr().out)["message"].startswith(UNREADABLE)
+    assert " ".join(fake.calls[-1]).startswith(prefix), "the wrong-typed answer is the last call: nothing used it"
