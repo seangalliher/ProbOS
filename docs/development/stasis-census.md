@@ -49,7 +49,6 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/cognitive/insights.py` | `now - req.created_at` | a pending capability request's age | S2 | |
 | `src/probos/cognitive/insights.py` | `now - req.created_at` | a pending skill request's age | S2 | |
 | `src/probos/cognitive/introspective_telemetry.py` | `now - birth` | the telemetry "Age" line | W | A calendar age. |
-| `src/probos/cognitive/memory_metabolism.py` | `now - entry.timestamp` | AD-670 `decay` (#2116 B2) | F | Converted in S1c. |
 | `src/probos/cognitive/memory_metabolism.py` | `entry.age_seconds()` | AD-670 `forget`, a debug log line | W | Display. |
 | `src/probos/cognitive/memory_transparency.py` | `time.time() - timestamp` | AD-678 provenance age and its one-hour STALE tag | W | Display. |
 | `src/probos/cognitive/oracle_service.py` | `time.time() - timestamp` | `_format_age` | W | Display. |
@@ -85,6 +84,7 @@ Limit: the first pattern sees a subtraction from `time.time()`, `now` or `_now` 
 | `src/probos/tools/drill_query_tool.py` | `_miss_lines` | AD-628i S3 |
 | `src/probos/cognitive/episodic.py` | recency of `recall_weighted`, `recall_by_anchor_scored` and AD-873 `_composite_recall_score`; AD-873 `sweep_episode_decay` strength age (#2116 B3, B4) | AD-1375 S1b |
 | `src/probos/cognitive/retrieval_practice.py` | `_schedule_due`, the AD-541c interval from the last practice (#2116 B6) | AD-1375 S1b |
+| `src/probos/cognitive/memory_metabolism.py` | AD-670 `decay` (#2116 B2) | AD-1375 S1c |
 
 ## Found by other searches (not in the tripwire)
 
