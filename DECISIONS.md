@@ -17,7 +17,8 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 - **Trust.** Only `OWNER`, `MEMBER` or `COLLABORATOR` comments count (public repository), and only when the marker is the whole first line, so a quote is not a claim. A trusted hand-written marker is a claim: the Captain's override.
 - **Stale after 6 hours** without a heartbeat. The heartbeat edits the marker line in place each time a progress comment falls due. A takeover is allowed only for a stale claim, with `--takeover`, after a branch check on this host; it is recorded on the issue and reported. Limit: a branch on another host is invisible to the check.
 - **A park releases** (a kept claim would go stale anyway). A Captain move is a `moved` release followed by a new claim.
-- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim by a time not measured; `check` reads the issue's comments.
+- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim by a time not characterised; `check` reads the issue's comments.
+- **One check per answer.** Every `gh` and `git` answer passes one named check before it is used, because review round 2 found the same fault at call sites that had each been checked on their own; an answer of another shape exits 1. No comment holding a token-shaped string is written.
 - **BF-1039 S1.** The main lane requests a trim when an `extra` entry is due, with its own `session_id`. Until #2043 S2's watcher change, the restart can end the other lane's running turn, and the addendum says so.
 - **Reversal.** Revert the commits; existing claim comments become inert text.
 
