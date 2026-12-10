@@ -24,6 +24,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from probos.cognitive.salience_filter import BackgroundStream, SalienceFilter
+from probos.substrate.vessel_clock import active_age
 
 if TYPE_CHECKING:
     from probos.cognitive.memory_metabolism import MemoryMetabolism, MetabolismReport
@@ -313,8 +314,10 @@ class AgentWorkingMemory:
         agent_context: dict[str, Any] | None = None,
         max_conclusions: int = 20,
         pinned_config: PinnedKnowledgeConfig | None = None,
+        clock: VesselClock | None = None,
     ) -> None:
         self._token_budget = token_budget
+        self._clock = clock  # AD-1375: the runtime's vessel clock; None reads wall time
         self._salience_filter = salience_filter
         self._agent_context = dict(agent_context) if agent_context else {}
         self._background_stream = BackgroundStream() if salience_filter is not None else None
@@ -672,11 +675,15 @@ class AgentWorkingMemory:
         exclude_thread: str | None = None,
         max_age_seconds: float = 1800.0,
     ) -> list[ConclusionEntry]:
-        """AD-669: Get conclusions from sibling threads, excluding the caller's own."""
+        """AD-669: Get conclusions from sibling threads, excluding the caller's own.
+
+        AD-1375: the age is vessel-active time when this memory holds the clock (the AD-573
+        restore gives it one), so a stasis does not hide a conclusion; wall time otherwise.
+        """
         now = time.time()
         return [
             conclusion for conclusion in self._conclusions
-            if (now - conclusion.timestamp) < max_age_seconds
+            if active_age(self._clock, conclusion.timestamp, now) < max_age_seconds
             and (exclude_thread is None or conclusion.thread_id != exclude_thread)
         ]
 
@@ -1007,7 +1014,7 @@ class AgentWorkingMemory:
         against live services (e.g., games that expired during stasis).
         """
         now = time.time()
-        wm = cls()
+        wm = cls(clock=clock)  # AD-1375: the restored memory keeps the clock for its later age reads
 
         def _age(timestamp: float) -> float:
             return now - timestamp if clock is None else clock.active_elapsed(timestamp, now)

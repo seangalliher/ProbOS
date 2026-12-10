@@ -1240,6 +1240,9 @@ async def _start_working_memory_cognition(*, runtime: Any, config: "SystemConfig
             salience=config.salience,
             metabolism=config.metabolism,
             working_memories=_crew_working_memories,
+            # AD-1375: the decay ages a restored entry in vessel-active time. A startup double
+            # without the attribute ages on wall time, as before.
+            clock=getattr(runtime, "vessel_clock", None),
         )
     except ValueError:  # AD-1270: an invalid metabolism or salience value
         logger.warning(

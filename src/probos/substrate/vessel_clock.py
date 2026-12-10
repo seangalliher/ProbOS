@@ -330,3 +330,16 @@ class VesselClock:
             self._mark_failing = True
             return
         self._mark_failing = False
+
+
+def active_age(clock: VesselClock | None, since_wall: float, now_wall: float) -> float:
+    """AD-1375 (#1932): seconds from ``since_wall`` to ``now_wall``, vessel-active with a clock.
+
+    Without a clock it is the wall difference, as every converted reader computed before. With
+    one it leaves out each recorded stasis between the two, and with an empty ledger it equals
+    the wall difference exactly. Not clamped: a reader that clamped still clamps. Stored
+    timestamps stay wall-clock (BF-1018); this converts when an age is computed.
+    """
+    if clock is None:
+        return now_wall - since_wall
+    return clock.to_active(now_wall) - clock.to_active(since_wall)

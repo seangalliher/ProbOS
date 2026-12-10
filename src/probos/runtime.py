@@ -3319,6 +3319,7 @@ class ProbOSRuntime:
             records_store=self._records_store,  # BF-106: available from Phase 4
             expertise_directory=self._expertise_directory,  # AD-600
             lifecycle_state=self._lifecycle_state,  # BF-941: set at Phase 4 from the session record
+            vessel_clock=self.vessel_clock,  # AD-1375: AD-541c due practice on vessel-active time
         )
         self.dream_scheduler = dream_result.dream_scheduler
         self._emergent_detector = dream_result.emergent_detector

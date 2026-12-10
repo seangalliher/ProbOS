@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
+from probos.substrate.vessel_clock import VesselClock, active_age
 from probos.types import Episode
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,19 @@ CREATE TABLE IF NOT EXISTS retrieval_schedules (
 """
 
 
+def _schedule_due(schedule: RetrievalSchedule, now: float, clock: VesselClock | None) -> bool:
+    """AD-1375 (#1932): whether a practice is due at wall time ``now``.
+
+    Stored times stay wall-clock (BF-1018). With a clock the interval is measured in vessel-active
+    time from the last practice, so a stasis does not bring a practice forward. Without one, or for
+    a schedule with no recorded practice, the stored wall due time decides, as before.
+    """
+    if clock is None or schedule.last_practiced <= 0.0:
+        return now >= schedule.next_due
+    interval = schedule.next_due - schedule.last_practiced
+    return active_age(clock, schedule.last_practiced, now) >= interval
+
+
 # ---------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------
@@ -101,8 +115,10 @@ class RetrievalPracticeEngine:
         counselor_failure_streak: int = 3,
         connection_factory: Any = None,
         data_dir: str | Path = "",
+        clock: VesselClock | None = None,
     ) -> None:
         self._schedules: dict[str, RetrievalSchedule] = {}
+        self._clock = clock  # AD-1375: the runtime's vessel clock; None reads wall time
         self._success_threshold = success_threshold
         self._partial_threshold = partial_threshold
         self._initial_interval_hours = initial_interval_hours
@@ -226,7 +242,7 @@ class RetrievalPracticeEngine:
             if sched:
                 if sched.retired:
                     continue
-                if sched.next_due <= now:
+                if _schedule_due(sched, now, self._clock):
                     due.append(ep)
             else:
                 new.append(ep)
