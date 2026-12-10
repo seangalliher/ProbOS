@@ -2,10 +2,11 @@
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09 (read-only consult, saved by the orchestrator)
 **Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-10 -- amendment for AD-1373 review round 1: R1 to R6, S-1 (a lane racing itself) and the sibling sweep (read-only consult, saved by the orchestrator)
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-10 -- amendment for AD-1373 review round 2: F1 to F6 (D10 one check per answer, no token posted, every worktree read, the staged takeover, the exit-3 wording) (read-only consult, saved by the orchestrator)
 **Status:** Ready to build from main `d9ef9caf`. All line cites are at that commit.
 **Number:** AD-1373, allocated by #1906's title; BF-1039, allocated by #2043's title. This contract allocates none. `scripts/ad_ceiling.py` ran here: CEILING AD-1431, NEXT AD-1432.
 **Dependencies:** none. BF-1048 (#2119) is in flight and shares only `PROGRESS.md` and `DECISIONS.md` (see section 16).
-**Estimated tests:** 1 new file, `tests/test_ad1373_issue_claim.py`: 40 functions, 67 cases (39 and 66 after commit 1). `tests/test_standing_orders_layout.py` gains 1 owner, 3 procedure needles, 2 trim rules and 2 planted cases.
+**Estimated tests:** 1 new file, `tests/test_ad1373_issue_claim.py`: 47 functions, 91 cases (46 and 90 after commit 1). `tests/test_standing_orders_layout.py` gains 1 owner, 3 procedure needles, 2 trim rules and 2 planted cases.
 
 ---
 
@@ -35,7 +36,7 @@ Rejected:
 - **D1. The marker.**
   - Held: `probos-claim v1 lane=<lane> state=held branch=<branch> since=<UTC Z> heartbeat=<UTC Z>`, plus ` took_over=<lane>` on a takeover.
   - Released: `probos-claim v1 lane=<lane> state=released branch=<branch> since=<Z> released=<Z> reason=<closed|parked|abandoned|moved|lost>`.
-  - A record must have exactly these fields, no duplicates, a known lane, a branch matching `[A-Za-z0-9._/-]+` and valid times.
+  - A record must have exactly these fields, no duplicates, a known lane, a branch matching `[A-Za-z0-9._/-]+` with nothing token-shaped (`_is_branch`), and valid times. The line's format is unchanged.
 - **D2. Trust.** A comment counts only when its `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR` (the repository is public) and the marker is its whole first line. A quote, fence, indent or mention is not a claim. A trusted hand-written marker is a claim: the Captain's manual override.
 - **D3. The fold.** Markers are sorted by `(created_at, id)`. A held marker claims a free issue. A held marker with `took_over` equal to the holder replaces it. The holder's released marker frees the issue, unless its reason is `lost`: a `lost` marker frees nothing, since it carries the holder's own lane when two sessions of one lane claim at once. Every other marker is ignored.
   - `claim` posts, re-reads and, if it does not hold the issue, edits its comment to `reason=lost` and exits 3.
@@ -44,17 +45,18 @@ Rejected:
 - **D5. Takeover.** Only a stale claim, and only with `--takeover`. The branch check runs on this host:
   - no local branch: allowed, recorded;
   - a commit on no remote branch: refused, exit 5;
-  - the worktree holding the branch has changes, untracked files included whatever its `status.showUntrackedFiles`: refused, exit 5;
-  - a git failure, or a git answer that cannot be read (`rev-parse` exit 1 with a diagnostic, such as a broken ref; a worktree list without a `worktree ` record): exit 1. A missing branch is `rev-parse --verify --quiet` exit 1 with an empty stderr.
+  - any worktree holding the branch has changes, untracked files included whatever its `status.showUntrackedFiles`: refused, exit 5. Every worktree holding it is read (two hold one branch only through `git worktree add --force`);
+  - a git failure, or a git answer not of the shape git documents (`rev-parse` exit 1 with a diagnostic, such as a broken ref, or exit 0 without a 40- or 64-hex object id; a count that is not ASCII digits; a worktree record `_worktree_record` refuses; status lines not of the form `XY <path>`): exit 1. A missing branch is `rev-parse --verify --quiet` exit 1 with an empty stderr.
 
   The takeover comment records the old lane, branch, heartbeat and the check.
-- **D6. Exit codes.** 0 done, free or held by this lane; 1 GitHub or git unreadable (never "free"); 2 usage; 3 another lane holds it; 4 another lane's claim is stale; 5 takeover refused by the branch check; 6 this lane does not hold it.
+- **D6. Exit codes.** 0 done, free or held by this lane; 1 GitHub or git unreadable (never "free"); 2 usage; 3 another lane holds it, or the claim lost its race to an earlier claim (another session of this lane included); 4 another lane's claim is stale; 5 takeover refused by the branch check; 6 this lane does not hold it.
 - **D7. `list`.** Finds candidates with `gh issue list --state open --search '"probos-claim" in:comments'` (limit 1000; a full page is refused as truncated), then folds each candidate's comments. Search can lag a fresh claim; `check` reads the issue itself.
-- **D8. No token printed.** The script never runs `gh auth` and reads no token variable. All output goes through `_say`, which redacts `gh[pousr]_...` and `github_pat_...` strings. Usage errors, which echo the bad argument, pass the same redaction (`_Parser.error`); an unexpected exception is exit 1 through `_say`; a `--note` is redacted before it is posted.
+- **D8. No token printed or posted.** The script never runs `gh auth` and reads no token variable. All output goes through `_say`, which redacts `gh[pousr]_...` and `github_pat_...` strings. Usage errors, which echo the bad argument, pass the same redaction (`_Parser.error`); an unexpected exception is exit 1 through `_say`; a `--note` is redacted before it is posted. A token-shaped `--branch` is exit 2 and a marker whose branch is token-shaped is not a claim, so no marker field carries one. A heartbeat redacts the text it copies from the holder's comment (GitHub keeps the earlier body in the edit history). `GitHub.post` and `GitHub.edit` refuse a body that still holds a token-shaped string (`_outbound`, exit 1, nothing written); the only text not checked before that is a worktree path in a takeover comment.
 - **D9. BF-1039 S1.**
   - A due `extra` entry counts as this session's `trim_due`.
   - The request's `session_id` is the file's top-level one.
   - The addendum names the entry's `folder` and `size_mib`, and says the restart ends any turn that lane has running. The reason: the watcher checks only that this session is idle (`trim-watch.ps1:193-207`, `:1881-1887`) until #2043 S2.
+- **D10. One check per answer (review round 2).** Each `gh` and `git` answer passes one named check before it is used: `_is_comment` (all four keys; an `_is_id` id; `created_at` as `YYYY-MM-DDTHH:MM:SSZ`; a string or null body), `_is_search_row`, `_comment_id`, `_OID`, `_DIGITS`, `_worktree_record`, `_is_status`. `_is_id` is a positive JSON integer and excludes `true`. Any other shape exits 1 and never reads as free or clean; a git label or status line git does not document refuses a takeover rather than being skipped.
 
 ## 4. What reads the change
 
@@ -98,15 +100,21 @@ earlier claim. A heartbeat edits the holder's marker line in place.
 
 Only a comment by the repository's owner, a member or a collaborator counts (the repository is
 public), and only when the marker is its whole first line, so a quote or a mention is not a
-claim. A source that could not be read is never taken for a free issue, as in
-``ad_ceiling.py``: a failed ``gh`` or ``git`` call, or a result of the wrong shape (an empty
-answer where a JSON list is due, a comment without an id, an edit answered for another comment,
-a worktree list without a worktree), exits 1. The script runs ``gh`` on the lane's existing
-login, never asks ``gh`` for a credential, and redacts anything token-shaped from what it prints,
-usage errors included, and from the notes it posts.
+claim. A source that could not be read is never taken for a free issue or a clean branch, as in
+``ad_ceiling.py``: a failed ``gh`` or ``git`` call, or an answer of a shape the script does not
+read, exits 1. Each answer has one check: ``_is_comment`` and ``_is_search_row`` (an id or issue
+number is a positive JSON integer, never ``true``; ``created_at`` is ``YYYY-MM-DDTHH:MM:SSZ``),
+``_comment_id`` (an edit answered for another comment fails too), ``_OID`` and ``_DIGITS`` for
+``rev-parse`` and ``rev-list``, and ``_worktree_record`` and ``_is_status`` for the shapes git
+documents. The script runs ``gh`` on the lane's existing login, never asks ``gh`` for a
+credential, and redacts anything token-shaped from what it prints, usage errors included. A
+token-shaped ``--branch`` is a usage error and a marker carrying one is not a claim; a note and
+the text a heartbeat copies are redacted; ``GitHub.post`` and ``GitHub.edit`` refuse any body
+that still holds a token-shaped string (exit 1), so none is posted.
 
 Exit codes: 0 done, held by this lane or free; 1 GitHub or git could not be read or written;
-2 usage; 3 held by another lane; 4 another lane's claim is stale; 5 takeover refused by the
+2 usage; 3 held by another lane, or this claim lost its race to an earlier claim (another
+session of this lane included); 4 another lane's claim is stale; 5 takeover refused by the
 branch check; 6 this lane does not hold the issue.
 
 Usage, from the lane's worktree:
@@ -150,6 +158,11 @@ _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 _TOKEN = re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+")
+_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_DIGITS = re.compile(r"[0-9]+")
+_STATUS_LINE = re.compile(r"[ MTADRCU?!]{2} .+")
+_WORKTREE_KEYS = frozenset({"HEAD", "branch", "detached", "bare", "locked", "prunable"})
+_COMMENT_KEYS = frozenset({"id", "body", "created_at", "author_association"})
 _HELD_FIELDS = frozenset({"lane", "state", "branch", "since", "heartbeat"})
 _RELEASED_FIELDS = frozenset({"lane", "state", "branch", "since", "released", "reason"})
 
@@ -219,6 +232,18 @@ def redact(text: str) -> str:
     return _TOKEN.sub("[redacted]", text)
 
 
+def _is_branch(value: str) -> bool:
+    """True for a branch a marker may carry: ``_BRANCH`` characters and nothing token-shaped, since it is posted."""
+    return _BRANCH.fullmatch(value) is not None and _TOKEN.search(value) is None
+
+
+def _outbound(body: str) -> str:
+    """``body`` as it may be written to GitHub; a body still holding a token-shaped string raises."""
+    if _TOKEN.search(body):
+        raise ClaimError("refused to write a comment holding a token-shaped string")
+    return body
+
+
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -263,7 +288,7 @@ def parse_marker(comment: Mapping[str, Any]) -> Marker | None:
     if not required <= set(fields) or not set(fields) <= allowed:
         return None
     lane, branch, took_over, reason = fields["lane"], fields["branch"], fields.get("took_over"), fields.get("reason")
-    if lane not in LANES or not _BRANCH.fullmatch(branch):
+    if lane not in LANES or not _is_branch(branch):
         return None
     second = fields["heartbeat"] if state == "held" else fields["released"]
     if _parse_time(fields["since"]) is None or _parse_time(second) is None:
@@ -354,13 +379,18 @@ def _json_values(text: str) -> list[Any]:
         values.append(value)
 
 
+def _is_id(value: Any) -> bool:
+    """True for a GitHub id or issue number: a positive JSON integer. JSON ``true`` reads as a bool, so it is not one."""
+    return type(value) is int and value > 0
+
+
 def _comment_id(out: str) -> int:
     try:
         payload = json.loads(out)
     except json.JSONDecodeError as exc:
         raise ClaimError(f"unparseable reply to a comment write: {exc}") from exc
     comment_id = payload.get("id") if isinstance(payload, dict) else None
-    if not isinstance(comment_id, int):
+    if not _is_id(comment_id):
         raise ClaimError("a comment write returned no comment id")
     return comment_id
 
@@ -368,21 +398,59 @@ def _comment_id(out: str) -> int:
 def _is_comment(item: Any) -> bool:
     """True for a comment carrying what the fold reads.
 
-    An int ``id``, a ``created_at`` and an ``author_association`` string, and a string or null
-    ``body``. A comment without them would drop out of the fold unseen, so it is refused instead.
+    All four keys present: an ``_is_id`` id, a ``created_at`` of the form ``YYYY-MM-DDTHH:MM:SSZ``
+    (the fold sorts on it), an ``author_association`` string, and a string or null ``body``. A
+    comment without them would drop out of the fold unseen, so it is refused instead.
     """
+    if not isinstance(item, dict) or not _COMMENT_KEYS.issubset(item):
+        return False
+    created, body = item.get("created_at"), item.get("body")
     return (
-        isinstance(item, dict)
-        and isinstance(item.get("id"), int)
-        and isinstance(item.get("created_at"), str)
+        _is_id(item.get("id"))
+        and isinstance(created, str)
+        and _parse_time(created) is not None
         and isinstance(item.get("author_association"), str)
-        and (item.get("body") is None or isinstance(item.get("body"), str))
+        and (body is None or isinstance(body, str))
     )
 
 
 def _is_search_row(row: Any) -> bool:
-    """True for an issue search row: an int ``number`` and a string ``title``."""
-    return isinstance(row, dict) and isinstance(row.get("number"), int) and isinstance(row.get("title"), str)
+    """True for an issue search row: an ``_is_id`` ``number`` and a string ``title``."""
+    return isinstance(row, dict) and _is_id(row.get("number")) and isinstance(row.get("title"), str)
+
+
+def _worktree_record(block: str) -> dict[str, str] | None:
+    """One record of ``git worktree list --porcelain`` in a shape git documents, or None.
+
+    ``worktree <path>`` first; then ``bare``, or ``HEAD <object id>`` with exactly one of
+    ``branch refs/heads/<name>`` and ``detached``; then ``locked`` or ``prunable``, each with or
+    without a reason. A label git does not document, or a repeated one, gives None.
+    """
+    first, *lines = block.split("\n")
+    if not first.startswith("worktree ") or first == "worktree ":
+        return None
+    record = {"worktree": first[len("worktree "):]}
+    for line in lines:
+        key, _, value = line.partition(" ")
+        if key not in _WORKTREE_KEYS or key in record:
+            return None
+        record[key] = value
+    if (set(record) & {"bare", "HEAD", "branch", "detached"}) == {"bare"}:
+        return record if record["bare"] == "" else None
+    if not _OID.fullmatch(record.get("HEAD", "")):
+        return None
+    if ("branch" in record) == ("detached" in record):
+        return None
+    if "detached" in record:
+        return record if record["detached"] == "" else None
+    return record if record["branch"].startswith("refs/heads/") else None
+
+
+def _is_status(out: str) -> bool:
+    """True for ``git status --porcelain`` output: nothing for a clean worktree, else lines ``XY <path>``."""
+    if out == "":
+        return True
+    return all(_STATUS_LINE.fullmatch(line) for line in out.replace("\r\n", "\n").removesuffix("\n").split("\n"))
 
 
 class GitHub:
@@ -412,18 +480,18 @@ class GitHub:
         return items
 
     def post(self, issue: int, body: str) -> int:
-        """Post ``body`` on ``issue`` and return the new comment's id."""
+        """Post ``body`` on ``issue`` (through ``_outbound``) and return the new comment's id."""
         out = self._call(
             ["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{issue}/comments", "--input", "-"],
-            json.dumps({"body": body}),
+            json.dumps({"body": _outbound(body)}),
         )
         return _comment_id(out)
 
     def edit(self, comment_id: int, body: str) -> None:
-        """Replace the body of comment ``comment_id``; GitHub's reply must be that comment."""
+        """Replace the body of comment ``comment_id`` (through ``_outbound``); GitHub's reply must be that comment."""
         out = self._call(
             ["gh", "api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{comment_id}", "--input", "-"],
-            json.dumps({"body": body}),
+            json.dumps({"body": _outbound(body)}),
         )
         if _comment_id(out) != comment_id:
             raise ClaimError(f"the edit of comment {comment_id} was answered for another comment")
@@ -447,34 +515,48 @@ class GitHub:
     def branch_check(self, branch: str) -> tuple[bool, str]:
         """Whether taking over ``branch`` discards no work on this host, and what was found.
 
-        Refused when the branch has a commit on no remote branch, or the worktree holding it has
-        uncommitted changes, untracked files included whatever the status configuration. A branch
-        this host does not have holds nothing here to discard: ``rev-parse --verify --quiet`` exits
-        1 with nothing on stderr. A git failure, or an answer that cannot be read (exit 1 with a
-        diagnostic, such as a broken ref; a worktree list without a worktree record), raises: it is
+        Refused when the branch has a commit on no remote branch, or any worktree holding it has
+        uncommitted changes, untracked files included whatever the status configuration; every
+        worktree holding it is read. A branch this host does not have holds nothing here to
+        discard: ``rev-parse --verify --quiet`` exits 1 with nothing on stderr. A git failure, or an
+        answer not of the shape git documents (exit 1 with a diagnostic, such as a broken ref; an
+        object id that is not 40 or 64 hex digits; a count that is not ASCII digits; a worktree
+        record ``_worktree_record`` refuses; status lines that are not ``XY <path>``), raises: it is
         never read as clean.
         """
-        code, _out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
+        code, out, err = self._run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], None)
         if code == 1 and not err.strip():
             return True, f"no branch {branch} on this host, so nothing here to discard"
         if code != 0:
             raise ClaimError(f"git rev-parse exited {code}: {err.strip()[:400]}")
+        if not _OID.fullmatch(out.strip()):
+            raise ClaimError(f"git rev-parse gave {out.strip()[:80]!r}, not an object id")
         count = self._call(["git", "rev-list", "--count", f"refs/heads/{branch}", "--not", "--remotes"]).strip()
-        if not count.isdigit():
+        if not _DIGITS.fullmatch(count):
             raise ClaimError(f"git rev-list --count gave {count[:80]!r}")
         if int(count):
             return False, f"{count} commit(s) on {branch} are on no remote branch"
         listing = self._call(["git", "worktree", "list", "--porcelain"]).replace("\r\n", "\n")
-        blocks = [block.strip().split("\n") for block in listing.split("\n\n") if block.strip()]
-        if not blocks or not all(lines[0].startswith("worktree ") for lines in blocks):
-            raise ClaimError(f"git worktree list --porcelain gave no worktree record: {listing.strip()[:80]!r}")
-        for lines in blocks:
-            if f"branch refs/heads/{branch}" in lines:
-                path = lines[0][len("worktree "):]
-                if self._call(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"]).strip():
-                    return False, f"the worktree {path} holding {branch} has uncommitted changes"
-                return True, f"{branch}: every commit is on a remote branch and its worktree {path} is clean"
-        return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
+        blocks = [block.strip("\n") for block in listing.split("\n\n") if block.strip("\n")]
+        if not blocks:
+            raise ClaimError("git worktree list --porcelain gave no worktree record")
+        paths: list[str] = []
+        for block in blocks:
+            record = _worktree_record(block)
+            if record is None:
+                raise ClaimError(f"git worktree list --porcelain gave a record git does not document: {block[:80]!r}")
+            if record.get("branch") == f"refs/heads/{branch}":
+                paths.append(record["worktree"])
+        for path in paths:
+            status = self._call(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"])
+            if not _is_status(status):
+                raise ClaimError(f"git status --porcelain in {path} gave {status[:80]!r}")
+            if status:
+                return False, f"the worktree {path} holding {branch} has uncommitted changes"
+        if not paths:
+            return True, f"{branch}: every commit is on a remote branch, and no worktree holds it"
+        clean = "; ".join(f"its worktree {path} is clean" for path in paths)
+        return True, f"{branch}: every commit is on a remote branch and {clean}"
 
 
 def _hours() -> int:
@@ -590,7 +672,7 @@ def cmd_heartbeat(gh: GitHub, issue: int, lane: str, branch: str | None, now: da
     record = next(item for item in comments if item.get("id") == holding.comment_id)
     marker = parse_marker(record)
     body = str(record["body"])
-    rest = body.split("\n", 1)[1] if "\n" in body else ""
+    rest = redact(body.split("\n", 1)[1]) if "\n" in body else ""
     renewed = Holding(lane, branch or holding.branch, holding.since, _stamp(now), holding.comment_id)
     first = held_line(lane, renewed.branch, renewed.since, renewed.heartbeat, marker.took_over if marker else None)
     gh.edit(holding.comment_id, f"{first}\n{rest}" if rest else first)
@@ -631,8 +713,8 @@ def _issue(value: str) -> int:
 
 
 def _branch(value: str) -> str:
-    if not _BRANCH.fullmatch(value):
-        raise argparse.ArgumentTypeError("a branch name is letters, digits, '.', '_', '/' or '-'")
+    if not _is_branch(value):
+        raise argparse.ArgumentTypeError("a branch name is letters, digits, '.', '_', '/' or '-', and nothing token-shaped")
     return value
 
 
@@ -726,7 +808,7 @@ CREATE: `tests/test_ad1373_issue_claim.py`
 
 The command tests drive the script through ``main``, with ``FakeRunner`` standing in for ``gh``
 and ``git``; no test reaches GitHub or the network. Tests also call parts directly: ``holder_of``
-and ``markers_of`` to read the claim state, ``parse_marker`` in the marker tests and
+and ``markers_of`` to read the claim state, ``parse_marker`` in the marker tests, ``GitHub`` in the write test and
 ``_system_run`` in the system runner test. The scratch repository tests run real ``git`` on a
 repository and a bare remote under ``tmp_path``, with no host configuration file.
 """
@@ -869,11 +951,15 @@ def hxi_holds(hours_ago: float = 1.0, seconds_ago: int = 0) -> FakeRunner:
     return FakeRunner({ISSUE: [comment(1, held("hxi", OTHER, at(8), at(hours_ago, seconds_ago)), at(8))]})
 
 
+SHA = "0123456789abcdef" * 2 + "01234567"
+REV_PARSE = ("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}")
+REV_LIST = ("rev-list", "--count", f"refs/heads/{OTHER}", "--not", "--remotes")
+WORKTREES = ("worktree", "list", "--porcelain")
 STATUS = ("-C", WORKTREE, "status", "--porcelain", "--untracked-files=all")
 CLEAN_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
-    ("rev-parse", "--verify", "--quiet", f"refs/heads/{OTHER}"): (0, "abc\n", ""),
-    ("rev-list", "--count", f"refs/heads/{OTHER}", "--not", "--remotes"): (0, "0\n", ""),
-    ("worktree", "list", "--porcelain"): (0, f"worktree {WORKTREE}\nHEAD abc\nbranch refs/heads/{OTHER}\n\n", ""),
+    REV_PARSE: (0, f"{SHA}\n", ""),
+    REV_LIST: (0, "0\n", ""),
+    WORKTREES: (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\n\n", ""),
     STATUS: (0, "", ""),
 }
 ABSENT_GIT: dict[tuple[str, ...], tuple[int, str, str]] = {
@@ -1438,6 +1524,147 @@ def test_an_unreadable_branch_ref_is_not_an_absent_branch(scratch_repository: Pa
 
     assert code == (ic.EXIT_UNREADABLE if broken else ic.EXIT_OK)
     assert len(fake.writes()) == (0 if broken else 1)
+
+
+@pytest.mark.parametrize("command", ["claim", "heartbeat"])
+def test_a_token_shaped_branch_is_refused_before_anything_is_read(
+    command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    branch = "fix/" + TOKEN
+    assert ic._BRANCH.fullmatch(branch) is not None, "premise: the branch characters alone admit it"
+    fake = FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)), at(5))]})
+
+    with pytest.raises(SystemExit) as raised:
+        run(fake, command, str(ISSUE), "--lane", "main", "--branch", branch)
+
+    printed = capsys.readouterr()
+    assert raised.value.code == 2 and TOKEN[:12] not in printed.out + printed.err
+    assert fake.calls == []
+
+
+def test_a_marker_whose_branch_is_token_shaped_is_not_a_claim() -> None:
+    assert ic.parse_marker(comment(1, held("hxi", OTHER, at(1), at(1)), at(1))) is not None, "premise: a plain branch"
+    fake = FakeRunner({ISSUE: [comment(1, held("hxi", "fix/" + TOKEN, at(1), at(1)), at(1))]})
+
+    assert ic.parse_marker(fake.comments[ISSUE][0]) is None
+    assert run(fake, "check", str(ISSUE), "--lane", "main") == ic.EXIT_OK
+
+
+@pytest.mark.parametrize("write", ["post", "edit"])
+def test_no_comment_write_carries_a_token(write: str) -> None:
+    fake = FakeRunner({ISSUE: [comment(1, "An ordinary comment.", at(1))]})
+    github = ic.GitHub(fake)
+
+    with pytest.raises(ic.ClaimError) as raised:
+        if write == "post":
+            github.post(ISSUE, "see " + TOKEN)
+        else:
+            github.edit(1, "see " + TOKEN)
+
+    assert "token-shaped" in str(raised.value) and TOKEN[:12] not in str(raised.value)
+    assert fake.calls == []
+
+
+def test_a_heartbeat_redacts_a_token_in_the_text_it_copies() -> None:
+    fake = FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)) + "\nsee " + TOKEN, at(5))]})
+
+    assert run(fake, "heartbeat", str(ISSUE), "--lane", "main") == ic.EXIT_OK
+
+    assert fake.comments[ISSUE][0]["body"] == held("main", BRANCH, at(5), at()) + "\nsee [redacted]"
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["second-clean", "second-dirty"])
+def test_takeover_reads_every_worktree_holding_the_branch(scratch_repository: Path, dirty: bool) -> None:
+    second = scratch_repository.parent / "second"
+    git("worktree", "add", "--force", str(second), OTHER)
+    listing = git("worktree", "list", "--porcelain")
+    assert listing.count(f"branch refs/heads/{OTHER}\n") == 2, "premise: two worktrees hold the branch"
+    if dirty:
+        (second / "unfinished.txt").write_text("work in progress\n", encoding="utf-8")
+    fake = hxi_holds(hours_ago=7)
+
+    code = ic.main(
+        ["claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover"], runner=with_real_git(fake), now=NOW
+    )
+
+    assert code == (ic.EXIT_BRANCH_WORK if dirty else ic.EXIT_OK)
+    assert len(fake.writes()) == (0 if dirty else 1)
+    assert sum(1 for call in fake.calls if "status" in call) == 2, "both worktrees were read"
+
+
+GIT_ANSWERS: dict[str, tuple[tuple[str, ...], tuple[int, str, str]]] = {
+    "rev-parse-empty": (REV_PARSE, (0, "", "")),
+    "rev-parse-not-an-id": (REV_PARSE, (0, "abc\n", "")),
+    "count-not-ascii": (REV_LIST, (0, "\u0660\n", "")),
+    "worktree-header-only": (WORKTREES, (0, f"worktree {WORKTREE}\n\n", "")),
+    "worktree-head-only": (WORKTREES, (0, f"worktree {WORKTREE}\nHEAD {SHA}\n\n", "")),
+    "worktree-head-not-an-id": (WORKTREES, (0, f"worktree {WORKTREE}\nHEAD abc\nbranch refs/heads/{OTHER}\n\n", "")),
+    "worktree-tab-header": (WORKTREES, (0, f"worktree\t{WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\n\n", "")),
+    "worktree-unknown-label": (
+        WORKTREES, (0, f"worktree {WORKTREE}\nHEAD {SHA}\nbranch refs/heads/{OTHER}\ncolour blue\n\n", "")
+    ),
+    "status-newline": (STATUS, (0, "\n", "")),
+    "status-not-porcelain": (STATUS, (0, "On branch x\nnothing to commit, working tree clean\n", "")),
+}
+
+
+@pytest.mark.parametrize("case", sorted(GIT_ANSWERS))
+def test_a_git_answer_of_an_undocumented_shape_is_not_a_clean_branch(
+    case: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clean = hxi_holds(hours_ago=7)
+    clean.git = dict(CLEAN_GIT)
+    assert run(clean, "claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover") == ic.EXIT_OK, (
+        "premise: CLEAN_GIT takes over"
+    )
+    capsys.readouterr()
+    key, answer = GIT_ANSWERS[case]
+    fake = hxi_holds(hours_ago=7)
+    fake.git = {**CLEAN_GIT, key: answer}
+
+    code = run(fake, "claim", str(ISSUE), "--lane", "main", "--branch", BRANCH, "--takeover", "--json")
+
+    assert code == ic.EXIT_UNREADABLE
+    assert json.loads(capsys.readouterr().out)["message"].startswith(UNREADABLE)
+    assert fake.writes() == []
+
+
+def main_holds() -> FakeRunner:
+    return FakeRunner({ISSUE: [comment(1, held("main", BRANCH, at(5), at(5)), at(5))]})
+
+
+HXI_CHECK = ("check", str(ISSUE), "--lane", "hxi")
+WRONG_TYPES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "comment-body-missing": (
+        "gh api --paginate", json.dumps([{"id": 1, "created_at": at(1), "author_association": "OWNER"}]), HXI_CHECK
+    ),
+    "comment-id-boolean": (
+        "gh api --paginate",
+        json.dumps([{"id": True, "body": None, "created_at": at(1), "author_association": "OWNER"}]),
+        HXI_CHECK,
+    ),
+    "comment-time-not-utc": (
+        "gh api --paginate", json.dumps([comment(1, "x", "2026-12-10T05:00:00+00:00")]), HXI_CHECK
+    ),
+    "patch-id-boolean": ("gh api -X PATCH", json.dumps({"id": True}), ("heartbeat", str(ISSUE), "--lane", "main")),
+    "post-id-boolean": (
+        "gh api -X POST", json.dumps({"id": True}), ("release", str(ISSUE), "--lane", "main", "--reason", "closed")
+    ),
+    "search-number-boolean": ("gh issue list", json.dumps([{"number": True, "title": "t"}]), ("list",)),
+}
+
+
+@pytest.mark.parametrize("case", sorted(WRONG_TYPES))
+def test_a_json_answer_of_the_wrong_type_is_refused(case: str, capsys: pytest.CaptureFixture[str]) -> None:
+    prefix, answer, command = WRONG_TYPES[case]
+    assert run(main_holds(), *command) != ic.EXIT_UNREADABLE, "premise: the well-typed answer is read"
+    capsys.readouterr()
+    fake = main_holds()
+    fake.failures[prefix] = (0, answer, "")
+
+    assert run(fake, *command, "--json") == ic.EXIT_UNREADABLE
+
+    assert json.loads(capsys.readouterr().out)["message"].startswith(UNREADABLE)
 ```
 
 ### Section 3 (commit 2, AD-1373 S2): `.github/agents/orchestrator.agent.md`
@@ -1475,9 +1702,9 @@ The script refuses any other lane name; a new lane is added to it and to this ta
 - **Selection** skips an issue for which `check <issue> --lane <lane>` exits 3 (another lane holds it) or 4 (another lane's claim is stale; see takeover). A `claim` that exits 3 or 4 is skipped the same way.
 - **Heartbeat.** Each time a progress comment falls due, run `heartbeat <issue> --lane <lane>` for every issue the lane holds, whether the comment is posted or skipped. Add `--branch <branch>` when the work moves to another branch. A claim with no heartbeat for 6 hours is stale.
 - **Release** with `release <issue> --lane <lane> --reason <reason>`: `closed` after verified closure; `parked` when the issue is parked (its park record stays, and resuming claims it again); `abandoned` when the lane drops it; `moved` when a Captain direction moves it to another lane, with `--note` naming the direction. A claim moves only this way: the holder releases, then the other lane claims.
-- **Takeover.** Another lane's stale claim may be taken over only with `claim ... --takeover`, after reading that lane's handoff for the issue. The script first checks the old claim's branch on this host and refuses (exit 5) when the branch has a commit that is on no remote branch, or the worktree holding it has uncommitted changes. Its takeover comment records the old lane, branch and heartbeat and the check. Report each takeover to the Captain.
-- **Who holds what:** `scripts/issue_claim.py list`. It reads the open issues GitHub's search finds, which can miss a recent claim (the search index lags, by a time not measured); `check` reads the issue itself.
-- **Exit codes:** 0 done, held by this lane or free; 1 GitHub or git could not be read or written, which never means free: retry once, then treat the issue as held and say so in the report; 3 held by another lane; 4 another lane's claim is stale; 5 takeover refused by the branch check; 6 this lane does not hold the issue (`release`, `heartbeat`). `--json` prints one JSON object.
+- **Takeover.** Another lane's stale claim may be taken over only with `claim ... --takeover`, after reading that lane's handoff for the issue. The script first checks the old claim's branch on this host and refuses (exit 5) when the branch has a commit that is on no remote branch, or any worktree holding it has uncommitted changes (every one is read). Its takeover comment records the old lane, branch and heartbeat and the check. Report each takeover to the Captain.
+- **Who holds what:** `scripts/issue_claim.py list`. It reads the open issues GitHub's search finds, which can miss a recent claim (the search index lags, by a time not characterised); `check` reads the issue itself.
+- **Exit codes:** 0 done, held by this lane or free; 1 GitHub or git could not be read or written, which never means free: retry once, then treat the issue as held and say so in the report; 3 held by another lane, or a `claim` that lost its race to an earlier claim (another session of this lane included); 4 another lane's claim is stale; 5 takeover refused by the branch check; 6 this lane does not hold the issue (`release`, `heartbeat`). `--json` prints one JSON object.
 
 ## Backlog Burn-Down Mode (Standing Order)
 ```
@@ -1731,10 +1958,10 @@ REPLACE:
 # ProbOS Progress
 
 **AD-1373 (2026-12-10), #1906, slices 1 and 2 -- a lane claims a GitHub issue before building it; with BF-1039 (#2043) slice 1, the main lane requests a trim for another lane's due log.**
-- **Claims.** `scripts/issue_claim.py` (claim, check, heartbeat, release, list; `--json`) records a claim as an issue comment whose first line is a `probos-claim v1` marker (lane, state, branch, since, heartbeat). Who holds an issue is the fold of its markers in creation order, so of two claims made at once the earlier holds and the later marks itself `lost`. Only the owner's, a member's or a collaborator's comment counts, and only as its whole first line. A claim is stale 6 hours after its heartbeat. A takeover needs `--takeover` and a branch check on this host (no commit on no remote branch, no uncommitted change in the worktree holding it), and records both. A `lost` marker frees nothing, so a lane racing itself keeps its earlier claim. A failed or malformed `gh` or `git` result exits 1 and never reads as a free issue or a clean branch; token-shaped text is redacted from output, usage errors and posted notes. Lanes: `main`, `hxi`.
+- **Claims.** `scripts/issue_claim.py` (claim, check, heartbeat, release, list; `--json`) records a claim as an issue comment whose first line is a `probos-claim v1` marker (lane, state, branch, since, heartbeat). Who holds an issue is the fold of its markers in creation order, so of two claims made at once the earlier holds and the later marks itself `lost`. Only the owner's, a member's or a collaborator's comment counts, and only as its whole first line. A claim is stale 6 hours after its heartbeat. A takeover needs `--takeover` and a branch check on this host (no commit on no remote branch, no uncommitted change in the worktree holding it), and records both. A `lost` marker frees nothing, so a lane racing itself keeps its earlier claim. A failed `gh` or `git` call, or an answer of a shape the script does not read (one check per answer: ids are JSON integers, never `true`; git answers have the shapes git documents), exits 1 and never reads as a free issue or a clean branch. The takeover check reads every worktree holding the branch. Token-shaped text is redacted from output, usage errors, posted notes and the text a heartbeat copies; a token-shaped `--branch` is refused, and no comment holding a token-shaped string is written. Lanes: `main`, `hxi`.
 - **Standing orders.** `.github/agents/orchestrator.agent.md` gains **Claims**: the lane table with handoffs; claim at the first build step; selection skips exits 3 and 4; heartbeat each time a progress comment falls due, posted or skipped; release on closure, park, abandon or a Captain move. Backlog Burn-Down's scope, Delegated AD Execution's ordering and Progress comments point to it. `CLAUDE.md` points a Claude Code queue session to the script.
 - **BF-1039 S1.** **Session Log Trim** reads the status file's `extra` array: another lane's due log counts as this session's, the request keeps this session's top-level `session_id`, and the addendum names the other lane's folder and states that the restart ends its running turn (the watcher checks only this session until #2043 S2).
-- **Guard.** `tests/test_ad1373_issue_claim.py` (40 tests, 67 cases); `tests/test_standing_orders_layout.py` pins the **Claims** owner, the claim command and the two trim rules. Live check: section 17 of `prompts/ad-1373-issue-claim-protocol.md`.
+- **Guard.** `tests/test_ad1373_issue_claim.py` (47 tests, 91 cases); `tests/test_standing_orders_layout.py` pins the **Claims** owner, the claim command and the two trim rules. Live check: section 17 of `prompts/ad-1373-issue-claim-protocol.md`.
 ```
 
 **P-TR-2** (`DECISIONS.md`, under the Era V heading; the SEARCH is its ASCII part, which occurs once).
@@ -1754,7 +1981,8 @@ Civilization (Phases 31-36)
 - **Trust.** Only `OWNER`, `MEMBER` or `COLLABORATOR` comments count (public repository), and only when the marker is the whole first line, so a quote is not a claim. A trusted hand-written marker is a claim: the Captain's override.
 - **Stale after 6 hours** without a heartbeat. The heartbeat edits the marker line in place each time a progress comment falls due. A takeover is allowed only for a stale claim, with `--takeover`, after a branch check on this host; it is recorded on the issue and reported. Limit: a branch on another host is invisible to the check.
 - **A park releases** (a kept claim would go stale anyway). A Captain move is a `moved` release followed by a new claim.
-- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim by a time not measured; `check` reads the issue's comments.
+- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim by a time not characterised; `check` reads the issue's comments.
+- **One check per answer.** Every `gh` and `git` answer passes one named check before it is used, because review round 2 found the same fault at call sites that had each been checked on their own; an answer of another shape exits 1. No comment holding a token-shaped string is written.
 - **BF-1039 S1.** The main lane requests a trim when an `extra` entry is due, with its own `session_id`. Until #2043 S2's watcher change, the restart can end the other lane's running turn, and the addendum says so.
 - **Reversal.** Revert the commits; existing claim comments become inert text.
 ```
@@ -1805,8 +2033,15 @@ After P-TR-1 and P-TR-2, regenerate the ledger pair with `d:/ProbOS/.venv/Script
 | T38 | `test_a_token_in_a_note_is_not_posted` | the claim and release notes are posted with `[redacted]` |
 | T39 | `test_takeover_sees_untracked_work_whatever_the_status_configuration` [clean-control, untracked, untracked-hidden-by-config] (real git) | premise: the configuration empties plain `status --porcelain`; clean takes over with one write; untracked work exits 5 with no write in both configurations |
 | T40 | `test_an_unreadable_branch_ref_is_not_an_absent_branch` [missing-ref, broken-ref] (real git) | premise: `rev-parse` exit 1, with stderr only for the broken ref; missing takes over, broken exits 1 with no write |
+| T41 | `test_a_token_shaped_branch_is_refused_before_anything_is_read` [claim, heartbeat] | premise: `_BRANCH` alone admits `fix/ghp_...`; SystemExit 2, no token printed, no runner call |
+| T42 | `test_a_marker_whose_branch_is_token_shaped_is_not_a_claim` | plain-branch control; `parse_marker` gives None; check exits 0 |
+| T43 | `test_no_comment_write_carries_a_token` [post, edit] | `GitHub.post` / `GitHub.edit` raise `ClaimError` naming no token; no runner call |
+| T44 | `test_a_heartbeat_redacts_a_token_in_the_text_it_copies` | exit 0; the body is the renewed marker, the note and `see [redacted]` |
+| T45 | `test_takeover_reads_every_worktree_holding_the_branch` [second-clean, second-dirty] (real git) | premise: `git worktree add --force` gives two records holding the branch; two status calls; clean takes over with one write; a dirty second exits 5 with no write |
+| T46 | `test_a_git_answer_of_an_undocumented_shape_is_not_a_clean_branch` [count-not-ascii, rev-parse-empty, rev-parse-not-an-id, status-newline, status-not-porcelain, worktree-head-not-an-id, worktree-head-only, worktree-header-only, worktree-tab-header, worktree-unknown-label] | premise: `CLEAN_GIT` takes over; each answer exits 1 with the unreadable message, no write |
+| T47 | `test_a_json_answer_of_the_wrong_type_is_refused` [comment-body-missing, comment-id-boolean, comment-time-not-utc, patch-id-boolean, post-id-boolean, search-number-boolean] | premise: the well-typed answer does not exit 1; each exits 1 with the unreadable message |
 
-On the base, T1 to T28 and T30 to T40 fail on collection: the script is missing. T39 and T40 build a repository and a bare remote under `tmp_path` and run real `git` with no host configuration file (`GIT_CONFIG_GLOBAL` an empty file, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*`); on a host without `git` they skip.
+On the base, T1 to T28 and T30 to T47 fail on collection: the script is missing. T39, T40 and T45 build a repository and a bare remote under `tmp_path` (T45 adds a second worktree of the branch with `git worktree add --force`) and run real `git` with no host configuration file (`GIT_CONFIG_GLOBAL` an empty file, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*`); on a host without `git` they skip.
 
 ## 8. Mutation table
 
@@ -1824,7 +2059,7 @@ Each mutant is applied to the post-build files alone, and the focused check (sec
 | M8 | `cmd_claim`: the `if not is_stale(holding, now): return ...EXIT_HELD...` block is deleted | T2, T11 |
 | M9 | `cmd_claim`: `clean, detail = gh.branch_check(holding.branch)` becomes `clean, detail = True, "skipped"` | T8, T9, T10 |
 | M10 | `branch_check`: `raise ClaimError(f"git rev-parse exited ...")` becomes `return True, "unread"` | T10, T40[broken-ref] |
-| M11 | `branch_check`: the `if self._call([... "status", "--porcelain", "--untracked-files=all"]).strip(): return False, ...` lines are deleted | T9, T39[untracked] |
+| M11 | `branch_check`: the `if status: return False, ...` lines are deleted | T9, T39[untracked], T45[second-dirty] |
 | M12 | `branch_check`: `if int(count):` becomes `if False:` | T8 |
 | M13 | `_say`: `redact(text)` becomes `text` | T25 |
 | M14 | `cmd_heartbeat`: `gh.edit(holding.comment_id, ...)` becomes `gh.post(issue, ...)` | T14 |
@@ -1852,19 +2087,33 @@ Each mutant is applied to the post-build files alone, and the focused check (sec
 | M36 | `claimed_issues`: `rows = json.loads(out)` becomes `rows = json.loads(out or "[]")` | T31[empty-output] |
 | M37 | `claimed_issues`: `if not isinstance(rows, list) or not all(_is_search_row(row) for row in rows):` becomes `if not isinstance(rows, list):` | T31[row-not-object], T31[row-without-number] |
 | M38 | `edit`: `if _comment_id(out) != comment_id:` becomes `if False:` | T32[empty-output], T32[not-json], T32[other-comment] |
-| M39 | `branch_check`: `if not blocks or not all(lines[0].startswith("worktree ") for lines in blocks):` becomes `if False:` | T33[empty-output], T33[not-porcelain] |
+| M39 | `branch_check`: the `if not blocks: raise ClaimError(...)` lines are deleted | T33[empty-output] (T33[not-porcelain] is now refused by `_worktree_record`) |
 | M40 | `holder_of`: ` and marker.reason != LOST` is deleted | T34 |
 | M41 | `_Parser.error`: the message is passed without `redact(...)` | T35[issue], T35[lane], T35[unrecognized] |
 | M42 | `main`: the `except Exception` clause is deleted | T37 |
 | M43 | `cmd_claim`: `_one_line(redact(note))` becomes `_one_line(note)` | T38 |
 | M44 | `cmd_release`: `_one_line(redact(note))` becomes `_one_line(note)` | T38 |
+| M45 | `_outbound`: `if _TOKEN.search(body):` becomes `if False:` | T43[post], T43[edit] |
+| M46 | `_is_branch`: ` and _TOKEN.search(value) is None` is deleted | T41[claim], T41[heartbeat], T42 |
+| M47 | `cmd_heartbeat`: `redact(body.split("\n", 1)[1])` becomes `body.split("\n", 1)[1]` | T44 |
+| M48 | `branch_check`: `for path in paths:` becomes `for path in paths[:1]:` | T45[second-clean], T45[second-dirty] |
+| M49 | `branch_check`: the `if not _OID.fullmatch(out.strip()):` refusal is deleted | T46[rev-parse-empty], T46[rev-parse-not-an-id] |
+| M50 | `branch_check`: `if not _DIGITS.fullmatch(count):` becomes `if not count.isdigit():` | T46[count-not-ascii] |
+| M51 | `_worktree_record`: the `if not _OID.fullmatch(record.get("HEAD", "")):` refusal is deleted | T46[worktree-head-not-an-id] |
+| M52 | `_worktree_record`: `if key not in _WORKTREE_KEYS or key in record:` becomes `if key in record:` | T46[worktree-unknown-label] |
+| M53 | `branch_check`: the `if not _is_status(status):` refusal is deleted | T46[status-newline], T46[status-not-porcelain] |
+| M54 | `_is_id`: `type(value) is int` becomes `isinstance(value, int)` | T47[comment-id-boolean], T47[patch-id-boolean], T47[post-id-boolean], T47[search-number-boolean] |
+| M55 | `_is_comment`: ` or not _COMMENT_KEYS.issubset(item)` is deleted | T47[comment-body-missing] |
+| M56 | `_is_comment`: `and _parse_time(created) is not None` is deleted | T47[comment-time-not-utc] |
+| M57 | `_worktree_record`: `if not first.startswith("worktree ") or first == "worktree ":` becomes `if False:` | T46[worktree-tab-header] |
+| M58 | `_worktree_record`: the `if ("branch" in record) == ("detached" in record):` refusal is deleted | T46[worktree-head-only] (a `KeyError`: exit 1 as `UNEXPECTED`, which fails the unreadable-message assertion) |
 
 ## 9. Focused check and process facts
 
 **Focused check** (5 targets):
 `d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1373_issue_claim.py tests/test_standing_orders_layout.py tests/test_ad1391_s5_standing_orders.py tests/test_bf943_captain_document_write_refusal.py "tests/test_run_test_gate.py::test_the_default_worker_count_is_the_measured_twelve" -q -n 0`
 
-T39 and T40 run real `git` under `tmp_path`; the focused check still makes no GitHub call.
+T39, T40 and T45 run real `git` under `tmp_path`; the focused check still makes no GitHub call.
 
 **How the set was built:** Grep over `tests/` for `orchestrator\.agent\.md|"CLAUDE\.md"|\.agent\.md"` gave 4 files (section 14). `test_run_test_gate.py` reads the profile in one test only (`:272-273`). `test_bf943...` names `CLAUDE.md` as a protected path (`:36`, `:43`) and is included because it is cheap.
 
@@ -1876,12 +2125,12 @@ T39 and T40 run real `git` under `tmp_path`; the focused check still makes no Gi
 
 ## 10. Review properties (for the Diff Reviewer)
 
-1. The script never treats a failed or malformed `gh` or `git` result as a free issue, a clean branch or a confirmed write. These all end in exit 1 with no write after them: a non-zero exit; an unparseable or empty payload; a comment without `id`, `created_at` or `author_association`; a search row without `number` or `title`; an edit reply for another comment; a worktree list without a `worktree ` record; `rev-parse` exit 1 with a diagnostic; a full search page. A valid `[]` is still free. Untracked files count as changes whatever `status.showUntrackedFiles` says.
-2. No output path prints or posts a token. Every printed string passes `_say` or, for usage errors, `_Parser.error`, both of which redact; an unexpected exception is exit 1 through `_say`; a `--note` is redacted before it is posted; `--help` still prints. The script never calls `gh auth` and never reads a token variable.
+1. The script never treats a failed `gh` or `git` call, or an answer of a shape it does not read, as a free issue, a clean branch or a confirmed write: each answer passes one named check (D10), and anything else ends in exit 1 with no write after it. Refused: a non-zero exit; an unparseable or empty payload where one is due; a comment missing any of `id`, `body`, `created_at`, `author_association`, or with an id that is not a positive JSON integer (`true` included), or a `created_at` not of the form `YYYY-MM-DDTHH:MM:SSZ`; a search row without an integer `number` or a string `title`; a write reply whose id is not an integer or names another comment; `rev-parse` exit 1 with a diagnostic, or exit 0 without an object id; a count that is not ASCII digits; a worktree record git does not document; a status line not of the form `XY <path>`; a full search page. A valid `[]` is still free and an empty status is still clean. Every worktree holding the branch is read. Untracked files count as changes whatever `status.showUntrackedFiles` says.
+2. No output path prints or posts a token. Every printed string passes `_say` or, for usage errors, `_Parser.error`, both of which redact; an unexpected exception is exit 1 through `_say`; a `--note` is redacted before it is posted; a token-shaped `--branch` is exit 2 before any call; a marker whose branch is token-shaped is not a claim; a heartbeat redacts the text it copies; `GitHub.post` and `GitHub.edit` refuse a body still holding a token-shaped string; `--help` still prints. The script never calls `gh auth` and never reads a token variable.
 3. `parse_marker` accepts only a trusted association and a whole first-line marker with exactly the allowed fields, a known lane, a valid branch and valid times.
 4. `holder_of` is the D3 fold and nothing else, in `(created_at, id)` order; a `lost` marker frees nothing, so a lane racing itself keeps its earlier claim.
 5. `claim` writes nothing when another lane holds a fresh claim, or a stale one without `--takeover`, or when the branch check refuses or fails. After posting, it keeps the claim only if the re-read fold names its own comment; otherwise it edits that comment to `lost`.
-6. `heartbeat` and `release` write only for the holding lane. `heartbeat` edits the holder's comment (never posts), changes only its first line, and keeps `since` and `took_over`.
+6. `heartbeat` and `release` write only for the holding lane. `heartbeat` edits the holder's comment (never posts), changes only its first line apart from redacting token-shaped text in the rest, and keeps `since` and `took_over`.
 7. The profile's **Claims** lane table equals `LANES`. **Claims** occurs once, and each pointer `(**Claims**)` resolves to it.
 8. Session Log Trim: a due `extra` entry triggers the same steps as this session's own; the request's `session_id` stays the top-level one; no HXI-lane exemption changes.
 9. No sentence of 60 or more characters is duplicated across the governed files (`test_no_sentence_is_duplicated_across_instruction_files`).
@@ -1904,8 +2153,8 @@ T39 and T40 run real `git` under `tmp_path`; the focused check still makes no Gi
 ## 13. Acceptance Criteria
 
 1. Section 6 is applied as written, and the oracle's files match it byte for byte.
-2. The focused check passes. T1 to T28 and T30 to T40 fail on the base (the script is missing); T29 fails after commit 1 alone.
-3. M1 to M44 are each killed by the tests named in section 8; M25 only on Windows.
+2. The focused check passes. T1 to T28 and T30 to T47 fail on the base (the script is missing); T29 fails after commit 1 alone.
+3. M1 to M58 are each killed by the tests named in section 8; M25 only on Windows.
 4. One broad gate with a receipt (the orchestrator's). `scripts/gen_ad_ledger.py --check` passes.
 5. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
 
@@ -1975,6 +2224,15 @@ T39 and T40 run real `git` under `tmp_path`; the focused check still makes no Gi
 - `.gitmodules` is absent (Glob), so no submodule status setting applies to the worktree check.
 - `tests/test_ad1391_map_capture.py:144-153`: the hermetic git pattern that T39 and T40's fixture follows. `tests/test_ad1359_followup_review_suggestions.py:35`: skip without git.
 
+**Round-2 repair (2026-12-10), the evidence the amendment rests on:**
+- The orchestrator's probes (`logs/architect/inputs/probe_r2findings.py`, 02:48Z, Windows git 2.53), each with its premise asserted:
+  - F1: a `ghp_` branch was posted unredacted in the claim marker and kept in the `lost` marker.
+  - F2: `git worktree add` of a held branch exits 128; with `--force` a second worktree holds it, and `branch_check` never read it.
+  - F4: `rev-parse` exit 0 with empty stdout, and a header-only worktree record, each let a takeover write.
+  - F5: `{"id": true}` was accepted as a POST and a PATCH reply, and a comment without `body` was accepted.
+- git-scm.com/docs/git-worktree, Porcelain Format (read 2026-12-10): a record starts with `worktree` and ends with an empty line; the labels shown are `HEAD`, `branch`, `detached`, `bare`, `locked`, `prunable`, and `locked` and `prunable` may carry a reason. The page lists no other label, so `_worktree_record` refuses any other.
+- In Python `isinstance(True, int)` is true, hence `type(value) is int`; `"\u0660".isdigit()` is true and `int("\u0660")` is 0, hence ASCII `[0-9]+`.
+
 ## 15. Absence Verified (2026-12-09)
 
 | # | Claim | Run | Found | Holds |
@@ -1996,6 +2254,7 @@ T39 and T40 run real `git` under `tmp_path`; the focused check still makes no Gi
   - `gh issue list --state open --search '"zq-ad1373-no-such-phrase" in:comments' --json number,title --limit 1000`
 
   If either prints nothing, the empty-output refusal (T30, T31) would refuse a normal path: stop and report.
+- **Real answers through the round-2 checks.** Before the candidate is frozen, run these read-only commands with its script: `check 1906 --lane hxi --json` must exit 3 with `holder.lane` `main` (this lane holds #1906 since the round-2 write run), and `list --json` must exit 0. An exit 1 naming a comment or a search row means `_is_comment` or `_is_search_row` refuses GitHub's real answer (for example its `created_at` form): stop and report.
 - Re-run the P-OR, P-BF and P-TL SEARCH counts if `.github/agents/orchestrator.agent.md` or `tests/test_standing_orders_layout.py` moved after `d9ef9caf`.
 
 ## 17. Live check (after merge)
@@ -2003,11 +2262,13 @@ T39 and T40 run real `git` under `tmp_path`; the focused check still makes no Gi
 1. **Main lane.** Re-read **Claims**. Claim the next item at its first build step, and post its heartbeat at the next progress point.
 2. **HXI lane.** The Captain pastes this direction; nothing in `D:\ProbOS-speech` is changed by this contract:
    > Captain's direction (2026-12-xx UTC), for the HXI lane: AD-1373 merged. **Claims** in `.github/agents/orchestrator.agent.md` (read it from a worktree on current `origin/main`) now applies to you as lane `hxi`. At your next safe point: run `d:/ProbOS/.venv/Scripts/python.exe scripts/issue_claim.py claim <issue> --lane hxi --branch <branch>` for each issue you have in hand; heartbeat at each progress point; release on closure or park; skip an issue for which `check` exits 3 or 4. Record this in your handoff.
-3. **List.** `d:/ProbOS/.venv/Scripts/python.exe scripts/issue_claim.py list` shows a `main` row and an `hxi` row. A missing row is inconclusive, not a query fault: GitHub's search index lags by a time not measured (on 2026-12-10 a comment posted at 01:17Z was matched by 01:35Z). For a missing row, run `check <issue> --lane main` (exit 3 confirms the claim exists), and run `list` again after 30 minutes, a budget for this check rather than a GitHub guarantee. If the row is still missing, record it on #1906 as an indexing observation.
+3. **List.** `d:/ProbOS/.venv/Scripts/python.exe scripts/issue_claim.py list` shows a `main` row and an `hxi` row. A missing row is inconclusive, not a query fault: GitHub's search index lags by a time not characterised (on 2026-12-10 a comment posted at 01:17Z was matched by 01:35Z). For a missing row, run `check <issue> --lane main` (exit 3 confirms the claim exists), and run `list` again after 30 minutes, a budget for this check rather than a GitHub guarantee. If the row is still missing, record it on #1906 as an indexing observation.
 4. **Collision.** `check <hxi's issue> --lane main` exits 3 and writes nothing.
-5. **Takeover (staged on #1906, before closing it).** The orchestrator posts by hand a comment whose first line is `probos-claim v1 lane=hxi state=held branch=live-check/ad-1373-none since=<now-7h> heartbeat=<now-7h>`, and whose second line is "Live check of AD-1373: a staged stale claim for the takeover test." Then:
-   - run `claim 1906 --lane main --branch <merged branch> --takeover`: exit 0, and the comment records "no branch live-check/ad-1373-none on this host";
-   - then `release 1906 --lane main --reason closed`.
+5. **Takeover (staged on #1906, before closing it).** The `main` lane holds #1906 from the round-2 write-path run (comment 7572696489), and D3 ignores a held marker that neither claims a free issue nor names the holder in `took_over`. So the staged marker carries `took_over=main`, which makes it the holder whether `main` holds #1906 or the issue is free.
+   - **Stage.** The orchestrator posts by hand a comment whose first line is `probos-claim v1 lane=hxi state=held branch=live-check/ad-1373-none since=<now-7h> heartbeat=<now-7h> took_over=main`, and whose second line is "Live check of AD-1373: a staged stale claim for the takeover test."
+   - **Precondition.** `check 1906 --lane main --json` exits 4 with `result` `stale`, `holder.lane` `hxi` and `holder.comment_id` the staged comment's id. On any other answer, stop: run no takeover, and record the answer on #1906.
+   - **Takeover.** `claim 1906 --lane main --branch <merged branch> --takeover --json`: exit 0 and `result` `took_over`; the new comment's first line ends ` took_over=hxi`, and its text records "no branch live-check/ad-1373-none on this host".
+   - **Release.** `release 1906 --lane main --reason closed --json`: exit 0, `result` `released`; then `check 1906 --lane hxi --json` gives `result` `free`.
 6. **Record** steps 3 to 5 on #1906 with their comment ids, then close #1906 with the comment proposed in the consult answer.
 
 ## 18. Prior Art and Blind Spots
