@@ -1,6 +1,7 @@
 # AD-1375 (#1932), slice S1: memory-age readers leave out a recorded stasis; the stasis census
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09 -- read-only consult (consult-nextq), saved by the orchestrator
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-10 -- amendment for AD-1375 review round 1: D7 and the DECISIONS block limited to the sweep's page (F1; AD-873's fixed page recorded on #2116 Part AH), A5 and blind spot 2 corrected (F2); read-only consult b1375r1
 **Status:** Ready to build from main `9730e673` (BF-1048, PR #2122). The trackers' SEARCH lines are the files' anchors; apply them on the merged base after AD-1373 / BF-1039 S1 land (same anchors).
 **Number:** AD-1375 (#1932), already allocated; nothing allocated here (ceiling AD-1431 per `scripts/ad_ceiling.py`). Built from #2116 Part B (B1-B9). #1932 stays open (S2 service-state census, Ship Trial).
 **Dependencies:** BF-1018 (merged: `substrate/vessel_clock.py`).
@@ -49,7 +50,7 @@ Rejected:
 - **D4 B6 rule.** Due when `active_age(clock, last_practiced, now) >= next_due - last_practiced`. With `last_practiced <= 0`, or no clock, use `now >= next_due`. Stored values are unchanged.
 - **D5 B7 and the other birth ages stay wall time.** A calendar age read beside the stasis record, one definition for the three birth readers. Reach: a stop within 600 s of commissioning. Reconsider only if the Captain wants newcomer windows on active time.
 - **D6 B5: no code.** The schedule is in memory only and filled in this run (A3); class R.
-- **D7 B4: no migration.** The sweep recomputes from the baseline (`episodic.py:2622-2628`).
+- **D7 B4: no migration.** The sweep recomputes strength from the baseline (`episodic.py:2622-2628`) for the page it visits: the first `limit` (500) episodes in collection order (`:2630-2631`; `offset=0` at `:2648`; `dreaming.py:935` passes no limit). A visited episode's stored strength is rewritten at the next sweep; an episode outside the page keeps what it holds. Its one reader is the rerank (`:3449-3451`, off by default, `config.py:983`; A6). The fixed page is AD-873's bound, unchanged here; recorded on #2116 Part AH.
 - **D8 Census scope.** Memory ages only. Non-memory lines are listed as class S2 for AD-1375 S2.
 - **D9 Shape.** One PR, three commits; one broad gate.
 - **D10 Envelope.** Reversible, no schema, no control changed, identical output without a ledger; within delegation.
@@ -1461,7 +1462,7 @@ Civilization (Phases 31-36)
 - **Delivery.** `AgentWorkingMemory(clock=)`, given by `from_dict` (only the restore crosses a stasis); `EpisodicMemory.set_vessel_clock` at Phase 4 (the memory exists before the clock), with a class default of None for `__new__`-built doubles; `RetrievalPracticeEngine(clock=)` through `init_dreaming`; `MemoryMetabolism(clock=)` through `build_working_memory_cognition`, which `finalize` gives `getattr(runtime, "vessel_clock", None)` as it reads the ontology.
 - **Due practice.** Due when the vessel-active time since `last_practiced` reaches `next_due - last_practiced`; a row with no practice time keeps its wall due time.
 - **Wall time kept.** Age labels (a conclusion shown after a stasis carries its calendar age), birth ages and the orientation and newcomer windows (one calendar definition, read beside the stasis record), AD-574's in-run schedule.
-- **No migration.** AD-873's sweep recomputes strength from the baseline, so its next pass rewrites each stored strength.
+- **No migration.** AD-873's sweep recomputes strength from the baseline, so its next pass rewrites the strength of each episode it visits: the first 500 in collection order (`sweep_episode_decay`, `offset=0`, AD-873's bound, unchanged here). An episode outside that page keeps its stored strength; the one reader of a stored strength is the AD-873 rerank, off by default (`memory.recall_rerank_enabled`). Recorded on #2116 Part AH.
 - **Census.** `docs/development/stasis-census.md`, memory ages only; the service-state half of decision item 1 is S2. B9 (a per-agent archive notice) is not decided here.
 - **Reversal.** Revert the three commits; nothing stored changed.
 ```
@@ -1602,7 +1603,7 @@ Census pattern hits at base: 41 + 8 + 2 lines = 51 (per-file counts as the S1a t
 - **A2.** CLAIM: `agent_age_seconds` has one reader. RUN: Grep `agent_age_seconds|_birth_timestamp` over `src/probos`. FOUND: `orientation.py:47`, `:305`, `:551`; `proactive.py:2006`; the birth readers. HOLDS.
 - **A3.** CLAIM: the reconsolidation schedule is filled in-run. RUN: Grep `schedule_review\(`. FOUND: `episodic.py:2315` and the definition. HOLDS.
 - **A4.** CLAIM: no test fake reaches Phase 4 without the setter. RUN: Grep `def set_erasure_sidecar_paths|set_erasure_sidecar_paths\s*=` over `tests` -> none; over `src` -> `episodic.py:1656`, `episodic_mock.py:80`. HOLDS. (MagicMock accepts the call.)
-- **A5.** CLAIM: hand-built doubles exist. RUN: Grep `(AgentWorkingMemory|RetrievalPracticeEngine|MemoryMetabolism|EpisodicMemory)\.__new__` over `tests`. FOUND: `EpisodicMemory` only, in 12 files (section 9). HOLDS.
+- **A5.** CLAIM: hand-built doubles exist, and each needs only the class default. RUN: Grep `(AgentWorkingMemory|RetrievalPracticeEngine|MemoryMetabolism|EpisodicMemory)\.__new__` over `tests`. FOUND at the base: 12 files; 11 build `EpisodicMemory.__new__(EpisodicMemory)` (section 9) and 1 builds `MockEpisodicMemory.__new__(MockEpisodicMemory)` (`test_episodic.py:262`, matched by the unanchored suffix); none of the other three classes. After S1b: 13 files, the twelfth real one T9 (`test_ad1375_s1b_recall_and_practice.py`). HOLDS: the real doubles read the class default `_vessel_clock = None`; `MockEpisodicMemory` stores a clock and never reads it (its `set_vessel_clock`, section 6).
 - **A6.** CLAIM: stored strength has one reader. RUN: Grep `\.strength\b|"strength"` over `src/probos`. FOUND: `episodic.py:2691`, `:3449-3451`, `:4498`, `:4657`; `config.py:986`; `procedure_challenger.py:653` (a different field). HOLDS.
 - **A7.** CLAIM: nothing monkeypatches `init_dreaming`. RUN: Grep for its patch forms over `tests`. FOUND: comments only (`test_ad1324_srp_layout.py:22`, `test_bf941_cold_start_detector.py:200`). HOLDS.
 - **A8.** CLAIM: three startup doubles lack `vessel_clock`. RUN: Grep `_start_working_memory_cognition` over `tests`. FOUND: `test_ad1270_working_memory_cognition.py` (`_runtime` :113), `test_ad1270a_startup_receipts.py:192`, `:207`. HOLDS (reason for D2's `getattr`).
@@ -1639,7 +1640,7 @@ Census pattern hits at base: 41 + 8 + 2 lines = 51 (per-file counts as the S1a t
 
 - **Prior art:** BF-1018's decision (option (c), `DECISIONS.md:241`) and its ledger. This slice applies a settled design with no new mechanism, so no external search was spent. The design analogue is a monotonic clock that excludes suspend.
 - **Blind spot 1:** the AD-590 floor makes B3 a recall-removal reader.
-- **Blind spot 2:** 12 test files build `EpisodicMemory` with `__new__` (class default added).
+- **Blind spot 2:** 11 test files at the base build `EpisodicMemory` with `__new__` (class default added; A5).
 - **Blind spot 3:** `MockEpisodicMemory` reaches Phase 4 (setter added).
 - **Blind spot 4:** a conclusion shown after a stasis is calendar-old; its label says so.
 - **Blind spot 5:** existing retrieval rows convert at read. Stases before the ledger count as active (BF-1018 limit), and a host suspend counts as active.
