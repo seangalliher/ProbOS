@@ -73,6 +73,7 @@ OWNERS: dict[str, Path] = {
     "Delegated AD Execution Mode (Standing Order)": ORCHESTRATOR,
     "Gate, Batch and Push (Standing Order)": ORCHESTRATOR,
     "Review Rounds and Progress (Standing Order)": ORCHESTRATOR,
+    "Claims (Standing Order)": ORCHESTRATOR,
     "Session Log Trim (Standing Order)": ORCHESTRATOR,
     "SOLID Principles": ENGINEERING,
     "Testing Standards": ENGINEERING,
@@ -129,6 +130,9 @@ PROCEDURE = (
     "Read it after every merge, even while an overlapped consult is still running",
     "Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`",
     "While `trim_due` is `true`, start no new background consult or overlapped preparation",
+    "scripts/issue_claim.py claim <issue> --lane <lane> --branch <branch>",
+    "an `extra` entry whose `trim_due` is `true` counts in this rule as this session's own `trim_due`",
+    "`session_id` (the file's top-level `session_id`, this session's, never an `extra` entry's)",
 )
 
 # Shared rules the constitution keeps.
@@ -657,10 +661,15 @@ TRIM_PROGRESS_RULE = (
     "Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`"
 )
 TRIM_NO_CONSULT_RULE = "While `trim_due` is `true`, start no new background consult or overlapped preparation"
+# BF-1039 (#2043): another lane's due log counts as this session's, and the request keeps this session's id.
+TRIM_EXTRA_RULE = "an `extra` entry whose `trim_due` is `true` counts in this rule as this session's own `trim_due`"
+TRIM_SESSION_RULE = "`session_id` (the file's top-level `session_id`, this session's, never an `extra` entry's)"
 TRIM_RULES = (
     ("post-merge-read", TRIM_READ_RULE),
     ("progress-log-rule", TRIM_PROGRESS_RULE),
     ("no-new-consult", TRIM_NO_CONSULT_RULE),
+    ("extra-entries", TRIM_EXTRA_RULE),
+    ("main-session-id", TRIM_SESSION_RULE),
 )
 PROGRESS_MARKER = "**Progress comments (Captain, 2026-10-15).**"
 PROGRESS_LINE_CAP = "At most five lines"
@@ -682,7 +691,7 @@ def _paragraph_after(text: str, marker: str) -> str | None:
 def _log_trim_problems(text: str) -> list[str]:
     """The labels of the log-trim rules an orchestrator profile ``text`` breaks, in a fixed order.
 
-    Session Log Trim owns three rules: each occurs once in the profile, inside that section. The progress
+    Session Log Trim owns five rules: each occurs once in the profile, inside that section. The progress
     template carries the Log line within the cap its paragraph states, and the Overlap paragraph points to the owner.
     """
     problems: list[str] = []
@@ -743,6 +752,8 @@ TRIM_PLANTED: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
     ),
     ("five-lines-cap-raised", ((PROGRESS_LINE_CAP, "At most six lines"),), "five-lines"),
     ("overlap-pointer-dropped", ((" " + OVERLAP_POINTER, ""),), "overlap-pointer"),
+    ("extra-rule-dropped", ((TRIM_EXTRA_RULE, "an `extra` entry is left alone"),), "extra-entries"),
+    ("session-rule-reverted", ((TRIM_SESSION_RULE, "`session_id` (taken from the status file)"),), "main-session-id"),
 )
 
 

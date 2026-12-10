@@ -49,6 +49,8 @@ Use `claude-architect` for this role. The Copilot `Architect` and `Builder` defi
 
 **Reviewer model independence.** The Copilot `Diff Reviewer` runs on a GPT model (`gpt-6.1-sol`, passed explicitly on each call) so the reviewer is a different model family from a Claude author. Claude Code subagents run Claude models only, so `claude-diff-reviewer` runs Haiku against a Sonnet Builder: a fresh read, not a different family. For security, data-integrity or other high-risk changes, also run the Copilot `Diff Reviewer` (`.github/agents/diff-reviewer.agent.md`). Brief either reviewer with properties to verify, not attack scenarios.
 
+**Claims** (**Claims** in `.github/agents/orchestrator.agent.md`): a Claude Code session that runs the queue claims, heartbeats and releases issues with `scripts/issue_claim.py`, under the lane name its Captain's direction gives it (`main` when it takes the main lane's queue).
+
 ## Environment
 
 The test commands in `.github/agents/orchestrator.agent.md` and `docs/development/engineering-principles.md` use the Captain's Windows paths (`d:/ProbOS/.venv/Scripts/...`). In any other environment (Linux, a cloud session), use the interpreter that environment has and say which one you used. The running vessel's data lives under `%LOCALAPPDATA%\ProbOS\data` on the Captain's machine; live-system claims must come from the live system, never from the repo's `data/`.
