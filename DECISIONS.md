@@ -13,11 +13,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 ### AD-1373 slices 1 and 2 -- issue claims are comment markers folded in creation order; BF-1039 slice 1, the main lane trims for another lane (2026-12-10, #1906, #2043)
 
 - **Record: a comment marker.** It is the one source of truth, holding branch, start and heartbeat. Rejected: `claimed:<lane>` labels (a repository label per lane, duplicating the comment's state); assignees (every lane uses the Captain's account); Project #2 Status (a second record, covering part of the queue).
-- **Fold, not latest.** GitHub comments have no compare-and-swap, so `claim` posts, re-reads and keeps the earliest held marker since the last release; a later claim marks itself `lost`. A takeover marker names the lane it replaces.
+- **Fold, not latest.** GitHub comments have no compare-and-swap, so `claim` posts, re-reads and keeps the earliest held marker since the last release; a later claim marks itself `lost`, and a `lost` marker frees nothing, so a lane racing itself keeps its earlier claim. A takeover marker names the lane it replaces.
 - **Trust.** Only `OWNER`, `MEMBER` or `COLLABORATOR` comments count (public repository), and only when the marker is the whole first line, so a quote is not a claim. A trusted hand-written marker is a claim: the Captain's override.
 - **Stale after 6 hours** without a heartbeat. The heartbeat edits the marker line in place each time a progress comment falls due. A takeover is allowed only for a stale claim, with `--takeover`, after a branch check on this host; it is recorded on the issue and reported. Limit: a branch on another host is invisible to the check.
 - **A park releases** (a kept claim would go stale anyway). A Captain move is a `moved` release followed by a new claim.
-- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim, `check` cannot.
+- **`list`** reads the candidates GitHub's issue search finds; search can lag a fresh claim by a time not measured; `check` reads the issue's comments.
 - **BF-1039 S1.** The main lane requests a trim when an `extra` entry is due, with its own `session_id`. Until #2043 S2's watcher change, the restart can end the other lane's running turn, and the addendum says so.
 - **Reversal.** Revert the commits; existing claim comments become inert text.
 
