@@ -10,6 +10,16 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### AD-1375 S1 -- memory ages leave out a recorded stasis at every reader the census marks; labels and calendar ages stay wall time (2026-12-10, #1932)
+
+- **One conversion.** `substrate/vessel_clock.active_age(clock, since_wall, now_wall)`: the wall difference without a clock, `to_active(now) - to_active(since)` with one, equal to the wall difference with an empty ledger, not clamped. Stored timestamps are unchanged. Rejected: a stored vessel-active time per row (a schema change on three stores), a per-agent stasis offset (a second record of the ledger), a setting (BF-1018 settled the meaning; revert is the rollback).
+- **Delivery.** `AgentWorkingMemory(clock=)`, given by `from_dict` (only the restore crosses a stasis); `EpisodicMemory.set_vessel_clock` at Phase 4 (the memory exists before the clock), with a class default of None for `__new__`-built doubles; `RetrievalPracticeEngine(clock=)` through `init_dreaming`; `MemoryMetabolism(clock=)` through `build_working_memory_cognition`, which `finalize` gives `getattr(runtime, "vessel_clock", None)` as it reads the ontology.
+- **Due practice.** Due when the vessel-active time since `last_practiced` reaches `next_due - last_practiced`; a row with no practice time keeps its wall due time.
+- **Wall time kept.** Age labels (a conclusion shown after a stasis carries its calendar age), birth ages and the orientation and newcomer windows (one calendar definition, read beside the stasis record), AD-574's in-run schedule.
+- **No migration.** AD-873's sweep recomputes strength from the baseline, so its next pass rewrites each stored strength.
+- **Census.** `docs/development/stasis-census.md`, memory ages only; the service-state half of decision item 1 is S2. B9 (a per-agent archive notice) is not decided here.
+- **Reversal.** Revert the three commits; nothing stored changed.
+
 ### AD-1373 slices 1 and 2 -- issue claims are comment markers folded in creation order; BF-1039 slice 1, the main lane trims for another lane (2026-12-10, #1906, #2043)
 
 - **Record: a comment marker.** It is the one source of truth, holding branch, start and heartbeat. Rejected: `claimed:<lane>` labels (a repository label per lane, duplicating the comment's state); assignees (every lane uses the Captain's account); Project #2 Status (a second record, covering part of the queue).
