@@ -73,6 +73,7 @@ OWNERS: dict[str, Path] = {
     "Delegated AD Execution Mode (Standing Order)": ORCHESTRATOR,
     "Gate, Batch and Push (Standing Order)": ORCHESTRATOR,
     "Review Rounds and Progress (Standing Order)": ORCHESTRATOR,
+    "Claims (Standing Order)": ORCHESTRATOR,
     "Session Log Trim (Standing Order)": ORCHESTRATOR,
     "SOLID Principles": ENGINEERING,
     "Testing Standards": ENGINEERING,
@@ -129,6 +130,7 @@ PROCEDURE = (
     "Read it after every merge, even while an overlapped consult is still running",
     "Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`",
     "While `trim_due` is `true`, start no new background consult or overlapped preparation",
+    "scripts/issue_claim.py claim <issue> --lane <lane> --branch <branch>",
 )
 
 # Shared rules the constitution keeps.

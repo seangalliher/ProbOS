@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "issue_claim.py"
+PROFILE = REPO_ROOT / ".github" / "agents" / "orchestrator.agent.md"
 
 
 def _load() -> ModuleType:
@@ -473,3 +475,15 @@ def test_an_unknown_lane_is_refused() -> None:
     with pytest.raises(SystemExit) as raised:
         run(FakeRunner(), "check", str(ISSUE), "--lane", "speech")
     assert raised.value.code == 2
+
+
+def test_the_profile_lane_table_names_the_scripts_lanes() -> None:
+    text = PROFILE.read_text(encoding="utf-8")
+    heading = "\n## Claims (Standing Order)\n"
+    assert text.count(heading) == 1, "the Claims section is missing or duplicated"
+    start = text.index(heading) + len(heading)
+    end = text.find("\n## ", start)
+    section = text[start:] if end == -1 else text[start:end]
+
+    assert tuple(re.findall(r"^\| `([a-z0-9-]+)` \|", section, re.MULTILINE)) == ic.LANES
+    assert "scripts/issue_claim.py" in section
