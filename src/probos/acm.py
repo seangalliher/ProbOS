@@ -489,14 +489,28 @@ class AgentCapitalService:
             from probos.earned_agency import agency_from_rank
             profile["agency_level"] = agency_from_rank(agent.rank).value
 
-        # 5. Skills (AD-428)
+        # 5. Skills (AD-428): the developmental skills the agent holds (BF-1050, #2129). Only the fetch
+        #    can fail at run time (the skill store), so only the fetch is guarded: what is read from the
+        #    profile is not, so a wrong attribute raises and does not vanish into a log line.
         if hasattr(runtime, 'skill_service') and runtime.skill_service:
             try:
                 skill_profile = await runtime.skill_service.get_profile(agent_id)
-                profile["skill_count"] = skill_profile.total_skills
-                profile["avg_proficiency"] = skill_profile.avg_proficiency
             except Exception:
-                logger.debug("Skill profile fetch failed", exc_info=True)
+                logger.warning(
+                    "ACM: skill profile fetch failed for %s; skill_count and avg_proficiency "
+                    "are left out of its consolidated profile",
+                    agent_id, exc_info=True,
+                )
+            else:
+                from probos.skill_framework import ProficiencyLevel
+
+                skills = skill_profile.all_skills  # PCC + role + acquired: the roster's skill_count
+                profile["skill_count"] = len(skills)
+                if skills:
+                    # Mean level as a fraction of the scale's top level (SHAPE, 7): the 0-1 value the
+                    # Service Record's bar draws. No skills: nothing to average, so the key is left out.
+                    mean_level = sum(s.proficiency.value for s in skills) / len(skills)
+                    profile["avg_proficiency"] = mean_level / ProficiencyLevel.SHAPE.value
 
         # 6. Episodic memory count
         if hasattr(runtime, 'episodic_memory') and runtime.episodic_memory:
