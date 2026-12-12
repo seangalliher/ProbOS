@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1050 -- the crew record's skill summary is read from the real skill profile (2026-12-12, #2129)
+
+- **What the two fields mean.** `skill_count` is the number of developmental skills held: `SkillProfile.all_skills`, so PCC, role and acquired, suspended ones included, cognitive skills not (they have `cognitive_skill_count`). It is the roster's number. `avg_proficiency` is the mean `ProficiencyLevel` value of those skills over the top level (7): 1/7 when every skill is at FOLLOW, 1.0 when every skill is at SHAPE. Chosen because the Service Record's bar draws 0 to 1 and the readiness composite normalises the same way. Rejected: the raw 1..7 mean (the bar would be full for every skilled agent); `(mean - 1) / 6`.
+- **No skills.** `skill_count` is 0 and `avg_proficiency` is left out: there is nothing to average, and a null would fail the record guard of the Service Record in AD-1312 slice 1b (in build).
+- **Where it is computed.** In the ACM, not on `SkillProfile`. Rejected: properties named `total_skills` and `avg_proficiency` on the foundation dataclass (a second name for `len(all_skills)`, and a scale that is the record's, not the framework's); dropping both fields (the ship knows them).
+- **The guard.** Only the fetch of the profile is guarded, at `warning`; a wrong attribute on the profile raises. The ACM catches `Exception`, not storage types, because it sits above the connection protocol.
+- **Kept.** The other blocks' debug-level swallows. Recorded, not repaired: block 4's `agency_level` is never sent because no real agent has a `rank` (BF-263).
+
 ### BF-1051 -- the full dream's engine emits its three events only when `dreaming.dream_events_enabled` is on; a convergence event's `agents` holds callsigns (2026-12-12, #2116 G1, #1523 F-457)
 
 - **How the engine gets its emitter.** A constructor argument, `DreamingEngine(emit_event_fn=...)`; `init_dreaming`, the one `DreamingEngine(` site in `src`, passes the runtime's emitter only when the flag is on. Rejected: the scheduler handing its emitter to the engine (a private cross-object write), a setter (the emitter exists at construction) and a per-event list setting (the convergence event has no in-process subscriber).
