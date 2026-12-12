@@ -315,9 +315,9 @@ async def _consolidate_on_disk(
 ) -> dict[str, Any]:
     """One dream over three similar notes of one agent in a real RecordsStore (auto_commit off, git stubbed).
 
-    A turn is each ``sleep`` of Step 7g (both budgets set to 1, so each read, word set and pair gives one), the
-    consolidation write's return (with auto_commit on, write_entry awaits git and the indexer after its file write)
-    and each archive rename's ``git add -A``. At turn ``at_turn`` the target note is revised through the real
+    A turn is each ``sleep`` of Step 7g (both budgets set to 1, so each read, word set, pair and step of a search gives
+    one), the consolidation write's return (with auto_commit on, write_entry awaits git and the indexer after its file
+    write) and each archive rename's ``git add -A``. At turn ``at_turn`` the target note is revised through the real
     ``write_entry``, as a writer task would be in that turn.
     """
     if seed:
@@ -378,7 +378,7 @@ async def test_d1_a_note_revised_at_any_turn_of_step_7g_keeps_its_revision(
 async def test_d1_a_cluster_skipped_as_stale_is_consolidated_by_the_next_dream(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Turn 9 is the step's last before its write: 3 reads, 3 word sets, then the third pair's turn.
+    # Turn 9 is the third pair's turn (3 reads, 3 word sets, 3 pairs); the search's 4 turns follow, then the check.
     first = await _consolidate_on_disk(tmp_path, monkeypatch, target=_PRIMARY, at_turn=9)
     assert first["landed"]
     assert first["report"].notebook_consolidations == 0

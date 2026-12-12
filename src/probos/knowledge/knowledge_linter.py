@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from probos.config import LintConfig
+from probos.utils.loop_yield import LoopYield  # BF-932 (#1670), #1876 C
 
 logger = logging.getLogger(__name__)
+
+# #1876 C, a residual row of BF-932 (#1670): the same-topic pair pass gives the event loop a turn every this many pairs
+# (a count, not a time), the budget of dream Step 7g's pair loops (cognitive/dreaming.py _STEP_7G_PAIRS_PER_YIELD).
+_LINT_PAIRS_PER_YIELD = 2000
 
 
 @dataclass
@@ -60,7 +66,7 @@ class KnowledgeLinter:
             logger.debug("AD-563: Failed to list notebook entries for linting", exc_info=True)
             return LintReport()
 
-        inconsistencies = self._check_inconsistencies(entries)
+        inconsistencies = await self._check_inconsistencies(entries)
         coverage_gaps = self._check_coverage_gaps(entries)
         cross_ref_suggestions = self._suggest_cross_references(entries)
         penalties = len(inconsistencies) * 0.1 + len(coverage_gaps) * 0.05
@@ -73,8 +79,14 @@ class KnowledgeLinter:
             lint_score=max(0.0, 1.0 - penalties),
         )
 
-    def _check_inconsistencies(self, entries: list[dict]) -> list[LintIssue]:
-        """Detect contradictory keyword pairs on the same topic."""
+    async def _check_inconsistencies(self, entries: list[dict]) -> list[LintIssue]:
+        """Detect contradictory keyword pairs on the same topic.
+
+        #1876 C (BF-932): each pair runs 4 regex searches for each keyword pair it examines (at most 20 with the
+        default five, since it stops at the first contradiction) without an await, so a large topic held the event loop
+        for the whole pass. One counter for the whole call gives the loop a turn every ``_LINT_PAIRS_PER_YIELD`` pairs;
+        the pairs, their order and the issues are unchanged. ``entries`` and the topic groups are this call's own.
+        """
         by_topic: dict[str, list[dict]] = {}
         for entry in entries:
             topic = self._frontmatter(entry).get("topic", "")
@@ -82,12 +94,15 @@ class KnowledgeLinter:
                 by_topic.setdefault(topic, []).append(entry)
 
         issues: list[LintIssue] = []
+        pacer = LoopYield(_LINT_PAIRS_PER_YIELD)
         for topic, topic_entries in by_topic.items():
             if len(topic_entries) < 2:
                 continue
             for index, left in enumerate(topic_entries):
                 left_content = str(left.get("content", "")).lower()
                 for right in topic_entries[index + 1:]:
+                    if pacer.due():
+                        await asyncio.sleep(0)  # #1876 C (BF-932): give the event loop a turn
                     right_content = str(right.get("content", "")).lower()
                     issue = self._detect_pair_inconsistency(
                         topic,
