@@ -152,8 +152,10 @@ class DreamingConfig(BaseModel):
         description=(
             "#2116 G1: hand the full dream's engine the runtime's event emitter, so dream Step 7g's "
             "convergence_detected and wrong_convergence_detected and Step 11's retrieval_practice_concern "
-            "reach their subscribers. The Counselor answers the second with AD-583 direct messages and the "
-            "third with an AD-541d reminiscence session. False, the default, emits none of them."
+            "reach their subscribers. The Counselor logs the second and, when its independence score is below "
+            "0.1, sends each converging agent an AD-583 direct message (at most one an hour per agent); the "
+            "third updates the agent's profile and may start an AD-541d reminiscence session. False, the "
+            "default, emits none of them."
         ),
     )
     # AD-593: Aggressive pruning tier — targets old, low-activation episodes

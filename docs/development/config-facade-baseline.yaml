@@ -1605,7 +1605,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f1dc9560e519a24ded8af20873f64638ca8dc81babd679fe87978a72378c5117
+    schema_sha256: c47b3330c3d18ad2314c224f93a9470b12987a2f76012f47720e2e8d21c4b3a0
     fields:
     - {default: 'False', name: organ_enabled}
     - {default: '120.0', name: idle_threshold_seconds}
@@ -3475,7 +3475,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: b7801a76a15ddc3740cd25f5b3b7afaf1229b42c76ef86c41bde2922f2bb6754
+    schema_sha256: 0a6bf65c5e20610a4f2d5cd11c1c8fdbf281f2e801c1a76c700d1a82623a13c6
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

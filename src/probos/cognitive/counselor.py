@@ -590,7 +590,8 @@ class CounselorAgent(CognitiveAgent):
         # AD-541d: Guided Reminiscence
         self._reminiscence_engine: Any = None  # Set via set_reminiscence_engine()
         # BF-989 round 1: a memory key (the sovereign UUID episodes carry) -> the slot id the registry, profiles and
-        # DMs key by; None for a key that is already a slot or is unknown (BF-907). Set with the engine.
+        # DMs key by; None for a key that is already a slot or is unknown (BF-907). Set by set_slot_resolver()
+        # (startup, whether or not reminiscence is on; #2116 G1) and by set_reminiscence_engine().
         self._reminiscence_resolve_slot: Callable[[str], str | None] | None = None
         self._reminiscence_cooldowns: dict[str, float] = {}
         self._REMINISCENCE_COOLDOWN_SECONDS: int = 7200  # 2 hours default
@@ -2491,6 +2492,15 @@ class CounselorAgent(CognitiveAgent):
         agent's slot id; startup binds ``AgentIdentityRegistry.resolve_slot_id`` (BF-907).
         """
         self._reminiscence_engine = engine
+        self._reminiscence_resolve_slot = resolve_slot
+
+    def set_slot_resolver(self, resolve_slot: Callable[[str], str | None] | None) -> None:
+        """Wire the memory-key -> slot-id resolver on its own (#2116 G1).
+
+        The retrieval-concern handler resolves a dream's memory key to the live agent's slot whether or not guided
+        reminiscence is enabled; startup binds ``AgentIdentityRegistry.resolve_slot_id`` (BF-907) here before
+        ``initialize()``. ``set_reminiscence_engine(..., resolve_slot=...)`` sets the same resolver.
+        """
         self._reminiscence_resolve_slot = resolve_slot
 
     def configure_reminiscence(

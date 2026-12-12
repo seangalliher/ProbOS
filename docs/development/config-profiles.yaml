@@ -707,8 +707,9 @@ flags:
   kind: product-feature
   profiles: []
   evidence_to_promote: tests/test_issue2116_g1_dream_events.py::test_a_dream_wrong_convergence_reaches_the_counselor_and_dms_each_converging_agent_by_callsign
-    -- armed, a real dream engine's wrong_convergence_detected reaches the real Counselor through the unmodified
-    runtime emission methods and each converging agent gets one AD-583 DM;
+    -- armed, a real dream engine's wrong_convergence_detected (independence 0.0, below the Counselor's 0.1 DM floor)
+    reaches the real Counselor through the unmodified runtime emission methods and each converging agent gets one
+    AD-583 DM;
     tests/test_issue2116_g1_dream_events.py::test_startup_gives_the_engine_no_emitter_while_the_flag_is_off
     -- OFF, startup hands the engine no emitter and the vessel behaves as before. Arming it turns on the Counselor's
     AD-583 DMs and AD-541d sessions for dream findings, so no profile arms it until the Captain enables it (issue 2116 G1).
