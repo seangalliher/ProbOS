@@ -599,6 +599,8 @@ class TestD5Counselor:
         counselor._profile_store = None  # AD-541d: handler now checks this
         counselor._reminiscence_engine = None  # AD-541d: handler conditionally triggers
         counselor._reminiscence_concern_threshold = 3
+        counselor._registry = None  # #2116 G1: the handler checks for a live agent (None: no registry, no check)
+        counselor._reminiscence_resolve_slot = None  # #2116 G1: the handler resolves the slot (None: the key is it)
 
         # Fire the handler directly
         await counselor._on_retrieval_practice_concern({

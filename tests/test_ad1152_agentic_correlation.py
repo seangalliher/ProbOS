@@ -388,6 +388,9 @@ async def _off_observation(
     # started in ProbOSRuntime.start, which this observation never calls.
     assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
     assert config["qualification"].pop("drift_check_auto_run") is False
+    # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
+    # emitter; this observation builds no dream engine.
+    assert config["dreaming"].pop("dream_events_enabled") is False
     # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
     # (_DEFAULT_CONFIG_RULE); the line names what the pinned digest no longer contains, or now contains.
     # BF-924 (#1654) removed the Counselor's four unread fields.

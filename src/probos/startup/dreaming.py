@@ -202,6 +202,9 @@ async def init_dreaming(
             expertise_directory=expertise_directory,
             failure_distiller=failure_distiller,
             procedure_challenger=procedure_challenger,
+            # #2116 G1: the engine's convergence_detected, wrong_convergence_detected and retrieval_practice_concern
+            # reach the bus only when dreaming.dream_events_enabled is on; off (the default) keeps the vessel as before.
+            emit_event_fn=emit_event_fn if dream_cfg.dream_events_enabled else None,
         )
         if reconsolidation_scheduler and hasattr(episodic_memory, "set_reconsolidation_scheduler"):
             episodic_memory.set_reconsolidation_scheduler(reconsolidation_scheduler)
