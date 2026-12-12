@@ -397,4 +397,45 @@ describe('Ship\'s Locker truth (AD-1312 S1b)', () => {
     expect(detailText('alpha-pack')).not.toContain('Pack components:');
     expect(screen.queryByRole('button', { name: 'Retry Pack components' })).toBeNull();
   });
+
+  it('a packs answer for a read the panel closed never lands on the read after it reopens, whether it resolves or is rejected', async () => {
+    const outcomes: Array<[string, (first: ReturnType<typeof deferred<PacksInventory>>) => void]> = [
+      ['resolved', (first) => first.resolve(inventory('stale-pack'))],
+      ['rejected', (first) => first.reject(new ResourceReadError('failed'))],
+    ];
+    for (const [outcome, settleFirst] of outcomes) {
+      const reads: Array<ReturnType<typeof deferred<PacksInventory>>> = [];
+      const fetchPacksMock = vi.fn<() => Promise<PacksInventory>>(() => {
+        const read = deferred<PacksInventory>();
+        reads.push(read);
+        return read.promise;
+      });
+      render(<ShipsLockerPanel deps={{ fetchCatalog: async () => catalog(), fetchPacks: fetchPacksMock }} />);
+      await screen.findByTestId('locker-tool-file_reader');
+      // Premise: the first read is in flight and the panel says so.
+      expect(reads, outcome).toHaveLength(1);
+      expect(screen.getByTestId('locker-packs-loading'), outcome).toBeInTheDocument();
+
+      act(() => { useStore.setState({ shipsLockerOpen: false }); });
+      expect(screen.queryByTestId('ships-locker-panel'), outcome).toBeNull();
+      act(() => { useStore.setState({ shipsLockerOpen: true }); });
+      await screen.findByTestId('locker-tool-file_reader');
+      await waitFor(() => expect(reads, outcome).toHaveLength(2));
+      expect(screen.getByTestId('locker-packs-loading'), outcome).toBeInTheDocument();
+
+      await act(async () => { settleFirst(reads[0]); });
+      // The first read was closed: its answer is neither a list nor a failure for the read now pending.
+      expect(screen.getByTestId('locker-packs-loading'), outcome).toBeInTheDocument();
+      expect(screen.queryByTestId('locker-pack-stale-pack'), outcome).toBeNull();
+      expect(screen.queryByText(PACKS_FAILED), outcome).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Retry Capability packs' }), outcome).toBeNull();
+
+      await act(async () => { reads[1].resolve(inventory('fresh-pack')); });
+      expect(await screen.findByTestId('locker-pack-fresh-pack'), outcome).toBeInTheDocument();
+      expect(screen.queryByTestId('locker-packs-loading'), outcome).toBeNull();
+      expect(screen.queryByTestId('locker-pack-stale-pack'), outcome).toBeNull();
+      expect(fetchPacksMock, outcome).toHaveBeenCalledTimes(2);
+      cleanup();
+    }
+  });
 });

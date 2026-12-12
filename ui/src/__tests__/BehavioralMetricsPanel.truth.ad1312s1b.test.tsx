@@ -419,4 +419,94 @@ describe('Behavioral Metrics truth (AD-1312 S1b)', () => {
     expect(useStore.getState().behavioralMetricsLoading).toBe(false);
     expect(score('frame_diversity_score')).toBe('0.70');
   });
+
+  it('a refresh answered no_data, and one answered not_available, each clear the snapshot and its tiles and show their own reason', async () => {
+    await mount(OK_ROUTES);
+    for (const empty of [{ body: NO_DATA, reason: 'no_data', text: W18 }, { body: NOT_AVAILABLE, reason: 'not_available', text: W17 }]) {
+      // The tiles are on screen before each refresh: their absence after it is the answer's doing.
+      routes = OK_ROUTES;
+      await refresh();
+      expect(screen.getByTestId('behavioral-metrics-tiles')).toBeTruthy();
+      expect(useStore.getState().behavioralMetricsLatest).not.toBeNull();
+
+      routes = { latest: () => json(empty.body), history: () => json(historyBody()) };
+      await refresh();
+      expect(useStore.getState().behavioralMetricsLatest).toBeNull();
+      expect(screen.queryByTestId('behavioral-metrics-tiles')).toBeNull();
+      expect(screen.queryByTestId('behavioral-metrics-composite')).toBeNull();
+      const reason = screen.getByTestId('behavioral-metrics-empty');
+      expect(reason.getAttribute('data-reason')).toBe(empty.reason);
+      expect(reason.textContent).toBe(empty.text);
+    }
+  });
+
+  it('a refresh whose history answer is empty replaces the stored history with none, and the trend lines fall back to the baseline', async () => {
+    const measured = (timestamp: number, value: number) => snapshot({
+      timestamp, frame_diversity_score: value, synthesis_rate: value, cross_dept_trigger_rate: value,
+      convergence_correctness_rate: value, anchor_grounded_rate: value,
+    });
+    await mount({ latest: () => json(latestBody()), history: () => json(historyBody(measured(1, 0.2), measured(2, 0.5), measured(3, 0.8))) });
+    expect(useStore.getState().behavioralMetricsHistory).toHaveLength(3);
+    for (const key of TILE_KEYS) {
+      const points = screen.getByTestId(`behavioral-sparkline-${key}`).querySelector('polyline')?.getAttribute('points') ?? '';
+      expect(points.trim().split(/\s+/), key).toHaveLength(3);
+    }
+
+    routes = { latest: () => json(latestBody()), history: () => json(historyBody()) };
+    await refresh();
+    expect(useStore.getState().behavioralMetricsHistoryResource.status).toBe('empty');
+    expect(useStore.getState().behavioralMetricsHistory).toEqual([]);
+    expect(score('frame_diversity_score')).toBe('0.70');
+    for (const key of TILE_KEYS) {
+      const sparkline = screen.getByTestId(`behavioral-sparkline-${key}`);
+      expect(sparkline.querySelector('path'), key).not.toBeNull();
+      expect(sparkline.querySelector('polyline'), key).toBeNull();
+    }
+  });
+
+  it('a history member with a bad timestamp, a negative thread count, a bad department value or a non-finite rate is a failed history read', async () => {
+    // `JSON.stringify` turns Infinity into null, so a stringified fixture cannot hold one;
+    // this helper's `json()` resolves the body as it is, which keeps the Infinity the validator must refuse.
+    const raw = (body: unknown): Response => ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
+    const members: Array<{ name: string; member: Record<string, unknown> }> = [
+      { name: 'null timestamp', member: snapshot({ timestamp: null }) },
+      { name: 'string timestamp', member: snapshot({ timestamp: '1700000000' }) },
+      { name: 'negative threads_analyzed', member: snapshot({ threads_analyzed: -1 }) },
+      { name: 'string department value', member: snapshot({ department_representation: { engineering: 'two' } }) },
+      { name: 'null department value', member: snapshot({ department_representation: { engineering: null } }) },
+      { name: 'Infinity rate', member: snapshot({ frame_diversity_score: Infinity }) },
+    ];
+    // The same two-member history with a valid second member, delivered the same way, is read.
+    reset();
+    await mount({ latest: () => json(latestBody()), history: () => raw(historyBody(snapshot(), snapshot())) });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(useStore.getState().behavioralMetricsHistory).toHaveLength(2);
+    for (const { name, member } of members) {
+      reset();
+      const body = { status: 'ok', count: 2, snapshots: [snapshot(), member] };
+      await mount({ latest: () => json(latestBody()), history: () => raw(body) });
+      expect(statusText('Metric history'), name).toContain(HISTORY_FAILED);
+      expect(screen.getByRole('button', { name: 'Retry Metric history' }), name).toBeTruthy();
+      expect(screen.queryByRole('status', { name: 'Behavioral metrics status' }), name).toBeNull();
+      expect(score('frame_diversity_score'), name).toBe('0.70');
+      expect(useStore.getState().behavioralMetricsHistory, name).toEqual([]);
+    }
+  });
+
+  it('a refused history read shows its own Metric history status for unavailable, unauthorized and disabled while the tiles render from latest', async () => {
+    const disabled = { availability: { state: 'disabled', code: 'x', message: 'm', retryable: false } };
+    const refusals = [
+      { name: '503', answer: () => json({ detail: 'busy' }, 503), text: 'Metric history: Unavailable. Retry the request.' },
+      { name: '403', answer: () => json({ detail: 'no' }, 403), text: 'Metric history: Access denied. Request appropriate access.' },
+      { name: 'disabled', answer: () => json(disabled), text: 'Metric history: Disabled. Review configuration with the operator.' },
+    ];
+    for (const refusal of refusals) {
+      reset();
+      await mount({ latest: () => json(latestBody()), history: refusal.answer });
+      expect(statusText('Metric history'), refusal.name).toContain(refusal.text);
+      expect(screen.queryByRole('status', { name: 'Behavioral metrics status' }), refusal.name).toBeNull();
+      expect(score('frame_diversity_score'), refusal.name).toBe('0.70');
+      expect(useStore.getState().behavioralMetricsHistory, refusal.name).toEqual([]);
+    }
+  });
 });

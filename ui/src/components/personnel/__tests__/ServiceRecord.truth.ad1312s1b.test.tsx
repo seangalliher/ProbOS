@@ -91,6 +91,11 @@ const callsTo = (fetchMock: ReturnType<typeof serve>, path: string) => (
 const without = (record: Record<string, unknown>, ...keys: string[]) => (
   Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)))
 );
+function held() {
+  let answer: (response: Response) => void = () => undefined;
+  const response = new Promise<Response>((resolve) => { answer = resolve; });
+  return { response, answer };
+}
 const text = (): string => screen.getByTestId('service-record').textContent ?? '';
 // The value of a label row: the element after the label.
 const valueOf = (label: string): string | null => screen.getByText(label).nextElementSibling?.textContent ?? null;
@@ -485,5 +490,122 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     expect(screen.queryByTestId('sr-vision-toggle')).toBeNull();
     await act(async () => { answerUhura(json({ ...RECORD, agent_id: 'uhura', vision_capable: false })); });
     await waitFor(() => expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Off'));
+  });
+
+  it(`late certification and standing-orders answers for the previous crew member never land on the next: with agent A's two reads pending, rerender with agent B; B's rows and tiers render, A's answers then resolve and change nothing, and A's two request signals are aborted`, async () => {
+    const kirkTools = held();
+    const kirkOrders = held();
+    const fetchMock = serve({
+      ...crewRoutes('kirk', () => json({ ...RECORD, agent_id: 'kirk', callsign: 'Kirk' }), {
+        '/api/crew/kirk/tools': () => kirkTools.response,
+        '/api/crew/kirk/standing-orders': () => kirkOrders.response,
+      }),
+      ...crewRoutes('spock', () => json({ ...RECORD, agent_id: 'spock', callsign: 'Spock' }), {
+        '/api/crew/spock/tools': () => json({
+          agent_id: 'spock',
+          certifications: [{ grant_id: 'g-spock', tool_id: 'web_search', permission: 'read', is_restriction: false }],
+          count: 1,
+        }),
+        '/api/crew/spock/standing-orders': () => json({
+          agent_id: 'spock', agent_type: 'counselor', tiers: [{ tier: 'ship', present: true, text: 'Spock ship order' }],
+        }),
+      }),
+    });
+
+    const view = render(<ServiceRecord agentId="kirk" summary={{ ...SUMMARY, agent_id: 'kirk', callsign: 'Kirk' }} />);
+    // Premise: both of Kirk's reads are in flight, and the certifications say so.
+    await screen.findByText('Tool certifications: Loading.');
+    await waitFor(() => expect(callsTo(fetchMock, '/api/crew/kirk/standing-orders')).toHaveLength(1));
+    const signalOf = (path: string) => callsTo(fetchMock, path)[0][1]?.signal as AbortSignal;
+    expect(callsTo(fetchMock, '/api/crew/kirk/tools')).toHaveLength(1);
+    expect(signalOf('/api/crew/kirk/tools').aborted).toBe(false);
+    expect(signalOf('/api/crew/kirk/standing-orders').aborted).toBe(false);
+
+    view.rerender(<ServiceRecord agentId="spock" summary={{ ...SUMMARY, agent_id: 'spock', callsign: 'Spock' }} />);
+    expect(signalOf('/api/crew/kirk/tools').aborted).toBe(true);
+    expect(signalOf('/api/crew/kirk/standing-orders').aborted).toBe(true);
+    // Premise: Spock's own answers are on screen before Kirk's arrive.
+    expect(await screen.findByTestId('sr-tool-cert-web_search')).toBeInTheDocument();
+    expect(await screen.findByText('Spock ship order')).toBeInTheDocument();
+
+    await act(async () => {
+      kirkTools.answer(json({
+        agent_id: 'kirk',
+        certifications: [{ grant_id: 'g-kirk', tool_id: 'file_reader', permission: 'read', is_restriction: false }],
+        count: 1,
+      }));
+      kirkOrders.answer(json({
+        agent_id: 'kirk', agent_type: 'counselor', tiers: [{ tier: 'federation', present: true, text: 'Kirk federation order' }],
+      }));
+    });
+
+    expect(screen.getByTestId('sr-tool-cert-web_search')).toBeInTheDocument();
+    expect(screen.queryByTestId('sr-tool-cert-file_reader')).toBeNull();
+    expect(text()).not.toContain('Tool certifications:');
+    expect(screen.getByText('Spock ship order')).toBeInTheDocument();
+    expect(screen.queryByTestId('sr-order-tier-federation')).toBeNull();
+    expect(text()).not.toContain('Kirk federation order');
+  });
+
+  it(`a failed vision write for the previous crew member settles after the next member's record is shown and leaves the next member's toggle and value as they are`, async () => {
+    const kirkWrite = held();
+    const fetchMock = serve({
+      ...crewRoutes('kirk', () => json({ ...RECORD, agent_id: 'kirk', vision_capable: false }), {
+        '/api/agent/kirk/vision-capability/set': () => kirkWrite.response,
+      }),
+      ...crewRoutes('spock', () => json({ ...RECORD, agent_id: 'spock', vision_capable: true })),
+    });
+    const member = (id: string) => ({ ...SUMMARY, agent_id: id, callsign: id });
+
+    const view = render(<ServiceRecord agentId="kirk" summary={member('kirk')} />);
+    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Off');
+    fireEvent.click(screen.getByTestId('sr-vision-toggle'));
+    // Premise: Kirk's write is in flight, and shows optimistically.
+    await waitFor(() => expect(callsTo(fetchMock, '/api/agent/kirk/vision-capability/set')).toHaveLength(1));
+    expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted');
+
+    view.rerender(<ServiceRecord agentId="spock" summary={member('spock')} />);
+    await waitFor(() => expect(callsTo(fetchMock, '/api/crew/spock/record')).toHaveLength(1));
+    // Premise: Spock's record has settled and his toggle shows his value, which differs from Kirk's reverted one.
+    await waitFor(() => expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted'));
+    expect(screen.getByTestId('sr-vision-toggle').getAttribute('title')).toContain('Ambient vision ON');
+
+    await act(async () => { kirkWrite.answer(json({ detail: 'write failed' }, 500)); });
+
+    expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted');
+    expect(screen.getByTestId('sr-vision-toggle').getAttribute('title')).toContain('Ambient vision ON');
+  });
+
+  it('a record whose callsign, department, rank, lifecycle_state, agency_level, trust, billet title or duty cron is an object, or whose assignment status is an object, is a failed read, never a render error', async () => {
+    const VALID = 'PROBE-VALID';
+    const withAssignmentStatus = (status: unknown) => ({
+      ...RECORD, active_assignments: [{ id: 'w-2', title: 'Audit the log', status }],
+    });
+    // display_name is the one text field of the record the page never prints, so it has no sub-scenario.
+    const scenarios: Array<[string, (value: unknown) => Record<string, unknown>]> = [
+      ['callsign', (value) => ({ ...RECORD, callsign: value })],
+      ['department', (value) => ({ ...RECORD, department: value })],
+      ['rank', (value) => ({ ...RECORD, rank: value })],
+      ['lifecycle_state', (value) => ({ ...RECORD, lifecycle_state: value })],
+      ['agency_level', (value) => ({ ...RECORD, agency_level: value })],
+      ['trust', (value) => ({ ...RECORD, trust: value })],
+      ['billet.title', (value) => ({ ...RECORD, billet: { ...RECORD.billet, title: value } })],
+      ['duties[0].cron', (value) => ({ ...RECORD, duties: [{ ...RECORD.duties[0], cron: value }] })],
+      ['active_assignments[0].status', withAssignmentStatus],
+    ];
+    for (const [field, build] of scenarios) {
+      // Premise: the same record with a text value in this field is read and prints that value.
+      await showRecord(build(VALID));
+      expect(text(), `${field} valid`).toContain(VALID);
+      cleanup();
+
+      serve(crewRoutes('ezri', () => json(build({}))));
+      render(<ServiceRecord agentId="ezri" summary={SUMMARY} />);
+      expect(await screen.findByText(FAILED), field).toBeInTheDocument();
+      // A render that threw would have taken the whole page with it.
+      expectNoRecordRows(field);
+      expect(screen.getByRole('button', { name: 'Retry Service record' }), field).toBeInTheDocument();
+      cleanup();
+    }
   });
 });
