@@ -73,7 +73,9 @@ describe('AD-1001b ShipsLockerPanel', () => {
     expect(fr.textContent).toContain('ezri, yeo');
     const db = screen.getByTestId('locker-tool-db_query');
     expect(db.textContent).toContain('MCP');
-    expect(db.textContent).toContain('no explicit grants');
+    // AD-1312 S1b W22: an empty holder list is explicit grants only, not an absence of capability (it read "no explicit
+    // grants"). The store's agents is empty in this file, so the ids asserted above are the fallback for a callsign.
+    expect(db.textContent).toContain('None (explicit grants only)');
   });
 
   it('flags consensus on write mesh intents only', async () => {
@@ -148,13 +150,15 @@ describe('AD-1001b ShipsLockerPanel', () => {
     expect(screen.getByTestId('locker-pack-broken').textContent).toContain('invalid manifest');
   });
 
-  it('packs honest-degrade does not break the catalog', async () => {
+  // AD-1312 S1b W24: a thrown packs read is a failure, never "disabled" (it was asserted as locker-packs-disabled).
+  it('a failed packs read says so and does not break the catalog', async () => {
     const fetchCatalog = vi.fn(async () => makeCatalog());
     const fetchPacks = vi.fn(async () => { throw new Error('packs down'); });
     render(<ShipsLockerPanel deps={{ fetchCatalog, fetchPacks }} />);
     // the catalog still renders even though the packs fetch threw
     await waitFor(() => screen.getByTestId('locker-tool-file_reader'));
-    await waitFor(() => expect(screen.getByTestId('locker-packs-disabled')).toBeTruthy());
+    expect(await screen.findByText('Capability packs: Request failed. Retry the request.')).toBeTruthy();
+    expect(screen.queryByTestId('locker-packs-disabled')).toBeNull();
   });
 
   // ── AD-1003f: expandable pack component preview ───────────────────────
