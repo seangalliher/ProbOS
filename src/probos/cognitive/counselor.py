@@ -2061,6 +2061,15 @@ class CounselorAgent(CognitiveAgent):
         avg_accuracy = data.get("avg_recall_accuracy", 0.0)
         if not agent_id:
             return
+        # #2116 G1: dream Step 11 keys a concern by the episode's agent id, the memory key (the sovereign id, BF-989);
+        # profiles, the wellness sweep and the reminiscence cooldown key by the live agent's slot id (BF-907). Resolve it
+        # as _initiate_reminiscence_session does, and keep no profile for a key with no live agent.
+        memory_key = agent_id
+        resolve_slot = self._reminiscence_resolve_slot
+        agent_id = (resolve_slot(memory_key) if resolve_slot is not None else None) or memory_key
+        if self._registry is not None and self._registry.get(agent_id) is None:
+            logger.info("#2116 G1: no retrieval concern profile for %s: no live agent", memory_key[:8])
+            return
         logger.info(
             "Counselor: Retrieval practice concern for %s — %d episodes at risk (avg accuracy=%.2f)",
             agent_id[:8], episodes_at_risk, avg_accuracy,
@@ -2078,7 +2087,7 @@ class CounselorAgent(CognitiveAgent):
         # AD-541d: Trigger Guided Reminiscence when concern threshold is met
         if episodes_at_risk >= self._reminiscence_concern_threshold:
             await self._initiate_reminiscence_session(
-                agent_id, trigger="retrieval_concern",
+                memory_key, trigger="retrieval_concern",  # #2116 G1: the session reads episodes by the memory key
             )
 
     def _classify_trip_severity(
