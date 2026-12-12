@@ -182,6 +182,17 @@ class AgentOnboardingService:
 
     async def wire_agent(self, agent: Any) -> None:
         """Connect an agent to the mesh infrastructure."""
+        # BF-1053 (#2116 N2): AgentSpawner.recycle marks the instance it builds (BaseAgent.is_replacement). The mark
+        # is read once and cleared here, first, so every wire consumes it: one that raises further down, or whose
+        # orientation block renders nothing or raises, leaves no mark. The pool re-wires the same live object
+        # after a failed recycle or stop, also a replacement kept after its own wire raised; its working memory is
+        # then its own, and it is no fresh replacement.
+        # getattr: agent is duck-typed here, and the identity check keeps a double's auto-created attribute from
+        # reading as a mark; it is cleared only when set, so no agent gains an attribute here.
+        _is_replacement = getattr(agent, "is_replacement", False) is True
+        if _is_replacement:
+            agent.is_replacement = False
+
         # Set callsign from registry (AD-397)
         callsign = self._callsign_registry.get_callsign(agent.agent_type)
         if callsign:
@@ -344,16 +355,6 @@ class AgentOnboardingService:
                     agent._newly_commissioned = True
                 except Exception as e:
                     logger.warning("AD-442: Naming ceremony error for %s: %s", agent.agent_type, e)
-
-        # BF-1053 (#2116 N2): AgentSpawner.recycle marks the instance it builds (BaseAgent.is_replacement). The mark
-        # is read once, here, and cleared whatever the orientation block below then does: it may render nothing (not
-        # crew, no orientation service, orientation off) or raise. The pool re-wires the same live object after a
-        # failed recycle or stop, and that agent is no fresh replacement: its working memory is its own.
-        # getattr: agent is duck-typed here, and the identity check keeps a double's auto-created attribute from
-        # reading as a mark; it is cleared only when set, so no agent gains an attribute here.
-        _is_replacement = getattr(agent, "is_replacement", False) is True
-        if _is_replacement:
-            agent.is_replacement = False
 
         # AD-567g: Cognitive re-localization — set orientation context after naming
         if is_crew and self._orientation_service and self._config.orientation.enabled:

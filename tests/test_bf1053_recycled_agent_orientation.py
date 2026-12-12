@@ -404,6 +404,60 @@ async def test_a_replacement_re_wired_after_its_own_recycle_fails_is_not_told_it
     assert sum(RECYCLE_LOG in record.getMessage() for record in caplog.records) == 1  # the first wire's only
 
 
+async def test_a_replacement_whose_first_wire_raised_is_not_oriented_as_a_recycle_when_re_wired(
+    ship: _Ship, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    predecessor = await _boot(ship)
+    await _certify_and_orient(ship)
+
+    # The replacement's first wire raises at its gossip update, above everything of its orientation block, and the
+    # pool's rollback cannot stop it, so the pool keeps the live replacement (pool.py:234-264).
+    gossip = ship.onboarding._gossip
+    gossip.update_local.reset_mock()
+    gossip.update_local.side_effect = RuntimeError("the gossip update failed")
+    real_stop = _Counselor.stop
+    stop_attempts: list[BaseAgent] = []
+
+    async def stop_fails_for_a_replacement(self: _Counselor) -> None:
+        if self is predecessor:
+            await real_stop(self)
+            return
+        stop_attempts.append(self)
+        raise RuntimeError("stop failed")
+
+    monkeypatch.setattr(_Counselor, "stop", stop_fails_for_a_replacement)
+    try:
+        with caplog.at_level(logging.INFO):
+            predecessor.state = AgentState.DEGRADED
+            first = await ship.pool.check_health()
+            replacement = ship.registry.get(SLOT)
+            assert first["recycle_failures"] == 1, first
+            assert replacement is not None and replacement is not predecessor
+            assert gossip.update_local.call_count == 1  # premise: the first wire raised at its gossip update
+            assert stop_attempts == [replacement]  # premise: the rollback tried to stop it and could not
+            assert replacement.is_replacement is False  # that wire consumed the mark before it raised
+
+            # The kept replacement runs and fills its working memory. Then it degrades, its own recycle fails before
+            # it stops, and the pool re-wires the same live object (pool.py:216-218); this wire succeeds.
+            replacement.working_memory.record_action("handled the medical queue", source="proactive")
+            gossip.update_local.side_effect = None
+            replacement.state = AgentState.DEGRADED
+            second = await ship.pool.check_health()
+    finally:
+        monkeypatch.undo()  # the fixture's pool.stop() stops the replacement for real, however the test ended
+
+    assert second["recycle_failures"] == 1, second
+    assert ship.registry.get(SLOT) is replacement and stop_attempts == [replacement, replacement]
+    assert gossip.update_local.call_count == 2  # the re-wire ran its gossip update
+    context = replacement._orientation_context
+    assert context.lifecycle_state == "restart"
+    assert replacement._orientation_rendered == ship.orientation.render_warm_boot_orientation(context)
+    text = replacement._build_temporal_context()
+    assert "RECYCLE RECORD" not in text and "Your working memory starts empty" not in text
+    assert replacement.working_memory.render_context() != ""  # what that line would have denied
+    assert RECYCLE_LOG not in caplog.text  # neither wire oriented it as a recycle
+
+
 # -- the announcement: only a new individual joins the crew -------------------------------------------------------
 
 
