@@ -319,10 +319,12 @@ def test_the_repositorys_own_progress_md_is_read_entry_by_entry(tmp_path: Path) 
     assert len(meta["classes"]) == len(meta["sections"]) - len(entries)
     newest = lines[bold[0] - 1]
     assert entries[0]["name"] == newest[2 : newest.index("**", 2)].strip()
-    text = index.read_doc_sections("docs:PROGRESS.md", entries[0]["name"].lower().split(), max_lines=50)
-    # Entries come back best first and the newest scores the most, so whatever its headline's words name (a headline of
-    # stop words alone names nothing, and then the top of the file is read), the first entry line read is the newest.
-    assert next((line for line in text.splitlines() if line.startswith("**")), None) == newest
+    text = index.read_doc_sections("docs:PROGRESS.md", entries[0]["name"].lower().split(), max_lines=len(lines))
+    # The newest entry holds every word of its own headline in its name, so it scores and is read (a headline of stop
+    # words alone has no word that can name a section, and then the whole file is read); a budget of the file's own
+    # line count cannot cut, because sections are disjoint line ranges. Which entry comes first is not asserted here:
+    # T5, T9 and T10 pin the order on constructed documents.
+    assert newest in text, "the newest entry is not among the lines read by its own headline's words (BF-1049)"
 
 
 @pytest.mark.asyncio
