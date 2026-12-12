@@ -1267,3 +1267,9 @@ export interface BehavioralSnapshot {
   threads_analyzed: number;
   behavioral_quality_score: number;
 }
+
+// AD-1312 S1b: the two bodies of the metrics routes (system.py:705-731); the history route also sends `count`, which nothing reads.
+export type BehavioralMetricsLatestWire =
+  | ({ status: 'ok' } & BehavioralSnapshot)
+  | { status: 'not_available' | 'no_data'; message?: string };
+export interface BehavioralMetricsHistoryWire { status?: string; snapshots: BehavioralSnapshot[] }
