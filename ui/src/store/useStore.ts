@@ -30,6 +30,7 @@ import type {
   NotebookDetail,     // AD-523b
   NotebookSearchResult,  // AD-523b
   BehavioralSnapshot,  // AD-569g
+  BehavioralMetricsLatestWire, BehavioralMetricsHistoryWire,  // AD-1312 S1b
   SpatialViewMode, SpatialSelection, SpatialGraphData, SpatialLayoutData,  // AD-520
   BillDefinitionView, BillInstanceView,  // AD-618d
   WorkstationDoc,  // AD-1021
@@ -196,10 +197,13 @@ interface CrewPresencePayload { presence: Record<string, unknown> }
 
 const CREW_MANIFEST_IDENTITY = 'crew-manifest';
 const CREW_PRESENCE_IDENTITY = 'crew-presence';
+const BEHAVIORAL_METRICS_IDENTITY = 'behavioral-metrics';
+const BEHAVIORAL_METRICS_HISTORY_IDENTITY = 'behavioral-metrics-history';
 const PRESENCE_STATES: readonly string[] = ['online', 'working', 'in_meeting', 'offline'];
 
 let crewManifestRequest: AbortController | null = null;
 let presenceRequest: AbortController | null = null;
+let behavioralMetricsRequest: AbortController | null = null;
 
 const CREW_MANIFEST_TEXT_FIELDS = ['agent_type', 'callsign', 'department', 'post', 'agent_id'] as const;
 
@@ -215,6 +219,44 @@ function isCrewManifestPayload(value: unknown): value is CrewManifestPayload {
 
 function isCrewPresencePayload(value: unknown): value is CrewPresencePayload {
   return knowledgeObject(value) && knowledgeObject(value.presence);
+}
+
+const BEHAVIORAL_RATE_FIELDS = [
+  'frame_diversity_score', 'synthesis_rate', 'cross_dept_trigger_rate', 'anchor_grounded_rate', 'behavioral_quality_score',
+] as const;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+// The members BehavioralMetricsPanel reads. The engine sends every member of a snapshot, `null` only for the convergence rate of a
+// snapshot with no verified convergence (behavioral_metrics.py:38-76); a member that is absent or of another type fails the read.
+function isBehavioralSnapshot(value: unknown): value is BehavioralSnapshot {
+  return knowledgeObject(value)
+    && isFiniteNumber(value.timestamp)
+    && BEHAVIORAL_RATE_FIELDS.every(field => isFiniteNumber(value[field]))
+    && (value.convergence_correctness_rate === null || isFiniteNumber(value.convergence_correctness_rate))
+    && isFiniteNumber(value.threads_analyzed) && value.threads_analyzed >= 0
+    && knowledgeObject(value.department_representation)
+    && Object.values(value.department_representation).every(isFiniteNumber);
+}
+
+// The latest route sends 'ok' with a snapshot, or 'not_available' / 'no_data' with a message (system.py:708-714).
+function isBehavioralMetricsLatest(value: unknown): value is BehavioralMetricsLatestWire {
+  if (!knowledgeObject(value)) return false;
+  if (value.status === 'not_available' || value.status === 'no_data') return true;
+  return value.status === 'ok' && isBehavioralSnapshot(value);
+}
+
+function isBehavioralMetricsHistory(value: unknown): value is BehavioralMetricsHistoryWire {
+  return knowledgeObject(value) && Array.isArray(value.snapshots) && value.snapshots.every(isBehavioralSnapshot);
+}
+
+// 'not_available' (no engine) and 'no_data' (nothing computed yet) are the two answers that carry no snapshot.
+function isBehavioralMetricsEmpty(
+  data: BehavioralMetricsLatestWire,
+): data is Extract<BehavioralMetricsLatestWire, { status: 'not_available' | 'no_data' }> {
+  return data.status === 'not_available' || data.status === 'no_data';
 }
 
 function crewManifestEntry(entry: CrewManifestWireEntry): CrewManifestEntry {
@@ -709,7 +751,9 @@ export interface HXIState {
   behavioralMetricsLoading: boolean;
   behavioralMetricsLatest: BehavioralSnapshot | null;
   behavioralMetricsHistory: BehavioralSnapshot[];
-  behavioralMetricsError: string | null;
+  // AD-1312 S1b: what each metrics read reported; `behavioralMetricsLatest` and `behavioralMetricsHistory` are projections of its ready or empty result.
+  behavioralMetricsResource: ResourceState<BehavioralMetricsLatestWire>;
+  behavioralMetricsHistoryResource: ResourceState<BehavioralMetricsHistoryWire>;
   // AD-520: Spatial Knowledge Explorer
   spatialExplorerOpen: boolean;
   spatialViewMode: SpatialViewMode;
@@ -1846,7 +1890,8 @@ export const useStore = create<HXIState>((set, get) => ({
   behavioralMetricsLoading: false,
   behavioralMetricsLatest: null,
   behavioralMetricsHistory: [],
-  behavioralMetricsError: null,
+  behavioralMetricsResource: idleResource(),
+  behavioralMetricsHistoryResource: idleResource(),
   // AD-520: Spatial Knowledge Explorer
   spatialExplorerOpen: false,
   spatialViewMode: 'graph' as SpatialViewMode,
@@ -2179,38 +2224,43 @@ export const useStore = create<HXIState>((set, get) => ({
   clearNotebookSearch: () => set({ notebooksSearchQuery: '', notebooksSearchResults: null }),
   // AD-569g: Behavioral Metrics Dashboard
   openBehavioralMetrics: async () => {
-    set({ behavioralMetricsOpen: true, behavioralMetricsLoading: true, behavioralMetricsError: null });
+    set({ behavioralMetricsOpen: true, behavioralMetricsLoading: true });
     await get().refreshBehavioralMetrics();
   },
-  closeBehavioralMetrics: () => set({ behavioralMetricsOpen: false }),
+  closeBehavioralMetrics: () => {
+    behavioralMetricsRequest?.abort();
+    behavioralMetricsRequest = null;
+    set({ behavioralMetricsOpen: false, behavioralMetricsLoading: false });
+  },
+  // AD-1312 S1b: one refresh at a time. A refresh aborts the previous one, and a result that is not the current refresh's writes
+  // nothing. A read that fails keeps the last snapshot and history in their fields; the resource carries the failure.
   refreshBehavioralMetrics: async () => {
-    set({ behavioralMetricsLoading: true, behavioralMetricsError: null });
-    try {
-      const [latestRes, historyRes] = await Promise.all([
-        fetch('/api/behavioral-metrics').then(r => r.json()),
-        fetch('/api/behavioral-metrics/history?limit=20').then(r => r.json()),
-      ]);
-      const latest =
-        latestRes && latestRes.status !== 'not_available' && latestRes.status !== 'no_data'
-          ? (latestRes as BehavioralSnapshot)
-          : null;
-      const history =
-        historyRes && Array.isArray(historyRes.snapshots)
-          ? (historyRes.snapshots as BehavioralSnapshot[])
-          : [];
-      set({
-        behavioralMetricsLatest: latest,
-        behavioralMetricsHistory: history,
-        behavioralMetricsLoading: false,
-      });
-    } catch (err) {
-      set({
-        behavioralMetricsLatest: null,
-        behavioralMetricsHistory: [],
-        behavioralMetricsLoading: false,
-        behavioralMetricsError: err instanceof Error ? err.message : 'Failed to fetch behavioral metrics',
-      });
-    }
+    behavioralMetricsRequest?.abort();
+    const controller = new AbortController();
+    behavioralMetricsRequest = controller;
+    const pendingLatest = loadingResource(get().behavioralMetricsResource, BEHAVIORAL_METRICS_IDENTITY);
+    const pendingHistory = loadingResource(get().behavioralMetricsHistoryResource, BEHAVIORAL_METRICS_HISTORY_IDENTITY);
+    set({ behavioralMetricsResource: pendingLatest, behavioralMetricsHistoryResource: pendingHistory, behavioralMetricsLoading: true });
+    const [latest, history] = await Promise.all([
+      requestResource(
+        '/api/behavioral-metrics', pendingLatest, isBehavioralMetricsLatest, isBehavioralMetricsEmpty, controller.signal,
+      ),
+      requestResource(
+        '/api/behavioral-metrics/history?limit=20', pendingHistory, isBehavioralMetricsHistory,
+        payload => payload.snapshots.length === 0, controller.signal,
+      ),
+    ]);
+    if (!latest || !history || behavioralMetricsRequest !== controller) return;
+    behavioralMetricsRequest = null;
+    set({
+      behavioralMetricsResource: latest,
+      behavioralMetricsHistoryResource: history,
+      behavioralMetricsLoading: false,
+      ...(latest.data !== null && (latest.status === 'ready' || latest.status === 'empty')
+        ? { behavioralMetricsLatest: isBehavioralMetricsEmpty(latest.data) ? null : latest.data } : {}),
+      ...(history.data !== null && (history.status === 'ready' || history.status === 'empty')
+        ? { behavioralMetricsHistory: history.data.snapshots } : {}),
+    });
   },
   // AD-520: Spatial Knowledge Explorer
   openSpatialExplorer: () => set({ spatialExplorerOpen: true }),

@@ -7,9 +7,17 @@
  *
  *  HXI: stroke/text only, no emoji; amber active / dim inactive. Aligns with the
  *  WardRoom/Settings overlay pattern (fixed full-screen, store-flag gated).
+ *
+ *  AD-1312 S1b: holders show as callsigns and the header says the lists are explicit grants only; the pack list and
+ *  a pack's components read through the resource model, so a read that fails is a failure with Retry, never
+ *  "disabled" and never "Loading" for ever. A pack answer applies only to the read that is still current (latest wins).
  */
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useStore } from '../../store/useStore';
+import { callsignOf } from '../crew/crewTruth';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 
 const _AMBER = '#f0b060';
 const _DIM = '#666680';
@@ -57,15 +65,38 @@ export interface PacksInventory {
   counts: { total: number; valid: number; error: number };
 }
 
+// A body is accepted only when every member the panel reads has the shape it reads, so a malformed member fails the
+// read instead of throwing while the rows render (S1b-D10).
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isOptionalText(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isOptionalFlag(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean';
+}
+
+function isPackInfo(member: unknown): boolean {
+  return isObject(member) && typeof member.name === 'string' && typeof member.ok === 'boolean'
+    && [member.version, member.description, member.error].every(isOptionalText)
+    && isOptionalFlag(member.has_hooks) && isOptionalFlag(member.has_mcp);
+}
+
+function isPacksInventory(payload: unknown): payload is PacksInventory {
+  return isObject(payload) && typeof payload.enabled === 'boolean'
+    && Array.isArray(payload.packs) && payload.packs.every(isPackInfo)
+    && isObject(payload.counts) && [payload.counts.total, payload.counts.valid, payload.counts.error].every(isFiniteNumber);
+}
+
 export async function fetchPacks(): Promise<PacksInventory> {
-  const resp = await fetch('/api/packs');
-  if (!resp.ok) return { enabled: false, packs: [], counts: { total: 0, valid: 0, error: 0 } };
-  const d = await resp.json();
-  return {
-    enabled: !!d?.enabled,
-    packs: Array.isArray(d?.packs) ? d.packs : [],
-    counts: d?.counts ?? { total: 0, valid: 0, error: 0 },
-  };
+  return readResource('/api/packs', isPacksInventory);
 }
 
 // AD-1003f: a pack's declared component inventory (skills/agents), fetched on
@@ -81,18 +112,18 @@ export interface PackDetail {
   counts?: { skills: number; agents: number };
 }
 
-export async function fetchPackDetail(name: string): Promise<PackDetail | null> {
-  const resp = await fetch(`/api/packs/${encodeURIComponent(name)}`);
-  if (!resp.ok) return null;
-  const d = await resp.json();
-  return {
-    name: d?.name ?? name,
-    skills: Array.isArray(d?.skills) ? d.skills : [],
-    agents: Array.isArray(d?.agents) ? d.agents : [],
-    has_hooks: !!d?.has_hooks,
-    has_mcp: !!d?.has_mcp,
-    counts: d?.counts,
-  };
+function isPackComponent(member: unknown): boolean {
+  return isObject(member) && typeof member.name === 'string' && typeof member.rel === 'string';
+}
+
+function isPackDetail(payload: unknown): payload is PackDetail {
+  return isObject(payload) && typeof payload.name === 'string'
+    && Array.isArray(payload.skills) && payload.skills.every(isPackComponent)
+    && Array.isArray(payload.agents) && payload.agents.every(isPackComponent);
+}
+
+export async function fetchPackDetail(name: string): Promise<PackDetail> {
+  return readResource(`/api/packs/${encodeURIComponent(name)}`, isPackDetail);
 }
 
 function originLabel(origin?: string): string {
@@ -104,43 +135,86 @@ function originLabel(origin?: string): string {
   }
 }
 
-function heldByLabel(held: string[]): string {
-  if (!held || held.length === 0) return 'no explicit grants';
-  if (held.length <= 3) return held.join(', ');
-  return `${held.slice(0, 3).join(', ')} +${held.length - 3}`;
+// Holders are the agent ids the ship listed: each shows as its callsign, or as the id when the ship has none.
+function heldByLabel(held: string[], agents: ReadonlyMap<string, { callsign?: unknown }>): string {
+  if (!held || held.length === 0) return 'None (explicit grants only)';
+  const names = held.map((id) => callsignOf(id, agents));
+  if (names.length <= 3) return names.join(', ');
+  return `${names.slice(0, 3).join(', ')} +${names.length - 3}`;
 }
 
 interface Props {
-  deps?: { fetchCatalog?: () => Promise<Catalog>; fetchPacks?: () => Promise<PacksInventory>; fetchPackDetail?: (name: string) => Promise<PackDetail | null> };
+  deps?: { fetchCatalog?: () => Promise<Catalog>; fetchPacks?: () => Promise<PacksInventory>; fetchPackDetail?: (name: string) => Promise<PackDetail> };
+}
+
+// The pack list is one subject; a pack's components are about the pack they were read for (the state's identity).
+const PACKS = 'packs';
+const NO_PACK = '';
+
+function readState<Data>(identity: string, data: Data, empty: boolean): ResourceState<Data> {
+  const status = empty ? 'empty' : 'ready';
+  return { identity, status, data, refreshing: false, stale: false, observedAt: Date.now(), lastSuccess: status, retryable: false };
 }
 
 export function ShipsLockerPanel({ deps }: Props) {
   const open = useStore((s) => s.shipsLockerOpen);
+  const agents = useStore((s) => s.agents);
   const _fetch = deps?.fetchCatalog ?? fetchCatalog;
   const _fetchPacks = deps?.fetchPacks ?? fetchPacks;
   const _fetchPackDetail = deps?.fetchPackDetail ?? fetchPackDetail;
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [packs, setPacks] = useState<PacksInventory | null>(null);
+  const [packs, setPacks] = useState<ResourceState<PacksInventory>>(() => idleResource<PacksInventory>(PACKS));
   const [expandedPack, setExpandedPack] = useState<string | null>(null);
-  const [packDetail, setPackDetail] = useState<PackDetail | null>(null);
+  const [packDetail, setPackDetail] = useState<ResourceState<PackDetail>>(() => idleResource<PackDetail>(NO_PACK));
   const [error, setError] = useState(false);
+  // The latest pack-list read and the latest components read: an answer applies only while its read is still the
+  // latest, so a later read, a collapse or a close makes whatever is in flight change nothing.
+  const packsRead = useRef(0);
+  const detailRead = useRef(0);
 
   const close = useCallback(() => useStore.setState({ shipsLockerOpen: false }), []);
+
+  const loadPacks = useCallback(() => {
+    const read = ++packsRead.current;
+    setPacks(loadingResource(idleResource<PacksInventory>(PACKS), PACKS));
+    _fetchPacks().then(
+      (listed) => {
+        if (packsRead.current === read) setPacks(readState(PACKS, listed, listed.packs.length === 0));
+      },
+      (failure: unknown) => {
+        if (packsRead.current === read) setPacks(failedResource(idleResource<PacksInventory>(PACKS), readErrorStatus(failure)));
+      },
+    );
+  }, [_fetchPacks]);
+
+  // AD-1003f: a pack's declared components, read when its row is expanded and again on Retry.
+  const loadDetail = useCallback((name: string) => {
+    const read = ++detailRead.current;
+    setPackDetail(loadingResource(idleResource<PackDetail>(name), name));
+    _fetchPackDetail(name).then(
+      (loaded) => {
+        if (detailRead.current !== read) return;
+        // A body that names another pack is not this pack's components.
+        if (loaded.name !== name) setPackDetail(failedResource(idleResource<PackDetail>(name), 'failed'));
+        else setPackDetail(readState(name, loaded, loaded.skills.length === 0 && loaded.agents.length === 0));
+      },
+      (failure: unknown) => {
+        if (detailRead.current === read) setPackDetail(failedResource(idleResource<PackDetail>(name), readErrorStatus(failure)));
+      },
+    );
+  }, [_fetchPackDetail]);
 
   // AD-1003f: expand a valid pack to load + show its declared components.
   const togglePack = useCallback((name: string) => {
     if (expandedPack === name) {
+      detailRead.current++;
       setExpandedPack(null);
-      setPackDetail(null);
+      setPackDetail(idleResource<PackDetail>(NO_PACK));
       return;
     }
     setExpandedPack(name);
-    setPackDetail(null);
-    void _fetchPackDetail(name).then((d) => {
-      // Guard against a stale response after another row was clicked.
-      setPackDetail((prev) => (d && d.name === name ? d : prev));
-    }).catch(() => { /* honest-degrade: leave detail null (shows "no components") */ });
-  }, [expandedPack, _fetchPackDetail]);
+    loadDetail(name);
+  }, [expandedPack, loadDetail]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,14 +222,22 @@ export function ShipsLockerPanel({ deps }: Props) {
     setCatalog(null);
     setError(false);
     _fetch().then((c) => { if (alive) setCatalog(c); }).catch(() => { if (alive) setError(true); });
-    // AD-1003d: packs are an independent, honest-degrade fetch — a packs failure
-    // never blocks the catalog (the locker's primary content).
-    setPacks(null);
-    setExpandedPack(null);
-    setPackDetail(null);
-    _fetchPacks().then((p) => { if (alive) setPacks(p); }).catch(() => { if (alive) setPacks({ enabled: false, packs: [], counts: { total: 0, valid: 0, error: 0 } }); });
     return () => { alive = false; };
   }, [open, _fetch]);
+
+  // AD-1003d: packs are an independent read — a packs failure never blocks the catalog (the locker's primary content).
+  useEffect(() => {
+    if (!open) return;
+    loadPacks();
+    return () => {
+      // Closing, or reading with another reader, ends every pack read and drops what it showed.
+      packsRead.current++;
+      detailRead.current++;
+      setPacks(idleResource<PacksInventory>(PACKS));
+      setExpandedPack(null);
+      setPackDetail(idleResource<PackDetail>(NO_PACK));
+    };
+  }, [open, loadPacks]);
 
   useEffect(() => {
     if (!open) return;
@@ -166,9 +248,16 @@ export function ShipsLockerPanel({ deps }: Props) {
 
   if (!open) return null;
 
-  const sectionHeader = (label: string, n: number) => (
+  const inventory = packs.status === 'ready' || packs.status === 'empty' ? packs.data : null;
+  const packsPending = packs.status === 'idle' || packs.status === 'loading';
+  // The components state counts only for the pack it was read for.
+  const detail = expandedPack !== null && packDetail.identity === expandedPack ? packDetail : null;
+  const components = detail !== null && (detail.status === 'ready' || detail.status === 'empty') ? detail.data : null;
+
+  // A section whose count is not known shows no count.
+  const sectionHeader = (label: string, n?: number) => (
     <div style={{ fontSize: 11, color: _AMBER, letterSpacing: 1, margin: '14px 0 6px', fontWeight: 600 }}>
-      {label} ({n})
+      {n === undefined ? label : `${label} (${n})`}
     </div>
   );
 
@@ -190,6 +279,9 @@ export function ShipsLockerPanel({ deps }: Props) {
           <div style={{ fontSize: 14, color: _AMBER, letterSpacing: 1 }}>SHIP'S LOCKER</div>
           <div style={{ fontSize: 10, color: _DIM, marginTop: 2 }}>
             Ship-wide capabilities catalog — what the ship can do, and who holds what.
+          </div>
+          <div data-testid="locker-held-by-note" style={{ fontSize: 10, color: _DIM, marginTop: 2 }}>
+            Held by lists explicit grants only, as the ship could read them; access from rank and department is not listed.
           </div>
         </div>
         <button
@@ -215,7 +307,7 @@ export function ShipsLockerPanel({ deps }: Props) {
               <div key={t.id} data-testid={`locker-tool-${t.id}`} style={{ display: 'flex', gap: 10, padding: '2px 0' }}>
                 <span style={{ color: '#c8d0e0', minWidth: 160 }}>{t.name}</span>
                 <span style={{ color: '#7a8aa0', fontSize: 9, minWidth: 64 }}>{originLabel(t.origin)}</span>
-                <span style={{ color: _DIM, fontSize: 10 }}>{heldByLabel(t.held_by)}</span>
+                <span style={{ color: _DIM, fontSize: 10 }}>{heldByLabel(t.held_by, agents)}</span>
               </div>
             ))}
 
@@ -224,7 +316,7 @@ export function ShipsLockerPanel({ deps }: Props) {
               <div key={s.id} data-testid={`locker-skill-${s.id}`} style={{ display: 'flex', gap: 10, padding: '2px 0' }}>
                 <span style={{ color: '#c8d0e0', minWidth: 160 }}>{s.name}</span>
                 <span style={{ color: '#7a8aa0', fontSize: 9, minWidth: 64 }}>{s.department}</span>
-                <span style={{ color: _DIM, fontSize: 10 }}>{heldByLabel(s.held_by)}</span>
+                <span style={{ color: _DIM, fontSize: 10 }}>{heldByLabel(s.held_by, agents)}</span>
               </div>
             ))}
 
@@ -255,17 +347,19 @@ export function ShipsLockerPanel({ deps }: Props) {
             {/* AD-1003d: installed Capability Packs (cross-tool agent-plugin
                 format). Default-disabled, so the common case is the disabled
                 note; a bad pack shows as an error row (honest-degrade). */}
-            {sectionHeader('INSTALLED PACKS', packs?.counts.total ?? 0)}
-            {packs === null ? (
+            {sectionHeader('INSTALLED PACKS', inventory === null ? undefined : inventory.counts.total)}
+            {packsPending ? (
               <div data-testid="locker-packs-loading" style={{ color: '#555568', fontSize: 11 }}>Loading packs…</div>
-            ) : !packs.enabled ? (
+            ) : inventory === null ? (
+              <ResourceStatus label="Capability packs" state={packs} onRetry={loadPacks} />
+            ) : !inventory.enabled ? (
               <div data-testid="locker-packs-disabled" style={{ color: '#555568', fontSize: 11 }}>
                 Capability Packs are disabled. Enable <code style={{ color: '#7a8aa0' }}>packs.enabled</code> to load packs.
               </div>
-            ) : packs.packs.length === 0 ? (
+            ) : inventory.packs.length === 0 ? (
               <div data-testid="locker-packs-empty" style={{ color: '#555568', fontSize: 11 }}>No packs installed.</div>
             ) : (
-              packs.packs.map((p) => (
+              inventory.packs.map((p) => (
                 <div key={p.name} data-testid={`locker-pack-${p.name}`}>
                   <div style={{ display: 'flex', gap: 10, padding: '2px 0', alignItems: 'center' }}>
                     {p.ok ? (
@@ -293,20 +387,22 @@ export function ShipsLockerPanel({ deps }: Props) {
                   {/* AD-1003f: expanded component preview (read-only — listed, not loaded). */}
                   {expandedPack === p.name && (
                     <div data-testid={`locker-pack-detail-${p.name}`} style={{ paddingLeft: 16, paddingBottom: 4 }}>
-                      {packDetail === null || packDetail.name !== p.name ? (
+                      {detail === null || detail.status === 'idle' || detail.status === 'loading' ? (
                         <div style={{ color: '#555568', fontSize: 10 }}>Loading components…</div>
-                      ) : (packDetail.skills.length === 0 && packDetail.agents.length === 0) ? (
+                      ) : components === null ? (
+                        <ResourceStatus label="Pack components" state={detail} onRetry={() => loadDetail(p.name)} />
+                      ) : (components.skills.length === 0 && components.agents.length === 0) ? (
                         <div style={{ color: '#555568', fontSize: 10 }}>No declared components.</div>
                       ) : (
                         <>
-                          {packDetail.skills.length > 0 && (
+                          {components.skills.length > 0 && (
                             <div style={{ fontSize: 10, color: _DIM, padding: '1px 0' }}>
-                              <span style={{ color: '#7a8aa0' }}>skills:</span> {packDetail.skills.map((s) => s.name).join(', ')}
+                              <span style={{ color: '#7a8aa0' }}>skills:</span> {components.skills.map((s) => s.name).join(', ')}
                             </div>
                           )}
-                          {packDetail.agents.length > 0 && (
+                          {components.agents.length > 0 && (
                             <div style={{ fontSize: 10, color: _DIM, padding: '1px 0' }}>
-                              <span style={{ color: '#7a8aa0' }}>agents:</span> {packDetail.agents.map((a) => a.name).join(', ')}
+                              <span style={{ color: '#7a8aa0' }}>agents:</span> {components.agents.map((a) => a.name).join(', ')}
                             </div>
                           )}
                         </>

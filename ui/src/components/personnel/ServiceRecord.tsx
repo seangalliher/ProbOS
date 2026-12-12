@@ -14,8 +14,14 @@
  *
  * Sectioned for progressive disclosure: Identity & Role, Skills & Proficiency,
  * Qualifications (tool certs + billet qualification standing — both homes),
- * Duties & Active Assignments, Standing Orders, Experience. Each facet
- * honest-degrades to a calm empty state.
+ * Duties & Active Assignments, Standing Orders, Experience.
+ *
+ * AD-1312 S1b: the record and certification reads go through the resource
+ * model. The record, certifications and standing-orders reads each own an AbortController made in their own effect,
+ * aborted when the crew member changes or the pane closes (requestResource makes its own as well). A record the ship cannot read
+ * shows one status with Retry in place of every record-derived row; on a
+ * successful read a field the ship did not send says "Not reported" and never
+ * reads as zero or none.
  *
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
@@ -24,6 +30,11 @@ import { useState, useEffect } from 'react';
 import StandingOrders from './StandingOrders';
 import SkillManagement from './SkillManagement';
 import { CapabilityPanel } from '../profile/CapabilityPanel';
+import { ToolAccessList } from '../crew/ToolAccessList';
+import { NOT_REPORTED, reportedNumber, toolAccessFromRecord } from '../crew/crewTruth';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 
 interface Personality {
   openness?: number;
@@ -45,7 +56,7 @@ interface Assignment {
   id: string;
   title: string;
   work_type?: string;
-  status?: string;
+  status?: string | null;
   priority?: number;
 }
 
@@ -64,15 +75,16 @@ interface CognitiveSkill {
 }
 
 interface CrewRecord {
-  agent_id?: string;
-  callsign?: string;
-  display_name?: string;
-  department?: string;
-  rank?: string;
-  lifecycle_state?: string;
+  agent_id: string;
+  callsign?: string | null;
+  display_name?: string | null;
+  department?: string | null;
+  rank?: string | null;
+  lifecycle_state?: string | null;
   personality?: Personality;
-  trust?: string;
-  agency_level?: string;
+  // The ACM sends a number (acm.py: format_trust); the string the page was first written against is still accepted.
+  trust?: string | number | null;
+  agency_level?: string | null;
   skill_count?: number;
   avg_proficiency?: number;
   episode_count?: number;
@@ -105,6 +117,10 @@ interface ToolCert {
   tool?: { tool_id?: string; description?: string } | null;
 }
 
+interface CertificationsPayload {
+  certifications: ToolCert[];
+}
+
 interface RosterSummary {
   agent_id: string;
   agent_type: string;
@@ -118,6 +134,78 @@ interface RosterSummary {
 interface Props {
   agentId: string;
   summary?: RosterSummary | null;
+}
+
+// AD-1312 S1b (S1b-D10): a body is accepted only when every member the page reads has the shape the page reads, so a
+// malformed member fails the read instead of throwing while the page renders.
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isOptionalText(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isOptionalNumber(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function isOptionalListOf(value: unknown, isMember: (member: unknown) => boolean): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(isMember));
+}
+
+function isCognitiveSkill(member: unknown): boolean {
+  return isObject(member) && isString(member.name) && isString(member.description) && isString(member.skill_id);
+}
+
+function isDuty(member: unknown): boolean {
+  return isObject(member) && isString(member.duty_id) && isString(member.description) && isOptionalText(member.cron);
+}
+
+function isAssignment(member: unknown): boolean {
+  return isObject(member) && isString(member.id) && isString(member.title) && isOptionalText(member.status);
+}
+
+function isBillet(value: unknown): boolean {
+  return value === undefined || (isObject(value)
+    && (value.billet_id === undefined || isString(value.billet_id))
+    && isOptionalText(value.title)
+    && (value.qualified === undefined || typeof value.qualified === 'boolean')
+    && isOptionalListOf(value.missing_qualifications, isString));
+}
+
+export function isCrewRecord(payload: unknown): payload is CrewRecord {
+  return isObject(payload)
+    && isString(payload.agent_id)
+    && [payload.callsign, payload.display_name, payload.department, payload.rank, payload.lifecycle_state,
+      payload.agency_level].every(isOptionalText)
+    && (isOptionalText(payload.trust) || isOptionalNumber(payload.trust))
+    && [payload.skill_count, payload.avg_proficiency, payload.episode_count, payload.cognitive_skill_count,
+      payload.tool_count, payload.duty_count].every(isOptionalNumber)
+    && (payload.personality === undefined || isObject(payload.personality))
+    && isOptionalListOf(payload.cognitive_skills, isCognitiveSkill)
+    && isOptionalListOf(payload.tools, isString)
+    && isOptionalListOf(payload.duties, isDuty)
+    && isOptionalListOf(payload.active_assignments, isAssignment)
+    && isBillet(payload.billet)
+    && (payload.vision_capable === undefined || typeof payload.vision_capable === 'boolean');
+}
+
+export function isCertificationsPayload(payload: unknown): payload is CertificationsPayload {
+  return isObject(payload) && Array.isArray(payload.certifications) && payload.certifications.every(
+    (cert) => isObject(cert) && isString(cert.grant_id) && isString(cert.tool_id)
+      && isString(cert.permission) && typeof cert.is_restriction === 'boolean',
+  );
+}
+
+// A count the ship did not send is not 0.
+function reportedCount(value: unknown): string {
+  const count = reportedNumber(value);
+  return count === null ? NOT_REPORTED : String(count);
 }
 
 const BIG_FIVE: Array<[keyof Personality, string]> = [
@@ -151,64 +239,98 @@ function Bar({ value }: { value: number }) {
 }
 
 export default function ServiceRecord({ agentId, summary }: Props) {
-  const [record, setRecord] = useState<CrewRecord | null>(null);
+  const [recordState, setRecordState] = useState<ResourceState<CrewRecord>>(
+    () => loadingResource(idleResource<CrewRecord>(agentId), agentId),
+  );
+  const [certState, setCertState] = useState<ResourceState<CertificationsPayload>>(
+    () => loadingResource(idleResource<CertificationsPayload>(agentId), agentId),
+  );
+  const [recordAttempt, setRecordAttempt] = useState(0);
+  const [certAttempt, setCertAttempt] = useState(0);
   const [tiers, setTiers] = useState<OrderTier[]>([]);
-  const [certs, setCerts] = useState<ToolCert[]>([]);
-  const [loading, setLoading] = useState(false);
-  // AD-982a: local vision-capability state (synced from record/summary on load,
-  // optimistically updated on toggle). null = unknown until first load.
-  const [visionCapable, setVisionCapable] = useState<boolean | null>(null);
+  // AD-982a: local vision-capability state, optimistically updated on toggle. The seed is written only when this
+  // crew member's record read settles (an aborted read never writes) and every settle overwrites it: from the
+  // record, else the roster summary, else null. Invariant: the toggle renders only when the identity-checked record
+  // has settled and the seed belongs to this crew member, so a seed from an earlier read is never shown while a
+  // new read (another member's, a return to this one, or a Retry) is pending. null = unknown.
+  const [vision, setVision] = useState<{ agentId: string; value: boolean } | null>(null);
 
   useEffect(() => {
     if (!agentId) return;
-    let cancelled = false;
-    setLoading(true);
-    setRecord(null);
-    setTiers([]);
-    setCerts([]);
-    (async () => {
-      const safeJson = async (url: string): Promise<any | null> => {
-        try {
-          const resp = await fetch(url);
-          if (!resp.ok) return null;
-          return await resp.json();
-        } catch {
-          return null;
-        }
-      };
-      const [rec, orders, tools] = await Promise.all([
-        safeJson(`/api/crew/${agentId}/record`),
-        safeJson(`/api/crew/${agentId}/standing-orders`),
-        safeJson(`/api/crew/${agentId}/tools`),
-      ]);
-      if (cancelled) return;
-      // honest-degrade: the record endpoint can return roster-shaped or null
-      // data; only accept an object that carries an agent_id facet.
-      setRecord(rec && typeof rec === 'object' && 'agent_id' in rec ? rec : null);
-      // AD-982a: seed the vision toggle from the record (authoritative) or the
-      // roster summary fallback.
-      const vc = (rec && typeof rec === 'object' && 'vision_capable' in rec)
-        ? Boolean(rec.vision_capable)
+    const controller = new AbortController();
+    setRecordState(loadingResource(idleResource<CrewRecord>(agentId), agentId));
+    void requestResource(
+      `/api/crew/${encodeURIComponent(agentId)}/record`, idleResource<CrewRecord>(agentId), isCrewRecord,
+      () => false, controller.signal,
+    ).then((next) => {
+      // null: aborted, because the crew member changed or the pane closed.
+      if (next === null || controller.signal.aborted) return;
+      setRecordState(next);
+      // AD-982a: seed the vision toggle from the record (authoritative) or the roster summary fallback.
+      const answered = next.status === 'ready' ? next.data : null;
+      const seeded = answered !== null && 'vision_capable' in answered
+        ? Boolean(answered.vision_capable)
         : (typeof summary?.vision_capable === 'boolean' ? summary.vision_capable : null);
-      setVisionCapable(vc);
-      setTiers(Array.isArray(orders?.tiers) ? orders.tiers : []);
-      setCerts(Array.isArray(tools?.certifications) ? tools.certifications : []);
-      setLoading(false);
+      setVision(seeded === null ? null : { agentId, value: seeded });
+    });
+    return () => controller.abort();
+  }, [agentId, recordAttempt]);
+
+  useEffect(() => {
+    if (!agentId) return;
+    const controller = new AbortController();
+    setCertState(loadingResource(idleResource<CertificationsPayload>(agentId), agentId));
+    void requestResource(
+      `/api/crew/${encodeURIComponent(agentId)}/tools`, idleResource<CertificationsPayload>(agentId),
+      isCertificationsPayload, (payload) => payload.certifications.length === 0, controller.signal,
+    ).then((next) => {
+      if (next === null || controller.signal.aborted) return;
+      setCertState(next);
+    });
+    return () => controller.abort();
+  }, [agentId, certAttempt]);
+
+  // F171: the standing-orders read keeps its behaviour (an unreadable answer reads as no tiers); it is aborted with
+  // the others when the crew member changes.
+  useEffect(() => {
+    if (!agentId) return;
+    const controller = new AbortController();
+    setTiers([]);
+    (async () => {
+      try {
+        const resp = await fetch(`/api/crew/${agentId}/standing-orders`, { signal: controller.signal });
+        if (!resp.ok) return;
+        const orders = await resp.json();
+        if (!controller.signal.aborted && Array.isArray(orders?.tiers)) setTiers(orders.tiers);
+      } catch {
+        // no tiers
+      }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [agentId]);
 
-  const rec = record || {};
+  // A state for another crew member is never shown under this one while its own read is pending.
+  const record = recordState.identity === agentId
+    ? recordState
+    : loadingResource(idleResource<CrewRecord>(agentId), agentId);
+  const certs = certState.identity === agentId
+    ? certState
+    : loadingResource(idleResource<CertificationsPayload>(agentId), agentId);
+  const recordSettled = record.status !== 'idle' && record.status !== 'loading';
+  const visionCapable = recordSettled && vision !== null && vision.agentId === agentId ? vision.value : null;
+  const read = record.status === 'ready' ? record.data : null;
+  const recordReady = read !== null;
+  const rec: Partial<CrewRecord> = read ?? {};
   const callsign = rec.callsign || summary?.callsign || summary?.agent_type || agentId;
   const department = rec.department || summary?.department || null;
   const rank = rec.rank || summary?.rank || null;
   const post = rec.billet?.title || summary?.post || null;
   const personality = rec.personality || {};
-  const duties = rec.duties || [];
+  const duties = rec.duties;
   const assignments = rec.active_assignments || [];
-  const cognitiveSkills = rec.cognitive_skills || [];
+  const cognitiveSkills = rec.cognitive_skills;
+  const cognitiveHeading = 'COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT'
+    + (cognitiveSkills === undefined ? '' : ` (${rec.cognitive_skill_count ?? cognitiveSkills.length})`);
   const billet = rec.billet;
 
   const labelRow = (label: string, value: React.ReactNode) => (
@@ -220,12 +342,6 @@ export default function ServiceRecord({ agentId, summary }: Props) {
 
   return (
     <div data-testid="service-record">
-      {loading && (
-        <div style={{ fontSize: 11, color: '#666680', marginBottom: 8 }}>
-          Loading service record...
-        </div>
-      )}
-
       {/* Identity & Role */}
       <div data-testid="sr-section-identity">
         <div style={{ fontSize: 16, fontWeight: 700, color: '#f0b060', letterSpacing: 0.5 }}>
@@ -248,7 +364,11 @@ export default function ServiceRecord({ agentId, summary }: Props) {
                 data-testid="sr-vision-toggle"
                 onClick={async () => {
                   const next = !visionCapable;
-                  setVisionCapable(next);  // optimistic
+                  // The write settles only while the toggle still belongs to this crew member.
+                  const settle = (value: boolean) => setVision((current) => (
+                    current !== null && current.agentId === agentId ? { agentId, value } : current
+                  ));
+                  settle(next);  // optimistic
                   try {
                     const resp = await fetch(`/api/agent/${agentId}/vision-capability/set`, {
                       method: 'POST',
@@ -258,9 +378,9 @@ export default function ServiceRecord({ agentId, summary }: Props) {
                         reason: next ? 'Captain granted ambient vision' : 'Captain revoked ambient vision',
                       }),
                     });
-                    if (!resp.ok) setVisionCapable(!next);  // revert on failure
+                    if (!resp.ok) settle(!next);  // revert on failure
                   } catch {
-                    setVisionCapable(!next);  // revert on error
+                    settle(!next);  // revert on error
                   }
                 }}
                 style={{
@@ -294,31 +414,41 @@ export default function ServiceRecord({ agentId, summary }: Props) {
         )}
       </div>
 
+      <ResourceStatus label="Service record" state={record} onRetry={() => setRecordAttempt((n) => n + 1)} />
+
       {/* Skills & Proficiency */}
       <div data-testid="sr-section-skills">
         <div style={sectionHeader('Skills & Proficiency')}>Skills &amp; Proficiency</div>
-        {labelRow('Developmental skills', String(rec.skill_count ?? 0))}
-        {typeof rec.avg_proficiency === 'number' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
-            <span style={{ width: 130, flexShrink: 0, fontSize: 11, color: '#8888a0' }}>Avg proficiency</span>
-            <Bar value={rec.avg_proficiency} />
-          </div>
-        )}
-        <div
-          data-testid="sr-cognitive-skills-header"
-          style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}
-        >
-          COGNITIVE SKILLS ({rec.cognitive_skill_count ?? cognitiveSkills.length})
-        </div>
-        {cognitiveSkills.length === 0 ? (
-          <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>No cognitive skills.</div>
-        ) : (
-          cognitiveSkills.map(s => (
-            <div key={s.skill_id} style={{ fontSize: 11, padding: '3px 0' }}>
-              <span style={{ color: '#c8c8d4' }}>{s.name}</span>
-              <span style={{ color: '#666680' }}> — {s.description}</span>
+        {recordReady && (
+          <>
+            {labelRow('Developmental skills', reportedCount(rec.skill_count))}
+            {typeof rec.avg_proficiency === 'number' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' }}>
+                <span style={{ width: 130, flexShrink: 0, fontSize: 11, color: '#8888a0' }}>Avg proficiency</span>
+                <Bar value={rec.avg_proficiency} />
+              </div>
+            )}
+            <div
+              data-testid="sr-cognitive-skills-header"
+              style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}
+            >
+              {cognitiveHeading}
             </div>
-          ))
+            {cognitiveSkills === undefined ? (
+              <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>{NOT_REPORTED}.</div>
+            ) : cognitiveSkills.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>
+                None visible to this rank and department.
+              </div>
+            ) : (
+              cognitiveSkills.map(s => (
+                <div key={s.skill_id} style={{ fontSize: 11, padding: '3px 0' }}>
+                  <span style={{ color: '#c8c8d4' }}>{s.name}</span>
+                  <span style={{ color: '#666680' }}> — {s.description}</span>
+                </div>
+              ))
+            )}
+          </>
         )}
         <div style={{ marginTop: 12 }}>
           <SkillManagement agentId={agentId} />
@@ -329,6 +459,11 @@ export default function ServiceRecord({ agentId, summary }: Props) {
           tools + cognitive skills on this agent (bound to the AD-983b API). */}
       <div data-testid="sr-section-capabilities">
         <div style={sectionHeader('Capabilities')}>Capabilities</div>
+        {recordReady && <ToolAccessList tools={toolAccessFromRecord(rec)} />}
+        <div style={{ fontSize: 10, color: '#8888a0', lineHeight: 1.4, margin: '6px 0 4px' }}>
+          SKILLS below lists the cognitive skills enabled for this crew member by department and rank defaults or
+          explicit grants (On), and the skills explicitly restricted for this crew member (Off).
+        </div>
         <CapabilityPanel agentId={agentId} />
       </div>
 
@@ -338,70 +473,87 @@ export default function ServiceRecord({ agentId, summary }: Props) {
         <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0' }}>
           CERTIFIED TOOLS
         </div>
-        {certs.length === 0 ? (
-          <div style={{ fontSize: 11, color: '#666680' }}>No tool certifications.</div>
-        ) : (
-          certs.map(c => (
-            <div
-              key={c.grant_id}
-              data-testid={`sr-tool-cert-${c.tool_id}`}
-              style={{ fontSize: 11, padding: '2px 0', color: c.is_restriction ? '#d05050' : '#c8c8d4' }}
-            >
-              {c.tool_id} · {c.permission}{c.is_restriction ? ' (restricted)' : ''}
-            </div>
-          ))
-        )}
-        <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}>
-          BILLET QUALIFICATION STANDING
-        </div>
-        {!billet ? (
-          <div style={{ fontSize: 11, color: '#666680' }}>No billet assigned.</div>
-        ) : billet.qualified ? (
-          <div style={{ fontSize: 11, color: '#50b0a0' }} data-testid="sr-billet-qualified">
-            Fully qualified for {billet.title || billet.billet_id}.
+        <ResourceStatus
+          label="Tool certifications"
+          state={certs}
+          onRetry={() => setCertAttempt((n) => n + 1)}
+          emptyText="No tool certifications were returned."
+        />
+        {certs.status === 'ready' && certs.data !== null && certs.data.certifications.map(c => (
+          <div
+            key={c.grant_id}
+            data-testid={`sr-tool-cert-${c.tool_id}`}
+            style={{ fontSize: 11, padding: '2px 0', color: c.is_restriction ? '#d05050' : '#c8c8d4' }}
+          >
+            {c.tool_id} · {c.permission}{c.is_restriction ? ' (restricted)' : ''}
           </div>
-        ) : (
-          <div data-testid="sr-billet-missing">
-            <div style={{ fontSize: 11, color: '#d0a030' }}>
-              Missing qualifications for {billet.title || billet.billet_id}:
+        ))}
+        {recordReady && (
+          <>
+            <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}>
+              BILLET QUALIFICATION STANDING
             </div>
-            {(billet.missing_qualifications || []).map(m => (
-              <div key={m} style={{ fontSize: 11, color: '#c8c8d4', paddingLeft: 8 }}>· {m}</div>
-            ))}
-          </div>
+            {!billet ? (
+              <div style={{ fontSize: 11, color: '#666680' }}>No billet reported.</div>
+            ) : billet.qualified === true ? (
+              <div data-testid="sr-billet-qualified">
+                <div style={{ fontSize: 11, color: '#c8c8d4' }}>
+                  No failed qualification on record for {billet.title || billet.billet_id}.
+                </div>
+                <div style={{ fontSize: 11, color: '#666680' }}>
+                  Requirements never tested are not reported here.
+                </div>
+              </div>
+            ) : billet.qualified === false ? (
+              <div data-testid="sr-billet-missing">
+                <div style={{ fontSize: 11, color: '#d0a030' }}>
+                  Failed qualifications on record for {billet.title || billet.billet_id}:
+                </div>
+                {(billet.missing_qualifications || []).map(m => (
+                  <div key={m} style={{ fontSize: 11, color: '#c8c8d4', paddingLeft: 8 }}>· {m}</div>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 11, color: '#666680' }}>Qualification standing not reported.</div>
+            )}
+          </>
         )}
       </div>
 
       {/* Duties & Active Assignments */}
-      <div data-testid="sr-section-duties">
-        <div style={sectionHeader('Duties & Active Assignments')}>Duties &amp; Active Assignments</div>
-        <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0' }}>
-          STANDING DUTIES
+      {recordReady && (
+        <div data-testid="sr-section-duties">
+          <div style={sectionHeader('Duties & Active Assignments')}>Duties &amp; Active Assignments</div>
+          <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0' }}>
+            STANDING DUTIES
+          </div>
+          {duties === undefined ? (
+            <div style={{ fontSize: 11, color: '#666680' }}>Standing duties not reported.</div>
+          ) : duties.length === 0 ? (
+            <div style={{ fontSize: 11, color: '#666680' }}>No standing duties.</div>
+          ) : (
+            duties.map(d => (
+              <div key={d.duty_id} style={{ fontSize: 11, padding: '2px 0' }}>
+                <span style={{ color: '#c8c8d4' }}>{d.description}</span>
+                {d.cron && <span style={{ color: '#666680' }}> ({d.cron})</span>}
+              </div>
+            ))
+          )}
+          <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}>
+            ACTIVE ASSIGNMENTS
+          </div>
+          {assignments.length === 0 ? (
+            <div style={{ fontSize: 11, color: '#666680' }}>No open assignments reported.</div>
+          ) : (
+            assignments.map(a => (
+              <div key={a.id} style={{ fontSize: 11, padding: '2px 0' }}>
+                <span style={{ color: '#c8c8d4' }}>{a.title}</span>
+                {a.status && <span style={{ color: '#666680' }}> — {a.status}</span>}
+              </div>
+            ))
+          )}
         </div>
-        {duties.length === 0 ? (
-          <div style={{ fontSize: 11, color: '#666680' }}>No standing duties.</div>
-        ) : (
-          duties.map(d => (
-            <div key={d.duty_id} style={{ fontSize: 11, padding: '2px 0' }}>
-              <span style={{ color: '#c8c8d4' }}>{d.description}</span>
-              {d.cron && <span style={{ color: '#666680' }}> ({d.cron})</span>}
-            </div>
-          ))
-        )}
-        <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '10px 0 4px' }}>
-          ACTIVE ASSIGNMENTS
-        </div>
-        {assignments.length === 0 ? (
-          <div style={{ fontSize: 11, color: '#666680' }}>No active assignments.</div>
-        ) : (
-          assignments.map(a => (
-            <div key={a.id} style={{ fontSize: 11, padding: '2px 0' }}>
-              <span style={{ color: '#c8c8d4' }}>{a.title}</span>
-              {a.status && <span style={{ color: '#666680' }}> — {a.status}</span>}
-            </div>
-          ))
-        )}
-      </div>
+      )}
 
       {/* Standing Orders — read-only four tiers (AD-893) + governed Directives panel (AD-900/901) */}
       <div data-testid="sr-section-orders">
@@ -410,12 +562,14 @@ export default function ServiceRecord({ agentId, summary }: Props) {
       </div>
 
       {/* Experience */}
-      <div data-testid="sr-section-experience">
-        <div style={sectionHeader('Experience')}>Experience</div>
-        {labelRow('Trust', rec.trust || '\u2014')}
-        {labelRow('Earned agency', rec.agency_level || '\u2014')}
-        {labelRow('Episodes', String(rec.episode_count ?? 0))}
-      </div>
+      {recordReady && (
+        <div data-testid="sr-section-experience">
+          <div style={sectionHeader('Experience')}>Experience</div>
+          {labelRow('Trust', rec.trust || '\u2014')}
+          {labelRow('Earned agency', rec.agency_level || '\u2014')}
+          {labelRow('Episodes', reportedCount(rec.episode_count))}
+        </div>
+      )}
     </div>
   );
 }
