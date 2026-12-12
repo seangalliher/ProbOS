@@ -82,10 +82,10 @@ class KnowledgeLinter:
     async def _check_inconsistencies(self, entries: list[dict]) -> list[LintIssue]:
         """Detect contradictory keyword pairs on the same topic.
 
-        #1876 C (BF-932): each pair runs 4 regex searches per configured keyword pair (20 with the default five)
-        without an await, so a large topic held the event loop for the whole pass. One counter for the whole call gives
-        the loop a turn every ``_LINT_PAIRS_PER_YIELD`` pairs; the pairs, their order and the issues are unchanged.
-        ``entries`` and the topic groups are this call's own.
+        #1876 C (BF-932): each pair runs 4 regex searches for each keyword pair it examines (at most 20 with the
+        default five, since it stops at the first contradiction) without an await, so a large topic held the event loop
+        for the whole pass. One counter for the whole call gives the loop a turn every ``_LINT_PAIRS_PER_YIELD`` pairs;
+        the pairs, their order and the issues are unchanged. ``entries`` and the topic groups are this call's own.
         """
         by_topic: dict[str, list[dict]] = {}
         for entry in entries:
