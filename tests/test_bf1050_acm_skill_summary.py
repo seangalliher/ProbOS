@@ -7,10 +7,10 @@ the ACM a MagicMock that had both, so no crew member's record ever carried eithe
 Real here: ``SkillRegistry`` and ``AgentSkillService`` on temporary SQLite files, ``AgentCapitalService``,
 ``AgentRegistry``, the crew router (``/api/crew/{id}/record`` and ``/api/crew/roster``) driven in process through
 ``httpx.ASGITransport``, and the JSON encoding of the response. Faked: the runtime (a dataclass with the three
-attributes the route and the ACM read), the agents (three-attribute stubs, as in
-``tests/test_ad892_crew_record_api.py``) and, in the two failure tests only, a skill service that raises or that
-returns a profile without ``all_skills``. Nothing faked sits between the real profile and the number in the response,
-so a read of an attribute the real profile lacks cannot pass here.
+attributes the route and the ACM read), the agents (stubs that carry only the attributes the registry and the route
+read, as in ``tests/test_ad892_crew_record_api.py``) and, in the two failure tests only, a skill service that raises
+or that returns a profile without ``all_skills``. Nothing faked sits between the real profile and the number in the
+response, so a read of an attribute the real profile lacks cannot pass here.
 """
 
 from __future__ import annotations
