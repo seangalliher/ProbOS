@@ -1594,6 +1594,9 @@ if DIFFERS and DIED.exists():
 '''
 
 
+@pytest.mark.process_timing(
+    reason="#1876 R2-5: a real nested pytest -n 2 run, its lost worker replaced, must finish inside the 120 s timeout"
+)
 @pytest.mark.parametrize("differs", [False, True], ids=["collection-matches", "collection-differs"])
 def test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_aborts_the_run_when_refused(
     tmp_path: Path, differs: bool
