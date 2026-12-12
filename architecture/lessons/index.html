@@ -1,0 +1,3232 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/architecture/lessons/">
+      
+      
+        <link rel="prev" href="../hearing/">
+      
+      
+        <link rel="next" href="../architecture-review-2026-10-20/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Lessons - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#lessons-what-a-lesson-measures-keeps-and-lets-the-captain-delete-ad-1378-s2-and-s2b" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Lessons
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hearing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#plain-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The states
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-retention-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The retention check
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-captains-words-as-the-verdict" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's words as the verdict
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-captains-controls-during-a-lesson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's controls during a lesson
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#while-hearing-is-muted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While hearing is muted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-lesson-ends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a lesson ends
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-measured-and-what-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is measured and what is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-skill-and-its-qualification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The skill and its qualification
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The skill and its qualification">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-skill" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The skill
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-qualification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The qualification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nature: what a clean slate clears and what a successor starts with
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#recordings-and-deletion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recordings and deletion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-audio-floor-and-speech-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audio floor and speech playback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-she-is-told" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What she is told
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retention-guards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retention guards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-captains-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's controls
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Captain&#39;s controls">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-order-a-request-is-refused-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The order a request is refused in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-bodies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The bodies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-hxis-lessons-tab" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The HXI's Lessons tab
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turning-it-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning it on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-we-wrote-this-down" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why we wrote this down
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../research/memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#plain-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plain summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The loop
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The loop">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The states
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-retention-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The retention check
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-captains-words-as-the-verdict" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's words as the verdict
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-captains-controls-during-a-lesson" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's controls during a lesson
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#while-hearing-is-muted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While hearing is muted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-lesson-ends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a lesson ends
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-is-measured-and-what-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What is measured and what is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-skill-and-its-qualification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The skill and its qualification
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The skill and its qualification">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-skill" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The skill
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-qualification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The qualification
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nature: what a clean slate clears and what a successor starts with
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#recordings-and-deletion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recordings and deletion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-audio-floor-and-speech-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The audio floor and speech playback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-she-is-told" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What she is told
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retention-guards" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retention guards
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-captains-controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Captain's controls
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The Captain&#39;s controls">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The routes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-order-a-request-is-refused-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The order a request is refused in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-bodies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The bodies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-hxis-lessons-tab" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The HXI's Lessons tab
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#turning-it-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Turning it on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-this-is-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this is not
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-we-wrote-this-down" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why we wrote this down
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="lessons-what-a-lesson-measures-keeps-and-lets-the-captain-delete-ad-1378-s2-and-s2b">Lessons: what a lesson measures, keeps and lets the Captain delete (AD-1378 S2 and S2b)<a class="headerlink" href="#lessons-what-a-lesson-measures-keeps-and-lets-the-captain-delete-ad-1378-s2-and-s2b" title="Permanent link">&para;</a></h1>
+<h2 id="plain-summary">Plain summary<a class="headerlink" href="#plain-summary" title="Permanent link">&para;</a></h2>
+<p>The Captain can start a lesson for a crew member in the HXI. He chooses a short phrase, for example "Twinkle, phrase 1", and starts the lesson. A lesson is a series of rounds of four beats: he plays the phrase on his instrument and she listens; she plays the whole phrase back on her synthesizer; he plays the correction and she listens; she tries again. Each beat is one use of one of her two tools, <code>listen_to_sound</code> and <code>play_synth_phrase</code>. The crew member (Ezri, in the examples) makes those calls herself. The lesson service takes no turn for either of them: it binds each call to its beat, refuses one that is out of turn, measures the beat and writes it down.</p>
+<p><strong>What is measured.</strong> Each answer of hers is compared with the phrase he played: which of her notes were wrong, which of his notes she missed, which notes she added, and how far her starts were from his in time. Her synthesizer plays exact pitches, so these figures say how closely she reproduced what she heard. They say nothing about tone, vibrato or musicality.</p>
+<p><strong>What is kept.</strong> The lesson record, a take record for each phrase she plays, and an audio file (a WAV) for each beat that was recorded: his violin as the input heard it, and her phrase as her synthesizer rendered it. The audio files stay until the Captain deletes them. Only he can delete one, in the HXI, after a confirmation, and no tool a crew member has can. Deleting removes the audio only: the lesson record and each recording's metadata have no expiry and no deletion route. A deleted recording leaves its figures behind, with the words "removed by the Captain on" and the date.</p>
+<p><strong>When audio is recorded.</strong> Only inside a lesson the Captain started. No beat begins while he has muted her hearing, and when a beat completes its audio is committed only if hearing reads unmuted then; boot recovery after a crash can also adopt a finished file whose beat did not complete (see <strong>After a crash</strong>). A mute pauses the lesson; it does not end it. The lesson service never unmutes hearing.</p>
+<p><strong>The skill.</strong> She holds a skill named <code>violin_by_ear</code> ("Violin, by ear"). The start of a lesson gives it to her at the lowest level (FOLLOW) when she holds no record of it, and each completed round counts as one exercise of it. When a lesson closes, a qualification test grades it: three by-ear attempts in a row on "Twinkle, phrase 1", each with every note right and the onsets inside bounds, pass it, and the bridge raises the level it read by at most one level for a lesson. The one other move of her level that this feature makes, the restore (normally at a successor's first complete pass), is described in the next paragraph. The grade and the level before and after are written into the lesson record as <code>summary.qualification</code>, and the level moves in her skill record (see <a href="#the-skill-and-its-qualification">The skill and its qualification</a>).</p>
+<p><strong>What survives a reset.</strong> On a vessel that has the skill service, each complete by-ear pass also writes one line to the nature ledger, <code>skill-nature/ledger.jsonl</code> under the data directory. No reset tier clears it; of the reset options, only <code>--clean-slate</code> does, together with <code>procedures/</code>. A reset can clear her skill record and leave the ledger. When lessons are enabled, the next boot on another timeline (a new crew) gives the skill at FOLLOW, not at the level the ledger holds, to a live agent of the same slot and type who holds no record of it. A complete by-ear pass looks at the slot's latest row. While that row is of another timeline, which is normally her first pass, the pass restores the ledger's level when it is above the level the pass gives her. After a clean slate there is nothing to restore (see <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with">Nature</a>).</p>
+<p>It is off by default (<code>lessons.enabled: false</code>), and a lesson can be started only for a crew member whose role is on the <code>lessons</code>, <code>music</code> and <code>hearing</code> allowlists. The design and its decisions are in the build contract, <a href="https://github.com/seangalliher/ProbOS/blob/main/prompts/ad-1378-s2-the-lesson-loop.md"><code>prompts/ad-1378-s2-the-lesson-loop.md</code></a>. The faculties underneath are described in <a href="../expressive-output/">expressive output</a> (her phrases) and <a href="../hearing/">hearing</a> (his instrument).</p>
+<h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Module</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The state machine</td>
+<td><code>probos.skills.violin.lesson_state</code> (<code>LessonMachine</code>)</td>
+<td>Holds the order of the beats and the sentence for each state. Pure: it reads no clock, no mute and no file, and imports only the standard library.</td>
+</tr>
+<tr>
+<td>The pure helpers</td>
+<td><code>probos.skills.violin.lesson_record</code>, <code>progress</code> and <code>lesson_beats</code></td>
+<td>Render and read a lesson record (a recording is referred to by ids and figures, never a path); turn an answer into figures and compare one crew's lessons on one phrase; make the block a beat becomes. Pure functions.</td>
+</tr>
+<tr>
+<td>The service</td>
+<td><code>probos.skills.violin.lesson</code> (<code>LessonService</code>)</td>
+<td>Starts, ends and advances the one open lesson; binds her tool calls to beats; measures; writes <code>lesson.json</code> and the Ship's Records entry; removes recordings at the Captain's word; settles lessons a restart left open.</td>
+</tr>
+<tr>
+<td>The two tool hooks</td>
+<td><code>probos.tools.hearing_tool</code> (<code>listen_to_sound</code>) and <code>probos.tools.synth_phrase_tool</code> (<code>play_synth_phrase</code>), with <code>probos.tools.lesson_hook</code> and <code>probos.tools.lesson_port</code></td>
+<td>Each tool asks the service for a beat, holds the audio floor, passes the recording's path to its worker and gives the ticket back.</td>
+</tr>
+<tr>
+<td>The workers</td>
+<td><code>scripts/hearing_worker.py</code> (his violin) and <code>scripts/musichost_worker.py</code> (her phrase)</td>
+<td>Each writes its WAV itself, at the path the vessel names. Audio never crosses the pipe.</td>
+</tr>
+<tr>
+<td>The audio floor</td>
+<td><code>probos.audio.floor</code> (<code>AudioFloor</code>)</td>
+<td>One lock over her phrases, the captures and the HXI's speech playback. Standard library only.</td>
+</tr>
+<tr>
+<td>The recording store</td>
+<td><code>probos.audio.recordings</code> (<code>FilesystemRecordingStore</code>)</td>
+<td>Reserves, commits and discards recordings; lists, serves and removes them; reads and writes each <code>lesson.json</code>; reconciles at boot. Standard library only.</td>
+</tr>
+<tr>
+<td>The Captain's routes</td>
+<td><code>probos.routers.lessons</code> (<code>/api/lessons</code>) and <code>probos.routers.audio</code> (<code>/api/audio</code>)</td>
+<td>The routes in <a href="#the-captains-controls">The Captain's controls</a>.</td>
+</tr>
+<tr>
+<td>The HXI</td>
+<td><code>ui/src/components/profile/ProfileLessonsTab.tsx</code> and <code>ui/src/components/profile/lessons/</code>; the speech signal in <code>ui/src/audio/ttsPlaybackSignal.ts</code> and <code>ui/src/audio/speechHold.ts</code></td>
+<td>The Lessons tab of a crew member's profile, and the two things the HXI does about her speech.</td>
+</tr>
+<tr>
+<td>The wiring and the config</td>
+<td><code>_wire_audio_floor</code> and <code>_wire_lessons</code> in <code>probos.startup.finalize</code>; <code>LessonsConfig</code> in <code>probos.config_models.experience</code></td>
+<td>Built once at boot. <code>_wire_lessons</code> also registers the skill, its qualification and the test's mapping to the skill (each when the runtime has the parts it needs), reads the nature ledger once to commission successors, and gives the lesson service the skill's chain.</td>
+</tr>
+<tr>
+<td>The skill and the chain</td>
+<td><code>probos.skills.violin.skill</code> (<code>VIOLIN_BY_EAR</code>, <code>ViolinSkillChain</code>, <code>commission_from_nature</code>)</td>
+<td>The skill's definition; what a lesson does to it at its three moments (given when the lesson opens, exercised at each completed round, graded and moved when it closes); with a ledger, the one writer of a complete pass and the restore at a pass judged against another timeline's row (normally a successor's first); and the boot reader that commissions successors. The lesson service calls the chain through the <code>SkillHooks</code> protocol in <code>probos.skills.violin.lesson</code>.</td>
+</tr>
+<tr>
+<td>The by-ear qualification</td>
+<td><code>probos.skills.violin.qualification</code> (<code>ViolinByEarQualification</code>, <code>grade</code>, <code>LessonAtClose</code>)</td>
+<td>The harness's tier-2 test <code>violin_by_ear_twinkle_1</code>. It grades the by-ear attempts of the one closed lesson its close hands it, reads the record and changes nothing in it, and measures nothing on any other run.</td>
+</tr>
+<tr>
+<td>The nature ledger</td>
+<td><code>probos.skills.nature</code> (<code>SkillNatureLedger</code>, <code>NatureRow</code>)</td>
+<td>The append-only file <code>skill-nature/ledger.jsonl</code>: one line for each complete by-ear pass. It has no call that rewrites or deletes. Standard library only.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Where the data lives.</strong></p>
+<ul>
+<li><strong>The recordings directory</strong>, <code>&lt;data dir&gt;/lesson-recordings</code> by default (<code>lessons.recordings_dir</code>). One directory per lesson, named by the lesson's id (<code>lesson-&lt;UTC stamp&gt;-&lt;8 hex&gt;</code>), holding <code>lesson.json</code> and, for each recording, <code>&lt;recording id&gt;.wav</code> and <code>&lt;recording id&gt;.json</code> (the sidecar, format <code>probos.audio.recording</code> v1). A recording id is <code>rec-&lt;UTC stamp&gt;-&lt;8 hex&gt;</code>.</li>
+<li><strong>Ship's Records</strong>: one entry for each lesson, published through the creative output writer with the medium <code>music</code> and the skill <code>violin_by_ear</code>, under the slug <code>music-lesson-&lt;UTC stamp&gt;-&lt;8 hex&gt;</code>. Every change of the lesson rewrites the same entry.</li>
+<li><strong>Take records</strong>: S0's, one for each phrase she plays, with the fields a lesson fills in (see <a href="#the-records">The records</a>).</li>
+<li><strong>Events</strong>: <code>lesson_changed</code> and <code>lesson_recordings_removed</code>. The service is the only emitter; the routes emit nothing. The payloads hold ids, labels, states and times, never audio and never a path.</li>
+<li><strong>Her skill record</strong>, in <code>skills.db</code>: the <code>violin_by_ear</code> record (level, exercise count, how she acquired it and its assessment history). The harness keeps each graded result in its own store, <code>qualification_results.db</code>.</li>
+<li><strong>The nature ledger</strong>: <code>&lt;data dir&gt;/skill-nature/ledger.jsonl</code> (see <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with">Nature</a>).</li>
+<li><strong><code>summary.qualification</code></strong> of the lesson record: <code>name</code>, <code>passed</code>, <code>score</code>, <code>level_before</code>, <code>level_after</code>, <code>lesson_id</code>, <code>take_ids</code>, <code>timeline_id</code>, <code>at</code> and <code>error</code>. It is written only for a lesson that the qualification grades (see <a href="#the-skill-and-its-qualification">The skill and its qualification</a>).</li>
+</ul>
+<h2 id="the-loop">The loop<a class="headerlink" href="#the-loop" title="Permanent link">&para;</a></h2>
+<h3 id="one-round">One round<a class="headerlink" href="#one-round" title="Permanent link">&para;</a></h3>
+<p>A round is four beats. The beat names are the ones the records use.</p>
+<table>
+<thead>
+<tr>
+<th>Beat</th>
+<th>Who</th>
+<th>Tool</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>phrase</code></td>
+<td>the Captain plays, she listens</td>
+<td><code>listen_to_sound</code></td>
+<td>The phrase.</td>
+</tr>
+<tr>
+<td><code>attempt</code></td>
+<td>she plays</td>
+<td><code>play_synth_phrase</code></td>
+<td>Her answer to the whole phrase, measured against what she heard.</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td>the Captain plays the correction, she listens</td>
+<td><code>listen_to_sound</code></td>
+<td>The correction. Her listen result carries the comparison of her attempt with it.</td>
+</tr>
+<tr>
+<td><code>retry</code></td>
+<td>she plays</td>
+<td><code>play_synth_phrase</code></td>
+<td>Her second answer, measured against the correction.</td>
+</tr>
+</tbody>
+</table>
+<p>Before round 1 there can be a retention check (below), a fifth beat named <code>retention</code>, which belongs to no round (the records call it round 0).</p>
+<h3 id="the-states">The states<a class="headerlink" href="#the-states" title="Permanent link">&para;</a></h3>
+<p>The machine has six states. In each open state, only some calls are the next beat; any other call that reaches the machine's turn check is refused with the code <code>out_of_turn</code> and the state's sentence, and nothing is reserved or recorded for it (the refusals that come before that check are named under <strong>Another conversation, another agent</strong>). The sentences are pinned in <code>lesson_state.NEXT_SENTENCES</code> (<code>test_next_sentences_pinned</code>).</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Her next call</th>
+<th>When it completes</th>
+<th>The sentence she is given (<code>lesson.next</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>retention_check</code></td>
+<td><code>play_synth_phrase</code>: the retention beat</td>
+<td>Measured against the previous lesson's last model she heard (else its last phrase). Next state <code>awaiting_phrase</code>, round 1.</td>
+<td>"First play '<label>' from memory, as you learned it last time (the retention check). The Captain can skip it."</td>
+</tr>
+<tr>
+<td><code>awaiting_phrase</code></td>
+<td><code>listen_to_sound</code>: the phrase beat</td>
+<td>A listen that heard at least one note is the beat. Next state <code>awaiting_attempt</code>.</td>
+<td>"It's the Captain's turn to play the phrase. Listen first."</td>
+</tr>
+<tr>
+<td><code>awaiting_attempt</code></td>
+<td><code>play_synth_phrase</code>: the attempt beat</td>
+<td>Measured against the phrase she heard. Next state <code>awaiting_model</code>.</td>
+<td>"The Captain has played the phrase. Now play the whole phrase back, as you heard it."</td>
+</tr>
+<tr>
+<td><code>awaiting_model</code></td>
+<td><code>listen_to_sound</code>: the model beat</td>
+<td>The comparison of her attempt with the model goes into her listen result. Next state <code>awaiting_retry</code>.</td>
+<td>"The Captain plays the correction next. Listen first."</td>
+</tr>
+<tr>
+<td><code>awaiting_retry</code></td>
+<td><code>play_synth_phrase</code>: the retry beat</td>
+<td>Measured against the model. The round is complete. Next state <code>awaiting_phrase</code>, next round.</td>
+<td>"The Captain has played the correction. Now play the whole phrase again, with his correction."</td>
+</tr>
+<tr>
+<td><code>closed</code></td>
+<td>none</td>
+<td>A call that begins after the close is not part of any lesson. A listen that was already running when the Captain ended the lesson is not kept.</td>
+<td>"This lesson has ended, so nothing more is recorded in it."</td>
+</tr>
+</tbody>
+</table>
+<p><code>&lt;label&gt;</code> is the phrase label in single quotes; a lesson with no label says "the phrase".</p>
+<p><strong>When he repeats himself.</strong> A <code>listen_to_sound</code> in <code>awaiting_attempt</code> or <code>awaiting_retry</code> is the Captain playing the phrase or the correction again. The new capture replaces the beat; the earlier one is kept in the beat's <code>earlier</code> list, <code>repeats</code> counts them, and the earlier recording stays in the store (<code>test_he_repeats_the_phrase_and_each_earlier_capture_is_kept_in_one_flat_earlier_list</code>). The state does not change.</p>
+<p><strong>When a call fails.</strong> A listen that fails or hears nothing, and a play that fails, take no beat and do not advance the state; a pending End or expiry can still close the lesson. When the call holds a ticket that is still the lesson's when the call completes, the machine appends <code>{at, beat, status, reason, recording}</code> to the round's <code>events</code> once the move is saved (the retention check's go to <code>retention.events</code>), and the tool answers as it did before lessons, with the <code>lesson</code> block added; a call refused before it holds a ticket appends nothing, and neither does one that completes after its lesson has ended (the Captain's End, or an expiry). Where a failure sets the result's <code>error</code>, the agent sees the error alone, and the block stays in the result's <code>output</code>.</p>
+<p><strong>Another conversation, another agent.</strong> A lesson is bound to one agent and one conversation (a thread). A call from her in another conversation is refused with <code>lesson_elsewhere</code>. A second beat while one is under way is refused with <code>busy</code>. Another agent's call is not recorded, and the audio floor still applies to it; but it passes through the lesson's step, where it can close an expired lesson or record a first pause, and it is refused with <code>lesson_not_saved</code> if that cannot be saved. After the tools' own checks (S0's and S1's), a call refused for more than one reason gets the first of these: another conversation, then the mute, then a beat under way, then out of turn.</p>
+<h3 id="the-retention-check">The retention check<a class="headerlink" href="#the-retention-check" title="Permanent link">&para;</a></h3>
+<p>When this crew has an earlier lesson on the same phrase and the Captain leaves "Check retention first" on, the lesson opens in <code>retention_check</code>. She plays the phrase from memory, given only its label, and the play is measured against the last model she heard in the previous lesson, or its last phrase when no model was heard. The retention block of the record is <code>null</code> when the Captain turned the check off, <code>skipped</code> when he skipped it, and <code>not_applicable</code> with a reason when there was nothing to check. Two labels are the same phrase when their keys are the same: the label with its accents and other marks removed (NFKD) and case-folded, with its runs of letters and digits joined by <code>-</code> (so "Twinkle, phrase 1" and "twinkle phrase 1" are one phrase, and "AB" and "A-B" are two).</p>
+<h3 id="the-captains-words-as-the-verdict">The Captain's words as the verdict<a class="headerlink" href="#the-captains-words-as-the-verdict" title="Permanent link">&para;</a></h3>
+<p>The round's verdict is what the Captain says about her retry. S0's mechanism reads his next messages in the conversation from the thread store and copies up to three of them into the retry's take record, each cut at 2,000 characters and marked when it is cut, when her next take is requested in that conversation. The lesson record's <code>verdict</code> holds the take's id and a status, <code>pending</code>, <code>bound</code> or <code>none</code>, and no words; the words are in the take record. The status is refreshed from the take's own record whenever the lesson record is rewritten. A verdict that is still pending when a restart closes the lesson becomes <code>none</code>, because S0 keeps pending takes in memory only.</p>
+<h3 id="the-captains-controls-during-a-lesson">The Captain's controls during a lesson<a class="headerlink" href="#the-captains-controls-during-a-lesson" title="Permanent link">&para;</a></h3>
+<p>All three are allowed while the lesson is paused.</p>
+<ul>
+<li><strong>Next round</strong> closes the open round early (<code>completed: false</code>, <code>closed_by: "captain"</code>) and opens the next, with the state <code>awaiting_phrase</code>. During the retention check it moves on without the check.</li>
+<li><strong>Skip retention check</strong> marks the retention block <code>skipped</code> and moves to <code>awaiting_phrase</code>. With no check to skip it is refused with <code>not_allowed_now</code>.</li>
+<li><strong>End lesson</strong> closes the lesson (<code>ended_by: "captain"</code>) and its open round (<code>closed_by: "lesson_end"</code>).</li>
+</ul>
+<p>While she is listening or playing, Next round and Skip are refused with <code>beat_in_progress</code>. End during a listen closes the lesson at once, and the listen's recording is then not kept. End during a play is held back until the play completes; the lesson stays open and the answer is the lesson as it stands.</p>
+<h3 id="while-hearing-is-muted">While hearing is muted<a class="headerlink" href="#while-hearing-is-muted" title="Permanent link">&para;</a></h3>
+<p>A mute pauses the lesson. The pause is not a state: the service reads the mute from the hearing control (it never keeps a copy and never changes it), so the state, the round and the beat stay as they were.</p>
+<ul>
+<li>In the lesson's conversation a <code>play_synth_phrase</code> call is refused with <code>hearing_muted</code> and "The Captain has muted hearing, so the lesson is paused: nothing is listened to or recorded until he unmutes it. The lesson resumes where it stopped." No file is reserved.</li>
+<li>A <code>listen_to_sound</code> call that S1's own mute check refuses gets S1's <code>not_listened</code> / <code>muted</code> answer, as it does without a lesson; when her lesson is open in that conversation, the result also carries a <code>lesson</code> block from a fresh reading of the mute: it says the lesson is paused or, if he has unmuted since, gives the next sentence. A mute that the lesson service sees first, when the beat begins, is refused with <code>hearing_muted</code> instead, with the same keys and no <code>lesson</code> block. The listener is not called in either case.</li>
+<li>A mute during a listen kills the listen and the capture is discarded. The beat is not taken, the round's <code>events</code> gains an entry with the status <code>muted_while_listening</code> (on the conditions under <strong>When a call fails</strong>), and, while the lesson is still open, the same beat can be retried after he unmutes it. A mute during a play does not stop it: the recording is discarded if hearing reads muted when the play completes, and may be kept if it reads unmuted again by then.</li>
+<li>The record's <code>pauses</code> holds one entry, <code>{seen_at, beat, seen_by}</code>, for the first time a call saw each mute. An unmute that a call saw makes the next mute a new entry. The exact times of a mute are in S1's <code>hearing_mute_changed</code> events.</li>
+<li><strong>Start is refused while she is muted</strong>: the route answers 409 <code>hearing_muted</code> with "Hearing is muted for <callsign>. Unmute it in the HXI to start a lesson; the lesson service never unmutes it." (<code>test_start_refused_while_muted_and_never_unmutes</code>). Nothing is written for that start, and when the mute is already on at the first check nothing is read either.</li>
+<li>The Captain's controls and the idle and maximum limits keep working while paused.</li>
+</ul>
+<h3 id="how-a-lesson-ends">How a lesson ends<a class="headerlink" href="#how-a-lesson-ends" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th><code>ended_by</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>captain</code></td>
+<td>He pressed End lesson.</td>
+</tr>
+<tr>
+<td><code>expired</code></td>
+<td>The idle or the maximum limit ran out.</td>
+</tr>
+<tr>
+<td><code>restart</code></td>
+<td>The vessel stopped with the lesson open, and the next boot closed it.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Idle.</strong> <code>lessons.idle_minutes</code> (default 20) after the last beat began or completed, a failed completion included. The start counts as the first beat, and the Captain's controls are not activity.</li>
+<li><strong>Maximum.</strong> <code>lessons.max_minutes</code> (default 90) after the start.</li>
+<li>Neither limit runs on a timer. Each is checked when the lesson is next touched: a tool call, a route call or a status read. An expired lesson closes at the moment it ran out, so its <code>ended_at</code> is that moment and not the time of the check (a play that is let finish is the exception, below).</li>
+<li>A play that began no more than <code>idle_minutes</code> ago is let finish, and the lesson closes when it completes, so its <code>ended_at</code> is that completion's time. A listen is left to end on its own and the lesson closes at once. A beat that began more than <code>idle_minutes</code> ago is treated as abandoned and ignored.</li>
+<li>Nothing is written at shutdown. The next boot's reconcile closes any lesson record still <code>open</code> as <code>restart</code>; its <code>ended_at</code> stays null, because no time is made up.</li>
+</ul>
+<h2 id="what-is-measured-and-what-is-not">What is measured and what is not<a class="headerlink" href="#what-is-measured-and-what-is-not" title="Permanent link">&para;</a></h2>
+<p><strong>What a beat is compared with.</strong> Each answer is compared with the phrase it answers: the attempt with the phrase she heard, the retry with the model, and the retention play with the previous lesson's last model (else its last phrase). The comparison is S1's, <code>probos.audio.hearing.compare</code>. It first shifts her phrase so that its first onset sits on his first onset, then aligns her notes with his in order, so each note matches at most one note on the other side, and only within 0.25 s of his onset (<code>ONSET_WINDOW_S</code>) after that shift; the onset errors it reports are measured after the shift. The notes of his that have no partner are <code>missed</code> and the notes of hers that have none are <code>extra</code>; the rest are <code>matched</code>. It compares the note events she chose, not the audio her synthesizer made.</p>
+<p><strong>The figures of one answer</strong> (<code>progress.lesson_stats</code>; the same object goes into the lesson record and the take record, as the <code>measured</code> block's <code>stats</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Figure</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wrong_notes</code></td>
+<td>Matched notes whose pitch is not the pitch he played.</td>
+</tr>
+<tr>
+<td><code>missed</code>, <code>extra</code></td>
+<td>Notes of his with no partner, and notes of hers with no partner.</td>
+</tr>
+<tr>
+<td><code>note_errors</code></td>
+<td><code>wrong_notes + missed + extra</code>. This is the headline measure.</td>
+</tr>
+<tr>
+<td><code>note_accuracy</code></td>
+<td><code>(n_model - wrong_notes - missed) / n_model</code>.</td>
+</tr>
+<tr>
+<td><code>median_abs_onset_ms</code>, <code>max_abs_onset_ms</code></td>
+<td>The median and the largest absolute onset error, as S1's comparison summarises them.</td>
+</tr>
+<tr>
+<td><code>tempo_ratio</code></td>
+<td>The span from her first to her last matched onset, over his.</td>
+</tr>
+<tr>
+<td><code>median_abs_ioi_error_pct</code></td>
+<td>A rhythm figure that ignores a steady change of tempo: each phrase's gaps between successive matched onsets are divided by that phrase's own mean gap, and the median absolute difference is given in percent.</td>
+</tr>
+<tr>
+<td><code>median_abs_cents_incl_captain_intonation</code></td>
+<td>S1's median cents figure. Its name says what it includes.</td>
+</tr>
+</tbody>
+</table>
+<p>With no notes in the model every figure is null. A <code>measured</code> block also says what it was measured against and carries the note: "Her notes are exact pitches. A cents figure on a right note is the Captain's intonation, not her error." A cents figure never makes a note wrong.</p>
+<p><strong>Progress across lessons</strong> (<code>progress.progress</code>, per agent, per phrase, per crew timeline). One row for each lesson, oldest first: the local date, the <code>first_attempt</code> figures, the <code>retention</code> figures, <code>rounds_completed</code>, <code>clean_retries</code> (retries with no note errors) and <code>stasis_before</code>. The <code>direction</code> of three series is given as one word, <code>note_errors</code>, <code>median_abs_onset_ms</code> and <code>retention_note_errors</code>:</p>
+<ul>
+<li><code>fell</code> or <code>rose</code>: the last value is lower or higher than the first.</li>
+<li><code>unchanged</code>: equal, or for onsets within <code>ONSET_SAME_MS</code> (25 ms, S1's onset error on a re-bowed attack).</li>
+<li><code>insufficient</code>: fewer than two values.</li>
+</ul>
+<p>The word compares the first value of the series with the last. It is not a fit and not a trend, and the answer says so in a sentence that is pinned in <code>progress.CAVEAT</code> (<code>test_caveat_pinned</code>): "Each row is one lesson. With three lessons this is a direction, not a trend; the figures are as measured, not adjusted." Nothing is stored: progress is computed from the lesson records each time it is asked for.</p>
+<p><strong>Why the figures are first-attempt figures.</strong> A lesson's progress figure is its round 1 attempt (<code>test_progress_uses_first_attempt</code>): her answer before any correction, though he may have played the phrase more than once first. Later attempts may follow a correction, and retries follow the model. Both stay in the record, and retries are counted in <code>clean_retries</code>, but neither makes the direction words. The retention check is the second series, from the second lesson on.</p>
+<p><strong>What the numbers do not mean.</strong> They are counts of notes and timings. They do not measure tone, vibrato, dynamics or musicality, and a right note's cents figure is his intonation, not hers. Three lessons give a direction, not a trend. A figure is not adjusted for anything, including a stasis between lessons (<code>stasis_before</code> says that one lies between).</p>
+<p><strong>Honest labels.</strong> The labels never call her synthesizer a violin (<code>test_labels_pinned</code> pins the label constants and the HXI's fixture). The recordings a beat commits carry the label "The Captain's violin" or "<callsign>, playing a synthesizer voice"; one adopted after a crash has no label of its own and is listed as "A lesson recording (its beat did not complete)"; the lesson's heading, in the Ship's Records entry and in the HXI, is "<callsign>, playing a synthesizer voice: lesson <date>, <phrase label>".</p>
+<h2 id="the-records">The records<a class="headerlink" href="#the-records" title="Permanent link">&para;</a></h2>
+<p><strong><code>lesson.json</code></strong> is the lesson's record and its authority. It is written to <code>&lt;recordings directory&gt;/&lt;lesson id&gt;/lesson.json</code> (a temporary file, a sync, then a rename) before the Ship's Records entry is rewritten, so the history survives whatever happens to the entry. It holds the format <code>probos.music.lesson</code> v1; the lesson, agent and conversation ids, the callsign and the agent type; <code>phrase_key</code> and <code>phrase_label</code>; <code>started_at</code>, <code>ended_at</code>, <code>status</code>, <code>ended_by</code> and <code>state</code>; <code>timeline_id</code>; <code>pauses</code>; <code>tts_signal</code>; <code>start_check</code>; <code>retention</code>; <code>rounds</code>; and a <code>summary</code> (<code>rounds_completed</code>, <code>first_attempt</code> (the earliest round's measured attempt, not always round 1's), and <code>best_retry</code>: the retry with the fewest note errors, then the smallest median onset error); a lesson that the qualification grades also gets <code>qualification</code> in its <code>summary</code>, written after the close (see <a href="#the-skill-and-its-qualification">The skill and its qualification</a>). Each round holds its beats (what was heard or played, its measurement and its recording), its <code>events</code> and its <code>verdict</code>.</p>
+<p><strong>A recording reference never holds the path of an audio file.</strong> A recording enters a record only as a reference: its id, kind, seconds, sha256, status and removal fields. When the worker's write error is kept as the reason a recording was not kept, every path its four patterns recognise is replaced with <code>&lt;path&gt;</code> and the text is cut to 300 characters. A lesson record that cannot be read (not JSON, a wrong format or version, a required field missing) is left out of lists and progress, named in <code>unreadable</code>, and never changed.</p>
+<p><strong>The Ship's Records entry</strong> is rendered from the same state and published after <code>lesson.json</code>. It has the heading, a line that says it is a lesson record of the crew of a timeline, "a record, not a memory", a table of rounds and one fenced <code>json</code> block, which is the same object as <code>lesson.json</code> for a record the service wrote. If the entry cannot be published, <code>lesson.json</code> stays written and the entry stays as it was.</p>
+<p><strong>The take record</strong> is S0's. Inside a lesson its <code>round</code> is <code>{lesson_id, round, beat}</code> (the retention check is round 0, beat <code>retention</code>), its <code>session</code> is the lesson id, and its <code>measured</code> and <code>recording</code> hold the same blocks the lesson record holds. Outside a lesson those four fields are null.</p>
+<p><strong><code>timeline_id</code> and earlier crews.</strong> Every lesson record carries <code>timeline_id</code>, the vessel's instance id when the lesson started, and so does every sidecar a normal commit writes (one adopted after a crash has no timeline, agent or label). An empty or missing id, or "unknown", is stored as null, with a WARNING, and the lesson is "crew not attributed". A lesson whose <code>timeline_id</code> differs from the current one, or is null, is an earlier crew's: the routes label it <code>earlier</code> or <code>not_attributed</code>, and the HXI lists it, among the newest 100 lessons the tab lists, under "Earlier crews' lessons (records, not her memories)". Progress and the retention check measure only the current timeline's lessons (the start check also reads earlier crews' records for its findings), and an earlier crew's lessons are never joined to this crew's series (<code>test_progress_never_mixes_timelines</code>).</p>
+<p><strong>The start check</strong> is computed before anything is opened. It reads the lesson records and the store and reports: records that could not be read; recordings a record names whose sidecar is missing, or whose audio file is missing without the Captain's removal, or whose byte count differs from the sidecar's; the previous lesson of this crew on the phrase and whether it has anything to measure retention against; how many earlier crews' lessons there are on the phrase; whether the vessel woke from a stasis (<code>stasis_s_at_boot</code> above zero) and the previous lesson began before this boot (<code>stasis_before</code>); and what the boot reconcile settled. It repairs nothing, adopts nothing and blocks nothing: the lesson starts, <code>start_check</code> in the record carries <code>ok</code> and <code>findings</code>, one log line says so (a WARNING when there is a finding), and the HXI shows the findings.</p>
+<h2 id="the-skill-and-its-qualification">The skill and its qualification<a class="headerlink" href="#the-skill-and-its-qualification" title="Permanent link">&para;</a></h2>
+<h3 id="the-skill">The skill<a class="headerlink" href="#the-skill" title="Permanent link">&para;</a></h3>
+<p><code>VIOLIN_BY_EAR</code> is the skill's definition: the id <code>violin_by_ear</code>, the name "Violin, by ear", the category acquired, the domain <code>*</code> and a <code>decay_rate_days</code> of 90 (<code>test_definition_acquired_with_deliberate_decay</code>). <code>_wire_lessons</code> registers it on every start when the runtime has a skill registry; registering it again leaves one definition (<code>test_registration_runs_on_every_start_without_duplicates</code>), and a registration that fails is one WARNING that does not stop lessons from wiring (<code>test_a_registration_that_fails_is_one_warning_and_lessons_still_wire</code>).</p>
+<p>The lesson service calls the skill's chain at three moments, each after the change it follows has been written (<code>test_the_chain_runs_after_the_close_is_written_and_announced</code>):</p>
+<ul>
+<li><strong>When a lesson opens</strong> (<code>opened</code>): when she holds no record of the skill, she is given it at FOLLOW, with the source <code>mentoring</code>. When she holds one, nothing is acquired, because acquiring it would reset its level and its exercises (<code>test_first_lesson_acquires_by_mentoring_once</code>). A failure is one WARNING, and the next lesson start tries again (<code>test_chain_opened_that_fails_is_one_warning_and_the_next_start_tries_again</code>).</li>
+<li><strong>When a round completes</strong> (<code>round_completed</code>): one exercise is recorded for each round the change completed, which counts it and sets the time the framework's decay reads (<code>record_exercise</code> in <code>skill_framework.py</code>). A round the Captain closes early with Next round is not completed and records none (<code>test_round_records_exercise</code>, which counts the exercises). When she holds no record, none is recorded. A failure is one WARNING and is not retried (<code>test_chain_round_completed_that_fails_is_one_warning_and_not_retried</code>).</li>
+<li><strong>When the lesson closes</strong> (<code>closed</code>): the lesson is graded and the bridge moves her level, as below. The Captain's End, an expiry and a close that a completing play held back all do this (<code>test_lesson_close_advances_through_the_bridge</code>, <code>test_an_expiry_close_qualifies</code>, <code>test_a_held_back_close_exercises_then_qualifies_once</code>). A close that could not be written runs nothing, and the next End is the lesson's one close (<code>test_a_close_that_is_not_written_runs_no_chain</code>).</li>
+</ul>
+<p>The framework's <code>check_decay</code> can lower an idle level above FOLLOW by one level for each 90 idle days (<code>test_definition_acquired_with_deliberate_decay</code>). Nothing in this feature calls it, and no other caller of it is in <code>src</code>.</p>
+<h3 id="the-qualification">The qualification<a class="headerlink" href="#the-qualification" title="Permanent link">&para;</a></h3>
+<p><strong>What it grades.</strong> The by-ear attempts of one lesson: for each round, the <code>attempt</code> she made after hearing his phrase and before any correction. It never reads a retry, the comparison with the model or the retention play (<code>test_qualification_measures_by_ear_attempts_only</code>).</p>
+<p><strong>What counts as an attempt.</strong> An attempt counts when it was measured against his phrase of that round of that lesson, names a take, has <code>note_errors</code> equal to the whole number 0, and has <code>median_abs_onset_ms</code> between 0 and 60 and <code>max_abs_onset_ms</code> between 0 and 120. A figure that is not a plain number (a bool, text, a missing value, NaN or infinity) never counts (<code>test_figures_that_are_not_plain_numbers_never_pass</code>), a figure on a bound counts and one millisecond over does not (<code>test_a_figure_on_a_bound_passes</code>, <code>test_a_figure_one_millisecond_over_a_bound_does_not_pass</code>). A round number that appears twice is counted once (<code>test_a_round_number_that_comes_twice_counts_once_and_the_items_of_a_round_are_read_in_round_order</code>).</p>
+<p><strong>What passes.</strong> Three attempts in a row that count (<code>RUN_NEEDED</code>). The run is read over the rounds that hold an attempt: an attempt that does not count ends the run before it, and a round with no attempt is not in the list and does not end one (<code>_runs</code>). The score is the longest run, to a most of three, over three, so a pass scores 1.0 (<code>test_qualification_needs_three_consecutive</code>), and the test's threshold is 1.0 (<code>test_the_phrase_and_the_field_names_are_the_producers</code>).</p>
+<p><strong>Which lessons it grades.</strong> The label rule: only a lesson whose phrase key is <code>twinkle-phrase-1</code>, the key of the label "Twinkle, phrase 1" by the key rule under <strong>The retention check</strong> (<code>QUALIFYING_PHRASE_KEY</code>, <code>test_the_phrase_and_the_field_names_are_the_producers</code>). Only a closed lesson of this agent that names its lesson, was not ended by a restart, and has the same <code>timeline_id</code> as the vessel's current timeline when it closes; a lesson with no timeline is no crew's and is never graded (<code>test_qualification_reads_current_timeline_only</code>, <code>test_another_phrase_another_agent_a_restart_close_or_no_attempt_is_not_graded</code>). A lesson with no attempt is not graded either. For a lesson that is not graded the hook answers nothing: no <code>summary.qualification</code> is written, the harness stores no result and her skill record is unchanged (<code>test_a_lesson_on_another_phrase_writes_no_qualification</code>).</p>
+<p><strong>A restart-ended lesson</strong> is never graded. The boot's reconcile closes it as <code>restart</code> and runs no hook for it (<code>test_a_restart_close_is_never_qualified</code>), and shutdown closes no lesson.</p>
+<p><strong>How far it moves her level.</strong> The bridge advances the skill by one level when the test passed, and by no more than one level for one lesson, whatever the score (<code>test_chain_closed_advances_one_level_through_the_real_bridge</code>). A failed grade moves nothing (<code>test_chain_closed_failed_advances_nothing_and_says_so</code>). A pass at the top level (SHAPE) moves nothing, and a pass for an agent who holds no record of the skill moves nothing and creates no record (<code>test_chain_pass_at_shape_or_without_a_record_says_so</code>). The bridge adds one level to the level it read, and only when the test passed (<code>process_qualification</code> in <code>qual_skill_bridge.py</code>). The other move this feature makes is the restore at a pass judged against another timeline's row, which can lift her by more than one level, to the level the ledger holds (see <strong>The restore</strong>, below). Neither chooses a level below the one it read: the bridge adds one, and the restore applies a row's level only when it is above the level the bridge gave her. Each is a read followed by a write with no condition (<code>update_proficiency</code> has no compare-and-set), so a level that someone else sets between the read and the write, for example the Captain's skill route (<code>crew_update_skill</code>, which sets any level), is overwritten by it. Idle decay (above) can also lower a level.</p>
+<p><strong>What is written.</strong> When the lesson is graded, the closed record is rewritten once more with <code>summary.qualification</code> (no <code>lesson_changed</code> event follows), and the Ship's Records entry carries the same JSON (<code>test_pass_writes_lineage_summary</code>). The keys are <code>name</code>, <code>passed</code>, <code>score</code>, <code>level_before</code>, <code>level_after</code>, <code>lesson_id</code>, <code>take_ids</code>, <code>timeline_id</code>, <code>at</code> and <code>error</code>. <code>level_before</code> is her level before the bridge ran, and is null when she holds no record or the read failed. <code>level_after</code> is the bridge's level, or <code>level_before</code> when it moved nothing, or the restored level (<code>test_chain_a_failed_level_read_leaves_level_before_none_while_the_real_bridge_still_advances</code>). <code>at</code> is the record's <code>ended_at</code>. The harness stores the result in its own store, with ids and figures and never a note, a recording or a path (<code>test_details_carry_ids_and_figures_only</code>).</p>
+<p><strong>The error codes.</strong> <code>error</code> is null or one fixed code, never an exception's text: <code>not_run</code> (the harness raised, so there is no score), <code>skill_not_updated</code> (the bridge raised, or, with the ledger, her level could not be restored) or <code>not_graded</code> (the test measured nothing) (<code>test_chain_degrades_with_a_fixed_code_when_a_part_raises</code>).</p>
+<p><strong>When a step fails.</strong> A hook that fails is one ERROR that names the lesson and the hook. The move that was written stands, and the hooks after it still run (<code>test_a_raising_hook_never_undoes_the_move</code>, <code>test_a_failed_exercise_does_not_keep_the_close_it_comes_with_from_qualifying</code>). A rewrite of <code>summary.qualification</code> that cannot be written is one ERROR; the close stands as it was written, without the key (<code>test_a_rewrite_that_cannot_be_written_is_one_error_and_the_move_stands</code>), and any change of her level that was already made stands. The ledger's row is written inside <code>closed</code>, before that rewrite. A caller that is cancelled while the close runs does not stop it (<code>test_a_cancelled_end_still_qualifies_once</code>). The one exception is a close whose own task is cancelled, which stops at the await it is in; nothing runs the hooks again for it (<code>test_a_cancelled_commit_task_is_never_retried</code>). Without a skill service the lesson service is given no chain and writes what it wrote before (<code>test_without_skills_the_service_writes_exactly_what_it_wrote</code>, <code>test_wiring_gives_the_service_its_chain_only_with_the_skill_service</code>). A chain without the harness or the bridge grades nothing at the close (<code>test_chain_closed_grades_nothing_without_a_harness_a_bridge_or_a_gradable_lesson</code>); it still gives her the skill and counts her rounds, because <code>opened</code> and <code>round_completed</code> use only the skill service.</p>
+<p><strong>Other runs of the test.</strong> Registering the test also puts it where the harness runs its registered tests: the drift detector's tier runs (<code>run_tier</code>) and <code>/qualify</code> (<code>run_all</code>). Those runs carry no lesson, so the test answers inconclusive with a fixed error: no baseline is captured from it, drift statistics leave it out (the exclusion is in <code>drift_detector.py</code>, BF-711), and no level moves (<code>test_an_off_close_run_is_inconclusive_sets_no_baseline_and_advances_nothing</code>, which runs the harness and does not run a drift analysis).</p>
+<h2 id="nature-what-a-clean-slate-clears-and-what-a-successor-starts-with">Nature: what a clean slate clears and what a successor starts with<a class="headerlink" href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with" title="Permanent link">&para;</a></h2>
+<p><strong>The ledger.</strong> <code>&lt;data dir&gt;/skill-nature/ledger.jsonl</code> holds one JSON line for each complete by-ear pass, in the format <code>probos.skill.nature</code> v1. The module has no call that rewrites, truncates, replaces, renames or deletes (<code>test_ledger_module_has_no_rewrite_path</code>), and a torn last line is ended by the next append's newline and never repaired (<code>test_torn_last_line_reported_not_rewritten</code>).</p>
+<p>A row holds <code>row_id</code> (<code>nat-&lt;UTC stamp&gt;-&lt;8 hex&gt;</code>), <code>kind</code> (<code>proven</code> or <code>requalified</code>), <code>skill_id</code>, <code>agent_type</code>, <code>slot_id</code> (her agent id), <code>proficiency</code> (the level, 1 to 7), <code>proven</code> (<code>agent_id</code>, <code>callsign</code>, <code>timeline_id</code>, <code>qualification</code>, <code>score</code>, <code>lesson_id</code>, <code>take_ids</code> and <code>at</code>), <code>model</code> and <code>supersedes</code> (the id of the slot's previous row, or null). It holds no note, no recording and no word of hers. The writer sets <code>model</code> to null in every row (<code>test_row_written_only_on_a_complete_pass</code>).</p>
+<p><strong>What writes a row.</strong> The skill's chain, at a close, after the bridge has been asked, and only for a complete pass: the harness reported a pass, <code>error</code> is null and <code>level_after</code> is a level. For anything else the writer returns before it reads the ledger (<code>_record_proven</code>), writes no row and creates no directory (<code>test_row_written_only_on_a_complete_pass</code>). The row is <code>requalified</code> when the slot's latest row is of another timeline, and <code>proven</code> otherwise; it supersedes that latest row, or nothing when there is none (<code>test_second_pass_in_the_same_timeline_writes_proven_superseding_the_first</code> pins a second pass in one timeline).</p>
+<p><strong>Reading.</strong> A line that is not a valid row (not UTF-8, not JSON, not a v1 row, or too long) is skipped and counted. One WARNING per read gives the counts and at most ten line numbers, and never a line's content (<code>test_malformed_rows_are_reported_and_skipped</code>). A read raises <code>OSError</code> for a link, a junction, a node of the wrong kind or a failed read. A link, a junction or a node of the wrong kind at the directory or the file is refused with an error and never followed. The rule is the reset's own, carried in the module as a copy, and <code>test_ledger_link_rule_matches_the_resets</code> holds the two equal.</p>
+<p><strong><code>--clean-slate</code>.</strong> With a reset of tier 2 or 3, <code>probos reset --clean-slate</code> clears <code>procedures/</code> and then <code>skill-nature/</code>. Beyond what the chosen tier already clears, it clears those two directories and nothing else (<code>_clear_nature</code> iterates <code>_NATURE_DIRS</code>; <code>test_a_clean_slate_touches_nothing_but_nature</code> compares the data directory after removing the tier's own deletions). It is refused with <code>--soft</code> and when the Ship's Archive is disabled. The clearance is recorded in the Ship's Archive first, and when that marker cannot be written neither directory is deleted (<code>test_clean_slate_clears_skill_nature_after_marker</code>). A deletion that fails part-way is reported and the same command finishes it (<code>test_an_interrupted_skill_nature_clear_is_finished_by_running_it_again</code>). A link, a junction or a file at either name is refused before anything is recorded or deleted (<code>test_clean_slate_refuses_link_or_file_at_skill_nature</code>). The confirmation and the dry run say that a successor will not inherit the proven skills, and a reset without the flag says they are kept (<code>test_the_confirmation_and_dry_run_state_the_proven_skill_loss</code>). No reset tier names <code>skill-nature/</code> (<code>test_no_reset_tier_names_skill_nature</code>).</p>
+<p><strong>Commissioning at boot.</strong> <code>_wire_lessons</code> runs <code>commission_from_nature</code> once, after the registration and before the recording store is built. It runs only when lessons are enabled, the runtime has what lessons need and it has the skill service. For each slot's latest <code>violin_by_ear</code> row, in slot order, it gives the skill at FOLLOW, with the source <code>commissioning</code>, and logs one INFO line for the Captain that says which row holds what level. It skips a slot when the row is of the current timeline, when the live agent of that slot is not of the row's <code>agent_type</code>, when her profile cannot be read, and when she already holds a record of the skill (<code>test_successor_is_commissioned_at_follow</code>, <code>test_same_timeline_never_inherits</code>, <code>test_commission_needs_the_live_agent_of_the_rows_type</code>, <code>test_existing_record_never_overwritten</code>). A failure for one slot is logged and the next slot is still commissioned (<code>test_one_slots_failure_does_not_keep_the_next_slot_from_being_commissioned</code>). A vessel whose instance id cannot be read commissions nobody (<code>test_a_vessel_with_no_readable_timeline_commissions_nobody</code>).</p>
+<p><strong>The restore.</strong> Each complete pass looks at the slot's latest row (<code>_record_proven</code>). While that row is of another timeline the pass is a requalification: when the row's level is above the level the bridge gave her, one <code>update_proficiency</code> sets her to the row's level and <code>level_after</code> in the summary is that level (<code>test_successor_first_pass_restores_proven_level_and_supersedes</code>), and the row written is <code>requalified</code>. When the row's level is not above hers nothing is restored and the row is still <code>requalified</code> (<code>test_successor_who_outgrew_keeps_her_level</code>). The restore chooses no level below the one the bridge gave her (see <strong>How far it moves her level</strong> for the write it makes), and it can lift her by more than one level in one lesson, which the bridge cannot do. That is normally her first complete pass. What a failed step leaves, for the pass it fails in: a ledger read that fails is one WARNING, no restore and no row (<code>test_an_unreadable_ledger_degrades</code> also pins the restore at the next pass); a restore that raises or finds no record sets <code>error</code> to <code>skill_not_updated</code>, is one ERROR and writes no row (<code>test_a_failed_restore_writes_no_row_and_says_so</code>); an append that fails is one ERROR, and any restore that pass made stands (<code>test_a_ledger_that_cannot_append_still_returns_the_summary_and_the_advancement</code>). The append writes and flushes before it syncs, so a failure at the sync may leave that pass's row in the file.</p>
+<p><strong>The same timeline never inherits.</strong> A slot whose latest row is of the current timeline is not commissioned, and a pass in that timeline restores nothing: the row is <code>proven</code> (<code>test_same_timeline_never_inherits</code>). After a <code>--clean-slate</code> there is no row, so nothing is commissioned or restored, and her next complete pass writes a <code>proven</code> row that supersedes nothing (<code>test_after_a_clean_slate_nothing_is_inherited</code>).</p>
+<p><strong>Nothing the tests search says where a level came from.</strong> <code>test_inherited_level_not_announced_to_agent</code> and <code>test_e2e_restart_across_timelines</code> run a successor through the lesson whose close restores her level, then search these places for the words <code>nature</code>, <code>inherit</code>, <code>requalif</code> and <code>predecessor</code>, and for the id of the predecessor's row: the answer to the start of the lesson, <code>lesson.json</code>, her Ship's Records entry, what her tool calls were answered and her whole skill record. The first test also searches the answer to the End, the ids of every row in the ledger and the earlier crew's timeline id. They find none of these. Her skill record does name the acquisition source <code>commissioning</code> (the source the framework gives the skills she is born with, <code>commission_agent</code>) and holds the restore as a <code>qualification</code> entry; none of the searched words is in it. The tests do not search her prompt or the offer notes.</p>
+<p><strong>No model reader in the nature chain.</strong> The nature chain reads no record of which model her runs used, so the writer records none (<code>model</code> is null) and a model is no reason to keep a level: every inheritance re-qualifies, from FOLLOW (<code>test_null_model_requalifies</code>). For a single-pass call the cognitive journal records <code>answered_model_name(response)</code> (the answering model the provider reported, else the id that was sent, else <code>unknown</code>), and <code>unknown</code> for a decision-cache hit, a procedural replay and an agentic turn (<code>cognitive_agent.py</code>); which records would count as the model she ran on in a lesson is a later design.</p>
+<p><strong>When the ledger cannot be read or written.</strong> It does not stop lessons from wiring or a lesson from closing (<code>test_an_unreadable_ledger_degrades</code>):</p>
+<ul>
+<li>At boot, a ledger that cannot be read is one WARNING, nothing is commissioned and lessons still wire.</li>
+<li>At a close, a ledger that cannot be read is one WARNING, and the pass restores nothing and writes no row; her summary stands with the bridge's level.</li>
+<li>A restore that raises, or that finds no record, sets <code>error</code> to <code>skill_not_updated</code> and writes no row (<code>test_a_failed_restore_writes_no_row_and_says_so</code>).</li>
+<li>A row that cannot be written, because the ledger raises or refuses it, is one ERROR, and the level she holds and the summary stand (<code>test_a_ledger_that_cannot_append_still_returns_the_summary_and_the_advancement</code>). A write that fails at its sync may have left the row in the file, and the writer does not retry it.</li>
+</ul>
+<h2 id="recordings-and-deletion">Recordings and deletion<a class="headerlink" href="#recordings-and-deletion" title="Permanent link">&para;</a></h2>
+<p><strong>What is kept.</strong> For each beat that was recorded, one WAV (24-bit PCM) and its sidecar.</p>
+<ul>
+<li>His violin (<code>kind: captain_instrument</code>): the one channel the profile names, at the capture rate. The hearing worker writes it after the analysis has succeeded and before it sends its reply.</li>
+<li>Her phrase (<code>kind: agent_synth</code>): the stereo buffer the music host rendered, which includes the click, at the host's sample rate. A cancellation that comes late can leave a finished file, which the service then discards.</li>
+<li>The WAV holds the rendered buffer only. In WASAPI shared mode (the default of <code>host.example.json</code>) the browser's spoken voice can share the output with the phrase, and the WAV does not include it.</li>
+</ul>
+<p>Each worker writes to <code>&lt;path&gt;.part</code> and renames it, so the named file is whole or absent. A failed write is reported as <code>{"error": "write_failed", "detail": ...}</code> and never fails the job. The <code>recording</code> of a reply, when it has one, is that object or, on a successful write, the path and four integers (frames, sample rate, channels, bytes), never samples (<code>test_both_workers_write_identical_pcm24</code> holds the two workers to one encoding). A music-host phrase cancelled after its file was written is answered <code>cancelled</code> with no <code>recording</code>, and the lesson service discards the file.</p>
+<p><strong>When a file becomes a recording.</strong> When the service commits it, which writes the sidecar. The service commits a file only when the beat counted, the mute still reads unmuted when the completion runs, and the worker reported a file at the reserved path. Otherwise it discards the file: a failed beat, a nothing-heard listen, a mute, and a lesson that had already ended keep nothing; boot recovery after a crash can also adopt a finished file whose beat did not complete (see <strong>After a crash</strong>). A beat that counted but whose file could not be kept stands, with a <code>not_kept</code> reference and the reason. The recording's commit comes before the lesson's write, so a failed write leaves the file and its sidecar kept, the beat not stored and the state unchanged. <code>recorded</code> in the <code>lesson</code> block of a result is true only when the file was committed.</p>
+<p><strong>After a crash.</strong> The next boot's reconcile adopts a WAV that has no sidecar and no marker as a kept recording whose beat did not complete, and removes partial files (<code>.wav.part</code>, <code>.json.tmp</code>, <code>.discard.tmp</code> and <code>lesson.json.tmp</code>). It reports a sidecar whose audio is missing with no removal by the Captain, and repairs nothing (<code>test_reconcile_adopts_orphans_and_removes_partials</code>).</p>
+<p><strong>For how long.</strong> Until the Captain deletes it. A recording is removed only at his word (<code>remove_by_captain</code>), and the reconcile never starts the removal of one (<code>test_reconcile_never_removes_a_committed_or_named_recording</code>), though it completes an unlink he asked for. The only files removed without his word are captures that were never committed and partial files.</p>
+<p><strong>Who can delete.</strong> Only the Captain, through <code>POST /api/lessons/recordings/delete</code>. The one call of <code>remove_by_captain</code> in the source tree is in <code>remove_recordings</code> in the lesson service's module, and the only callers of <code>remove_recordings</code> are the service's own facade and the route's <code>delete_recordings</code> handler, so no tool of any agent can reach it (<code>test_only_the_route_removes_recordings</code>). The route is a Captain order: a crew-scope token must be configured (403 <code>lesson_delete_requires_crew_scope_token</code> without one), and the body must say <code>confirmed: true</code>. The HXI asks first: "Delete N recording(s)? The audio is deleted. The lesson record keeps the figures and will say 'removed by the Captain on <date>'."</p>
+<p><strong>What a removal does.</strong> For each id, in order: the sidecar is tombstoned, then the WAV is unlinked (<code>test_tombstone_written_before_unlink</code>). If the system will not release the file, the outcome is <code>pending_unlink</code> and the next listing or reconcile retries it (<code>test_locked_file_is_pending_unlink_then_completed</code>). The removal is then announced as <code>lesson_recordings_removed</code>, in events of at most 25 ids, and after that the lesson record's references to it, and the take record's <code>recording</code> field, are marked <code>removed</code>, with <code>removed_note</code> "removed by the Captain on <local date>" and the figures untouched. The audio route answers 410 <code>recording_removed</code> to a request that sees the tombstone; a response already admitted is not revoked, and a removal that races a response can end in a 500. A removal is not transactional: it stops at a failure, earlier removals stand, and a retry completes the rest.</p>
+<h2 id="the-audio-floor-and-speech-playback">The audio floor and speech playback<a class="headerlink" href="#the-audio-floor-and-speech-playback" title="Permanent link">&para;</a></h2>
+<p>Her phrases, the captures and the HXI's speech playback share the Captain's headphones, so one floor covers them (<code>AudioFloor</code>). It is built whenever <code>music</code> or <code>hearing</code> is enabled, with lessons or not, and both tools hold it around the audio of a call.</p>
+<ul>
+<li><strong>One hold at a time.</strong> <code>hold("play")</code> and <code>hold("capture")</code> claim the floor at once; a second hold anywhere is refused at once as <code>busy</code>. There is no queue.</li>
+<li><strong>Speech first.</strong> The HXI posts when each spoken reply starts and stops. A hold waits while a speech lease is active, for at most <code>lessons.tts_wait_seconds</code> (default 20 s), and then goes ahead. The grant records what the wait found: <code>idle</code>, <code>lease_timed_out</code>, or <code>no_signal</code>. A speech start during a hold sets <code>tts_started_during</code> on the grant.</li>
+<li><strong>A lease</strong> runs from a <code>start</code> until the matching <code>end</code>, or until <code>expected_s</code> plus 2 s (30 s when the length is not known, and never more than 90 s), so a lost <code>end</code> cannot hold the floor for long. A repeated <code>start</code> for the same utterance id renews the lease (<code>test_a_repeated_start_renews_the_lease</code>).</li>
+<li><strong>If the HXI never signals</strong> (an old HXI, a closed tab), a hold proceeds at once and says <code>no_signal</code>; the floor never waits for a signal that has never come. The lesson record's <code>tts_signal</code> is <code>seen</code> or <code>none_seen</code> according to whether the HXI had posted a speech start since the vessel started, as read when the lesson started.</li>
+<li><strong>The HXI's side.</strong> <code>ttsPlaybackSignal.ts</code> posts <code>{agent_id, utterance_id, state, expected_s}</code> to <code>/api/audio/tts-playback</code> for the start of each sentence of a reply and for the end of the reply; a failed post is dropped, and posting stops after a 404 or a 503 until the stream restarts or repairs. While any hearing capture is listening, lesson or not, <code>speechHold.ts</code> holds back the start of new utterances (they wait in the queue and are not dropped); a hold that is not released ends itself 65 s after its latest renewal, and an utterance that is already playing is not stopped.</li>
+</ul>
+<p><strong>A vessel with lessons off</strong> still gets the floor when <code>music</code> or <code>hearing</code> is on. Her phrases and his captures are refused as <code>busy</code> while the other holds the floor, and each waits for speech that the HXI has announced, for at most <code>lessons.tts_wait_seconds</code>, a key that applies to the floor even when <code>lessons.enabled</code> is false.</p>
+<h2 id="what-she-is-told">What she is told<a class="headerlink" href="#what-she-is-told" title="Permanent link">&para;</a></h2>
+<p>Her situation is stated by the service, not left to inference.</p>
+<ul>
+<li><strong>The offer notes.</strong> While a lesson is open for her in the run's conversation, both <code>listen_to_sound</code> and <code>play_synth_phrase</code> carry, when they are offered at all, this sentence added to their descriptions (<code>LESSON_OPEN_NOTE</code>): "A lesson the Captain started is open in this conversation. During it, his instrument input that you listen to and the phrases you play are recorded, and the recordings are kept until the Captain deletes them; the lesson record keeps the measured figures." While the lesson is paused it is replaced by <code>LESSON_PAUSED_NOTE</code>, which says that the lesson is paused because he muted hearing and that nothing is listened to or recorded until he unmutes it. With no lesson open for her in the conversation, or one that has run out, there is no note.</li>
+<li><strong>The <code>lesson</code> block of a result.</strong> A call that is bound to a beat, and a listen that is answered <code>muted</code> while her lesson is open, add a <code>lesson</code> block to the result: <code>next</code> (the sentence for the state the lesson is in, or the pause sentence), <code>records_audio</code> (always true), <code>recorded</code> (whether this call's file was committed), <code>recording_note</code> (always <code>LESSON_OPEN_NOTE</code>, the offer sentence above, in a paused block too) and, for a call that measures something, <code>measured</code>. A call the service refuses answers with the refusal's code and sentence.</li>
+<li><strong>The <code>hearing</code> and <code>input_read</code> fields</strong> that every <code>listen_to_sound</code> result carries (see <a href="../hearing/">hearing</a>).</li>
+<li><strong>An earlier crew's lessons.</strong> When this crew has had no lesson on the phrase, an earlier crew has, and the lesson holds no beat yet, her first <code>lesson.next</code> is preceded by: "An earlier crew's <callsign> had N lessons on '<label>', the last on <date>. Those are records of an earlier crew, not your memories; this is your first lesson on it." If retention is requested it is then <code>not_applicable</code>; otherwise it stays null.</li>
+<li><strong>Nothing in a lesson unmutes her hearing.</strong> The service reads the mute and has no way to change it. The mute is the Captain's, set with the HXI's mute control.</li>
+<li><strong>The ledger and a restored level.</strong> The places that <code>test_inherited_level_not_announced_to_agent</code> and <code>test_e2e_restart_across_timelines</code> search (the start answer, <code>lesson.json</code>, her Ship's Records entry, her tool results and her skill record) hold none of the words they search for; <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with">Nature</a> says which words and what is not searched.</li>
+</ul>
+<h2 id="retention-guards">Retention guards<a class="headerlink" href="#retention-guards" title="Permanent link">&para;</a></h2>
+<p>What can remove lesson data, and what S2 does about it:</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>What it reaches</th>
+<th>What keeps lessons out of it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reset tier 1 (<code>--soft</code>)</td>
+<td><code>scheduled_tasks.db</code>, <code>events.db</code>, <code>checkpoints/</code></td>
+<td>It names no <code>lesson-</code> directory.</td>
+</tr>
+<tr>
+<td>Reset tier 2 (the default)</td>
+<td>The cognition and identity databases (including <code>skills.db</code>), <code>semantic/</code>, the ChromaDB UUID directories, the JSON and Python files of the knowledge store's subdirectories, and <code>ontology/instance_id</code></td>
+<td>It names no <code>lesson-</code> directory.</td>
+</tr>
+<tr>
+<td>Reset tier 3 (<code>--full</code>)</td>
+<td><code>ward_room.db</code>, <code>workforce.db</code>, <code>bridge_alert_state.json</code>, <code>ship-records/</code>, <code>scout_reports/</code></td>
+<td>It names no <code>lesson-</code> directory. The Ship's Records entries of lessons go with <code>ship-records/</code>; each <code>lesson.json</code> and the recordings stay.</td>
+</tr>
+<tr>
+<td><code>--clean-slate</code></td>
+<td><code>procedures/</code> and <code>skill-nature/</code></td>
+<td>It names no <code>lesson-</code> directory.</td>
+</tr>
+<tr>
+<td>The attachment store's reaper and the browser-recording reaper</td>
+<td>Their own roots, <code>attachments.attachments_dir</code> (default <code>data/attachments</code>) and the browser tool's <code>recording_dir</code> (default <code>data/browser-sessions</code>)</td>
+<td>The recordings are written only under <code>&lt;data dir&gt;/&lt;lessons.recordings_dir&gt;</code>; with the default settings that is neither of those roots (<code>test_recordings_are_outside_every_reaper_root</code>).</td>
+</tr>
+</tbody>
+</table>
+<p><code>lessons.recordings_dir</code> accepts one directory name in the <code>lesson-</code> namespace (<code>lesson-</code> followed by a lowercase letter or digit and then lowercase letters, digits, <code>-</code> and <code>_</code>, at most 64 characters), and <code>test_no_reset_target_is_in_the_lesson_namespace</code> pins that the reset's named targets are outside it. No reset tier names the recordings directory, and <code>test_no_reset_tier_touches_lesson_recordings</code> runs the real reset at all three tiers over two recordings directories and finds both unchanged. Once a reset has deleted the instance id and the vessel has a different one, lessons recorded before it are an earlier crew's (<code>test_lesson_history_survives_a_full_reset_as_culture</code> simulates a full reset and checks this).</p>
+<p><code>--clean-slate</code> is the one reset option that clears the nature ledger, and no tier clears it. It clears <code>procedures/</code> and <code>skill-nature/</code> and, beyond what the chosen tier already clears, nothing else (<code>_clear_nature</code> iterates <code>_NATURE_DIRS</code>, and <code>test_a_clean_slate_touches_nothing_but_nature</code> compares the data directory after removing the tier's own deletions). A lesson record stays after a real clean slate: <code>test_after_a_clean_slate_nothing_is_inherited</code> reads a <code>lesson.json</code> after one, in a data directory that holds the lessons' recordings directory.</p>
+<p>The lesson service writes no notebook entry and no episode: <code>lesson.py</code>, <code>lesson_beats.py</code>, <code>lesson_record.py</code> and <code>lesson_state.py</code> mention neither (<code>test_lesson_writes_nothing_under_notebooks</code> checks the notebooks after a full round and an End). Lessons make no exemption for her memory; what happens to a conversation's own episodes is the memory system's rule.</p>
+<h2 id="the-captains-controls">The Captain's controls<a class="headerlink" href="#the-captains-controls" title="Permanent link">&para;</a></h2>
+<h3 id="the-routes">The routes<a class="headerlink" href="#the-routes" title="Permanent link">&para;</a></h3>
+<p>Every route is under the crew-scope check (<code>require_crew_scope</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/lessons/status</code></td>
+<td><code>enabled</code> (the service and the store are wired), <code>agents</code> (the crew members a lesson can start for: <code>agent_id</code>, <code>callsign</code>, <code>slot_id</code>, and <code>hearing</code> as <code>on</code> or <code>muted</code>), <code>timeline_id</code>, <code>lesson</code> (the open lesson's snapshot, with <code>paused</code>, <code>phrase_label</code>, <code>started_at</code> and <code>last_measured</code>, or null), <code>floor</code> (<code>held</code> and <code>signal_seen</code>) and <code>recordings_bytes</code> (the size of the WAV files). With lessons unavailable it still answers 200, with <code>enabled: false</code>. It is the one lessons route that does.</td>
+</tr>
+<tr>
+<td><code>POST /api/lessons/{agent_id}/start</code></td>
+<td>Starts a lesson for the agent (a slot id, a certificate UUID or a <code>did:probos</code> DID). Body <code>{thread_id, phrase_label, retention_check}</code>; <code>retention_check</code> defaults to true. Answers the snapshot plus <code>start_check</code>.</td>
+</tr>
+<tr>
+<td><code>POST /api/lessons/{lesson_id}/next-round</code>, <code>/skip-retention</code>, <code>/end</code></td>
+<td>The three controls. No body. Each answers the snapshot.</td>
+</tr>
+<tr>
+<td><code>GET /api/lessons?agent_id=&amp;limit=</code></td>
+<td>The lessons that are written, newest first, at most 100 (the default). Each row has <code>lesson_id</code>, <code>agent_id</code>, <code>phrase_key</code>, <code>phrase_label</code>, <code>started_at</code>, <code>ended_at</code>, <code>status</code>, <code>timeline_id</code>, <code>crew</code> (<code>current</code>, <code>earlier</code> or <code>not_attributed</code>) and <code>rounds_completed</code>. Files that cannot be read are named in <code>unreadable</code>.</td>
+</tr>
+<tr>
+<td><code>GET /api/lessons/progress?agent_id=&amp;phrase_key=&amp;timeline=</code></td>
+<td>One agent's progress on one phrase. <code>timeline=current</code> (the default) answers one series; <code>all</code> answers <code>{phrase_key, series}</code>, one series for each timeline, never joined.</td>
+</tr>
+<tr>
+<td><code>GET /api/lessons/recordings?agent_id=&amp;lesson_id=</code></td>
+<td>The recordings the lessons kept, grouped by lesson (a lesson with none has no group), removed ones included, with <code>status</code> <code>kept</code>, <code>removed</code> or <code>pending_unlink</code>. It lists the recordings of the newest 100 lessons, so the HXI shows no older one, though the API removes an older recording whose id is known. No path or file name is given.</td>
+</tr>
+<tr>
+<td><code>GET /api/lessons/recordings/{recording_id}/audio</code></td>
+<td>The WAV, as <code>audio/wav</code> with <code>Cache-Control: no-store</code>. 410 <code>recording_removed</code> when the request sees the tombstone; 404 <code>recording_not_found</code> for no such recording, an unreadable sidecar or no audio file.</td>
+</tr>
+<tr>
+<td><code>POST /api/lessons/recordings/delete</code></td>
+<td>The Captain's removal. Body <code>{recording_ids, confirmed}</code>: one to 50 ids, and <code>confirmed</code> as the JSON value <code>true</code>. Answers <code>{"results": {&lt;id&gt;: removed, already_removed, pending_unlink or not_found}}</code>, or 503 <code>recordings_remove_failed</code>, with no results, when a removal fails part-way.</td>
+</tr>
+<tr>
+<td><code>POST /api/audio/tts-playback</code></td>
+<td>The HXI's speech signal. Body <code>{agent_id, utterance_id, state, expected_s}</code>: <code>state</code> is <code>start</code> or <code>end</code>, <code>expected_s</code> is a number from 0 to 600 or null, and the four keys are all there is. Answers 204, or 503 <code>audio_floor_unavailable</code> while the vessel has no floor.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-order-a-request-is-refused-in">The order a request is refused in<a class="headerlink" href="#the-order-a-request-is-refused-in" title="Permanent link">&para;</a></h3>
+<p>Behind the crew-scope check a request is checked in this order: 503 <code>lessons_unavailable</code> (every lessons route but <code>status</code>) while the service or its store is not wired; then the resource or the token (for <code>start</code>, 404 <code>agent_not_found</code> or 422 <code>not_enabled_for_agent</code>; for the removal, 403 <code>lesson_delete_requires_crew_scope_token</code> while no crew-scope token is configured); then the schema of the body or the query; then the service. A body sent as JSON to a route that declares one is read and decoded by FastAPI before it solves the route's dependencies, the crew-scope check included: text that decodes but is not JSON is refused 422 (<code>json_invalid</code>, a list <code>detail</code>) and bytes it cannot decode are refused 400 (<code>There was an error parsing the body</code>), with or without the token. <code>start</code>, the removal and <code>/api/audio/tts-playback</code> declare a body; the three action routes declare none, so their crew-scope check comes first. On <code>/api/audio/tts-playback</code> the 503 comes before the schema.</p>
+<p><strong>The refusals of the service</strong> answer through one table of statuses (<code>test_every_refusal_code_has_a_status</code>): <code>lesson_in_progress</code>, <code>hearing_muted</code>, <code>not_allowed_now</code>, <code>beat_in_progress</code>, <code>lesson_elsewhere</code>, <code>busy</code> and <code>out_of_turn</code> are 409; <code>lesson_not_found</code> and <code>recording_not_found</code> are 404; <code>thread_not_with_agent</code>, <code>bad_label</code> and <code>bad_recording_ids</code> are 422; <code>recording_removed</code> is 410; <code>lesson_not_saved</code> and <code>recordings_remove_failed</code> are 503. The answer is <code>{"detail": "&lt;code&gt;"}</code>, or for <code>hearing_muted</code> <code>{"detail": {"code": "hearing_muted", "message": "&lt;the sentence&gt;"}}</code>, which the HXI shows as it is. A phrase label is 1 to 60 characters after trimming and its key is 1 to 256 characters (a label with no letter or digit has none); the route's schema accepts up to 256 so that this one rule, with its own code <code>bad_label</code>, is the service's.</p>
+<h3 id="the-bodies">The bodies<a class="headerlink" href="#the-bodies" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>The three action routes take no body.</strong> <code>next-round</code>, <code>skip-retention</code> and <code>end</code> refuse a body, 422 <code>body_not_allowed</code>, right after the 503, so that an ignored body cannot drop a flag a client thinks it sent (<code>test_the_action_routes_refuse_a_body_and_change_nothing</code>). The HXI sends none. An empty body passes.</li>
+<li><strong>The bodies that exist are strict.</strong> <code>start</code> and <code>delete</code> forbid keys they do not declare and take no coerced types: <code>confirmed: 1</code> is refused, and so is a missing <code>confirmed</code>. An id in <code>recording_ids</code> is 1 to 64 characters.</li>
+<li><strong>A schema's 422 is a list.</strong> A body or a query that fails its schema, and a body an action route refuses, answer 422 with a list <code>detail</code>, each item the <code>type</code>, <code>loc</code> and <code>msg</code> FastAPI gives, without the <code>input</code> it echoes. The refusals above are the exception to that shape: they answer a code.</li>
+</ul>
+<h3 id="the-hxis-lessons-tab">The HXI's Lessons tab<a class="headerlink" href="#the-hxis-lessons-tab" title="Permanent link">&para;</a></h3>
+<p>A <code>Lessons</code> tab in the crew member's profile (<code>AgentProfilePanel.tsx</code>), shown only for a crew member <code>GET /api/lessons/status</code> lists while lessons are enabled. Top to bottom:</p>
+<ul>
+<li>A banner, "Paused: hearing is muted. Nothing is listened to or recorded until you unmute.", while the lesson's agent is muted.</li>
+<li>The start check, shown only for a lesson this mounted tab started: "Start check: no findings.", or the findings in an alert.</li>
+<li>The open lesson, or the start form. The form has the phrase (with this crew's recent labels offered) and "Check retention first" (on), and a "Start lesson" button that is disabled while she is muted, beside "Hearing is muted for <callsign>. Unmute it to start a lesson." The tab never unmutes by itself; its paused banner and start form carry the ordinary Unmute control. The open lesson shows its state and round, a line of the HXI's own about what comes next (not the sentence she is given), the last figures as the vessel gave them, "Listening and recording" while her input is open, and the buttons "Skip retention check" (in the retention check only), "Next round" and "End lesson".</li>
+<li>The recordings, by lesson. Each row shows the vessel's label and the recording's round and beat, and says when a recording was removed ("removed by the Captain on <date>") or is waiting to be deleted. Play fetches the file with the page's token and plays it; Delete takes a selection and asks for the confirmation above.</li>
+<li>Progress, for each phrase of this crew among the newest 100 lessons the tab lists, with the direction words and the caveat as the vessel gave them, and below it "Earlier crews' lessons (records, not her memories)".</li>
+</ul>
+<h2 id="turning-it-on">Turning it on<a class="headerlink" href="#turning-it-on" title="Permanent link">&para;</a></h2>
+<p>Lessons need <code>music</code> and <code>hearing</code> enabled, with the same role on each allowlist, and <code>creative_expression</code> and the conversational agentic path, which the two tools need already:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">lessons</span><span class="p">:</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">crew_allowlist</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">counselor</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="nt">music</span><span class="p">:</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="nt">crew_allowlist</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">counselor</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="nt">hearing</span><span class="p">:</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span><span class="nt">crew_allowlist</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">counselor</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="nt">dm_agentic</span><span class="p">:</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="nt">creative_expression</span><span class="p">:</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">  </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">   </span><span class="c1"># already the default</span>
+</code></pre></div>
+<p>The <code>lessons</code> keys (<code>LessonsConfig</code>), with their defaults (<code>test_c1_the_lessons_config_is_off_and_empty_by_default</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td><code>false</code></td>
+<td>The master switch. Off builds no lesson service, so no lesson can start.</td>
+</tr>
+<tr>
+<td><code>crew_allowlist</code></td>
+<td><code>[]</code></td>
+<td>The roles (an <code>agent_type</code>, for example <code>counselor</code>) a lesson can be started for. Empty names no one. A misspelt role matches no one.</td>
+</tr>
+<tr>
+<td><code>recordings_dir</code></td>
+<td><code>lesson-recordings</code></td>
+<td>The directory, under the data directory, that holds each lesson's recordings and its <code>lesson.json</code>. One name in the <code>lesson-</code> namespace, never a path.</td>
+</tr>
+<tr>
+<td><code>idle_minutes</code></td>
+<td><code>20</code> (5 to 120)</td>
+<td>A lesson with no beat for this long ends.</td>
+</tr>
+<tr>
+<td><code>max_minutes</code></td>
+<td><code>90</code> (10 to 240)</td>
+<td>The longest a lesson runs, from its start.</td>
+</tr>
+<tr>
+<td><code>tts_wait_seconds</code></td>
+<td><code>20.0</code> (0 to 60)</td>
+<td>How long a phrase or a listen waits for an active speech lease. It applies to the audio floor even when <code>enabled</code> is false.</td>
+</tr>
+</tbody>
+</table>
+<p>A bool is not accepted for a number. The route that starts a lesson refuses a crew member whose role is not on all three allowlists (422 <code>not_enabled_for_agent</code>).</p>
+<p>Lessons are wired once at boot, so a change to <code>lessons</code>, <code>music</code> or <code>hearing</code> needs a restart. At boot the vessel builds the floor (when <code>music</code> or <code>hearing</code> is enabled), then, when <code>lessons.enabled</code> is true, the recording store and the lesson service, and then runs the service's reconcile:</p>
+<ul>
+<li>It finishes the unlinks and discards the last boot left pending, adopts the captures that have no sidecar (on the conditions under <strong>After a crash</strong>), removes the partial files and reports a recording whose audio is missing (see above).</li>
+<li>It closes any lesson record still <code>open</code> as <code>restart</code>, except one the running service holds (<code>test_lesson_records_and_recordings_survive_a_restart</code>); a closure that fails is reported and leaves that record open for the next boot, and lessons stay on.</li>
+<li>It must finish within 30 seconds (<code>LESSON_RECONCILE_S</code>, <code>test_the_boot_reconcile_deadline_is_30_seconds</code>). If it raises, or is still running then, it is cancelled, the store is closed and lessons stay off for this boot, with one WARNING. A call into the store that cannot be cancelled runs to its end first.</li>
+<li>If the runtime lacks a part lessons need, lessons stay off, with one WARNING for each part.</li>
+<li>Only after the reconcile does the service become visible to the routes and the tools. One INFO line for each allowlisted role names its callsign.</li>
+</ul>
+<h2 id="what-this-is-not">What this is not<a class="headerlink" href="#what-this-is-not" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Not a teacher that takes her turns.</strong> The service binds, orders, measures and records. She and the Captain are the actors.</li>
+<li><strong>Not a judgement of how it sounds.</strong> The figures are note counts and timings.</li>
+<li><strong>Not ambient recording.</strong> Nothing is recorded outside a lesson the Captain started, and nothing is kept when hearing reads muted as a beat completes.</li>
+<li><strong>Not a way for the crew to delete audio.</strong> No tool of any agent reaches <code>remove_by_captain</code>.</li>
+<li><strong>Not everything the contract plans.</strong> The skill and nature are built (see <a href="#the-skill-and-its-qualification">The skill and its qualification</a> and <a href="#nature-what-a-clean-slate-clears-and-what-a-successor-starts-with">Nature</a>). A model reader wired into the nature chain (until then every inheritance re-qualifies), a nature block in the lessons <code>/status</code> answer, backup coverage of the ledger, solo practice, lessons for the whole crew and real-time playing are later.</li>
+</ul>
+<h2 id="why-we-wrote-this-down">Why we wrote this down<a class="headerlink" href="#why-we-wrote-this-down" title="Permanent link">&para;</a></h2>
+<p>A lesson records a person's playing, so what is kept, where it lives, how long it lasts and who can delete it are stated here and not left to be inferred. The figures are counts and timings, not musicality.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

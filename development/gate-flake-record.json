@@ -1,0 +1,1057 @@
+{
+  "schema_version": 1,
+  "last_reviewed": "2026-12-09",
+  "schema_notes": [
+    "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
+    "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
+    "Tree: a manifest written before BF-1030 has no tested_tree, so its pairs use the tree of snapshot_before.head (git rev-parse HEAD^{tree}); a canonical full gate runs a committed, clean tree, so the two are equal. From BF-1030 on, a manifest records tested_tree itself (git write-tree in the materialized gate root).",
+    "logs/gates/ is not tracked and its files are swept, so each pair carries its evidence in full here, not only a file name. A pair found by --write takes its failure text from the controller's <stem>.failures.jsonl; an empty message means the crash text was unavailable. Its passed side is the earliest green full gate of the tree whose controller's <stem>.passed.jsonl lists the node: a node skipped, xfailed or xpassed in a green run is not a pass, and a green run without that file is no evidence.",
+    "status: open (not repaired), fixed (repaired; repaired_by names the commit or slice), watch (marked process_timing; AD-1391's serial pass is to run it). class: A made deterministic, B marked process_timing, C already repaired, R record only. status follows class and marked: R is open; otherwise watch when marked, else fixed.",
+    "Owner: the main-lane orchestrator runs --check weekly and lands new entries through a normal PR; the Architect classifies each new or recurred entry (.github/agents/orchestrator.agent.md, Gate, Batch and Push)."
+  ],
+  "watch": {
+    "issue": 1967,
+    "after_commit": "481c182d8249c7745191c9bbefcbb9441ab65fac",
+    "required_consecutive_runs": 20,
+    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. The pairs an entry is first written with are its discovery, not a recurrence; only a later pair of a listed test reopens #1967. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746); efc50d4b (BF-1030 S3, #1997), closed 2026-12-01 at run 9 of 20 by the [finalize_started_event] case of the three-boot rollback test, a listed class R entry whose mechanism names no input, so no probe exemption applied (#1967 comment 7325436820); 481c182d (the merge of #2011), completed 2026-12-04 at run 20 of 20 (the gate of #2044) with no reopen, and #1967 completed (#1967 comment 7405018784)."
+  },
+  "entries": [
+    {
+      "nodeid": "tests/test_ad1195_durable_event_seam.py::test_real_runtime_persists_routed_member_before_event_log_stops",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "Recorded as a pytest-timeout kill (180 s; its thread method ends the worker with os._exit(1), which xdist reports as a crashed worker): twice on 2026-11-24 at 16 workers, in BF-981's gates, where the order of the deaths matched each worker's last test directory plus 180 s; and on 2026-11-04 at 8 workers, inferred from the same run family, in which an outside monitor logged exit code 1 at exactly 180 s for two other tests. Item F-757 of #1523 (comments 6624551722, 6625137993 and 7136234751) records the cause: the gate's workers wait on synchronous-write latency, and above about four syncing writers every drive falls to a 30 ms regime. The comment gives 18.4 s for this test when its file runs alone and 31.8 s in the last green gate. Not repaired: record only. Since BF-1006 (#1870) the worker-exit log (<stem>.workers.jsonl) attributes a lost worker.",
+      "evidence": [
+        {
+          "tree": "2cdd6db0b5b802fe2a1b00c8398e571b937a0b2b",
+          "failed": {
+            "manifest": "20261104T064612.741050Z-bf949-2969ab1d45bf-p82300-04fc40de.json",
+            "label": "bf949",
+            "started_at": "2026-11-04T06:46:12.771262+00:00",
+            "head": "2969ab1d45bf21799423a0b26985a006589d71d1",
+            "workers": 8,
+            "message": "failed on setup with \"worker 'gw0' crashed while running 'tests/test_ad1195_durable_event_seam.py::test_real_runtime_persists_routed_member_before_event_log_stops'\""
+          },
+          "passed": {
+            "manifest": "20261104T075802.690143Z-bf949-2969ab1d45bf-p81328-c2b76f7c.json",
+            "label": "bf949",
+            "started_at": "2026-11-04T07:58:02.720997+00:00",
+            "head": "2969ab1d45bf21799423a0b26985a006589d71d1",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1197_signed_envelopes.py::test_an_inbound_signed_body_too_deep_for_rfc8785_is_rejected",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "8ea6a608"
+      ],
+      "issue": 1754,
+      "mechanism": "A garbage collection close to the recursion limit ran an earlier test's finalisers on a nearly full stack: RuntimeError: Failed to process unraisable exception (3 workers). 8ea6a608 gives this test the gc_quiet_at_recursion_limit guard.",
+      "evidence": [
+        {
+          "tree": "9ea6973c5e5e85de08a5ca6c0186bb64ebb00ce4",
+          "failed": {
+            "manifest": "20261118T233109.191886Z-ad1361-8cb7e9d3b6c0-p202952-81f2fddd.json",
+            "label": "ad1361",
+            "started_at": "2026-11-18T23:31:09.234934+00:00",
+            "head": "8cb7e9d3b6c00c6ac8b1a3def9bc3c853b10fef0",
+            "workers": 3,
+            "message": "RuntimeError: Failed to process unraisable exception"
+          },
+          "passed": {
+            "manifest": "20261119T011413.211432Z-ad1361b-8cb7e9d3b6c0-p41948-07678fc0.json",
+            "label": "ad1361b",
+            "started_at": "2026-11-19T01:14:13.253075+00:00",
+            "head": "8cb7e9d3b6c00c6ac8b1a3def9bc3c853b10fef0",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1198_cluster_gate.py::test_m6_pinned_cluster_does_cross_ship_work_with_signed_provenance",
+      "status": "open",
+      "class": "R",
+      "marked": true,
+      "repaired_by": [
+        "9650cafb"
+      ],
+      "issue": 1876,
+      "mechanism": "node-1's forward went unanswered at 12 workers twice: on 2026-11-28 at its 2 s budget, and on 2026-12-07 (bf1018b) at the 10 s budget that 9650cafb set for the success-only tests, so that repair did not hold. In the second failure the proxy recorded the intent_request on the 1to2 lane, node-2's intents_received was still 0 after 10.02 s (it is counted on entry to _handle_intent_request) and the last 40 log lines of neither node hold a refusal: the request stopped somewhere between the proxy's recording of it (made before the proxy sends it on its back socket) and node-2's handler, or node-2 did not reach it within 10 s, and the evidence does not say which. A larger budget would repeat an untested premise; #1876 holds the next step, a diagnosis that splits the proxy's sends from node-2's inbound frames, then a readiness handshake through the lane or a #1523 load finding. The module stays marked process_timing (BF-1030 S2a); the per-change gate still runs it in its parallel run. Not repaired.",
+      "evidence": [
+        {
+          "tree": "8577216a5d9931b1c16395a722a16e56e6e26446",
+          "failed": {
+            "manifest": "20261128T141800.678733Z-bf-1006-s2-6a58c397d0d0-p67280-52d997cb.json",
+            "label": "bf-1006-s2",
+            "started_at": "2026-11-28T14:18:00.708786+00:00",
+            "head": "6a58c397d0d04f926d5c8886995468adb68af4a7",
+            "workers": 12,
+            "message": "AssertionError: {'admitted': 0, 'answered': 0, 'attempted': 1, 'kind': 'forwarded', ...} assert (False)"
+          },
+          "passed": {
+            "manifest": "20261128T150102.676143Z-bf-1006-s2-r1b-6a58c397d0d0-p99708-d8f4434f.json",
+            "label": "bf-1006-s2-r1b",
+            "started_at": "2026-11-28T15:01:02.706690+00:00",
+            "head": "6a58c397d0d04f926d5c8886995468adb68af4a7",
+            "workers": 12
+          }
+        },
+        {
+          "tree": "04a8932dd5cedfab104bac9fe88d829c00dbec27",
+          "failed": {
+            "manifest": "20261207T165845.971770Z-bf1018b-6727010b05cf-p45492-b7d48fde.json",
+            "label": "bf1018b",
+            "started_at": "2026-12-07T16:58:45.994272+00:00",
+            "head": "6727010b05cf4c573cc852dbbbf569fc0e9de19a",
+            "workers": 12,
+            "message": "AssertionError: forward outcome {\"admitted\": 0, \"answered\": 0, \"attempted\": 1, \"kind\": \"forwarded\", \"node\": \"node-1\", \"ok\": false, \"results\": [], \"seconds\": 10.02, \"unknown\": 1}\n  proxy alive True: 1to2 intent_request 1, 2to1 intent_response 0\n  node-2 intents_received 0\n  node-1 run 2 log, last 40 lines:\n  INFO probos.startup.finalize: AD-571: Agent tiers populated for 73 agents\n  INFO probos.startup.finalize: AD-595a: BilletRegistry wired\n  INFO probos.startup.finalize: AD-595c: Standing order"
+          },
+          "passed": {
+            "manifest": "20261207T172450.092136Z-bf1018c-6727010b05cf-p46224-7c7058a3.json",
+            "label": "bf1018c",
+            "started_at": "2026-12-07T17:24:50.117152+00:00",
+            "head": "6727010b05cf4c573cc852dbbbf569fc0e9de19a",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_promotion.py::test_m1_long_run_promotes_keeps_running_and_reports_once",
+      "status": "watch",
+      "class": "A",
+      "marked": true,
+      "repaired_by": [
+        "b699097a"
+      ],
+      "issue": 1523,
+      "mechanism": "The run_python child wrote no beat before the 2.0 s promotion was acknowledged at 8 workers (beats_at_ack 0; F-194 at 0.6 s, BF-913 raised it to 2.0 s). b699097a drops that premise: the test asserts that the acknowledgement came at least 1.9 s after the call (which keeps BF-913's zero-wait row P1 killed without depending on the child's start), fewer than 50 beats and one run held by the long-run service, and awaits a later beat for up to 15 s instead of a 0.5 s sleep. The test stays marked process_timing.",
+      "evidence": [
+        {
+          "tree": "c531b9c38f635719ca8e443373c69ea82ee402b9",
+          "failed": {
+            "manifest": "20261203T205019.283634Z-soak-1-4089fb4491e8-p46516-78a13768.json",
+            "label": "soak-1",
+            "started_at": "2026-12-03T20:50:19.318379+00:00",
+            "head": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+            "workers": 8,
+            "message": "AssertionError: 0\nassert 1 <= 0"
+          },
+          "passed": {
+            "manifest": "20261203T191540.505588Z-ad-1391-b4b-m2-6f756b6bb3e5-p46208-d57e0867.json",
+            "label": "ad-1391-b4b-m2",
+            "started_at": "2026-12-03T19:15:41.030505+00:00",
+            "head": "6f756b6bb3e55b3a69aa931b8d8bdcc4e073a498",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_promotion.py::test_m2_bf733_cancel_kills_the_long_child_and_the_report_is_true",
+      "status": "watch",
+      "class": "C",
+      "marked": true,
+      "repaired_by": [
+        "a316b4c0"
+      ],
+      "issue": 1523,
+      "mechanism": "The long child wrote no beat before the watchdog under gate load (16 and 3 workers). a316b4c0 polls up to 2.5 s for that premise, before the 3.0 s watchdog; no failure since 2026-11-15. Marked process_timing (BF-1030 S2a).",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: assert 0 > 0  +  where 0 = _beats(WindowsPath('C:/Users/seang/AppData/Local/Temp/pytest-of-seang/pytest-69779/popen-gw9/test_m2_bf733_cancel_kills_the0/be"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "8ba95da3a7d190beac029db466288e9737383b86",
+          "failed": {
+            "manifest": "20261115T095827.509025Z-note-taker-save-27323e4762d8-p152676-69eb2dda.json",
+            "label": "note-taker-save",
+            "started_at": "2026-11-15T09:58:27.555574+00:00",
+            "head": "27323e4762d8d4bcc1653e64752839040f41a9ce",
+            "workers": 3,
+            "message": "AssertionError: assert 0 > 0  +  where 0 = _beats(WindowsPath('G:/gate-tmp-b1/pytest-of-seang/pytest-0/popen-gw1/test_m2_bf733_cancel_kills_the0/beats.txt'))"
+          },
+          "passed": {
+            "manifest": "20261115T121403.533589Z-note-taker-save-27323e4762d8-p124260-3f4a6832.json",
+            "label": "note-taker-save",
+            "started_at": "2026-11-15T12:14:03.583900+00:00",
+            "head": "27323e4762d8d4bcc1653e64752839040f41a9ce",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_promotion.py::test_m5_second_long_run_gets_the_inline_clock_when_slots_are_full",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "359f0980"
+      ],
+      "issue": 1815,
+      "mechanism": "The first run slept a fixed 2 s inside its 3.5 s budget and timed out when its child started late (3 workers). 359f0980 holds the slot by a release file under a 25 s budget.",
+      "evidence": [
+        {
+          "tree": "7db7edd764ee488246278e44c4874333e07edee0",
+          "failed": {
+            "manifest": "20261117T002530.558854Z-search-threads-running-code-0a3ef9652935-p185648-f6a828ae.json",
+            "label": "search-threads-running-code",
+            "started_at": "2026-11-17T00:25:30.598324+00:00",
+            "head": "0a3ef9652935174c27e549dadc7175e92865f726",
+            "workers": 3,
+            "message": "AssertionError: assert 'timed out' is None  +  where 'timed out' = ToolResult(output={'stdout': '', 'stderr': '', 'exit_code': 1, 'success': False, 'timed_out': True, 'ar"
+          },
+          "passed": {
+            "manifest": "20261117T021051.357835Z-search-threads-running-code-0a3ef9652935-p24772-67061deb.json",
+            "label": "search-threads-running-code",
+            "started_at": "2026-11-17T02:10:51.398186+00:00",
+            "head": "0a3ef9652935174c27e549dadc7175e92865f726",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_units.py::test_lowered_run_that_finishes_carries_no_wall_clock",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1030 S1"
+      ],
+      "issue": 1967,
+      "mechanism": "A 0.3 s child under a lowered 2.0 s clock lost it to a slow start (3 workers): success was False. BF-1030 S1 lowers a 30 s request to 20 s, so the child's run time is far from its clock; the property under test is that a lowered run which finishes carries no wall_clock.",
+      "evidence": [
+        {
+          "tree": "94a967f374a2f5ae8041bbd3725b55cce8fd0698",
+          "failed": {
+            "manifest": "20261116T062825.773177Z-wave-1817-1796-a02d218ebe98-p148060-156004de.json",
+            "label": "wave-1817-1796",
+            "started_at": "2026-11-16T06:28:25.824744+00:00",
+            "head": "a02d218ebe983c5b65d1a647a6c3b4a365e28896",
+            "workers": 3,
+            "message": "assert False is True"
+          },
+          "passed": {
+            "manifest": "20261116T081048.132516Z-wave-1817-1796-a02d218ebe98-p169944-12c0fff2.json",
+            "label": "wave-1817-1796",
+            "started_at": "2026-11-16T08:10:48.171475+00:00",
+            "head": "a02d218ebe983c5b65d1a647a6c3b4a365e28896",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1246_long_run_units.py::test_plan_long_run_turn_time_left_lowers_the_request",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "359f0980"
+      ],
+      "issue": 1815,
+      "mechanism": "A live float difference compared at its edge rounded one step above 1000.0. 359f0980 holds the planner's clock and asserts exactly 1000.0.",
+      "evidence": [
+        {
+          "tree": "1658d072cb34f251d228ab1da4d0951afdf406cd",
+          "failed": {
+            "manifest": "20261123T205015.399891Z-ad-1337-1560-108a7fffb98a-p45172-b20272b6.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-23T20:50:15.426147+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3,
+            "message": "AssertionError: assert 1000.0000000000146 <= 1000.0  +  where 1000.0000000000146 = LongRunPlan(timeout_seconds=1000.0000000000146, ticket=<probos.execution.long_runs.Long"
+          },
+          "passed": {
+            "manifest": "20261123T220521.750177Z-ad-1337-1560-108a7fffb98a-p56188-bf15f4f6.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-23T22:05:21.772678+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_reader_is_still_queued_leaves_nothing_running",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "6aeb454a"
+      ],
+      "issue": 2006,
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1315; the log shows 'the music host did not exit when asked (TimeoutError)' and then 'could not be removed'). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006. 6aeb454a (BF-1035) waits up to 15 s for the killed worker to end, then retries the removal for at least 5 s (the real worker's stderr file stayed held up to about 1.8 s after it had ended); the two tests then passed 30 runs in a row beside 8 concurrent process spawners.",
+      "evidence": [
+        {
+          "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
+          "failed": {
+            "manifest": "20261201T090605.481166Z-ad-1391-b2a-1afd8b42a13d-p77296-a2c41fca.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T09:06:05.515398+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 8,
+            "message": "AssertionError: assert ([WindowsPath(...st-dfaq93xn')] == []\n  \n  Left contains one more item: \u001b[0mWindowsPath(\u001b[33m'\u001b[39;49;00m\u001b[33mG:/gate-tmp-ad1391b2ar21/pytest-of-seang/pytest-0/popen-gw2/test_close_while_the_reader_is0/host-tmp/probos-musichost-dfaq93xn\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m)\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff)"
+          },
+          "passed": {
+            "manifest": "20261201T102935.484517Z-ad-1391-b2a-1afd8b42a13d-p101020-3b5fd1f4.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T10:29:35.515462+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad1378_s0_host_client.py::test_close_while_the_worker_is_being_spawned_leaves_nothing_running",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "6aeb454a"
+      ],
+      "issue": 2006,
+      "mechanism": "The music host client (src/probos/audio/expressive/host_client.py, AD-1378 S0) gives a killed worker 2.0 s to end (_REAP_S, line 269) and then retries removing its private directory 10 times, 0.05 s apart (lines 279-286). Under many concurrent process starts and ends Windows takes longer, the directory stays and nothing removes it later, so the test's assert that no directory is left fails (its assert at line 1286: the worker had ended, poll() was 1, and its directory was still there). Seen once at 8 workers on tree 8a3c78ed (the other two runs of that tree passed it); reproduced without any change of that tree: the real tests failed in 11 of 20 runs beside 8 concurrent process spawners and in none of 10 runs alone. The same retry loop is in src/probos/audio/hearing/listener.py (lines 112-121). Filed as #2006. 6aeb454a (BF-1035) waits up to 15 s for the killed worker to end, then retries the removal for at least 5 s (the real worker's stderr file stayed held up to about 1.8 s after it had ended); the two tests then passed 30 runs in a row beside 8 concurrent process spawners.",
+      "evidence": [
+        {
+          "tree": "8a3c78ed1cddecdb5e62b9d9940beda4bb35a1c0",
+          "failed": {
+            "manifest": "20261201T082446.584438Z-ad-1391-b2a-1afd8b42a13d-p73048-40303ddd.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T08:24:46.855872+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 8,
+            "message": "AssertionError: assert (1 is not None and [WindowsPath(...st-x_gkebzw')] == []\n +  where 1 = poll()\n +    where poll = <Popen: returncode: 1 args: ['D:\\\\ProbOS\\\\.venv\\\\Scripts\\\\python.exe', '-I',...>.poll\n  \n  Left contains one more item: \u001b[0mWindowsPath(\u001b[33m'\u001b[39;49;00m\u001b[33mG:/gate-tmp-ad1391b2ar11/pytest-of-seang/pytest-0/popen-gw4/test_close_while_the_worker_is0/host-tmp/probos-musichost-x_gkebzw\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m)\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff)"
+          },
+          "passed": {
+            "manifest": "20261201T102935.484517Z-ad-1391-b2a-1afd8b42a13d-p101020-3b5fd1f4.json",
+            "label": "ad-1391-b2a",
+            "started_at": "2026-12-01T10:29:35.515462+00:00",
+            "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad822b_hnsw_validation.py::test_validate_healthy_dir_returns_ok",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "c19367d9",
+        "BF-1030 S2a"
+      ],
+      "issue": 1876,
+      "mechanism": "One call took 58.75 ms against the 50 ms budget (16 workers). c19367d9 judges the median of 7 calls; BF-1030 S2a moves the budget into test_validate_healthy_dir_meets_the_criterion_7_budget, marked process_timing, so this node keeps only its correctness assertions.",
+      "evidence": [
+        {
+          "tree": "59be2142b0f464e101ebb55b93b8c0f6568dd590",
+          "failed": {
+            "manifest": "20261128T085136.491821Z-bf-1006-r4-be0923b25fb3-p12648-64cbf1f8.json",
+            "label": "bf-1006-r4",
+            "started_at": "2026-11-28T08:51:36.527362+00:00",
+            "head": "be0923b25fb36814c0abbefdc8c67a44fb3b4894",
+            "workers": 16,
+            "message": "AssertionError: validation took 58.75ms (>50ms budget) assert 58.74529998982325 < 50"
+          },
+          "passed": {
+            "manifest": "20261128T072350.130432Z-bf-1006-be0923b25fb3-p84136-29354b24.json",
+            "label": "bf-1006",
+            "started_at": "2026-11-28T07:23:50.162659+00:00",
+            "head": "be0923b25fb36814c0abbefdc8c67a44fb3b4894",
+            "workers": 16
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad963a_broadcast_terminator.py::test_broadcast_lets_every_crew_speak_once",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1754,
+      "mechanism": "Setup failed with WinError 10055: the host lacked socket buffer space or a socket queue was full (3 workers). The same error broke bf986's nested run (acd8a823). What exhausts the host's socket buffers under the gate is not established. Tracked in #1754 as GATE-F1 ([#1720]).",
+      "evidence": [
+        {
+          "tree": "be8a4106414175ae94ee7116b1fcc15a66bfc424",
+          "failed": {
+            "manifest": "20261108T224949.477126Z-bf945-95d6f4805fb1-p166936-5a931ccc.json",
+            "label": "bf945",
+            "started_at": "2026-11-08T22:49:49.512288+00:00",
+            "head": "95d6f4805fb11a55526db44a47168ab52f64118f",
+            "workers": 3,
+            "message": "failed on setup with \"OSError: [WinError 10055] An operation on a socket could not be performed because the system lacked sufficient buffer space or because a queue was f"
+          },
+          "passed": {
+            "manifest": "20261109T001553.442098Z-bf945b-95d6f4805fb1-p152224-68ddb544.json",
+            "label": "bf945b",
+            "started_at": "2026-11-09T00:15:53.475137+00:00",
+            "head": "95d6f4805fb11a55526db44a47168ab52f64118f",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf820_domain_slot_serialisation.py::test_the_spacing_holds_as_the_burst_grows",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-820 test repair (flake record 2026-12-07)"
+      ],
+      "issue": 1284,
+      "mechanism": "_reserve_all read each caller's start with time.monotonic() after the limiter returned, not the slot the limiter committed. On a tick clock (the gaps measured 31 and 32 ms, whole milliseconds), a one-tick delay between a commit and that read, with asyncio firing the next caller's sub-tick sleep up to one clock resolution early, puts two reads in one tick: the gap reads 0.0 while the committed slots stay at least the interval minus one tick apart, which the floor allows. Not a limiter defect: _wait_for_rate_limit commits last_request_time inside the per-domain lock. Inferred from the code and the gap pattern, not reproduced. The repair asserts on each caller's committed slot, read with no suspension point after the call returns, and that no caller's read precedes its commit; both bounds hold by construction, and BF-820's burst still fails them.",
+      "evidence": [
+        {
+          "tree": "bffcac30e2f01e3387da00a60ad455402b24484e",
+          "failed": {
+            "manifest": "20261206T055906.191917Z-ad-1308-s3ab-22ae3ff581c4-p41088-fd216de5.json",
+            "label": "ad-1308-s3ab",
+            "started_at": "2026-12-06T05:59:06.217185+00:00",
+            "head": "22ae3ff581c4b41446b44c764ffa0b3986e9e969",
+            "workers": 12,
+            "message": "AssertionError: [0.030999999999039574, 0.030999999999039574, 0.03200000000288128, 0.0, 0.030999999999039574]\nassert False\n +  where False = all(<generator object test_the_spacing_holds_as_the_burst_grows.<locals>.<genexpr> at 0x0000026EA4710C80>)"
+          },
+          "passed": {
+            "manifest": "20261206T063406.948574Z-ad-1308-s3ab-r2-22ae3ff581c4-p26588-c937f957.json",
+            "label": "ad-1308-s3ab-r2",
+            "started_at": "2026-12-06T06:34:06.971847+00:00",
+            "head": "22ae3ff581c4b41446b44c764ffa0b3986e9e969",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf874_dm_callsign_and_fail_closed.py::test_dm_scanner_stays_linear_on_long_tag_runs[closers]",
+      "status": "watch",
+      "class": "B",
+      "marked": true,
+      "repaired_by": [],
+      "issue": 1967,
+      "mechanism": "A 200 KB adversarial input took 1.32 s against the 1.0 s linearity bound (3 workers). The bound is the behaviour under test, so the test is marked process_timing (BF-1030 S2a) and waits for the serial pass of AD-1391 (#1968).",
+      "evidence": [
+        {
+          "tree": "54aae224d3c04c7e141d09ccb4eb017919051b70",
+          "failed": {
+            "manifest": "20261127T125914.517951Z-bf-1002-8f4f82a0a74e-p14652-ca4e08ea.json",
+            "label": "bf-1002",
+            "started_at": "2026-11-27T12:59:14.550244+00:00",
+            "head": "8f4f82a0a74e1ea8a77743791db11c3a1ed917de",
+            "workers": 3,
+            "message": "assert (447463.5129111 - 447462.1888773) < 1.0  +  where 447463.5129111 = <built-in function perf_counter>()  +    where <built-in function perf_counter> = time.perf_coun"
+          },
+          "passed": {
+            "manifest": "20261127T141211.042264Z-bf-1002-r2-8f4f82a0a74e-p51976-ae490bb2.json",
+            "label": "bf-1002-r2",
+            "started_at": "2026-11-27T14:12:11.072292+00:00",
+            "head": "8f4f82a0a74e1ea8a77743791db11c3a1ed917de",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf887_continue_resumes_the_promoted_turn.py::test_l4_a_resumed_pass_the_watchdog_stops_holds_nothing",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "ef93591e"
+      ],
+      "issue": 1754,
+      "mechanism": "The resumed pass's segment deadline did not keep the first segment alive under load: the premise that the next pass started saw 1 of 2 (3 workers). ef93591e gives each segment the deadline its role needs.",
+      "evidence": [
+        {
+          "tree": "a85899012796100f9566de07e251d95b8aac9c80",
+          "failed": {
+            "manifest": "20261113T162253.218446Z-bf930-932-b83ed1e347e1-p170600-4ff45b63.json",
+            "label": "bf930-932",
+            "started_at": "2026-11-13T16:22:53.272394+00:00",
+            "head": "b83ed1e347e1f5303b71cd21f4920a63065d59c0",
+            "workers": 3,
+            "message": "AssertionError: premise: the next pass started assert 1 == 2  +  where 1 = len([{'admitted_turn': True, 'agent_id': 'counselor_counselor_0_67c601cb', 'compaction_threshol"
+          },
+          "passed": {
+            "manifest": "20261113T180801.645132Z-bf930-932-b83ed1e347e1-p206160-70df5801.json",
+            "label": "bf930-932",
+            "started_at": "2026-11-13T18:08:01.691721+00:00",
+            "head": "b83ed1e347e1f5303b71cd21f4920a63065d59c0",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_red_team_rerun_timeout_ends_the_grandchild",
+      "status": "watch",
+      "class": "A",
+      "marked": true,
+      "repaired_by": [
+        "b699097a"
+      ],
+      "issue": 1523,
+      "mechanism": "The control re-run (PowerShell, a root and a 1 s grandchild) did not return inside the 7.0 s limit under test at 8 workers (commit charge 53% to 81% over the run, mean 72%); a timeout and a swallowed start error were not told apart. b699097a gives the control its own 30 s deadline and puts the debug log of probos.agents.red_team in its failure message; the 7.0 s timed phase is unchanged and stays marked (the module's process_timing pytestmark).",
+      "evidence": [
+        {
+          "tree": "c531b9c38f635719ca8e443373c69ea82ee402b9",
+          "failed": {
+            "manifest": "20261203T205019.283634Z-soak-1-4089fb4491e8-p46516-78a13768.json",
+            "label": "soak-1",
+            "started_at": "2026-12-03T20:50:19.318379+00:00",
+            "head": "4089fb4491e8f79a9ef40a6d663bf3b2c433f09a",
+            "workers": 8,
+            "message": "AssertionError: control: an in-time re-run timed out or failed\nassert None is not None"
+          },
+          "passed": {
+            "manifest": "20261203T191540.505588Z-ad-1391-b4b-m2-6f756b6bb3e5-p46208-d57e0867.json",
+            "label": "ad-1391-b4b-m2",
+            "started_at": "2026-12-03T19:15:41.030505+00:00",
+            "head": "6f756b6bb3e55b3a69aa931b8d8bdcc4e073a498",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_redteam_outer_timeout_ends_rerun",
+      "status": "watch",
+      "class": "B",
+      "marked": true,
+      "repaired_by": [
+        "416e0377",
+        "e7a47daa"
+      ],
+      "issue": 1815,
+      "mechanism": "Under load the re-run's own budget ended it before the outer timer (16 workers), and once the outer timeout did not fire (3 workers, 2026-11-16). e7a47daa gives the re-run 30 s and the bound 29.0 s; no failure since. Marked process_timing (BF-1030 S2a).",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: the re-run's own 5 s budget ended it, not the outer timer assert (1994915.734 - 1994910.906) < 4.5  +  where 1994915.734 = <built-in function monotonic>()"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "01e162bd124ed527d0ea5ec3b04567b4f4f2d481",
+          "failed": {
+            "manifest": "20261116T175253.224601Z-storage-gate-owner-scope-ef3783cbe71b-p204676-35a94b99.json",
+            "label": "storage-gate-owner-scope",
+            "started_at": "2026-11-16T17:52:54.022823+00:00",
+            "head": "ef3783cbe71b6c12505c7cde27a94194ce8ef8f5",
+            "workers": 3,
+            "message": "Failed: DID NOT RAISE <class 'TimeoutError'>"
+          },
+          "passed": {
+            "manifest": "20261116T194504.766424Z-storage-gate-owner-scope-ef3783cbe71b-p214552-66e570c6.json",
+            "label": "storage-gate-owner-scope",
+            "started_at": "2026-11-16T19:45:04.803755+00:00",
+            "head": "ef3783cbe71b6c12505c7cde27a94194ce8ef8f5",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_run_command_timeout_ends_the_grandchild",
+      "status": "watch",
+      "class": "B",
+      "marked": true,
+      "repaired_by": [
+        "416e0377"
+      ],
+      "issue": 1523,
+      "mechanism": "The grandchild did not exist when the timeout fired (16 workers): the shell, root and grandchild chain must start inside a production timeout. 416e0377 gives the start 7.0 s; no failure since. Marked process_timing (BF-1030 S2a).",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: premise: the grandchild did not exist when the timeout fired assert False  +  where False = exists()  +    where exists = WindowsPath('C:/Users/seang/AppD"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_shell_agent_late_worker_reports_at_the_deadline_not_the_backstop",
+      "status": "watch",
+      "class": "B",
+      "marked": true,
+      "repaired_by": [
+        "416e0377"
+      ],
+      "issue": 1523,
+      "mechanism": "The grandchild never started inside the window (16 workers). 416e0377: a 9.0 s deadline, a 2.0 s hold and a 10.0 s bound; no failure since. Marked process_timing (BF-1030 S2a).",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: premise: the grandchild never started assert False"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf893_process_tree.py::test_shell_agent_worker_started_late_leaves_no_descendant_when_the_timeout_is_reported",
+      "status": "watch",
+      "class": "B",
+      "marked": true,
+      "repaired_by": [
+        "416e0377"
+      ],
+      "issue": 1523,
+      "mechanism": "The grandchild did not exist when the call ended (16 and 3 workers). 416e0377: an 8.0 s deadline and a 1.0 s hold; no failure since. Marked process_timing (BF-1030 S2a).",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: premise: the grandchild did not exist when the call ended assert False  +  where False = exists()  +    where exists = WindowsPath('C:/Users/seang/AppData"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "8ba95da3a7d190beac029db466288e9737383b86",
+          "failed": {
+            "manifest": "20261115T075000.334935Z-note-taker-save-27323e4762d8-p228164-bbb1b279.json",
+            "label": "note-taker-save",
+            "started_at": "2026-11-15T07:50:00.376693+00:00",
+            "head": "27323e4762d8d4bcc1653e64752839040f41a9ce",
+            "workers": 3,
+            "message": "AssertionError: premise: the grandchild did not exist when the call ended assert False  +  where False = exists()  +    where exists = WindowsPath('G:/gate-tmp-b1/pytest-"
+          },
+          "passed": {
+            "manifest": "20261115T121403.533589Z-note-taker-save-27323e4762d8-p124260-3f4a6832.json",
+            "label": "note-taker-save",
+            "started_at": "2026-11-15T12:14:03.583900+00:00",
+            "head": "27323e4762d8d4bcc1653e64752839040f41a9ce",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf986_recursion_limit_gc_guard.py::test_the_guard_runs_no_automatic_collection_during_the_test",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "acd8a823"
+      ],
+      "issue": 1876,
+      "mechanism": "The nested pytest died with WinError 10055 before it printed its DIVE line (the assertion shows None), at 16 workers; no collection ran at the limit. acd8a823 reruns the nested run on that error only, at most 3 attempts; an assertion is never rerun.",
+      "evidence": [
+        {
+          "tree": "59be2142b0f464e101ebb55b93b8c0f6568dd590",
+          "failed": {
+            "manifest": "20261128T075403.281174Z-bf-1006-r2-be0923b25fb3-p95484-9b1f6c0c.json",
+            "label": "bf-1006-r2",
+            "started_at": "2026-11-28T07:54:03.315750+00:00",
+            "head": "be0923b25fb36814c0abbefdc8c67a44fb3b4894",
+            "workers": 16,
+            "message": "AssertionError: no automatic collection may run at the limit under the guard (2 frames): None      DIVE control 2 depth_ok=True alive=True gone=True   F   DIVE control 3 "
+          },
+          "passed": {
+            "manifest": "20261128T072350.130432Z-bf-1006-be0923b25fb3-p84136-29354b24.json",
+            "label": "bf-1006",
+            "started_at": "2026-11-28T07:23:50.162659+00:00",
+            "head": "be0923b25fb36814c0abbefdc8c67a44fb3b4894",
+            "workers": 16
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_process_held_open_at_exit_by_a_leftover_thread_is_dumped_during_shutdown",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1030 S3"
+      ],
+      "issue": 1967,
+      "mechanism": "The nested pytest ended 0xC0000005 after \"1 passed\" with empty stderr (bf-1008-b 2026-11-29; ad-1378-s0 2026-11-30, on BF-1030 S1's shape). Reproduced in amplification, not in this test (CPython 3.12.13 (main, Mar 3 2026, 15:01:35) [MSC v.1944 64 bit (AMD64)], 2026-11-30): a 1 ms repeating faulthandler dump against a thread that re-reads a file through pathlib crashed 6 of 6 runs with an access violation in a non-Python thread, the same dump against a thread that calls only C functions crashed 0 of 30, and this test's own nested command crashed 0 of 600. Faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, and on CPython 3.12 a thread's _PyCFrame lives on its C stack, so a 1 s dump that met a thread running Python (S1's polling thread; before S1, the thread's exit and finalization) could follow a stale pointer. BF-1030 S3 holds the process open with a thread blocked in one lock wait and ends it once a dump shows threading._shutdown: once that thread is in its lock wait and the main thread in threading._shutdown, no thread runs Python during a dump, and the process never finalizes with the timer armed. Before that, the main thread runs milliseconds of pytest shutdown under the armed 1 s timer; a dump meets it only if it runs more than 1 s past the plugin's last arm.",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T130036.393239Z-ad-1378-s0-baecff47341c-p64080-dea2608c.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:00:36.525260+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: .                                                                        [100%]\n  1 passed in 0.01s\n  \nassert 3221225477 == 0\n +  where 3221225477 = CompletedProcess(args=['D:\\\\ProbOS\\\\.venv\\\\Scripts\\\\python.exe', '-m', 'pytest', '-p', 'no:cacheprovider', '-p', 'no:r...dout='.                                                                        [100%]\\n1 passed in 0.01s\\n', stderr='').returncode"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_worker_that_stalls_inside_a_test_is_dumped_by_name_and_the_controller_shows_its_wait",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1030 S3b"
+      ],
+      "issue": 1869,
+      "mechanism": "A nested xdist worker of this test ended with Windows fatal exception: access violation three times: speech-batch-738-930-r4 (2026-11-28, 3 workers, host loaded by six other pytest processes; #1869 K-GATE-FLAKE), bf-1008-c2 run 1 (2026-12-02, 8 workers, tree 49618a48; both runs of that tree red, so no pair; #1967 comment 7348975485) and ward-room-batch (2026-12-08, 12 workers, tree 0c334193; the pair here). Both located dumps put the stalled worker's main thread in the call phase's pytest_runtest_logreport just after the stall returned (2026-12-02 in a pluggy wrapper teardown after the plugin's re-arm; 2026-12-08 in the re-arm, _rearm_on_event). The cause is inferred from the BF-1030 S3 measurements, not reproduced on this test: faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, and a repeating dump against a thread running Python crashed 6 of 6 amplified runs, against a C-only thread 0 of 30. With a 1 s bound and a 5 s stall polled in 50 ms steps, the stall ended milliseconds after the fifth dump began, so pytest's report hooks ran Python while that dump read the thread. BF-1030 S3b: a 3 s bound and a 4.5 s stall in one time.sleep call, so each stall spans one dump, about 1.5 s from the stall's end and 1 s from the controller's nominal 2 s polls. Residual: a dump can still meet running Python if a wake drifts more than 0.5 s from its planned time (scheduling delay under load, or the other worker's shutdown events reaching the controller more than 0.5 s after its last arm). On recurrence the test is skipped naming BF-1030 S3b; there is no third timing repair.",
+      "evidence": [
+        {
+          "tree": "0c3341930f51c5da20b1519ecdbf6bbbc82ae6e1",
+          "failed": {
+            "manifest": "20261208T202735.211132Z-ward-room-batch-def67afeb697-p80672-3c338c7b.json",
+            "label": "ward-room-batch",
+            "started_at": "2026-12-08T20:27:35.239152+00:00",
+            "head": "def67afeb69765b02ab018ae23eb442bd089fb03",
+            "workers": 12,
+            "message": "AssertionError: bringing up nodes...\n  bringing up nodes...\n  \n  AD-1270f duration scheduler: heaviest 2 of 2 files first (one per worker), the rest in xdist's count order (0 recorded, 2 estimated at 0.2210 s/test; suite/test_quick.py, suite/test_stalls.py) from tests/fixtures/file_durations.json\n  .[gw1] node down: Not properly terminated\n  F.                                                                       [100%]\n  ================================== FAILURES =============================="
+          },
+          "passed": {
+            "manifest": "20261208T205605.113583Z-ward-room-batch-b-def67afeb697-p54496-a64330ce.json",
+            "label": "ward-room-batch-b",
+            "started_at": "2026-12-08T20:56:05.139506+00:00",
+            "head": "def67afeb69765b02ab018ae23eb442bd089fb03",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_experience_nl_memory.py::TestEpisodicMemoryIntegration::test_second_request_can_recall_first",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "#1905 F5"
+      ],
+      "issue": 1905,
+      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29) and in ad-1391-s1 r1 (2026-11-30), where a probe on the TEMP name alone failed and passed on one tree. #1905 F5 recalls with the full text the test stored, which scores 1.0 on any path; test_full_text_recall_survives_a_dashed_path holds that on a directory of twelve dash-separated parts.",
+      "evidence": [
+        {
+          "tree": "7556424eeeccc1a34c752186da89b8c9cf9222a1",
+          "failed": {
+            "manifest": "20261113T065748.644107Z-bf928-929-931-81946ed2280b-p226688-95a0bb02.json",
+            "label": "bf928-929-931",
+            "started_at": "2026-11-13T06:57:48.696910+00:00",
+            "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
+            "workers": 3,
+            "message": "assert 0 >= 1  +  where 0 = len([])"
+          },
+          "passed": {
+            "manifest": "20261113T084440.844528Z-bf928-929-931-81946ed2280b-p114548-22d436f3.json",
+            "label": "bf928-929-931",
+            "started_at": "2026-11-13T08:44:40.886668+00:00",
+            "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "assert 0 >= 1\n +  where 0 = len([])"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_experience_nl_memory.py::TestShellEpisodicCommands::test_recall_shows_results",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "#1905 F5"
+      ],
+      "issue": 1905,
+      "mechanism": "MockEpisodicMemory scores recall by token overlap and the pytest temp path is part of the stored text: a TEMP path with two more dash-separated parts drops the score from 0.222 to 0.182, under the 0.2 threshold (#1905 F5). Deterministic on the path, not on load; it recurred in bf-1008-b (2026-11-29) and in ad-1391-s1 r1 (2026-11-30), where a probe on the TEMP name alone failed and passed on one tree. #1905 F5 runs /recall with the full text the test stored, which scores 1.0 on any path; test_full_text_recall_survives_a_dashed_path holds that on a directory of twelve dash-separated parts.",
+      "evidence": [
+        {
+          "tree": "7556424eeeccc1a34c752186da89b8c9cf9222a1",
+          "failed": {
+            "manifest": "20261113T065748.644107Z-bf928-929-931-81946ed2280b-p226688-95a0bb02.json",
+            "label": "bf928-929-931",
+            "started_at": "2026-11-13T06:57:48.696910+00:00",
+            "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
+            "workers": 3,
+            "message": "AssertionError: assert 'read the file' in '\\x1b[2mNo similar episodes found.\\x1b[0m\\n'"
+          },
+          "passed": {
+            "manifest": "20261113T084440.844528Z-bf928-929-931-81946ed2280b-p114548-22d436f3.json",
+            "label": "bf928-929-931",
+            "started_at": "2026-11-13T08:44:40.886668+00:00",
+            "head": "81946ed2280b6ca422a7325cf80197297a4e73b8",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "64dc9d6b49cac26dfa02661e919dfdd418a12936",
+          "failed": {
+            "manifest": "20261130T143159.377426Z-ad-1391-s1-3cd5095605af-p18128-38beeddb.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T14:31:59.404882+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12,
+            "message": "AssertionError: assert 'read the file' in '\\x1b[2mNo similar episodes found.\\x1b[0m\\n'"
+          },
+          "passed": {
+            "manifest": "20261130T154347.475577Z-ad-1391-s1-3cd5095605af-p42852-d8450f1a.json",
+            "label": "ad-1391-s1",
+            "started_at": "2026-11-30T15:43:47.505089+00:00",
+            "head": "3cd5095605afeaa9188f314a7d428f75b0b85784",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_issue1419_failed_start_rollback.py::test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis_recovery_from_the_failed_start[finalize_started_event]",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "779935b1"
+      ],
+      "issue": 1820,
+      "mechanism": "A leftover KnowledgeStore._flush_pending task at the last assertion (tasks: ['Task-26889 <KnowledgeStore._flush_pending>'], 3 workers, 2026-11-21): a startup rollback skips the knowledge store's flush, so a debounce timer armed in the failed boot can still be running when the leftovers check looks. Item bf-985 F3 of #1820 (first recorded 2026-11-19) owns it. It failed again on 2026-12-01 on tree ea4a993a (bf-1008-c1, 12 workers, Task-28146) and passed in the rerun of the same commit; that pair reopened #1967 (comment 7325436820). 779935b1 (item bf-985 F3 of #1820) makes a startup rollback cancel the store's armed debounce timer without committing and wait, at most 30 s and never cancelling, for a commit the timer already started; a test arms the timer in a real failed boot and requires the rollback to cancel it.",
+      "evidence": [
+        {
+          "tree": "1658d072cb34f251d228ab1da4d0951afdf406cd",
+          "failed": {
+            "manifest": "20261122T060707.320276Z-ad-1337-1560-108a7fffb98a-p223500-434d9324.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-22T06:07:07.370590+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3,
+            "message": "AssertionError: assert {'connections...'threads': []} == {'connections...'threads': []}      Omitting 2 identical items, use -vv to show   Differing items:   #x1B[0m{#x1B"
+          },
+          "passed": {
+            "manifest": "20261123T220521.750177Z-ad-1337-1560-108a7fffb98a-p56188-bf15f4f6.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-23T22:05:21.772678+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "ea4a993a6b2da34cdadff0cfde0285a9ec8534dd",
+          "failed": {
+            "manifest": "20261201T193110.452035Z-bf-1008-c1-60ecef5548d1-p20880-90272051.json",
+            "label": "bf-1008-c1",
+            "started_at": "2026-12-01T19:31:10.483158+00:00",
+            "head": "60ecef5548d1d840ac55e568c5b1115b8d392abc",
+            "workers": 12,
+            "message": "AssertionError: assert {'connections...'threads': []} == {'connections...'threads': []}\n  \n  Omitting 2 identical items, use -vv to show\n  Differing items:\n  \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: [\u001b[33m'\u001b[39;49;00m\u001b[33mTask-28146 <KnowledgeStore._flush_pending>\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m]}\u001b[90m\u001b[39;49;00m != \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: []}\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261201T201702.399294Z-bf-1008-c1-60ecef5548d1-p41200-0f4366c8.json",
+            "label": "bf-1008-c1",
+            "started_at": "2026-12-01T20:17:02.430851+00:00",
+            "head": "60ecef5548d1d840ac55e568c5b1115b8d392abc",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_issue1419_failed_start_rollback.py::test_a_real_boot_is_rolled_back_when_every_component_that_can_stop_raises[after]",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "779935b1"
+      ],
+      "issue": 1820,
+      "mechanism": "A leftover KnowledgeStore._flush_pending task at the rollback's leftovers check (tasks: ['Task-17105 <KnowledgeStore._flush_pending>'], 12 workers, ad-1378-s0 run 2, 2026-11-30): the mechanism of the [finalize_started_event] entry. A startup rollback skips the knowledge store's flush, so a debounce timer armed in the failed boot can still be running when the leftovers check looks. Item bf-985 F3 of #1820 owns it; this recurrence is recorded on #1820 (comment 7283119698). This test boots one runtime, so the task was the failed boot's own store's. 779935b1 (item bf-985 F3 of #1820) makes a startup rollback cancel the store's armed debounce timer without committing and wait, at most 30 s and never cancelling, for a commit the timer already started.",
+      "evidence": [
+        {
+          "tree": "88eed8f3a7a42a434dc54230c4074e2861cd98ea",
+          "failed": {
+            "manifest": "20261130T134808.230530Z-ad-1378-s0-baecff47341c-p27068-fbe18c03.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T13:48:08.260586+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12,
+            "message": "AssertionError: assert {'connections...'threads': []} == {'connections...'threads': []}\n  \n  Omitting 2 identical items, use -vv to show\n  Differing items:\n  \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: [\u001b[33m'\u001b[39;49;00m\u001b[33mTask-17105 <KnowledgeStore._flush_pending>\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m]}\u001b[90m\u001b[39;49;00m != \u001b[0m{\u001b[33m'\u001b[39;49;00m\u001b[33mtasks\u001b[39;49;00m\u001b[33m'\u001b[39;49;00m: []}\u001b[90m\u001b[39;49;00m\n  Use -v to get more diff"
+          },
+          "passed": {
+            "manifest": "20261130T150112.998984Z-ad-1378-s0-baecff47341c-p71496-ebada86e.json",
+            "label": "ad-1378-s0",
+            "started_at": "2026-11-30T15:01:13.028028+00:00",
+            "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_knowledge_store.py::TestWarmBoot::test_warm_boot_restores_trust",
+      "status": "open",
+      "class": "R",
+      "marked": false,
+      "repaired_by": [],
+      "issue": 1523,
+      "mechanism": "pytest-timeout (180 s; its thread method ends the worker with os._exit(1)) ended the worker that was running this test (8 workers, 2026-11-04, the same run family as the ad1195 crash): an outside monitor logged exit code 1, exactly 180 s after the test's directory appeared. Item F-757 of #1523 (comment 6625137993) records the cause: the gate's workers wait on synchronous-write latency. Not repaired: record only. Since BF-1006 (#1870) the worker-exit log (<stem>.workers.jsonl) attributes a lost worker.",
+      "evidence": [
+        {
+          "tree": "2cdd6db0b5b802fe2a1b00c8398e571b937a0b2b",
+          "failed": {
+            "manifest": "20261104T070827.463610Z-bf949-2969ab1d45bf-p102808-96ba29b0.json",
+            "label": "bf949",
+            "started_at": "2026-11-04T07:08:27.493216+00:00",
+            "head": "2969ab1d45bf21799423a0b26985a006589d71d1",
+            "workers": 8,
+            "message": "failed on setup with \"worker 'gw3' crashed while running 'tests/test_knowledge_store.py::TestWarmBoot::test_warm_boot_restores_trust'\""
+          },
+          "passed": {
+            "manifest": "20261104T075802.690143Z-bf949-2969ab1d45bf-p81328-c2b76f7c.json",
+            "label": "bf949",
+            "started_at": "2026-11-04T07:58:02.720997+00:00",
+            "head": "2969ab1d45bf21799423a0b26985a006589d71d1",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_run_test_gate.py::test_wrapper_hard_death_cleans_command_worktree_registration_and_lock",
+      "status": "fixed",
+      "class": "C",
+      "marked": false,
+      "repaired_by": [
+        "e7a47daa"
+      ],
+      "issue": 1815,
+      "mechanism": "The wrapper's materialized-preflight premise waited too briefly (16 workers), and git worktree list exited 128 while a worktree was being created (3 workers). e7a47daa: a 60 s handshake, and a failed listing reads as not yet.",
+      "evidence": [
+        {
+          "tree": "b9f943f292c3ece018fbcc26c6ba80c77bf0e4ee",
+          "failed": {
+            "manifest": "20261115T054101.453692Z-brake-design-check-52d6eeba244c-p235716-a9e0f86e.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T05:41:01.496754+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 16,
+            "message": "AssertionError: wrapper never entered its materialized preflight assert None is not None"
+          },
+          "passed": {
+            "manifest": "20261115T062818.460512Z-brake-design-check-52d6eeba244c-p201004-422a4cfd.json",
+            "label": "brake-design-check",
+            "started_at": "2026-11-15T06:28:18.499645+00:00",
+            "head": "52d6eeba244c65b7bfb82ee2a42a71be9e78aba3",
+            "workers": 3
+          }
+        },
+        {
+          "tree": "1658d072cb34f251d228ab1da4d0951afdf406cd",
+          "failed": {
+            "manifest": "20261123T205015.399891Z-ad-1337-1560-108a7fffb98a-p45172-b20272b6.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-23T20:50:15.426147+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3,
+            "message": "subprocess.CalledProcessError: Command '['git', 'worktree', 'list', '--porcelain']' returned non-zero exit status 128."
+          },
+          "passed": {
+            "manifest": "20261123T220521.750177Z-ad-1337-1560-108a7fffb98a-p56188-bf15f4f6.json",
+            "label": "ad-1337-1560",
+            "started_at": "2026-11-23T22:05:21.772678+00:00",
+            "head": "108a7fffb98ac20bd30c314cf16f0f54250c2bc1",
+            "workers": 3
+          }
+        }
+      ]
+    }
+  ]
+}

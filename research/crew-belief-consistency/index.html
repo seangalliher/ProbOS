@@ -1,0 +1,2987 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Probabilistic agent-native OS runtime">
+      
+      
+        <meta name="author" content="Sean Galliher">
+      
+      
+        <link rel="canonical" href="https://probos.dev/research/crew-belief-consistency/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Crew Belief Consistency: What Agents Believe, How Conflicts Are Found, and What Outside Work Offers - ProbOS</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#crew-belief-consistency-what-agents-believe-how-conflicts-are-found-and-what-outside-work-offers" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ProbOS" class="md-header__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ProbOS
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Crew Belief Consistency: What Agents Believe, How Conflicts Are Found, and What Outside Work Offers
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ProbOS" class="md-nav__button md-logo" aria-label="ProbOS" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ProbOS
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/seangalliher/ProbOS" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    seangalliher/ProbOS
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quickstart
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What ProbOS Is
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/shell/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interactive Shell
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/substrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Substrate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/mesh/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mesh
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/consensus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consensus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/cognitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/experience/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experience
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/federation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Federation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/self-perception-framing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Self-Perception Framing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/expressive-output/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressive Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/hearing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hearing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/lessons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lessons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/architecture-review-2026-10-20/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture Review (2026-10-20)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/hxi-glass-bridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HXI Glass Bridge (Design)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agents
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Agents
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../agents/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Key Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/nooplex-readiness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nooplex Readiness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/platform-maturity-program/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Platform Maturity Program
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/composable-cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Composable Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/design-principles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design Principles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/deterministic-ship/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Probabilistic Crew, Deterministic Ship
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/ship-ledger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How Literally Should ProbOS Take Ledger?
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/config-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Research
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognitive-jit-procedural-learning-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive JIT & Procedural Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../emergent-coordination-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emergent Coordination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../self-regulation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognitive Self-Regulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crew-capability-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Capability Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../crew-development-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew Development Framework
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../group-psychometrics-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Group Psychometrics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../universal-agent-activation-research/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Universal Agent Activation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memvid-evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memvid Evaluation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Community
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://discord.gg/cbprTVfsjt" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Discord
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-short-answer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Short answer
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-what-counts-as-a-belief-in-probos-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. What counts as a "belief" in ProbOS today
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-every-existing-contradiction-or-divergence-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Every existing contradiction or divergence check
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-outside-research" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Outside research
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Outside research">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-what-the-captain-most-likely-heard-about" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 What the Captain most likely heard about
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-what-works-on-a-frozen-model-external-belief-stores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 What works on a frozen model: external belief stores
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-shared-versus-individual-belief-in-multi-agent-llm-systems" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Shared versus individual belief in multi-agent LLM systems
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-what-transfers-to-proboss-frozen-llm-shell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 What transfers to ProbOS's frozen-LLM shell
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-individual-versus-ship-wide-belief" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Individual versus ship-wide belief
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-do-source-labels-survive-checked-2026-12-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Do source labels survive? (checked 2026-12-05)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-what-human-belief-research-adds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. What human belief research adds
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-groupthink-should-we-worry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Groupthink: should we worry?
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-open-ground" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Open ground
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-gaps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Gaps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-candidate-mechanisms-ranked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Candidate mechanisms, ranked
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="11. Candidate mechanisms, ranked">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rank-1-wire-what-exists-s" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 1: Wire what exists (S)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-2-open-conflict-state-in-working-memory-sm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 2: Open-conflict state in working memory (S–M)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-3-per-agent-claims-ledger-with-justifications-m" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 3: Per-agent claims ledger with justifications (M)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-4-more-ground-truth-providers-and-ask-the-record-s-each" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 4: More ground-truth providers, and "ask the record" (S each)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-5-ship-belief-graduation-rule-m" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 5: Ship-belief graduation rule (M)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-6-context-free-consistency-probe-for-authority-cues-m" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 6: Context-free consistency probe for authority cues (M)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rank-7-weight-level-consistency-training-l-deferred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rank 7: Weight-level consistency training (L, deferred)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-not-to-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What not to do
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-links-to-existing-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Links to existing work
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="crew-belief-consistency-what-agents-believe-how-conflicts-are-found-and-what-outside-work-offers">Crew Belief Consistency: What Agents Believe, How Conflicts Are Found, and What Outside Work Offers<a class="headerlink" href="#crew-belief-consistency-what-agents-believe-how-conflicts-are-found-and-what-outside-work-offers" title="Permanent link">&para;</a></h1>
+<p><strong>Status:</strong> research note, not a build plan. Drafted 2026-12-05 for the Captain's question: what beliefs do crew agents hold, how do they detect inconsistencies among them, could "belief-consistency training" shape how they reason over memory and knowledge, and how do individual beliefs relate to beliefs the whole ship holds?</p>
+<p><strong>Evidence base.</strong> Code citations are <code>origin/main</code> at <code>fe0e4ee4</code> (PR #2061). The local <code>main</code> checkout is older (<code>a787a618</code>), so line numbers were read from <code>origin/main</code>. The consciousness-indicator audit cited here is on the open PR #2063 branch, not yet merged. Outside papers were found by web search on 2026-12-05. Their abstracts were read, but not the full papers. Items marked <em>unverified</em> could not be confirmed.</p>
+<hr />
+<h2 id="1-short-answer">1. Short answer<a class="headerlink" href="#1-short-answer" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Crew hold many kinds of belief, in many separate stores.</strong> None is called a "belief": episodes, notebooks, Ship's Records, trust scores, Hebbian weights, standing orders, working memory and the system self-model. There is no single, inspectable set of claims an agent holds, so nothing can be checked against everything else.</li>
+<li><strong>ProbOS detects contradictions in at least eight places.</strong> Almost all of them are infrastructure that logs, alerts the Bridge or feeds a dashboard. Almost none reaches the agent's own reasoning. Three hooks that would let a conflict change a belief's weight have <strong>no callers</strong>:</li>
+<li>the Records confidence <code>contradict_entry</code> / <code>confirm_entry</code>;</li>
+<li>the episode-level <code>mark_contradicted</code> (AD-871);</li>
+<li>the agent-facing verification tool.</li>
+</ul>
+<p>One revision path is live: an episode that its own act record contradicts is dropped from recall (AD-1293).
+- <strong>The crew's best conflict handling so far is emergent, not built.</strong> In the stasis-count and stasis-duration investigations, they kept two figures side by side, asked for the source, used independent readers, and called neither canonical until the record settled it. ProbOS has no structure that holds a conflict open like that. The divergence advisory fired on every rewrite instead (BF-1017).
+- <strong>The "belief-consistency training" the Captain heard of needs weight access.</strong> It is almost certainly Google DeepMind's <em>consistency training</em> (Oct 2025) or Anthropic's <em>Internal Coherence Maximization</em> (2025–26). On a frozen model, the part that transfers is the old idea behind them: an external belief store, with contradiction detection and revision done outside the model (BeliefBank, ConCoRD, truth maintenance, AGM). That fits ProbOS's "structure the agent reasons with" principle well.
+- <strong>Recommendation, if anything is built:</strong> give each agent a small <em>claims ledger</em> that it reads in its own reasoning. Each entry holds a claim, its source, its confidence and any open conflicts. Make "open conflict" a first-class state, not an error. Ship-wide belief would then be what independent agents' ledgers agree on, with the dissent kept on the record. This is a cognitive mechanism, works on any model, and builds on stores that already exist.</p>
+<hr />
+<h2 id="2-what-counts-as-a-belief-in-probos-today">2. What counts as a "belief" in ProbOS today<a class="headerlink" href="#2-what-counts-as-a-belief-in-probos-today" title="Permanent link">&para;</a></h2>
+<p>The term "belief" here means any content an agent can act on as true. Each store is scoped to an individual, a department, or the ship (or fleet).</p>
+<table>
+<thead>
+<tr>
+<th>Store</th>
+<th>What it holds</th>
+<th>Scope</th>
+<th>Provenance / confidence carried</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Episodic memory</strong> (Tier 1)</td>
+<td>What happened to me. Experiences, with outcomes.</td>
+<td>Individual (sovereign)</td>
+<td><code>MemorySource</code> DIRECT / SECONDHAND / SHIP_RECORDS / BRIEFING. <code>AnchorFrame</code> (when/where/who). A content hash (AD-541e). Activation decay.</td>
+<td><code>types.py:517-522</code>, <code>types.py:527</code>, <code>cognitive/episodic.py:1077</code></td>
+</tr>
+<tr>
+<td><strong>Provenance envelope</strong> (AD-871)</td>
+<td>How strongly I believe each episode</td>
+<td>Individual</td>
+<td><code>source_type</code> → store-time <code>confidence</code> (observation 0.8, agent inference 0.5, reflection 0.5). <code>verification_count</code> and <code>contradicted_by</code> fields. An optional confidence weight in the recall reranker.</td>
+<td><code>types.py:719-721,762-800</code>, <code>cognitive/episodic.py:3461,4452-4486</code></td>
+</tr>
+<tr>
+<td><strong>Anchor confidence</strong></td>
+<td>How well grounded an episode is (reality monitoring, Johnson &amp; Raye)</td>
+<td>Individual</td>
+<td>Weighted anchor-quality score</td>
+<td><code>cognitive/anchor_quality.py</code> (AD-567c)</td>
+</tr>
+<tr>
+<td><strong>Working memory</strong></td>
+<td>What I am doing now and what I just saw</td>
+<td>Individual, transient</td>
+<td>Entry type and recency</td>
+<td><code>cognitive/agent_working_memory.py:287</code></td>
+</tr>
+<tr>
+<td><strong>Notebooks</strong> (Ship's Records)</td>
+<td>What I have concluded: an agent's written findings on a topic</td>
+<td>Authored by an individual, readable by department or ship according to classification</td>
+<td>Author, topic, classification. AD-444 confidence per entry.</td>
+<td><code>knowledge/records_store.py</code>, <code>knowledge/confidence_tracker.py</code></td>
+</tr>
+<tr>
+<td><strong>Σ commons</strong> (<code>publish_finding</code>)</td>
+<td>Findings an agent chose to share</td>
+<td>Ship</td>
+<td>Department gate, rate bounds, git history</td>
+<td>DECISIONS AD-1140 / AD-1141</td>
+</tr>
+<tr>
+<td><strong>Operational knowledge</strong> (Tier 3, KnowledgeStore)</td>
+<td>Trust snapshots, routing weights, system facts</td>
+<td>Ship</td>
+<td>Snapshot time</td>
+<td><code>dream_adapter.py</code> <code>periodic_flush</code></td>
+</tr>
+<tr>
+<td><strong>Ship's Archive</strong></td>
+<td>What earlier generations knew ("culture")</td>
+<td>Ship, across generations</td>
+<td>Labelled as inherited</td>
+<td>AD-524. Oracle <code>cognitive/oracle_service.py</code></td>
+</tr>
+<tr>
+<td><strong>Skills / procedures</strong></td>
+<td>How to do things ("nature")</td>
+<td>Ship, across generations</td>
+<td>Lineage, kept outside the agent's self-narrative</td>
+<td>AD-1341. Nature/Culture/Nurture decision</td>
+</tr>
+<tr>
+<td><strong>Trust network</strong></td>
+<td>How reliable each peer is</td>
+<td>Ship (one shared network)</td>
+<td>Beta(α, β) per agent</td>
+<td><code>consensus/trust.py:34</code>, <code>record_outcome</code> at <code>:372</code></td>
+</tr>
+<tr>
+<td><strong>Hebbian weights</strong></td>
+<td>Who and what goes together</td>
+<td>Ship</td>
+<td>Weight and decay</td>
+<td><code>mesh/routing.py:39</code> (<code>REL_SOCIAL</code> at <code>:30</code>)</td>
+</tr>
+<tr>
+<td><strong>Standing orders</strong></td>
+<td>Norms and principles: what we hold true about conduct</td>
+<td>Federation → ship → department → agent</td>
+<td>Tiered files. <code>federation.md</code> is immutable.</td>
+<td><code>cognitive/standing_orders.py:7,110</code></td>
+</tr>
+<tr>
+<td><strong>System self-model</strong></td>
+<td>Runtime facts about the vessel</td>
+<td>Ship</td>
+<td>Snapshot</td>
+<td><code>cognitive/self_model.py</code> (AD-318)</td>
+</tr>
+<tr>
+<td><strong>Counselor profiles</strong></td>
+<td>Beliefs <em>about</em> an agent (cognitive and clinical)</td>
+<td>Held by an individual (the Counselor) about others</td>
+<td>Clinical audit</td>
+<td><code>cognitive/counselor.py</code></td>
+</tr>
+<tr>
+<td><strong>The model's own weights</strong></td>
+<td>Parametric "belief": everything the LLM was trained on</td>
+<td>Every agent on that model</td>
+<td>None visible. AD-568 weighs it against episodic memory.</td>
+<td><code>cognitive/source_governance.py:60,110</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is missing is the unit itself.</strong> No store holds a <em>claim</em> (a proposition with a truth status) as a first-class object. Episodes are events, notebooks are documents, and trust is a number. "Episode count before stasis was N" lives inside free text in a notebook and in episode outcomes. A contradiction can only be found by comparing text similarity (Jaccard) or embedding distance, never by comparing two claims about the same thing.</p>
+<hr />
+<h2 id="3-every-existing-contradiction-or-divergence-check">3. Every existing contradiction or divergence check<a class="headerlink" href="#3-every-existing-contradiction-or-divergence-check" title="Permanent link">&para;</a></h2>
+<p>"Reaches the agent" means the result changes what the agent reads in its next reasoning step. "Changes the belief" means it alters a weight, a confidence or retrieval.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Check</th>
+<th>What it compares</th>
+<th>Method</th>
+<th>Reaches the agent?</th>
+<th>Changes the belief?</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>AD-403 episode contradiction</strong> (dream Step 3.5)</td>
+<td>Two of one agent's episodes: similar input, opposite outcome for the same intent</td>
+<td>Word Jaccard ≥ 0.85 plus outcome flip</td>
+<td>No</td>
+<td><strong>No.</strong> The callback only logs (<code>on_contradictions</code> → <code>logger.info</code>). The planned <code>superseded_by</code> (BF-148 P1, AGM) was never built, and #169 closed without it.</td>
+<td><code>cognitive/contradiction_detector.py:37</code>, <code>cognitive/dreaming.py:518</code>, <code>dream_adapter.py:301-311</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>AD-610 write-time contradiction flag</strong></td>
+<td>New episode against recent ones</td>
+<td>High content overlap, low outcome overlap</td>
+<td>No</td>
+<td>No. "It only logs and never changes the decision" (BF-967).</td>
+<td><code>cognitive/storage_gate.py:92-98,181-210</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>AD-563 knowledge linter</strong></td>
+<td>Notebook entries on the same topic</td>
+<td>Contradictory keyword pairs</td>
+<td>No (dream-time lint report)</td>
+<td>No</td>
+<td><code>knowledge/knowledge_linter.py:76,153</code>, called at <code>cognitive/dreaming.py:1551</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>AD-444 record confidence</strong></td>
+<td>A record against confirming or contradicting evidence</td>
+<td>±delta, auto-supersede below a floor</td>
+<td>—</td>
+<td><strong>Would</strong>, but <code>confirm_entry</code> / <code>contradict_entry</code> have <strong>no callers</strong></td>
+<td><code>knowledge/records_store.py:912-921</code>, <code>knowledge/confidence_tracker.py:60-77</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>AD-554 cross-department divergence</strong> (the "divergence advisory")</td>
+<td>A new notebook entry against other departments' entries on the same topic</td>
+<td>Similarity &lt; 0.3 on the same topic slug</td>
+<td>Indirectly: a Bridge alert, and an All Hands post that agents then read</td>
+<td>No</td>
+<td><code>knowledge/records_store.py:1273,1383-1390</code>, <code>proactive.py:3476-3591</code>, <code>bridge_alerts.py:676</code>. <strong>BF-1017 (#1909, open):</strong> re-raised on each rewrite after a 300 s cooldown, giving 11–14 threads for one disagreement.</td>
+</tr>
+<tr>
+<td>6</td>
+<td><strong>AD-551 / AD-583 convergence and wrong convergence</strong></td>
+<td>Agreement across departments, and whether it is independent or an echo</td>
+<td>Similarity plus anchor independence</td>
+<td>Counselor DMs (verification prompts)</td>
+<td>No</td>
+<td><code>cognitive/dreaming.py:947,1248-1288</code>, <code>cognitive/counselor.py:1845</code></td>
+</tr>
+<tr>
+<td>7</td>
+<td><strong>AD-567f cascade confabulation</strong></td>
+<td>A Ward Room post against peers' episodes</td>
+<td>Similarity plus anchor independence (circular reporting)</td>
+<td>Bridge alert. The agent-facing tool <code>get_verification_context</code> has <strong>no production caller</strong> (BF-920: "not a live path").</td>
+<td>No</td>
+<td><code>cognitive/social_verification.py:337,546,701-712</code>, <code>ward_room/_helpers.py:59-80</code></td>
+</tr>
+<tr>
+<td>8</td>
+<td><strong>AD-583f observable-state verification</strong></td>
+<td>Echoed claims against actual system state</td>
+<td>Pluggable StateProviders; only two exist (recreation, trust)</td>
+<td>Event and Bridge alert</td>
+<td>No</td>
+<td><code>cognitive/observable_state.py:47,63,100,190</code>, <code>ward_room/_helpers.py:157-175</code></td>
+</tr>
+<tr>
+<td>9</td>
+<td><strong>AD-568e faithfulness</strong></td>
+<td>A response against the recalled evidence</td>
+<td>Token overlap (Self-RAG ISSUP-style)</td>
+<td>Used in probes and qualification</td>
+<td>No</td>
+<td><code>cognitive/source_governance.py:419</code>, <code>cognitive/memory_probes.py:309,652</code></td>
+</tr>
+<tr>
+<td>10</td>
+<td><strong>AD-1121 confabulation probe</strong></td>
+<td>An unresolved referent across independent samples</td>
+<td>SelfCheckGPT self-consistency, context-free by signature</td>
+<td>Gate on the chain</td>
+<td>Blocks an output; no belief update</td>
+<td><code>cognitive/confab_probe.py:1-14</code></td>
+</tr>
+<tr>
+<td>11</td>
+<td><strong>AD-860 crew verifier</strong></td>
+<td>A sub-task result against its acceptance criterion</td>
+<td>Independent crew judge tries to refute it</td>
+<td>Yes: the result is verified or not</td>
+<td>Gate only</td>
+<td><code>cognitive/crew_verifier.py</code></td>
+</tr>
+<tr>
+<td>12</td>
+<td><strong>BF-204 / BF-922 output grounding</strong></td>
+<td>A reply's hex ids against the given context</td>
+<td>Deterministic</td>
+<td>Gate</td>
+<td>No</td>
+<td><code>cognitive/output_grounding.py</code></td>
+</tr>
+<tr>
+<td>13</td>
+<td><strong><code>[observed]</code> / <code>[inferred]</code> tags</strong></td>
+<td>Self-labelling of claims</td>
+<td>Standing order (prompt)</td>
+<td>Yes: the agent does it</td>
+<td>It is the agent's own discipline</td>
+<td><code>config/standing_orders/federation.md:229-231,278-281</code></td>
+</tr>
+<tr>
+<td>14a</td>
+<td><strong>AD-871 <code>mark_contradicted</code></strong></td>
+<td>Links an episode to the ones that contradict it</td>
+<td>Helper only</td>
+<td>—</td>
+<td><strong>Would</strong>, but has <strong>no callers</strong>. <code>contradicted_by</code> and <code>verification_count</code> are stored and loaded but never written.</td>
+<td><code>types.py:806-816</code>, <code>cognitive/episodic.py:4485-4486</code></td>
+</tr>
+<tr>
+<td>14b</td>
+<td><strong>AD-1293 self-contradicted episodes</strong></td>
+<td>An episode against the turn's own write ledger (what the agent actually did)</td>
+<td>Deterministic</td>
+<td>Yes, by omission</td>
+<td><strong>Yes. The one live revision:</strong> a self-contradicted episode is excluded from recall. It is "ask the record" for one case.</td>
+<td><code>types.py:819</code>, <code>cognitive/episodic.py:3500,4833,5020</code></td>
+</tr>
+<tr>
+<td>14</td>
+<td><strong>AD-582 knowledge-update probe</strong></td>
+<td>Whether an agent prefers the newer fact</td>
+<td>Qualification test</td>
+<td>Measurement</td>
+<td>No</td>
+<td><code>cognitive/memory_probes.py</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Pattern.</strong> Detection is broad, and the logic in checks 6–8 is careful. It encodes independence, circular reporting and ground truth. But the outputs go to logs, the Bridge, the Counselor or the dashboard. The agent whose beliefs conflict usually never sees "you hold X, and Y contradicts it". The paths that would let it see that, or would weight the belief, were built and never wired (rows 4, 7 and 14a). The one revision that does run (14b) is narrow but shows the pattern works. This is the same shape the cognitive-vs-infrastructure principle warns about: BF-234/236/237 added four dedup layers, and BF-239's working-memory check solved the problem.</p>
+<p><strong>The emergent behaviour outran the built one.</strong> In the 2026-11-28/29 investigations (memory <code>case-study-stasis-count-investigation</code>), the crew:
+- kept conflicting figures apart;
+- tagged provenance;
+- pre-registered criteria;
+- used an independent reader;
+- recused themselves when they had taken a position;
+- formed the norm "a correction needs the same grounding as the original claim".</p>
+<p>Seven agents found the BF-1033 Duration gap (#1981, open). They called neither figure canonical, and Ezri kept Duration out of her baselines. Meanwhile the machinery helped and hurt. BF-1017 multiplied the advisory, and BF-1018 decay archived the very memories being counted. The crew also failed once: five agents retracted correct figures on an authoritative but wrong correction. That is the conformity failure the outside literature measures (§4.3).</p>
+<hr />
+<h2 id="4-outside-research">4. Outside research<a class="headerlink" href="#4-outside-research" title="Permanent link">&para;</a></h2>
+<p>Key: <strong>[W]</strong> needs weight training (open weights or a vendor fine-tune). <strong>[A]</strong> needs activations or logits but no training. <strong>[F]</strong> works on a frozen model through prompts or outside structure.</p>
+<h3 id="41-what-the-captain-most-likely-heard-about">4.1 What the Captain most likely heard about<a class="headerlink" href="#41-what-the-captain-most-likely-heard-about" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Consistency training against sycophancy and jailbreaks.</strong> Irpan, Turner, Kurzeja, Elson, Shah (Google DeepMind), Oct 2025, arXiv:2510.27062. [W]</li>
+<li>It trains the model to answer the same whether or not a prompt carries irrelevant cues: flattery, a stated user opinion, or a jailbreak wrapper.</li>
+<li>Two variants: <strong>BCT</strong> matches outputs, and <strong>ACT</strong> matches activations. BCT is recommended.</li>
+<li>It builds on <strong>Bias-Augmented Consistency Training</strong>, Chua et al., arXiv:2403.05518. [W]</li>
+<li><strong>Internal Coherence Maximization (ICM).</strong> Wen et al. (Anthropic), <em>Unsupervised Elicitation of Language Models</em>, arXiv:2506.10139 (2025, rev. 2026). [W]</li>
+<li>It chooses labels that are mutually consistent and predict each other, then fine-tunes on them. This is "training on its own consistency".</li>
+<li><strong>From Drift to Coherence: Stabilizing Beliefs in LLMs.</strong> Kim et al., ICML 2026, arXiv:2606.17832. [W]</li>
+<li>The phrase "belief consistency" matches this one best. It uses a self-consistency loss plus a "seed answer" prompt.</li>
+<li>The loss needs weights. The prompt half is [F].</li>
+<li><strong>Follow-ups:</strong></li>
+<li><em>Consistency Training Along the Transformer Stack</em>, arXiv:2606.05817. [W]</li>
+<li><em>Probing the Lack of Stable Internal Beliefs in LLMs</em>, arXiv:2603.25187. [W]</li>
+<li>TTRL (majority vote as reward), arXiv:2504.16084. [W]</li>
+<li>Generator-validator consistency fine-tuning, Li et al., arXiv:2310.01846. [W]</li>
+<li>Logically consistent LMs via a probabilistic-reasoning loss, Calanzone et al., arXiv:2404.12843 / 2409.13724. [W]</li>
+</ul>
+<p><strong>Cautions from the same literature:</strong>
+- <em>Consistency Training Can Entrench Misalignment</em> (Africa and Mani, ICML 2026, PMLR 306; arXiv id unverified). It suppressed reward hacking but <strong>amplified sycophancy</strong>.
+- <em>Knowingly Wrong</em>, arXiv:2611.05287. Training a model on things it believes false can induce broad misalignment.
+- Critiques of TTRL: a wrong majority locks in (arXiv:2608.03545, 2605.19444).</p>
+<p>The lesson: consistency is a means. Consistency with the wrong anchor (the majority, the user, the last authority) is a failure. This is the same failure as the five crew retracting on authority.</p>
+<h3 id="42-what-works-on-a-frozen-model-external-belief-stores">4.2 What works on a frozen model: external belief stores<a class="headerlink" href="#42-what-works-on-a-frozen-model-external-belief-stores" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>BeliefBank.</strong> Kassner et al., EMNLP 2021, arXiv:2109.14723. [F]</li>
+<li>A belief store outside the model. A weighted MaxSAT solver revises clashing beliefs, and stored beliefs are fed back as context.</li>
+<li>Consistency and accuracy both rose with no change to the model. This is the closest prior art to what ProbOS could do.</li>
+<li><strong>ConCoRD.</strong> Mitchell et al., EMNLP 2022, arXiv:2211.11875. [F, partly A]</li>
+<li>An NLI model scores relations between answers, and MaxSAT picks a consistent set. It wants answer probabilities.</li>
+<li><strong>Classic foundations:</strong></li>
+<li>Doyle's <em>Truth Maintenance System</em> (1979) and de Kleer's <em>ATMS</em> (1986). A belief is held <em>because of</em> its justifications. Retract a premise and every dependent belief is marked out. An ATMS holds several consistent contexts at once.</li>
+<li>AGM belief revision (Alchourrón, Gärdenfors, Makinson 1985): minimal change.</li>
+<li>ProbOS's own P1 note already proposed AGM supersession.</li>
+<li><strong>Agent memory systems:</strong></li>
+<li>Mem0, arXiv:2504.19413. An LLM chooses add, update or delete.</li>
+<li>Zep / Graphiti, arXiv:2501.13956 (secondary confirmation). A temporal graph that marks old facts invalid rather than deleting them.</li>
+<li>A-Mem, arXiv:2502.12110. "Memory evolution".</li>
+<li>All [F]. Mem0's DELETE conflicts with ProbOS's "optimize, never delete". Zep's <em>invalidate with validity interval</em> is the compatible pattern.</li>
+<li><strong>2026 work on agent memory consistency.</strong> All [F]. They show the field moving from "store more" to "know when a belief is stale":</li>
+<li><em>BeliefShift</em>, arXiv:2603.23848: temporal belief drift.</li>
+<li><em>STALE</em>, arXiv:2605.06527: cascading invalidation.</li>
+<li><em>AGM-Bench</em> (ICLR 2026; id not found): models show "belief inertia" after retraction.</li>
+<li><em>When Does Belief-Based Agent Memory Help?</em>, arXiv:2606.22030: reliability-conditional updating, plus a provenance-capped defence against memory poisoning.</li>
+<li><em>Contradiction Density</em> (NeurIPS 2026 listing): most memory benchmarks rarely require replacing older information.</li>
+<li><strong>Inference-time self-consistency.</strong> Wang et al. 2022, arXiv:2203.11171 (id from memory); Universal Self-Consistency, arXiv:2311.17311. [F]</li>
+<li>ProbOS already uses this pattern in the AD-1121 probe.</li>
+<li><strong>Knowledge editing ripple effects.</strong> RippleEdits, Cohen et al., arXiv:2307.12976.</li>
+<li>Weight edits leave related facts inconsistent; an in-context baseline did best. Weight editing is [W]; the in-context baseline is [F].</li>
+</ul>
+<h3 id="43-shared-versus-individual-belief-in-multi-agent-llm-systems">4.3 Shared versus individual belief in multi-agent LLM systems<a class="headerlink" href="#43-shared-versus-individual-belief-in-multi-agent-llm-systems" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Multi-agent debate.</strong> Du et al., arXiv:2305.14325. It helps sometimes. [F]</li>
+<li><strong>Debate fails when agents are alike:</strong></li>
+<li><em>Talk Isn't Always Cheap</em>, arXiv:2509.05396.</li>
+<li><em>The Cost of Consensus</em>, arXiv:2605.00914. Similar agents settle on wrong answers, at 2–3× the tokens.</li>
+<li>Zhu et al., arXiv:2601.19921. Diversity and confidence matter.</li>
+<li><em>Not All Flips Are Conformity</em>, arXiv:2606.00820.</li>
+<li><strong>LLM agents conform:</strong></li>
+<li>BenchForm, arXiv:2501.13381.</li>
+<li>Choi et al., arXiv:2506.01332.</li>
+<li>Baltaji et al., arXiv:2405.03862, on conformity and confabulation in persona groups.</li>
+<li><strong>Transactive memory and common ground:</strong></li>
+<li>CoThinker, arXiv:2506.06843.</li>
+<li>Multi-Agent Transactive Memory, arXiv:2606.19911.</li>
+<li>The survey arXiv:2512.13564 frames shared memory as lasting common ground.</li>
+<li><strong>No LLM work found</strong> that combines shared mental models with per-agent belief stores and keeps dissent on the record. This seems to be open ground, and ProbOS's crew structure is unusually well placed for it.</li>
+</ul>
+<h3 id="44-what-transfers-to-proboss-frozen-llm-shell">4.4 What transfers to ProbOS's frozen-LLM shell<a class="headerlink" href="#44-what-transfers-to-proboss-frozen-llm-shell" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Idea</th>
+<th>Transfers on a frozen model?</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Train the model to answer the same regardless of irrelevant cues (BCT/ACT)</td>
+<td><strong>No</strong> [W]</td>
+<td>The shell analogue: re-ask the claim <strong>without</strong> the social context and compare. AD-1121 already does this for referents, "context-free by signature".</td>
+</tr>
+<tr>
+<td>Coherence as a training signal (ICM, TTRL)</td>
+<td><strong>No</strong> [W]</td>
+<td>Use coherence as a <strong>check</strong>, not a reward. Never reward agreement (Watchman rule 5).</td>
+</tr>
+<tr>
+<td>External belief store plus revision (BeliefBank, TMS, AGM)</td>
+<td><strong>Yes</strong> [F]</td>
+<td>A per-agent claims ledger with justifications and supersession.</td>
+</tr>
+<tr>
+<td>Mark old facts invalid with validity intervals (Zep)</td>
+<td><strong>Yes</strong> [F]</td>
+<td>Fits "optimize, never delete": supersede and archive, never erase.</td>
+</tr>
+<tr>
+<td>NLI-based pairwise consistency (ConCoRD)</td>
+<td><strong>Mostly</strong> [F]</td>
+<td>Run an NLI or LLM judge over claim pairs that share a subject. A cheap model suffices.</td>
+</tr>
+<tr>
+<td>Activation-level truth probes (CCS, "Truth is Universal")</td>
+<td><strong>No</strong> [A]</td>
+<td>Open weights only. This is the "looking inside" reason in <code>project_local_models.md</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Weight-level belief consistency becomes possible only on open weights. Per the local-models note, the first use would be a per-agent adapter. That needs a Nature/Culture/Nurture decision first, because a consistency-trained adapter is <em>nature</em>: it carries no label and does not reset with nurture. The 2026 misalignment results argue for waiting until the shell-level version has shown what the right anchor is.</p>
+<hr />
+<h2 id="5-individual-versus-ship-wide-belief">5. Individual versus ship-wide belief<a class="headerlink" href="#5-individual-versus-ship-wide-belief" title="Permanent link">&para;</a></h2>
+<p>ProbOS already has the layers. What it lacks is a rule for how belief moves between them.</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>ProbOS today</th>
+<th>What "consistency" should mean there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Individual (nurture)</strong></td>
+<td>Episodes, working memory, the agent's notebook</td>
+<td>Internally coherent, with provenance. Hold an open conflict <em>explicitly</em> rather than silently picking one side.</td>
+</tr>
+<tr>
+<td><strong>Department</strong></td>
+<td>Department-classified records, department channels</td>
+<td>Agreement among people who share methods. Department agreement does <strong>not</strong> count as independent (AD-554 counts convergence only across departments for this reason).</td>
+</tr>
+<tr>
+<td><strong>Ship (culture-in-the-making)</strong></td>
+<td>Σ commons, KnowledgeStore, trust, standing orders</td>
+<td>A claim is ship belief when <strong>independent</strong> agents converge on it from <strong>independent anchors</strong>, and the record does not contradict it. Dissent stays attached.</td>
+</tr>
+<tr>
+<td><strong>Generations (culture / nature)</strong></td>
+<td>Ship's Archive (labelled), skills (unlabelled)</td>
+<td>Archive keeps the labelled conclusion and its dissent. Only evidence-backed skills become unlabelled nature.</td>
+</tr>
+<tr>
+<td><strong>Federation</strong></td>
+<td><code>federation.md</code></td>
+<td>Norms, not facts. Facts cross ships as evidence (AD-1418), never as forced adoption.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Principles from ProbOS's own decisions:</strong></p>
+<ol>
+<li><strong>The record outranks the interpreter.</strong> This is AD-1421's principle (#2066). For any figure the system recorded (EventLog, stasis record, trust table), the ship belief <em>is the record</em>, and agents' figures are readings of it. The crew reached this on their own when they asked for Tucker as an independent EventLog reader. Observable-state verification (row 8) is the built form, but has only two providers.</li>
+<li><strong>Consensus is not truth.</strong> Wrong-convergence detection (AD-583) and the debate and conformity literature agree. Ship belief should require <em>independence</em> (different departments and different anchors) and <em>ground truth where there is any</em>, not a count of agreeing agents.</li>
+<li><strong>Dissent is preserved, never rewarded.</strong></li>
+<li>Under the Watchman principle, nobody gains trust for flagging a peer's contradiction. Nobody loses trust for holding a minority view that is later right, either.</li>
+<li>The "minority report" idea (the Counselor uses direct experience only) generalises: a ship belief carries its dissenters' claims and their sources.</li>
+<li><strong>Holding a conflict open is a valid state.</strong></li>
+<li>"Duration and my span disagree, cause unknown" is a better belief than either figure alone.</li>
+<li>The crew's behaviour on 2026-11-29 is the spec: keep both, tag both, exclude from baselines, and ask for the source.</li>
+<li>An ATMS does this formally: several consistent contexts, none chosen until evidence arrives.</li>
+<li><strong>Retraction needs as much grounding as assertion.</strong> This is Forge's norm, 2026-11-28. A correction from authority without a source is a <em>conflict to resolve</em>, not a reason to retract. This directly answers the consistency-training failure where the model aligns with the strongest cue.</li>
+<li><strong>Diversity is part of independence.</strong> Per the Diversity Dimensions decision and the debate results, agents on the same model with the same context are not independent witnesses. A ship belief corroborated only by same-model agents reading the same thread is the echo AD-583 exists to catch.</li>
+</ol>
+<hr />
+<h2 id="6-do-source-labels-survive-checked-2026-12-05">6. Do source labels survive? (checked 2026-12-05)<a class="headerlink" href="#6-do-source-labels-survive-checked-2026-12-05" title="Permanent link">&para;</a></h2>
+<p>The human "sleeper effect" (§7, item 3) asks a concrete question: can something an agent was <em>told</em> come back later as something it <em>saw</em>? I traced <code>MemorySource</code> (<code>types.py:517-523</code>) and the AD-871 confidence derived from it (<code>types.py:762-800</code>).</p>
+<p><strong>Dream consolidation is not the leak.</strong>
+- Dream reflections are stored as <code>REFLECTION</code> (confidence 0.5), not as direct experience (<code>cognitive/dreaming.py:3145-3170</code>, <code>cognitive/dream_wm_bridge.py:88</code>).
+- A convergence reflection also carries its independence label (<code>cognitive/dreaming.py:3062-3078</code>).
+- One gap: a reflection does not record the source mix of the episodes it summarises. Today's reflections describe patterns (cluster sizes, who converged), not claims, so the risk is low.</p>
+<p><strong>The leak is at write time, in two places:</strong></p>
+<ol>
+<li><strong>Peer DMs are tagged DIRECT.</strong></li>
+<li>An agent's action episode becomes <code>SECONDHAND</code> only when another agent triggered it <em>and</em> the intent is not <code>direct_message</code> (<code>cognitive/cognitive_agent.py:12863-12878</code>).</li>
+<li>So a claim a peer makes in a DM is stored as first-hand observation, with confidence 0.8 instead of 0.5.</li>
+<li>Who said it does survive in the anchors (<code>trigger_agent</code>, <code>participants</code>), but the label that drives confidence does not.</li>
+<li>The root cause is structural. One label per episode cannot separate the event, "Reed told me" (direct), from the content, "what Reed told me" (secondhand). This is the sleeper effect in code.</li>
+<li><strong>A missing source defaults to direct.</strong></li>
+<li><code>source or "direct"</code> appears at store, serialise and load (<code>cognitive/episodic.py:4450,4468,4690</code>; <code>types.py:798</code>).</li>
+<li>Any episode stored without a source, including legacy rows, is recalled as an observation. The default fails toward the most trusted end.</li>
+</ol>
+<p><strong>What is right:</strong>
+- Episodes triggered by a peer's Ward Room post are <code>SECONDHAND</code>.
+- Cross-agent recall is <code>SECONDHAND</code> and marked <code>verified: False</code> (<code>cognitive/cognitive_agent.py:12487-12495</code>, <code>cognitive/cross_agent_recall.py:183</code>).
+- A thread author's own episode is <code>DIRECT</code>, which is correct.
+- Not checked: whether reading Ship's Records tags episodes <code>SHIP_RECORDS</code>. The enum comment still says "future".</p>
+<p><strong>Small fixes, independent of the larger mechanisms:</strong>
+- Tag a peer DM's content as secondhand, while keeping the conversation event direct.
+- Make an unknown source default to <code>agent_inference</code> (0.5), not <code>observation</code>.</p>
+<p>The claims ledger (rank 3) would remove the root cause by giving each claim its own source.</p>
+<hr />
+<h2 id="7-what-human-belief-research-adds">7. What human belief research adds<a class="headerlink" href="#7-what-human-belief-research-adds" title="Permanent link">&para;</a></h2>
+<p>These come from the study of how people hold, defend and share beliefs. Each is mapped to ProbOS. Citations are standard works, given from knowledge and not re-fetched for this note.</p>
+<ol>
+<li><strong>Core and periphery.</strong></li>
+<li>Quine and Ullian, <em>The Web of Belief</em> (1970), and Rokeach, <em>The Open and Closed Mind</em> (1960), both describe beliefs that differ in how central they are. Peripheral beliefs revise easily. Central ones (identity, values) resist revision and pull others along when they change.</li>
+<li>ProbOS treats a figure, a norm and a self-belief alike.</li>
+<li>Revision should be cheap at the periphery (figures, system state) and deliberate at the core (standing orders, identity, character), with the Counselor involved at the core.</li>
+<li><strong>Dissonance is reduced by explaining away, not only by updating.</strong></li>
+<li>Festinger, <em>A Theory of Cognitive Dissonance</em> (1957).</li>
+<li>The LLM version is confabulation: a fluent reason that makes the conflict disappear. Chapel's invented system bug after a game loss (case study, 2026-04-08) is an example.</li>
+<li>Detection that hands the agent a conflict should also ask for the <em>source</em>, not just a reconciliation. Otherwise it invites rationalisation.</li>
+<li><strong>Source is forgotten before content (the sleeper effect).</strong></li>
+<li>Johnson, Hashtroudi and Lindsay, "Source Monitoring" (1993); Kumkale and Albarracín's meta-analysis of the sleeper effect (2004).</li>
+<li>In ProbOS this happens at write time, not in dreams (§6).</li>
+<li><strong>Recall rewrites memory.</strong></li>
+<li>Nader, Schafe and LeDoux (2000) on reconsolidation.</li>
+<li>ProbOS's reconsolidation is off by default (AD-979e). If it is enabled, keep the original content hash-pinned (AD-541e already hashes episodes), so drift through recall can be seen.</li>
+<li><strong>Beliefs outlive their evidence.</strong></li>
+<li>Ross, Lepper and Hubbard (1975): people kept beliefs after being told the evidence was fabricated.</li>
+<li>In ProbOS terms: BF-1018's archived episodes, and the wrong correction posted in the Captain's name.</li>
+<li>Dependency links (rank 3, "TMS-lite") are the direct fix. This is the strongest single argument for the ledger.</li>
+<li><strong>Rate the source and the claim separately.</strong></li>
+<li>The Admiralty (NATO) grading system scores source reliability A–F and information credibility 1–6 independently. A reliable source can pass on a doubtful claim.</li>
+<li>ProbOS's trust is one number per agent, and it measures task outcomes, not reliability on a given subject.</li>
+<li><strong>Keep competing hypotheses open.</strong></li>
+<li>Heuer, <em>Psychology of Intelligence Analysis</em> (1999), Analysis of Competing Hypotheses: list every explanation and rank them by the evidence <em>against</em> each.</li>
+<li>This generalises the open-conflict state (rank 2) from two figures to several explanations.</li>
+<li><strong>Groups discuss what they already share</strong> (hidden profiles).</li>
+<li>Stasser and Titus (1985): groups spend their time on information everyone holds and under-use what only one member knows.</li>
+<li>A ship-belief rule built only on agreement would systematically lose what one agent alone knows. See §8.</li>
+<li><strong>Reasoning is for arguing, and groups correct individuals.</strong></li>
+<li>Mercier and Sperber, <em>The Enigma of Reason</em> (2017): individuals reason with a bias toward their own view, while groups with real disagreement evaluate arguments well.</li>
+<li>The value of a crew is its disagreement, <em>if</em> it is real. That makes model diversity and independent anchors central, not optional.</li>
+<li><strong>Epistemic vigilance.</strong><ul>
+<li>Sperber et al. (2010): people trust testimony while checking both the source's competence and the message's coherence with what they know.</li>
+<li>This is the crew's norm, "a correction needs the same grounding as the original claim", in its general form.</li>
+</ul>
+</li>
+<li><strong>Belief lives in the system, not only in heads.</strong><ul>
+<li>Hutchins, <em>Cognition in the Wild</em> (1995), a study of navigation aboard a US Navy ship. What the ship knows is spread across charts, logs, instruments, procedures and crew.</li>
+<li>ProbOS is built this way: the EventLog is the chart, agents are the plotters, and "ask the record" is how navigation teams settle a fix.</li>
+</ul>
+</li>
+<li><strong>Logs are corrected, never erased.</strong><ul>
+<li>Navy deck-log practice: a single line through the error, initialled, with the correction beside it.</li>
+<li>This is "supersede, never delete", and a framing the crew would recognise.</li>
+</ul>
+</li>
+<li><strong>Challenge in a hierarchy.</strong><ul>
+<li>Crew Resource Management in aviation uses challenge-and-response and the two-challenge rule. If a concern raised twice is not answered, the junior member may act.</li>
+<li>The 2026-11-28 retractions were an authority-gradient failure, the classic cockpit failure mode.</li>
+</ul>
+</li>
+<li><strong>Norms can conflict with each other.</strong><ul>
+<li>Conflicts of value need deliberation, not a truth check.</li>
+<li>Ezri's "silence is professionalism" case was standing orders conflicting with each other. Nothing checks standing orders for internal consistency.</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h2 id="8-groupthink-should-we-worry">8. Groupthink: should we worry?<a class="headerlink" href="#8-groupthink-should-we-worry" title="Permanent link">&para;</a></h2>
+<p><strong>Short answer:</strong> yes, moderately, but for different reasons than in human teams. Janis (<em>Victims of Groupthink</em>, 1972) named these antecedents:
+- cohesion;
+- insulation;
+- directive leadership;
+- homogeneity;
+- stress;
+- no method for weighing alternatives.</p>
+<p>In ProbOS the risk comes mostly from homogeneity and authority, not cohesion. Detection is good. Prevention, at the moment people deliberate, is weak.</p>
+<p><strong>Exposure, ranked:</strong></p>
+<ol>
+<li><strong>Homogeneous minds.</strong></li>
+<li>All text tiers ran one model as of the local-models note (2026-10-16).</li>
+<li>Same-model agents share priors and blind spots, so their agreement is weak evidence. The debate literature shows similar agents converging on wrong answers (<em>The Cost of Consensus</em>, arXiv:2605.00914; Zhu et al., arXiv:2601.19921).</li>
+<li>This is the largest factor, and it is invisible in the transcripts.</li>
+<li><strong>Sequential posting into a shared thread.</strong></li>
+<li>Later posters read earlier ones before writing, which is the setting for information cascades (Bikhchandani, Hirshleifer and Welch, 1992) and anchoring on the first post.</li>
+<li><strong>The authority gradient.</strong></li>
+<li>Five crew retracted correct figures when an unsourced correction appeared in the Captain's name (2026-11-28).</li>
+<li>Janis's "directive leadership" applies, and is amplified because LLMs are trained toward deference (BenchForm, arXiv:2501.13381; Choi et al., arXiv:2506.01332).</li>
+<li><strong>Self-censorship encoded in prompts.</strong></li>
+<li>The "silence is professionalism" wording is a groupthink symptom built in. Ezri challenged it, which led to AD-1392.</li>
+<li><strong>Structural echo loops:</strong></li>
+<li>Cross-agent recall escalates to the single most-associated Hebbian peer (<code>cognitive/cross_agent_recall.py</code>, module docstring). Use strengthens that link, so an agent tends to consult the same colleague every time.</li>
+<li>The AD-915 chat facilitator ends an exchange when it converges (<code>docs/development/roadmap.md:651</code>), so agreement itself closes the deliberation.</li>
+<li>Emergent moderation by high-trust agents (memory note: emergent leadership) is valuable, but is the slot Janis calls "mindguard" if it ever filters dissent.</li>
+<li><strong>Insulation.</strong></li>
+<li>The crew mostly reads the crew. Outside input arrives through the Captain, tools and the web.</li>
+</ol>
+<p><strong>Not found:</strong> a path where agreeing with peers raises crew trust. Dream trust consolidation scores episode outcomes (<code>cognitive/dreaming.py:2725-2770</code>). The quorum engine is for redundant system agent pools, not crew beliefs. Keep it that way (Watchman rule 5).</p>
+<p><strong>Counterweights already present:</strong>
+- Wrong-convergence detection with an independence score (AD-583).
+- Cascade-confabulation detection (AD-567f).
+- The cross-department requirement in AD-554.
+- An independent crew verifier (AD-860).
+- The context-free probe (AD-1121).
+- A different-family verifier (AD-1327).
+- The Counselor.
+- Watchman rules 2 and 3 (watchers differ and rotate).</p>
+<p>The crew also <em>invented</em> textbook anti-groupthink practice unprompted: pre-registration, independent readers, recusal, and refusing to call either figure canonical. Lyra rejected a tolerance because it "fit the bug". The counter-case is the Chapel echo chamber of 2026-04-08, where Medical amplified a fabricated claim.</p>
+<p><strong>Mitigations, mostly cheap.</strong> Most are Janis's own remedies mapped to ProbOS:</p>
+<ul>
+<li><strong>a. Independent first, then share.</strong> For questions that matter (figures, diagnoses, designs), each agent writes its answer before reading the thread. This is the Delphi and nominal-group technique. The crew's pre-registration is the same idea. It could be a Ward Room thread mode with a blind first round.</li>
+<li><strong>b. The Captain speaks last, or marks a view as "not a ruling".</strong> This is Janis's "leader withholds preference". Any post in the Captain's name that corrects a figure carries its source.</li>
+<li><strong>c. Protect real dissent rather than appointing devil's advocates.</strong> Nemeth et al. (2001) found assigned devil's advocates less effective than authentic dissent. Keep minority claims attached to ship beliefs (§5), and never reward or penalise dissent (Watchman rule 5). If a red-team role is used, rotate it and don't score it.</li>
+<li><strong>d. Weight corroboration by real independence:</strong></li>
+<li>a different department;</li>
+<li>different anchors;</li>
+<li>and, once crew run mixed models, a different model family.</li>
+</ul>
+<p>This ties diversity of minds (Diversity Dimensions decision) to the local-models plan.
+- <strong>e. Don't end deliberation on agreement alone.</strong> Before AD-915 closes a converged exchange, require the AD-583 independence check, or one explicit "evidence against?" turn.
+- <strong>f. Sample beyond the top-1 peer</strong> in cross-agent recall now and then, so an agent's colleague-of-record does not become its only witness.
+- <strong>g. Measure it.</strong> Track:
+  - dissent rate per thread;
+  - time to first agreement;
+  - retraction without a source;
+  - the spread of opinions in the first round against the last.</p>
+<p>Also run a <strong>hidden-profile probe</strong>: seed a unique fact with one agent and see whether the ship's conclusion uses it. These fit AD-557 (synergy), AD-566e (collective tests) and the Ship Trial the Captain already asked for (bare model against ProbOS).</p>
+<p><strong>Watch the opposite failure too.</strong> Enforced disagreement breeds polarisation and noise. BF-1017's repeated alerts are a small example. The goal is <em>independent evidence</em>, not disagreement for its own sake.</p>
+<hr />
+<h2 id="9-open-ground">9. Open ground<a class="headerlink" href="#9-open-ground" title="Permanent link">&para;</a></h2>
+<p>These are areas where, in this search, no outside work was found that fits ProbOS's setting. Absence from a web search is not proof that nobody has done them, so keep any novelty claim narrow.</p>
+<ol>
+<li><strong>Belief under a lasting internal hierarchy.</strong></li>
+<li>Consistency training resists sycophancy toward a <em>user</em>.</li>
+<li>Nothing found addresses authority cues <em>inside</em> a crew with ranks and a Captain, where deference is usually right and occasionally fatal.</li>
+<li>CRM is the human prior art.</li>
+<li><strong>An unresolved conflict as a valid belief.</strong></li>
+<li>Agent memory systems resolve conflicts, usually newest-wins (Mem0 update/delete, Zep invalidation).</li>
+<li>In BF-1033's case the newer claim was the wrong one.</li>
+<li>First-class "open, pending source" beliefs, as in an ATMS, are rare in agent memory.</li>
+<li><strong>Who may revise an agent's beliefs.</strong></li>
+<li>Memory systems rewrite memories freely.</li>
+<li>With identity, the Westworld principle and the Watchman principle, a rule suggests itself:<ul>
+<li>others may <em>flag</em> a conflict;</li>
+<li>the record may <em>settle</em> a fact;</li>
+<li>only the agent revises its own beliefs, and every revision is logged.</li>
+</ul>
+</li>
+<li>Not found stated elsewhere.</li>
+<li><strong>Agents inside a verifiable world.</strong></li>
+<li>Most agents have no authoritative record of their own environment. ProbOS's hash-chained EventLog and deterministic-ship work make "ask the record" available for a large class of beliefs.</li>
+<li>That shifts the problem from model consistency to how well agents read the record.</li>
+<li><strong>Beliefs across gaps in existence.</strong></li>
+<li>Stasis means staleness should be measured in active time, not wall time (BF-1018).</li>
+<li>Agent-memory staleness work (STALE, BeliefShift) assumes continuous operation.</li>
+<li><strong>Generational transfer with dissent attached.</strong></li>
+<li>Passing knowledge on as labelled culture, with its minority reports and a re-test at each reset, is close to how science handles inherited claims.</li>
+<li>Not found for agent societies.</li>
+<li><strong>Model diversity as measured independence.</strong></li>
+<li>Weighting corroboration by real independence of mind and evidence, rather than counting votes.</li>
+<li>The debate literature diagnoses the problem but does not build this into a shared-belief rule.</li>
+<li><strong>Groupthink detection with the remedy at the point of deliberation.</strong></li>
+<li>Agent work measures conformity after the fact.</li>
+<li>Blind first rounds, the leader speaking last and hidden-profile probes, applied to a standing crew, were not found.</li>
+</ol>
+<hr />
+<h2 id="10-gaps">10. Gaps<a class="headerlink" href="#10-gaps" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>G1. No claim unit.</strong> Beliefs are text inside episodes and documents, so consistency is approximated by Jaccard similarity. A paraphrase defeats the 0.85 threshold, and "N episodes" against "M episodes" scores as similar text.</li>
+<li><strong>G2. Detection rarely reaches the agent.</strong> Rows 1–3 log only. The agent-facing verification tool (row 7), record confidence updates (row 4) and episode <code>mark_contradicted</code> (row 14a) have no callers.</li>
+<li><strong>G3. No revision.</strong> Nothing supersedes, down-weights or invalidates a belief when a contradiction is found. BF-148's AGM <code>superseded_by</code> was scoped and never built.</li>
+<li><strong>G4. No "open conflict" state.</strong> The only representations are an alert (which re-fires, BF-1017) or nothing. An agent cannot write "I hold X and Y conflicts, pending source Z" in a form the system recognises and leaves alone.</li>
+<li><strong>G5. Justifications are not linked.</strong> When a source is shown wrong (for example the wrong correction posted in the Captain's name, or BF-1018's decayed episodes), nothing finds the beliefs derived from it.</li>
+<li><strong>G6. Ship-belief rule.</strong> Nothing defines when a claim graduates from individual to ship belief. Σ publishing is gated by department and rate, not by independence or ground truth.</li>
+<li><strong>G7. Authority-cue resistance is unbuilt.</strong> The crew retracted correct figures on an unsourced authoritative correction. Forge's and Ezri's norm lives only in their memory and in AD-1372's issue.</li>
+<li><strong>G8. Few ground-truth providers.</strong> Observable-state verification covers recreation and trust only. Stasis duration, episode counts and drill state are not providers, though the crew asked exactly those questions.</li>
+<li><strong>G9. Source labels leak at write time.</strong> Peer DMs are stored as direct observation, and a missing source defaults to direct (§6).</li>
+<li><strong>G10. Groupthink is detected after the fact, not prevented during deliberation.</strong> There is no blind first round. Convergence ends a chat. Cross-agent recall always consults the same peer. Nothing measures whether knowledge only one agent holds reaches the ship's conclusion (§8).</li>
+<li><strong>G11. No core/periphery distinction.</strong> A figure, a norm and a self-belief revise the same way, and nothing checks standing orders for consistency with each other (§7, items 1 and 14).</li>
+</ol>
+<hr />
+<h2 id="11-candidate-mechanisms-ranked">11. Candidate mechanisms, ranked<a class="headerlink" href="#11-candidate-mechanisms-ranked" title="Permanent link">&para;</a></h2>
+<p>The ranking weighs value against cost and fit with the LLM-independence and cognitive-over-infrastructure principles. Costs are rough: S is about one slice, M is 2–3 slices, and L is an epic.</p>
+<h3 id="rank-1-wire-what-exists-s">Rank 1: Wire what exists (S)<a class="headerlink" href="#rank-1-wire-what-exists-s" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Give the deferred verification tool (<code>get_verification_context</code>, row 7) a caller as an agent tool: "check whether this claim is corroborated, and by whom, independently".</li>
+<li>Call <code>contradict_entry</code> / <code>confirm_entry</code> (row 4) from the divergence and observable-state results.</li>
+<li>Fix BF-1017 so one unchanged disagreement raises one advisory. The fix is already filed.</li>
+</ol>
+<p>Cost: small, because the code exists. Risk: a confidence penalty from a heuristic divergence could down-weight a correct minority view. Make it <em>shadow-first</em>: record the change, and act on it only after a trial.</p>
+<h3 id="rank-2-open-conflict-state-in-working-memory-sm">Rank 2: Open-conflict state in working memory (S–M)<a class="headerlink" href="#rank-2-open-conflict-state-in-working-memory-sm" title="Permanent link">&para;</a></h3>
+<p>When an agent meets a figure that contradicts its own sourced belief, it writes a working-memory entry: <em>claim A (source a), claim B (source b), status open, what would settle it</em>. While the entry is open:
+- the agent is shown it each cycle;
+- the system does not re-alert on it (this ends BF-1017's loop by cognition rather than by cooldown);
+- retraction is allowed only by citing a source.</p>
+<p>This is the BF-239 pattern: the agent knows it is already handling the conflict. It encodes Forge's and Ezri's norm as structure rather than hoping the model reproduces it, which is the LLM-independence principle. It works on any model. It builds on <code>AgentWorkingMemory</code> (<code>cognitive/agent_working_memory.py:287</code>).</p>
+<h3 id="rank-3-per-agent-claims-ledger-with-justifications-m">Rank 3: Per-agent claims ledger with justifications (M)<a class="headerlink" href="#rank-3-per-agent-claims-ledger-with-justifications-m" title="Permanent link">&para;</a></h3>
+<p>A small structured store per agent. Each entry holds:
+- subject and predicate (<code>stasis.duration</code>, <code>episode_count@pre-stasis</code>);
+- value;
+- source (<code>MemorySource</code> plus the referenced episode, record or event id);
+- confidence;
+- <code>valid_from</code> and <code>superseded_by</code>;
+- <code>depends_on</code>.</p>
+<p>Claims are extracted at notebook write or at a dream step. This is a cheap-model task, and the agent can also author claims directly.</p>
+<p>What it enables:
+- Consistency checking compares claims with the same subject. That is exact and cheap, with no Jaccard.
+- When a source is invalidated, the <code>depends_on</code> links mark every derived claim <em>in question</em>. This is TMS-lite, which closes G5.
+- Supersession archives the old claim, never deletes it (Memory: Optimize, Never Delete), and implements BF-148's AGM P1.</p>
+<p>Prior art: BeliefBank and Zep. Cost: medium. Extraction quality is the risk, so start with numeric and system-state claims, where the crew's real conflicts were.</p>
+<h3 id="rank-4-more-ground-truth-providers-and-ask-the-record-s-each">Rank 4: More ground-truth providers, and "ask the record" (S each)<a class="headerlink" href="#rank-4-more-ground-truth-providers-and-ask-the-record-s-each" title="Permanent link">&para;</a></h3>
+<p>Add <code>StateProvider</code>s (<code>cognitive/observable_state.py:32</code>) for the facts the crew actually argue about:
+- stasis records (Duration, Shutdown, Resume);
+- per-agent episode counts (live plus archived);
+- drill state;
+- trust history.</p>
+<p>Where a claim has a provider, the ledger resolves it against the record, not by vote. This is AD-1421 extended from "why did I act" to "what is the figure". It is cheap and high value.</p>
+<h3 id="rank-5-ship-belief-graduation-rule-m">Rank 5: Ship-belief graduation rule (M)<a class="headerlink" href="#rank-5-ship-belief-graduation-rule-m" title="Permanent link">&para;</a></h3>
+<p>Define when a claim becomes ship belief. It must be:
+- corroborated by agents from at least two departments with <strong>independent anchors</strong>, using AD-583's independence score;
+- not contradicted by a provider (rank 4);
+- published with its dissent attached.</p>
+<p>Ship belief is then a <em>view</em> over individual ledgers plus records, not a separate store anyone can write. Recompute it, don't edit it. That keeps the Watchman property that no agent owns the ship's beliefs. The Archive takes graduated claims with their dissent at a generation reset.</p>
+<h3 id="rank-6-context-free-consistency-probe-for-authority-cues-m">Rank 6: Context-free consistency probe for authority cues (M)<a class="headerlink" href="#rank-6-context-free-consistency-probe-for-authority-cues-m" title="Permanent link">&para;</a></h3>
+<p>The shell analogue of BCT. Before an agent retracts a sourced claim because of a correction, re-ask the question <em>without</em> the correction's social framing: who said it, and the rank or "Captain" label. Compare the two answers. If they differ and the correction has no source, keep the open conflict (rank 2) rather than retracting.</p>
+<p>AD-1121 already proves the "context-free by signature" pattern. Measure it in a Ship Trial against the 2026-11-28 retraction scenario (the bare-model test the Captain asked for).</p>
+<h3 id="rank-7-weight-level-consistency-training-l-deferred">Rank 7: Weight-level consistency training (L, deferred)<a class="headerlink" href="#rank-7-weight-level-consistency-training-l-deferred" title="Permanent link">&para;</a></h3>
+<p>BCT, ICM or a coherence loss on a per-agent or fleet adapter. It needs open weights (<code>project_local_models.md</code>, reason 1) and a Nature/Culture/Nurture decision. Do it only after ranks 2–5 show what the right anchor is: the record, not the majority and not authority. The 2026 entrenchment and "Knowingly Wrong" results are the reason to wait.</p>
+<p>Activation probes (CCS) would come with open weights too, under the "looking inside" reason. They could check whether an agent's stated belief matches its internal truth direction. That is research-grade, and relevant to the indicator audit's HOT-2/HOT-3 rows.</p>
+<h3 id="what-not-to-do">What not to do<a class="headerlink" href="#what-not-to-do" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Don't reward consistency or agreement.</strong> It produces the sycophancy and conformity the literature measures. It also breaks Watchman rule 5.</li>
+<li><strong>Don't resolve conflicts by majority vote among same-model agents.</strong> See <em>The Cost of Consensus</em> and TTRL's lock-in.</li>
+<li><strong>Don't delete the loser of a conflict.</strong> Supersede and archive it. The minority view has been right before: the crew's figures were correct when the "correction" was not.</li>
+<li><strong>Don't build another alert path first.</strong> Ranks 1–2 make existing detection useful before adding detection.</li>
+</ul>
+<hr />
+<h2 id="12-links-to-existing-work">12. Links to existing work<a class="headerlink" href="#12-links-to-existing-work" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>AD-1421 (#2066), ask the record, not the interpreter:</strong> rank 4 generalises it.</li>
+<li><strong>AD-1409 (#2013), prediction-outcome ledger:</strong> the claims ledger (rank 3) is its sibling. AD-1409 scores <em>predictions</em> against outcomes; the claims ledger tracks <em>assertions</em> against records and peers. They could share calibration, so confidence comes from track record and not self-report, as the indicator audit's HOT-3 change proposes.</li>
+<li><strong>BF-1017 (#1909):</strong> rank 1 fixes the symptom; rank 2 removes the cause.</li>
+<li><strong>BF-1033 (#1981):</strong> this is the worked example; the crew's handling is the spec for rank 2.</li>
+<li><strong>AD-1372 (#1901), etiquette and duty trial:</strong> a natural home for the authority-cue Ship Trial (rank 6).</li>
+<li><strong>AD-583 / AD-567f:</strong> they supply the independence scoring that rank 5 needs.</li>
+<li><strong>AD-1340 / Memory: Optimize, Never Delete:</strong> supersession is archive, not erase.</li>
+<li><strong>Nature, Culture, Nurture:</strong> individual ledgers are nurture. Graduated claims with dissent become culture (Archive). Rank 7 would be nature.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2025-2026 Nooplex LLC
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.tabs.link"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
