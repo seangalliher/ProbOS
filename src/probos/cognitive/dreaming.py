@@ -142,6 +142,7 @@ class DreamingEngine:
         skill_service: Any = None,  # AD-428b v1: AgentSkillService for cluster reinforcement
         intent_skill_map: dict[str, str] | None = None,  # AD-428b v1: intent->skill map
         procedure_challenger: ProcedureChallenger | None = None,  # AD-1326: FIX evolution as a challenger
+        emit_event_fn: Callable[..., Any] | None = None,  # #2116 G1: the bus, for the three dream events
     ) -> None:
         self.router = router
         self.trust_network = trust_network
@@ -157,6 +158,10 @@ class DreamingEngine:
         self._procedure_store = procedure_store  # AD-533: persistent procedure storage
         # AD-1326: None keeps the legacy FIX handling (dreaming.procedure_challenger_enabled=false).
         self._procedure_challenger = procedure_challenger
+        # #2116 G1: convergence_detected, wrong_convergence_detected (Step 7g) and retrieval_practice_concern (Step 11)
+        # go out through this; None, the default, sends none of them. Startup passes the runtime's emitter only when
+        # dreaming.dream_events_enabled is on. Tests may still set it after construction.
+        self._emit_event_fn: Callable[..., Any] | None = emit_event_fn
         # AD-428b v1: dream consolidation reinforces skills via record_exercise().
         self._skill_service = skill_service
         self._intent_skill_map: dict[str, str] = dict(intent_skill_map or {})

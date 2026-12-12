@@ -47,13 +47,13 @@ handoff_to_e2:
 pydantic_version: 2.12.5
 surface_counts:
   aliased_fields: 1
-  canonical_dump_leaves: 1911
-  field_definitions: 1912
+  canonical_dump_leaves: 1912
+  field_definitions: 1913
   incidental: 13
   own_models: 232
   owned: 301
   public_names: 314
-canonical_dump_sha256: 5919cf99e3f1be6e944e06932afea371c7748a9d6d88256ae61edad409ecd0f4
+canonical_dump_sha256: 5f0fea951f2fc4cf8705d1428066bd2abeb8168a26fe5dc42d05756f20d0c74d
 non_instantiable:
 - A2APeerConfig
 - BaseModel
@@ -1605,7 +1605,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: f5880b274721698687a43590069b4ee32570f52c72f897f4423f08c873ec5b70
+    schema_sha256: f1dc9560e519a24ded8af20873f64638ca8dc81babd679fe87978a72378c5117
     fields:
     - {default: 'False', name: organ_enabled}
     - {default: '120.0', name: idle_threshold_seconds}
@@ -1645,6 +1645,7 @@ models:
     - {default: '3', name: reflection_max_per_cycle}
     - {default: '8', name: reflection_min_importance}
     - {default: 'False', name: per_agent_dream_attribution_enabled}
+    - {default: 'False', name: dream_events_enabled}
     - {default: 'True', name: aggressive_prune_enabled}
     - {default: '168', name: aggressive_prune_min_age_hours}
     - {default: '0.0', name: aggressive_prune_threshold}
@@ -3474,7 +3475,7 @@ models:
     bases:
     - BaseModel
     - object
-    schema_sha256: 05d516a399a735fc2dc2e4832d75903cfb4866a360bba9cdf9a396c677cff76d
+    schema_sha256: b7801a76a15ddc3740cd25f5b3b7afaf1229b42c76ef86c41bde2922f2bb6754
     fields:
     - {default: SystemInfo(...), name: system}
     - {default: PoolConfig(...), name: pools}

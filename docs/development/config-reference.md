@@ -301,6 +301,7 @@ Dreaming / offline consolidation configuration.
 | `reflection_max_per_cycle` | `int` | `3` | — |  |
 | `reflection_min_importance` | `int` | `8` | — |  |
 | `per_agent_dream_attribution_enabled` | `bool` | `False` | — |  |
+| `dream_events_enabled` | `bool` | `False` | — | #2116 G1: hand the full dream's engine the runtime's event emitter, so dream Step 7g's convergence_detected and wrong_convergence_detected and Step 11's retrieval_practice_concern reach their subscribers. The Counselor answers the second with AD-583 direct messages and the third with an AD-541d reminiscence session. False, the default, emits none of them. |
 | `aggressive_prune_enabled` | `bool` | `True` | — |  |
 | `aggressive_prune_min_age_hours` | `int` | `168` | — |  |
 | `aggressive_prune_threshold` | `float` | `0.0` | — |  |

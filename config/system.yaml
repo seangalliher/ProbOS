@@ -257,6 +257,9 @@ dreaming:
   reflection_max_per_cycle: 3
   reflection_min_importance: 8
   per_agent_dream_attribution_enabled: true   # AD-980b: give a dream a dreamer (prereq for AD-980c)
+  # #2116 G1: the dream engine's convergence_detected, wrong_convergence_detected and
+  # retrieval_practice_concern events. Off keeps the vessel as before; the Captain decides when to turn it on.
+  dream_events_enabled: false
   aggressive_prune_enabled: true
   aggressive_prune_min_age_hours: 168
   aggressive_prune_threshold: 0.0

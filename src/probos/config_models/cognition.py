@@ -146,6 +146,16 @@ class DreamingConfig(BaseModel):
     # prerequisite for AD-980c dream interpretation). Default OFF -> byte-
     # identical (reflections stay ownerless) until the Captain enables the loop.
     per_agent_dream_attribution_enabled: bool = False
+    # #2116 G1: hand the full dream's engine the runtime's emitter. Default OFF keeps the vessel as before.
+    dream_events_enabled: bool = Field(
+        default=False,
+        description=(
+            "#2116 G1: hand the full dream's engine the runtime's event emitter, so dream Step 7g's "
+            "convergence_detected and wrong_convergence_detected and Step 11's retrieval_practice_concern "
+            "reach their subscribers. The Counselor answers the second with AD-583 direct messages and the "
+            "third with an AD-541d reminiscence session. False, the default, emits none of them."
+        ),
+    )
     # AD-593: Aggressive pruning tier — targets old, low-activation episodes
     aggressive_prune_enabled: bool = True
     aggressive_prune_min_age_hours: int = 168  # 7 days
