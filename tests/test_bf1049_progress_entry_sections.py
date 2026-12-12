@@ -303,6 +303,9 @@ def test_a_request_counts_each_distinct_word_once_and_at_most_32_of_them(tmp_pat
 
 
 def test_the_repositorys_own_progress_md_is_read_entry_by_entry(tmp_path: Path) -> None:
+    # Imported here, not at module level, so that the other tests still collect against the base.
+    from probos.cognitive.codebase_index import _section_keywords
+
     shutil.copyfile(_REPO_PROGRESS, tmp_path / "PROGRESS.md")
     index = _project(tmp_path, {})
     lines = (tmp_path / "PROGRESS.md").read_text(encoding="utf-8", errors="replace").splitlines()
@@ -319,8 +322,13 @@ def test_the_repositorys_own_progress_md_is_read_entry_by_entry(tmp_path: Path) 
     assert len(meta["classes"]) == len(meta["sections"]) - len(entries)
     newest = lines[bold[0] - 1]
     assert entries[0]["name"] == newest[2 : newest.index("**", 2)].strip()
-    text = index.read_doc_sections("docs:PROGRESS.md", entries[0]["name"].lower().split(), max_lines=50)
-    assert text.startswith(newest + "\n")
+    headline_words = entries[0]["name"].lower().split()
+    text = index.read_doc_sections("docs:PROGRESS.md", headline_words, max_lines=50)
+    if _section_keywords(headline_words):
+        assert text.startswith(newest + "\n")
+    else:
+        # A headline of stop words alone ("No more.") names nothing, and the reader then returns the top of the file.
+        assert text.splitlines() == lines[:50]
 
 
 @pytest.mark.asyncio
