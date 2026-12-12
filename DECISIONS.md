@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1050 -- the crew record's skill summary is read from the real skill profile (2026-12-12, #2129)
+
+- **What the two fields mean.** `skill_count` is the number of developmental skills held: `SkillProfile.all_skills`, so PCC, role and acquired, suspended ones included, cognitive skills not (they have `cognitive_skill_count`). It is the roster's number. `avg_proficiency` is the mean `ProficiencyLevel` value of those skills over the top level (7): 1/7 when every skill is at FOLLOW, 1.0 when every skill is at SHAPE. Chosen because the Service Record's bar draws 0 to 1 and the readiness composite normalises the same way. Rejected: the raw 1..7 mean (the bar would be full for every skilled agent); `(mean - 1) / 6`.
+- **No skills.** `skill_count` is 0 and `avg_proficiency` is left out: there is nothing to average, and a null would fail the record guard of the Service Record in AD-1312 slice 1b (in build).
+- **Where it is computed.** In the ACM, not on `SkillProfile`. Rejected: properties named `total_skills` and `avg_proficiency` on the foundation dataclass (a second name for `len(all_skills)`, and a scale that is the record's, not the framework's); dropping both fields (the ship knows them).
+- **The guard.** Only the fetch of the profile is guarded, at `warning`; a wrong attribute on the profile raises. The ACM catches `Exception`, not storage types, because it sits above the connection protocol.
+- **Kept.** The other blocks' debug-level swallows. Recorded, not repaired: block 4's `agency_level` is never sent because no real agent has a `rank` (BF-263).
+
 ### AD-1312 slice 1b -- the records say what they do not know (2026-12-12, #1366)
 
 - *Scope.* UI only: no endpoint, no backend change and no new storage key. Changed: `ServiceRecord.tsx`, `SkillCoverage.tsx`, `BehavioralMetricsPanel.tsx`, `ShipsLockerPanel.tsx`, the metrics fields, validators and actions of `useStore.ts` and two wire types in `types.ts`, `crewTruth.ts` (additive) and one block of `ProfileServiceTab.tsx` moved out; new: `components/crew/ToolAccessList.tsx` and the isolated config pair `playwright.ad1312s1b.config.ts` and `vite.ad1312s1b.config.ts` (port 5217, projects `w390` and `w1440`) with `e2e/ad1312s1b-records.spec.ts` (four tests, 8 runs). 55 new Vitest cases in 6 files (the contract's 45 and ten from the campaign pins) and eleven pin changes (P1 to P10 and P12) in three existing test files. The S1b-D numbers are the contract's (`prompts/ad-1312-s1b-the-records-say-what-they-do-not-know.md`); the Architect decided all eleven (#1366, comment 7649311631).

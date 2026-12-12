@@ -5,7 +5,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 from probos.runtime import ProbOSRuntime
 from probos.substrate.registry import AgentRegistry
-from probos.skill_framework import SkillProfile
+from probos.skill_framework import (
+    AgentSkillService,
+    ProficiencyLevel,
+    SkillCategory,
+    SkillDefinition,
+    SkillRegistry,
+)
 from probos.acm import (
     AgentCapitalService,
     LifecycleState,
@@ -182,26 +188,46 @@ class TestConsolidatedProfile:
         assert profile["trust"] == 0.7523
 
     @pytest.mark.asyncio
-    async def test_profile_includes_skills(self, acm):
-        """Consolidated profile contains skill_count and avg_proficiency."""
+    async def test_profile_includes_skills(self, acm, tmp_path):
+        """Consolidated profile contains skill_count and avg_proficiency.
+
+        BF-1050 (#2129): the skill profile is the real one, built by a real AgentSkillService. This test used
+        to hand the ACM a MagicMock(spec=SkillProfile) with total_skills and avg_proficiency assigned. The real
+        SkillProfile has neither, so the test passed while the ACM never sent either field.
+        """
         await acm.onboard("a1", "scout", "pool", "science")
 
-        mock_skill_profile = MagicMock(spec=SkillProfile)
-        mock_skill_profile.total_skills = 5
-        mock_skill_profile.avg_proficiency = 3.2
+        registry = SkillRegistry(db_path=str(tmp_path / "skill_registry.db"))
+        await registry.start()
+        service = AgentSkillService(db_path=str(tmp_path / "skills.db"), registry=registry)
+        await service.start()
+        try:
+            for skill_id, category, level in (
+                ("acm-pcc", SkillCategory.PCC, ProficiencyLevel.FOLLOW),
+                ("acm-role", SkillCategory.ROLE, ProficiencyLevel.APPLY),
+                ("acm-acquired", SkillCategory.ACQUIRED, ProficiencyLevel.ADVISE),
+            ):
+                await registry.register_skill(
+                    SkillDefinition(skill_id=skill_id, name=skill_id, category=category)
+                )
+                await service.acquire_skill("a1", skill_id, proficiency=level)
 
-        rt = MagicMock(spec=ProbOSRuntime)
-        rt.trust_network = MagicMock()
-        rt.trust_network.get_score = MagicMock(return_value=0.7)
-        rt.registry = AgentRegistry()
-        rt.skill_service = MagicMock()
-        rt.skill_service.get_profile = AsyncMock(return_value=mock_skill_profile)
-        rt.episodic_memory = None
-        rt.profile_store = None
+            rt = MagicMock(spec=ProbOSRuntime)
+            rt.trust_network = MagicMock()
+            rt.trust_network.get_score = MagicMock(return_value=0.7)
+            rt.registry = AgentRegistry()
+            rt.skill_service = service
+            rt.episodic_memory = None
+            rt.profile_store = None
 
-        profile = await acm.get_consolidated_profile("a1", rt)
-        assert profile["skill_count"] == 5
-        assert profile["avg_proficiency"] == 3.2
+            profile = await acm.get_consolidated_profile("a1", rt)
+        finally:
+            await service.stop()
+            await registry.stop()
+
+        # One skill from each list, at levels 1, 3 and 5: the mean level is 3, of a scale that tops out at 7.
+        assert profile["skill_count"] == 3
+        assert profile["avg_proficiency"] == pytest.approx(3 / 7)
 
     @pytest.mark.asyncio
     async def test_profile_includes_episode_count(self, acm):
