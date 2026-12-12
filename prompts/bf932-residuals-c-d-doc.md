@@ -1,7 +1,7 @@
 # #1876 BF-932 residuals C, D, DOC: AD-563's pair pass and Step 7g's searches give the event loop a turn; Step 7g keeps no document
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-12 -- read-only consult, to be saved by the orchestrator as `prompts/bf932-residuals-c-d-doc.md`
-**Revised by:** orchestrator (main lane), 2026-12-12 -- where the inert-inconsistency-pass finding is recorded only (#2116 Part AK, under the filing policy and the wave's discovery budget, not an issue of its own: sections 2, 8, 13 and 14); no block, claim or count changed. Revised again by the orchestrator after review round 1 (F1, F2): section 1 and the emitted docstring of block P-KL-3 state the per-pair search count as 4 per configured keyword pair (20 with the default five), and section 2 no longer compares the cost of a search step with a Jaccard pair; no other block changed.
+**Revised by:** orchestrator (main lane), 2026-12-12 -- where the inert-inconsistency-pass finding is recorded only (#2116 Part AK, under the filing policy and the wave's discovery budget, not an issue of its own: sections 2, 8, 13 and 14); no block, claim or count changed. Revised again by the orchestrator after review rounds 1 and 2 (F1, F2, R2-F1): section 1 and the emitted docstring of block P-KL-3 state the per-pair search count as 4 for each keyword pair the detector examines (it stops at the first contradiction, so at most 20 with the default five), and section 2 no longer compares the cost of a search step with a Jaccard pair; no other block changed.
 **Status:** Ready to build from main `1b72c856` after this lane's BF-1006 residuals (R2-5, R2-6, R2-7, R2-9) merge. None of their files is among these six; re-check the anchors (section 12).
 **Number:** none. These are residual rows of BF-932 (#1670) (`prompts/bf-932-reply-never-waits.md:92-93`, `:3391`), recorded on #1876. Every code comment cites BF-932 and #1876. Nothing is allocated.
 **Dependencies:** none.
@@ -11,7 +11,7 @@
 
 ## 1. Problem
 
-- **C.** `KnowledgeLinter._check_inconsistencies` (`knowledge_linter.py:76-101`) compares every pair within a topic with 4 regex searches per configured keyword pair, 20 with the default five (`:153-176`), and has no await. Its caller `lint_all` (`:52`, `:63`) is dream Step 10 (`dreaming.py:1553-1555`). The reviewer's 512 notes on one topic made 130,816 pair calls in 3.344 s with no turn.
+- **C.** `KnowledgeLinter._check_inconsistencies` (`knowledge_linter.py:76-101`) compares every pair within a topic with 4 regex searches for each keyword pair it examines (it stops at the first contradiction, so at most 20 with the default five, `:153-176`), and has no await. Its caller `lint_all` (`:52`, `:63`) is dream Step 10 (`dreaming.py:1553-1555`). The reviewer's 512 notes on one topic made 130,816 pair calls in 3.344 s with no turn.
 - **D.** Step 7g's two breadth-first searches use `queue.pop(0)` with duplicates and no turn (`dreaming.py:1020-1028`, `:1166-1174`). Each convergence tokenises its members again (`:1206`), although `member_words` (`:1183`) holds the same sets.
 - **DOC.** The per-agent load stores `"_doc": doc` (`:988`). Its only textual reader (`:1261`) reads cross-agent entries (`:1135-1137`), which never hold the key, so the fallback is always `{}`. The key keeps each document's dict and frontmatter alive while the agent's `loaded` list lives.
 
@@ -124,10 +124,10 @@ REPLACE:
     async def _check_inconsistencies(self, entries: list[dict]) -> list[LintIssue]:
         """Detect contradictory keyword pairs on the same topic.
 
-        #1876 C (BF-932): each pair runs 4 regex searches per configured keyword pair (20 with the default five)
-        without an await, so a large topic held the event loop for the whole pass. One counter for the whole call gives
-        the loop a turn every ``_LINT_PAIRS_PER_YIELD`` pairs; the pairs, their order and the issues are unchanged.
-        ``entries`` and the topic groups are this call's own.
+        #1876 C (BF-932): each pair runs 4 regex searches for each keyword pair it examines (at most 20 with the
+        default five, since it stops at the first contradiction) without an await, so a large topic held the event loop
+        for the whole pass. One counter for the whole call gives the loop a turn every ``_LINT_PAIRS_PER_YIELD`` pairs;
+        the pairs, their order and the issues are unchanged. ``entries`` and the topic groups are this call's own.
         """
 ```
 
