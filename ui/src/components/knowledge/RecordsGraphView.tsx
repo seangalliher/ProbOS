@@ -33,7 +33,7 @@ export default function RecordsGraphView() {
       <div data-testid="knowledge-graph-empty" style={{
         padding: 24, color: '#8888a0', fontSize: 12, textAlign: 'center',
       }}>
-        No graph data — adjust filters or check Knowledge Browser config
+        No graph data.
       </div>
     );
   }

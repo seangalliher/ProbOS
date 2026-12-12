@@ -1,7 +1,18 @@
 /**
  * AD-562: FilterRail — left sidebar filters for KnowledgeBrowserPanel.
+ * AD-1312 S2: the fields are named (Field), Directory and Classification are groups of buttons, and the notebooks scope
+ * lists its authors.
  */
+import { useMemo } from 'react';
+import type { ReactNode } from 'react';
+
 import { useStore } from '../../store/useStore';
+import { Button } from '../ui/Button';
+import { Field, FIELD_LABEL_STYLE } from '../ui/Field';
+import { color } from '../ui/tokens';
+import { useField } from '../ui/useField';
+import { authorsOf, knowledgeScope } from './knowledgeView';
+import type { KnowledgeBrowserFilters } from './types';
 
 const DIRECTORIES = [
   'captains-log', 'notebooks', 'duty-logs',
@@ -10,14 +21,11 @@ const DIRECTORIES = [
 
 const CLASSIFICATIONS = ['private', 'department', 'ship', 'fleet'];
 
-const labelStyle: React.CSSProperties = {
-  fontSize: 9,
-  color: '#8888a0',
-  letterSpacing: 1.5,
-  marginTop: 12,
-  marginBottom: 6,
-  textTransform: 'uppercase',
-};
+const AUTHORS_DESCRIPTION = 'Counted over all the notes the ship lists in this directory for these filters, whatever you searched for and however many rows the list shows. Press an author again to show everyone.';
+
+const groupStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 12 };
+
+const groupDescriptionStyle: React.CSSProperties = { fontSize: 10, color: color.textFaint };
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
@@ -46,80 +54,84 @@ function chipStyle(active: boolean): React.CSSProperties {
   };
 }
 
-export default function FilterRail() {
-  const filters = useStore(s => s.knowledgeBrowserFilters);
+// Pressing the chip that is already pressed clears the filter.
+const toggled = (current: string, value: string): string => (current === value ? '' : value);
+
+function Chip({ pressed, testId, onPress, children }: { pressed: boolean; testId: string; onPress: () => void; children: string }) {
+  return (
+    <Button data-testid={testId} aria-pressed={pressed} onClick={onPress} style={chipStyle(pressed)}>{children}</Button>
+  );
+}
+
+// A named group of buttons: `useField` ties the group to its label and, for the Authors group alone, its description.
+function ChipGroup({ label, description, testId, children }: { label: string; description?: string; testId?: string; children: ReactNode }) {
+  const field = useField({ hasDescription: description !== undefined, hasError: false });
+  return (
+    <div style={groupStyle}>
+      <div id={field.labelId} style={FIELD_LABEL_STYLE}>{label}</div>
+      {description !== undefined && <div id={field.descriptionId} style={groupDescriptionStyle}>{description}</div>}
+      <div data-testid={testId} {...field.groupProps}>{children}</div>
+    </div>
+  );
+}
+
+function FilterChips({ label, field, idPrefix, values }: { label: string; field: 'directory' | 'classification'; idPrefix: string; values: readonly string[] }) {
+  const current = useStore(s => s.knowledgeBrowserFilters[field]);
   const setFilters = useStore(s => s.setKnowledgeBrowserFilters);
+  return (
+    <ChipGroup label={label}>
+      {values.map(value => (
+        <Chip key={value} pressed={current === value} testId={`filter-${idPrefix}-${value}`} onPress={() => setFilters({ [field]: toggled(current, value) })}>{value}</Chip>
+      ))}
+    </ChipGroup>
+  );
+}
+
+// Mounted for the whole notebooks scope; it draws the group only while the browse list names an author, and nothing otherwise.
+function AuthorsGroup() {
+  const author = useStore(s => s.knowledgeBrowserFilters.author);
+  const setFilters = useStore(s => s.setKnowledgeBrowserFilters);
+  const entries = useStore(s => s.knowledgeBrowserEntries);
+  const authors = useMemo(() => authorsOf(entries), [entries]);
+  if (authors.length === 0) return null;
+  return (
+    <ChipGroup label="Authors" description={AUTHORS_DESCRIPTION} testId="knowledge-authors">
+      {authors.map(({ author: name, count }) => (
+        <Chip key={name} pressed={author === name} testId={`knowledge-author-${name}`} onPress={() => setFilters({ author: toggled(author, name) })}>
+          {`${name}, ${count} ${count === 1 ? 'note' : 'notes'}`}
+        </Chip>
+      ))}
+    </ChipGroup>
+  );
+}
+
+type TextFilter = Exclude<keyof KnowledgeBrowserFilters, 'directory' | 'classification'>;
+
+function FilterField({ field, label, description }: { field: TextFilter; label: string; description: string }) {
+  const value = useStore(s => s.knowledgeBrowserFilters[field]);
+  const setFilters = useStore(s => s.setKnowledgeBrowserFilters);
+  return (
+    <Field label={label} description={description} style={{ marginTop: 12 }}>
+      {control => (
+        <input {...control} data-testid={`filter-${field}`} value={value} onChange={e => setFilters({ [field]: e.target.value })} style={inputStyle} />
+      )}
+    </Field>
+  );
+}
+
+export default function FilterRail() {
+  const directory = useStore(s => s.knowledgeBrowserFilters.directory);
 
   return (
     <div data-testid="knowledge-filter-rail" style={{ padding: 10, overflowY: 'auto' }}>
-      <div style={labelStyle}>Author</div>
-      <input
-        data-testid="filter-author"
-        value={filters.author}
-        placeholder="callsign"
-        onChange={e => setFilters({ author: e.target.value })}
-        style={inputStyle}
-      />
-
-      <div style={labelStyle}>Directory</div>
-      <div>
-        {DIRECTORIES.map(d => (
-          <span
-            key={d}
-            data-testid={`filter-dir-${d}`}
-            onClick={() => setFilters({ directory: filters.directory === d ? '' : d })}
-            style={chipStyle(filters.directory === d)}
-          >{d}</span>
-        ))}
-      </div>
-
-      <div style={labelStyle}>Classification</div>
-      <div>
-        {CLASSIFICATIONS.map(c => (
-          <span
-            key={c}
-            data-testid={`filter-class-${c}`}
-            onClick={() => setFilters({ classification: filters.classification === c ? '' : c })}
-            style={chipStyle(filters.classification === c)}
-          >{c}</span>
-        ))}
-      </div>
-
-      <div style={labelStyle}>Department</div>
-      <input
-        data-testid="filter-department"
-        value={filters.department}
-        placeholder="science|engineering|..."
-        onChange={e => setFilters({ department: e.target.value })}
-        style={inputStyle}
-      />
-
-      <div style={labelStyle}>Tags (csv)</div>
-      <input
-        data-testid="filter-tags"
-        value={filters.tags}
-        placeholder="trust,routing"
-        onChange={e => setFilters({ tags: e.target.value })}
-        style={inputStyle}
-      />
-
-      <div style={labelStyle}>Since</div>
-      <input
-        data-testid="filter-since"
-        value={filters.since}
-        placeholder="YYYY-MM-DD"
-        onChange={e => setFilters({ since: e.target.value })}
-        style={inputStyle}
-      />
-
-      <div style={labelStyle}>Until</div>
-      <input
-        data-testid="filter-until"
-        value={filters.until}
-        placeholder="YYYY-MM-DD"
-        onChange={e => setFilters({ until: e.target.value })}
-        style={inputStyle}
-      />
+      {knowledgeScope({ directory }) === 'notebooks' && <AuthorsGroup />}
+      <FilterField field="author" label="Author" description="A callsign, matched exactly: capitalisation counts." />
+      <FilterChips label="Directory" field="directory" idPrefix="dir" values={DIRECTORIES} />
+      <FilterChips label="Classification" field="classification" idPrefix="class" values={CLASSIFICATIONS} />
+      <FilterField field="department" label="Department" description="Matches the whole department name, ignoring case." />
+      <FilterField field="tags" label="Tags" description="Comma-separated. A record must hold every tag listed; case is ignored." />
+      <FilterField field="since" label="Since" description="Created on or after this date, as YYYY-MM-DD. A record with no created date is not excluded." />
+      <FilterField field="until" label="Until" description="Created on or before this date, as YYYY-MM-DD. A record with no created date is not excluded." />
     </div>
   );
 }

@@ -8,49 +8,59 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from '../store/useStore';
-import type { KnowledgeResource } from '../store/useStore';
-import { resourceMessage } from '../utils/resourceState';
+import type { KnowledgeBrowserView, KnowledgeResource } from '../store/useStore';
 import EntryListView from './knowledge/EntryListView';
 import EntryReader from './knowledge/EntryReader';
 import RecordsGraphView from './knowledge/RecordsGraphView';
 import TimelineView from './knowledge/TimelineView';
 import FilterRail from './knowledge/FilterRail';
 import BacklinksRail from './knowledge/BacklinksRail';
+import { knowledgeNarrowed } from './knowledge/knowledgeView';
 import { recordsRect } from './knowledge/recordsRect';
 import { navFocusTarget } from './shell/navAnchors';
+import { Button } from './ui/Button';
 import { useOverlayLifecycle } from './ui/overlay';
+import { ResourceStatus } from './ui/ResourceStatus';
 
-function ResourceBoundary({ resource, label, children }: { resource: KnowledgeResource; label: string; children: ReactNode }) {
+// `focusOnMount` is the reader's alone (a constant of its call site): a row press unmounts the list with the focused row and
+// mounts the Document boundary in the same commit, so the boundary takes the fallen focus once, in a passive effect (a layout
+// effect would run before the lifecycle's open effect and take the focus that effect must capture as the opener).
+function ResourceBoundary({ resource, label, children, focusOnMount = false }: {
+  resource: KnowledgeResource; label: string; children: ReactNode; focusOnMount?: boolean;
+}) {
   const state = useStore(store => store.knowledgeBrowserResources[resource]);
   const retry = useStore(store => store.retryKnowledgeResource);
+  const regionRef = useRef<HTMLElement>(null);
   const showStatus = state.status !== 'ready' && state.status !== 'empty';
+
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) regionRef.current?.focus();
+  }, []);
+
+  // The retry publishes `loading`, which is not retryable, so the pressed button unmounts: focus moves to the region first.
+  const onRetry = (): void => {
+    void retry(resource);
+    regionRef.current?.focus();
+  };
+
   return (
-    <section aria-label={`${label} resource`} style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      {showStatus && (
-        <div role="status" aria-label={`${label} status`} style={{ padding: 10, fontSize: 11, color: '#cccce0' }}>
-          {label}: {resourceMessage(state.status)}
-          {state.refreshing && ' Refreshing last successful result.'}
-          {state.stale && (state.lastSuccess === 'empty' ? ' Stale: last successful result was empty.' : ' Stale: showing last successful result.')}
-          {state.observedAt !== null && (state.stale || state.refreshing) && (
-            <time dateTime={new Date(state.observedAt).toISOString()}> {new Date(state.observedAt).toLocaleString()}</time>
-          )}
-          {state.retryable && (
-            <button type="button" aria-label={`Retry ${label}`} title={`Retry ${label}`}
-              onClick={() => { void retry(resource); }}
-              style={{ marginLeft: 8, width: 28, height: 28, color: '#f0b060', background: 'transparent', border: '1px solid rgba(240,176,96,0.3)', borderRadius: 4 }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.6-1L20 9M4 15l2.3 3A7 7 0 0 0 17.9 17" />
-              </svg>
-            </button>
-          )}
-        </div>
-      )}
+    <section
+      ref={regionRef} tabIndex={-1}
+      data-hxi-focus=""
+      aria-label={`${label} resource`}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}
+    >
+      {showStatus && <ResourceStatus label={label} state={state} onRetry={onRetry} />}
       {state.data !== null && (!showStatus || state.lastSuccess === 'ready') && (
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{children}</div>
       )}
     </section>
   );
 }
+
+const VIEW_TABS: readonly KnowledgeBrowserView[] = ['list', 'reader', 'graph', 'timeline'];
 
 const readViewport = (): { w: number; h: number } => ({
   w: Number.isFinite(window.innerWidth) ? window.innerWidth : 0,
@@ -64,6 +74,8 @@ export default function KnowledgeBrowserPanel() {
   const setView = useStore(s => s.setKnowledgeBrowserView);
   const refresh = useStore(s => s.refreshKnowledgeBrowser);
   const selectedPath = useStore(s => s.knowledgeBrowserSelectedPath);
+  const filters = useStore(s => s.knowledgeBrowserFilters);
+  const searchQuery = useStore(s => s.knowledgeBrowserSearchQuery);
   const loading = useStore(s => s.knowledgeBrowserLoading);
   const resources = useStore(s => s.knowledgeBrowserResources);
   const resourceValues = Object.values(resources);
@@ -119,6 +131,7 @@ export default function KnowledgeBrowserPanel() {
 
   const showBacklinksRail = view === 'reader' && !!selectedPath;
   const gridTemplateColumns = showBacklinksRail ? '220px 1fr 240px' : '220px 1fr';
+  const graphOrTimeline = view === 'graph' || view === 'timeline';
 
   return (
     <div
@@ -153,10 +166,11 @@ export default function KnowledgeBrowserPanel() {
           KNOWLEDGE BROWSER
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
-          <div data-testid="knowledge-tab-list" onClick={() => setView('list')} style={tabStyle(view === 'list')}>LIST</div>
-          <div data-testid="knowledge-tab-reader" onClick={() => setView('reader')} style={tabStyle(view === 'reader')}>READER</div>
-          <div data-testid="knowledge-tab-graph" onClick={() => setView('graph')} style={tabStyle(view === 'graph')}>GRAPH</div>
-          <div data-testid="knowledge-tab-timeline" onClick={() => setView('timeline')} style={tabStyle(view === 'timeline')}>TIMELINE</div>
+          {VIEW_TABS.map(tab => (
+            <Button key={tab} data-testid={`knowledge-tab-${tab}`} aria-pressed={view === tab} onClick={() => setView(tab)} style={tabStyle(view === tab)}>
+              {tab.toUpperCase()}
+            </Button>
+          ))}
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           <button type="button"
@@ -194,10 +208,21 @@ export default function KnowledgeBrowserPanel() {
           )}
           {view === 'list' && <ResourceBoundary resource="browse" label="Browse"><EntryListView /></ResourceBoundary>}
           {view === 'reader' && (selectedPath
-            ? <ResourceBoundary resource="document" label="Document"><EntryReader /></ResourceBoundary>
+            ? <ResourceBoundary resource="document" label="Document" focusOnMount><EntryReader /></ResourceBoundary>
             : <EntryReader />)}
-          {view === 'graph' && <ResourceBoundary resource="graph" label="Graph"><RecordsGraphView /></ResourceBoundary>}
-          {view === 'timeline' && <ResourceBoundary resource="timeline" label="Timeline"><TimelineView /></ResourceBoundary>}
+          {graphOrTimeline && (
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              {knowledgeNarrowed(filters, searchQuery) && (
+                <div data-testid="knowledge-view-note" style={{ padding: '6px 10px', fontSize: 10, color: '#8888a0' }}>
+                  Filters and search do not change the Graph or the Timeline.
+                </div>
+              )}
+              <div style={{ flex: 1, minHeight: 0 }}>
+                {view === 'graph' && <ResourceBoundary resource="graph" label="Graph"><RecordsGraphView /></ResourceBoundary>}
+                {view === 'timeline' && <ResourceBoundary resource="timeline" label="Timeline"><TimelineView /></ResourceBoundary>}
+              </div>
+            </div>
+          )}
         </div>
         {showBacklinksRail && (
           <div style={{ overflow: 'hidden' }}>
