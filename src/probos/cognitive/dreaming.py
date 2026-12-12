@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -985,7 +985,8 @@ class DreamingEngine:
                                 ent["path"], reader_id="system",
                             )
                             if doc and fp is not None:
-                                loaded.append({**ent, "_content": doc.get("content", ""), "_doc": doc, "_fp": fp})
+                                # #1876 DOC (BF-932): no "_doc"; nothing read it, and it kept each document alive.
+                                loaded.append({**ent, "_content": doc.get("content", ""), "_fp": fp})
                         except Exception:
                             pass
                     if len(loaded) < min_entries:
@@ -1017,10 +1018,14 @@ class DreamingEngine:
                             continue
                         if not adj[start]:
                             continue
-                        queue = [start]
+                        # #1876 D (BF-932): a deque pops from the front in O(1) (list.pop(0) moved every queued entry)
+                        # and in the same order; each step of the search counts on the pair budget.
+                        queue = deque([start])
                         component: list[int] = []
                         while queue:
-                            node = queue.pop(0)
+                            if pair_pacer.due():
+                                await asyncio.sleep(0)  # #1876 D (BF-932): give the event loop a turn
+                            node = queue.popleft()
                             if node in visited:
                                 continue
                             visited.add(node)
@@ -1163,10 +1168,12 @@ class DreamingEngine:
                     for start in range(n_cross):
                         if start in cross_visited or not cross_adj[start]:
                             continue
-                        queue = [start]
+                        queue = deque([start])  # #1876 D (BF-932): as in the per-agent search
                         component: list[int] = []
                         while queue:
-                            node = queue.pop(0)
+                            if pair_pacer.due():
+                                await asyncio.sleep(0)  # #1876 D (BF-932): give the event loop a turn
+                            node = queue.popleft()
                             if node in cross_visited:
                                 continue
                             cross_visited.add(node)
@@ -1202,9 +1209,9 @@ class DreamingEngine:
                             for ce in cluster_entries:
                                 snippet = ce["_content"][:300].strip()
                                 perspectives += f"\n### {ce['agent']} ({ce['department']})\n\n{snippet}\n"
-                            # Intersection content
-                            word_sets = [text_to_words(ce["_content"]) for ce in cluster_entries]
-                            shared_words = set.intersection(*word_sets) if word_sets else set()
+                            # Intersection content. #1876 D (BF-932): the word sets built above, in the component's
+                            # order (member_words), not one more tokenisation per member.
+                            shared_words = set.intersection(*member_words) if member_words else set()
                             shared_summary = " ".join(sorted(shared_words)[:30]) if shared_words else "(computed intersection)"
                             import datetime as _dt
                             ts_slug = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -1258,7 +1265,8 @@ class DreamingEngine:
                                 from probos.cognitive.social_verification import compute_anchor_independence
                                 _episodes_583 = []
                                 for ce in cluster_entries:
-                                    _fm = ce.get("frontmatter", ce.get("_doc", {}).get("frontmatter", {}))
+                                    # #1876 DOC: a cross-agent entry never held "_doc", so the old fallback was {}
+                                    _fm = ce.get("frontmatter", {})
                                     _anch = _NS583(
                                         duty_cycle_id=_fm.get("duty_cycle_id", ""),
                                         channel_id=_fm.get("channel_id", ""),
