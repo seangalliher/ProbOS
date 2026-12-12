@@ -551,6 +551,26 @@ def test_a_schedule_while_a_replacement_collects_does_not_abort_the_run() -> Non
     assert sorted(sum(executed.values(), [])) == sorted(run.collection), "every test runs exactly once"
 
 
+def test_a_replacement_whose_collection_xdist_refuses_takes_the_stock_path_and_aborts_the_run() -> None:
+    """#1876 R2-5: xdist refuses a replacement's collection that differs from the official one by logging the
+    difference and returning without registering it. Such a worker is not still collecting: the guard used to wait
+    for it forever (a hang when no registered worker was left to take the queued unit). It now takes xdist's stock
+    path, so the run aborts as stock xdist's does."""
+    stock, stock_replacement = _after_one_death(_stock)
+    stock.scheduler.add_node_collection(stock_replacement, stock.collection[:-1])
+    assert stock_replacement not in stock.scheduler.registered_collections, "premise: xdist refuses the collection"
+    with pytest.raises(KeyError):  # premise: DSession.worker_collectionfinish's schedule() then aborts stock xdist
+        stock.scheduler.schedule()
+
+    run, replacement = _after_one_death(_guarded_scheduler)
+    run.scheduler.add_node_collection(replacement, run.collection[:-1])
+    assert replacement not in run.scheduler.registered_collections
+    assert run.scheduler.workqueue, "premise: a unit is queued for the replacement"
+    with pytest.raises(KeyError):
+        run.scheduler.schedule()
+    assert replacement.sent == [], "nothing was sent to the refused worker"
+
+
 def test_the_rebuild_is_in_place_with_the_same_scope_keys_and_work_unit_objects() -> None:
     class Recording(DurationOrderedLoadFileScheduling):
         before: list[tuple[str, dict[str, bool]]] | None = None
@@ -1220,6 +1240,8 @@ def test_xdist_is_the_version_the_private_internals_were_verified_against() -> N
     )
     assert LoadFileScheduling._assign_work_unit is LoadScopeScheduling._assign_work_unit
     assert LoadFileScheduling.schedule is LoadScopeScheduling.schedule
+    # #1876 R2-5: the override reads a refused collection as "returned without registering the worker".
+    assert LoadFileScheduling.add_node_collection is LoadScopeScheduling.add_node_collection
     assert list(inspect.signature(LoadScopeScheduling._assign_work_unit).parameters) == ["self", "node"]
 
 
@@ -1527,3 +1549,102 @@ def test_a_faulty_key_rule_never_ends_a_real_run_it_falls_back_to_xdists_own_sch
     ]
     assert not real.dispatched.exists(), "no scheduler of ours ran: xdist's own did"
     assert real.executed() == sorted(real.nodes), "every collected node ran exactly once"
+
+
+# --- #1876 R2-5: a real replacement worker, its collection matching or refused ---------------
+
+#: The real hook only. The dispatch spy of ``_REAL_RUN_CONFTEST`` reads the unit just assigned to the worker, which a
+#: guarded return never assigns.
+_REPLACEMENT_CONFTEST = '''\
+import os
+from pathlib import Path
+
+import pytest
+
+from tests.fixtures import duration_scheduler
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    return duration_scheduler.make_duration_scheduler(
+        config, log, durations_path=Path(os.environ["AD1270F_DURATIONS"])
+    )
+'''
+#: Dies the first time it runs (a marker beside it), so xdist starts a replacement. With ``DIFFERS`` the replacement
+#: collects one test more than the two original workers did, so xdist refuses its collection.
+_DIES_ONCE = '''\
+import os
+from pathlib import Path
+
+DIFFERS = None
+DIED = Path(__file__).with_name("died-once")
+
+
+def test_dies():
+    if not DIED.exists():
+        DIED.write_text("1", encoding="utf-8")
+        os._exit(1)
+    Path(__file__).with_name("ran-again").write_text("1", encoding="utf-8")
+
+
+if DIFFERS and DIED.exists():
+
+    def test_collected_only_after_the_crash():
+        pass
+'''
+
+
+@pytest.mark.parametrize("differs", [False, True], ids=["collection-matches", "collection-differs"])
+def test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_aborts_the_run_when_refused(
+    tmp_path: Path, differs: bool
+) -> None:
+    """#1876 R2-5, through a real DSession. Two files, two workers: the first distribution empties the queue, so both
+    workers are told to shut down. The worker running ``test_dies`` is lost; its unit goes back to the queue and only
+    the replacement can take it. A replacement whose collection matches is given it; one whose collection xdist refuses
+    must end the run as stock xdist does (exit 3), not leave it waiting for ever."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (project / "conftest.py").write_text(_REPLACEMENT_CONFTEST, encoding="utf-8")
+    body = _DIES_ONCE.replace("DIFFERS = None", f"DIFFERS = {differs}")
+    assert f"DIFFERS = {differs}" in body
+    (project / "test_dies.py").write_text(body, encoding="utf-8")
+    (project / "test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+    durations = tmp_path / "file_durations.json"
+    payload = _valid_payload()
+    payload["source"].update(testcases=2, total_seconds=3.0)
+    payload["files"] = {"test_dies.py": 2.0, "test_other.py": 1.0}
+    durations.write_text(json.dumps(payload), encoding="utf-8")
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYTEST_", "PROBOS_GATE_"))
+    }
+    environment.update(
+        PYTHONPATH=os.pathsep.join(filter(None, [str(REPO_ROOT), environment.get("PYTHONPATH", "")])),
+        PYTHONDONTWRITEBYTECODE="1",
+        AD1270F_DURATIONS=str(durations),
+    )
+    process = subprocess.run(
+        [
+            sys.executable, "-m", "pytest", str(project), "-c", str(project / "pytest.ini"),
+            "--rootdir", str(project), "-q", "-n", "2", "--dist=loadfile",
+            "-p", "no:cacheprovider", "-p", "no:randomly",
+        ],
+        cwd=project, env=environment, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=120,
+    )
+    output = process.stdout + process.stderr
+
+    assert (project / "died-once").exists(), "premise: a worker was lost running test_dies"
+    assert any(
+        line.startswith(f"{REPORT_PREFIX} heaviest 2 of 2 files first") for line in process.stdout.splitlines()
+    ), output
+    if differs:
+        assert process.returncode == 3, output
+        assert "INTERNALERROR" in output and "KeyError" in output, output
+        assert not (project / "ran-again").exists(), "the refused replacement ran nothing"
+    else:
+        assert process.returncode == 1, output  # the lost worker's test is reported as failed
+        assert "INTERNALERROR" not in output, output
+        assert (project / "ran-again").exists(), "the replacement ran the dead worker's unit once it registered"
