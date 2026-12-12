@@ -1,10 +1,11 @@
 # #1876 BF-1006 round-2 residuals: the duration scheduler leaves a refused replacement to xdist, the TEMP volume compares case-sensitively, the no-flush hook comes off last in first out (R2-5, R2-6, R2-7, R2-9)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-09 -- read-only consult, to be saved by the orchestrator as `prompts/gate-reliability-r2-5-r2-6-r2-7-residuals.md`
+**Revised by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-12 -- amendment for review round 1: T2 carries a `process_timing` mark (F1); the `os.fsync` count, the source-scan row and the test estimate are corrected.
 **Status:** Ready to build from main `9730e673` after the three in-flight changes merge (none of them touches these seven files; re-check the anchors in section 12).
 **Number:** none. These are filed residuals of BF-1006 (#1870), recorded on #1876 without a number like the gate-reliability batch (`prompts/gate-reliability-f1-g2-g3-g4.md:9`). One of them (R2-6) changes a script, not a test; it is still a residual of BF-1006, not a new capability. Nothing is allocated.
 **Dependencies:** none.
-**Estimated tests:** 4 new test functions (7 cases); 1 test gains a parametrized case; 1 test gains one assertion.
+**Estimated tests:** 3 new test functions (5 cases: T1 one, T2 two, T4 two); 1 test gains a parametrized case (T3); 1 test gains one assertion (T5).
 **Scope:** one PR, four commits, one review, one canonical full gate. Nothing under `src/` changes.
 **Line endings:** `git ls-files --eol` shows `i/lf w/crlf` for all seven files. The blocks below are LF, so match after normalising. All new text is ASCII.
 
@@ -40,7 +41,7 @@ Rejected, heavier designs:
 ## 3. Decisions
 
 - **D1.** A refused worker gets exactly stock xdist's treatment, not a new rule. The only change is the one guard.
-- **D2.** R2-7 checks `os.fsync` as well as `sqlite3.connect`. Seven tests replace `os.fsync` through `monkeypatch` (section 11), so the defect has the same shape there.
+- **D2.** R2-7 checks `os.fsync` as well as `sqlite3.connect`. Eight tests replace `os.fsync` through `monkeypatch` (section 11), so the defect has the same shape there.
 - **D3.** R2-7 refuses by raising, and `tests/conftest.py:79-81` stays unchanged.
   - During a test, the refusal is a test failure.
   - At unconfigure in a serial run, pytest's `main` does not catch it (`_pytest/config/__init__.py:198-205`): a traceback and exit 1.
@@ -69,7 +70,7 @@ Rejected, heavier designs:
 | # | Name | File | Asserts | Boundary |
 |---|---|---|---|---|
 | T1 | `test_a_replacement_whose_collection_xdist_refuses_takes_the_stock_path_and_aborts_the_run` | `test_ad1270f_duration_scheduler.py` | Stock and guarded both leave the refused worker unregistered and raise `KeyError` from `schedule()`. Nothing is sent to it. | The installed xdist `LoadFileScheduling` with fake nodes |
-| T2 | `test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_aborts_the_run_when_refused` (`collection-matches`, `collection-differs`) | same | **Differs:** exit 3, `INTERNALERROR` and `KeyError` in the output, and the dead worker's test never runs again. **Matches:** exit 1, no `INTERNALERROR`, and the replacement ran the unit. **Both:** the crash happened, and our scheduler's report line was printed. | A real `pytest -n 2 --dist=loadfile` with a real `DSession` and a real replacement. Duration unmeasured: record it. |
+| T2 | `test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_aborts_the_run_when_refused` (`collection-matches`, `collection-differs`) | same | **Differs:** exit 3, `INTERNALERROR` and `KeyError` in the output, and the dead worker's test never runs again. **Matches:** exit 1, no `INTERNALERROR`, and the replacement ran the unit. **Both:** the crash happened, and our scheduler's report line was printed. | A real `pytest -n 2 --dist=loadfile` with a real `DSession` and a real replacement. Marked `process_timing` (its 120 s timeout; `docs/development/engineering-principles.md:54`). |
 | T3 | `test_wave_orchestrator_verify_refuses_a_receipt_with_a_lost_worker_or_no_temp_volume[case-only-volume]` | `test_run_test_gate.py` | Manifest `C:` and receipt `c:` are refused: exit 5, `TEMP volume` in the message. | Real `pwsh` |
 | T4 | `test_an_uninstall_under_a_later_wrapper_is_refused_and_changes_nothing` (`sqlite-tracker`, `fsync-monkeypatch`) | `test_bf1006_no_commit_flush.py` | The refusal raises `#1876 R2-7` and the hook stays installed. Once the later wrapper is off, `connect` is the hook's again. The in-order uninstall works, and a real connection reads FULL. | A real `SqliteTracker` and a real `sqlite3.connect` |
 | T5 | `test_xdist_is_the_version_the_private_internals_were_verified_against` (changed) | `test_ad1270f_duration_scheduler.py` | `LoadFileScheduling.add_node_collection is LoadScopeScheduling.add_node_collection` | |
@@ -85,6 +86,7 @@ d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_bf1006_gate_worker_exit_
 d:/ProbOS/.venv/Scripts/python.exe scripts/check_architecture_principles.py --check
 ```
 Every serial run also exercises `pytest_unconfigure` with the new check. A refusal there would print a traceback and change the exit status to 1. The `-n 2` run does the same in workers.
+The source scans in section 11 read changed files; run them once in the consolidated check: `tests/test_bf1030_process_timing_marker.py`, `tests/test_ad1248_slice_c_one_shape.py`, `tests/test_ad1270e2g_crew_models.py`, `tests/test_ad1270f_shutdown_grace.py`.
 
 ## 6. Implementation
 
@@ -275,6 +277,9 @@ if DIFFERS and DIED.exists():
 '''
 
 
+@pytest.mark.process_timing(
+    reason="#1876 R2-5: a real nested pytest -n 2 run, its lost worker replaced, must finish inside the 120 s timeout"
+)
 @pytest.mark.parametrize("differs", [False, True], ids=["collection-matches", "collection-differs"])
 def test_a_real_replacement_gets_the_dead_workers_unit_when_it_registers_and_aborts_the_run_when_refused(
     tmp_path: Path, differs: bool
@@ -588,6 +593,7 @@ Commit 4 subject: `Drop a redundant sys.modules patch from the exit-log test's p
 | M11 | `install` stores the original, not the wrapper, in `_installed` | `test_the_opt_out_leaves_sqlites_default_and_the_real_fsync`; T4 (the in-order uninstall raises) |
 
 - **R2-9:** no mutant. The change has no behaviour.
+- **T2's `process_timing` mark:** no mutant. No test fails if it is removed: `PLACED` (`tests/test_bf1030_process_timing_marker.py:24-31`) records BF-1030's own marks only, and the section 5 commands select without `-m`.
 - **Campaign of record:** the Builder runs M1-M11 on an overlay of the seven files on the build base and records each file's sha256. Rerun a mutant only if its file differs.
 - **Cost:** M1 and M2 wait out T2's 120 s timeout. On Windows a timed-out run may leave a stray worker behind; kill it before the next mutant.
 
@@ -617,7 +623,7 @@ Commit 4 subject: `Drop a redundant sys.modules patch from the exit-log test's p
 3. A worker is added to `_rejected` only after `super().add_node_collection` returned without registering it.
 4. `uninstall_no_commit_flush` changes nothing before it raises, and in order it restores both originals and clears `_installed`. `install` records exactly the wrapper it assigns.
 5. The opt-out test's sequence still passes unchanged.
-6. The new real run drops `PYTEST_*` and `PROBOS_GATE_*` (so no outer exit log is inherited) and uses `-c` with its own `pytest.ini`.
+6. The new real run drops `PYTEST_*` and `PROBOS_GATE_*` (so no outer exit log is inherited) and uses `-c` with its own `pytest.ini`. It carries `@pytest.mark.process_timing` with a literal reason naming its 120 s timeout, so a gate called with `--serial-process-timing` deselects both cases from its parallel run (`scripts/run_test_gate.py:3092-3096`) and runs them with `-n 1 -m process_timing` on this file (`:2192-2198`).
 7. Commit 4 changes no behaviour.
 8. ASCII only; CRLF preserved in the working copies.
 
@@ -674,9 +680,9 @@ git ls-files --eol: all seven files i/lf w/crlf
 | No `patch("sqlite3...")` or `reload` of sqlite3 | `patch(\.object)?\(\s*["']?sqlite3\|reload\(.*sqlite\|modules\[["']sqlite3` in `tests` and repo | none | yes |
 | Uninstall callers | `uninstall_no_commit_flush` | `conftest.py:33,81`; `test_bf1006_no_commit_flush.py:301,317`; def `:132` | yes |
 | Every `SqliteTracker` is scoped | `SqliteTracker\(\|\.uninstall\(\)` in `tests` | `with` at `test_ad1240...:4273`, `test_issue1452...:95,125,134,186`; fixture `test_issue1419...:140-143` (function scope) | yes |
-| `os.fsync` replacements are function-scoped | `setattr\((os\|...)fsync\|os\.fsync\s*=` in `tests`; `MonkeyPatch\(\)\|MonkeyPatch\.context\|scope="(session\|module\|class)"` in those files | `monkeypatch.setattr` at `test_ad1378_s2b_nature.py:655,682,741`, `test_ad1378_s2_recordings.py:612,616`, `test_ad1378_s2_wire_hearing.py:469`, `test_ad1378_s2_wire_synth.py:450`, `test_note_taker_save.py:380`; contexts at `s2b_nature:622,635`; no wider scope | yes |
+| `os.fsync` replacements are function-scoped | `setattr\((os\|...)fsync\|os\.fsync\s*=` in `tests`; `MonkeyPatch\(\)\|MonkeyPatch\.context\|scope="(session\|module\|class)"` in those files; rerun 2026-12-12 as `setattr\([^)]*fsync\|os\.fsync\s*=` | eight test functions: `monkeypatch.setattr` at `test_ad1378_s2b_nature.py:655,682,741,1857` (`1857` patches `nature.os`, the `os` module), `test_ad1378_s2_recordings.py:612,616`, `test_ad1378_s2_wire_hearing.py:469`, `test_ad1378_s2_wire_synth.py:450`, `test_note_taker_save.py:380`; contexts at `s2b_nature:622,635`; no wider scope | yes |
 | No other `temp_volume` comparison in PowerShell | `temp_volume` in `*.ps1` | `wave-orchestrator.ps1:276-278` | yes |
-| No source-scan test reads a changed file | `getsource\|read_text\(\|read_bytes\(` in `test_ad1270f_duration_scheduler.py`, `test_bf1006_*.py`; `ORCHESTRATOR\|ps1.*read_text` in `test_run_test_gate.py` | data files only | yes |
+| Source scans that read a changed file (rerun 2026-12-12; the 2026-12-09 row searched only the changed files and was false) | `"tests"\)\.rglob\|TESTS(_DIR\|_ROOT)?\.rglob\|tests_dir\.rglob\|"tests"\)\.glob` in `tests`; `glob\(["'][^"']*\.ps1\|"scripts"\)\.r?glob` and `wave-orchestrator` in `tests`; `fast_teardown\|crew_execution\|src/probos/config\.py` in the six changed `.py` files | (a) `test_bf1030_process_timing_marker.py:88-97` (`root.rglob`, default `tests`: found by reading, not by the pattern) parses each file naming the marker, now `test_ad1270f_duration_scheduler.py` too; it fails only on a mark without one literal `reason=` (`:38-49`). (b) `test_ad1248_slice_c_one_shape.py:251-262` parses every `tests/**/*.py`; it fails on a file that does not parse or on a copy of `EXPECTED_SHAPE` (`:47`) outside its pin. (c) `test_ad1270e2g_crew_models.py:718-739` flags `Path`/`_text("src/probos/config.py")`; no changed file names that path. (d) `test_ad1270f_shutdown_grace.py:902-916,1067-1072` read only files naming `fast_teardown`; no changed file does. (e) `wave-orchestrator.ps1` is named only in `test_run_test_gate.py`; no `.ps1` glob | (c) and (d) cannot fail on this change; (a) and (b) can only through a malformed mark or an unparsable file; all four run in the consolidated check (section 5) |
 | No existing `add_node_collection` override, `_rejected` or `_installed` | `registered_collections\|add_node_collection` in `tests`; `_installed\b\|_rejected\b` in the four files | calls only (`test_ad1270f...:166,527,546`); no names | yes |
 | New test names and constants are free | `def test_an_uninstall_under\|def test_a_real_replacement\|takes_the_stock_path\|_REPLACEMENT_CONFTEST\|_DIES_ONCE\|case-only-volume` in `tests` | none | yes |
 | No ruff line-length or rule config | `line-length\|\[tool\.(ruff\|black\|mypy)` in `pyproject.toml` | none | yes |
