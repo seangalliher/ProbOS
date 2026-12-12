@@ -15,6 +15,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useStore } from '../../store/useStore';
 import { toolAccessFromRecord } from '../crew/crewTruth';
+import { ToolAccessList } from '../crew/ToolAccessList';
 import { Button } from '../ui/Button';
 import { ResourceStatus } from '../ui/ResourceStatus';
 import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
@@ -137,8 +138,6 @@ interface ToolAccessProps {
 
 const SERVICE_NOTE = "What this crew member can use and request, as the ship's records report it. "
   + 'Nothing here changes access; use Personnel for that.';
-const TOOL_ACCESS_NOTE = 'Tools at read access or higher, as the service record resolves them from rank, '
-  + 'department and explicit grants. The permission level and the deciding rule are not reported here.';
 
 /** AD-1312 S1a: the tools the agent can use, resolved by the ship, read-only. A failed read says why and does not
  *  hide the sections below it. */
@@ -175,33 +174,7 @@ function ToolAccessSection({ agentId, fetcher }: ToolAccessProps) {
     return <ResourceStatus label="Tool access" state={current} onRetry={() => setAttempt((n) => n + 1)} />;
   }
 
-  const { tools } = current.data;
-  if (tools === null) {
-    return (
-      <div data-testid="tool-access" style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>
-        Tool access not reported.
-      </div>
-    );
-  }
-  return (
-    <div data-testid="tool-access">
-      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '6px 0 4px' }}>
-        TOOL ACCESS ({tools.length})
-      </div>
-      <div style={{ color: '#555568', fontSize: 9, lineHeight: 1.4, marginBottom: 4 }}>{TOOL_ACCESS_NOTE}</div>
-      {tools.length === 0 ? (
-        <div data-testid="tool-access-empty" style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>
-          No tools at read access or higher were resolved.
-        </div>
-      ) : (
-        tools.map((id) => (
-          <div key={id} data-testid={`tool-access-${id}`} style={{ fontSize: 11, color: '#c8c8d4', padding: '2px 0' }}>
-            {id}
-          </div>
-        ))
-      )}
-    </div>
-  );
+  return <ToolAccessList tools={current.data.tools} />;
 }
 
 interface Props {

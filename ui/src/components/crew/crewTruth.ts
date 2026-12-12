@@ -11,9 +11,22 @@ export const RANK_LABELS: Record<string, string> = {
 
 export type PresenceDisplay = PresenceState | 'unknown';
 
+export const NOT_REPORTED = 'Not reported';
+
+// AD-1312 S1b: a finite number, 0 included, is a reading; anything else is none and never becomes 0.
+export function reportedNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// The callsign when the ship has a non-empty one for this id, else the id itself: never a guessed name.
+export function callsignOf(agentId: string, agents: ReadonlyMap<string, { callsign?: unknown }>): string {
+  const callsign = agents.get(agentId)?.callsign;
+  return typeof callsign === 'string' && callsign !== '' ? callsign : agentId;
+}
+
 // A value that is not a finite number is no value: it never becomes a default such as 0.5.
 export function trustFromWire(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return reportedNumber(value);
 }
 
 // null: an unfilled post has no agent to read; 'unknown': no reading for this agent, which is not "offline".

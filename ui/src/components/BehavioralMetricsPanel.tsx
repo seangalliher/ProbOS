@@ -14,6 +14,7 @@
 import { useEffect } from 'react';
 import { useStore } from '../store/useStore';
 import type { BehavioralSnapshot } from '../store/types';
+import { ResourceStatus } from './ui/ResourceStatus';
 
 interface MetricDef {
   key: keyof BehavioralSnapshot;
@@ -56,6 +57,21 @@ const METRICS: MetricDef[] = [
     description: 'Emergent insights with verified provenance / source-anchor independence.',
   },
 ];
+
+const NOT_MEASURED = 'Not measured';
+
+const COMPOSITE_TITLE = 'Mean of the measures in this snapshot. Convergence correctness counts only when a convergence was verified.';
+
+// The two answers of the latest route that carry no snapshot (system.py:708-713), and the line each one gets.
+const EMPTY_TEXT = {
+  not_available: 'The behavioral metrics engine is not running.',
+  no_data: 'No behavioral metrics computed yet. They are computed during dream cycles from Ward Room threads.',
+} as const;
+
+// The four statuses of a read that did not succeed.
+function readFailed(status: string): boolean {
+  return status === 'disabled' || status === 'unauthorized' || status === 'unavailable' || status === 'failed';
+}
 
 const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -174,7 +190,8 @@ export default function BehavioralMetricsPanel() {
   const latest = useStore(s => s.behavioralMetricsLatest);
   const history = useStore(s => s.behavioralMetricsHistory);
   const loading = useStore(s => s.behavioralMetricsLoading);
-  const error = useStore(s => s.behavioralMetricsError);
+  const resource = useStore(s => s.behavioralMetricsResource);
+  const historyResource = useStore(s => s.behavioralMetricsHistoryResource);
 
   // ESC-to-close
   useEffect(() => {
@@ -189,7 +206,13 @@ export default function BehavioralMetricsPanel() {
   if (!open) return null;
 
   const compositeScore = latest ? latest.behavioral_quality_score : null;
-  const isEmpty = !latest && !loading && !error;
+  // A snapshot that analysed no thread holds the dataclass defaults (behavioral_metrics.py:206-210), not measurements.
+  const unmeasured = latest !== null && latest.threads_analyzed === 0;
+  // The composite is the mean of four rates, and of five when a convergence was verified (behavioral_metrics.py:222-234).
+  const measureCount = latest !== null && latest.convergence_correctness_rate !== null ? 5 : 4;
+  const measuredHistory = history.filter(s => s.threads_analyzed > 0);
+  const emptyReason = resource.status === 'empty' && resource.data !== null && resource.data.status !== 'ok'
+    ? resource.data.status : null;
 
   return (
     <div
@@ -224,6 +247,7 @@ export default function BehavioralMetricsPanel() {
           {latest && (
             <div
               data-testid="behavioral-metrics-composite"
+              title={COMPOSITE_TITLE}
               style={{
                 display: 'flex',
                 alignItems: 'baseline',
@@ -233,10 +257,21 @@ export default function BehavioralMetricsPanel() {
                 transition: 'opacity 0.4s ease',
               }}
             >
-              <span style={{ color: '#8888a0', fontSize: 9, letterSpacing: 1 }}>QUALITY</span>
-              <span style={{ color: '#f0b060', fontSize: 16, fontWeight: 700 }}>
-                {formatPercent(compositeScore)}
-              </span>
+              <span style={{ color: '#8888a0', fontSize: 9, letterSpacing: 1 }}>COMPOSITE</span>
+              {unmeasured ? (
+                <span style={{ color: '#8888a0', fontSize: 12 }}>
+                  {`${NOT_MEASURED} (${latest.threads_analyzed} threads)`}
+                </span>
+              ) : (
+                <>
+                  <span style={{ color: '#f0b060', fontSize: 16, fontWeight: 700 }}>
+                    {formatPercent(compositeScore)}
+                  </span>
+                  <span style={{ color: '#6a6a7a', fontSize: 9 }}>
+                    {`(${measureCount} measures, ${latest.threads_analyzed} threads)`}
+                  </span>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -278,27 +313,14 @@ export default function BehavioralMetricsPanel() {
 
       {/* Body */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
-        {error && (
-          <div
-            data-testid="behavioral-metrics-error"
-            style={{ color: '#a04848', fontSize: 11, padding: 12 }}
-          >
-            {error}
-          </div>
+        {resource.status !== 'empty' && (
+          <ResourceStatus label="Behavioral metrics" state={resource} onRetry={refresh} />
         )}
 
-        {loading && !latest && !error && (
-          <div
-            data-testid="behavioral-metrics-loading"
-            style={{ color: '#6a6a7a', fontSize: 11, padding: 12 }}
-          >
-            Computing behavioral metrics…
-          </div>
-        )}
-
-        {isEmpty && (
+        {emptyReason !== null && (
           <div
             data-testid="behavioral-metrics-empty"
+            data-reason={emptyReason}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -311,8 +333,12 @@ export default function BehavioralMetricsPanel() {
               lineHeight: 1.5,
             }}
           >
-            Behavioral metrics will appear after the first dream cycle (Step 13).
+            {EMPTY_TEXT[emptyReason]}
           </div>
+        )}
+
+        {readFailed(historyResource.status) && (
+          <ResourceStatus label="Metric history" state={historyResource} onRetry={refresh} />
         )}
 
         {latest && (
@@ -326,8 +352,8 @@ export default function BehavioralMetricsPanel() {
           >
             {METRICS.map(m => {
               const raw = latest[m.key] as number | null | undefined;
-              const display = m.nullable && raw === null ? '—' : formatScore(raw as number);
-              const series = history.map(s => s[m.key] as number | null);
+              const display = unmeasured ? NOT_MEASURED : m.nullable && raw === null ? '—' : formatScore(raw as number);
+              const series = measuredHistory.map(s => s[m.key] as number | null);
               const numericSeries = series
                 .map(v => (v === null || v === undefined ? NaN : (v as number)))
                 .filter(v => isFinite(v));
@@ -390,17 +416,6 @@ export default function BehavioralMetricsPanel() {
             })}
           </div>
         )}
-      </div>
-
-      {/* Footer */}
-      <div style={{
-        padding: '10px 18px',
-        borderTop: '1px solid rgba(255,255,255,0.06)',
-        fontSize: 10,
-        color: '#6a6a7a',
-        letterSpacing: 0.5,
-      }}>
-        Facet breakdown (department × stimulus × occasion) lands with AD-569f.
       </div>
     </div>
   );
