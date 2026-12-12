@@ -6,8 +6,8 @@ certificate and read the warm-boot text: a "STASIS RECORD" that says "Your ident
 "Nothing processed during your stasis". No stasis happened, and the replacement's working memory is a new, empty one
 (nothing restores the predecessor's). ``AgentSpawner.recycle`` now marks the instance it builds
 (``BaseAgent.is_replacement``) and ``wire_agent`` gives a marked crew agent that has a certificate the recycle record
-(``OrientationService.render_recycle_orientation``). The mark is one-shot: the first wire consumes it, so a later
-re-wire of the same live object is not told its working memory is empty. The same wire no longer announces a crew
+(``OrientationService.render_recycle_orientation``). The mark is one-shot: the first wire consumes it, so no later
+re-wire of the same live object is oriented as a recycle. The same wire no longer announces a crew
 member whose identity was restored from a certificate as joining the crew ("Welcome Aboard").
 
 Real here: ``ResourcePool`` (its own health pass, so ``_recycle_registered_agent_inner`` runs), ``AgentSpawner``,
