@@ -50,9 +50,10 @@ import { applyLessonEvent } from './useLessonsStore';
 // AD-562: Knowledge Browser types
 import type {
   KnowledgeBrowserEntry, KnowledgeBrowserDoc, KnowledgeBrowserBacklinks,
-  KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters,
+  KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters, KnowledgeSearch, KnowledgeSearchResult,
 } from '../components/knowledge/types';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
+import { KNOWLEDGE_SEARCH_SCOPE } from '../components/knowledge/knowledgeView';
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
@@ -80,22 +81,41 @@ export function isApprovalPayload(queue: ApprovalQueue, value: unknown): value i
   return value.requests.every(isSkillRequestView);
 }
 
-export type KnowledgeResource = 'browse' | 'graph' | 'timeline' | 'document' | 'backlinks';
+export type KnowledgeResource = 'browse' | 'graph' | 'timeline' | 'document' | 'backlinks' | 'search';
 type KnowledgeBrowse = { documents: KnowledgeBrowserEntry[]; count: number; filters_applied: Record<string, unknown> };
-type KnowledgePayload = KnowledgeBrowse | KnowledgeBrowserGraphData | KnowledgeBrowserTimeline | KnowledgeBrowserDoc | KnowledgeBrowserBacklinks;
+type KnowledgePayload = KnowledgeBrowse | KnowledgeBrowserGraphData | KnowledgeBrowserTimeline | KnowledgeBrowserDoc | KnowledgeBrowserBacklinks | KnowledgeSearch;
 type KnowledgeResources = Record<KnowledgeResource, ResourceState<KnowledgePayload>>;
 
 const knowledgeRequests = new Map<KnowledgeResource, AbortController>();
 
 function knowledgeResources(): KnowledgeResources {
-  return { browse: idleResource(), graph: idleResource(), timeline: idleResource(), document: idleResource(), backlinks: idleResource() };
+  return { browse: idleResource(), graph: idleResource(), timeline: idleResource(), document: idleResource(), backlinks: idleResource(), search: idleResource() };
 }
 
-function cancelKnowledgeRequests(resources: KnowledgeResource[] = ['browse', 'graph', 'timeline', 'document', 'backlinks']): void {
+// The reads that do not depend on a committed search: a filter change that leaves `directory` alone cancels only these.
+const KNOWLEDGE_READS_WITHOUT_SEARCH: KnowledgeResource[] = ['browse', 'graph', 'timeline', 'document', 'backlinks'];
+
+function cancelKnowledgeRequests(resources: KnowledgeResource[] = [...KNOWLEDGE_READS_WITHOUT_SEARCH, 'search']): void {
   for (const resource of resources) {
     knowledgeRequests.get(resource)?.abort();
     knowledgeRequests.delete(resource);
   }
+}
+
+// The reads for the current selection; `search` is listed only when the caller says a query is committed.
+function knowledgeReads(selected: boolean, search: boolean): KnowledgeResource[] {
+  const resources: KnowledgeResource[] = ['browse', 'graph', 'timeline'];
+  if (selected) resources.push('document', 'backlinks');
+  if (search) resources.push('search');
+  return resources;
+}
+
+// The search request's URL and identity: the client-side filters are not part of either, only the query and `directory`.
+function knowledgeSearchRead(query: string, directory: string): { url: string; identity: string } {
+  return {
+    url: `/api/records/search?q=${encodeURIComponent(query)}&scope=${KNOWLEDGE_SEARCH_SCOPE}&directory=${encodeURIComponent(directory)}`,
+    identity: JSON.stringify(['search', query, directory]),
+  };
 }
 
 function knowledgeObject(value: unknown): value is Record<string, unknown> {
@@ -115,12 +135,26 @@ function knowledgeEntry(value: unknown): value is KnowledgeBrowserEntry {
     && (frontmatter.tags == null || (Array.isArray(frontmatter.tags) && frontmatter.tags.every(tag => typeof tag === 'string')));
 }
 
+function knowledgeSearchResult(value: unknown): value is KnowledgeSearchResult {
+  if (!knowledgeEntry(value)) return false;
+  const result = value as unknown as Record<string, unknown>;
+  return isFiniteNumber(result.score)
+    && typeof result.snippet === 'string'
+    && (result.content_chars == null || knowledgeCount(result.content_chars));
+}
+
 function knowledgePayload(resource: KnowledgeResource, value: unknown, path: string | null): value is KnowledgePayload {
   if (!knowledgeObject(value)) return false;
   switch (resource) {
     case 'browse':
       return Array.isArray(value.documents) && value.documents.every(knowledgeEntry)
         && knowledgeCount(value.count) && value.count === value.documents.length && knowledgeObject(value.filters_applied);
+    case 'search':
+      return typeof value.query === 'string'
+        && Array.isArray(value.results)
+        && value.results.every(knowledgeSearchResult)
+        && knowledgeCount(value.count)
+        && value.count === value.results.length;
     case 'document':
       return knowledgeEntry(value) && value.path === path && typeof (value as unknown as Record<string, unknown>).content === 'string';
     case 'backlinks':
@@ -161,6 +195,7 @@ function knowledgePayload(resource: KnowledgeResource, value: unknown, path: str
 function emptyKnowledgePayload(resource: KnowledgeResource, payload: KnowledgePayload): boolean {
   switch (resource) {
     case 'browse': return (payload as KnowledgeBrowse).documents.length === 0;
+    case 'search': return (payload as KnowledgeSearch).results.length === 0;
     case 'graph': return (payload as KnowledgeBrowserGraphData).nodes.length === 0;
     case 'timeline': return (payload as KnowledgeBrowserTimeline).buckets.length === 0;
     case 'document': return (payload as KnowledgeBrowserDoc).content.length === 0;
@@ -178,6 +213,7 @@ function knowledgeData(resource: KnowledgeResource, data: KnowledgePayload | nul
     case 'timeline': return { knowledgeBrowserTimeline: data as KnowledgeBrowserTimeline | null };
     case 'document': return { knowledgeBrowserSelectedDoc: data as KnowledgeBrowserDoc | null };
     case 'backlinks': return { knowledgeBrowserBacklinks: data as KnowledgeBrowserBacklinks | null };
+    case 'search': return {};
   }
 }
 
@@ -772,6 +808,8 @@ export interface HXIState {
   knowledgeBrowserTimeline: KnowledgeBrowserTimeline | null;
   knowledgeBrowserLoading: boolean;
   knowledgeBrowserResources: KnowledgeResources;
+  knowledgeBrowserQuery: string;
+  knowledgeBrowserSearchQuery: string | null;
   // Assignments (AD-408)
   assignments: Assignment[];
   // Scheduled Tasks (Phase 25a)
@@ -945,6 +983,9 @@ export interface HXIState {
   selectKnowledgeBrowserEntry: (path: string) => Promise<void>;
   refreshKnowledgeBrowser: () => Promise<void>;
   retryKnowledgeResource: (resource: KnowledgeResource) => Promise<void>;
+  setKnowledgeBrowserQuery: (q: string) => void;
+  runKnowledgeSearch: () => Promise<void>;
+  clearKnowledgeSearch: () => void;
   // Ward Room HXI actions (AD-407c)
   openWardRoom: (channelId?: string) => void;
   closeWardRoom: () => void;
@@ -1910,6 +1951,8 @@ export const useStore = create<HXIState>((set, get) => ({
   knowledgeBrowserTimeline: null,
   knowledgeBrowserLoading: false,
   knowledgeBrowserResources: knowledgeResources(),
+  knowledgeBrowserQuery: '',
+  knowledgeBrowserSearchQuery: null,
   // Assignments (AD-408)
   assignments: [],
   // Scheduled Tasks (Phase 25a)
@@ -2286,6 +2329,8 @@ export const useStore = create<HXIState>((set, get) => ({
       knowledgeBrowserTimeline: null,
       knowledgeBrowserLoading: false,
       knowledgeBrowserResources: knowledgeResources(),
+      knowledgeBrowserQuery: '',
+      knowledgeBrowserSearchQuery: null,
     });
   },
   setKnowledgeBrowserView: (view) => set({ knowledgeBrowserView: view }),
@@ -2295,18 +2340,19 @@ export const useStore = create<HXIState>((set, get) => ({
       void get().refreshKnowledgeBrowser();
       return;
     }
-    cancelKnowledgeRequests();
-    set({
+    // Only a new `directory` changes the search request: any other filter leaves a committed search, pending or answered, as it is.
+    const rerunSearch = next.directory !== get().knowledgeBrowserFilters.directory && get().knowledgeBrowserSearchQuery !== null;
+    cancelKnowledgeRequests(rerunSearch ? undefined : KNOWLEDGE_READS_WITHOUT_SEARCH);
+    set(state => ({
       knowledgeBrowserFilters: next,
-      knowledgeBrowserResources: knowledgeResources(),
+      knowledgeBrowserResources: rerunSearch ? knowledgeResources() : { ...knowledgeResources(), search: state.knowledgeBrowserResources.search },
       knowledgeBrowserEntries: [], knowledgeBrowserGraphData: null, knowledgeBrowserTimeline: null,
       knowledgeBrowserSelectedDoc: null, knowledgeBrowserBacklinks: null, knowledgeBrowserLoading: false,
-    });
-    void get().refreshKnowledgeBrowser();
+    }));
+    void Promise.all(knowledgeReads(Boolean(get().knowledgeBrowserSelectedPath), rerunSearch).map(resource => get().retryKnowledgeResource(resource)));
   },
   refreshKnowledgeBrowser: async () => {
-    const resources: KnowledgeResource[] = ['browse', 'graph', 'timeline'];
-    if (get().knowledgeBrowserSelectedPath) resources.push('document', 'backlinks');
+    const resources = knowledgeReads(Boolean(get().knowledgeBrowserSelectedPath), get().knowledgeBrowserSearchQuery !== null);
     await Promise.all(resources.map(resource => get().retryKnowledgeResource(resource)));
   },
   selectKnowledgeBrowserEntry: async (path: string) => {
@@ -2334,6 +2380,8 @@ export const useStore = create<HXIState>((set, get) => ({
     if (!get().knowledgeBrowserOpen) return;
     const path = get().knowledgeBrowserSelectedPath;
     if ((resource === 'document' || resource === 'backlinks') && !path) return;
+    const searchQuery = get().knowledgeBrowserSearchQuery;
+    if (resource === 'search' && searchQuery === null) return;
     cancelKnowledgeRequests([resource]);
     const filters = get().knowledgeBrowserFilters;
     const query = new URLSearchParams();
@@ -2341,14 +2389,18 @@ export const useStore = create<HXIState>((set, get) => ({
       if (filters[key]) query.set(key, filters[key]);
     }
     const encodedPath = encodeURIComponent(path ?? '');
+    const searchRead = resource === 'search' ? knowledgeSearchRead(searchQuery ?? '', filters.directory) : null;
     const urls: Record<KnowledgeResource, string> = {
       browse: `/api/records/browse${query.size ? '?' + query.toString() : ''}`,
       graph: '/api/records/graph?include_quality=true&include_suggested=true',
       timeline: '/api/records/timeline?bucket=day',
       document: `/api/records/documents/${encodedPath}?reader=captain`,
       backlinks: `/api/records/backlinks/${encodedPath}?include_suggested=true`,
+      search: searchRead?.url ?? '',
     };
-    const identity = JSON.stringify([resource, query.toString(), resource === 'document' || resource === 'backlinks' ? path : null]);
+    const identity = searchRead
+      ? searchRead.identity
+      : JSON.stringify([resource, query.toString(), resource === 'document' || resource === 'backlinks' ? path : null]);
     const pending = loadingResource(get().knowledgeBrowserResources[resource], identity);
     const controller = new AbortController();
     knowledgeRequests.set(resource, controller);
@@ -2370,6 +2422,37 @@ export const useStore = create<HXIState>((set, get) => ({
         ...knowledgeData(resource, result.data),
         knowledgeBrowserResources: resources,
         knowledgeBrowserLoading: Object.values(resources).some(value => value.status === 'loading'),
+      };
+    });
+  },
+  setKnowledgeBrowserQuery: (q) => set({ knowledgeBrowserQuery: q }),
+  runKnowledgeSearch: async () => {
+    if (!get().knowledgeBrowserOpen) return;
+    const query = get().knowledgeBrowserQuery.trim();
+    if (!query) {
+      get().clearKnowledgeSearch();
+      return;
+    }
+    const { identity } = knowledgeSearchRead(query, get().knowledgeBrowserFilters.directory);
+    // The committed query and its pending resource are published together, so a query is never shown with an idle read.
+    set(state => ({
+      knowledgeBrowserSearchQuery: query,
+      knowledgeBrowserView: 'list',
+      knowledgeBrowserResources: { ...state.knowledgeBrowserResources, search: loadingResource(state.knowledgeBrowserResources.search, identity) },
+      knowledgeBrowserLoading: true,
+    }));
+    await get().retryKnowledgeResource('search');
+  },
+  clearKnowledgeSearch: () => {
+    cancelKnowledgeRequests(['search']);
+    // The aborted read never settles, so the flag is recomputed here from the reads that remain.
+    set(state => {
+      const remaining = { ...state.knowledgeBrowserResources, search: idleResource<KnowledgePayload>() };
+      return {
+        knowledgeBrowserQuery: '',
+        knowledgeBrowserSearchQuery: null,
+        knowledgeBrowserResources: remaining,
+        knowledgeBrowserLoading: Object.values(remaining).some(value => value.status === 'loading'),
       };
     });
   },
