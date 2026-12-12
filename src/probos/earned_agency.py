@@ -1,11 +1,14 @@
 """Earned Agency — trust-tiered behavioral gating (AD-357)."""
 
 from __future__ import annotations
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 from probos.crew_profile import Rank
+
+logger = logging.getLogger(__name__)
 
 
 class AgencyLevel(str, Enum):
@@ -361,6 +364,84 @@ def calibrate_initiative(
         clamped = max(0, current - 1)
 
     return InitiativeLevel(clamped)
+
+
+#: BF-1040 (#2064): the stand-in confidence source until AD-1409 (#2013) yields a calibrated one. It is the
+#: proactive loop's AD-576 LLM link state (``ProactiveCognitiveLoop._llm_status``) placed in AD-675's bands:
+#: ``degraded`` lowers initiative one level and ``offline`` two. These are band positions, not measured probabilities.
+LLM_LINK_CONFIDENCE: dict[str, float] = {"degraded": 0.3, "offline": 0.1}
+
+#: BF-1040: one agent's calibrated builds write a shadow log line at every this-many builds, lowered or not.
+INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS = 100
+
+
+def uncertainty_from_llm_status(llm_status: str) -> UncertaintyContext:
+    """BF-1040 (#2064): AD-675's uncertainty for one chain build, from the proactive loop's LLM link state.
+
+    ``health_confidence`` is ``LLM_LINK_CONFIDENCE[llm_status]``, or 1.0 for a state the map does not name
+    (``operational`` among them). ``oracle_confidence`` and ``data_freshness`` stay at 1.0: no measured source
+    for them reaches the sensorium, and at 1.0 they leave the aggregate (the minimum) to the measured factor.
+    """
+    return UncertaintyContext(health_confidence=LLM_LINK_CONFIDENCE.get(llm_status, 1.0))
+
+
+@dataclass
+class InitiativeCalibrationTally:
+    """BF-1040 (#2064): one agent's counts of calibrated chain builds, read from the shadow log.
+
+    ``builds`` counts every calibrated build and ``clamped`` the builds whose calibrated level is below the
+    AD-674 level. It is held in memory on the agent; a restart starts both at zero.
+    """
+
+    builds: int = 0
+    clamped: int = 0
+
+    def record(self, base_level: InitiativeLevel, calibrated_level: InitiativeLevel) -> bool:
+        """Count one build and return whether it writes a log line.
+
+        It does at the agent's first build, at a build whose calibrated level differs from ``base_level``,
+        and at every ``INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS``-th build.
+        """
+        self.builds += 1
+        if calibrated_level != base_level:
+            self.clamped += 1
+            return True
+        return self.builds == 1 or self.builds % INITIATIVE_CALIBRATION_HEARTBEAT_BUILDS == 0
+
+
+def calibrated_initiative_level(
+    base_level: InitiativeLevel,
+    *,
+    mode: str,
+    llm_status: str,
+    tally: InitiativeCalibrationTally,
+    agent_id: str,
+) -> InitiativeLevel:
+    """BF-1040 (#2064): the initiative level one chain build shows, and its shadow log line.
+
+    ``calibrate_initiative`` (AD-675) runs on the aggregate confidence of ``uncertainty_from_llm_status``.
+    With ``mode == "on"`` the calibrated level is returned; with any other mode ``base_level`` is.
+    ``tally.record`` decides whether this build writes the INFO line that carries both levels.
+    """
+    uncertainty = uncertainty_from_llm_status(llm_status)
+    confidence = uncertainty.aggregate_confidence
+    calibrated = calibrate_initiative(base_level, confidence)
+    shown = calibrated if mode == "on" else base_level
+    if tally.record(base_level, calibrated):
+        logger.info(
+            "BF-1040 initiative calibration: agent=%s mode=%s base=%d calibrated=%d shown=%d "
+            "confidence=%.2f llm_status=%s builds=%d clamped=%d",
+            agent_id,
+            mode,
+            base_level.value,
+            calibrated.value,
+            shown.value,
+            confidence,
+            llm_status,
+            tally.builds,
+            tally.clamped,
+        )
+    return shown
 
 
 def can_respond_ambient(

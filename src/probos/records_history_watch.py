@@ -10,7 +10,9 @@ at most one Bridge alert (AD-410) for them, deduplicated and suppressible throug
   resolves the old key and raises the new one.
 - **Raised means posted.** A key counts as raised only when ``WardRoomRouter.deliver_bridge_alert`` returns True
   (the Ward Room thread was created). A refused or failed delivery is logged once and asked again at the next
-  recheck; the router never reports a posted alert as refused, so a retry never posts it twice.
+  recheck. The router reports a post as refused only when ``create_thread`` raised, which it does only when its
+  commit did not complete; a commit that raised can leave the thread pending on the Ward Room's shared connection,
+  where a later commit stores it, and the next recheck then posts the alert a second time.
 - **Resolved by itself.** A complete reading under every threshold resolves the raised key through AD-580's
   ``resolve_alert``. A recurrence is raised again once AD-580 stops suppressing the key, one
   ``resolve_clean_period`` after the previous raise: AD-580's guard against a flapping alert.
@@ -22,6 +24,14 @@ at most one Bridge alert (AD-410) for them, deduplicated and suppressible throug
   (``locate_records_repo``). A reading with a part unread may raise from the parts it read, but never resolves and
   never lowers the raised level: a part not read is no evidence of recovery.
 - **It repairs nothing.** It removes no lock and commits no backlog (BF-957, decision 4).
+- **A restart raises again.** The raised key lives in memory, so after a restart a level that still holds is raised
+  once more: one Ward Room thread and one Captain notification per boot. The Captain's mute, dismissal and mark-done
+  outlive the restart (``BridgeAlertService``'s state file, BF-1017 S4), and the watch asks ``is_suppressed`` first.
+- **No time bound on a delivery.** The delivery is awaited inside the recheck lock, so a Ward Room call that never
+  returns holds the lock, and no later recheck runs until ``stop`` cancels it. The Ward Room's connection sets
+  ``busy_timeout`` to 5000 ms (``WardRoomService.start``), so a write lock held elsewhere raises instead of waiting
+  without end. A bound would cancel a post whose commit may still complete and count it as not posted, and the next
+  recheck would post it a second time.
 """
 
 from __future__ import annotations

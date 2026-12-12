@@ -1018,6 +1018,7 @@ violations:
 - category: srp-size
   key: probos.ward_room.service::WardRoomService
   triggers:
+  - lines
   - methods
   disposition: debt
   owner: AD-1270h

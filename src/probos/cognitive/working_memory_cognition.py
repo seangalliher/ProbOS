@@ -38,6 +38,7 @@ from probos.cognitive.salience_filter import SalienceFilter
 if TYPE_CHECKING:
     from probos.cognitive.agent_working_memory import AgentWorkingMemory
     from probos.config import MetabolismConfig, SalienceConfig, WorkingMemoryConfig
+    from probos.substrate.vessel_clock import VesselClock
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +199,7 @@ def build_working_memory_cognition(
     salience: SalienceConfig,
     metabolism: MetabolismConfig,
     working_memories: WorkingMemories,
+    clock: VesselClock | None = None,  # AD-1375: the decay's age in vessel-active time
 ) -> WorkingMemoryCognition | None:
     """Read ``working_memory.cognition_enabled``; this is the one place it is read.
 
@@ -210,7 +212,7 @@ def build_working_memory_cognition(
     if not working_memory.cognition_enabled:
         return None
     salience_filter = _build_salience_filter(salience) if salience.enabled else None
-    engine = _build_metabolism(metabolism) if metabolism.enabled else None
+    engine = _build_metabolism(metabolism, clock) if metabolism.enabled else None
     if salience_filter is None and engine is None:
         logger.info(
             "AD-1270: working_memory.cognition_enabled is on, but salience and metabolism are both "
@@ -232,7 +234,7 @@ def _build_salience_filter(config: SalienceConfig) -> SalienceFilter:
     return SalienceFilter.from_config(config)
 
 
-def _build_metabolism(config: MetabolismConfig) -> MemoryMetabolism:
+def _build_metabolism(config: MetabolismConfig, clock: VesselClock | None = None) -> MemoryMetabolism:
     if not math.isfinite(config.decay_half_life_seconds):
         raise ValueError("metabolism.decay_half_life_seconds must be finite")
     if not (0.0 <= config.triage_fullness_threshold < 1.0):
@@ -246,4 +248,5 @@ def _build_metabolism(config: MetabolismConfig) -> MemoryMetabolism:
         audit_enabled=config.audit_enabled,
         triage_fullness_threshold=config.triage_fullness_threshold,
         triage_base_score=config.triage_base_score,
+        clock=clock,
     )

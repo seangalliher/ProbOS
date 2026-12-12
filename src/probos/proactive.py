@@ -51,6 +51,13 @@ from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#190
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
 from probos.ward_room.content_firewall import strip_unverified_label  # BF-934 A5
+from probos.ward_room.cut_notice import (  # BF-1020 S1 and S3 (#1931)
+    MEMORY_SOURCE_KEY,
+    SELF_POST_PREVIEW_CHARS,
+    activity_text,
+    episode_source_notice,
+    preview_cut_notice,
+)
 
 if TYPE_CHECKING:
     from probos.cognitive.novelty_gate import NoveltyGate
@@ -1278,26 +1285,34 @@ class ProactiveCognitiveLoop:
                 if tid in self._notified_dm_threads:
                     continue
 
+                # BF-1048 (#2119): the notice is from the unread post's author (the thread's last post that is not a
+                # System notice, or the thread when it has none). dm["author_id"] is the thread's author, which is this
+                # agent when it opened the thread itself.
+                unread_author_id = dm["last_author_id"]
+                unread_author_callsign = dm["last_author_callsign"]
+
                 # BF-257: DM response budget check -- skip Captain DMs.
                 # v1: callsign-based check (case-insensitive). The Captain's
                 # callsign is canonical at "Captain" per AD-499 ShipNamingPolicy
                 # and BF-244 ontology callsign sync. If a future AD introduces a
                 # canonical captain DID or `is_captain(rt, author_id)` helper,
                 # this check should switch to identity-based.
-                author_callsign = (dm.get("author_callsign") or "").strip().lower()
-                if author_callsign != "captain":
+                # BF-1048 (#2119): or by the author id the router treats as the Captain's (ward_room_router.py
+                # route_event), so a Captain post with no callsign, as an API client can post, is exempt as well.
+                author_callsign = (unread_author_callsign or "").strip().lower()
+                if author_callsign != "captain" and unread_author_id != "captain":
                     wr_config = getattr(
                         getattr(rt, 'config', None), 'ward_room', None,
                     )
                     if wr_config:
                         reason = self._dm_response_budget_exceeded(
-                            agent.id, dm["author_id"], wr_config,
+                            agent.id, unread_author_id, wr_config,
                         )
                         if reason:
                             logger.info(
                                 "BF-257: %s DM response to @%s throttled (%s)",
                                 getattr(agent, 'callsign', agent.agent_type),
-                                dm.get("author_callsign", dm["author_id"]),
+                                unread_author_callsign or unread_author_id,
                                 reason,
                             )
                             # Don't add to _notified_dm_threads -- allow retry
@@ -1310,18 +1325,22 @@ class ProactiveCognitiveLoop:
                 now = time.monotonic()
                 self._dm_response_counts.setdefault(agent.id, []).append(now)
                 # Canonical pair key -- A->B and B->A share the same counter.
-                pair_key = ":".join(sorted([agent.id, dm["author_id"]]))
+                pair_key = ":".join(sorted([agent.id, unread_author_id]))
                 self._dm_pair_counts.setdefault(pair_key, []).append(now)
 
                 # Route through existing notification pipeline
                 event_data = {
                     "thread_id": tid,
                     "channel_id": dm["channel_id"],
-                    "author_id": dm["author_id"],
-                    "author_callsign": dm["author_callsign"],
+                    "author_id": unread_author_id,
+                    "author_callsign": unread_author_callsign,
                     "title": dm["title"],
                     "body": dm["body"],
                 }
+                # AD-1393 S1b (#1973): the unread post, so the cycle this notice starts records it as its trigger; a
+                # thread with no post yet is its own trigger. The event stays thread-created, so a reply nests under nothing.
+                if dm.get("last_post_id"):
+                    event_data["post_id"] = dm["last_post_id"]
                 # AD-575c: flag DMs whose forwarded body mentions this agent
                 # (e.g. "Captain said about you: @<callsign>"). Read-only
                 # check; preserves upstream content.
@@ -2205,6 +2224,11 @@ class ProactiveCognitiveLoop:
                             mem["anchor_department"] = anchors.department or ""
                             mem["anchor_participants"] = ", ".join(anchors.participants) if anchors.participants else ""
                             mem["anchor_trigger"] = anchors.trigger_type or ""
+                        # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record,
+                        # and says when the 500 characters of input shown here leave part of it out.
+                        source_line = episode_source_notice(ep, 500)
+                        if source_line:
+                            mem[MEMORY_SOURCE_KEY] = source_line
                         memory_list.append(mem)
 
                     context["recent_memories"] = memory_list
@@ -2356,15 +2380,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": a["type"],
                                     "author": a["author"],
-                                    # BF-224: Include both title AND body for threads.
-                                    # Previously used title-only via a.get("title", a.get("body", "")),
-                                    # so agents could never read thread body content.
-                                    "body": (f"[{(a.get('post_id', a.get('id', '')) or '')[:8]}] " if a.get("post_id", a.get("id")) else "")
-                                        + (
-                                            (a["title"] + "\n" + a["body"])[:500]
-                                            if a.get("title") and a.get("body")
-                                            else (a.get("title") or a.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(a),
                                     "net_score": a.get("net_score", 0),       # AD-426
                                     "post_id": a.get("post_id", a.get("id", "")),  # AD-426
                                     "thread_id": a.get("thread_id", ""),  # AD-437
@@ -2397,13 +2414,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": item["type"],
                                     "author": item.get("author", "unknown"),
-                                    # BF-224: Include both title AND body for threads
-                                    "body": (f"[{(item.get('post_id', item.get('id', '')) or '')[:8]}] " if item.get("post_id", item.get("id")) else "")
-                                        + (
-                                            (item["title"] + "\n" + item["body"])[:500]
-                                            if item.get("title") and item.get("body")
-                                            else (item.get("title") or item.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(item),
                                     "channel": "All Hands",
                                     "net_score": item.get("net_score", 0),       # AD-426
                                     "post_id": item.get("post_id", item.get("id", "")),  # AD-426
@@ -2441,13 +2453,8 @@ class ProactiveCognitiveLoop:
                                 {
                                     "type": item["type"],
                                     "author": item.get("author", "unknown"),
-                                    # BF-224: Include both title AND body for threads
-                                    "body": (f"[{(item.get('post_id', item.get('id', '')) or '')[:8]}] " if item.get("post_id", item.get("id")) else "")
-                                        + (
-                                            (item["title"] + "\n" + item["body"])[:500]
-                                            if item.get("title") and item.get("body")
-                                            else (item.get("title") or item.get("body", ""))[:500]
-                                        ),
+                                    # BF-224: title and body for threads. BF-1020 S1 (#1931): a cut item ends with its notice.
+                                    "body": activity_text(item),
                                     "channel": "Recreation",
                                     "net_score": item.get("net_score", 0),
                                     "post_id": item.get("post_id", item.get("id", "")),
@@ -2824,8 +2831,10 @@ class ProactiveCognitiveLoop:
                 if posts:
                     result["recent_posts"] = [
                         {
-                            "body": p["body"][:150],
+                            "body": p["body"][:SELF_POST_PREVIEW_CHARS],
                             "age": format_duration(time.time() - p["created_at"]),
+                            # BF-1020 S1 (#1931): "" for a whole post; names no id. Kept out of "body", which the similarity below reads.
+                            "cut_notice": preview_cut_notice(p["body"][:SELF_POST_PREVIEW_CHARS], len(p["body"])),
                         }
                         for p in posts
                     ]
@@ -4133,7 +4142,10 @@ class ProactiveCognitiveLoop:
         """AD-554: Create and deliver a divergence BridgeAlert.
 
         BF-1017 S3 (#1909): ``post_bridge_alert`` returns a thread id, the empty string (no readable id) or None.
-        ``record_divergence_post`` gets that value, or None for an ``Exception``; a ``CancelledError`` gets no call.
+        ``record_divergence_post`` gets that value, or None for an ``Exception``. #2089 A4: a ``CancelledError`` also
+        reports None, which removes the raise's in-flight entry and puts back the record it replaced, and then
+        propagates. The cancelled post may be stored (its commit can complete before the cancellation arrives); the
+        next raise of the key then posts the advisory a second time, as after a failed post (BF-1009's rule).
         """
         rt = self._runtime
         if not rt or not hasattr(rt, 'bridge_alerts') or not rt.bridge_alerts:
@@ -4146,6 +4158,9 @@ class ProactiveCognitiveLoop:
             thread_id: str | None = None
             try:
                 thread_id = await rt.ward_room_router.post_bridge_alert(alert)
+            except asyncio.CancelledError:  # #2089 A4: report the post as not made, then let the cancellation through
+                rt.bridge_alerts.record_divergence_post(alert, None)
+                raise
             except Exception:  # BF-1017 S3: log and degrade; record_divergence_post then gets None (D6)
                 logger.warning("AD-554: Divergence bridge alert delivery failed", exc_info=True)
             rt.bridge_alerts.record_divergence_post(alert, thread_id)

@@ -9,12 +9,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from probos.startup.results import CognitiveServicesResult
 from probos.substrate.identity import generate_pool_ids
+from probos.substrate.vessel_clock import StasisInterval, VesselClock
 from probos.utils import format_duration
 
 if TYPE_CHECKING:
@@ -235,11 +237,13 @@ async def init_cognitive_services(
     emit_event_fn: Callable[..., Any] | None = None,
     ontology: Any = None,  # BF-118: for OrientationService
     cycle_registry: "CycleIdResolver | None" = None,  # AD-1360 (#1828): the runtime's registry
+    vessel_clock: VesselClock | None = None,  # BF-1018: the runtime's clock, started below
 ) -> CognitiveServicesResult:
     """Initialize self-mod pipeline, feedback, memory, knowledge, and strategy."""
     logger.info("Startup [cognitive_services]: starting")
 
     self_mod_pipeline = None
+    skill_validator = None  # BF-1036: also checks a corrected skill (AgentPatcher below)
     behavioral_monitor = None
     system_qa = None
 
@@ -339,6 +343,14 @@ async def init_cognitive_services(
         await episodic_memory.start()
         wire_erasure_sidecar_paths(episodic_memory, data_dir)
 
+    # BF-1018: one vessel-active clock for every consumer of elapsed time. The runtime passes the
+    # persistent one; a caller that passes none (a test) gets an unpersisted clock that opens no
+    # database. It is started below, once the session record has been read.
+    if vessel_clock is None:
+        vessel_clock = VesselClock()
+    if episodic_memory:
+        episodic_memory.set_vessel_clock(vessel_clock)  # AD-1375: recall recency and AD-873 strength age
+
     # AD-567d: Create and wire activation tracker
     activation_tracker = None
     if episodic_memory and config.dreaming.activation_enabled:
@@ -349,6 +361,7 @@ async def init_cognitive_services(
                 decay_d=config.dreaming.activation_decay_d,
                 access_max_age_days=config.dreaming.activation_access_max_age_days,
                 db_path=str(data_dir / ACTIVATION_TRACKER_DB),
+                clock=vessel_clock,
             )
             await activation_tracker.start()
             episodic_memory.set_activation_tracker(activation_tracker)
@@ -566,8 +579,9 @@ async def init_cognitive_services(
     if self_mod_pipeline:
         agent_patcher = AgentPatcher(
             llm_client=llm_client,
-            code_validator=self_mod_pipeline._validator,
-            sandbox=self_mod_pipeline._sandbox,
+            code_validator=self_mod_pipeline.validator,
+            sandbox=self_mod_pipeline.sandbox,
+            skill_validator=skill_validator,  # BF-1036: a skill patch is checked as the design checked it
         )
 
     # Initialize knowledge store (AD-159) and warm boot (AD-162)
@@ -616,19 +630,67 @@ async def init_cognitive_services(
     # initialization before this check runs, so it was always true after a
     # reset, misclassifying first_boot as "restart".
     lifecycle_state = "first_boot"
-    stasis_duration = 0.0
     previous_session = None
+    _shutdown_wall: float | None = None  # BF-1033: the session record's shutdown time, set where the record is accepted
     try:
         session_path = data_dir / "session_last.json"
         if session_path.exists():
             previous_session = json.loads(session_path.read_text())
-            stasis_duration = time.time() - previous_session["shutdown_time_utc"]
+            # BF-1033: a record whose shutdown time is missing, not a number, or an integer too large for a
+            # float leaves this boot a first boot (KeyError, TypeError or OverflowError, logged below). The
+            # stasis is measured once, after the clock starts.
+            if not isinstance(previous_session["shutdown_time_utc"], (int, float)):
+                raise TypeError("the session record's shutdown_time_utc is not a number")
+            _shutdown_wall = float(previous_session["shutdown_time_utc"])
             lifecycle_state = "stasis_recovery"
-            logger.info("AD-502: Stasis recovery detected — stasis duration: %s", format_duration(stasis_duration))
+            logger.info("AD-502: Stasis recovery detected — the session record was read; the stasis is measured once the vessel clock starts")
         else:
             logger.info("AD-502: No session record — first boot (maiden voyage)")
     except Exception:
         logger.warning("Failed to load session record for lifecycle detection", exc_info=True)
+
+    # BF-1018: record this boot's stasis once. It starts at the later of the clock's last heartbeat
+    # and the session record's shutdown time, so a crash that left a stale record no longer
+    # inflates it; several stases in a row add one ledger row each.
+    # BF-1033: the same interval is the stasis record the crew read. Shutdown is its start, Resume its
+    # end (the instant the clock starts here, early in boot) and Duration its length; finalize renders
+    # it from runtime._stasis_interval and reads no clock of its own.
+    stasis_interval: StasisInterval | None = None
+    try:
+        boot_stasis = await vessel_clock.start(previous_shutdown_wall=_shutdown_wall)
+        if lifecycle_state == "stasis_recovery" and boot_stasis is not None:
+            stasis_interval = boot_stasis
+            logger.info("BF-1018: vessel-active clock recorded a stasis of %s", format_duration(boot_stasis.seconds))
+            # BF-1041: the clock read how the run before this boot stopped (its vessel_run row).
+            if boot_stasis.stop == "unclean":
+                logger.warning(
+                    "BF-1041: the previous stop was unclean: that run never saved the vessel clock's final mark, "
+                    "so the stasis starts at the last mark it saved and may be up to %.0f s longer than the true stasis",
+                    boot_stasis.heartbeat_seconds,
+                )
+            else:
+                logger.info("BF-1041: the previous stop was %s", boot_stasis.stop)
+    except Exception:
+        logger.warning(
+            "BF-1018: vessel clock failed to start; this boot's stasis is not excluded from memory ages, "
+            "which may be partly wall-clock, and may never be recorded",
+            exc_info=True,
+        )
+        # BF-1033: without the clock, the record runs from the session record's shutdown time to one
+        # instant read here. A numeric shutdown time is what made this boot a stasis recovery above.
+        _resume_wall = time.time()
+        if _shutdown_wall is not None and math.isfinite(_shutdown_wall) and _shutdown_wall < _resume_wall:
+            stasis_interval = StasisInterval(_shutdown_wall, _resume_wall, "session_record")
+            logger.info(
+                "BF-1033: stasis of %s measured from the session record, without the vessel clock",
+                format_duration(stasis_interval.seconds),
+            )
+    stasis_duration = stasis_interval.seconds if stasis_interval is not None else 0.0
+    if lifecycle_state == "stasis_recovery" and stasis_interval is None:
+        logger.warning(
+            "BF-1033: stasis recovery with no measured stasis: the last mark before this boot is not "
+            "a finite time earlier than the boot; the stasis record shows no Duration, Shutdown or Resume"
+        )
 
     # Initialize Ship's Records (AD-434)
     records_store = None
@@ -809,6 +871,7 @@ async def init_cognitive_services(
         lifecycle_state=lifecycle_state,
         stasis_duration=stasis_duration,
         previous_session=previous_session,
+        stasis_interval=stasis_interval,  # BF-1033: the one interval the stasis record shows
         semantic_layer=None,  # created in structural_services phase
         activation_tracker=activation_tracker,  # AD-567d
         social_verification=social_verification,  # AD-567f

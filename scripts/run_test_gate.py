@@ -7,6 +7,7 @@ import argparse
 import ast
 import fnmatch
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import locale
@@ -71,6 +72,7 @@ _PYTEST_CONTROL_ENV = frozenset(
     {
         "PROBOS_GATE_CENSUS_PATH",
         "PROBOS_GATE_COLLECTION_DIR",
+        "PROBOS_GATE_TARGETS_PATH",
         "PROBOS_GATE_WORKER_EXIT_LOG",
         "PYTEST_ADDOPTS",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
@@ -140,9 +142,19 @@ _FALLBACK_KEY = "selection_fallback"
 _RECEIPT_SUFFIX = ".receipt.json"
 _SELECTED_RECEIPT_SUFFIX = ".selected.receipt.json"
 _SELECTED_RECEIPT_KIND = "selected"
+# AD-1391 S3b-R3 (#1968): the key of a --select run's selection or selection_fallback record that holds its run's
+# per-worker collection seconds and the pytest and xdist versions they were measured under (_run_collection). The
+# receipt's "collection" names the collection artefact and the record's "collect_seconds" the census, hence the name.
+_RUN_COLLECTION_KEY = "run_collection"
+# (the block's key, the distribution importlib.metadata finds it under)
+_RUN_COLLECTION_DISTRIBUTIONS: tuple[tuple[str, str], ...] = (("pytest", "pytest"), ("xdist", "pytest-xdist"))
 _DEFAULT_BASE_REF = "origin/main"
 _COLLECT_PHASE = "pytest-collect"
 _CENSUS_ENV = "PROBOS_GATE_CENSUS_PATH"
+# AD-1391 S3b-R2 (#1968): names a selected run's targets file to scripts/_gate_pytest_plugin.py, which then collects
+# only the files it lists. Only a selected run's pytest-full phase sets it (_run_targets_path); _PYTEST_CONTROL_ENV
+# strips an inherited value from every child.
+_TARGETS_ENV = "PROBOS_GATE_TARGETS_PATH"
 # A selection naming more than this percentage of the collected test files runs the full suite (design decision 1).
 _SELECTED_FILE_SHARE_PERCENT = 60
 # The wrapper's own fall-back reasons, beside the selector's rule ids (select_tests.FAIL_BROAD_RULES); never shared.
@@ -914,13 +926,25 @@ def _subprocess_env(repo_root: Path) -> dict[str, str]:
 
 
 def _pytest_subprocess_env(
-    repo_root: Path, collection_dir: Path, *, worker_exit_log: Path
+    repo_root: Path,
+    collection_dir: Path,
+    *,
+    worker_exit_log: Path,
+    targets_path: Path | None = None,
 ) -> dict[str, str]:
+    """The environment of a gate's pytest run.
+
+    AD-1391 S3b-R2 (#1968): ``targets_path``, given only for a selected run's ``pytest-full`` phase
+    (``_run_targets_path``), is named in ``_TARGETS_ENV``, and the plugin then collects only the files it lists.
+    Without it the variable is absent: ``_subprocess_env`` strips an inherited value (``_PYTEST_CONTROL_ENV``).
+    """
     env = _subprocess_env(repo_root)
     env["PYTHONPATH"] = _pytest_pythonpath(repo_root)
     env["PROBOS_GATE_COLLECTION_DIR"] = str(collection_dir.resolve())
     env["PYTHONPYCACHEPREFIX"] = str((collection_dir / "pycache").resolve())
     env["PROBOS_GATE_WORKER_EXIT_LOG"] = str(worker_exit_log.resolve())
+    if targets_path is not None:
+        env[_TARGETS_ENV] = str(targets_path.resolve())
     return env
 
 
@@ -1301,7 +1325,8 @@ def _build_full_command(
     paths pytest collects (``tests/`` by default). With ``--serial-process-timing`` the full gate passes
     ``not process_timing`` for its parallel run, and ``process_timing`` with the files that hold the marked nodes
     for its serial pass; without it (the default) it passes neither, and the marked nodes run in the parallel run.
-    AD-1391 S3b (#1968): a selected run passes one ``@`` argument file as ``targets`` (``_run_targets``).
+    AD-1391 S3b-R2 (#1968): a selected run passes ``tests/`` as well; the plugin collects only the files its targets
+    file lists (``_run_targets_path``, ``_TARGETS_ENV``).
     """
     command = [
         *_pytest_bootstrap(repo_root),
@@ -1540,6 +1565,7 @@ def _validate_collection_manifests(
     serial: SerialEvidence | None = None,
     serial_process_timing: bool = False,
     selection: dict[str, object] | None = None,
+    selected_targets: Sequence[str] | None = None,
 ) -> CollectionTotals:
     """Prove that every collected node ran exactly once, then write the collection artefact.
 
@@ -1551,6 +1577,9 @@ def _validate_collection_manifests(
 
     AD-1391 S3b (#1968): ``selection``, given only for a selected run, becomes the artefact's ``selection`` key, so a
     reader that needs the full suite's collection refuses the artefact. The proof itself is unchanged.
+
+    AD-1391 S3b-R2 (#1968): ``selected_targets``, given only for a selected run, must equal the files of the collected
+    node ids; any difference refuses the run.
     """
     paths = sorted(collection_dir.glob("gw*.json"))
     expected_ids = {f"gw{index}" for index in range(expected_workers)}
@@ -1658,6 +1687,19 @@ def _validate_collection_manifests(
             "pytest collection omitted required release test files: "
             + ", ".join(missing_files[:12])
         )
+    # AD-1391 S3b-R2 (#1968): a selected run passes tests/ and the plugin's ignore hook keeps its targets, so the
+    # proof checks that it did: the files of the collected node ids are exactly the targets. A hook that ignored
+    # nothing would otherwise run the whole suite under a selected receipt, and one that ignored a target would leave
+    # that file unrun (the check above requires only the targets the tracked census holds).
+    if selected_targets is not None:
+        node_files = {node.split("::", 1)[0] for node in collected}
+        target_files = set(selected_targets)
+        if node_files != target_files:
+            raise RuntimeError(
+                "a selected run's collection does not equal its targets: "
+                f"outside={sorted(node_files - target_files)[:8]} "
+                f"missing={sorted(target_files - node_files)[:8]}"
+            )
 
     executed: set[str] = set()
     worker_counts: dict[str, int] = {}
@@ -2638,15 +2680,17 @@ def _plan_selection(
     return SelectionPlan(selected=True, targets=targets, reasons=(), record=record)
 
 
-def _run_targets(plan: SelectionPlan | None, targets_path: Path) -> tuple[str, ...]:
-    """The run's pytest targets: ``tests/`` (``_build_full_command``'s default) without a plan, a fall-back plan's
-    own (``tests/``), or for a selected run one ``@`` argument file listing its targets (pytest reads one argument per
-    line), so a long selection never meets the Windows command-line limit."""
-    if plan is None:
-        return ("tests/",)
-    if not plan.selected:
-        return plan.targets
-    return (f"@{targets_path.resolve()}",)
+def _run_targets_path(plan: SelectionPlan | None, targets_path: Path) -> Path | None:
+    """The targets file the run's plugin reads (``_TARGETS_ENV``): ``targets_path``, which ``_plan_selection`` wrote,
+    for a selected run; ``None`` without a plan or for a fall-back, whose run collects all of ``tests/``.
+
+    AD-1391 S3b-R2 (#1968): every run passes ``tests/`` to pytest (``_build_full_command``'s default). A selected run
+    passed its files as arguments in one ``@`` file before, and pytest collected the parent directory of each one
+    again, outside its collection cache: about one second per file in every worker.
+    """
+    if plan is None or not plan.selected:
+        return None
+    return targets_path
 
 
 def _selection_line(plan: SelectionPlan) -> str:
@@ -2670,6 +2714,92 @@ def _collection_selection(plan: SelectionPlan | None) -> dict[str, object] | Non
         "full_node_count": plan.record["full_node_count"],
         "full_nodes_sha256": plan.record["full_nodes_sha256"],
     }
+
+
+def _installed_versions(distribution: str) -> tuple[str, ...]:
+    """AD-1391 S3b-R3 (#1968): the distinct versions this interpreter's ``purelib`` (site-packages, where
+    ``_pytest_bootstrap`` requires the gate's pytest to be) records for ``distribution``, sorted; empty when it
+    records none. A record is not the import: a ``purelib`` can hold several records of one name (a leftover
+    ``dist-info``, an ``egg-info`` beside it), and nothing here says which of them the gate's child imports, so a
+    caller reads a version only when exactly one is returned."""
+    purelib = sysconfig.get_paths()["purelib"]
+    found = importlib.metadata.distributions(name=distribution, path=[purelib])
+    return tuple(sorted({record.version for record in found if record.version}))
+
+
+def _run_collection(collection_dir: Path, *, expected_workers: int) -> dict[str, object]:
+    """AD-1391 S3b-R3 (#1968): the ``run_collection`` block of a ``--select`` run's record. Report-only.
+
+    ``pytest`` and ``xdist`` are the version the interpreter's site-packages records for each (``_installed_versions``):
+    ``None`` when it records none or more than one, and ``error`` says which.
+    ``worker_collection_seconds`` maps each of ``gw0..gw(N-1)`` to its collection time, ``collection_finished`` minus
+    ``session_start`` on that worker's monotonic clock (``_gate_timing.collection_seconds``), rounded to milliseconds;
+    a worker whose file is missing or invalid, or whose ``timing`` block is absent, rejected or lacks either stamp,
+    maps to ``None``. ``error`` is ``None`` when every value is present, and otherwise says what is missing, with the
+    loader's own texts. Anything this raises but ``KeyboardInterrupt`` becomes a block whose values are ``None`` and
+    whose ``error`` names the exception, so the record never changes the gate's outcome.
+    """
+    try:
+        timing = _load_gate_timing()
+        worker_ids = [f"gw{index}" for index in range(expected_workers)]
+        load = timing.load_worker_evidence(collection_dir, worker_ids)
+        measured = {worker.worker: timing.collection_seconds(worker) for worker in load.workers}
+        seconds: dict[str, float | None] = {}
+        for worker_id in worker_ids:
+            value = measured.get(worker_id)
+            seconds[worker_id] = None if value is None else round(value, 3)
+        installed = {key: _installed_versions(name) for key, name in _RUN_COLLECTION_DISTRIBUTIONS}
+        versions = {key: (found[0] if len(found) == 1 else None) for key, found in installed.items()}
+        problems = [*load.errors, *load.warnings]
+        missing = [worker_id for worker_id, value in seconds.items() if value is None]
+        if missing:
+            problems.insert(0, "no collection seconds for " + ", ".join(missing))
+        for key, name in _RUN_COLLECTION_DISTRIBUTIONS:
+            if not installed[key]:
+                problems.append(f"no {name} distribution in this interpreter's site-packages")
+            elif len(installed[key]) > 1:
+                several = ", ".join(installed[key])
+                problems.append(f"{name} has several versions in this interpreter's site-packages: {several}")
+        block: dict[str, object] = {
+            **versions,
+            "worker_collection_seconds": seconds,
+            "error": "; ".join(problems)[:_DURATION_BUDGET_ERROR_LIMIT] if problems else None,
+        }
+        return json.loads(json.dumps(block, allow_nan=False))
+    except KeyboardInterrupt:
+        raise
+    except BaseException as exc:  # report-only work must not replace the gate's outcome
+        return {
+            "pytest": None,
+            "xdist": None,
+            "worker_collection_seconds": None,
+            "error": _safe_exception_text(exc),
+        }
+
+
+def _plan_with_run_collection(
+    plan: SelectionPlan,
+    *,
+    collection_dir: Path,
+    collection_totals: CollectionTotals | None,
+    expected_workers: int,
+) -> SelectionPlan:
+    """AD-1391 S3b-R3 (#1968): ``plan`` with its record's ``run_collection`` set: ``_run_collection``'s block, read
+    from the gw0..gwN-1 files the proof accepted, or ``None`` when the proof did not pass (``collection_totals`` is
+    ``None``). Report-only and called after the gate's clock stops, as the duration budget is: anything this raises
+    but ``KeyboardInterrupt`` leaves ``plan`` as it was, so a fault in the report never costs the run its manifest or
+    its receipt."""
+    try:
+        block = (
+            None
+            if collection_totals is None
+            else _run_collection(collection_dir, expected_workers=expected_workers)
+        )
+        return replace(plan, record={**plan.record, _RUN_COLLECTION_KEY: block})
+    except KeyboardInterrupt:
+        raise
+    except BaseException:  # report-only work must not replace the gate's outcome
+        return plan
 
 
 def _execute_phase(
@@ -2964,7 +3094,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                     if args.serial_process_timing
                                     else None
                                 ),
-                                targets=_run_targets(selection_plan, targets_path),
                             )
                             pytest_exit_code = _execute_phase(
                                 PhaseSpec("pytest-full", full_command),
@@ -2974,6 +3103,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                     gate_root,
                                     collection_dir,
                                     worker_exit_log=worker_exit_log_path,
+                                    targets_path=_run_targets_path(selection_plan, targets_path),
                                 ),
                                 results=phases,
                             )
@@ -3084,6 +3214,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
                                             serial=serial_evidence,
                                             serial_process_timing=args.serial_process_timing,
                                             selection=_collection_selection(selection_plan),
+                                            selected_targets=(
+                                                selection_plan.targets
+                                                if selection_plan is not None and selection_plan.selected
+                                                else None
+                                            ),
                                         )
                                     )
                                 except RuntimeError as exc:
@@ -3174,6 +3309,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
             collection_totals=collection_totals,
             expected_workers=args.workers,
         )
+        if selection_plan is not None:
+            # AD-1391 S3b-R3 (#1968): the --select run's record gains its run's collection record.
+            selection_plan = _plan_with_run_collection(
+                selection_plan,
+                collection_dir=collection_dir,
+                collection_totals=collection_totals,
+                expected_workers=args.workers,
+            )
         flake_listed = _flake_listed(repo_root, failed_nodeids)
         log_text = (
             log_path.read_text(encoding="utf-8", errors="replace")

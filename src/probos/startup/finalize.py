@@ -10,13 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from datetime import datetime, timezone
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Callable
 
 from probos.startup.results import FinalizationResult
 from probos.tools.browser.lifecycle import BrowserActor, BrowserAuthorityBasis, BrowserOwnerRegistry
-from probos.utils import format_duration
 from probos.crew_utils import is_crew_agent
 from probos.startup.crew_start import announce_fresh_start, is_new_crew_start
 from probos.credential_store import crew_scope_token
@@ -1242,6 +1240,9 @@ async def _start_working_memory_cognition(*, runtime: Any, config: "SystemConfig
             salience=config.salience,
             metabolism=config.metabolism,
             working_memories=_crew_working_memories,
+            # AD-1375: the decay ages a restored entry in vessel-active time. A startup double
+            # without the attribute ages on wall time, as before.
+            clock=getattr(runtime, "vessel_clock", None),
         )
     except ValueError:  # AD-1270: an invalid metabolism or salience value
         logger.warning(
@@ -4409,7 +4410,7 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
     swallowed, so every count was 0 and no crew member read "You have N episodic memories from
     before stasis."
     """
-    from probos.cognitive.orientation import count_agent_episodes
+    from probos.cognitive.orientation import count_agent_episodes, stasis_record_fields, stasis_stop_note
 
     oriented = 0
     try:
@@ -4418,14 +4419,10 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
         if hasattr(runtime, 'callsign_registry') and runtime.callsign_registry:
             _all_crew_names = runtime.callsign_registry.all_callsigns()
 
-        # BF-144: Compute authoritative stasis timestamps (once, before agent loop)
-        _shutdown_str = ""
-        _resume_str = ""
-        if runtime._previous_session and "shutdown_time_utc" in runtime._previous_session:
-            _shutdown_str = datetime.fromtimestamp(
-                runtime._previous_session["shutdown_time_utc"], tz=timezone.utc
-            ).strftime("%Y-%m-%d %H:%M:%S UTC")
-            _resume_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        # BF-144 / BF-1033: the stasis record's Duration, Shutdown and Resume come from the one interval
+        # Phase 4 measured (runtime._stasis_interval), so Duration is Resume minus Shutdown however
+        # long the boot ran after Phase 4. Nothing here reads a clock.
+        _stasis_s, _shutdown_str, _resume_str = stasis_record_fields(runtime._stasis_interval)
 
         for agent in runtime.registry.all():
             if is_crew_agent(agent, runtime.ontology):
@@ -4444,9 +4441,10 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
                 _ctx = runtime._orientation_service.build_orientation(
                     agent,
                     lifecycle_state="stasis_recovery",
-                    stasis_duration=runtime._stasis_duration,
+                    stasis_duration=_stasis_s,  # BF-1033: Resume minus Shutdown, in whole seconds
                     stasis_shutdown_utc=_shutdown_str,       # BF-144
                     stasis_resume_utc=_resume_str,           # BF-144
+                    stasis_stop_note=stasis_stop_note(runtime._stasis_interval),  # BF-1041: "" unless unclean
                     episodic_memory_count=_ep_count,
                     trust_score=_trust,
                     crew_names=_crew_names,
@@ -4463,6 +4461,24 @@ async def _orient_crew_after_stasis(*, runtime: Any) -> int:
     except Exception:
         logger.debug("AD-567g: Warm boot orientation failed", exc_info=True)
     return oriented
+
+
+def _wire_cycle_post_recorder(*, runtime: Any) -> bool:
+    """AD-1393 S1b (#1973): record which cycle made each Ward Room post and thread in the journal's ``cycle_posts``.
+
+    Adds ``cycle_posts.cycle_post_listener`` for the post-created and thread-created events when the runtime has a real
+    ``CognitiveJournal`` (``cognitive_journal.enabled``; the type is checked, so a test runtime's mock is not one) and a
+    Ward Room. Called before the NATS event wiring, so the listener gets its subscription. Returns whether it was wired.
+    """
+    from probos.cognitive.cycle_posts import CYCLE_POST_EVENT_TYPES, cycle_post_listener
+    from probos.cognitive.journal import CognitiveJournal
+
+    journal = getattr(runtime, "cognitive_journal", None)
+    if not issubclass(type(journal), CognitiveJournal) or getattr(runtime, "ward_room", None) is None:
+        return False
+    runtime.add_event_listener(cycle_post_listener(journal), event_types=CYCLE_POST_EVENT_TYPES)
+    logger.info("AD-1393 S1b: Ward Room posts and threads are recorded with the cycle that made them")
+    return True
 
 
 async def finalize_startup(
@@ -6710,19 +6726,10 @@ async def finalize_startup(
             all_hands = await runtime.ward_room.get_channel_by_name("All Hands")
             if all_hands:
                     if runtime._lifecycle_state == "stasis_recovery":
-                        dur = format_duration(runtime._stasis_duration)
-                        prev = runtime._previous_session
-                        shutdown_str = datetime.fromtimestamp(
-                            prev["shutdown_time_utc"], tz=timezone.utc
-                        ).strftime("%Y-%m-%d %H:%M:%S UTC") if prev else "unknown"
+                        # BF-1033: the post shows the same interval as the warm-boot stasis record.
+                        from probos.cognitive.orientation import stasis_recovery_announcement
                         title = "Stasis Recovery — All Hands"
-                        body = (
-                            f"All hands: The ship has returned from stasis. "
-                            f"Stasis duration: {dur}. "
-                            f"Previous session ended: {shutdown_str}. "
-                            f"All crew identities and memories are intact. "
-                            f"Resume normal operations."
-                        )
+                        body = stasis_recovery_announcement(runtime._stasis_interval)
                     elif runtime._lifecycle_state in ("first_boot", "reset"):  # BF-941: Phase 5 marks a new crew "reset"
                         title = "System Online — First Activation"
                         body = "This is the maiden voyage. All systems operational."
@@ -6772,6 +6779,7 @@ async def finalize_startup(
                     restored_wm = AgentWorkingMemory.from_dict(
                         state,
                         stale_threshold_seconds=stale_hours * 3600,
+                        clock=runtime.vessel_clock,  # BF-1018: a stasis does not age working memory
                     )
                     # Revalidate game engagements against live RecreationService
                     if hasattr(runtime, 'recreation_service') and runtime.recreation_service:
@@ -7158,6 +7166,9 @@ async def finalize_startup(
             exc_info=True,
         )
         runtime.conversation_pacing_scheduler = None
+
+    # AD-1393 S1b (#1973): which cycle made each Ward Room post and thread; added before the NATS wiring below.
+    _wire_cycle_post_recorder(runtime=runtime)
 
     # AD-637d: System Events subscription wiring (stream ensured in startup/nats.py)
     # Placed after ALL add_event_listener() calls (game completion, Counselor, etc.)

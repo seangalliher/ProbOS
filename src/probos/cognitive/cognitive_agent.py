@@ -33,6 +33,7 @@ from probos.cognitive import context_manifest  # AD-1357
 from probos.cognitive.action_accounting import CATEGORY as INTENDED_ACTIONS_CATEGORY, intended_tags, record_declared  # BF-934
 from probos.cognitive.action_billets import decision_billet  # BF-934
 from probos.cognitive.proposal_block import parse_proposal_block  # BF-934
+from probos.cognitive.cycle_cause import OUTCOME_ERROR, classify_cause, cycle_outcome, record_cycle_cause  # AD-1393 S1a
 from probos.cognitive.tiered_knowledge import TieredKnowledgeLoader
 from probos.dm_reply import ToolInvocations  # AD-1295 (#1087)
 from probos.recreation import history as game_history  # AD-1358 S1
@@ -68,6 +69,7 @@ if TYPE_CHECKING:
     from probos.cognitive.thought_store import ThoughtStore
     from probos.cognitive.turn_promotion import PromotedTurnContinuations
     from probos.config import MemoryBudgetConfig
+    from probos.earned_agency import InitiativeCalibrationTally
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +397,15 @@ _CACHE_MISSES: dict[str, int] = {}
 # Shows why augmentation skills matched/missed, proficiency gate results,
 # and catalog state. Toggle on to diagnose skill injection issues.
 _SKILL_DEBUG = os.environ.get("PROBOS_SKILL_DEBUG", "").lower() in ("1", "true", "yes")
+
+# BF-1043: the direct_message senders whose message the recipient records as its
+# own experience. "hxi" is the Captain's inline mention in the HXI chat,
+# "channel" a paired external channel, "pacing_scheduler" the ship's DM
+# follow-up nudge. "captain" and "hxi_profile" are not listed:
+# _store_action_episode returns before tagging for them, and their own paths
+# store the episode. Any other sender that is not the agent itself (another
+# agent's type, a federation node) makes the episode SECONDHAND.
+_FIRST_HAND_DM_SENDERS: frozenset[str] = frozenset({"hxi", "channel", "pacing_scheduler"})
 
 # AD-632f: Intents eligible for multi-step sub-task chain activation.
 _CHAIN_ELIGIBLE_INTENTS: frozenset[str] = frozenset({
@@ -1129,6 +1140,24 @@ def _notebook_block_lines(nb_content: Mapping[str, Any]) -> list[str]:
     return [f"<notebook {attributes}>", nb_content["snippet"], "</notebook>"]
 
 
+def _proactive_llm_status(observation: Mapping[str, Any] | None) -> str:
+    """BF-1040 (#2064): the proactive loop's AD-576 LLM link state carried by a chain observation.
+
+    ``ProactiveCognitiveLoop._gather_context`` puts ``infrastructure_status`` (with ``llm_status``) in its context
+    parts only while its link state is not ``"operational"``, and ``_build_cognitive_state`` passes those parts in
+    as ``observation["_context_parts"]``. An observation without them (a Ward Room chain, or a proactive cycle on a
+    healthy link) reads ``"operational"``, as does a part that is not a dict or a state that is not a str.
+    """
+    context_parts = observation.get("_context_parts") if observation else None
+    if not isinstance(context_parts, dict):
+        return "operational"
+    infrastructure = context_parts.get("infrastructure_status")
+    if not isinstance(infrastructure, dict):
+        return "operational"
+    status = infrastructure.get("llm_status")
+    return status if isinstance(status, str) else "operational"
+
+
 class CognitiveAgent(BaseAgent):
     # AD-647b v1: agents that own a registered ProcessChainDefinition set
     # this to the chain_id ("name" of the definition). When set, the
@@ -1157,6 +1186,8 @@ class CognitiveAgent(BaseAgent):
     _task_context: Any = None
     _question_classifier: QuestionClassifier | None = None
     _retrieval_strategy_selector: RetrievalStrategySelector | None = None
+    # BF-1040 (#2064): this agent's shadow-log counts, made at its first calibrated build (earned_agency).
+    _initiative_tally: InitiativeCalibrationTally | None = None
 
     # AD-666: Agent Sensorium Registry — formal inventory of context injections.
     # AD-723 v1 (producer-side): the registry is now a dispatch table. Each
@@ -5991,14 +6022,18 @@ class CognitiveAgent(BaseAgent):
         from probos.cognitive.sub_task import SubTaskChain, SubTaskSpec, SubTaskType
 
         ref = ""
+        offset: object = None
         for r in reversed(triage_results):
             if r.sub_task_type == SubTaskType.ANALYZE and r.success and r.result:
                 raw_ref = r.result.get("ward_room_lookup_ref")
                 ref = raw_ref.strip() if isinstance(raw_ref, str) else ""
+                # BF-1020 S2 (#1931): the section asked for, from the same ANALYZE result; the lookup parses it.
+                offset = r.result.get("ward_room_lookup_offset")
                 break
         if not ref:
             return
         observation["ward_room_lookup_ref"] = ref
+        observation["ward_room_lookup_offset"] = offset
         observation["_ward_room_lookup_fired"] = True
         if self._sub_task_executor is None:
             return
@@ -7683,12 +7718,35 @@ class CognitiveAgent(BaseAgent):
         id the runtime's registry issued; a result the lifecycle built by hand (the compound replay's early return) gets
         it from ``_carry_cycle_id``. Every cycle binds its own: an inline cycle of another agent binds its own and the
         reset gives this one's back. The reset is in the ``finally``, so it runs on return, raise and cancellation.
+
+        AD-1393 S1a (#1973): the cycle's cause (``cycle_cause.classify_cause``, taken before the lifecycle runs) is
+        written to the journal's ``cycle_causes`` under the same id when the lifecycle returns (with what it returned)
+        or raises an Exception (``error``; the exception goes on). A cycle cancelled while its lifecycle runs writes no
+        row, and nothing is awaited after the cancellation. A cancellation that lands while the row is being written
+        still goes on and may leave that row, which is true of the cycle (the lifecycle had returned or raised). The
+        cause, the journal and the start time are read before the bind, so ``try`` is the statement after
+        ``bind_cycle`` and, once it has returned, the ``finally`` resets it. A read before the bind raises only under an
+        injected getter or clock; nothing is bound then, no lifecycle runs, and the exception goes on.
         """
         cycle_id = self._issue_cycle_id()
+        cause = classify_cause(intent)
+        journal = getattr(getattr(self, "_runtime", None), "cognitive_journal", None)
+        started_at = time.time()
         token = bind_cycle(cycle_id)
         try:
-            result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
+            try:
+                result = await self._run_cognitive_lifecycle(intent, cognitive_skill_instructions, skill_entries)
+            except Exception:
+                await record_cycle_cause(
+                    journal, cycle_id=cycle_id, agent_id=self.id, agent_type=self.agent_type, cause=cause,
+                    started_at=started_at, ended_at=time.time(), outcome=OUTCOME_ERROR,
+                )
+                raise
             _carry_cycle_id(result, cycle_id)
+            await record_cycle_cause(
+                journal, cycle_id=cycle_id, agent_id=self.id, agent_type=self.agent_type, cause=cause,
+                started_at=started_at, ended_at=time.time(), outcome=cycle_outcome(result),
+            )
             return result
         finally:
             unbind_cycle(token)
@@ -9486,34 +9544,73 @@ class CognitiveAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     def _sensorium_agent_metrics(self, observation: dict) -> str:
-        """AD-723 extraction of baseline step 3: trust / initiative / agency / rank."""
-        del observation
+        """AD-723 extraction of baseline step 3: trust / initiative / agency / rank.
+
+        BF-1040 (#2064): with ``earned_agency.initiative_calibration`` at ``shadow`` or ``on``, the AD-674 level
+        also passes through AD-675's ``calibrate_initiative``, with the proactive loop's LLM link state
+        (``_proactive_llm_status``) as its confidence source. ``shadow`` shows the AD-674 level and logs both;
+        ``on`` shows the calibrated level and the level it was lowered from. At ``off`` (the default) neither
+        is computed and the line is the AD-674 line.
+        """
         try:
             rt = getattr(self, "_runtime", None)
             trust_val: float | str = 0.5
             rank_val = "ensign"
             agency_val = "ensign"
-            initiative_val = 0
+            initiative_text = "0"
             if rt and hasattr(rt, "trust_network"):
                 from probos.crew_profile import Rank
-                from probos.earned_agency import agency_from_rank, resolve_initiative_level
+                from probos.earned_agency import (
+                    InitiativeCalibrationTally,
+                    agency_from_rank,
+                    calibrated_initiative_level,
+                    resolve_initiative_level,
+                )
                 from probos.config import format_trust
                 trust_val = rt.trust_network.get_score(self.id)
                 rank_val = Rank.from_trust(trust_val).value
                 agency_val = agency_from_rank(Rank.from_trust(trust_val)).value
-                thresholds = (
-                    rt.config.earned_agency.initiative_trust_thresholds
+                earned_agency = (
+                    rt.config.earned_agency
                     if rt is not None and getattr(rt, "config", None) is not None
                     else None
                 )
-                initiative_val = resolve_initiative_level(
+                base_level = resolve_initiative_level(
                     Rank.from_trust(trust_val),
                     trust_val,
-                    thresholds=thresholds,
-                ).value
+                    thresholds=earned_agency.initiative_trust_thresholds if earned_agency is not None else None,
+                )
+                shown_level = base_level
+                llm_status = "operational"
+                mode = earned_agency.initiative_calibration if earned_agency is not None else "off"
+                # BF-1040: only "shadow" and "on" calibrate; any other value (the default "off") computes nothing.
+                if mode == "shadow" or mode == "on":
+                    try:
+                        llm_status = _proactive_llm_status(observation)
+                        if self._initiative_tally is None:
+                            self._initiative_tally = InitiativeCalibrationTally()
+                        shown_level = calibrated_initiative_level(
+                            base_level,
+                            mode=mode,
+                            llm_status=llm_status,
+                            tally=self._initiative_tally,
+                            agent_id=self.id,
+                        )
+                    except Exception:
+                        shown_level = base_level
+                        logger.warning(
+                            "BF-1040: initiative calibration failed for %s; showing the AD-674 level",
+                            self.id,
+                            exc_info=True,
+                        )
+                initiative_text = str(shown_level.value)
+                if shown_level != base_level:
+                    initiative_text += (
+                        f" (lowered from {base_level.value} while the communications array is {llm_status})"
+                    )
                 trust_val = format_trust(trust_val)
             return (
-                f"Your trust: {trust_val} | Initiative: {initiative_val} | "
+                f"Your trust: {trust_val} | Initiative: {initiative_text} | "
                 f"Agency: {agency_val} | "
                 f"Rank: {rank_val}"
             )
@@ -9697,7 +9794,8 @@ class CognitiveAgent(BaseAgent):
             sm_parts.append("Your recent posts (review before adding):")
             for p in recent_posts:
                 age_str = f"[{p['age']} ago]" if p.get("age") else ""
-                sm_parts.append(f"  - {age_str} {p['body']}")
+                notice = p.get("cut_notice")  # BF-1020 S1 (#1931): "" or absent when the preview is the whole post
+                sm_parts.append(f"  - {age_str} {p['body']}" + (f" {notice}" if notice else ""))
         sim = self_mon.get("self_similarity")
         if sim is not None:
             sm_parts.append(f"Self-similarity across recent posts: {sim:.2f}")
@@ -9874,6 +9972,12 @@ class CognitiveAgent(BaseAgent):
                 f"  - {prefix}{ids}{score_str} {a.get('author', '?')}{channel}: "
                 f"{a.get('body', '?')}"
             )
+        # BF-1020 S2 (#1931): when an item here is cut, one line names the read that shows it whole.
+        from probos.ward_room.cut_notice import reader_line  # at use, as sub_tasks/query.py imports the lookup
+
+        line = reader_line(item.get("body") for item in wr_activity)
+        if line:
+            wr_lines.append(line)
         return "\n".join(wr_lines)
 
     def _sensorium_situation_recent_alerts(self, observation: dict) -> str | None:
@@ -9989,9 +10093,15 @@ class CognitiveAgent(BaseAgent):
         """AD-646: Agent-intrinsic cognitive state — runs for ALL chain executions.
 
         Produces baseline self-knowledge from agent attributes and runtime
-        services. Zero dependency on context_parts (which only proactive.py
-        populates). Ward Room chains get temporal awareness, working memory,
-        trust metrics, ontology, and confabulation guards.
+        services. Every entry builds without context_parts (which only
+        proactive.py populates). Ward Room chains get temporal awareness,
+        working memory, trust metrics, ontology, and confabulation guards.
+
+        Two entries read context_parts when they are present: the cold-start
+        note (AD-1077, ``system_note``) and ``_sensorium_agent_metrics``
+        (BF-1040 (#2064), with ``earned_agency.initiative_calibration`` at
+        ``shadow`` or ``on``: the proactive LLM link state, through
+        ``_proactive_llm_status``, which reads ``operational`` without them).
 
         AD-723 v1 (producer-side): this is now a thin shim around
         ``_dispatch_sensorium_sync(CHAIN_BASELINE, ...)``. Each former
@@ -10575,6 +10685,9 @@ class CognitiveAgent(BaseAgent):
                 "[verified] = corroborated by ship's log, [unverified] = not yet corroborated.",
                 "",
             ]
+        # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
+        from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY
+
         for mem in memories:
             # Anchor header line (AD-567b)
             anchor_parts = []
@@ -10597,6 +10710,11 @@ class CognitiveAgent(BaseAgent):
 
             lines.append(header)
             lines.append(f"    {mem.get('input', '') or mem.get('reflection', '')}")
+            # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record, and says when
+            # part of it is not shown here. The recall builders set it; a value that is not a non-empty str adds nothing.
+            source_line = mem.get(MEMORY_SOURCE_KEY)
+            if type(source_line) is str and source_line:
+                lines.append(f"    {source_line}")
             # AD-1226: one extra line, only when this episode carries a ref to
             # something the agent produced. Default-OFF ⇒ "" ⇒ nothing appended
             # ⇒ this section is byte-identical to AD-568c. Called as a module
@@ -11601,7 +11719,8 @@ class CognitiveAgent(BaseAgent):
                     pt_parts.append("Your recent posts (review before adding to the discussion):")
                     for p in recent_posts:
                         age_str = f"[{p['age']} ago]" if p.get("age") else ""
-                        pt_parts.append(f"  - {age_str} {p['body']}")
+                        notice = p.get("cut_notice")  # BF-1020 S1 (#1931): "" or absent when the preview is the whole post
+                        pt_parts.append(f"  - {age_str} {p['body']}" + (f" {notice}" if notice else ""))
 
                 # Self-similarity
                 sim = self_mon.get("self_similarity")
@@ -11704,6 +11823,15 @@ class CognitiveAgent(BaseAgent):
         """
         # Skip proactive_think — already has memory context from proactive loop
         if intent.intent == "proactive_think":
+            # BF-1020 S3 (#1931): no second recall. The proactive loop's memories and their framing travel in
+            # params["context_parts"] (ProactiveCognitiveLoop._gather_context), and both chain entries format memories
+            # from the observation's top level only (BF-189), so they are carried there. The single-call proactive
+            # path reads context_parts and never these two keys, so nothing renders twice.
+            context_parts = intent.params.get("context_parts")
+            if isinstance(context_parts, dict):
+                for key in ("recent_memories", "_source_framing"):
+                    if key in context_parts:
+                        observation[key] = context_parts[key]
             return observation
 
         # Guard: need runtime + episodic memory + crew check
@@ -12200,6 +12328,9 @@ class CognitiveAgent(BaseAgent):
                 # ``_format_produced_line`` has nothing to render ⇒ the memory
                 # section is byte-identical.
                 _outcome_refs_on = _recall_outcome_refs_on(self._runtime)
+                # BF-1020 S3 (#1931): at use, as _sensorium_situation_ward_room_activity imports reader_line
+                from probos.ward_room.cut_notice import MEMORY_SOURCE_KEY, episode_source_notice
+
                 for ep in episodes:
                     mem = {
                         "input": ep.user_input[:200] if ep.user_input else "",
@@ -12222,6 +12353,11 @@ class CognitiveAgent(BaseAgent):
                         mem["anchor_department"] = anchors.department or ""
                         mem["anchor_participants"] = ", ".join(anchors.participants) if anchors.participants else ""
                         mem["anchor_trigger"] = anchors.trigger_type or ""
+                    # BF-1020 S3 (#1931): a memory of the agent's own Ward Room post or thread names the record, and
+                    # says when the 200 characters of input shown here leave part of it out.
+                    source_line = episode_source_notice(ep, 200)
+                    if source_line:
+                        mem[MEMORY_SOURCE_KEY] = source_line
 
                     # AD-541 Pillar 1: Cross-check against EventLog
                     mem["verified"] = False
@@ -12875,9 +13011,15 @@ class CognitiveAgent(BaseAgent):
             # AD-567b: SECONDHAND source wiring
             # If this action was triggered by another agent's communication,
             # tag the resulting episode as secondhand.
+            # BF-1043: a direct_message counts too, unless its sender is in
+            # _FIRST_HAND_DM_SENDERS. A secondhand episode is graded
+            # agent_inference, so the store derives confidence 0.5.
             _source = MemorySource.DIRECT
+            _source_type = ""
             _trigger_from = params.get("from", "")
-            if _trigger_from and intent.intent not in ("direct_message",):
+            if _trigger_from and not (
+                intent.intent == "direct_message" and _trigger_from in _FIRST_HAND_DM_SENDERS
+            ):
                 # Check if trigger agent is someone else
                 _my_ids = {
                     getattr(self, 'sovereign_id', None) or self.id,
@@ -12889,6 +13031,7 @@ class CognitiveAgent(BaseAgent):
                 _my_ids.discard(None)
                 if _trigger_from not in _my_ids:
                     _source = MemorySource.SECONDHAND
+                    _source_type = "agent_inference"
 
             episode = Episode(
                 user_input=f"[Action: {intent.intent}] {callsign or self.agent_type}: {str(query_text)[:200]}",
@@ -12916,6 +13059,7 @@ class CognitiveAgent(BaseAgent):
                 dag_summary=self._build_episode_dag_summary(observation),  # AD-568e
                 reflection=f"{callsign or self.agent_type} handled {intent.intent}: {result_text[:100]}",
                 source=_source,
+                source_type=_source_type,  # BF-1043: "" (back-filled at store) unless secondhand
                 anchors=AnchorFrame(
                     channel="action",
                     department=_dept,

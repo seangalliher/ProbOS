@@ -442,6 +442,8 @@ async def _stop_runtime_sqlite_sidecars(
         service = getattr(runtime, attribute, None)
         if service is None:
             continue
+        # BF-1047: a stop that hangs here names the sidecar it was stopping (shutdown_step_reached).
+        _record_step_reached(runtime, f"{label} stop")
         try:
             await service.stop()
         except Exception:
@@ -642,10 +644,44 @@ def _abandon_last_resort(task: asyncio.Task[Any], what: str, reason: str) -> Non
     )
 
 
+def _record_step_reached(runtime: Any, step: str) -> None:
+    """BF-1047 (#2106): keep on the runtime the name of the teardown step shutdown() is entering.
+
+    ``_RollbackSteps`` calls it for every named step it guards and ``_stop_runtime_sqlite_sidecars``
+    for each sidecar it stops, so the name is that of the last step entered, finished or not.
+    """
+    runtime._shutdown_step_reached = step
+
+
+def shutdown_step_reached(runtime: Any) -> str:
+    """BF-1047 (#2106): the last named teardown step ``shutdown()`` entered on ``runtime``.
+
+    The names are the labels of the ``steps(...)`` guards in ``shutdown()`` and ``"<label> stop"`` for
+    each runtime SQLite sidecar. Work outside those guards (the Phase 1 waits and consolidation, the
+    AD-825 drain, the AD-824 sweep, the AD-820 marker, the AD-573 freeze) has no name here; its INFO
+    lines in probos.log place it. Returns "" when the attribute is absent or is not a str: a runtime
+    whose shutdown() has entered no named step, or a test double that answers every name.
+    """
+    step = getattr(runtime, "_shutdown_step_reached", "")
+    return step if isinstance(step, str) else ""
+
+
+def shutdown_has_started(runtime: Any) -> bool:
+    """BF-1047 (#2106): True once a ``shutdown()`` of ``runtime`` has passed its BF-598 guard.
+
+    ``shutdown()`` sets ``_shutdown_started`` before its first await, so of the callers that read False
+    and then call ``runtime.stop()`` with no await in between, exactly one runs the teardown. Only the
+    bool True counts: a runtime built before the field existed, or a test double that answers every
+    name, reads False.
+    """
+    return getattr(runtime, "_shutdown_started", False) is True
+
+
 class _RollbackSteps:
     """BF-882 (#1419): ``shutdown()``'s steps, best-effort in a rollback, transparent otherwise.
 
-    ``with steps("name", component):`` around one teardown step does nothing at all when
+    ``with steps("name", component):`` around one teardown step records the step's name on the
+    runtime given to the guard (``shutdown_step_reached``, BF-1047) and does nothing else when
     ``rollback`` is False, so a normal stop is the function it was: a failing step
     propagates, with the same traceback and the same log lines. In a rollback a step that
     raises is logged, naming the step and the exception, and the rollback goes on to the
@@ -684,8 +720,11 @@ class _RollbackSteps:
     arrives after the count has risen is the caller's cancellation and propagates.
     """
 
-    def __init__(self, rollback: bool) -> None:
+    def __init__(self, rollback: bool, runtime: Any = None) -> None:
         self._rollback = rollback
+        # BF-1047: the runtime whose step record each named step updates, in a normal stop and in a
+        # rollback alike. None (a guard built on its own, as some tests do) records nothing.
+        self._runtime = runtime
         # Only a rollback reads the running task: a normal stop must not depend on it.
         self._task = asyncio.current_task() if rollback else None
         self._cancelling_at_entry = (
@@ -697,6 +736,8 @@ class _RollbackSteps:
     def __call__(
         self, step: str, component: Any = None,
     ) -> contextlib.AbstractContextManager[None]:
+        if self._runtime is not None:
+            _record_step_reached(self._runtime, step)
         if not self._rollback:
             return contextlib.nullcontext()
         return self._best_effort(step, component)
@@ -960,8 +1001,10 @@ async def shutdown(
     cancelled (``startup/rollback.py``). It releases everything the partial boot started,
     in this same order, and persists nothing: no session consolidation, no AD-820
     integrity marker, no knowledge-store or working-memory write, no "Entering Stasis"
-    post, no proactive-cooldown write and no Night Orders expiry, because none of those is
-    a release and a boot that never completed has no session to record. The one record it
+    post, no proactive-cooldown write, no Bridge Alert ``save_state()`` and no Night Orders
+    expiry, because none of those is a release and a boot that never completed has no
+    session to record. (A write the Bridge Alert service makes itself during the rollback,
+    at a Captain's change or a reported post, stands: BF-1017 S4.) The one record it
     does touch is ``session_last.json``: refreshed when it exists (BF-137, a failed start
     must not leave the previous session's timestamp to inflate the next stasis) and never
     created, because the next boot reads ANY record as a stasis recovery. Everything else
@@ -1004,7 +1047,7 @@ async def shutdown(
         return
     runtime._shutdown_started = True
     deferred_shutdown_cancellation: asyncio.CancelledError | None = None
-    steps = _RollbackSteps(rollback)
+    steps = _RollbackSteps(rollback, runtime=runtime)
     if rollback:
         # A rollback is the teardown of a start that failed. Set here as well as by
         # rollback_failed_start so that a direct call is flagged too: two steps below must
@@ -1693,6 +1736,14 @@ async def shutdown(
             await runtime.proactive_loop.stop()
         runtime.proactive_loop = None
 
+    # BF-1017 S4 (#1909): write the Bridge Alert state after the proactive loop, the divergence producer, has stopped.
+    # Not in a rollback (see the docstring). getattr: ProbOSRuntime.stop() imports this module inside the function
+    # (runtime.py), so the first stop after an upgrade runs this code against the BridgeAlertService class the
+    # vessel booted with, which has no save_state; that stop writes no state file and goes on (the BF-291 case).
+    _save_bridge_alert_state = getattr(getattr(runtime, "bridge_alerts", None), "save_state", None)
+    if not rollback and callable(_save_bridge_alert_state):
+        _save_bridge_alert_state()
+
     # AD-471: Stop watch manager and expire Night Orders
     if hasattr(runtime, 'watch_manager') and runtime.watch_manager:
         with steps("watch manager stop", runtime.watch_manager):
@@ -1790,6 +1841,14 @@ async def shutdown(
         except Exception:
             logger.warning("BF-1009: records_history_watch.stop() failed", exc_info=True)
         runtime.records_history_watch = None
+
+    # AD-628i S2 (#1928): stop the drill due check before the Ward Room it posts to and the store it writes. A
+    # pass in progress is cancelled; a drill it was executing stays scheduled.
+    _drill_due_checker = getattr(runtime, "drill_due_checker", None)
+    if _drill_due_checker is not None:
+        with steps("drill due checker stop", _drill_due_checker):
+            await _drill_due_checker.stop()
+        runtime.drill_due_checker = None
 
     # AD-1270 (#1324): stop the working-memory cognition cycle before working memory is frozen below.
     await _stop_working_memory_cognition(runtime)
@@ -2002,6 +2061,14 @@ async def shutdown(
             await drift_sched.stop()
         runtime._drift_scheduler = None
 
+    # AD-628i: stop the drill calendar's store: the queued change-record rows are committed, then the
+    # handle is released. The calendar and LIMDU keep their in-memory drills.
+    _drill_calendar_store = getattr(runtime, "drill_calendar_store", None)
+    if _drill_calendar_store is not None:
+        with steps("drill calendar store stop", _drill_calendar_store):
+            await _drill_calendar_store.stop()
+        runtime.drill_calendar_store = None
+
     # Stop Qualification Store (AD-566a)
     qual_store = getattr(runtime, "_qualification_store", None)
     if qual_store is not None:
@@ -2112,6 +2179,17 @@ async def shutdown(
                 logger.info("AD-573: Froze working memory for %d agents", len(states))
         except Exception as e:
             logger.warning("AD-573: Working memory freeze failed: %s", e)
+
+    # BF-1018: stop the vessel clock: the heartbeat ends and a final last-alive mark is written.
+    # BF-1041: the same commit marks this run's stop clean, so the step follows the working-memory
+    # freeze above: a stop that ends before the freeze leaves the run marked running, and the next
+    # boot reads it as unclean. The runtime drops its reference, as for every component; a consumer
+    # that holds the clock keeps converting from the intervals in memory.
+    _vessel_clock = getattr(runtime, "vessel_clock", None)
+    if _vessel_clock is not None:
+        with steps("vessel clock stop", _vessel_clock):
+            await _vessel_clock.stop()
+        runtime.vessel_clock = None
 
     # Stop all pools, then drain any previously scheduled or concurrent
     # IntentBus work while NATS is still available. Failures retain the pool

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-04",
+  "last_reviewed": "2026-12-09",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -13,7 +13,7 @@
     "issue": 1967,
     "after_commit": "481c182d8249c7745191c9bbefcbb9441ab65fac",
     "required_consecutive_runs": 20,
-    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. The pairs an entry is first written with are its discovery, not a recurrence; only a later pair of a listed test reopens #1967. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746); efc50d4b (BF-1030 S3, #1997), closed 2026-12-01 at run 9 of 20 by the [finalize_started_event] case of the three-boot rollback test, a listed class R entry whose mechanism names no input, so no probe exemption applied (#1967 comment 7325436820)."
+    "rule": "Count the 20 consecutive canonical full-suite wrapper runs whose tested head descends from after_commit, the merge commit of the last #1967 repair: any lane, receipted or failed, nightlies included, selected-subset runs excluded. A listed test, or one of the 14 tests #1967 names, that fails in one run and passes in another of one tested_tree inside that window reopens #1967 and closes the window; it gets no new BF. For this rule a run passes a node when its controller's <stem>.passed.jsonl lists it, whether the run is green or red; an evidence pair in entries still needs a green run (schema_notes). A pair whose failing run changed an input the entry's mechanism names, proven by a probe that fails and passes on that input alone on the same tree, is recurrence evidence for the entry's issue and does not reopen #1967; the run still counts toward the 20. The pairs an entry is first written with are its discovery, not a recurrence; only a later pair of a listed test reopens #1967. after_commit is null from a reopen until the repair merges; the orchestrator counts the new window from that merge commit, and the next pull request that lands this record writes it here. Windows so far: 53fb5cfd (BF-1030), closed 2026-11-30 by the CI-shard shutdown-dump test (#1967 comment 7283117746); efc50d4b (BF-1030 S3, #1997), closed 2026-12-01 at run 9 of 20 by the [finalize_started_event] case of the three-boot rollback test, a listed class R entry whose mechanism names no input, so no probe exemption applied (#1967 comment 7325436820); 481c182d (the merge of #2011), completed 2026-12-04 at run 20 of 20 (the gate of #2044) with no reopen, and #1967 completed (#1967 comment 7405018784)."
   },
   "entries": [
     {
@@ -78,14 +78,14 @@
     },
     {
       "nodeid": "tests/test_ad1198_cluster_gate.py::test_m6_pinned_cluster_does_cross_ship_work_with_signed_provenance",
-      "status": "watch",
-      "class": "C",
+      "status": "open",
+      "class": "R",
       "marked": true,
       "repaired_by": [
         "9650cafb"
       ],
       "issue": 1876,
-      "mechanism": "node-1's 2 s forward budget ran out under 12-worker load. 9650cafb gives the success-only tests a 10 s budget and explains an unanswered forward in full; the module is marked process_timing (BF-1030 S2a).",
+      "mechanism": "node-1's forward went unanswered at 12 workers twice: on 2026-11-28 at its 2 s budget, and on 2026-12-07 (bf1018b) at the 10 s budget that 9650cafb set for the success-only tests, so that repair did not hold. In the second failure the proxy recorded the intent_request on the 1to2 lane, node-2's intents_received was still 0 after 10.02 s (it is counted on entry to _handle_intent_request) and the last 40 log lines of neither node hold a refusal: the request stopped somewhere between the proxy's recording of it (made before the proxy sends it on its back socket) and node-2's handler, or node-2 did not reach it within 10 s, and the evidence does not say which. A larger budget would repeat an untested premise; #1876 holds the next step, a diagnosis that splits the proxy's sends from node-2's inbound frames, then a readiness handshake through the lane or a #1523 load finding. The module stays marked process_timing (BF-1030 S2a); the per-change gate still runs it in its parallel run. Not repaired.",
       "evidence": [
         {
           "tree": "8577216a5d9931b1c16395a722a16e56e6e26446",
@@ -102,6 +102,24 @@
             "label": "bf-1006-s2-r1b",
             "started_at": "2026-11-28T15:01:02.706690+00:00",
             "head": "6a58c397d0d04f926d5c8886995468adb68af4a7",
+            "workers": 12
+          }
+        },
+        {
+          "tree": "04a8932dd5cedfab104bac9fe88d829c00dbec27",
+          "failed": {
+            "manifest": "20261207T165845.971770Z-bf1018b-6727010b05cf-p45492-b7d48fde.json",
+            "label": "bf1018b",
+            "started_at": "2026-12-07T16:58:45.994272+00:00",
+            "head": "6727010b05cf4c573cc852dbbbf569fc0e9de19a",
+            "workers": 12,
+            "message": "AssertionError: forward outcome {\"admitted\": 0, \"answered\": 0, \"attempted\": 1, \"kind\": \"forwarded\", \"node\": \"node-1\", \"ok\": false, \"results\": [], \"seconds\": 10.02, \"unknown\": 1}\n  proxy alive True: 1to2 intent_request 1, 2to1 intent_response 0\n  node-2 intents_received 0\n  node-1 run 2 log, last 40 lines:\n  INFO probos.startup.finalize: AD-571: Agent tiers populated for 73 agents\n  INFO probos.startup.finalize: AD-595a: BilletRegistry wired\n  INFO probos.startup.finalize: AD-595c: Standing order"
+          },
+          "passed": {
+            "manifest": "20261207T172450.092136Z-bf1018c-6727010b05cf-p46224-7c7058a3.json",
+            "label": "bf1018c",
+            "started_at": "2026-12-07T17:24:50.117152+00:00",
+            "head": "6727010b05cf4c573cc852dbbbf569fc0e9de19a",
             "workers": 12
           }
         }
@@ -399,6 +417,37 @@
             "started_at": "2026-11-09T00:15:53.475137+00:00",
             "head": "95d6f4805fb11a55526db44a47168ab52f64118f",
             "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_bf820_domain_slot_serialisation.py::test_the_spacing_holds_as_the_burst_grows",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-820 test repair (flake record 2026-12-07)"
+      ],
+      "issue": 1284,
+      "mechanism": "_reserve_all read each caller's start with time.monotonic() after the limiter returned, not the slot the limiter committed. On a tick clock (the gaps measured 31 and 32 ms, whole milliseconds), a one-tick delay between a commit and that read, with asyncio firing the next caller's sub-tick sleep up to one clock resolution early, puts two reads in one tick: the gap reads 0.0 while the committed slots stay at least the interval minus one tick apart, which the floor allows. Not a limiter defect: _wait_for_rate_limit commits last_request_time inside the per-domain lock. Inferred from the code and the gap pattern, not reproduced. The repair asserts on each caller's committed slot, read with no suspension point after the call returns, and that no caller's read precedes its commit; both bounds hold by construction, and BF-820's burst still fails them.",
+      "evidence": [
+        {
+          "tree": "bffcac30e2f01e3387da00a60ad455402b24484e",
+          "failed": {
+            "manifest": "20261206T055906.191917Z-ad-1308-s3ab-22ae3ff581c4-p41088-fd216de5.json",
+            "label": "ad-1308-s3ab",
+            "started_at": "2026-12-06T05:59:06.217185+00:00",
+            "head": "22ae3ff581c4b41446b44c764ffa0b3986e9e969",
+            "workers": 12,
+            "message": "AssertionError: [0.030999999999039574, 0.030999999999039574, 0.03200000000288128, 0.0, 0.030999999999039574]\nassert False\n +  where False = all(<generator object test_the_spacing_holds_as_the_burst_grows.<locals>.<genexpr> at 0x0000026EA4710C80>)"
+          },
+          "passed": {
+            "manifest": "20261206T063406.948574Z-ad-1308-s3ab-r2-22ae3ff581c4-p26588-c937f957.json",
+            "label": "ad-1308-s3ab-r2",
+            "started_at": "2026-12-06T06:34:06.971847+00:00",
+            "head": "22ae3ff581c4b41446b44c764ffa0b3986e9e969",
+            "workers": 12
           }
         }
       ]
@@ -712,6 +761,37 @@
             "label": "ad-1378-s0",
             "started_at": "2026-11-30T15:01:13.028028+00:00",
             "head": "baecff47341cc0bfbd0cc0cdfc2b2109dcc4af32",
+            "workers": 12
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ci_shard_pytest_plugin.py::test_a_worker_that_stalls_inside_a_test_is_dumped_by_name_and_the_controller_shows_its_wait",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "BF-1030 S3b"
+      ],
+      "issue": 1869,
+      "mechanism": "A nested xdist worker of this test ended with Windows fatal exception: access violation three times: speech-batch-738-930-r4 (2026-11-28, 3 workers, host loaded by six other pytest processes; #1869 K-GATE-FLAKE), bf-1008-c2 run 1 (2026-12-02, 8 workers, tree 49618a48; both runs of that tree red, so no pair; #1967 comment 7348975485) and ward-room-batch (2026-12-08, 12 workers, tree 0c334193; the pair here). Both located dumps put the stalled worker's main thread in the call phase's pytest_runtest_logreport just after the stall returned (2026-12-02 in a pluggy wrapper teardown after the plugin's re-arm; 2026-12-08 in the re-arm, _rearm_on_event). The cause is inferred from the BF-1030 S3 measurements, not reproduced on this test: faulthandler's dump_traceback_later watchdog reads every thread's frames without the GIL, and a repeating dump against a thread running Python crashed 6 of 6 amplified runs, against a C-only thread 0 of 30. With a 1 s bound and a 5 s stall polled in 50 ms steps, the stall ended milliseconds after the fifth dump began, so pytest's report hooks ran Python while that dump read the thread. BF-1030 S3b: a 3 s bound and a 4.5 s stall in one time.sleep call, so each stall spans one dump, about 1.5 s from the stall's end and 1 s from the controller's nominal 2 s polls. Residual: a dump can still meet running Python if a wake drifts more than 0.5 s from its planned time (scheduling delay under load, or the other worker's shutdown events reaching the controller more than 0.5 s after its last arm). On recurrence the test is skipped naming BF-1030 S3b; there is no third timing repair.",
+      "evidence": [
+        {
+          "tree": "0c3341930f51c5da20b1519ecdbf6bbbc82ae6e1",
+          "failed": {
+            "manifest": "20261208T202735.211132Z-ward-room-batch-def67afeb697-p80672-3c338c7b.json",
+            "label": "ward-room-batch",
+            "started_at": "2026-12-08T20:27:35.239152+00:00",
+            "head": "def67afeb69765b02ab018ae23eb442bd089fb03",
+            "workers": 12,
+            "message": "AssertionError: bringing up nodes...\n  bringing up nodes...\n  \n  AD-1270f duration scheduler: heaviest 2 of 2 files first (one per worker), the rest in xdist's count order (0 recorded, 2 estimated at 0.2210 s/test; suite/test_quick.py, suite/test_stalls.py) from tests/fixtures/file_durations.json\n  .[gw1] node down: Not properly terminated\n  F.                                                                       [100%]\n  ================================== FAILURES =============================="
+          },
+          "passed": {
+            "manifest": "20261208T205605.113583Z-ward-room-batch-b-def67afeb697-p54496-a64330ce.json",
+            "label": "ward-room-batch-b",
+            "started_at": "2026-12-08T20:56:05.139506+00:00",
+            "head": "def67afeb69765b02ab018ae23eb442bd089fb03",
             "workers": 12
           }
         }

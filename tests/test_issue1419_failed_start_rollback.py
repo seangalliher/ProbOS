@@ -1179,6 +1179,7 @@ _STOPPED_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("initiative", "initiative engine stop"),
     ("proactive_loop", "proactive loop stop"),
     ("watch_manager", "watch manager stop"),
+    ("drill_due_checker", "drill due checker stop"),  # AD-628i S2: before the Ward Room it posts to and the store
     ("persistent_task_store", "persistent task store stop"),
     ("agent_work_runner", "agent work runner stop"),  # AD-1347 S3: before the store its runs write
     ("work_item_store", "workforce store stop"),
@@ -1197,9 +1198,11 @@ _STOPPED_COMPONENTS: tuple[tuple[str, str], ...] = (
     ("_counselor_profile_store", "counselor profile store stop"),
     ("_procedure_store", "procedure store stop"),
     ("_drift_scheduler", "drift scheduler stop"),
+    ("drill_calendar_store", "drill calendar store stop"),  # AD-628i: its queued rows, then its handle
     ("_qualification_store", "qualification store stop"),
     ("_retrieval_practice_engine", "retrieval practice engine stop"),
     ("_activation_tracker", "activation tracker stop"),
+    ("vessel_clock", "vessel clock stop"),  # BF-1018: after the tracker that converts on it
     ("cognitive_skill_catalog", "cognitive skill catalog stop"),
     ("skill_service", "skill service stop"),
     ("skill_registry", "skill registry stop"),
@@ -2634,6 +2637,12 @@ async def test_a_failed_start_after_a_real_session_leaves_the_next_boot_a_stasis
         assert second._previous_session["shutdown_time_utc"] == refreshed["shutdown_time_utc"]
         assert second._previous_session["reason"] == "startup_failed"
         assert 0.0 <= second._stasis_duration < 3600.0  # a day old if the stamp had not been refreshed
+        # BF-1033: the runtime holds the one interval Phase 4 measured, and the duration is its length.
+        assert second._stasis_interval is not None
+        assert second._stasis_interval.seconds == second._stasis_duration
+        # BF-1041: the session before the failed start stopped the clock, and a rollback that started it
+        # stops it too, so the stop before this boot reads clean.
+        assert second._stasis_interval.stop == "clean"
     finally:
         await second.stop()
 

@@ -23,7 +23,7 @@ from probos.visiting_officers import (
     require_visitor_capability,
 )
 from probos.ward_room.channels import ChannelManager
-from probos.ward_room.lookup import LookupResult, WardRoomRecordLookup
+from probos.ward_room.lookup import LookupGrounding, LookupResult, WardRoomRecordLookup, lookup_grounding
 from probos.ward_room.messages import MessageStore
 from probos.ward_room.models import (
     WardRoomChannel,
@@ -79,6 +79,7 @@ class WardRoomService(EventEmitterMixin):
         self._receipt_facts: DmReceiptFacts | None = None  # AD-1229: built in start()
         self._visiting_officers: Any = None  # BF-903: AD-701's registry, attached by finalize when it is on
         self._archive_dir: Any = None  # AD-1347 S4: where the prune writes its archive; set by start_prune_loop
+        self._lookup_grounding = LookupGrounding()  # BF-1020 S2: the ids each reader's found lookups returned
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -428,6 +429,7 @@ class WardRoomService(EventEmitterMixin):
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=author_id)  # AD-1346 M3e4b (D231): the thread's store-write check, in shadow, after BF-903's guard; it blocks nothing
         return await self._threads.create_thread(
             channel_id, author_id, title, body, author_callsign, thread_mode, max_responders,
+            grounding=self._lookup_grounding.grounding_text(author_id),
         )
 
     async def update_thread(self, thread_id: str, **updates: Any) -> WardRoomThread | None:
@@ -468,7 +470,9 @@ class WardRoomService(EventEmitterMixin):
             db=self._db, channels=self._channels, members=self._messages,
             identity_registry=self._identity_registry,
         )
-        return await lookup.lookup(requester_id, ref, archive_dir=self._archive_dir)
+        result = await lookup.lookup(requester_id, ref, archive_dir=self._archive_dir)
+        self._lookup_grounding.note(requester_id, lookup_grounding(result))  # BF-1020 S2: for this reader's posts
+        return result
 
     # ------------------------------------------------------------------
     # Message delegation
@@ -480,7 +484,10 @@ class WardRoomService(EventEmitterMixin):
     ) -> WardRoomPost:
         await self._require_visitor_write(author_id, "create_post", _CHANNEL_TYPE_OF_THREAD, thread_id)  # BF-903
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=author_id)  # AD-1346 M3e4b (D231): the post's store-write check, in shadow, after BF-903's guard; it blocks nothing
-        return await self._messages.create_post(thread_id, author_id, body, parent_id, author_callsign)
+        return await self._messages.create_post(
+            thread_id, author_id, body, parent_id, author_callsign,
+            grounding=self._lookup_grounding.grounding_text(author_id),
+        )
 
     async def get_post(self, post_id: str) -> dict[str, Any] | None:
         return await self._messages.get_post(post_id)

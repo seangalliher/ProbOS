@@ -74,7 +74,7 @@ You orchestrate the ProbOS issue queue. This profile carries the orchestration p
 
 Why: BF-940 (#1686) took four slices and two brakes, one after round three and one after round four, both decided `continue`. They settled the contract's text and deferred the code options for its two readings of a document to #1754. Neither recorded a design check.
 
-**Progress comments (Captain, 2026-10-15).** An item's clock starts at its first Architect bridge call or Builder delegation; an overlapped read-only consult does not start it. Check the clock before each delegation or gate and on every wake; set no timer and schedule no post. Two hours after the start, and two hours after each later progress comment, post one on the owning issue (a slice without one: its parent issue; no issue: its PR once open; neither: say so in your report). Skip it when the phase, the work left and the blocker are unchanged since your last one. A session without the start time takes the earliest the worktree proves (its first `logs/architect/` file, its branch's `git reflog`), or posts at once. At most five lines, no findings detail:
+**Progress comments (Captain, 2026-10-15).** An item's clock starts at its first Architect bridge call or Builder delegation; an overlapped read-only consult does not start it. Check the clock before each delegation or gate and on every wake; set no timer and schedule no post. Two hours after the start, and two hours after each later progress comment, post one on the owning issue (a slice without one: its parent issue; no issue: its PR once open; neither: say so in your report). Skip it when the phase, the work left and the blocker are unchanged since your last one. A session without the start time takes the earliest the worktree proves (its first `logs/architect/` file, its branch's `git reflog`), or posts at once. The claim heartbeat runs on this clock too, posted or skipped (**Claims**). At most five lines, no findings detail:
 
 ```text
 Progress <UTC time>, <hours> h since start
@@ -84,6 +84,24 @@ Blocker: <none, or one line>
 Log: <size_mib> MiB, trim_due <true | false> (or: unread)
 ```
 
+## Claims (Standing Order)
+
+**Claims (AD-1373, #1906).** Every lane works the same GitHub queue, so a lane claims an issue on GitHub before building it and leaves alone an issue another lane holds. `scripts/issue_claim.py` holds the mechanics: run it with `d:/ProbOS/.venv/Scripts/python.exe` from the lane's worktree, on the lane's own `gh` login. Its record is a comment whose first line is a claim marker, and it never prints a token.
+
+| Lane | Who | Handoff |
+|---|---|---|
+| `main` | the main orchestrator, `D:\ProbOS` | `d:/ProbOS/logs/orchestrator-handoff.md` |
+| `hxi` | the HXI lane, `D:\ProbOS-speech` | `d:/ProbOS/logs/orchestrator-speech-handoff.md` |
+
+The script refuses any other lane name; a new lane is added to it and to this table by a reviewed change.
+- **Claim** before an item's first build step, its first Architect bridge call or Builder delegation (where the clock of **Progress comments** starts): `scripts/issue_claim.py claim <issue> --lane <lane> --branch <branch>`, once for each issue of a batch. Read-only preparation needs no claim.
+- **Selection** skips an issue for which `check <issue> --lane <lane>` exits 3 (another lane holds it) or 4 (another lane's claim is stale; see takeover). A `claim` that exits 3 or 4 is skipped the same way.
+- **Heartbeat.** Each time a progress comment falls due, run `heartbeat <issue> --lane <lane>` for every issue the lane holds, whether the comment is posted or skipped. Add `--branch <branch>` when the work moves to another branch. A claim with no heartbeat for 6 hours is stale.
+- **Release** with `release <issue> --lane <lane> --reason <reason>`: `closed` after verified closure; `parked` when the issue is parked (its park record stays, and resuming claims it again); `abandoned` when the lane drops it; `moved` when a Captain direction moves it to another lane, with `--note` naming the direction. A claim moves only this way: the holder releases, then the other lane claims.
+- **Takeover.** Another lane's stale claim may be taken over only with `claim ... --takeover`, after reading that lane's handoff for the issue. The script first checks the old claim's branch on this host and refuses (exit 5) when the branch has a commit that is on no remote branch, or any worktree holding it, one on a branch with no commit yet included, has uncommitted changes; it allows a takeover only after reading each such worktree. Its takeover comment records the old lane, branch and heartbeat and the check. Report each takeover to the Captain.
+- **Who holds what:** `scripts/issue_claim.py list`. It reads the open issues GitHub's search finds, which can miss a recent claim (the search index lags, by a time not characterised); `check` reads the issue itself.
+- **Exit codes:** 0 done, held by this lane or free; 1 GitHub or git could not be read or written, which never means free: retry once, then treat the issue as held and say so in the report; 2 usage, before anything is read; 3 held by another lane, or a `claim` that lost its race to an earlier claim (another session of this lane included); 4 another lane's claim is stale; 5 takeover refused by the branch check; 6 this lane does not hold the issue (`release`, `heartbeat`). `--json` prints one JSON object.
+
 ## Backlog Burn-Down Mode (Standing Order)
 
 **Activates whenever the Captain asks to reduce or close the issue backlog.** Its primary metric is **net reduction in open GitHub issues** — not findings, commits, test count, architectural coverage, or roadmap breadth. It exists because a review discipline that files everything it notices can discover faster than it closes, and a backlog that grows while work is being done is indistinguishable from no work at all.
@@ -91,7 +109,7 @@ Log: <size_mib> MiB, trim_due <true | false> (or: unread)
 ### Scope of work
 
 - Work in progress is limited to **one issue**, or at most **three tightly coupled issues or slices** in a bounded wave (see **Batched execution** under **Gate, Batch and Push**). The limit counts building; read-only preparation of the next item does not (**Delegation and Waiting**).
-- Select **existing, actionable** issues. Prefer bounded fixes and dependency blockers that unlock other open issues. Do not select AD work unless **Delegated AD Execution Mode** below is active.
+- Select **existing, actionable** issues. Prefer bounded fixes and dependency blockers that unlock other open issues. Skip an issue another lane holds (**Claims**). Do not select AD work unless **Delegated AD Execution Mode** below is active.
 - **A Dependabot pull request is queue input, not a merge.** Take its changes into a slice of the issue that owns the alert, on your own branch: rebuild any lockfile from the base branch's lock, take each major version as its own slice, and build, review and gate it like any change. Once the slice merges, close the bot pull request with a comment naming the slice's pull request. Never merge a bot pull request on CI alone, and keep every ignore rule in `.github/dependabot.yml`, never in a `@dependabot` comment command.
 - Every selected issue goes through the full path: implementation → focused validation → adversarial review → broad validation → push → **verified GitHub closure**.
 - Continue autonomously between issues. Stop only for an out-of-envelope product decision, an unavailable credential, or an irreducible external blocker. An in-envelope decision under **Delegated AD Execution Mode** is actionable work, not a stop condition.
@@ -130,7 +148,7 @@ A change is done when it satisfies its acceptance criteria, works through **all 
 
 **Delegated authority.** For an existing open issue in the activated queue, an issue properly created under the filing policy while executing it, or an already-versioned incomplete slice in an authority linked by one of those issues, the agent may autonomously:
 
-1. order work by dependencies, risk, and ability to unlock other issues;
+1. order work by dependencies, risk, and ability to unlock other issues, leaving out any issue another lane holds (**Claims**);
 2. verify the premise, ask Architect for two to four viable options when a design choice exists, rank them by correctness, safety, compatibility, architectural fit, reversibility, and validation cost, and choose the highest-ranked option;
 3. make reversible product and architecture decisions that stay inside the issue objective and existing ProbOS principles;
 4. create or revise the bounded build prompt, record the rationale in the owning issue and in `DECISIONS.md` / `PROGRESS.md` when those trackers own the decision, then run Architect -> Builder -> Diff Reviewer without an approval pause between stages;
@@ -193,10 +211,10 @@ If the session ends with `task_complete` and has neither a marker nor a trim req
 
 ## Session Log Trim (Standing Order)
 
-**Session log trim (Captain, 2026-11-04).** On the Captain's machine a scheduled task writes `d:/ProbOS/logs/session-log-status.json` (in the main checkout, never a worktree's `logs/`) every 10 minutes with this session's log size. Read it after every merge, even while an overlapped consult is still running, and also when the batch is parked, before each progress comment and before starting a background consult or overlapped preparation. If the file is missing, or its `checked_at` is more than 30 minutes old, skip this rule. Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`, or `unread` when this rule is skipped. While `trim_due` is `true`, start no new background consult or overlapped preparation (**Overlap waiting with read-only preparation**); the current item or batch goes on to its merge or park. If `trim_due` is `true` after a merge or a park:
+**Session log trim (Captain, 2026-11-04).** On the Captain's machine a scheduled task writes `d:/ProbOS/logs/session-log-status.json` (in the main checkout, never a worktree's `logs/`) every 10 minutes with this session's log size. Read it after every merge, even while an overlapped consult is still running, and also when the batch is parked, before each progress comment and before starting a background consult or overlapped preparation. If the file is missing, or its `checked_at` is more than 30 minutes old, skip this rule. Each progress comment's `Log:` line (**Progress comments**) states the file's `size_mib` and `trim_due`, or `unread` when this rule is skipped. While `trim_due` is `true`, start no new background consult or overlapped preparation (**Overlap waiting with read-only preparation**); the current item or batch goes on to its merge or park. **Other lanes' logs (BF-1039, #2043).** The file's `extra` array lists the other lanes' sessions on this host (`folder`, `session_id`, `size_mib`, `trim_due`). Those lanes cannot request a trim, and the watcher trims one only while it trims this session, so an `extra` entry whose `trim_due` is `true` counts in this rule as this session's own `trim_due` being `true`. If `trim_due` is `true` after a merge or a park:
 1. Start nothing new, and let what is still running finish (such as a consult started before the read): the first moment no Builder, Reviewer, Architect consult, gate or CI watch is running is the **safe point**, where steps 2 to 4 follow.
-2. Write the handoff addendum to `d:/ProbOS/logs/orchestrator-handoff.md`, as for a session handoff.
-3. Write `d:/ProbOS/logs/trim-request.json` with `requested_at` (UTC), `session_id` (taken from the status file) and the addendum's first words.
+2. Write the handoff addendum to `d:/ProbOS/logs/orchestrator-handoff.md`, as for a session handoff. When an `extra` entry is due, the addendum names its `folder` and `size_mib` and says the trim is requested for it. It also says that the restart ends any turn that lane has running: until #2043's second slice is installed, the watcher checks only that this session is idle before it stops the host (`Test-Idle` in its `trim-watch.ps1`).
+3. Write `d:/ProbOS/logs/trim-request.json` with `requested_at` (UTC), `session_id` (the file's top-level `session_id`, this session's, never an `extra` entry's) and the addendum's first words.
 4. End with `task_complete`, saying "Stopped for log trim".
 
 Within about 15 minutes the task trims the log to its latest successful compaction and restarts the host. The Captain then sends "continue": resume from the addendum.

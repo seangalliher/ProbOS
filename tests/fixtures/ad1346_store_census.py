@@ -114,6 +114,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     # System (AD-1346 M3e4c, D239): each reason names what the file records.
     "src/probos/cognitive/clinical_audit_store.py": System(SHIP, "the clinical audit log"),
     "src/probos/cognitive/counselor.py": System(SHIP, "cognitive profiles and assessments, keyed by the agent assessed (D239)"),
+    "src/probos/cognitive/drill_calendar_store.py": System(SHIP, "the drill calendar's change record: each drill scheduled, executed or marked missed (AD-628i)"),
     "src/probos/cognitive/elastic_team_store.py": System(SHIP, "elastic team specs, worker slots, attempts and their outcomes"),
     "src/probos/cognitive/journal.py": System(SHIP, "the cognitive journal: model-call metrics, chain traces, causal templates, optimisation records"),
     "src/probos/cognitive/participant_index.py": System(SHIP, "the episode participant index"),
@@ -176,6 +177,7 @@ STORE_WRITE_FILES: Final[dict[str, Pending | System | OutsideRuntime]] = {
     "src/probos/service_profile.py": System(SHIP, "service profiles"),
     "src/probos/skill_framework.py": System(SHIP, "skill records"),
     "src/probos/substrate/event_log.py": System(SHIP, "the event log"),
+    "src/probos/substrate/vessel_clock.py": System(SHIP, "the stasis ledger and the vessel's last-alive mark (BF-1018)"),
     "src/probos/tools/action_approvals.py": System(SHIP, "action approvals"),
     "src/probos/tools/permissions.py": System(SHIP, "tool permissions"),
     "src/probos/tools/work_permits.py": System(SHIP, "work permits"),

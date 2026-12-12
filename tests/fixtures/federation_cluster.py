@@ -262,13 +262,30 @@ def _topic(payload: bytes) -> str | None:
     return None
 
 
+def _inbound_text(marks: Any) -> str:
+    """node-2's inbound marks (``InboundMarks.snapshot`` in the node runner, #1876 G5) as one line: the intent requests
+    among the frames its receive loop read, the dispatch it is in, the age of its last read and the frames by type.
+    Raises ``LookupError`` when the node reported none, or what a malformed snapshot raises; ``explain`` renders it."""
+    if marks is None:
+        raise LookupError("the node reported no inbound marks")
+    read = marks["read"]
+    dispatching = ", ".join(f"{kind} for {seconds} s" for kind, seconds in marks["dispatching"]) or "none"
+    last = "never" if marks["last_read_s"] is None else f"{marks['last_read_s']} s ago"
+    by_type = ", ".join(f"{kind} {count}" for kind, count in sorted(read.items())) or "none"
+    return (
+        f"intent_request {read.get('intent_request', 0)} of {marks['frames']} frames read; "
+        f"dispatching {dispatching}; last read {last}; by type {by_type}"
+    )
+
+
 class WireProxy:
     """A blocking-pyzmq man in the middle on a daemon thread: one one-way lane per direction.
 
     ``lanes`` maps a lane name to its back port, the receiving node's ROUTER. Each lane's front is a ROUTER bound
     to a random 127.0.0.1 port (no reservation race), which is the sending node's peer address; its back is a
     DEALER with routing id ``mitm-<lane>``. Every payload is recorded in ``seen`` before it is dropped,
-    duplicated or passed on whole.
+    duplicated or passed on whole, and each copy sent on a back socket, relayed or injected, is recorded in ``sent``
+    once that send has returned (#1876 G5).
     """
 
     def __init__(self, lanes: dict[str, int]) -> None:
@@ -277,6 +294,7 @@ class WireProxy:
         self._drop = False
         self._duplicate: dict[str, str] = {}
         self._seen: dict[str, list[bytes]] = {lane: [] for lane in lanes}
+        self._sent: dict[str, list[bytes]] = {lane: [] for lane in lanes}  # #1876 G5: once a back send has returned
         self._injections: queue.Queue[tuple[str, bytes, threading.Event]] = queue.Queue()
         self._front_ports: dict[str, int] = {}
         self._failure: list[BaseException] = []
@@ -323,12 +341,16 @@ class WireProxy:
                     if not drop:
                         for _ in range(copies):
                             backs[lane].send(payload)
+                            with self._lock:  # #1876 G5: marked only once the send has returned
+                                self._sent[lane].append(payload)
                 while True:
                     try:
                         lane, payload, sent = self._injections.get_nowait()
                     except queue.Empty:
                         break
                     backs[lane].send(payload)
+                    with self._lock:
+                        self._sent[lane].append(payload)
                     sent.set()
         finally:
             for socket_, _ in fronts:
@@ -355,6 +377,15 @@ class WireProxy:
             payloads = list(self._seen[lane])
         return payloads if topic is None else [payload for payload in payloads if _topic(payload) == topic]
 
+    def sent(self, lane: str, topic: str | None = None) -> list[bytes]:
+        """#1876 G5: a copy of every payload sent on ``lane``'s back socket, relayed or injected, one per copy, in
+        order; only those of JSON ``type`` ``topic`` if given. A payload is added once its ``send`` has returned
+        (queued by ZeroMQ for the receiving node, not proof that the node read it), so one in ``seen`` and not here
+        was dropped, or its send has not returned."""
+        with self._lock:
+            payloads = list(self._sent[lane])
+        return payloads if topic is None else [payload for payload in payloads if _topic(payload) == topic]
+
     def alive(self) -> bool:
         """Whether the relay thread still runs and has recorded no failure (read by ``ClusterHarness.explain``)."""
         return self._thread.is_alive() and not self._failure
@@ -372,7 +403,8 @@ class WireProxy:
             time.sleep(0.05)
 
     def inject(self, lane: str, payload: bytes) -> None:
-        """Send ``payload`` down ``lane``'s back socket; returns once the proxy thread has sent it."""
+        """Send ``payload`` down ``lane``'s back socket; returns once the proxy thread has sent it and marked it in
+        ``sent``."""
         sent = threading.Event()
         self._injections.put((lane, payload, sent))
         if not sent.wait(10):
@@ -814,9 +846,13 @@ class ClusterHarness:
 
     def explain(self, out: Mapping[str, Any]) -> str:
         """A forward's whole outcome as text, which pytest never shortens (a dict message is cut to 240 characters),
-        and the state that splits a missing reply three ways (#1876 G4): no ``intent_request`` on the 1to2 lane
-        (node-1 or the proxy thread), a request node-2 did not receive (the proxy or the ROUTER), or a request
-        received with no ``intent_response`` (node-2's loop or its reply). The lane counts run from the proxy's start.
+        and the state that splits a missing reply (#1876 G4, G5): no ``intent_request`` recorded on the 1to2 lane
+        (node-1 or the proxy thread); one recorded and not sent on the lane's back socket (dropped, or its send has
+        not returned); one sent that node-2's receive loop never read (lost on the link when nothing is dispatching,
+        or held behind the dispatch shown); one read that ``intents_received`` never counted (held in the dispatch
+        shown, or refused); or one counted with no ``intent_response`` (node-2's loop or its reply). The lane counts
+        run from the proxy's start, node-2's inbound marks from its process's start; both node-2 lines come from one
+        status read, whose answer time is shown.
         Then the tail of each node's current run log, which holds the node runner's forward lines. Each part is read
         and rendered inside its own guard: one that raises an ``Exception`` (a circular outcome, a failed status or
         run read) is rendered as unavailable in its place, and the other parts are still assembled. The exception is
@@ -848,11 +884,30 @@ class ClusterHarness:
                 )
             except Exception as error:  # noqa: BLE001 -- rendered in place of the lane counts
                 parts.append(f"proxy {unavailable(error)}")
+            try:  # #1876 G5: in its own guard, so the lane counts above stand without it
+                parts.append(
+                    f"proxy sent 1to2 intent_request {len(self.proxy.sent('1to2', 'intent_request'))} "
+                    f"of {len(self.proxy.sent('1to2'))}, "
+                    f"2to1 intent_response {len(self.proxy.sent('2to1', 'intent_response'))}"
+                )
+            except Exception as error:  # noqa: BLE001 -- rendered in place of the sent counts
+                parts.append(f"proxy sent {unavailable(error)}")
         if "node-2" in self._runs:
+            status: Mapping[str, Any] | None = None
+            asked = 0.0
             try:
-                parts.append(f"node-2 intents_received {self.status('node-2')['federation']['intents_received']}")
+                began = time.monotonic()
+                status = self.status("node-2")
+                asked = round(time.monotonic() - began, 2)
+                parts.append(f"node-2 intents_received {status['federation']['intents_received']}")
             except Exception as error:  # noqa: BLE001 -- rendered in place of the read, never raised over the assertion
                 parts.append(f"node-2 intents_received {unavailable(error)}")
+            try:  # #1876 G5: node-2's inbound marks, from the same status read, in their own guard
+                if status is None:
+                    raise LookupError("no status was read")
+                parts.append(f"node-2 inbound (status in {asked} s): {_inbound_text(status.get('inbound'))}")
+            except Exception as error:  # noqa: BLE001 -- rendered in place of the marks
+                parts.append(f"node-2 inbound {unavailable(error)}")
         for name in NODES:
             try:
                 run = self.run_of(name)

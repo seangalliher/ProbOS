@@ -387,16 +387,24 @@ _DIES = (
 
 @pytest.mark.parametrize(("dies", "lost"), [(False, 0), (True, 1)], ids=["clean", "a-worker-dies"])
 def test_a_real_run_logs_each_exit_and_the_wrapper_counts_the_lost_worker(
-    gate: ModuleType, tmp_path: Path, dies: bool, lost: int
+    gate: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dies: bool, lost: int
 ) -> None:
     suite = tmp_path / "t"
     suite.mkdir()
     (suite / "test_alpha.py").write_text(_ALPHA, encoding="utf-8")
     (suite / "test_other.py").write_text(_DIES if dies else _ALPHA.replace("test_", "test_b_"), encoding="utf-8")
     log = tmp_path / "run.workers.jsonl"
-    env = {name: value for name, value in os.environ.items() if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE"))}
+    # The run starts inside a selected run: that run's targets file lists none of this session's files, so no gate
+    # variable of the running process reaches the session (its plugin would collect nothing: exit 5).
+    outer = tmp_path / "outer-targets.txt"
+    outer.write_text("tests/test_a_file_of_the_outer_run.py\n", encoding="utf-8")
+    monkeypatch.setenv("PROBOS_GATE_TARGETS_PATH", str(outer))
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("PYTEST_", "COV_CORE", "COVERAGE", "PROBOS_GATE_"))
+    }
     env.update({"PYTHONPATH": str(REPO_ROOT), "PYTHONDONTWRITEBYTECODE": "1", EXIT_LOG_ENV: str(log)})
-    env.pop("PROBOS_GATE_COLLECTION_DIR", None)
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "t", "-q", "-p", "scripts._gate_pytest_plugin", "-n", "2",
          "--dist=loadfile", "-p", "no:randomly", "-p", "no:cacheprovider", "-o", "addopts="],

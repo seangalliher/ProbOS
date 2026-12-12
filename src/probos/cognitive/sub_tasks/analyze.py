@@ -224,8 +224,12 @@ def _build_thread_analysis_prompt(
         f"9. **ward_room_lookup_ref** (optional): If intended_actions contains\n"
         f"   \"ward_room_lookup\", the thread or post id. Omit or set to null\n"
         f"   when ward_room_lookup is not in intended_actions. (AD-1347)\n"
+        f"10. **ward_room_lookup_offset** (optional): With ward_room_lookup_ref,\n"
+        f"   the offset a looked-up section's header names, to read the next\n"
+        f"   section of a long post. Omit it to read from the start. (BF-1020)\n"
         f"{_format_trigger_awareness(context)}\n"
-        f"Return a JSON object with these 9 keys (oracle_query_text and ward_room_lookup_ref optional). No other text."
+        f"Return a JSON object with these 10 keys (oracle_query_text, ward_room_lookup_ref and "
+        f"ward_room_lookup_offset optional). No other text."
     )
     return system_prompt, user_prompt
 
@@ -449,8 +453,12 @@ def _build_situation_review_prompt(
         "8. **ward_room_lookup_ref** (optional): If intended_actions contains\n"
         "   \"ward_room_lookup\", the thread or post id. Omit or set to null\n"
         "   when ward_room_lookup is not in intended_actions. (AD-1347)\n"
+        "9. **ward_room_lookup_offset** (optional): With ward_room_lookup_ref,\n"
+        "   the offset a looked-up section's header names, to read the next\n"
+        "   section of a long post. Omit it to read from the start. (BF-1020)\n"
         f"{_format_trigger_awareness(context)}\n"
-        "Return a JSON object with these 8 keys (oracle_query_text and ward_room_lookup_ref optional). No other text."
+        "Return a JSON object with these 9 keys (oracle_query_text, ward_room_lookup_ref and "
+        "ward_room_lookup_offset optional). No other text."
     )
     return system_prompt, user_prompt
 

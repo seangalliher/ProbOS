@@ -178,6 +178,7 @@ if TYPE_CHECKING:
     from probos.assignment import AssignmentService
     from probos.bridge_alerts import BridgeAlertService
     from probos.records_history_watch import RecordsHistoryWatch  # BF-1009
+    from probos.substrate.vessel_clock import StasisInterval  # BF-1033
     from probos.capability_request import CapabilityRequestStore
     from probos.clearance_grants import ClearanceGrantStore
     from probos.cognitive.agent_patcher import AgentPatcher
@@ -632,6 +633,7 @@ class ProbOSRuntime:
     _lifecycle_state: str
     _stasis_duration: float
     _previous_session: dict | None
+    _stasis_interval: StasisInterval | None
     _night_orders_mgr: NightOrdersManager | None
     _last_request_time: float
 
@@ -1603,6 +1605,9 @@ class ProbOSRuntime:
         self._start_failed: bool = False
         self._stasis_duration: float = 0.0
         self._previous_session: dict | None = None
+        self._stasis_interval: StasisInterval | None = None  # BF-1033: set at Phase 4
+        # BF-1018: the vessel-active clock (substrate/vessel_clock.py); built and started at Phase 4.
+        self.vessel_clock: Any = None
 
         # AD-471: Autonomous operations — conn and night orders
         self.conn_manager: ConnManager | None = None
@@ -3068,9 +3073,14 @@ class ProbOSRuntime:
         # Phase 4: Cognitive Services (AD-517)
         from probos.startup.cognitive_services import init_cognitive_services
 
+        # BF-1018: the vessel-active clock; Phase 4 starts it once the session record is read.
+        from probos.substrate.vessel_clock import VESSEL_CLOCK_DB, VesselClock
+
+        self.vessel_clock = VesselClock(db_path=str(self._data_dir / VESSEL_CLOCK_DB))
         cog = await init_cognitive_services(
             config=self.config,
             data_dir=self._data_dir,
+            vessel_clock=self.vessel_clock,
             registry=self.registry,
             pools=self.pools,
             llm_client=self.llm_client,
@@ -3108,6 +3118,7 @@ class ProbOSRuntime:
         self._lifecycle_state = cog.lifecycle_state
         self._stasis_duration = cog.stasis_duration
         self._previous_session = cog.previous_session
+        self._stasis_interval = cog.stasis_interval  # BF-1033: the record's one interval
 
         # AD-722d: instantiate the records-writer once records_store is
         # available. Two-phase wiring — the attribute was declared as None
@@ -3267,6 +3278,8 @@ class ProbOSRuntime:
                     emit_event_fn=self._emit_event,
                     config=self.config.qualification,
                     runtime=self,
+                    store=self._qualification_store,
+                    clock=self.vessel_clock,
                 )
                 await self._drift_scheduler.start()
             except Exception as e:
@@ -3306,6 +3319,7 @@ class ProbOSRuntime:
             records_store=self._records_store,  # BF-106: available from Phase 4
             expertise_directory=self._expertise_directory,  # AD-600
             lifecycle_state=self._lifecycle_state,  # BF-941: set at Phase 4 from the session record
+            vessel_clock=self.vessel_clock,  # AD-1375: AD-541c due practice on vessel-active time
         )
         self.dream_scheduler = dream_result.dream_scheduler
         self._emergent_detector = dream_result.emergent_detector
@@ -3645,6 +3659,7 @@ class ProbOSRuntime:
         # AD-628 v1: Crew skill readiness monitoring + Training Officer wiring
         self.skill_readiness_service = None
         self.drill_calendar = None
+        self.drill_calendar_store = None  # AD-628i: the calendar's change record; shutdown() stops it
         self.readiness_reporter = None
         self.limdu_service = None
         if self.skill_service is not None:
@@ -3690,9 +3705,19 @@ class ProbOSRuntime:
 
             if self._qualification_harness is not None:
                 from probos.cognitive.drill_calendar import DrillCalendar
+                from probos.cognitive.drill_calendar_store import DRILL_CALENDAR_DB, DrillCalendarStore
+
+                # AD-628i: the calendar reloads its drills from its own store and measures due times on the
+                # vessel-active clock. load() raises no Exception: a store it cannot read leaves the calendar
+                # in memory with persistence "unknown", and the error is logged.
+                self.drill_calendar_store = DrillCalendarStore(
+                    db_path=str(self._data_dir / DRILL_CALENDAR_DB),
+                )
                 self.drill_calendar = DrillCalendar(
                     self._qualification_harness, runtime=self,
+                    store=self.drill_calendar_store, clock=self.vessel_clock,
                 )
+                await self.drill_calendar.load()
 
             from probos.cognitive.readiness_reporter import ReadinessReporter
             self.readiness_reporter = ReadinessReporter(
@@ -3767,6 +3792,33 @@ class ProbOSRuntime:
             self.data_dir,
             alerts=self.bridge_alerts,
             router=self.ward_room_router,
+        )
+
+        # AD-628i S2 (#1928): the periodic due-drill check. It posts its notices to the Ward Room and tells the
+        # Training Officer through the intent bus. None when there is no drill calendar or its start raised
+        # (logged); shutdown() stops it before the Ward Room and the calendar's store.
+        from probos.cognitive.drill_due_checker import start_drill_due_checker
+
+        self.drill_due_checker = await start_drill_due_checker(
+            self.drill_calendar,
+            store=self.drill_calendar_store,
+            clock=self.vessel_clock,
+            ward_room=self.ward_room,
+            callsign_registry=self.callsign_registry,
+            intent_bus=self.intent_bus,
+        )
+        if self.drill_due_checker is not None and self.readiness_reporter is not None:
+            self.readiness_reporter.attach_drill_check(self.drill_due_checker)
+
+        # AD-628i S3 (#1928): the read-only drill query, registered after the due-drill check so that it reports that
+        # check's last pass. Registered with or without a calendar, so an agent asking hears that there is none.
+        from probos.tools.drill_query_tool import register_drill_query_tool
+
+        register_drill_query_tool(
+            self.tool_registry,
+            calendar=self.drill_calendar,
+            checker=self.drill_due_checker,
+            clock=self.vessel_clock,
         )
 
         # BF-906: every crew member must now hold an ACM lifecycle record and a
@@ -5876,6 +5928,8 @@ class ProbOSRuntime:
 
         # Reset feedback state for new execution (AD-219)
         self._last_feedback_applied = False
+        # BF-1036: the request the previous execution ran, for the correction check below.
+        previous_text = self._last_execution_text
         self._last_execution_text = text
 
         # Snapshot previous execution for introspection (prevents self-overwrite)
@@ -5921,27 +5975,71 @@ class ProbOSRuntime:
         # AD-232: Check for correction BEFORE decomposition.
         # The decomposer may turn "use http not https" into a new intent,
         # so correction detection must run first.
-        if self._correction_detector and self._last_execution is not None:
+        # BF-1036: the previous request (not this text) is what a correction refers to and
+        # retries, and no correction is looked for while a correction's retry runs.
+        if (
+            self._correction_detector
+            and self._last_execution is not None
+            and not (self.self_mod_manager and self.self_mod_manager.retrying_correction)
+        ):
             try:
                 correction = await self._correction_detector.detect(
                     user_text=text,
-                    last_execution_text=self._last_execution_text,
+                    last_execution_text=previous_text,
                     last_execution_dag=self._last_execution,
-                    last_execution_success=self.self_mod_manager.was_last_execution_successful() if self.self_mod_manager else False,
+                    # BF-1036: the success of the execution the detector is shown, not the manager's copy.
+                    last_execution_success=self.self_mod_manager.was_last_execution_successful(self._last_execution) if self.self_mod_manager else False,
                 )
                 if correction:
                     record = self.self_mod_manager.find_designed_record(
                         correction.target_agent_type,
+                        intent_name=correction.target_intent,
                     ) if self.self_mod_manager else None
                     if record and self._agent_patcher:
+                        # BF-1036: the design's approval policy, after the detector's classification
+                        # call and before the patch-generation model call.
+                        from probos.cognitive.self_mod import (
+                            APPROVAL_UNAVAILABLE,
+                            CORRECTION_APPROVAL_UNAVAILABLE_DETAIL,
+                        )
+
+                        refusal = (
+                            await self.self_mod_pipeline.approve_correction(
+                                record.agent_type, record.intent_name, correction.explanation,
+                            )
+                            if self.self_mod_pipeline is not None
+                            else (APPROVAL_UNAVAILABLE, CORRECTION_APPROVAL_UNAVAILABLE_DETAIL)
+                        )
+                        if refusal is not None:
+                            status, detail = refusal
+                            # BF-1036: the previous request is the last one again, unless another
+                            # request started during this one's awaits and wrote its own text
+                            # (round 2). Identity, not equality: that request passed its own string.
+                            if self._last_execution_text is text:
+                                self._last_execution_text = previous_text  # nothing ran
+                            return {
+                                "results": {},
+                                "input": text,
+                                "response": detail,
+                                # BF-877's marker, for either status: approval_refusal reads it, so
+                                # an unattended caller records the request as refused, not run.
+                                "self_mod": {"status": status, "error": detail},
+                                "correction": {
+                                    "success": False,
+                                    "agent_type": record.agent_type,
+                                    "changes": detail,
+                                    "retried": False,
+                                    "retry_result": None,
+                                },
+                            }
                         patch_result = await self._agent_patcher.patch(
                             record, correction,
-                            self._last_execution_text or text,
+                            previous_text or text,
                         )
                         if patch_result.success:
                             if self.self_mod_manager:
                                 self.self_mod_manager._last_execution = self._last_execution
-                                self.self_mod_manager._last_execution_text = self._last_execution_text
+                                self.self_mod_manager._last_execution_text = previous_text
                                 result = await self.self_mod_manager.apply_correction(
                                     correction, patch_result, record,
                                 )

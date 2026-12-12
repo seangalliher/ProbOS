@@ -249,7 +249,8 @@ def test_both_analyze_prompts_teach_the_lookup_and_its_key() -> None:
 
     for user in (thread_user, situation_user):
         assert '"ward_room_lookup"' in user and "ward_room_lookup_ref" in user
-    assert "9 keys" in thread_user and "8 keys" in situation_user
+        assert "ward_room_lookup_offset" in user  # BF-1020 S2 (#1931): the section to read
+    assert "10 keys" in thread_user and "9 keys" in situation_user  # BF-1020 S2: the optional offset joined
 
 
 def test_compose_renders_the_record_only_when_one_was_looked_up() -> None:

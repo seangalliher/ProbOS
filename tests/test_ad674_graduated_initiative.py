@@ -95,6 +95,7 @@ def test_agent_metrics_use_configured_initiative_thresholds() -> None:
     runtime.trust_network.get_score.return_value = 0.8
     runtime.config = SimpleNamespace(
         earned_agency=SimpleNamespace(
+            initiative_calibration="off",  # BF-1040: the stand-in carries every field the status line reads
             initiative_trust_thresholds={
                 "responsive": 0.3,
                 "contributory": 0.5,

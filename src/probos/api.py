@@ -17,7 +17,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from probos.mesh.intent import IntentAuthorizationDenied
 from probos.routers.auth import verify_ws_token
@@ -112,8 +114,61 @@ async def _handle_slash_command(text: str, runtime: Any) -> dict[str, Any]:
     return {"response": response_text, "dag": None, "results": None}
 
 
-def create_app(runtime: Any) -> FastAPI:
-    """Build the FastAPI application wired to *runtime*."""
+# ------------------------------------------------------------------
+# HXI bundle cache policy (BF-281, BF-1014)
+# ------------------------------------------------------------------
+
+#: The built HXI bundle that ``create_app`` serves at ``/`` when it exists.
+HXI_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "ui" / "dist"
+
+#: The root document: the browser revalidates it on every load and so learns the current bundle names.
+HXI_NO_CACHE = "no-cache, no-store, must-revalidate"
+#: A Vite file under ``assets/``: its name carries its content hash, so the browser keeps it for a year.
+HXI_IMMUTABLE = "public, max-age=31536000, immutable"
+
+#: The served paths of the root document as ``StaticFiles.get_path`` gives them: ``.`` is ``/``.
+_HXI_ROOT_DOCUMENTS = frozenset({".", "index.html"})
+#: The hashed file types under ``assets/`` that take ``HXI_IMMUTABLE``.
+_HXI_HASHED_EXTENSIONS = (".js", ".css", ".woff", ".woff2")
+
+
+def hxi_cache_policy(path: str) -> str | None:
+    """The ``Cache-Control`` value for the served path *path*, or None for Starlette's default.
+
+    *path* is what ``StaticFiles.get_path`` returns: ``os.path.normpath`` of the route path, so ``.`` for
+    ``/`` on every OS and ``assets\\<name>`` on Windows. A backslash is read as a separator on every OS,
+    and the match ignores case.
+    """
+    served = path.replace("\\", "/").lower()
+    if served in _HXI_ROOT_DOCUMENTS:
+        return HXI_NO_CACHE
+    if served.startswith("assets/") and served.endswith(_HXI_HASHED_EXTENSIONS):
+        return HXI_IMMUTABLE
+    return None
+
+
+class CacheAwareStaticFiles(StaticFiles):
+    """The HXI bundle's ``StaticFiles``: ``hxi_cache_policy`` sets ``Cache-Control`` on a served file.
+
+    The policy goes on a 200 (a whole file, or a range that Starlette sends as 206) and on a 304 (a
+    conditional request whose ETag matches). A redirect and the ``html=True`` 404 page carry none; a
+    missing file without a 404 page raises before any response exists. The May 12-13 stale-bundle
+    incident (BF-279, BF-281, AD-738) is the case study: see ``DECISIONS.md``.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        policy = hxi_cache_policy(path)
+        if policy is not None and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = policy
+        return response
+
+
+def create_app(runtime: Any, *, ui_dist: Path | None = None) -> FastAPI:
+    """Build the FastAPI application wired to *runtime*.
+
+    *ui_dist* is the built HXI bundle to serve at ``/``; None means ``HXI_DIST_DIR``.
+    """
 
     event_hub = WSEventStreamHub(runtime)
     event_listener = event_hub.ingress
@@ -371,7 +426,7 @@ def create_app(runtime: Any) -> FastAPI:
     # Static file serving for HXI frontend (AD-260)
     # ------------------------------------------------------------------
 
-    _ui_dist = Path(__file__).resolve().parent.parent.parent / "ui" / "dist"
+    _ui_dist = HXI_DIST_DIR if ui_dist is None else ui_dist
 
     # BF-305: serve operator-pulled browser-side ML model artifacts under
     # ``/data/<class>/...`` so the UI can fetch Silero VAD + whisper.cpp WASM +
@@ -387,8 +442,6 @@ def create_app(runtime: Any) -> FastAPI:
     except Exception:
         _data_dir = None
     if _data_dir is not None:
-        from fastapi.staticfiles import StaticFiles
-
         _data_dir = Path(_data_dir)
         for _model_subdir in ("silero-vad", "whisper"):
             _model_path = _data_dir / _model_subdir
@@ -405,43 +458,7 @@ def create_app(runtime: Any) -> FastAPI:
             )
 
     if _ui_dist.is_dir():
-        from fastapi.staticfiles import StaticFiles
-        from starlette.types import Scope
-
-        class _CacheAwareStaticFiles(StaticFiles):
-            """BF-281 (2026-05-13): emit ``Cache-Control`` headers so browsers
-            don't serve a stale ``index.html`` from cache after the Vite bundle
-            hash rotates.
-
-            - ``index.html`` (and any ``/`` request that resolves to it) →
-              ``no-cache`` so the browser revalidates each load and picks up
-              the latest bundle filename.
-            - Hashed asset files under ``assets/`` (``index-<hash>.js`` /
-              ``index-<hash>.css``) → ``immutable, max-age=31536000`` because
-              the hash changes whenever the content changes, so the cache is
-              safe to keep forever.
-            - Everything else → default StaticFiles behavior.
-
-            The May-12 → May-13 stale-bundle incident (BF-279 + AD-738 silent
-            voice fallback) is the canonical case study — see
-            ``DECISIONS.md`` AD-738 / BF-281 entries.
-            """
-
-            async def get_response(self, path: str, scope: Scope):  # type: ignore[override]
-                response = await super().get_response(path, scope)
-                _path_lower = path.lower()
-                if _path_lower in ("", "/", "index.html"):
-                    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-                elif _path_lower.startswith("assets/") and (
-                    _path_lower.endswith(".js")
-                    or _path_lower.endswith(".css")
-                    or _path_lower.endswith(".woff")
-                    or _path_lower.endswith(".woff2")
-                ):
-                    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-                return response
-
-        app.mount("/", _CacheAwareStaticFiles(directory=str(_ui_dist), html=True), name="hxi")
+        app.mount("/", CacheAwareStaticFiles(directory=str(_ui_dist), html=True), name="hxi")
     else:
         from fastapi.responses import HTMLResponse
 

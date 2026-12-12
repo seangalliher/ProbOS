@@ -27,13 +27,14 @@ TIER_ELEVATED: Final = "elevated"
 TIER_CRITICAL: Final = "critical"
 
 #: Routine: each reads and stays on the ship. The ten tools agent work called directly before
-#: AD-1356 S2, three code readers, and read_record (BF-1015 S1: one Ship's Records entry, through
-#: ``RecordsStore.read_entry``, confined by the store and not by the read policy).
+#: AD-1356 S2, three code readers, read_record (BF-1015 S1: one Ship's Records entry, through
+#: ``RecordsStore.read_entry``, confined by the store and not by the read policy) and drill_query
+#: (AD-628i S3: the drill calendar as this run holds it in memory).
 ROUTINE_TOOL_IDS: Final[frozenset[str]] = frozenset({
     "event_log_query", "oracle_query", "self_query", "search_capabilities", "use_skill",
     "work_item_status", "read_owned_steps", "recall_artifact", "message_receipts", "load_tools",
     "codebase_query", "codebase_read_source", "read_file",
-    "read_record",
+    "read_record", "drill_query",
 })
 #: The routine tools that read a path through the operator's read policy (``security.file_access.resolve_for_runtime``).
 #: With ``security_infra.read_roots`` unset that policy reaches outside the runtime's data directory and config

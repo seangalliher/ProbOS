@@ -14,12 +14,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from probos.cognitive.output_grounding import shown_hex_runs, ungrounded_ids
 from probos.events import EventType
 
 logger = logging.getLogger(__name__)
 
-# Reuse BF-204 hex-ID regex (evaluate.py:321)
-_HEX_ID_RE = re.compile(r'\b[0-9a-f]{6,}\b', re.IGNORECASE)
+#: BF-1021 (#1954): the author id the Captain posts under (``routers/wardroom.py`` ``_CAPTAIN_AUTHOR_ID``). Posts under it pass unscanned.
+_CAPTAIN_AUTHOR_ID = "captain"
 # Phantom thread references
 _PHANTOM_THREAD_RE = re.compile(
     r'thread\s+(?:[a-f0-9-]{6,}|#\d+)', re.IGNORECASE,
@@ -114,7 +115,8 @@ class ContentFirewall:
     ) -> ScanResult:
         """Synchronous deterministic content scan.  Zero LLM calls.
 
-        High-trust agents pass through unscanned.
+        Posts under the Captain's author id (``captain``) and posts by authors at or above
+        ``scan_trust_threshold`` pass unscanned (BF-1021).
         """
         if not body or not body.strip():
             return ScanResult(
@@ -131,8 +133,9 @@ class ContentFirewall:
                 "AD-529: Trust lookup failed for %s, using default", author_id[:8],
             )
 
-        # High-trust agents pass unscanned
-        if trust >= self._config.scan_trust_threshold:
+        # The Captain's posts, and posts by authors at or above scan_trust_threshold, pass unscanned (BF-1021).
+        # The author id "captain" has no trust record, so get_score gives it the prior for an unknown id.
+        if author_id == _CAPTAIN_AUTHOR_ID or trust >= self._config.scan_trust_threshold:
             return ScanResult(
                 flagged=False, reasons=[], severity="none", trust_score=trust,
             )
@@ -239,14 +242,15 @@ class ContentFirewall:
     # ------------------------------------------------------------------
 
     def _check_hex_ids(self, body: str, thread_context: str) -> list[str]:
-        """Check 1: Ungrounded hex IDs (reuse BF-204 pattern)."""
-        hex_ids = _HEX_ID_RE.findall(body.lower())
-        if len(hex_ids) < self._config.hex_id_threshold:
-            return []
+        """Check 1: ids the body cites that the thread context does not hold (BF-1021).
 
-        context_lower = thread_context.lower()
-        ungrounded = [h for h in hex_ids if h not in context_lower]
-
+        An id is what BF-922's output gate counts (``output_grounding.cited_ids``): a whole word of six or
+        more hex characters with at least one letter a-f, counted once however often the body repeats it.
+        A decimal number (an EventLog row id, a count, a timestamp) is not an id. An id is grounded when it
+        occurs in a run of six or more hex characters in ``thread_context`` (``shown_hex_runs``). Flagged
+        when ``hex_id_threshold`` or more distinct ids are not grounded.
+        """
+        ungrounded = ungrounded_ids(body, shown_hex_runs(thread_context))
         if len(ungrounded) >= self._config.hex_id_threshold:
             return ["ungrounded_hex_ids"]
         return []

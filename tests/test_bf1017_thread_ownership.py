@@ -33,15 +33,16 @@ UPDATE_FROM_040 = " [update: similarity was 0.40 at the last raise]"
 
 
 class _WardRoom:
-    """The Ward Room calls the router makes, in memory; a test switches failures on."""
+    """The Ward Room calls the router makes, in memory; a test switches failures on.
+
+    ``create_thread`` and ``create_post`` raise before they store, as the real ones do: a real one returns once its
+    commit completed (#1969, #2089), which ``tests/test_issue1969_ward_room_write_receipt.py`` checks.
+    """
 
     def __init__(self) -> None:
         self.threads: dict[str, dict[str, Any]] = {}
         self.posts: list[dict[str, Any]] = []
-        self.post_error: Exception | None = None  # create_post raises it
-        self.post_stores_first = False  # create_post stores the post before it raises post_error
-        self.count_error: Exception | None = None  # count_posts_by_author raises it
-        self.thread_error: Exception | None = None  # create_thread stores the thread, then raises it
+        self.post_error: Exception | None = None  # create_post raises it before it stores the post
         self.thread_entered: asyncio.Event | None = None
         self.thread_gate: asyncio.Event | None = None
 
@@ -58,17 +59,7 @@ class _WardRoom:
             await self.thread_gate.wait()
         thread_id = f"thread-{len(self.threads) + 1}"
         self.threads[thread_id] = {**kwargs, "id": thread_id, "locked": False, "created_at": time.time()}
-        if self.thread_error is not None:
-            raise self.thread_error
         return SimpleNamespace(id=thread_id)
-
-    async def list_threads(self, channel_id: str) -> list[Any]:
-        return [SimpleNamespace(**t) for t in self.threads.values() if t["channel_id"] == channel_id]
-
-    async def count_posts_by_author(self, thread_id: str, author_id: str) -> int:
-        if self.count_error is not None:
-            raise self.count_error
-        return sum(1 for p in self.posts if p["thread_id"] == thread_id and p["author_id"] == author_id)
 
     async def create_post(
         self, thread_id: str, author_id: str, body: str, parent_id: str | None = None, author_callsign: str = ""
@@ -78,7 +69,7 @@ class _WardRoom:
             raise ValueError(f"Thread {thread_id} not found")
         if thread["locked"]:
             raise ValueError("Thread is locked")
-        if self.post_error is not None and not self.post_stores_first:
+        if self.post_error is not None:
             raise self.post_error
         self.posts.append(
             {
@@ -89,8 +80,6 @@ class _WardRoom:
                 "parent_id": parent_id,
             }
         )
-        if self.post_error is not None:
-            raise self.post_error
         return SimpleNamespace(id=f"post-{len(self.posts)}")
 
 
@@ -226,53 +215,16 @@ async def test_router_a_thread_that_refuses_the_update_gives_way_to_a_new_thread
     assert (len(notified), len(event_log.rows)) == (2, 2)
 
 
-@pytest.mark.parametrize(
-    "error",
-    [RuntimeError("the post-created listener failed"), ValueError("a check after the commit failed")],
-    ids=["runtime_error", "value_error"],
-)
-async def test_router_an_update_stored_before_its_post_raised_counts_as_posted(
-    error: Exception, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_router_an_update_that_fails_posts_nothing() -> None:
     ward_room = _WardRoom()
     router, event_log, notified = _router(ward_room)
     first = await router.post_bridge_alert(_alert())
-    ward_room.post_error, ward_room.post_stores_first = error, True
-    caplog.set_level(logging.WARNING, logger="probos.ward_room_router")
-
-    assert await router.post_bridge_alert(_alert(first, "the update")) == first
-
-    assert ([p["body"] for p in ward_room.posts], list(ward_room.threads)) == (["the update"], [first])
-    assert (len(notified), len(event_log.rows)) == (2, 2)
-    assert any(
-        r.name == "probos.ward_room_router" and "create_post raised after its commit" in r.getMessage()
-        for r in caplog.records
-    )
-
-
-@pytest.mark.parametrize("failure", ["post", "count"])
-async def test_router_an_update_that_fails_posts_nothing(failure: str) -> None:
-    ward_room = _WardRoom()
-    router, event_log, notified = _router(ward_room)
-    first = await router.post_bridge_alert(_alert())
-    if failure == "post":
-        ward_room.post_error = RuntimeError("database is locked")
-    else:
-        ward_room.count_error = RuntimeError("database is locked")
+    ward_room.post_error = RuntimeError("database is locked")
 
     assert await router.post_bridge_alert(_alert(first, "the update")) is None
     assert await router.deliver_bridge_alert(_alert(first, "the update")) is False
 
     assert (ward_room.posts, list(ward_room.threads)) == ([], [first])
-    assert (len(notified), len(event_log.rows)) == (1, 1)
-
-
-async def test_router_a_thread_stored_before_create_thread_raised_returns_its_id() -> None:
-    ward_room = _WardRoom()
-    ward_room.thread_error = RuntimeError("the thread-created listener failed")
-    router, event_log, notified = _router(ward_room)
-
-    assert await router.post_bridge_alert(_alert()) == "thread-1"
     assert (len(notified), len(event_log.rows)) == (1, 1)
 
 

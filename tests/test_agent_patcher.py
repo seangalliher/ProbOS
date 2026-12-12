@@ -9,6 +9,7 @@ import pytest
 
 from probos.cognitive.agent_patcher import AgentPatcher, PatchResult, CorrectionResult
 from probos.cognitive.correction_detector import CorrectionSignal
+from probos.types import LLMResponse
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +54,8 @@ class _FakeLLM:
 
     async def complete(self, request, **_kwargs):
         self.calls.append(request)
-        return self._response
+        # BF-1036: the client returns an LLMResponse; a bare str hid the patcher's misread.
+        return LLMResponse(content=self._response)
 
 
 class _FakeValidator:
@@ -62,6 +64,15 @@ class _FakeValidator:
         self._errors = errors or []
 
     def validate(self, source: str):
+        return self._errors
+
+
+class _FakeSkillValidator:
+    """Mock SkillValidator (BF-1036): a skill patch is checked with (source, intent_name)."""
+    def __init__(self, errors=None):
+        self._errors = errors or []
+
+    def validate(self, source: str, intent_name: str):
         return self._errors
 
 
@@ -207,6 +218,7 @@ class TestAgentPatcher:
             llm_client=_FakeLLM(skill_code),
             code_validator=_FakeValidator(),
             sandbox=_FakeSandbox(),
+            skill_validator=_FakeSkillValidator(),
         )
         record = _FakeRecord(strategy="skill", source_code="async def handle_test_intent(p): pass")
         result = await patcher.patch(record, _signal(), "original request")

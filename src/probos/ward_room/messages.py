@@ -162,8 +162,13 @@ class MessageStore:
     async def create_post(
         self, thread_id: str, author_id: str, body: str,
         parent_id: str | None = None, author_callsign: str = "",
+        *, grounding: str = "",
     ) -> WardRoomPost:
-        """Reply to thread or nested reply to post."""
+        """Reply to thread or nested reply to post, and return the post once its commit completed.
+
+        #2089 A2: the steps after the commit (``_after_post_commit``) log and degrade an ``Exception``, so a return
+        means the post is stored and an ``Exception`` means the commit did not complete. A cancellation propagates.
+        """
         if not self._db:
             raise ValueError("Ward Room not initialized")
 
@@ -203,9 +208,23 @@ class MessageStore:
                     _thread_ctx = " ".join(r[0] for r in _ctx_rows if r[0])
             except Exception:
                 pass  # Degrade gracefully — scan without context
-            _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body, thread_context=_thread_ctx,
-            )
+            # BF-1020 S2: ``grounding`` holds the ids the author's own found lookups returned (``LookupGrounding``);
+            # it is "" for an author who looked nothing up, and the context is then the bodies alone.
+            _fw_ctx = " ".join(part for part in (_thread_ctx, grounding) if part)
+            _scan = self._content_firewall.scan_post(author_id=author_id, body=body, thread_context=_fw_ctx)
+            if _scan.flagged:
+                # BF-1020 S3 (#1931): a recalled memory names the author's own post or thread by its id. The ids of
+                # the author's own records the body names are added (whether or not the context holds them as bare
+                # ids: the phantom check needs ``thread <id>``) and the body is scanned again; the label and
+                # record_flag below see only the last scan. Imported at use, as this module imports cut_notice.
+                from probos.ward_room.lookup import own_record_grounding
+
+                _own = await own_record_grounding(self._db, author_id, body)
+                if _own:
+                    _scan = self._content_firewall.scan_post(
+                        author_id=author_id, body=body,
+                        thread_context=" ".join(part for part in (_fw_ctx, _own) if part),
+                    )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"
                 self._content_firewall.record_flag(author_id, _scan)
@@ -242,7 +261,20 @@ class MessageStore:
             (author_id,),
         )
         await self._db.commit()
+        try:
+            await self._after_post_commit(post, thread_channel_id, peer_matches)
+        except Exception:  # #2089 A2: log and degrade; the post is stored, and a raise would report it not posted
+            logger.warning("Ward Room post %s is stored; a step after its commit failed", post.id, exc_info=True)
+        return post
 
+    async def _after_post_commit(
+        self, post: WardRoomPost, thread_channel_id: str, peer_matches: list[dict[str, Any]],
+    ) -> None:
+        """The steps of ``create_post`` after its commit, in order: the post-created event, the mention TaskEvents,
+        the peer-repetition event, the cascade and echo checks, the two episodes and the Hebbian links. A step that
+        raises ends the rest; ``create_post`` logs it."""
+        thread_id, author_id, parent_id = post.thread_id, post.author_id, post.parent_id
+        author_callsign, body = post.author_callsign, post.body
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_POST_CREATED, {
             "post_id": post.id,
@@ -251,6 +283,7 @@ class MessageStore:
             "parent_id": parent_id,
             "author_callsign": author_callsign,
             "mentions": extract_mentions(body),
+            "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the post is made; "" outside one
         })
 
         # AD-654d: Emit mention TaskEvent for each @mentioned agent
@@ -342,6 +375,11 @@ class MessageStore:
                         channel_name = row[1] or ""
                 except Exception:
                     logger.debug("Thread title lookup failed", exc_info=True)
+                # BF-1020 S3 (#1931): the reply's whole length and how many of its characters user_input keeps
+                # (body[:500]); imported at use, as ward_room_router.py imports cut_notice.
+                from probos.ward_room.cut_notice import EPISODE_KEPT_CHARS, EPISODE_TEXT_CHARS, episode_text_counts
+
+                text_counts = episode_text_counts(body[:500], body)
                 episode = Episode(
                     user_input=f"[Ward Room reply] {channel_name} — {author_callsign or author_id}: {body[:500]}",
                     timestamp=time.time(),
@@ -353,6 +391,7 @@ class MessageStore:
                         "thread_title": thread_title,
                         "thread_id": thread_id,
                         "is_reply": True,
+                        **text_counts,  # BF-1020 S3 (#1931): wr_text_chars and wr_kept_chars
                     }],
                     reflection=f"{author_callsign or author_id} replied in thread '{thread_title[:60]}': {body[:300]}",
                     source="direct",
@@ -376,7 +415,13 @@ class MessageStore:
                 )
                 from probos.cognitive.episodic import EpisodicMemory
                 if EpisodicMemory.should_store(episode):
-                    await self._episodic_memory.store(episode)
+                    stored = await self._episodic_memory.store(episode)
+                    if text_counts[EPISODE_TEXT_CHARS] > text_counts[EPISODE_KEPT_CHARS]:
+                        # BF-1020 S3 (#1931): live evidence that a long reply's episode records its counts
+                        logger.info(
+                            "BF-1020 S3: reply episode for post %s keeps %d of the post's %d characters (store: %s)",
+                            post.id[:8], text_counts[EPISODE_KEPT_CHARS], text_counts[EPISODE_TEXT_CHARS], stored,
+                        )
             except Exception:
                 logger.debug("Failed to store reply episode", exc_info=True)
 
@@ -470,7 +515,6 @@ class MessageStore:
                                 })
             except Exception:
                 logger.debug("Failed to record Hebbian social interaction", exc_info=True)
-        return post
 
     async def get_post(self, post_id: str) -> dict[str, Any] | None:
         """Return a single post by ID, or None if not found. AD-426."""
@@ -867,6 +911,13 @@ class MessageStore:
         BF-164: When exchange_limit > 0, exclude threads where this agent
         already has >= exchange_limit posts — those threads are capped by
         AD-614 and the agent can never respond, so they aren't actionable.
+
+        BF-1048 (#2119): ``author_id`` and ``author_callsign`` are the
+        thread's author; ``last_author_id`` and ``last_author_callsign`` are
+        the unread post's: the thread's last post that is not a System notice
+        (author_id 'system'), or the thread when it has no such post. That is
+        the author the WHERE clause tests, so a System notice neither makes a
+        thread unread nor names its author.
         """
         if not self._db:
             return []
@@ -884,7 +935,11 @@ class MessageStore:
         params.append(limit)
         async with self._db.execute(
             "SELECT t.id, t.channel_id, t.author_id, t.author_callsign, "
-            "       t.title, t.body, t.created_at "
+            "       t.title, t.body, t.created_at, lp.id, "
+            # BF-1048 (#2119): the unread post's author, the one the WHERE clause below tests. posts.author_id and
+            # posts.author_callsign are NOT NULL, so each falls back to the thread only when the last-post join below
+            # takes no post (the thread has none, or only deleted posts and System notices).
+            "       COALESCE(lp.author_id, t.author_id), COALESCE(lp.author_callsign, t.author_callsign) "
             "FROM threads t "
             "JOIN channels c ON c.id = t.channel_id "
             # The thread's last post: greatest created_at, and among equal
@@ -896,6 +951,10 @@ class MessageStore:
             "LEFT JOIN posts lp ON lp.rowid = ("
             "    SELECT p3.rowid FROM posts p3"
             "    WHERE p3.thread_id = t.id AND p3.deleted = 0"
+            # BF-1048 (#2119): a System notice (author_id 'system', as the router's BF-200 cap and AD-1343 stop notices
+            # and AD-1347's work posts are) is not a turn of the conversation. It does not make the thread unread or
+            # name the notice's author; the WHERE clause, the ORDER BY, last_post_id and both author columns follow this.
+            "      AND p3.author_id != 'system'"
             "    ORDER BY p3.created_at DESC, p3.rowid DESC LIMIT 1"
             ") "
             "WHERE c.channel_type = 'dm' "
@@ -917,5 +976,11 @@ class MessageStore:
                     "title": row[4],
                     "body": row[5],
                     "created_at": row[6],
+                    # AD-1393 S1b (#1973): the unread post (the thread's last, BF-1048: not a System notice), "" when the
+                    # thread has no such post
+                    "last_post_id": row[7] or "",
+                    # BF-1048 (#2119): who wrote that post (the thread's author when it has none)
+                    "last_author_id": row[8],
+                    "last_author_callsign": row[9],
                 })
             return results

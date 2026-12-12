@@ -31,6 +31,12 @@ tier a tick can skip:
 
 Pruning ``backup_root`` is unconditional and deliberately NOT a config
 field: a typo must not be able to re-arm recursive self-inclusion.
+
+**Only databases are backed up** (#2089 D3, an accepted limit). Discovery
+finds ``*.db`` files, so a JSON state file in the data directory, such as
+``bridge_alert_state.json`` (BF-1017 S4) or ``image_budget.json``
+(AD-730-2-1), is in no snapshot. A data directory restored without such a
+file starts its owner from the state of a first boot.
 """
 
 from __future__ import annotations

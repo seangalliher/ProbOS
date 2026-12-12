@@ -1,6 +1,6 @@
 """AD-1198 (#1135): one ProbOS node as a real process, for the two-node cluster gate.
 
-Run as a script by ``tests/fixtures/federation_cluster.py`` (the parent harness), never imported by a test::
+Run as a script by ``tests/fixtures/federation_cluster.py`` (the parent harness)::
 
     python -X utf8 -u federation_cluster_node.py <config.yaml> <data_dir> <control_port> <name> [<api_port>]
 
@@ -24,7 +24,8 @@ with uvicorn on 127.0.0.1 before ``ready`` and stops it before the runtime. Afte
 faulthandler watchdog dumps every stack into the run log and exits 1 if anything keeps the interpreter alive
 (the #1455 convention): a clean exit is 0.
 
-Import-safe: everything runs only when this file is run as a script.
+Import-safe: everything runs only when this file is run as a script. ``tests/test_ad1198_cluster_harness_seams.py``
+imports ``InboundMarks`` and ``_answer`` to check them with no node running (#1876 G5).
 """
 
 from __future__ import annotations
@@ -58,8 +59,74 @@ async def _key_fields(binding: Any) -> dict[str, Any]:
     }
 
 
-async def _answer(command: dict[str, Any], runtime: Any) -> tuple[str, dict[str, Any]]:
-    """The event that answers one op."""
+def _kind(message: Any) -> str:
+    """A message's ``type`` when it is a ``str``, else ``"?"``."""
+    kind = getattr(message, "type", None)
+    return kind if type(kind) is str else "?"
+
+
+class InboundMarks:
+    """#1876 G5: what this node read from its federation ROUTER and what it is dispatching, for ``ClusterHarness.explain``.
+
+    ``install`` wraps, in this process only, two seams an inbound message crosses before the envelope guard:
+    ``_deserialize``, which the ZeroMQ receive loop calls once for each frame its ROUTER delivered (``frames`` counts
+    it before it is parsed, ``read`` counts the parsed ones by ``type``), and the signed seam's ``_on_inbound``, which
+    that loop awaits for every message other than an ``intent_response`` before it reads the next frame
+    (``dispatching`` holds each call from entry to return, with its ``type``). Nothing is logged, sent or locked: the
+    wrappers run on the node's event loop thread, as the status op that reads them does.
+    """
+
+    def __init__(self) -> None:
+        self.frames = 0
+        self.read: dict[str, int] = {}
+        self.last_read: float | None = None
+        self._dispatching: dict[int, tuple[str, float]] = {}
+        self._calls = 0
+
+    def install(self, transport_cls: Any, signed_cls: Any) -> bool:
+        """Wrap ``transport_cls._deserialize`` and ``signed_cls._on_inbound``, before the bridge starts (it binds
+        ``_on_inbound`` then); ``False``, wrapping nothing, when either is missing."""
+        deserialize = getattr(transport_cls, "_deserialize", None)
+        on_inbound = getattr(signed_cls, "_on_inbound", None)
+        if not callable(deserialize) or not callable(on_inbound):
+            return False
+        marks = self
+
+        def counted(transport: Any, data: bytes) -> Any:
+            marks.frames += 1  # before the parse, which may raise
+            marks.last_read = time.monotonic()
+            message = deserialize(transport, data)
+            kind = _kind(message)
+            marks.read[kind] = marks.read.get(kind, 0) + 1
+            return message
+
+        async def dispatched(transport: Any, message: Any) -> None:
+            marks._calls += 1
+            call = marks._calls
+            marks._dispatching[call] = (_kind(message), time.monotonic())
+            try:
+                await on_inbound(transport, message)
+            finally:
+                del marks._dispatching[call]
+
+        transport_cls._deserialize = counted
+        signed_cls._on_inbound = dispatched
+        return True
+
+    def snapshot(self) -> dict[str, Any]:
+        """The marks as JSON: ``frames``, ``read``, ``last_read_s`` (seconds since the last frame, or ``None``) and
+        ``dispatching`` (``[type, seconds]`` per call in progress)."""
+        now = time.monotonic()
+        return {
+            "frames": self.frames,
+            "read": dict(self.read),
+            "last_read_s": None if self.last_read is None else round(now - self.last_read, 2),
+            "dispatching": [[kind, round(now - began, 2)] for kind, began in self._dispatching.values()],
+        }
+
+
+async def _answer(command: dict[str, Any], runtime: Any, inbound: InboundMarks | None) -> tuple[str, dict[str, Any]]:
+    """The event that answers one op; ``inbound`` is this node's installed ``InboundMarks``, if any (#1876 G5)."""
     from probos.types import IntentMessage
 
     bridge = runtime.federation_bridge
@@ -96,7 +163,10 @@ async def _answer(command: dict[str, Any], runtime: Any) -> tuple[str, dict[str,
         }
     if op == "status":
         federation = None if bridge is None else bridge.federation_status()
-        return "status", {"federation": federation, **await _key_fields(binding)}
+        return "status", {
+            "federation": federation, "inbound": None if inbound is None else inbound.snapshot(),
+            **await _key_fields(binding),
+        }
     if op == "rotate":
         await binding.rotate()
         return "rotated", await _key_fields(binding)
@@ -193,8 +263,12 @@ async def main(config_path: str, data_dir: str, control_port: int, name: str, ap
     import probos
     from probos.cognitive.llm_client import MockLLMClient
     from probos.config import load_config
+    from probos.federation.signed_transport import SignedFederationTransport
+    from probos.federation.transport import FederationTransport
     from probos.runtime import ProbOSRuntime
 
+    marks = InboundMarks()  # #1876 G5: before the runtime exists, so the bridge's start binds the wrapped seam
+    inbound = marks if marks.install(FederationTransport, SignedFederationTransport) else None
     began = time.monotonic()
     runtime = ProbOSRuntime(config=load_config(Path(config_path)), data_dir=Path(data_dir), llm_client=MockLLMClient())
     try:
@@ -224,7 +298,7 @@ async def main(config_path: str, data_dir: str, control_port: int, name: str, ap
             if command.get("op") == "stop":
                 break
             try:
-                kind, data = await _answer(command, runtime)
+                kind, data = await _answer(command, runtime, inbound)
             except Exception as error:  # noqa: BLE001 -- the parent reads the error event and fails its wait
                 kind, data = "error", {"message": f"{command.get('op')}: {type(error).__name__}: {error}"}
             await emit(kind, **data)

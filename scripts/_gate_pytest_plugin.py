@@ -8,7 +8,7 @@ import math
 import os
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 import pytest
@@ -333,6 +333,51 @@ def _write_census(exitstatus: int) -> None:
             temporary.unlink(missing_ok=True)
     except Exception:
         return
+
+
+# AD-1391 S3b-R2 (#1968): the targets of a selected gate. pytest 9 collects the parent directory of each file named as
+# an argument again, outside its collection cache (Session.collect in _pytest/main.py), so a selected run that named
+# its files as arguments paid a pass over tests/ (about 2,000 entries) per file in every worker. A selected run now
+# passes tests/ and names its targets file in PROBOS_GATE_TARGETS_PATH; the wrapper sets the variable for that run's
+# pytest only, and each xdist worker inherits it as it inherits PROBOS_GATE_COLLECTION_DIR. pytest_configure reads
+# the file once per process. pytest_ignore_collect runs first (tryfirst) and ignores every path that is neither a
+# listed file nor a directory holding one; for those it returns None, so pytest's own rules (collect_ignore_glob,
+# python_files) still decide them. Without the variable both hooks change nothing. A file that cannot be read, or
+# that lists no file, stops the session with a usage error (exit 4): the wrapper wrote it before the run, and
+# collecting the whole suite is not the selected run it planned. The wrapper's proof refuses a selected run whose
+# collected files are not the targets, so a hook that ignored nothing cannot pass as a selected run.
+_TARGETS_ENV = "PROBOS_GATE_TARGETS_PATH"
+_TARGET_FILES: frozenset[Path] | None = None
+_TARGET_DIRS: frozenset[Path] = frozenset()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Read a selected gate's targets file, or forget any earlier one when the variable is unset."""
+    global _TARGET_FILES, _TARGET_DIRS
+    _TARGET_FILES, _TARGET_DIRS = None, frozenset()
+    source = os.environ.get(_TARGETS_ENV)
+    if not source:
+        return
+    try:
+        text = Path(source).read_text(encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise pytest.UsageError(f"{_TARGETS_ENV} names an unreadable targets file: {source}: {exc}") from exc
+    names = sorted({line.strip() for line in text.splitlines() if line.strip()})
+    if not names:
+        raise pytest.UsageError(f"{_TARGETS_ENV} names a targets file that lists no test file: {source}")
+    root = config.rootpath
+    _TARGET_FILES = frozenset(root / name for name in names)
+    _TARGET_DIRS = frozenset(root / parent for name in names for parent in PurePosixPath(name).parents)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_ignore_collect(collection_path: Path) -> bool | None:
+    """Ignore a path a selected gate's targets do not need; decide nothing outside a selected gate."""
+    if _TARGET_FILES is None:
+        return None
+    if collection_path in _TARGET_FILES or collection_path in _TARGET_DIRS:
+        return None
+    return True
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:

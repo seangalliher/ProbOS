@@ -34,6 +34,37 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: BF-1020 S4 (#1931): the notification thread context shows this many of a thread's latest replies.
+_CONTEXT_REPLIES = 5
+
+
+def _reply_time(post: Any) -> float:
+    """BF-1020 S4: a reply's ``created_at`` when it is an int or a float (a bool is neither), else 0.0."""
+    value = post.get("created_at") if isinstance(post, dict) else getattr(post, "created_at", None)
+    return float(value) if type(value) in (int, float) else 0.0
+
+
+def _replies_in_order(posts: object) -> list[Any]:
+    """BF-1020 S4 (#1931): every reply in ``get_thread``'s post tree, oldest first.
+
+    ``get_thread`` lists a reply made to a post under that post's ``children``, not at the top level, so the top
+    level alone leaves such replies out (the HXI's reply button sends a ``parent_id``). The walk takes each
+    top-level post and then its children, depth first; a stable sort by ``_reply_time`` then puts the replies in
+    the order they were written, and replies with the same time keep the walk's order. A ``posts`` value that is
+    not a list or tuple holds no replies, and a ``children`` value that is not one adds none.
+    """
+    if not isinstance(posts, (list, tuple)):
+        return []
+    walked: list[Any] = []
+    stack = list(reversed(posts))
+    while stack:
+        post = stack.pop()
+        walked.append(post)
+        children = post.get("children") if isinstance(post, dict) else getattr(post, "children", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(reversed(children))
+    return sorted(walked, key=_reply_time)
+
 
 class WardRoomRouter:
     """Routes Ward Room events to crew agents via intents."""
@@ -545,8 +576,23 @@ class WardRoomRouter:
                 title = title or (thread_obj.get("title", "") if isinstance(thread_obj, dict) else getattr(thread_obj, "title", ""))
                 body = thread_obj.get("body", "") if isinstance(thread_obj, dict) else getattr(thread_obj, "body", "")
                 thread_context = f"Thread: {title}\n{body}"
-                # Include recent posts (last 5) for context
-                recent_posts = posts[-5:] if len(posts) > 5 else posts
+                # BF-1020 S4 (#1931): every reply, a reply made to a post included, oldest first. The last
+                # _CONTEXT_REPLIES are shown, after one line that counts the replies before them.
+                from probos.ward_room.cut_notice import earlier_replies_notice  # at use, as cognitive_agent.py imports it
+
+                replies = _replies_in_order(posts)
+                recent_posts = replies[-_CONTEXT_REPLIES:]
+                stored = thread_detail.get("total_post_count")
+                total = stored if type(stored) is int and stored >= len(replies) else len(replies)
+                notice = earlier_replies_notice(len(recent_posts), total)
+                if notice:
+                    thread_context += "\n" + notice
+                    # Logged while the context is built, before BF-201's cap and the recipient checks: it says what
+                    # the context holds, not that anyone received it.
+                    logger.info(
+                        "BF-1020 S4: notification context for thread %s prepared with the last %d of %d replies",
+                        thread_id[:8], len(recent_posts), total,
+                    )
                 for p in recent_posts:
                     p_id = p.get("id", "") if isinstance(p, dict) else getattr(p, "id", "")
                     p_callsign = p.get("author_callsign", "") if isinstance(p, dict) else getattr(p, "author_callsign", "")
@@ -638,6 +684,10 @@ class WardRoomRouter:
         # Phase 1: Pre-filter eligible agents and build intents
         # ---------------------------------------------------------------
         eligible: list[tuple[str, IntentMessage]] = []
+        # AD-1393 S1b (#1973): the post that set this routing off, carried to each notice as ``trigger_post_id`` ("" for
+        # a new thread, whose id is the trigger). Not as ``post_id``: the agent's reply reads that key as the post it
+        # nests under (ward_room_pipeline.py), and nesting does not change here.
+        trigger_post_id = data.get("post_id") or ""
 
         for agent_id in target_agent_ids:
             # BF-156/157: @mentioned agents and DM recipients bypass cooldown/caps.
@@ -711,6 +761,7 @@ class WardRoomRouter:
                     "was_mentioned": agent_id in mentioned_agent_ids,
                     "is_captain": is_captain,  # AD-654b: For Priority.classify()
                     "is_dm_channel": getattr(channel, 'channel_type', '') == "dm",
+                    "trigger_post_id": trigger_post_id,  # AD-1393 S1b (#1973)
                 },
                 context=thread_context,
                 target_agent_id=agent_id,
@@ -1214,19 +1265,20 @@ class WardRoomRouter:
 
         BF-1009: None when the alert is not counted as posted (no Ward Room, no suitable channel, a failed post).
         A failed Captain notification or audit row after the post is logged and leaves the return value as it was.
-        A channel lookup that raises propagates. ``create_thread`` commits before its event and checks, so one that
-        raises is looked up (``_bridge_alert_thread_stored``), and a thread the lookup finds counts as posted.
+        A channel lookup that raises propagates. #1969 F1: ``ThreadManager.create_thread`` returns once its commit
+        completed, whatever its steps after the commit do, so a return counts as posted and an ``Exception`` counts
+        as not posted. A statement or commit of the store that raises after its INSERT can leave the thread pending on
+        the Ward Room's shared connection, where a later commit stores it; a retry of the alert then posts it a second
+        time (BF-1009's rule: an outcome that is not known is reported as not posted).
         "Raises" and "failed" mean an ``Exception`` here; the handlers catch no ``CancelledError``.
 
         BF-1017 S3 (#1909): an alert with a ``thread_id`` is an update, and ``_post_bridge_alert_update`` is called
         with that id. When the thread refuses the post, ``create_thread`` is called for the update, and its outcome
-        is returned as for a new alert. The id returned is the update's thread, the ``id`` that ``create_thread``
-        returned, or the thread that ``_bridge_alert_thread_stored`` found, which can be another advisory's. A
-        ``create_thread`` return without an ``id`` attribute, or with one that is not a non-empty string, is logged
-        at WARNING and counts as posted: the notification step and the audit row follow, and the empty string is
-        returned, which ``deliver_bridge_alert`` reports as True and which names no thread. An ``id`` read that
-        raises another error than ``AttributeError`` propagates (a recorded S3 limit; ``WardRoomThread.id`` is a
-        dataclass field, so only an injected Ward Room returns such an object).
+        is returned as for a new alert. The id returned is the update's thread or the ``id`` that ``create_thread``
+        returned. A ``create_thread`` return without an ``id`` attribute, with one that is not a non-empty string, or
+        whose ``id`` read raises an ``Exception`` (#2089 A7), is logged at WARNING and counts as posted: the
+        notification step and the audit row follow, and the empty string is returned, which ``deliver_bridge_alert``
+        reports as True and which names no thread.
         """
         from probos.bridge_alerts import AlertSeverity
 
@@ -1253,7 +1305,6 @@ class WardRoomRouter:
             if outcome == "posted":
                 thread_id = alert.thread_id
         if thread_id is None:
-            started = time.time()  # BF-1009: a thread this post stores is created at or after this instant
             try:
                 thread = await self._ward_room.create_thread(
                     channel_id=channel.id,
@@ -1263,18 +1314,17 @@ class WardRoomRouter:
                     author_callsign="Ship's Computer",
                     thread_mode="inform",
                 )
-            except Exception as e:
-                thread_id = await self._bridge_alert_thread_stored(channel.id, title, started)
-                if thread_id is None:
-                    logger.warning("Bridge alert WR post failed: %s", e)
-                    return None
-                logger.warning(  # BF-1009: its event or checks after the commit failed; the thread is posted
-                    "Bridge alert %s: the thread is stored, but create_thread raised after its commit: %s",
-                    alert.alert_type,
-                    e,
-                )
+            except Exception as e:  # #1969 F1: create_thread raises only when its commit did not complete
+                logger.warning("Bridge alert WR post failed: %s", e)
+                return None
             else:
-                thread_id = getattr(thread, "id", None)  # BF-1017 S3 r1: an injected Ward Room may return no thread
+                try:  # BF-1017 S3 r1 and #2089 A7: an injected Ward Room may return no thread, or an unreadable id
+                    thread_id = getattr(thread, "id", None)
+                except Exception:
+                    logger.debug(
+                        "Bridge alert %s: the created thread's id read raised", alert.alert_type, exc_info=True
+                    )
+                    thread_id = None
                 if not isinstance(thread_id, str) or not thread_id:
                     logger.warning(
                         "Bridge alert %s: create_thread returned no readable thread id; counted as posted",
@@ -1308,43 +1358,17 @@ class WardRoomRouter:
             logger.error("Bridge alert %s: posted, but its audit row was not written", alert.alert_type, exc_info=True)
         return thread_id
 
-    async def _bridge_alert_thread_stored(self, channel_id: str, title: str, since: float) -> str | None:
-        """BF-1009: the id of the first thread that matches a ``create_thread`` that raised, or None.
-
-        ``ThreadManager.create_thread`` commits, then emits its thread-created event and runs its checks without a
-        guard, so a raise there leaves the thread stored; reporting it refused would post the alert twice. A stored
-        thread is one in the channel by the Captain's id, with this title, created at or after ``since``; BF-1017 S3
-        takes the first such thread in the order ``list_threads`` returns (pinned first, then latest activity), and
-        None when no thread it returns matches. Every divergence advisory has one title, so the first match can be
-        another advisory's thread, whether or not this call stored one (a recorded S3 limit). An ``Exception`` from
-        the lookup is logged, and the method returns None, as for no match; ``post_bridge_alert`` then returns None.
-        """
-        try:
-            threads = await self._ward_room.list_threads(channel_id)
-        except Exception:  # BF-1009: log and degrade; not stored is the answer a caller can retry
-            logger.warning("Bridge alert: the thread of a failed post could not be looked up", exc_info=True)
-            return None
-        return next(
-            (t.id for t in threads if t.author_id == "captain" and t.title == title and t.created_at >= since), None
-        )
-
     async def _post_bridge_alert_update(self, thread_id: str, body: str) -> Literal["posted", "refused", "failed"]:
         """BF-1017 S3 (#1909): post an alert's update into its thread as the Ship's Computer.
 
-        ``MessageStore.create_post`` raises ``ValueError`` before its commit (no Ward Room, a missing or locked
-        thread, a restricted author), and its event and checks after the commit can raise too. The Captain's posts
-        in the thread are counted before the post and again after an ``Exception``: a higher count is "posted".
-        Otherwise a ``ValueError`` is "refused", and the caller calls ``create_thread``; another error is "failed",
-        as is a count that raises, and the caller returns None. A second count that raises leaves the post's outcome
-        unknown and returns "failed", as ``_bridge_alert_thread_stored`` returns None for a lookup that raises (a
-        recorded S3 limit: the producer then reports None also for a committed post, and a later update can post
-        into this thread again). "Raises" means an ``Exception`` here; the handlers catch no ``CancelledError``.
+        ``MessageStore.create_post`` checks its refusals before its INSERT and raises ``ValueError`` for them (no Ward
+        Room, a missing or locked thread, a restricted author), and returns once its commit completed (#2089 A2: its
+        steps after the commit log and degrade an ``Exception``). A return is "posted". A ``ValueError`` is "refused",
+        and the caller calls ``create_thread``; another ``Exception`` is "failed", and the caller returns None. A
+        statement or commit that raises after the INSERT can leave the post pending on the Ward Room's shared
+        connection, where a later commit stores it; "failed" is then the report for a post stored later. "Raises"
+        means an ``Exception`` here; the handlers catch no ``CancelledError``.
         """
-        try:
-            before = await self._ward_room.count_posts_by_author(thread_id, "captain")
-        except Exception:  # log and degrade: create_post is not called, and "failed" is returned
-            logger.warning("Bridge alert update: the posts of thread %s could not be counted", thread_id, exc_info=True)
-            return "failed"
         try:
             await self._ward_room.create_post(
                 thread_id=thread_id,
@@ -1352,22 +1376,10 @@ class WardRoomRouter:
                 body=body,
                 author_callsign="Ship's Computer",
             )
+        except ValueError as e:
+            logger.info("Bridge alert update: thread %s refused the post (%s); create_thread follows", thread_id, e)
+            return "refused"
         except Exception as e:
-            try:
-                stored = await self._ward_room.count_posts_by_author(thread_id, "captain") > before
-            except Exception:  # log and degrade: the outcome is unknown; "failed", as BF-1009's lookup returns None
-                logger.warning(
-                    "Bridge alert update: thread %s not counted after create_post raised; the post may be stored",
-                    thread_id,
-                    exc_info=True,
-                )
-                return "failed"
-            if stored:
-                logger.warning("Bridge alert update: the post is stored, but create_post raised after its commit: %s", e)
-                return "posted"
-            if isinstance(e, ValueError):
-                logger.info("Bridge alert update: thread %s refused the post (%s); create_thread follows", thread_id, e)
-                return "refused"
             logger.warning("Bridge alert update into thread %s failed: %s", thread_id, e)
             return "failed"
         return "posted"

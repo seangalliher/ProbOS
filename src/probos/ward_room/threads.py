@@ -395,6 +395,9 @@ class ThreadManager:
                     "author": row[1] or "unknown",
                     "title": row[2][:200],
                     "body": row[3][:500],
+                    # BF-1020 S1 (#1931): the whole lengths before the cuts above, for the cut notice.
+                    "title_chars": len(row[2]),
+                    "body_chars": len(row[3]),
                     "created_at": row[4],
                     "thread_mode": row[5],
                     "net_score": row[6],
@@ -414,6 +417,7 @@ class ThreadManager:
                     "type": "reply",
                     "author": row[1] or "unknown",
                     "body": row[2][:500],
+                    "body_chars": len(row[2]),  # BF-1020 S1 (#1931): the whole body's length, for the cut notice
                     "created_at": row[3],
                     "net_score": row[4],
                     "post_id": row[0],
@@ -432,8 +436,14 @@ class ThreadManager:
         author_callsign: str = "",
         thread_mode: str = "discuss",
         max_responders: int = 0,
+        *,
+        grounding: str = "",
     ) -> WardRoomThread:
-        """Create thread in channel."""
+        """Create thread in channel and return it once its commit completed.
+
+        #1969 F1: the steps after the commit (``_after_thread_commit``) log and degrade an ``Exception``, so a return
+        means the thread is stored and an ``Exception`` means the commit did not complete. A cancellation propagates.
+        """
         if not self._db:
             raise ValueError("Ward Room not initialized")
 
@@ -462,11 +472,22 @@ class ThreadManager:
 
         # AD-529: Content firewall scan (after restriction check, before INSERT)
         if self._content_firewall:
-            # Thread context for new threads = title only
+            # Thread context for new threads = the title and the ids the author's own found lookups returned
+            # (BF-1020 S2, ``LookupGrounding``); "" leaves the title alone.
             _thread_ctx = title or ""
-            _scan = self._content_firewall.scan_post(
-                author_id=author_id, body=body, thread_context=_thread_ctx,
-            )
+            _fw_ctx = " ".join(part for part in (_thread_ctx, grounding) if part)
+            _scan = self._content_firewall.scan_post(author_id=author_id, body=body, thread_context=_fw_ctx)
+            if _scan.flagged:
+                # BF-1020 S3 (#1931): the ids of the author's own records the body names are added and the body is
+                # scanned again (``lookup.own_record_grounding``); imported at use, as this module imports cut_notice.
+                from probos.ward_room.lookup import own_record_grounding
+
+                _own = await own_record_grounding(self._db, author_id, body)
+                if _own:
+                    _scan = self._content_firewall.scan_post(
+                        author_id=author_id, body=body,
+                        thread_context=" ".join(part for part in (_fw_ctx, _own) if part),
+                    )
             if _scan.flagged:
                 body = f"[UNVERIFIED — {', '.join(_scan.reasons)}] {body}"
                 self._content_firewall.record_flag(author_id, _scan)
@@ -498,7 +519,18 @@ class ThreadManager:
             (author_id,),
         )
         await self._db.commit()
+        try:
+            await self._after_thread_commit(thread, peer_matches)
+        except Exception:  # #1969 F1: log and degrade; the thread is stored, and a raise would report it refused
+            logger.warning("Ward Room thread %s is stored; a step after its commit failed", thread.id, exc_info=True)
+        return thread
 
+    async def _after_thread_commit(self, thread: WardRoomThread, peer_matches: list[dict[str, Any]]) -> None:
+        """The steps of ``create_thread`` after its commit, in order: the thread-created event, the mention
+        TaskEvents, the peer-repetition event, the cascade and echo checks and the two episodes. A step that raises
+        ends the rest; ``create_thread`` logs it."""
+        channel_id, author_id, title, body = thread.channel_id, thread.author_id, thread.title, thread.body
+        author_callsign, thread_mode, channel_name = thread.author_callsign, thread.thread_mode, thread.channel_name
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_THREAD_CREATED, {
             "thread_id": thread.id,
@@ -508,6 +540,7 @@ class ThreadManager:
             "author_callsign": author_callsign,
             "thread_mode": thread_mode,
             "mentions": extract_mentions(body),
+            "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the thread is made; "" outside one
         })
 
         # AD-654d: Emit mention TaskEvent for each @mentioned agent
@@ -584,6 +617,11 @@ class ThreadManager:
                     if ch.get("id") == channel_id:
                         ch_name = ch.get("name", "")
                         break
+                # BF-1020 S3 (#1931): user_input ends with the title, the start of the thread's text as the S1 notice
+                # counts it (the title, a newline and the body); imported at use, as ward_room_router.py imports it.
+                from probos.ward_room.cut_notice import episode_text_counts
+
+                text_counts = episode_text_counts(title, f"{title}\n{body}" if title and body else (title or body))
                 episode = Episode(
                     user_input=f"[Ward Room] {ch_name} — {author_callsign or author_id}: {title}",
                     timestamp=time.time(),
@@ -596,6 +634,7 @@ class ThreadManager:
                         "thread_id": thread.id,
                         "is_reply": False,
                         "thread_mode": thread_mode,
+                        **text_counts,  # BF-1020 S3 (#1931): wr_text_chars and wr_kept_chars
                     }],
                     reflection=f"{author_callsign or author_id} posted to {ch_name}: {title[:100]}",
                     source="direct",
@@ -664,8 +703,6 @@ class ThreadManager:
                 await self._episodic_memory.store(ep)
             except Exception:
                 logger.debug("AD-506b: Failed to store peer repetition episode", exc_info=True)
-
-        return thread
 
     async def update_thread(
         self, thread_id: str, **updates: Any,

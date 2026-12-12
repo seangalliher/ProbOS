@@ -164,9 +164,9 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
     found = file_write_files()
     assert sorted(found - FILE_WRITE_FILES.keys()) == []
     assert sorted(FILE_WRITE_FILES.keys() - found) == []
-    assert len(found) == 77, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file
+    assert len(found) == 78, len(found)  # AD-1378: 74 on main after S0; S1's hearing listener, S2's recording store and S2b L6b1's skill nature ledger each add one file; BF-1017 S4 (#1909) adds bridge_alert_state.py
     kinds = Counter(_kind(cover) for cover in FILE_WRITE_FILES.values())
-    assert kinds == {"Pending M3e4d": 3, "System": 72, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72
+    assert kinds == {"Pending M3e4d": 3, "System": 73, "OutsideRuntime": 2}, kinds  # AD-1378 S1 (#1935), S2 L2 and S2b L6b1: System 69 -> 72; BF-1017 S4: 72 -> 73
     assert Counter(name for _path, _scope, _line, name in file_write_points()) == {
         # #1805: commit_write's one-step write: write_text -1; unlink, replace and open (its "x" create) +1 each.
         # AD-1378 S0 M3 (music/host_client.py): rmtree +2, open +1.
@@ -175,14 +175,17 @@ def test_every_file_with_a_file_write_is_a_row_and_every_row_is_one() -> None:
         # AD-1378 S2b L6b1 (skills/nature.py): open +1 (SkillNatureLedger.append's one append handle, mode "ab"; its read opens are "rb").
         "write_text": 58,
         "write_bytes": 7,
-        "unlink": 71,
+        # BF-1017 S4 (#1909) (bridge_alert_state.py): unlink +1 (the temporary file), replace +2 (save, _set_aside), fdopen +1.
+        # #2089 D1 and D2 (bridge_alert_state.py): open +2 (_set_aside's exclusive create, save's open by name), unlink +1
+        # (_set_aside deletes a reservation whose rename failed), fdopen -1 (save opens its temporary file by name).
+        "unlink": 73,
         "rmtree": 16,
         "copy2": 2,
         "copyfile": 1,
         "copytree": 1,
-        "replace": 26,
+        "replace": 28,
         "rename": 2,
-        "open": 22,
+        "open": 24,
         "fdopen": 10,
         "write": 2,
         "link": 4,

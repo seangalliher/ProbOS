@@ -77,16 +77,19 @@ class _Clock:
 class _Delivered(list):
     """The watch's ``deliver``, shaped like ``WardRoomRouter.deliver_bridge_alert``.
 
-    Keeps each accepted alert and returns True. ``refuse_next`` returns False once (the router logged a failed post),
-    and ``fail_next`` raises once (a failure before the post).
+    It suspends once, as the router's Ward Room calls do (#1969 F7). Keeps each accepted alert, sets ``accepted`` and
+    returns True. ``refuse_next`` returns False once (the router logged a failed post), and ``fail_next`` raises once
+    (a failure before the post).
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.fail_next = False
         self.refuse_next = False
+        self.accepted = asyncio.Event()
 
     async def __call__(self, alert: BridgeAlert) -> bool:
+        await asyncio.sleep(0)  # a scheduler yield, not a clock wait
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("the Ward Room is unavailable")
@@ -94,6 +97,7 @@ class _Delivered(list):
             self.refuse_next = False
             return False
         self.append(alert)
+        self.accepted.set()
         return True
 
 
@@ -155,10 +159,7 @@ def _modes(service: BridgeAlertService) -> dict[str, str]:
 
 
 class _WardRoom:
-    """The Ward Room behind a real ``WardRoomRouter``: ``locked`` makes ``create_thread`` raise, as SQLite does.
-
-    ``list_threads`` answers the router's lookup after a raising post, as ``WardRoomService.list_threads`` does.
-    """
+    """The Ward Room behind a real ``WardRoomRouter``: ``locked`` makes ``create_thread`` raise, as SQLite does."""
 
     def __init__(self) -> None:
         self.threads: list[dict[str, Any]] = []
@@ -175,9 +176,6 @@ class _WardRoom:
             raise RuntimeError("database is locked")
         self.threads.append({**kwargs, "created_at": time.time()})
         return SimpleNamespace(id=f"thread-{len(self.threads)}")
-
-    async def list_threads(self, channel_id: str) -> list[Any]:
-        return [SimpleNamespace(**t) for t in self.threads if t["channel_id"] == channel_id]
 
 
 class _EventLog:
@@ -634,7 +632,7 @@ async def test_a_post_that_raises_after_its_commit_is_posted_once_through_the_re
         watch = RecordsHistoryWatch(_records(tmp_path), tmp_path, alerts=service, deliver=router.deliver_bridge_alert)
 
         await watch.recheck()
-        assert watch.raised_key == STOPPED  # create_thread raised after its commit; the stored thread is posted
+        assert watch.raised_key == STOPPED  # the event raised after the commit; create_thread returned the thread
         for _ in range(2):
             clock.advance(600.0)  # past the 300 s cooldown
             await watch.recheck()
@@ -838,6 +836,8 @@ async def test_the_watch_alerts_only_with_both_the_service_and_the_router(tmp_pa
         assert watch.running
         assert await watch.wait_first_reading(60.0)
         assert watch.last_reading is not None and watch.last_reading.alert_level == LEVEL_FAIL
+        if alerts_on and router_on:  # #1969 F7: the first reading is signalled before its delivery; wait for it
+            await asyncio.wait_for(delivered.accepted.wait(), 60.0)
     finally:
         await watch.stop()
     assert not watch.running

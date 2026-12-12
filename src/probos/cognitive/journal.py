@@ -182,6 +182,51 @@ CREATE INDEX IF NOT EXISTS idx_optimization_decisions_decided_at
     ON optimization_decisions(decided_at);
 """
 
+# AD-1393 S1a (#1973): why each cognitive cycle ran (net-new table). Ids, classes, times and an outcome word only; no
+# text of a post, a prompt or a reply. Joined to the journal's rows on cycle_id = correlation_id.
+_SCHEMA_CYCLE_CAUSES = """
+CREATE TABLE IF NOT EXISTS cycle_causes (
+    cycle_id           TEXT PRIMARY KEY,
+    agent_id           TEXT NOT NULL,
+    agent_type         TEXT NOT NULL DEFAULT '',
+    cause              TEXT NOT NULL,
+    sub_kind           TEXT NOT NULL DEFAULT '',
+    intent             TEXT NOT NULL DEFAULT '',
+    intent_id          TEXT NOT NULL DEFAULT '',
+    trigger_thread_id  TEXT NOT NULL DEFAULT '',
+    trigger_post_id    TEXT NOT NULL DEFAULT '',
+    trigger_author_id  TEXT NOT NULL DEFAULT '',
+    duty_id            TEXT NOT NULL DEFAULT '',
+    intent_created_at  REAL NOT NULL DEFAULT 0.0,
+    started_at         REAL NOT NULL,
+    ended_at           REAL NOT NULL,
+    outcome            TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_cycle_causes_started_at ON cycle_causes(started_at);
+CREATE INDEX IF NOT EXISTS idx_cycle_causes_agent ON cycle_causes(agent_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_causes_trigger_post ON cycle_causes(trigger_post_id);
+"""
+
+
+# AD-1393 S1b (#1973): which cycle made each Ward Room post and thread (net-new table). Ids and one time only; no text.
+# post_id is the post's id, or the thread's for kind 'thread'; cycle_id '' is untagged.
+_SCHEMA_CYCLE_POSTS = """
+CREATE TABLE IF NOT EXISTS cycle_posts (
+    post_id     TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    cycle_id    TEXT NOT NULL DEFAULT '',
+    thread_id   TEXT NOT NULL DEFAULT '',
+    parent_id   TEXT NOT NULL DEFAULT '',
+    author_id   TEXT NOT NULL DEFAULT '',
+    created_at  REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_cycle ON cycle_posts(cycle_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_created_at ON cycle_posts(created_at);
+CREATE INDEX IF NOT EXISTS idx_cycle_posts_thread ON cycle_posts(thread_id);
+"""
+
 
 class CognitiveJournal:
     """Append-only SQLite journal for LLM reasoning traces."""
@@ -249,6 +294,10 @@ class CognitiveJournal:
         await self._db.executescript(_SCHEMA_OPTIMIZATION_PROPOSALS)
         # AD-659c: OptimizationCounselor watchdog decisions (idempotent CREATE).
         await self._db.executescript(_SCHEMA_OPTIMIZATION_DECISIONS)
+        # AD-1393 S1a: the cause of each cognitive cycle (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CYCLE_CAUSES)
+        # AD-1393 S1b: which cycle made each Ward Room post (idempotent CREATE; a journal from before it gains the table).
+        await self._db.executescript(_SCHEMA_CYCLE_POSTS)
         await self._db.commit()
 
     async def _migrate_ad700b(self) -> None:
@@ -347,6 +396,25 @@ class CognitiveJournal:
                 )
                 deleted += cursor.rowcount
 
+        # AD-1393 S1b: the same retention and row cap for cycle_posts, oldest created first
+        if retention_days > 0:
+            cursor = await self._db.execute(
+                "DELETE FROM cycle_posts WHERE created_at < ?", (cutoff,)
+            )
+            deleted += cursor.rowcount
+        if max_rows > 0:
+            cursor = await self._db.execute("SELECT COUNT(*) FROM cycle_posts")
+            row = await cursor.fetchone()
+            total_posts = row[0] if row else 0
+            if total_posts > max_rows:
+                excess = total_posts - max_rows
+                cursor = await self._db.execute(
+                    "DELETE FROM cycle_posts WHERE rowid IN "
+                    "(SELECT rowid FROM cycle_posts ORDER BY created_at ASC LIMIT ?)",
+                    (excess,),
+                )
+                deleted += cursor.rowcount
+
         # AD-660: extend retention + row-cap to causal_templates
         if retention_days > 0:
             cursor = await self._db.execute(
@@ -362,6 +430,25 @@ class CognitiveJournal:
                 cursor = await self._db.execute(
                     "DELETE FROM causal_templates WHERE rowid IN "
                     "(SELECT rowid FROM causal_templates ORDER BY triggered_at ASC LIMIT ?)",
+                    (excess,),
+                )
+                deleted += cursor.rowcount
+
+        # AD-1393 S1a: the same retention and row cap for cycle_causes, oldest started first
+        if retention_days > 0:
+            cursor = await self._db.execute(
+                "DELETE FROM cycle_causes WHERE started_at < ?", (cutoff,)
+            )
+            deleted += cursor.rowcount
+        if max_rows > 0:
+            cursor = await self._db.execute("SELECT COUNT(*) FROM cycle_causes")
+            row = await cursor.fetchone()
+            total_causes = row[0] if row else 0
+            if total_causes > max_rows:
+                excess = total_causes - max_rows
+                cursor = await self._db.execute(
+                    "DELETE FROM cycle_causes WHERE rowid IN "
+                    "(SELECT rowid FROM cycle_causes ORDER BY started_at ASC LIMIT ?)",
                     (excess,),
                 )
                 deleted += cursor.rowcount
@@ -472,6 +559,64 @@ class CognitiveJournal:
             await self._db.commit()
         except Exception:
             logger.debug("Chain trace record failed", exc_info=True)
+
+    async def record_cycle_cause(
+        self,
+        *,
+        cycle_id: str,
+        agent_id: str,
+        agent_type: str,
+        cause: Any,
+        started_at: float,
+        ended_at: float,
+        outcome: str,
+    ) -> None:
+        """AD-1393 S1a (#1973): the row of one finished cognitive cycle: why it ran, when, and what it returned.
+
+        ``cause`` is a ``cycle_cause.CycleCause`` or any object with its fields (this module imports nothing from
+        that one). ``cycle_id`` is the AD-492 id the cycle's journal rows carry as ``correlation_id``, so its token cost
+        is a join. A second row for the same cycle is ignored; the first is kept. Raises no Exception (logged at DEBUG).
+        A cancellation goes on; one that lands after the INSERT is queued on aiosqlite's thread may still leave the row.
+        """
+        if not self._db:
+            return
+        try:
+            await self._db.execute(
+                """INSERT OR IGNORE INTO cycle_causes
+                   (cycle_id, agent_id, agent_type, cause, sub_kind, intent, intent_id,
+                    trigger_thread_id, trigger_post_id, trigger_author_id, duty_id,
+                    intent_created_at, started_at, ended_at, outcome)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cycle_id, agent_id, agent_type, cause.cause, cause.sub_kind, cause.intent, cause.intent_id,
+                    cause.trigger_thread_id, cause.trigger_post_id, cause.trigger_author_id, cause.duty_id,
+                    cause.intent_created_at, started_at, ended_at, outcome,
+                ),
+            )
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S1a: cycle cause record failed", exc_info=True)
+
+    async def record_cycle_post(self, post: Any) -> None:
+        """AD-1393 S1b (#1973): the row of one Ward Room post or thread and the id bound where it was made.
+
+        ``post`` is a ``cycle_posts.CyclePost`` or any object with its fields (this module imports nothing from that
+        one). A second row for the same post (a redelivered event) is ignored; the first is kept. Raises no Exception
+        (logged at DEBUG). A cancellation goes on; one that lands after the INSERT is queued on aiosqlite's thread may
+        still leave the row, which is true of the post.
+        """
+        if not self._db:
+            return
+        try:
+            await self._db.execute(
+                """INSERT OR IGNORE INTO cycle_posts
+                   (post_id, kind, cycle_id, thread_id, parent_id, author_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (post.post_id, post.kind, post.cycle_id, post.thread_id, post.parent_id, post.author_id, post.created_at),
+            )
+            await self._db.commit()
+        except Exception:
+            logger.debug("AD-1393 S1b: cycle post record failed", exc_info=True)
 
     async def get_recent_chain_traces(
         self,

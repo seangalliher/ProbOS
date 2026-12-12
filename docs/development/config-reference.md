@@ -1112,6 +1112,7 @@ Earned Agency — trust-tiered behavioral gating (AD-357).
 | Field | Type | Default | Bounds | Description |
 |---|---|---|---|---|
 | `enabled` | `bool` | `False` | — |  |
+| `initiative_calibration` | `Literal['off', 'shadow', 'on']` | `'off'` | — | BF-1040: off computes nothing. shadow logs the AD-675 calibrated initiative level beside the AD-674 level and shows the AD-674 level; on shows the calibrated level. The confidence is the proactive loop's LLM link state: degraded lowers initiative one level, offline two |
 | `initiative_trust_thresholds` | `dict[str, float]` | `{'responsive': 0.3, 'contributory': 0.5, 'proactive': 0.7}` | — |  |
 
 ## `duty_schedule`
@@ -2474,13 +2475,15 @@ Configuration for the Crew Qualification Battery (AD-566).
 | `enforcement_enabled` | `bool` | `False` | — |  |
 | `enforcement_log_only` | `bool` | `True` | — |  |
 | `drift_check_enabled` | `bool` | `True` | — |  |
-| `drift_check_interval_seconds` | `float` | `604800.0` | — |  |
+| `drift_check_interval_seconds` | `float` | `604800.0` | > 0.0 |  |
 | `drift_warning_sigma` | `float` | `2.0` | — |  |
 | `drift_critical_sigma` | `float` | `3.0` | — |  |
 | `drift_min_samples` | `int` | `3` | — |  |
 | `drift_history_window` | `int` | `20` | — |  |
 | `drift_cooldown_seconds` | `float` | `3600.0` | — |  |
 | `drift_check_tiers` | `list[int]` | `[1, 2, 3]` | — |  |
+| `drift_check_settle_seconds` | `float` | `900.0` | > 0.0, ≤ 86400.0 |  |
+| `drift_check_auto_run` | `bool` | `False` | — |  |
 | `peer_observation_module_path` | `str` | `'config/manuals/peer_observation_conduct.yaml'` | — | AD-729b: training module YAML path. Loaded at Boot Camp graduation gate when peer_observation_certification_required is True. |
 | `peer_observation_certification_required` | `bool` | `False` | — | AD-729b: when True, Boot Camp / Qualification gates block advancement unless the peer-observation conduct module is passed. Default False — flips to True after AD-729a Standing Orders ship. |
 

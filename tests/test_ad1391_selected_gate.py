@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import importlib.metadata
 import importlib.util
 import inspect
 import json
@@ -298,9 +299,12 @@ def test_a_one_module_change_selects_its_map_tests_and_the_smoke_set(selected_ru
     assert (selection["full_node_count"], selection["collected_file_count"]) == (len(TESTS), len(TESTS))
     assert _junit_files(run) == set(SELECTED), "only the selected files ran"
     assert _phases(run) == ["preflight", "pytest-collect", "pytest-full"]
-    argument_files = [token for token in run.manifest["command"] if token.startswith("@")]
-    assert len(argument_files) == 1 and "tests/" not in run.manifest["command"]
-    assert Path(argument_files[0][1:]).read_text(encoding="utf-8").splitlines() == SELECTED
+    # AD-1391 S3b-R2 (#1968): the run passes tests/ and the plugin keeps only the files its targets file lists.
+    assert run.manifest["command"][4] == "tests/"
+    assert not any(token.startswith("@") for token in run.manifest["command"])
+    junit = run.planted.repo / run.manifest["junit_path"]
+    targets = junit.with_name(f"{junit.stem}-targets.txt")
+    assert targets.read_text(encoding="utf-8").splitlines() == SELECTED
 
 
 def test_a_selected_run_writes_a_selected_receipt_and_marks_its_evidence(selected_run: GateRun) -> None:
@@ -315,6 +319,28 @@ def test_a_selected_run_writes_a_selected_receipt_and_marks_its_evidence(selecte
     artefact = json.loads((run.planted.repo / run.manifest["collection_path"]).read_text(encoding="utf-8"))
     assert artefact["schema_version"] == 1 and artefact["collection_count"] == len(SELECTED)
     assert artefact["selection"]["kind"] == "selected" and artefact["selection"]["full_node_count"] == len(TESTS)
+
+
+def test_a_selected_run_records_each_workers_collection_seconds(selected_run: GateRun, gate: ModuleType) -> None:
+    """AD-1391 S3b-R3 (#1968): the record holds each worker's collection seconds and the versions behind them; the
+    manifest's block is what _run_collection computes from the run's own worker files, and the receipt carries it."""
+    run = selected_run
+    assert run.code == 0, run.manifest["error"]
+    block = run.manifest["selection"]["run_collection"]
+    assert (block["pytest"], block["xdist"]) == (
+        importlib.metadata.version("pytest"),
+        importlib.metadata.version("pytest-xdist"),
+    )
+    assert block["error"] is None
+    seconds = block["worker_collection_seconds"]
+    assert sorted(seconds) == ["gw0", "gw1"]
+    assert all(isinstance(value, float) and value >= 0.0 for value in seconds.values()), seconds
+    junit = run.planted.repo / run.manifest["junit_path"]
+    assert gate._run_collection(junit.with_suffix(".collection-workers"), expected_workers=2) == block
+    receipt = json.loads(run.selected_receipt.read_text(encoding="utf-8"))
+    assert receipt["selection"]["run_collection"] == block
+    artefact = json.loads((run.planted.repo / run.manifest["collection_path"]).read_text(encoding="utf-8"))
+    assert "run_collection" not in artefact["selection"], "the collection artefact keeps its keys"
 
 
 def test_every_full_reader_refuses_the_selected_runs_evidence(
@@ -428,6 +454,11 @@ def test_each_fall_back_runs_the_full_suite_and_writes_a_counted_schema_1_receip
     assert "selection" not in run.manifest, "a fall-back never carries the key the flake record excludes on"
     fallback = run.manifest["selection_fallback"]
     assert reason in fallback["reasons"] and fallback["details"], fallback
+    # AD-1391 S3b-R3 (#1968): a fall-back records the collection seconds of its full run's workers. Its schema-1
+    # receipt carries no selection (below), so the block is in the manifest only.
+    collection = fallback["run_collection"]
+    assert collection["error"] is None and sorted(collection["worker_collection_seconds"]) == ["gw0", "gw1"]
+    assert all(value >= 0.0 for value in collection["worker_collection_seconds"].values()), collection
     receipt = json.loads(run.receipt.read_text(encoding="utf-8"))
     assert receipt["schema_version"] == 1 and "receipt_kind" not in receipt and "selection" not in receipt
     assert not run.selected_receipt.exists()
@@ -453,8 +484,63 @@ def test_a_red_selected_run_writes_no_receipt_and_never_counts(
     assert run.code == 1
     assert run.manifest["selection"]["targets"] == SELECTED
     assert run.manifest["failed_nodeids"] == ["tests/test_alpha.py::test_double"]
+    assert run.manifest["selection"]["run_collection"] is None, "a red run's worker files were never validated"
     assert not run.receipt.exists() and not run.selected_receipt.exists()
     assert flake.load_run(run.manifest_path) is None, "a red selected run never pairs in the record"
+
+
+def test_a_selected_run_whose_collection_is_not_its_targets_is_refused(
+    gate: ModuleType,
+    selector: ModuleType,
+    testmap_store: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AD-1391 S3b-R2 (#1968): the run's plugin is not told the targets, so every worker collects the whole suite."""
+    planted = _planted(tmp_path, selector, testmap_store, work=ALPHA_COMMENT)
+    pytest_env = gate._pytest_subprocess_env
+
+    def unfiltered(
+        repo_root: Path, collection_dir: Path, *, worker_exit_log: Path, targets_path: Path | None = None
+    ) -> dict[str, str]:
+        return pytest_env(repo_root, collection_dir, worker_exit_log=worker_exit_log)
+
+    monkeypatch.setattr(gate, "_pytest_subprocess_env", unfiltered)
+    run = _run(gate, planted, monkeypatch, "s3b-r2-unfiltered")
+    assert run.code == 5
+    assert "a selected run's collection does not equal its targets" in run.manifest["error"]
+    assert run.manifest["selection"]["run_collection"] is None, "the proof refused the run"
+    assert _junit_files(run) == set(TESTS), "premise: without the variable the run collected every test file"
+    assert not run.receipt.exists() and not run.selected_receipt.exists()
+
+
+def test_a_fault_while_adding_the_record_leaves_the_run_its_manifest_and_receipt(
+    gate: ModuleType,
+    selector: ModuleType,
+    testmap_store: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AD-1391 S3b-R3 (#1968): the record is report-only. A fault in adding it to the plan costs a passing run
+    neither its exit code, its manifest nor its selected receipt; the record is left as it was."""
+    planted = _planted(tmp_path, selector, testmap_store, work=ALPHA_COMMENT)
+    replace = gate.replace
+    faults: list[str] = []
+
+    def broken(plan: Any, **changes: Any) -> Any:
+        if isinstance(plan, gate.SelectionPlan) and gate._RUN_COLLECTION_KEY in changes.get("record", {}):
+            faults.append("planted")
+            raise RuntimeError("a planted fault")
+        return replace(plan, **changes)
+
+    monkeypatch.setattr(gate, "replace", broken)
+    run = _run(gate, planted, monkeypatch, "s3b-r3-fault")
+    assert faults == ["planted"], "premise: the run reached the assembly and the fault fired once"
+    assert run.code == 0, run.manifest["error"]
+    assert run.manifest["selection"]["targets"] == SELECTED
+    assert "run_collection" not in run.manifest["selection"]
+    receipt = json.loads(run.selected_receipt.read_text(encoding="utf-8"))
+    assert receipt["selection"] == run.manifest["selection"]
 
 
 def test_a_run_without_select_writes_no_selection_key_and_never_loads_the_selector(
@@ -664,18 +750,16 @@ def test_the_census_command_collects_only_with_the_runs_settings(gate: ModuleTyp
     assert "-n" not in census and not any(token.startswith("--junitxml") for token in census)
 
 
-def test_the_run_targets_are_tests_or_one_argument_file(gate: ModuleType, tmp_path: Path) -> None:
-    targets = tmp_path / "x-targets.txt"
+def test_every_run_passes_tests_and_the_declared_floors_hold(gate: ModuleType) -> None:
     default = inspect.signature(gate._build_full_command).parameters["targets"].default
+    assert default == ("tests/",)
     fallback = gate.SelectionPlan(selected=False, targets=("tests/",), reasons=("map-missing",), record={"a": 1})
     selected = gate.SelectionPlan(selected=True, targets=("tests/test_a.py",), reasons=(), record={"b": 2})
-    assert gate._run_targets(None, targets) == default == ("tests/",)
-    assert gate._run_targets(fallback, targets) == default
-    assert gate._run_targets(selected, targets) == (f"@{targets.resolve()}",)
     assert fallback.manifest_keys() == {"selection_fallback": {"a": 1}}
     assert selected.manifest_keys() == {"selection": {"b": 2}}
-    # Amendment 3 (RV1-F1): pytest reads an @ argument file from 8.2 on (pytest 8.2.0, #11871), so both dev
-    # declarations require it; an environment the floor allowed would otherwise refuse the selected run (exit 4).
+    # Amendment 3 (RV1-F1) raised both dev floors to pytest 8.2 for the @ argument file the selected run then passed.
+    # AD-1391 S3b-R2 (#1968): every run now passes tests/ (the plugin reads a selected run's targets file), and the
+    # floors stay as declared: this slice changes no dependency.
     import tomllib
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))

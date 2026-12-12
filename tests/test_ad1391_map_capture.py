@@ -2766,19 +2766,28 @@ class _ListingThatFails:
         self._listing.close()
 
 
-def test_a_directory_whose_listing_fails_is_skipped_as_os_walk_skips_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scratch = _scratch_tree(tmp_path / "scratch")
-    original = os.scandir
+def _scandir_failing_in_sub(original: Callable[..., Any]) -> Callable[..., Any]:
+    """``os.scandir`` through ``original``, whose listing of a directory named ``sub`` fails at its
+    second ``next``. A file descriptor (an ``int``: ``shutil.rmtree`` lists through one on Linux,
+    also in a teardown that runs while this fake is installed) names no directory and goes to
+    ``original`` untouched (BF-1044)."""
 
     def scandir(path: Any = ".") -> Any:
+        if isinstance(path, int):
+            return original(path)
         listing = original(path)
         if os.path.basename(os.fspath(path)) == "sub":
             return _ListingThatFails(listing, fail_at=2)
         return listing
 
-    monkeypatch.setattr(os, "scandir", scandir)
+    return scandir
+
+
+def test_a_directory_whose_listing_fails_is_skipped_as_os_walk_skips_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = _scratch_tree(tmp_path / "scratch")
+    monkeypatch.setattr(os, "scandir", _scandir_failing_in_sub(os.scandir))
 
     # The premise: os.walk (which calls the module's scandir) drops the whole of sub, c, d and deeper/e.
     assert [os.path.basename(root) for root, _directories, _files in os.walk(scratch)] == ["scratch"]
@@ -2806,6 +2815,57 @@ def test_a_junction_in_the_scratch_is_not_followed(tmp_path: Path) -> None:
     assert (outside / "big").exists()
 
 
+def _scandir_recording_below(original: Callable[..., Any], inside: str, listings: list[str]) -> Callable[..., Any]:
+    """``os.scandir`` through ``original`` that appends to ``listings`` each path whose normcased
+    form starts with ``inside``. A file descriptor (an ``int``: ``shutil.rmtree`` lists through
+    one on Linux, also in a teardown that runs while this fake is installed) is not recorded
+    and goes to ``original`` untouched (BF-1044)."""
+
+    def scandir(path: Any = ".") -> Any:
+        if not isinstance(path, int) and os.path.normcase(os.fspath(path)).startswith(inside):
+            listings.append(os.fspath(path))
+        return original(path)
+
+    return scandir
+
+
+def test_the_failing_listing_fake_hands_a_file_descriptor_to_the_original() -> None:
+    """BF-1044 (#2081), every host: the original is a recorder, so no descriptor is opened."""
+    received: list[Any] = []
+    listing = object()
+
+    def original(path: Any = ".") -> Any:
+        received.append(path)
+        return listing
+
+    scandir = _scandir_failing_in_sub(original)
+    assert scandir(7) is listing
+    sub, other = os.path.join("scratch", "sub"), os.path.join("scratch", "a")
+    assert isinstance(scandir(sub), _ListingThatFails)
+    assert scandir(other) is listing
+    assert received == [7, sub, other]
+
+
+def test_the_recording_fake_hands_a_file_descriptor_to_the_original_unrecorded(tmp_path: Path) -> None:
+    """BF-1044 (#2081), every host: the original is a recorder, so no descriptor is opened."""
+    received: list[Any] = []
+    listing = object()
+
+    def original(path: Any = ".") -> Any:
+        received.append(path)
+        return listing
+
+    listings: list[str] = []
+    below, elsewhere = str(tmp_path / "wide" / "d0000"), str(tmp_path / "elsewhere")
+    scandir = _scandir_recording_below(original, os.path.normcase(str(tmp_path / "wide")), listings)
+    assert scandir(7) is listing
+    assert listings == []
+    assert scandir(below) is listing
+    assert scandir(elsewhere) is listing
+    assert listings == [below]
+    assert received == [7, below, elsewhere]
+
+
 @pytest.mark.parametrize("stops", [pytest.param(True, id="stopped"), pytest.param(False, id="continued")])
 def test_a_wide_directory_is_judged_before_os_walk_resumes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stops: bool
@@ -2820,12 +2880,8 @@ def test_a_wide_directory_is_judged_before_os_walk_resumes(
     inside = os.path.normcase(str(wide))
     listings: list[str] = []
     link_tests: list[str] = []
-    original_scandir, original_islink = os.scandir, os.path.islink
-
-    def scandir(path: Any = ".") -> Any:
-        if os.path.normcase(os.fspath(path)).startswith(inside):
-            listings.append(os.fspath(path))
-        return original_scandir(path)
+    original_islink = os.path.islink
+    scandir = _scandir_recording_below(os.scandir, inside, listings)
 
     def islink(path: Any) -> bool:
         if os.path.normcase(os.fspath(path)).startswith(inside):

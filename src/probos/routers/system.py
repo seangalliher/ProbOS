@@ -7,7 +7,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -25,11 +25,20 @@ from probos.proactive import build_proactive_status_snapshot
 from probos.routers.auth import require_crew_scope
 from probos.routers.deps import get_runtime, get_task_tracker
 from probos.routers.readiness import Feature, integration_availability
+from probos.startup.shutdown import shutdown_has_started
 from probos.types import IntentMessage
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["system"])
+
+# BF-1047 (#2106): the wait between the shutdown request's HTTP answer and the start of its stop, so
+# that the answer reaches the caller first. Read at each request, so a test can set it to 0.
+SHUTDOWN_START_DELAY_S: float = 1.0
+
+# BF-1047 (#2106): how the shutdown route ends the process once runtime.stop() has returned. Read at the
+# call, so a test replaces it instead of os._exit.
+_exit_process: Callable[[int], NoReturn] = os._exit
 
 
 @router.get("/health")
@@ -393,8 +402,22 @@ async def system_shutdown(
         client_host, reason, user_agent, os.getpid(),
     )
 
-    async def _do_shutdown():
-        await asyncio.sleep(1)
+    async def _do_shutdown() -> None:
+        await asyncio.sleep(SHUTDOWN_START_DELAY_S)
+        # BF-1047 (#2106): the process exit belongs to the path whose runtime.stop() entered shutdown()
+        # first. A request that finds a stop already running (a second press of the Bridge button, or a
+        # stop the console or server path began) calls neither runtime.stop() nor the exit: its stop()
+        # would return at once through the BF-598 guard, and its exit would end the running stop before
+        # the working-memory freeze. No await separates this check from runtime.stop(), and shutdown()
+        # sets its flag before its first await, so one task passes it.
+        if shutdown_has_started(runtime):
+            logger.warning(
+                "BF-1047: /api/system/shutdown found a stop already running: client=%s reason=%r "
+                "pid=%d; this request neither stops the runtime nor ends the process, which the stop "
+                "already running ends when runtime.stop() returns",
+                client_host, reason, os.getpid(),
+            )
+            return
         try:
             await runtime.stop(reason=req.reason)
         except Exception:
@@ -409,7 +432,7 @@ async def system_shutdown(
                 h.flush()
             except Exception:
                 pass
-        os._exit(0)
+        _exit_process(0)
 
     track_task(_do_shutdown(), name="system-shutdown")
     return {"status": "shutting_down", "reason": req.reason}

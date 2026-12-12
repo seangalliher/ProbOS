@@ -16,6 +16,7 @@ from collections import deque
 from dataclasses import dataclass
 
 from probos.cognitive.agent_working_memory import WorkingMemoryEntry
+from probos.substrate.vessel_clock import VesselClock, active_age
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class MemoryMetabolism:
         audit_enabled: bool = True,
         triage_fullness_threshold: float = 0.8,
         triage_base_score: float = 0.3,
+        clock: VesselClock | None = None,
     ) -> None:
         if decay_half_life_seconds <= 0:
             raise ValueError("decay_half_life_seconds must be positive")
@@ -66,13 +68,18 @@ class MemoryMetabolism:
         self._audit_enabled = audit_enabled
         self._triage_fullness_threshold = triage_fullness_threshold
         self._triage_base_score = triage_base_score
+        self._clock = clock  # AD-1375: the runtime's vessel clock; None reads wall time
 
     def decay(self, buffer: deque[WorkingMemoryEntry], now: float | None = None) -> int:
-        """Apply exponential decay to all entries in a buffer."""
+        """Apply exponential decay to all entries in a buffer.
+
+        AD-1375: the age is vessel-active time with a clock, so a stasis does not decay an entry
+        the AD-573 restore kept.
+        """
         now = now or time.time()
         count = 0
         for entry in buffer:
-            age = now - entry.timestamp
+            age = active_age(self._clock, entry.timestamp, now)
             score = math.exp(-age * math.log(2) / self._decay_half_life)
             entry.metadata["_decay_score"] = round(score, 6)
             count += 1

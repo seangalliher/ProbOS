@@ -286,7 +286,7 @@ What can remove lesson data, and what S2 does about it:
 |---|---|---|
 | Reset tier 1 (`--soft`) | `scheduled_tasks.db`, `events.db`, `checkpoints/` | It names no `lesson-` directory. |
 | Reset tier 2 (the default) | The cognition and identity databases (including `skills.db`), `semantic/`, the ChromaDB UUID directories, the JSON and Python files of the knowledge store's subdirectories, and `ontology/instance_id` | It names no `lesson-` directory. |
-| Reset tier 3 (`--full`) | `ward_room.db`, `workforce.db`, `ship-records/`, `scout_reports/` | It names no `lesson-` directory. The Ship's Records entries of lessons go with `ship-records/`; each `lesson.json` and the recordings stay. |
+| Reset tier 3 (`--full`) | `ward_room.db`, `workforce.db`, `bridge_alert_state.json`, `ship-records/`, `scout_reports/` | It names no `lesson-` directory. The Ship's Records entries of lessons go with `ship-records/`; each `lesson.json` and the recordings stay. |
 | `--clean-slate` | `procedures/` and `skill-nature/` | It names no `lesson-` directory. |
 | The attachment store's reaper and the browser-recording reaper | Their own roots, `attachments.attachments_dir` (default `data/attachments`) and the browser tool's `recording_dir` (default `data/browser-sessions`) | The recordings are written only under `<data dir>/<lessons.recordings_dir>`; with the default settings that is neither of those roots (`test_recordings_are_outside_every_reaper_root`). |
 

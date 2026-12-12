@@ -1362,6 +1362,7 @@ def test_fast_teardown_effective_modules_are_exactly_the_pinned_set() -> None:
         "tests/test_distribution.py",
         "tests/test_dag_proposal.py",
         "tests/test_escalation.py",
+        "tests/test_bf1036_s2_skill_correction_reachable.py",
     })
     assert all((_REPO_ROOT / name).is_file() for name in FAST_TEARDOWN_EFFECTIVE_MODULES)
 

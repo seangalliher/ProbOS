@@ -318,6 +318,7 @@ async def test_the_warm_boot_orientation_tells_each_agent_its_own_episode_count(
         callsign_registry=None,
         _previous_session=None,
         _stasis_duration=3600.0,
+        _stasis_interval=None,  # BF-1033: finalize renders the record from this; None reads "not measured"
     )
     try:
         oriented = await _orient_crew_after_stasis(runtime=runtime)

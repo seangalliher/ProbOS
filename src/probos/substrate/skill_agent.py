@@ -33,10 +33,18 @@ class SkillBasedAgent(BaseAgent):
     def add_skill(self, skill: Skill) -> None:
         """Attach a skill to this agent.
 
+        A skill with the name of an attached skill replaces it, with its
+        descriptor (BF-1036): ``handle_intent`` runs the first skill whose
+        name matches, so a second skill of one name appended after the
+        first would never run. ``CognitiveAgent.add_skill`` replaces by
+        name too.
+
         Updates BOTH instance-level AND class-level _handled_intents
         and intent_descriptors so that both the agent's own dispatch
         and the template-based descriptor collection path work.
         """
+        if any(attached.name == skill.name for attached in self._skills):
+            self.remove_skill(skill.name)
         self._skills.append(skill)
 
         # Instance-level update (for this agent's dispatch)

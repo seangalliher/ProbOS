@@ -61,6 +61,7 @@ from probos.types import (
     resolve_provenance,
 )
 from probos.types import EBBINGHAUS_DEFAULT_STABILITY_SECONDS
+from probos.substrate.vessel_clock import VesselClock, active_age
 from probos.utils.loop_yield import LoopYield  # BF-932
 
 logger = logging.getLogger(__name__)
@@ -1394,6 +1395,9 @@ class EpisodicMemory:
     SIMILARITY_THRESHOLD = 0.8  # Jaccard word-level
 
     _admission: object = None  # AD-1346 M3e4b (D233, set_admission): None checks nothing
+    # AD-1375: the runtime's vessel clock (set_vessel_clock); None reads wall time. A class
+    # default, so a double built with __new__ reads None.
+    _vessel_clock: VesselClock | None = None
 
     def __init__(
         self,
@@ -1507,6 +1511,10 @@ class EpisodicMemory:
     def set_activation_tracker(self, tracker: Any) -> None:
         """AD-567d: Wire the activation tracker after construction."""
         self._activation_tracker = tracker
+
+    def set_vessel_clock(self, clock: VesselClock | None) -> None:
+        """AD-1375 (#1932): recall recency and AD-873 strength age leave out each recorded stasis."""
+        self._vessel_clock = clock
 
     def set_reconsolidation_scheduler(self, scheduler: Any) -> None:
         """AD-574: Wire the reconsolidation scheduler after construction."""
@@ -2684,7 +2692,7 @@ class EpisodicMemory:
                 new_stability = reinforced_stability(
                     EBBINGHAUS_DEFAULT_STABILITY_SECONDS, activation
                 )
-                age = max(0.0, now - float(ep.timestamp or now))
+                age = max(0.0, active_age(self._vessel_clock, float(ep.timestamp or now), now))  # AD-1375
                 new_strength = decayed_strength(1.0, new_stability, age)
                 ok = await self.update_episode_metadata(
                     ep_id,
@@ -3427,6 +3435,8 @@ class EpisodicMemory:
         episode: Episode,
         weights: dict[str, float],
         now: float,
+        *,
+        clock: VesselClock | None = None,
     ) -> float:
         """AD-873: Multiplicative composite recall score for reranking.
 
@@ -3451,7 +3461,8 @@ class EpisodicMemory:
             score *= _clamp01(episode.strength) ** w_s
         w_r = float(weights.get("recency", 0.0))
         if w_r:
-            age_hours = max(0.0, (now - float(episode.timestamp or now)) / 3600.0)
+            # AD-1375: vessel-active age with a clock, so a recorded stasis does not lower recency.
+            age_hours = max(0.0, active_age(clock, float(episode.timestamp or now), now) / 3600.0)
             score *= _clamp01(math.exp(-age_hours / 168.0)) ** w_r
         w_i = float(weights.get("importance", 0.0))
         if w_i:
@@ -3611,7 +3622,7 @@ class EpisodicMemory:
             if rerank:
                 # AD-873: collect the FULL pool (no early break) for reranking.
                 composite = self._composite_recall_score(
-                    similarity, ep, self._recall_rerank_weights, now
+                    similarity, ep, self._recall_rerank_weights, now, clock=self._vessel_clock,
                 )
                 scored.append((ep, composite))
                 continue
@@ -3923,7 +3934,9 @@ class EpisodicMemory:
                 except Exception:
                     hebbian_weight = 0.5
 
-            age_hours = (now - ep.timestamp) / 3600.0 if ep.timestamp > 0 else 168.0 * 4
+            age_hours = (  # AD-1375: vessel-active age
+                active_age(self._vessel_clock, ep.timestamp, now) / 3600.0 if ep.timestamp > 0 else 168.0 * 4
+            )
             recency_weight = math.exp(-age_hours / 168.0)
             keyword_hits = keyword_map.get(ep.id, 0)
             temporal_match = bool(
@@ -5040,8 +5053,10 @@ class EpisodicMemory:
                 except Exception:
                     hw = 0.5
 
-            # Recency weight: exp(-age_hours / 168)
-            age_hours = (now - ep.timestamp) / 3600.0 if ep.timestamp > 0 else 168.0 * 4
+            # Recency weight: exp(-age_hours / 168); AD-1375: the age is vessel-active time
+            age_hours = (
+                active_age(self._vessel_clock, ep.timestamp, now) / 3600.0 if ep.timestamp > 0 else 168.0 * 4
+            )
             rw = math.exp(-age_hours / 168.0)
 
             kw_hits = keyword_map.get(ep_id, 0)
