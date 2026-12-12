@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
 import BehavioralMetricsPanel from '../components/BehavioralMetricsPanel';
 import { useStore } from '../store/useStore';
+import { idleResource } from '../utils/resourceState';
 
 function resetStore() {
   useStore.setState({
@@ -13,7 +14,9 @@ function resetStore() {
     behavioralMetricsLoading: false,
     behavioralMetricsLatest: null,
     behavioralMetricsHistory: [],
-    behavioralMetricsError: null,
+    // AD-1312 S1b (P7): `behavioralMetricsError` is removed (S1b-D2); the two read resources are reset in its place.
+    behavioralMetricsResource: idleResource(),
+    behavioralMetricsHistoryResource: idleResource(),
   });
 }
 
@@ -66,19 +69,24 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
     expect(screen.queryByTestId('behavioral-metrics-panel')).toBeNull();
   });
 
+  // P12 (AD-1312 S1b): the route always sends status 'ok' with a snapshot (system.py:714); these stubs were inaccurate doubles, and the latest validator requires 'ok'.
   it('opens and fetches both endpoints', async () => {
     const fetchMock = vi.spyOn(global, 'fetch').mockImplementation((url: any) => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
       await useStore.getState().openBehavioralMetrics();
     });
-    expect(fetchMock).toHaveBeenCalledWith('/api/behavioral-metrics');
-    expect(fetchMock).toHaveBeenCalledWith('/api/behavioral-metrics/history?limit=20');
+    // AD-1312 S1b (P8): `requestResource` passes a signal to `fetch` (resourceState.ts:109); the routes are the same.
+    expect(fetchMock).toHaveBeenCalledWith('/api/behavioral-metrics', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/behavioral-metrics/history?limit=20',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(screen.getByTestId('behavioral-metrics-panel')).toBeTruthy();
   });
 
@@ -87,7 +95,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -111,7 +119,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot({ behavioral_quality_score: 0.42 })));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot({ behavioral_quality_score: 0.42 }) }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -133,7 +141,9 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       await useStore.getState().openBehavioralMetrics();
     });
     const empty = screen.getByTestId('behavioral-metrics-empty');
-    expect(empty.textContent).toContain('after the first dream cycle');
+    // AD-1312 S1b (P9): `not_available` says the engine is not running (W17); the old line promised metrics after the first dream cycle, which an engine that is not running never reaches.
+    expect(empty.textContent).toContain('The behavioral metrics engine is not running.');
+    expect(empty.getAttribute('data-reason')).toBe('not_available');
   });
 
   it('renders empty state when latest endpoint reports no_data', async () => {
@@ -155,7 +165,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot({ convergence_correctness_rate: null })));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot({ convergence_correctness_rate: null }) }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -173,7 +183,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -186,14 +196,16 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
     expect(useStore.getState().behavioralMetricsOpen).toBe(false);
   });
 
-  it('renders error state when fetch rejects', async () => {
+  // AD-1312 S1b (P10): a thrown read is `unavailable` (resourceState.ts:112-113) and shows the shared status (W21); the exception text is not copy.
+  it('a thrown read shows the shared failure status, not the raw error', async () => {
     vi.spyOn(global, 'fetch').mockRejectedValue(new Error('network down'));
     render(<BehavioralMetricsPanel />);
     await act(async () => {
       await useStore.getState().openBehavioralMetrics();
     });
-    const err = screen.getByTestId('behavioral-metrics-error');
-    expect(err.textContent).toContain('network down');
+    const status = screen.getByRole('status', { name: 'Behavioral metrics status' });
+    expect(status.textContent).toContain('Behavioral metrics: Unavailable. Retry the request.');
+    expect(screen.getByTestId('behavioral-metrics-panel').textContent).not.toContain('network down');
   });
 
   it('renders sparkline polyline when history has 3+ entries', async () => {
@@ -206,7 +218,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: history }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -221,7 +233,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {
@@ -239,7 +251,7 @@ describe('BehavioralMetricsPanel (AD-569g)', () => {
       if (typeof url === 'string' && url.includes('/history')) {
         return Promise.resolve(jsonResp({ snapshots: [] }));
       }
-      return Promise.resolve(jsonResp(makeSnapshot()));
+      return Promise.resolve(jsonResp({ status: 'ok', ...makeSnapshot() }));
     });
     render(<BehavioralMetricsPanel />);
     await act(async () => {

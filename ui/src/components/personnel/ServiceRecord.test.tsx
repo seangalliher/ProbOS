@@ -115,7 +115,9 @@ describe('ServiceRecord (AD-897)', () => {
     expect(screen.getByTestId('sr-section-skills')).toBeTruthy();
     expect(await screen.findByText('Sensor Analysis')).toBeTruthy();
     expect(screen.getByText('Developmental skills')).toBeTruthy();
-    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toContain('COGNITIVE SKILLS (1)');
+    // AD-1312 S1b (P1, S1b-D6, W3): the heading names the population (what this rank and department can see),
+    // not what is enabled or used.
+    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toContain('COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT (1)');
     // Qualifications — tool cert + billet missing quals (both homes)
     expect(await screen.findByTestId('sr-tool-cert-scanner')).toBeTruthy();
     expect(await screen.findByTestId('sr-billet-missing')).toBeTruthy();
@@ -145,26 +147,39 @@ describe('ServiceRecord (AD-897)', () => {
     stubFetch({ '/record': empty, '/standing-orders': { tiers: [] }, '/tools': { certifications: [] } });
     render(<ServiceRecord agentId="agent-ghost" summary={null} />);
     expect(await screen.findByText('No standing duties.')).toBeTruthy();
-    expect(screen.getByText('No active assignments.')).toBeTruthy();
-    expect(screen.getByText('No tool certifications.')).toBeTruthy();
+    // AD-1312 S1b (P2, W6, W12, W4): the assignments, certifications and standing-orders lines can each come from a
+    // failed or absent source, so each says what was reported, returned or found, not that there is none. The
+    // cognitive skills line is the exception: a failure or an absent catalog omits the field (acm.py:514-526), so [] is
+    // the successfully reported empty visible population.
+    expect(screen.getByText('No open assignments reported.')).toBeTruthy();
+    expect(screen.getByText('No tool certifications were returned.')).toBeTruthy();
     expect(screen.getByText('No standing orders.')).toBeTruthy();
-    expect(screen.getByText('No cognitive skills.')).toBeTruthy();
+    expect(screen.getByText('None visible to this rank and department.')).toBeTruthy();
   });
 
-  it('3. honest-degrades to the summary header when every fetch fails', async () => {
+  // AD-1312 S1b (P3, W1): the stub answers 404, which the route sends only for an unknown agent (crew.py:258-261),
+  // so the record is unreadable: one status with Retry replaces the empty sections.
+  it('3. a failed record read keeps the summary header and shows one status, not empty sections', async () => {
     stubFetch({});
     render(<ServiceRecord agentId="agent-data" summary={SUMMARY} />);
     // Identity falls back to the roster summary props.
     expect(await screen.findByText('Data')).toBeTruthy();
     expect(screen.getAllByText(/Operations Officer/).length).toBeGreaterThan(0);
-    expect(screen.getByText('No standing duties.')).toBeTruthy();
+    expect(await screen.findByText('Service record: Request failed. Retry the request.')).toBeTruthy();
+    expect(screen.queryByText('No standing duties.')).toBeNull();
+    expect(screen.queryByText('Developmental skills')).toBeNull();
   });
 
-  it('4. fully-qualified billet renders the positive standing', async () => {
+  // AD-1312 S1b (P4, W8): `qualified` is true for a post with no requirements, no qualification store or an untested
+  // requirement (billet_registry.py:198-213,216-221), so the line says only that no failed qualification is on record.
+  it('4. a billet with no failed qualification says so, and that untested requirements are not reported', async () => {
     const qualified = { ...RECORD, billet: { billet_id: 'ops-officer', title: 'Operations Officer', qualified: true, missing_qualifications: [] } };
     stubFetch({ '/record': qualified, '/standing-orders': ORDERS, '/tools': TOOLS });
     render(<ServiceRecord agentId="agent-data" summary={SUMMARY} />);
     expect(await screen.findByTestId('sr-billet-qualified')).toBeTruthy();
+    expect(screen.getByText('No failed qualification on record for Operations Officer.')).toBeTruthy();
+    expect(screen.getByText('Requirements never tested are not reported here.')).toBeTruthy();
+    expect(screen.queryByText(/Fully qualified/)).toBeNull();
   });
 
   it('5. output contains no emoji (HXI Principle #3)', async () => {
