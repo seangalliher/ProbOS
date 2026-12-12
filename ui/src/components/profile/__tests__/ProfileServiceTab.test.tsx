@@ -39,6 +39,8 @@ function deps() {
   return {
     fetchCapabilities: vi.fn(async () => caps()),
     fetchInstructions: vi.fn(async () => instr()),
+    // AD-1312 S1a (P4): the tab now reads tool access too; the fetcher keeps this file hermetic.
+    fetchToolAccess: vi.fn(async () => ['file_reader']),
   };
 }
 
@@ -48,7 +50,8 @@ describe('AD-1000c ProfileServiceTab', () => {
     expect(screen.getByTestId('profile-service-tab').textContent).toContain('SERVICE CONFIGURATION');
     await waitFor(() => expect(screen.getByTestId('capability-panel')).toBeTruthy());
     const panel = screen.getByTestId('capability-panel');
-    expect(panel.textContent).toContain('TOOLS (1)');
+    // AD-1312 S1a (P4): the tab is in inspect mode, whose tools heading says what the list is (W13).
+    expect(panel.textContent).toContain('EXPLICIT TOOL GRANTS AND RESTRICTIONS (1)');
     expect(panel.textContent).toContain('SKILLS (1)');
     // AD-1006: the single fixture intent carries no served flag -> CAN REQUEST.
     expect(panel.textContent).toContain('CAPABILITIES — CAN REQUEST (1)');
@@ -97,7 +100,7 @@ describe('AD-1002 Instructions + Model sections', () => {
   });
 
   it('shows an error state when the instructions fetch fails', async () => {
-    const d = { fetchCapabilities: vi.fn(async () => caps()), fetchInstructions: vi.fn(async () => { throw new Error('boom'); }) };
+    const d = { ...deps(), fetchInstructions: vi.fn(async () => { throw new Error('boom'); }) };
     render(<ProfileServiceTab agentId="bones" deps={d} />);
     await waitFor(() => expect(screen.getByTestId('instructions-error')).toBeTruthy());
   });

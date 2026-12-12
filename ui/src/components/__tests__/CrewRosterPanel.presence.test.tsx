@@ -59,7 +59,9 @@ describe('CrewRosterPanel presence (AD-930)', () => {
     expect(spy).toHaveBeenCalled();
   });
 
-  it('renders offline for an agent absent from the presence map', () => {
+  // AD-1312 S1a (S1a-D7, P1): was "renders offline for an agent absent from the presence map". Absence is a failed read, a boot
+  // without a registry or an entry with no registered agent (crew.py:183-185, 211-230), never evidence that the agent is offline.
+  it('renders availability unknown for an agent absent from the presence map', () => {
     useStore.setState({
       crewManifestOpen: true,
       crewManifest: [entry('ghost-1', 'Ghost')],
@@ -69,8 +71,13 @@ describe('CrewRosterPanel presence (AD-930)', () => {
 
     render(<CrewRosterPanel />);
 
+    // Premise: the roster lists the agent, and the presence map holds nothing for it.
+    expect(screen.getByText('Ghost')).toBeInTheDocument();
+    expect(useStore.getState().presence).not.toHaveProperty('ghost-1');
     const dots = screen.getAllByTestId('presence-dot');
-    expect(dots.some((d) => d.getAttribute('data-presence') === 'offline')).toBe(true);
+    expect(dots.some((d) => d.getAttribute('data-presence') === 'unknown')).toBe(true);
+    expect(screen.getByRole('img', { name: 'Availability unknown' })).toBe(dots[0]);
+    expect(screen.queryByRole('img', { name: 'Offline' })).toBeNull();
   });
 
   it('renders no emoji (HXI Design Principle #3)', () => {

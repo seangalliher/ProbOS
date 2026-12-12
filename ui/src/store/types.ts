@@ -1108,7 +1108,8 @@ export interface CrewManifestEntry {
   department: string;
   post: string;
   rank: string;
-  trustScore: number;
+  // null: the ship sent no number for this crew member (AD-1312 S1a).
+  trustScore: number | null;
   agentId: string;
 }
 

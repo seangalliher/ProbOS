@@ -1,19 +1,24 @@
 /**
  * AD-513: Crew Roster Panel — Ship's Complement directory.
  *
- * Floating panel showing department-grouped crew with status, rank, trust.
+ * Floating panel showing department-grouped crew with status and rank.
  * Click-to-profile navigation. Follows AgentProfilePanel floating pattern.
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '../store/useStore';
 import { navigate } from '../navigation/navigate';
-import type { CrewManifestEntry, PresenceState } from '../store/types';
+import type { CrewManifestEntry } from '../store/types';
+import { searchCrew } from './crew/crewSearch';
+import { RANK_LABELS, presenceOf } from './crew/crewTruth';
+import type { PresenceDisplay } from './crew/crewTruth';
 import { PresenceDot } from './presence/PresenceDot';
 import { navFocusTarget } from './shell/navAnchors';
 import { Button } from './ui/Button';
+import { FIELD_SELECT_STYLE, Field } from './ui/Field';
 import { IconButton } from './ui/IconButton';
 import { useOverlayLifecycle } from './ui/overlay';
+import { ResourceStatus } from './ui/ResourceStatus';
 
 const DEPT_COLORS: Record<string, string> = {
   engineering: '#b0a050',
@@ -23,13 +28,6 @@ const DEPT_COLORS: Record<string, string> = {
   bridge: '#d0a030',
 };
 
-const RANK_LABELS: Record<string, string> = {
-  ensign: 'ENS',
-  lieutenant: 'LT',
-  commander: 'CMDR',
-  senior_officer: 'SR',
-};
-
 const RANK_COLORS: Record<string, string> = {
   ensign: '#8888a0',
   lieutenant: '#88a4c8',
@@ -37,11 +35,11 @@ const RANK_COLORS: Record<string, string> = {
   senior_officer: '#e0c070',
 };
 
-function trustColor(score: number): string {
-  if (score > 0.7) return '#f0b060';
-  if (score > 0.35) return '#88a4c8';
-  return '#7060a8';
-}
+const CREW_EMPTY_TEXT = 'No crew listed. Crew without a billet are listed in Personnel.';
+const SEARCH_HELP = 'By name, post, department, rank or current work.';
+const SEARCH_HELP_WITHOUT_WORK = 'By name, post, department or rank. Current work is not loaded, so it is not searched.';
+
+const SEARCH_STYLE: React.CSSProperties = { ...FIELD_SELECT_STYLE, width: '100%', boxSizing: 'border-box' };
 
 function deptColor(dept: string): string {
   return DEPT_COLORS[dept.toLowerCase()] || '#8888a0';
@@ -50,19 +48,29 @@ function deptColor(dept: string): string {
 export default function CrewRosterPanel() {
   const open = useStore(s => s.crewManifestOpen);
   const manifest = useStore(s => s.crewManifest);
+  const manifestResource = useStore(s => s.crewManifestResource);
+  const openCrewManifest = useStore(s => s.openCrewManifest);
   const close = useStore(s => s.closeCrewManifest);
   // AD-930: ambient presence map, polled every 10s while the roster is open.
   const presence = useStore(s => s.presence);
+  const presenceResource = useStore(s => s.presenceResource);
   const fetchPresence = useStore(s => s.fetchPresence);
+  const workItems = useStore(s => s.workItems);
 
   useEffect(() => {
     if (!open) return;
     fetchPresence();
-    const id = window.setInterval(fetchPresence, 10000);
+    // A read slower than the interval was cancelled by the next tick for ever: M2 review finding 1.
+    const id = window.setInterval(() => {
+      const held = useStore.getState().presenceResource;
+      if (held.status === 'loading' || held.refreshing) return;
+      fetchPresence();
+    }, 10000);
     return () => window.clearInterval(id);
   }, [open, fetchPresence]);
 
   const [filter, setFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [pos, setPos] = useState({ x: 60, y: 60 });
   const [isDragging, setIsDragging] = useState(false);
   const dragOffset = useRef({ x: 0, y: 0 });
@@ -99,9 +107,11 @@ export default function CrewRosterPanel() {
 
   if (!open) return null;
 
-  const filtered = manifest
-    ? (filter ? manifest.filter(e => e.department === filter) : manifest)
-    : [];
+  const search = searchCrew(manifest ?? [], query, workItems);
+  const filtered = filter ? search.entries.filter(e => e.department === filter) : search.entries;
+  const trimmedQuery = query.trim();
+  // Only a list that had something to narrow can match nothing: an empty or unread manifest has its own status.
+  const noMatch = manifest !== null && manifest.length > 0 && trimmedQuery !== '' && filtered.length === 0;
 
   // Group by department
   const departments: Record<string, CrewManifestEntry[]> = {};
@@ -196,11 +206,28 @@ export default function CrewRosterPanel() {
         ))}
       </div>
 
+      {/* Search */}
+      <div style={{ padding: '6px 12px', borderBottom: '1px solid rgba(240, 176, 96, 0.06)' }}>
+        <Field label="Find crew" description={search.workSearched ? SEARCH_HELP : SEARCH_HELP_WITHOUT_WORK}>
+          {control => (
+            <input
+              {...control}
+              type="search"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              style={SEARCH_STYLE}
+            />
+          )}
+        </Field>
+      </div>
+
       {/* Crew list */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}>
-        {!manifest && (
-          <div style={{ padding: 20, textAlign: 'center', color: '#8888a0', fontSize: 11 }}>
-            Loading...
+        <ResourceStatus label="Crew list" state={manifestResource} onRetry={openCrewManifest} emptyText={CREW_EMPTY_TEXT} />
+        <ResourceStatus label="Availability" state={presenceResource} onRetry={fetchPresence} />
+        {noMatch && (
+          <div role="status" style={{ padding: 20, textAlign: 'center', color: '#8888a0', fontSize: 11 }}>
+            {`No crew match “${trimmedQuery}”.`}
           </div>
         )}
         {deptNames.map(dept => (
@@ -217,7 +244,7 @@ export default function CrewRosterPanel() {
               <CrewRow
                 key={entry.agentType}
                 entry={entry}
-                presenceState={presence[entry.agentId] ?? 'offline'}
+                presenceState={presenceOf(presence, entry.agentId)}
                 onClickProfile={() => {
                   if (entry.agentId) navigate({ kind: 'crew', agentId: entry.agentId });
                 }}
@@ -258,7 +285,7 @@ function FilterChip({ label, active, onClick, color }: {
 
 function CrewRow({ entry, presenceState, onClickProfile }: {
   entry: CrewManifestEntry;
-  presenceState: PresenceState;
+  presenceState: PresenceDisplay | null;
   onClickProfile: () => void;
 }) {
   const dept = entry.department || 'unassigned';
@@ -295,7 +322,7 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
       {/* Name + post */}
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{ fontSize: 11, fontWeight: 600, color: '#e0dcd4', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <PresenceDot state={presenceState} size={7} />
+          {presenceState !== null && <PresenceDot state={presenceState} size={7} />}
           {entry.callsign}
         </span>
         <span style={{
@@ -306,36 +333,22 @@ function CrewRow({ entry, presenceState, onClickProfile }: {
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}>{entry.post}</span>
+        {!entry.agentId && <span style={{ display: 'block', fontSize: 9, color: '#8888a0' }}>Not filled</span>}
       </span>
 
       {/* Rank badge */}
-      <span style={{
-        fontSize: 8,
-        fontWeight: 700,
-        letterSpacing: 0.8,
-        color: rankColor,
-        padding: '1px 5px',
-        border: `1px solid ${rankColor}44`,
-        borderRadius: 3,
-        flexShrink: 0,
-      }}>{rankLabel}</span>
-
-      {/* Trust bar */}
-      <span style={{
-        width: 30,
-        height: 3,
-        borderRadius: 1.5,
-        background: 'rgba(136, 136, 160, 0.15)',
-        flexShrink: 0,
-      }}>
-        <span style={{
-          display: 'block',
-          width: `${Math.round(entry.trustScore * 100)}%`,
-          height: '100%',
-          borderRadius: 1.5,
-          background: trustColor(entry.trustScore),
-        }} />
-      </span>
+      {entry.rank !== '' && (
+        <span data-testid="crew-row-rank" style={{
+          fontSize: 8,
+          fontWeight: 700,
+          letterSpacing: 0.8,
+          color: rankColor,
+          padding: '1px 5px',
+          border: `1px solid ${rankColor}44`,
+          borderRadius: 3,
+          flexShrink: 0,
+        }}>{rankLabel}</span>
+      )}
     </Button>
   );
 }

@@ -12,6 +12,10 @@
  *  HXI: stroke-only, amber active / dim inactive, NO emoji.
  */
 import { useEffect, useState, useCallback } from 'react';
+import { provenanceWord } from '../crew/crewTruth';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 
 export interface AgentCapability {
   id: string;
@@ -20,6 +24,7 @@ export interface AgentCapability {
   granted: boolean;
   source: string;  // 'grant' | 'restriction' | 'role_default' | 'dept_default'
   origin?: string; // AD-1000a: 'built_in' | 'mcp' | 'extension' (tool provenance)
+  permission?: string; // AD-1312 S1a: the permission a tool grant or restriction names (tool rows only)
 }
 
 /** AD-1000a: a mesh-intent capability (the third axis). Pool-served + ship-wide,
@@ -60,6 +65,20 @@ async function fetchCapabilities(agentId: string): Promise<CapabilitiesResponse>
     tools: Array.isArray(data?.tools) ? data.tools : [],
     skills: Array.isArray(data?.skills) ? data.skills : [],
     mesh_intents: Array.isArray(data?.mesh_intents) ? data.mesh_intents : [],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// AD-1312 S1a: the same route as fetchCapabilities, but a failed read rejects with the status it classified.
+async function readCapabilities(agentId: string): Promise<CapabilitiesResponse> {
+  const data = await readResource(`/api/agent/${encodeURIComponent(agentId)}/capabilities`, isRecord);
+  return {
+    tools: Array.isArray(data.tools) ? data.tools : [],
+    skills: Array.isArray(data.skills) ? data.skills : [],
+    mesh_intents: Array.isArray(data.mesh_intents) ? data.mesh_intents : [],
   };
 }
 
@@ -206,11 +225,12 @@ interface CapabilityPanelProps {
       agentId: string, kind: 'tool' | 'skill' | 'capability', id: string, enabled: boolean,
     ) => Promise<boolean>;
   };
+  /** AD-1312 S1a: 'inspect' shows what the ship reports and writes nothing; any other value is the editor. */
+  mode?: 'edit' | 'inspect';
 }
 
-/** The reusable per-agent capability enablement panel (AD-983c). Rendered on the
- *  AgentProfilePanel and the personnel ServiceRecord. */
-export function CapabilityPanel({ agentId, deps }: CapabilityPanelProps) {
+/** AD-983c: the per-agent capability enablement editor (Personnel's Service Record). */
+function CapabilityEditor({ agentId, deps }: CapabilityPanelProps) {
   const _fetch = deps?.fetchCapabilities ?? fetchCapabilities;
   const _set = deps?.setCapability ?? setCapability;
   const [tools, setTools] = useState<AgentCapability[]>([]);
@@ -339,4 +359,162 @@ export function CapabilityPanel({ agentId, deps }: CapabilityPanelProps) {
   );
 }
 
-export { fetchCapabilities, setCapability };
+/** AD-1312 S1a: a tool row's provenance in words, with the permission its grant or restriction names. */
+function toolProvenance(cap: AgentCapability): string {
+  const word = provenanceWord(cap.source, 'tool');
+  return typeof cap.permission === 'string' && cap.permission !== '' ? `${word} · ${cap.permission}` : word;
+}
+
+/** AD-1312 S1a: a tool or skill row with no control: its name, its origin and where it comes from. */
+function CapabilityInspectRow({ cap, kind }: { cap: AgentCapability; kind: 'tool' | 'skill' }) {
+  return (
+    <div
+      data-testid={`cap-row-${kind}-${cap.id}`}
+      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '3px 0', fontSize: 11 }}
+    >
+      <span style={{ color: '#c8c8d4' }}>{cap.name}</span>
+      {originLabel(cap.origin) && (
+        <span
+          data-testid={`cap-origin-${kind}-${cap.id}`}
+          style={{ color: '#7a8aa0', fontSize: 9, letterSpacing: 0.5 }}
+        >
+          {originLabel(cap.origin)}
+        </span>
+      )}
+      <span data-testid={`cap-source-${kind}-${cap.id}`} style={{ color: _DIM, fontSize: 9, letterSpacing: 0.5 }}>
+        {kind === 'tool' ? toolProvenance(cap) : provenanceWord(cap.source, 'skill')}
+      </span>
+    </div>
+  );
+}
+
+/** AD-1312 S1a: a mesh-intent row with no control. An explicit restriction reads as disabled for this crew member. */
+function MeshIntentInspectRow({ mi }: { mi: MeshIntent }) {
+  const granted = mi.granted ?? true;
+  return (
+    <div
+      data-testid={`mesh-row-${mi.id}`}
+      title={mi.description || mi.name}
+      style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0', fontSize: 11 }}
+    >
+      <span style={{
+        color: !granted ? _DIM : (mi.reachable ? '#c8c8d4' : _DIM),
+        textDecoration: granted ? 'none' : 'line-through',
+      }}>{mi.name}</span>
+      {mi.requires_consensus && (
+        <span
+          data-testid={`mesh-consensus-${mi.id}`}
+          title="Requires multi-agent consensus to run"
+          style={{
+            color: _AMBER, fontSize: 9, letterSpacing: 0.5,
+            border: `1px solid rgba(240,176,96,0.4)`, borderRadius: 3, padding: '0 4px',
+          }}
+        >
+          consensus
+        </span>
+      )}
+      {originLabel(mi.origin) && (
+        <span style={{ color: '#7a8aa0', fontSize: 9, letterSpacing: 0.5 }}>{originLabel(mi.origin)}</span>
+      )}
+      <span data-testid={`mesh-source-${mi.id}`} style={{ color: _DIM, fontSize: 9, letterSpacing: 0.5 }}>
+        {mi.granted === false ? 'Disabled for this crew member' : provenanceWord(mi.source, 'mesh')}
+      </span>
+    </div>
+  );
+}
+
+/** AD-1312 S1a: what the ship reports for this crew member, read-only. A failed read says why, through
+ *  ResourceStatus, and offers Retry when a retry could help. */
+function CapabilityInspect({ agentId, deps }: Pick<CapabilityPanelProps, 'agentId' | 'deps'>) {
+  const _fetch = deps?.fetchCapabilities ?? readCapabilities;
+  const [state, setState] = useState<ResourceState<CapabilitiesResponse>>(
+    () => loadingResource(idleResource<CapabilitiesResponse>(agentId), agentId),
+  );
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setState((previous) => loadingResource(previous, agentId));
+    _fetch(agentId)
+      .then((data) => {
+        if (alive) {
+          setState({
+            ...idleResource<CapabilitiesResponse>(agentId),
+            status: 'ready', data, observedAt: Date.now(), lastSuccess: 'ready',
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (alive) setState(failedResource(idleResource<CapabilitiesResponse>(agentId), readErrorStatus(error)));
+      });
+    return () => { alive = false; };
+  }, [agentId, _fetch, attempt]);
+
+  // A result for another crew member is never shown under this one while its own read is pending.
+  const current = state.identity === agentId
+    ? state
+    : loadingResource(idleResource<CapabilitiesResponse>(agentId), agentId);
+  if (current.status !== 'ready' || current.data === null) {
+    return <ResourceStatus label="Capabilities" state={current} onRetry={() => setAttempt((n) => n + 1)} />;
+  }
+
+  const { tools, skills, mesh_intents: meshIntents } = current.data;
+  const servedIntents = meshIntents.filter((mi) => mi.served);
+  const reachableIntents = meshIntents.filter((mi) => !mi.served);
+
+  return (
+    <div data-testid="capability-panel" data-mode="inspect">
+      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '6px 0 4px' }}>
+        EXPLICIT TOOL GRANTS AND RESTRICTIONS ({tools.length})
+      </div>
+      {tools.length === 0 ? (
+        <div data-testid="cap-tools-empty" style={{ fontSize: 11, color: '#555568', padding: '2px 0', lineHeight: 1.5 }}>
+          No explicit tool grants or restrictions were returned.
+        </div>
+      ) : (
+        tools.map((c) => <CapabilityInspectRow key={c.id} cap={c} kind="tool" />)
+      )}
+      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '10px 0 4px' }}>
+        SKILLS ({skills.length})
+      </div>
+      {skills.length === 0 ? (
+        <div style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>No skills returned.</div>
+      ) : (
+        skills.map((c) => <CapabilityInspectRow key={c.id} cap={c} kind="skill" />)
+      )}
+
+      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '12px 0 4px' }}>
+        CAPABILITIES — SERVES ({servedIntents.length})
+      </div>
+      {servedIntents.length === 0 ? (
+        <div data-testid="cap-serves-empty" style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>
+          Serves no mesh intents of its own.
+        </div>
+      ) : (
+        servedIntents.map((mi) => <MeshIntentInspectRow key={mi.id} mi={mi} />)
+      )}
+
+      <div style={{ fontSize: 10, color: _DIM, letterSpacing: 1, margin: '12px 0 1px' }}>
+        CAPABILITIES — CAN REQUEST ({reachableIntents.length})
+      </div>
+      <div style={{ color: '#555568', fontSize: 9, lineHeight: 1.4, marginBottom: 4 }}>
+        Ship-wide mesh intents this crew member may request; served by other crew or pools.
+      </div>
+      {reachableIntents.length === 0 ? (
+        <div style={{ fontSize: 11, color: '#555568', padding: '2px 0' }}>No mesh intents returned.</div>
+      ) : (
+        reachableIntents.map((mi) => <MeshIntentInspectRow key={mi.id} mi={mi} />)
+      )}
+    </div>
+  );
+}
+
+/** The reusable per-agent capability panel (AD-983c). By default the editor, rendered on the personnel
+ *  ServiceRecord; with mode "inspect" (AD-1312 S1a) the read-only view the profile's Service tab shows. */
+export function CapabilityPanel({ agentId, deps, mode }: CapabilityPanelProps): React.JSX.Element {
+  return mode === 'inspect'
+    ? <CapabilityInspect agentId={agentId} deps={deps} />
+    : <CapabilityEditor agentId={agentId} deps={deps} />;
+}
+
+export { fetchCapabilities, setCapability, readCapabilities };
