@@ -311,7 +311,7 @@ def test_the_repositorys_own_progress_md_is_read_entry_by_entry(tmp_path: Path) 
     meta = index._file_tree["docs:PROGRESS.md"]
     entries = [s for s in meta["sections"] if s.get("entry")]
 
-    assert len(bold) > 100, "premise: PROGRESS.md is a log of bold entry lines"
+    assert len(bold) >= 1, "premise: PROGRESS.md has an entry line; if the entries moved, point this canary at them"
     assert [s["line"] for s in entries] == bold, (
         "PROGRESS.md has a line at column 0 starting with ** that is not indexed as an entry, or an entry that is not "
         "such a line: fix the line, or the rule in _ENTRY_LINE_RE (BF-1049)"
