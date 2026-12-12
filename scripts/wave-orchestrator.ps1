@@ -271,11 +271,13 @@ function Test-GitTreeIdentity {
       throw "Canonical gate lost a worker or does not record its lost workers"
     }
     $run = $receipt.run
+    # #1876 R2-6: both fields are copies of one _volume_of string (run_test_gate.py), so any difference, case
+    # included, is refused: -cne, not -ne, which ignores case.
     if (
       $null -eq $run -or
       -not ($run.temp_volume -is [string]) -or
       -not $run.temp_volume -or
-      $manifest.temp_volume -ne $run.temp_volume
+      $manifest.temp_volume -cne $run.temp_volume
     ) {
       throw "Canonical gate receipt does not record its TEMP volume"
     }

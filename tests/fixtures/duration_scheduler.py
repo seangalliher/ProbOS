@@ -62,7 +62,13 @@ finished collecting) the run aborts with exit 3. From ``remove_node`` (a second
 worker was lost) ``DSession.worker_errordown`` swallows it, so the crashed test
 is never reported and the popped unit is never sent. ``_assign_work_unit``
 returns without taking a unit for such a worker; it gets work when it registers,
-because ``DSession.worker_collectionfinish`` calls ``schedule()``.
+because ``DSession.worker_collectionfinish`` calls ``schedule()``. A replacement
+whose collection differs from the official one never registers: xdist's
+``add_node_collection`` logs the difference and returns. The override of
+``add_node_collection`` remembers such a worker, and ``_assign_work_unit`` then
+leaves it to xdist, which treats it as stock xdist does: ``KeyError`` on its
+collection when a unit is queued for it, so the run aborts with exit 3, or a
+shutdown when none is (#1876 R2-5).
 
 The scheduler is used only when every condition holds; otherwise the hook in
 ``tests/conftest.py`` returns ``None`` and xdist builds its stock scheduler:
@@ -99,7 +105,7 @@ import logging
 import math
 import re
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -304,6 +310,7 @@ class DurationOrderedLoadFileScheduling(LoadFileScheduling):
         super().__init__(config, log)
         self._durations = durations
         self._order_pending = False
+        self._rejected: set[WorkerController] = set()  # #1876 R2-5: workers whose collection xdist refused
 
     def schedule(self) -> None:
         first_distribution = self.collection is None
@@ -321,9 +328,17 @@ class DurationOrderedLoadFileScheduling(LoadFileScheduling):
                 f"_assign_work_unit); {_STOCK_ORDER}",
             )
 
+    def add_node_collection(self, node: WorkerController, collection: Sequence[str]) -> None:
+        # #1876 R2-5: xdist refuses a replacement's collection that differs from the official one by logging the
+        # difference and returning without registering it. Such a worker is not still collecting: remember it.
+        super().add_node_collection(node, collection)
+        if node not in self.registered_collections:
+            self._rejected.add(node)
+
     def _assign_work_unit(self, node: WorkerController) -> None:
         # BF-1006 (#1870): a replacement worker is listed before it has collected; it gets work when it registers.
-        if node not in self.registered_collections:
+        # #1876 R2-5: one whose collection xdist refused never registers, so it takes xdist's stock path.
+        if node not in self.registered_collections and node not in self._rejected:
             return
         if self._order_pending:
             self._order_pending = False
