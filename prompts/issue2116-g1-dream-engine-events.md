@@ -1,13 +1,13 @@
 # #2116 G1 and #1523 F-457: the full dream's engine gets the runtime's emitter behind `dreaming.dream_events_enabled` (default off); a convergence event's `agents` holds callsigns; the retrieval-concern handler keys the live agent's profile
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-12 -- read-only consult, to be saved by the orchestrator as `prompts/issue2116-g1-dream-engine-events.md`
-**Revised by:** orchestrator (main lane), 2026-12-12 -- the Number line records the allocated number (BF-1051), the Status line records that this lane's BF-1006 residuals (PR #2128) and `prompts/bf932-residuals-c-d-doc.md` (PR #2130) are merged (main `295bac14`), and section 14 states the tracker entries with that number and without a roadmap row; no block, claim or count changed. Revised again after the first build: section 12 and its block P-T1270-1 are added, because `tests/test_ad1270e2b_cognition_models.py` pins the whole default dump of `DreamingConfig` and the first build's third focused command measured 2 failed and 330 passed without the new field in it; the consumers bullet of section 4, the estimate and the line-endings list name that file; no other block changed.
+**Revised by:** orchestrator (main lane), 2026-12-12 -- the Number line records the allocated number (BF-1051), the Status line records that this lane's BF-1006 residuals (PR #2128) and `prompts/bf932-residuals-c-d-doc.md` (PR #2130) are merged (main `295bac14`), and section 14 states the tracker entries with that number and without a roadmap row; no block, claim or count changed. Revised again after the first build: section 12 and its block P-T1270-1 are added, because `tests/test_ad1270e2b_cognition_models.py` pins the whole default dump of `DreamingConfig` and the first build's third focused command measured 2 failed and 330 passed without the new field in it; the consumers bullet of section 4, the estimate and the line-endings list name that file; no other block changed. Revised a third time after review round 1 of the first build and the Architect's round-1 consult (findings R1 to R4): sections 14 to 18 and block P-T1270E1-1 of section 13 are added, because two more consumers of the new field were missed (`tests/test_ad1270e1_config_facade.py` asserts the field count, 1912 to 1913, and `tests/test_ad1152_agentic_correlation.py` hashes the whole default `SystemConfig` dump), because the handler's slot resolver was wired only with the reminiscence engine (the resolver gets its own setter, `CounselorAgent.set_slot_resolver`, bound in `startup/finalize.py` before `initialize()` and outside the reminiscence block, with a new test file), and because two texts said every converging agent gets a direct message where the Counselor sends one only below an independence score of 0.1; the Number line names the prompts ceiling BF-1048; sections 4, 5, 7, 9 and 11, the estimate and the line-endings list follow; sections 13 to 18 are applied as commits appended after the review.
 **Status:** Ready to build from main `295bac14`: this lane's BF-1006 residuals (PR #2128) and `prompts/bf932-residuals-c-d-doc.md` (PR #2130) are merged (section 12).
-**Number:** BF-1051, allocated by the orchestrator on 2026-12-12 from the four sources the standing order names (highest found: `git log --all` subjects BF-1048, GitHub issue titles of every state BF-1050 (#2129, filed 2026-12-12 10:52Z), `prompts/bf-*.md` first numbers BF-1012, the roadmap BF-927). No block carries it; comments cite `#2116 G1` and `#1523 F-457`.
+**Number:** BF-1051, allocated by the orchestrator on 2026-12-12 from the four sources the standing order names (highest found: `git log --all` subjects BF-1048, GitHub issue titles of every state BF-1050 (#2129, filed 2026-12-12 10:52Z), `prompts/bf-*.md` first numbers BF-1048, the roadmap BF-927). No block carries it; comments cite `#2116 G1` and `#1523 F-457`.
 **Dependencies:** none.
-**Estimated tests:** 6 new test functions in 2 new files; 1 hand-built Counselor edit in an existing test (`test_ad541c`) and 1 pinned-dump edit in another (`test_ad1270e2b`).
+**Estimated tests:** 9 new test functions in 3 new files; 1 hand-built Counselor edit in an existing test (`test_ad541c`) and 3 pinned-dump or pinned-count edits in others (`test_ad1270e2b`, `test_ad1270e1`, `test_ad1152`).
 **Scope:** one PR, two code commits (D4), plus the commit of this prompt and a tracker commit, one review, one canonical full gate.
-**Line endings:** `git ls-files --eol` shows `i/lf w/crlf` for every edited file: `src/probos/cognitive/dreaming.py`, `src/probos/startup/dreaming.py`, `src/probos/config_models/cognition.py`, `src/probos/events.py`, `src/probos/cognitive/counselor.py`, `config/system.yaml`, `docs/development/config-profiles.yaml`, `docs/development/config-facade-baseline.yaml`, `docs/development/config-reference.md`, `tests/test_ad541c_retrieval_practice.py` and `tests/test_ad1270e2b_cognition_models.py`. Blocks are LF; match after normalising. New files are LF. All new text is ASCII. The generated artifacts (GEN-1, GEN-2) are whatever their scripts write.
+**Line endings:** `git ls-files --eol` shows `i/lf w/crlf` for every edited file: `src/probos/cognitive/dreaming.py`, `src/probos/startup/dreaming.py`, `src/probos/config_models/cognition.py`, `src/probos/events.py`, `src/probos/cognitive/counselor.py`, `config/system.yaml`, `docs/development/config-profiles.yaml`, `docs/development/config-facade-baseline.yaml`, `docs/development/config-reference.md`, `tests/test_ad541c_retrieval_practice.py`, `tests/test_ad1270e2b_cognition_models.py`, `src/probos/startup/finalize.py`, `tests/test_ad1270e1_config_facade.py` and `tests/test_ad1152_agentic_correlation.py`. Blocks are LF; match after normalising. New files are LF. All new text is ASCII. The generated artifacts (GEN-1, GEN-2) are whatever their scripts write.
 
 ## 1. Problem
 
@@ -35,7 +35,8 @@ Rejected: the scheduler handing its emitter to the engine (a private cross-objec
 ## 4. Consumers
 
 - **`DreamingEngine(`:** `startup/dreaming.py:178`, the only `src` site (A2). In tests, `_make_engine` (`test_ad551:48-84`) forwards `**overrides`; tests that set `engine._emit_event_fn` after construction still work.
-- **`dream_events_enabled`:** read by `startup/dreaming.py` only. Checked by `check_config_profiles.py`, `check_config_facade.py`, `gen_config_reference.py`, `test_ad1185:864-866` and `test_ad1270e2b:317`; and pinned by `test_ad1270e2b`'s `EXPECTED_DUMPS` (`:77`, the `DreamingConfig` entry at `:92-`), which `test_system_config_dump_is_unchanged_for_the_moved_field[dreaming]` (`:363-367`) and `test_constructing_with_no_arguments_matches_the_pre_move_dump[DreamingConfig]` (`:392-`) compare with the model's dump (section 12).
+- **`dream_events_enabled`:** read by `startup/dreaming.py` only. Checked by `check_config_profiles.py`, `check_config_facade.py`, `gen_config_reference.py`, `test_ad1185:864-866` and `test_ad1270e2b:317`; and pinned by `test_ad1270e2b`'s `EXPECTED_DUMPS` (`:77`, the `DreamingConfig` entry at `:92-`), which `test_system_config_dump_is_unchanged_for_the_moved_field[dreaming]` (`:363-367`) and `test_constructing_with_no_arguments_matches_the_pre_move_dump[DreamingConfig]` (`:392-`) compare with the model's dump (section 12); by the field count of `test_ad1270e1_config_facade.py:1596` (`field_definitions`, 1912 to 1913, section 13); and by the digest of the whole default `SystemConfig` dump in `test_ad1152_agentic_correlation.py:598-612`, whose rule is that an added field gets a pop line (section 14).
+- **`CounselorAgent.set_slot_resolver`:** new (section 15); called by `startup/finalize.py` before `initialize()` and outside the reminiscence block (section 16). The AD-541d source scan (`test_ad541d:556-569`) and the `initialize` argument scan (`test_counselor_therapeutic:560-578`) keep passing; the two tests that set `_reminiscence_resolve_slot` directly (`test_ad541c:603`, `test_ad541d:96`) write the attribute the setter writes.
 - **`_on_retrieval_practice_concern`:** `counselor.py:1092`; tests `test_ad541d:394`, `:418`, `:433` and `test_ad541c:604`.
 
 ## 5. Tests
@@ -48,11 +49,16 @@ Rejected: the scheduler handing its emitter to the engine (a private cross-objec
 | T4 | `test_the_flag_defaults_off_and_the_tracked_config_leaves_it_off` | same | Model default False; `load_config(system.yaml)` False | Real loader |
 | T5 | `test_a_dream_retrieval_concern_updates_the_live_agents_profile_and_hands_the_session_the_memory_key` | `tests/test_issue2116_g1_retrieval_concern_slot.py` | Profile under slot, none under memory key; `run_session("sovereign-a")` | Real Step 11, `RetrievalPracticeEngine`, emission methods, Counselor subscription |
 | T6 | `test_a_concern_for_a_key_with_no_live_agent_writes_no_profile_and_runs_no_session` | same | No profile; no session | Real Counselor dispatch |
+| T7 | `test_with_reminiscence_off_a_dream_retrieval_concern_updates_the_live_agents_profile` | `tests/test_issue2116_g1_slot_resolver.py` | With no reminiscence engine and the resolver wired: profile under the slot, none under the memory key | Real Step 11, `RetrievalPracticeEngine`, emission methods, Counselor subscription |
+| T8 | `test_without_the_resolver_a_memory_keyed_concern_keeps_no_profile` | same | No profile (fails closed) | Real Counselor dispatch |
+| T9 | `test_startup_wires_the_counselor_resolver_before_initialize_and_outside_the_reminiscence_block` | same | One `set_slot_resolver` call in `finalize.py`, before `initialize()`, under the same guards, outside the `reminiscence_enabled` branch, with the one binding of `reminiscence_resolve_slot` | AST of `startup/finalize.py` |
 
 **Focused check** (`-n 0`):
 ```
 d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_issue2116_g1_dream_events.py tests/test_ad551_notebook_consolidation.py tests/test_bf1007_convergence_report_names.py tests/test_bf932_d1_dream_yields.py tests/test_ad583_wrong_convergence.py tests/test_ad1326_startup_wiring.py tests/test_bf941_cold_start_detector.py tests/test_ad1375_s1b_recall_and_practice.py tests/test_dreaming.py tests/test_episode_clustering.py tests/test_procedure_store.py -q -n 0
 d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_issue2116_g1_retrieval_concern_slot.py tests/test_ad541c_retrieval_practice.py tests/test_ad541d_guided_reminiscence.py tests/test_bf989_guided_reminiscence_recall.py tests/test_counselor_activation.py tests/test_bf921_counselor_event_delivery.py -q -n 0
+d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_issue2116_g1_slot_resolver.py tests/test_issue2116_g1_retrieval_concern_slot.py tests/test_ad541d_guided_reminiscence.py tests/test_bf989_guided_reminiscence_recall.py tests/test_ad541c_retrieval_practice.py tests/test_counselor_therapeutic.py tests/test_bf106_dreaming_di.py -q -n 0
+d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1270e1_config_facade.py tests/test_ad1152_agentic_correlation.py -q -n 0
 d:/ProbOS/.venv/Scripts/python.exe -m pytest tests/test_ad1185_config_profiles.py tests/test_ad1270e2b_cognition_models.py tests/test_config_reference_current.py tests/test_ad1195_event_persistence_contract.py tests/test_ad1270_boot_camp_lifecycle.py tests/test_ad593_pruning_acceleration.py tests/test_ad1346_admission_file_write_census.py tests/test_ad1340_s1_eviction.py tests/test_layer_boundaries.py -q -n 0
 d:/ProbOS/.venv/Scripts/python.exe scripts/check_config_profiles.py --check
 d:/ProbOS/.venv/Scripts/python.exe scripts/check_config_facade.py --check
@@ -655,6 +661,315 @@ REPLACE:
                               'aggressive_prune_enabled': True,
 ```
 
+### Section 13 (repair, review round 1): `tests/test_ad1270e1_config_facade.py`
+
+Added after review round 1 of the first build (the read-only consult could not run it): this file asserts the exact number of field definitions of the committed facade baseline, which GEN-1 raises from 1912 to 1913. `test_committed_baseline_records_the_measured_surface` fails with `assert 1913 == 1912` (the other 132 tests of the file pass), while `scripts/check_config_facade.py --check` passes, so the generator's check does not cover this pin.
+
+**P-T1270E1-1** (`tests/test_ad1270e1_config_facade.py`)
+
+SEARCH:
+```python
+    # BF-1040 (#2064) adds EarnedAgencyConfig.initiative_calibration (1911 -> 1912).
+    assert counts["field_definitions"] == 1912  # BF-1040 (#2064): 1911 -> 1912; AD-1206 intentionally adds github_repository.
+```
+REPLACE:
+```python
+    # BF-1040 (#2064) adds EarnedAgencyConfig.initiative_calibration (1911 -> 1912).
+    # #2116 G1 (BF-1051) adds DreamingConfig.dream_events_enabled (1912 -> 1913).
+    assert counts["field_definitions"] == 1913  # #2116 G1 (BF-1051): 1912 -> 1913; AD-1206 intentionally adds github_repository.
+```
+
+### Section 14 (repair, review round 1): `tests/test_ad1152_agentic_correlation.py`
+
+Found by the Architect's round-1 consult (read, not run) and reproduced on the first build: `test_default_off_matches_pinned_base` hashes the whole default `SystemConfig` dump (`default_config_sha256`), and its rule says an added field gets a pop line with its default asserted while the golden stays; without the line 3 tests fail (3 failed, 38 passed).
+
+**P-T1152-1** (`tests/test_ad1152_agentic_correlation.py`)
+
+SEARCH:
+```python
+    assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
+    assert config["qualification"].pop("drift_check_auto_run") is False
+    # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
+```
+REPLACE:
+```python
+    assert config["qualification"].pop("drift_check_settle_seconds") == 900.0
+    assert config["qualification"].pop("drift_check_auto_run") is False
+    # #2116 G1 (BF-1051) adds the dream engine's event flag after this capture. Off, startup hands the dream engine no
+    # emitter; this observation builds no dream engine.
+    assert config["dreaming"].pop("dream_events_enabled") is False
+    # Deleted fields and changed defaults (BF-983, #1676). Each one moved the digest, which was refreshed by measurement
+```
+
+### Section 15 (repair, review round 1): `src/probos/cognitive/counselor.py`, the resolver's own setter
+
+Round 1 (R2): the handler's slot lookup depends on `_reminiscence_resolve_slot`, which only `set_reminiscence_engine` set and startup calls only when `dreaming.reminiscence_enabled` is true, so with the flag on and reminiscence off every concern was dropped as "no live agent". The resolver gets its own setter (option A of the consult).
+
+**P-CO-3** (`src/probos/cognitive/counselor.py`)
+
+SEARCH:
+```python
+        # BF-989 round 1: a memory key (the sovereign UUID episodes carry) -> the slot id the registry, profiles and
+        # DMs key by; None for a key that is already a slot or is unknown (BF-907). Set with the engine.
+        self._reminiscence_resolve_slot: Callable[[str], str | None] | None = None
+```
+REPLACE:
+```python
+        # BF-989 round 1: a memory key (the sovereign UUID episodes carry) -> the slot id the registry, profiles and
+        # DMs key by; None for a key that is already a slot or is unknown (BF-907). Set by set_slot_resolver()
+        # (startup, whether or not reminiscence is on; #2116 G1) and by set_reminiscence_engine().
+        self._reminiscence_resolve_slot: Callable[[str], str | None] | None = None
+```
+
+**P-CO-4** (`src/probos/cognitive/counselor.py`)
+
+SEARCH:
+```python
+        self._reminiscence_engine = engine
+        self._reminiscence_resolve_slot = resolve_slot
+
+    def configure_reminiscence(
+```
+REPLACE:
+```python
+        self._reminiscence_engine = engine
+        self._reminiscence_resolve_slot = resolve_slot
+
+    def set_slot_resolver(self, resolve_slot: Callable[[str], str | None] | None) -> None:
+        """Wire the memory-key -> slot-id resolver on its own (#2116 G1).
+
+        The retrieval-concern handler resolves a dream's memory key to the live agent's slot whether or not guided
+        reminiscence is enabled; startup binds ``AgentIdentityRegistry.resolve_slot_id`` (BF-907) here before
+        ``initialize()``. ``set_reminiscence_engine(..., resolve_slot=...)`` sets the same resolver.
+        """
+        self._reminiscence_resolve_slot = resolve_slot
+
+    def configure_reminiscence(
+```
+
+### Section 16 (repair, review round 1): `src/probos/startup/finalize.py`
+
+The identity registry's resolver is bound before `initialize()` and outside the reminiscence block, and passed to `set_slot_resolver`; the reminiscence block reuses the same variable.
+
+**P-FIN-1** (`src/probos/startup/finalize.py`)
+
+SEARCH:
+```python
+        agents = runtime.registry.get_by_pool("counselor")
+        if agents:
+            counselor_agent = agents[0]
+            await counselor_agent.initialize(
+```
+REPLACE:
+```python
+        agents = runtime.registry.get_by_pool("counselor")
+        if agents:
+            counselor_agent = agents[0]
+            # BF-989 round 1: episodes carry the sovereign UUID; the registry, callsigns, profiles and DMs key by
+            # slot id (BF-907). The identity registry is set at Phase 2 entry, before finalize. #2116 G1: the
+            # Counselor's retrieval-concern handler needs the resolver whether or not reminiscence is enabled, so it
+            # is wired here, before initialize() subscribes the Counselor; the reminiscence block below reuses it.
+            reminiscence_identities = getattr(runtime, "identity_registry", None)
+            reminiscence_resolve_slot = (
+                reminiscence_identities.resolve_slot_id if reminiscence_identities is not None else None
+            )
+            counselor_agent.set_slot_resolver(reminiscence_resolve_slot)
+            await counselor_agent.initialize(
+```
+
+**P-FIN-2** (`src/probos/startup/finalize.py`)
+
+SEARCH:
+```python
+                    from probos.cognitive.qualification_tests import agent_recall_fn  # BF-989
+
+                    # BF-989 round 1: episodes carry the sovereign UUID; the registry, callsigns, profiles and DMs key by
+                    # slot id (BF-907). The identity registry is set at Phase 2 entry, before finalize.
+                    reminiscence_identities = getattr(runtime, "identity_registry", None)
+                    reminiscence_resolve_slot = (
+                        reminiscence_identities.resolve_slot_id if reminiscence_identities is not None else None
+                    )
+                    reminiscence_engine = GuidedReminiscenceEngine(
+```
+REPLACE:
+```python
+                    from probos.cognitive.qualification_tests import agent_recall_fn  # BF-989
+
+                    # BF-989 round 1: reminiscence_resolve_slot is bound above, with the Counselor's (#2116 G1).
+                    reminiscence_engine = GuidedReminiscenceEngine(
+```
+
+### Section 17 (repair, review round 1): `tests/test_issue2116_g1_slot_resolver.py`
+
+T7: with reminiscence off and the resolver wired, a dream's concern updates the live agent's profile. T8: without a resolver a memory-keyed concern keeps no profile. T9: an AST check that startup binds the resolver once, passes it to `set_slot_resolver` before `initialize()` and outside the reminiscence block.
+
+**P-T-SR-1**: CREATE: `tests/test_issue2116_g1_slot_resolver.py`
+```python
+"""#2116 G1 round 1 (R2): the Counselor's memory-key -> slot resolver is wired whether or not reminiscence is on.
+
+The retrieval-concern handler resolves a dream's memory key (the sovereign id, BF-989) to the live agent's slot id
+(BF-907) through the resolver. Before this repair only the AD-541d reminiscence wiring set it, so with
+dreaming.reminiscence_enabled false every concern was dropped as "no live agent". CounselorAgent.set_slot_resolver
+wires it on its own, and startup calls it before initialize() and outside the reminiscence block.
+"""
+
+from __future__ import annotations
+
+import ast
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+from probos.cognitive.counselor import CounselorAgent
+from probos.cognitive.dreaming import DreamingEngine
+from probos.cognitive.llm_client import BaseLLMClient
+from probos.cognitive.retrieval_practice import RetrievalPracticeEngine
+from probos.config import DreamingConfig
+from probos.substrate.registry import AgentRegistry
+from probos.types import Episode
+from tests.test_issue2116_g1_dream_events import _drain, _EmitHost
+
+_MEMORY_KEY = "sovereign-a"
+_SLOT = "slot-a"
+_FINALIZE = Path(__file__).resolve().parents[1] / "src" / "probos" / "startup" / "finalize.py"
+
+
+async def _counselor_without_reminiscence(host: _EmitHost, *, wire_resolver: bool) -> CounselorAgent:
+    """A real Counselor wired as startup wires it with reminiscence off: no engine, the resolver before initialize()."""
+    registry = AgentRegistry()
+    agent = MagicMock()
+    agent.id = _SLOT
+    agent.agent_type = "science_officer"
+    agent.pool = "science"
+    agent.callsign = "alpha"
+    await registry.register(agent)
+    counselor = CounselorAgent(llm_client=AsyncMock(spec=BaseLLMClient))
+    if wire_resolver:
+        counselor.set_slot_resolver({_MEMORY_KEY: _SLOT}.get)
+    await counselor.initialize(registry=registry, add_event_listener_fn=host.add_event_listener)
+    return counselor
+
+
+async def test_with_reminiscence_off_a_dream_retrieval_concern_updates_the_live_agents_profile() -> None:
+    host = _EmitHost()
+    counselor = await _counselor_without_reminiscence(host, wire_resolver=True)
+    llm = MagicMock()
+    llm.complete = AsyncMock(return_value=SimpleNamespace(content="completely unrelated banana smoothie"))
+    engine = DreamingEngine(
+        router=MagicMock(),
+        trust_network=MagicMock(),
+        episodic_memory=MagicMock(),
+        config=DreamingConfig(active_retrieval_enabled=True),
+        retrieval_practice_engine=RetrievalPracticeEngine(counselor_failure_streak=1),
+        retrieval_llm_client=llm,
+        emit_event_fn=host._emit_event,
+    )
+    episode = Episode(
+        id="ep-1",
+        timestamp=time.time(),
+        user_input="What is the ship status?",
+        agent_ids=[_MEMORY_KEY],
+        source="direct",
+        reflection="Warp drive recalibrated successfully",
+        outcomes=[{"intent": "recalibrate_warp", "status": "completed"}],
+    )
+
+    result = await engine._step_11_retrieval_practice([episode])
+    await _drain(host)
+
+    assert result["concerns"] == 1  # premise: one failed recall, a streak of one
+    profile = counselor.get_profile(_SLOT)
+    assert profile is not None and profile.retrieval_concerns == 1
+    assert counselor.get_profile(_MEMORY_KEY) is None
+
+
+async def test_without_the_resolver_a_memory_keyed_concern_keeps_no_profile() -> None:
+    """Fail closed: an unresolvable key is not a live agent; the profile is not parked under the memory key."""
+    host = _EmitHost()
+    counselor = await _counselor_without_reminiscence(host, wire_resolver=False)
+
+    await counselor._on_event_async({
+        "type": "retrieval_practice_concern",
+        "data": {"agent_id": _MEMORY_KEY, "episodes_at_risk": 1, "avg_recall_accuracy": 0.1},
+    })
+
+    assert counselor.all_profiles() == []
+
+
+def _ancestors(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> Iterator[ast.AST]:
+    while node in parents:
+        node = parents[node]
+        yield node
+
+
+def test_startup_wires_the_counselor_resolver_before_initialize_and_outside_the_reminiscence_block() -> None:
+    tree = ast.parse(_FINALIZE.read_text(encoding="utf-8"))
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def guards(node: ast.AST) -> list[str]:
+        return [ast.unparse(a.test) for a in _ancestors(node, parents) if isinstance(a, ast.If)]
+
+    calls = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Name) and n.func.value.id == "counselor_agent"
+    ]
+    resolver_calls = [c for c in calls if c.func.attr == "set_slot_resolver"]
+    initialize_calls = [c for c in calls if c.func.attr == "initialize"]
+    assert len(resolver_calls) == 1 and len(initialize_calls) == 1
+    (resolver_call,), (initialize_call,) = resolver_calls, initialize_calls
+
+    assert [ast.unparse(a) for a in resolver_call.args] == ["reminiscence_resolve_slot"] and not resolver_call.keywords
+    assert resolver_call.lineno < initialize_call.lineno  # wired before the Counselor subscribes
+    assert not any("reminiscence_enabled" in g for g in guards(resolver_call))
+    assert guards(resolver_call) == guards(initialize_call)
+
+    binds = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "reminiscence_resolve_slot" for t in n.targets)
+    ]
+    assert len(binds) == 1  # one resolver, shared by the Counselor and the reminiscence recall (BF-989 R1)
+    (bind,) = binds
+    assert "resolve_slot_id" in ast.unparse(bind.value)
+    assert bind.lineno < resolver_call.lineno and guards(bind) == guards(resolver_call)
+```
+
+### Section 18 (repair, review round 1): prose that said every converging agent gets a direct message
+
+`_on_wrong_convergence_detected` sends the AD-583 direct message only when the independence score is below 0.1 (the engine emits below 0.3), within the one-per-agent-per-hour limit. Two texts of this prompt's blocks said otherwise; the second block is written against the file as `P-CP-1` to `P-CP-4` leave it, the first against the file as `P-CF-1` leaves it. GEN-1 and GEN-2 are rerun after them (they change only the schema digests of `DreamingConfig` and `SystemConfig` and the text of the `config-reference.md` row).
+
+**P-CF-2** (`src/probos/config_models/cognition.py`)
+
+SEARCH:
+```python
+            "reach their subscribers. The Counselor answers the second with AD-583 direct messages and the "
+            "third with an AD-541d reminiscence session. False, the default, emits none of them."
+```
+REPLACE:
+```python
+            "reach their subscribers. The Counselor logs the second and, when its independence score is below "
+            "0.1, sends each converging agent an AD-583 direct message (at most one an hour per agent); the "
+            "third updates the agent's profile and may start an AD-541d reminiscence session. False, the "
+            "default, emits none of them."
+```
+
+**P-CP-5** (`docs/development/config-profiles.yaml`)
+
+SEARCH:
+```yaml
+    -- armed, a real dream engine's wrong_convergence_detected reaches the real Counselor through the unmodified
+    runtime emission methods and each converging agent gets one AD-583 DM;
+```
+REPLACE:
+```yaml
+    -- armed, a real dream engine's wrong_convergence_detected (independence 0.0, below the Counselor's 0.1 DM floor)
+    reaches the real Counselor through the unmodified runtime emission methods and each converging agent gets one
+    AD-583 DM;
+```
+
 ## 7. Mutation table (to execute; not run, because this consult was read-only)
 
 | # | Mutant | Killed by |
@@ -667,6 +982,16 @@ REPLACE:
 | M6 | P-CO-1 keeps the profile under `memory_key` (drop the resolve) | T5 |
 | M7 | P-CO-2 passes `agent_id` (the slot) | T5 |
 | M8 | P-CO-1 without the live-agent check | T6 |
+| M9 | P-CO-4: the body of `set_slot_resolver` is `pass` | T7 |
+| M10 | P-CO-1 skips the live-agent check when there is no resolver (the rejected option B) | T8 |
+| M11 | P-FIN-1: the `set_slot_resolver` call moved inside `if config.dreaming.reminiscence_enabled:` | T9 |
+| M12 | P-FIN-1: the `set_slot_resolver` call deleted | T9 |
+| M13 | P-FIN-1: the call passes `None` | T9 |
+| M14 | P-FIN-1: the call made after `initialize()` | T9 |
+| M15 | P-FIN-2: the binding of `reminiscence_resolve_slot` left only inside the reminiscence block | T9 |
+| M16 | P-FIN-1: the binding changed to `= None` | T9 |
+
+Survivors by design (the consult's reading): if `runtime.identity_registry` were unset at that point in boot, T9 cannot see it (it checks structure only, the limit BF-989 accepted); a later `set_reminiscence_engine(engine)` without `resolve_slot` would clear the resolver (no such call exists); T7 takes the setter's call order from its own fixture, and T9 covers finalize.
 
 P-EV-1 and P-EV-2 are docstrings and comments only, so they have no mutant. Their claim is pinned by T1 (dream producer) and by `test_ad554_realtime_convergence.py:126-127` and `test_bf959_records_readers_containment.py:206` (real-time producer).
 
@@ -676,7 +1001,7 @@ Step 7g and Step 11 bodies; the `hasattr` guards; the scheduler's `dream_complet
 
 ## 9. Acceptance Criteria
 
-- T1-T6 pass; the focused check is green; M1-M8 are killed.
+- T1-T9 pass; the focused check is green; M1-M16 are killed.
 - GEN-1 and GEN-2 diffs are exactly as section 7 states.
 - `check_config_profiles`, `check_config_facade`, `gen_config_reference` and `check_architecture_principles` pass with `--check`.
 - With the flag off, `init_dreaming` gives the engine no emitter.
@@ -741,6 +1066,8 @@ tests: test_ad551:48-84; test_ad1326:39-74; test_ad1228:109-135; test_bf1007:51-
 | A11 | Callers of the retrieval handler | `_on_retrieval_practice_concern` over `tests` | test_ad541c:604 (`object.__new__`, lacks both attributes, fixed by P-T41C-1); test_ad541d:394, 418, 433 (`_make_counselor` sets both, :86, :96) | yes |
 | A12 | No test drives the engine's wrong-convergence emit | `wrong_convergence_detected` over `tests` | test_ad583:258, 273, 296 (enum, `to_dict`, bridge alert), :577 (docstring) | yes |
 | A13 | No signature pin breaks | `signature\(DreamingEngine\|signature\(init_dreaming` | test_episode_clustering:664 (absence of `strategy_store_fn`), test_bf941:235 (`init_dreaming`, unchanged) | yes |
+| A14 | `set_slot_resolver` does not exist before section 15 | the name over `src/probos` (round-1 consult) | none | yes |
+| A15 | The pins of a whole config dump or of the field count (round-1 consult) | `default_config_sha256`, `field_definitions`, `\b(1911\|1912\|1913)\b`, `SystemConfig\(\)\.model_dump`, `schema_sha256`, the neighbour fields of `DreamingConfig`, over `tests scripts docs .github ui src` | test_ad1270e1:1596, test_ad1152:598-612 and test_ad1270e2b:127-130 (sections 13, 14 and 12); every other hit measures and does not pin | yes |
 
 ## 12. Check again at build time
 
