@@ -201,6 +201,8 @@ if DEFECT == "no-run":
     del receipt["run"]
 elif DEFECT == "other-volume":
     receipt["run"]["temp_volume"] = "Z:"
+elif DEFECT == "case-only-volume":
+    receipt["run"]["temp_volume"] = "c:"
 elif DEFECT == "selected":
     del receipt["schema_version"]
     receipt["receipt_kind"] = "selected"
@@ -2327,6 +2329,9 @@ _BF1006_REFUSALS = {
     "lost-worker": "lost a worker",
     "no-run": "TEMP volume",
     "other-volume": "TEMP volume",
+    # #1876 R2-6: the manifest says "C:"; the wrapper writes one upper-cased string to both, so a case-only
+    # difference is no honest receipt.
+    "case-only-volume": "TEMP volume",
     # AD-1391 S3b (#1968): a selected receipt is refused by name, before its missing schema_version is read.
     "selected": "selected-subset receipt",
 }

@@ -38,6 +38,10 @@ a transaction) logs a warning and the connection is returned as it is; when deli
 warning fails, the connection is still returned. The hook never fails a connection.
 ``PROBOS_TEST_DURABLE_WRITES=1``, read once when pytest configures, leaves both functions as
 they are.
+
+The hook comes off last in, first out (#1876 R2-7): ``uninstall_no_commit_flush`` puts the two
+functions back only while both are still the hook's own, and otherwise raises ``RuntimeError``
+and changes nothing.
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ PRAGMA = "PRAGMA synchronous=OFF"
 
 _LOG = logging.getLogger(__name__)
 _originals: dict[str, Callable[..., Any]] = {}
+_installed: dict[str, Callable[..., Any]] = {}  # #1876 R2-7: the wrapper the hook put in place
 
 
 def no_fsync(fd: Any) -> None:
@@ -124,14 +129,29 @@ def install_no_commit_flush(environ: Mapping[str, str] | None = None) -> bool:
         return False
     _originals["connect"] = sqlite3.connect
     _originals["fsync"] = os.fsync
-    sqlite3.connect = _without_flush(sqlite3.connect)  # type: ignore[assignment]
+    wrapper = _without_flush(sqlite3.connect)
+    _installed["connect"] = wrapper
+    sqlite3.connect = wrapper  # type: ignore[assignment]
     os.fsync = no_fsync
     return True
 
 
 def uninstall_no_commit_flush() -> None:
-    """Put back the two functions the hook replaced; nothing to do when it is not installed."""
+    """Put back the two functions the hook replaced; nothing to do when it is not installed.
+
+    Last in, first out (#1876 R2-7). A wrapper installed after the hook (a ``SqliteTracker``, a
+    test's ``monkeypatch``) holds the hook's function and puts it back when it comes off, so
+    restoring the originals under it would leave new connections at ``synchronous=OFF`` while
+    ``installed()`` says False. While ``sqlite3.connect`` is not the hook's wrapper or ``os.fsync``
+    is not ``no_fsync``, this raises ``RuntimeError`` and changes nothing.
+    """
     if not _originals:
         return
+    if sqlite3.connect is not _installed["connect"] or os.fsync is not no_fsync:
+        raise RuntimeError(
+            "#1876 R2-7: another wrapper was installed after the no-flush hook and is still in place "
+            f"(sqlite3.connect is {sqlite3.connect!r}, os.fsync is {os.fsync!r}); take it off first"
+        )
     sqlite3.connect = _originals.pop("connect")  # type: ignore[assignment]
     os.fsync = _originals.pop("fsync")
+    _installed.clear()

@@ -22,6 +22,7 @@ import pytest
 
 from probos.storage.sqlite_factory import default_factory
 from tests.fixtures import no_commit_flush as ncf
+from tests.fixtures.runtime_lifecycle import SqliteTracker
 
 pytestmark = pytest.mark.skipif(
     os.environ.get(ncf.OPT_OUT_ENV) == "1", reason="BF-1006: this run opted out of the no-flush hook"
@@ -315,5 +316,40 @@ def test_the_opt_out_leaves_sqlites_default_and_the_real_fsync(tmp_path: Path) -
         assert sqlite3.connect is wrapped, "a second install does not wrap twice"
     finally:
         ncf.uninstall_no_commit_flush()
+        ncf.install_no_commit_flush({})
+    assert ncf.installed() and os.fsync is ncf.no_fsync
+
+
+@pytest.mark.parametrize("later", ["sqlite-tracker", "fsync-monkeypatch"])
+def test_an_uninstall_under_a_later_wrapper_is_refused_and_changes_nothing(tmp_path: Path, later: str) -> None:
+    """#1876 R2-7: a wrapper installed after the hook puts the hook's function back when it comes off. Had the
+    uninstall restored the originals under it, new connections would start at OFF again while ``installed()`` said
+    False. The uninstall is refused and changes nothing; once the later wrapper is off it succeeds, and a real
+    connection then starts at SQLite's default."""
+    assert ncf.installed(), "premise: the session hook is on"
+    hook_connect = sqlite3.connect
+    tracker = SqliteTracker()
+    with pytest.MonkeyPatch.context() as patch:
+        if later == "sqlite-tracker":
+            tracker.install()
+        else:
+            patch.setattr(os, "fsync", lambda fd: None)
+        try:
+            with pytest.raises(RuntimeError, match="#1876 R2-7"):
+                ncf.uninstall_no_commit_flush()
+            assert ncf.installed(), "the refused uninstall changed nothing"
+        finally:
+            tracker.uninstall()
+    assert sqlite3.connect is hook_connect and os.fsync is ncf.no_fsync, "the later wrapper put the hook back"
+    ncf.uninstall_no_commit_flush()
+    try:
+        assert not ncf.installed()
+        assert getattr(sqlite3.connect, "__wrapped__", None) is None, "the real connect is back"
+        connection = sqlite3.connect(tmp_path / "durable.db")
+        try:
+            assert _level(connection) == _FULL
+        finally:
+            connection.close()
+    finally:
         ncf.install_no_commit_flush({})
     assert ncf.installed() and os.fsync is ncf.no_fsync

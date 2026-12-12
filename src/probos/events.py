@@ -970,9 +970,16 @@ class NotebookSelfRepetitionEvent(BaseEvent):
 
 @dataclass
 class ConvergenceDetectedEvent(BaseEvent):
-    """AD-554: Emitted when cross-agent convergence is detected."""
+    """AD-554: Emitted when cross-agent convergence is detected.
+
+    #1523 F-457: ``agents`` holds callsigns. Both producers take each member's notebook directory name,
+    ``notebooks/<callsign>/``: dream Step 7g (AD-551, ``cognitive/dreaming.py``) and the real-time check (AD-554,
+    ``RecordsStore.check_cross_agent_convergence``). One writer names its directory by agent id instead (the avatar
+    telemetry notes, ``avatars/records_writer.py``), so a consumer that needs an agent id resolves each value as a
+    callsign or an id, as ``CounselorAgent._resolve_agent_id_from_callsign`` does.
+    """
     event_type: EventType = field(default=EventType.CONVERGENCE_DETECTED, init=False)
-    agents: list[str] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)  # callsigns (#1523 F-457; see the docstring)
     departments: list[str] = field(default_factory=list)
     topic: str = ""
     coherence: float = 0.0
@@ -982,9 +989,12 @@ class ConvergenceDetectedEvent(BaseEvent):
 
 @dataclass
 class WrongConvergenceDetectedEvent(BaseEvent):
-    """AD-583: Convergence with insufficient independent evidence."""
+    """AD-583: Convergence with insufficient independent evidence.
+
+    #1523 F-457: ``agents`` holds callsigns, as ``ConvergenceDetectedEvent.agents`` does, from the same two producers.
+    """
     event_type: EventType = field(default=EventType.WRONG_CONVERGENCE_DETECTED, init=False)
-    agents: list[str] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)  # callsigns (#1523 F-457)
     departments: list[str] = field(default_factory=list)
     topic: str = ""
     coherence: float = 0.0

@@ -127,6 +127,7 @@ EXPECTED_DUMPS: dict[str, dict[str, object]] = {   'AttentionConfig': {   'enabl
                               'reflection_max_per_cycle': 3,
                               'reflection_min_importance': 8,
                               'per_agent_dream_attribution_enabled': False,
+                              'dream_events_enabled': False,
                               'aggressive_prune_enabled': True,
                               'aggressive_prune_min_age_hours': 168,
                               'aggressive_prune_threshold': 0.0,

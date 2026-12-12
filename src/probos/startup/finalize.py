@@ -6592,6 +6592,15 @@ async def finalize_startup(
         agents = runtime.registry.get_by_pool("counselor")
         if agents:
             counselor_agent = agents[0]
+            # BF-989 round 1: episodes carry the sovereign UUID; the registry, callsigns, profiles and DMs key by
+            # slot id (BF-907). The identity registry is set at Phase 2 entry, before finalize. #2116 G1: the
+            # Counselor's retrieval-concern handler needs the resolver whether or not reminiscence is enabled, so it
+            # is wired here, before initialize() subscribes the Counselor; the reminiscence block below reuses it.
+            reminiscence_identities = getattr(runtime, "identity_registry", None)
+            reminiscence_resolve_slot = (
+                reminiscence_identities.resolve_slot_id if reminiscence_identities is not None else None
+            )
+            counselor_agent.set_slot_resolver(reminiscence_resolve_slot)
             await counselor_agent.initialize(
                 trust_network=runtime.trust_network,
                 hebbian_router=runtime.hebbian_router,
@@ -6614,12 +6623,7 @@ async def finalize_startup(
                     from probos.cognitive.guided_reminiscence import GuidedReminiscenceEngine
                     from probos.cognitive.qualification_tests import agent_recall_fn  # BF-989
 
-                    # BF-989 round 1: episodes carry the sovereign UUID; the registry, callsigns, profiles and DMs key by
-                    # slot id (BF-907). The identity registry is set at Phase 2 entry, before finalize.
-                    reminiscence_identities = getattr(runtime, "identity_registry", None)
-                    reminiscence_resolve_slot = (
-                        reminiscence_identities.resolve_slot_id if reminiscence_identities is not None else None
-                    )
+                    # BF-989 round 1: reminiscence_resolve_slot is bound above, with the Counselor's (#2116 G1).
                     reminiscence_engine = GuidedReminiscenceEngine(
                         episodic_memory=runtime.episodic_memory,
                         llm_client=getattr(runtime, 'llm_client', None),

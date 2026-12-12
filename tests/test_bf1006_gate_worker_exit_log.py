@@ -42,10 +42,8 @@ def gate() -> ModuleType:
 
 
 @pytest.fixture
-def plugin(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    module = _load("bf1006_gate_pytest_plugin", PLUGIN)
-    monkeypatch.setitem(sys.modules, "bf1006_gate_pytest_plugin", module)
-    return module
+def plugin() -> ModuleType:
+    return _load("bf1006_gate_pytest_plugin", PLUGIN)
 
 
 def _records(path: Path) -> list[dict[str, Any]]:
