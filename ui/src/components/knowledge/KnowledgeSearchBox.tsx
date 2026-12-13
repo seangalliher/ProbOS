@@ -7,6 +7,7 @@ import type { FormEvent, RefObject } from 'react';
 import { useStore } from '../../store/useStore';
 import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
+import { Input } from '../ui/Input';
 import { inputStyle } from './FilterRail';
 import { KNOWLEDGE_SEARCH_LIMIT } from './knowledgeView';
 
@@ -45,7 +46,7 @@ export default function KnowledgeSearchBox({ inputRef }: { inputRef: RefObject<H
     <form role="search" data-testid="knowledge-search-form" onSubmit={submit} style={{ padding: '10px 10px 0' }}>
       <Field label="Search" description={SEARCH_DESCRIPTION}>
         {control => (
-          <input {...control} ref={inputRef} type="search" data-testid="knowledge-search-input" value={draft} onChange={e => setDraft(e.target.value)} style={inputStyle} />
+          <Input {...control} ref={inputRef} type="search" data-testid="knowledge-search-input" value={draft} onChange={e => setDraft(e.target.value)} style={inputStyle} />
         )}
       </Field>
       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>

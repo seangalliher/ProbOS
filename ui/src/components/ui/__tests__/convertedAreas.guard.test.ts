@@ -20,22 +20,15 @@ import bridgeEnvironmentSource from '../../bridge/BridgeEnvironment.tsx?raw';
 import bridgeCardsSource from '../../bridge/BridgeCards.tsx?raw';
 import bridgeNotificationsSource from '../../bridge/BridgeNotifications.tsx?raw';
 import bridgeKanbanSource from '../../bridge/BridgeKanban.tsx?raw';
+import filterRailSource from '../../knowledge/FilterRail.tsx?raw';
+import knowledgeSearchBoxSource from '../../knowledge/KnowledgeSearchBox.tsx?raw';
 
 /** A reviewed exception: a hand-rolled control that may stay, and why. */
 interface AllowEntry { file: string; snippet: string; reason: string }
 interface Violation { file: string; rule: string; context: string }
 
-const NATIVE_FIELD = 'native field named by its visible label through Field/useField (AD-1202 1b D18/D26); Input/Select primitives are F36';
-
-/** One entry per named native field, each matching exactly one token. */
-const ALLOWLIST: readonly AllowEntry[] = [
-  { file: 'bridge/BridgeSystem.tsx', snippet: '{...reasonControl}', reason: NATIVE_FIELD },
-  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...dmRank.controlProps}', reason: NATIVE_FIELD },
-  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...playRank.controlProps}', reason: NATIVE_FIELD },
-  { file: 'bridge/BridgeCommunications.tsx', snippet: '{...search.controlProps}', reason: NATIVE_FIELD },
-  { file: 'bridge/BridgeEnvironment.tsx', snippet: '{...volumeControl}', reason: NATIVE_FIELD },
-  { file: 'bridge/BridgeEnvironment.tsx', snippet: '{...voiceControl}', reason: NATIVE_FIELD },
-];
+/** One entry per named native field, each matching exactly one token. AD-1312 S3: F36 closed; no native field remains. */
+const ALLOWLIST: readonly AllowEntry[] = [];
 
 /** The seven Bridge files 1b converted, keyed by path under src/components. */
 const BRIDGE_FILES: Readonly<Record<string, string>> = {
@@ -48,11 +41,18 @@ const BRIDGE_FILES: Readonly<Record<string, string>> = {
   'bridge/BridgeKanban.tsx': bridgeKanbanSource,
 };
 
+/** The two Knowledge fields AD-1312 S3 moved onto the shared Input, keyed by path under src/components. */
+const KNOWLEDGE_FILES: Readonly<Record<string, string>> = {
+  'knowledge/FilterRail.tsx': filterRailSource,
+  'knowledge/KnowledgeSearchBox.tsx': knowledgeSearchBoxSource,
+};
+
 /** The converted files, keyed by path under src/components. */
 const CONVERTED: Readonly<Record<string, string>> = {
   'BridgePanel.tsx': bridgePanelSource,
   'bridge/BridgeLauncher.tsx': bridgeLauncherSource,
   ...BRIDGE_FILES,
+  ...KNOWLEDGE_FILES,
 };
 
 /** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. */
@@ -62,7 +62,7 @@ const FORM_TAGS = ['button', 'input', 'select', 'textarea'];
 const PASSIVE_TAGS = ['div', 'span', 'li', 'tr', 'td', 'section', 'article', 'header', 'p', 'img', 'svg', 'g'];
 const TAG_OPENER = new RegExp(`<(${[...FORM_TAGS, ...PASSIVE_TAGS].join('|')})\\b`, 'g');
 const ROLE_BUTTON = /role=["']button/g;
-const SHARED_CONTROL_IMPORT = /from\s+['"]\.{1,2}\/ui\/(?:Button|IconButton|Disclosure|Toggle|Field)['"]/;
+const SHARED_CONTROL_IMPORT = /from\s+['"]\.{1,2}\/ui\/(?:Button|IconButton|Disclosure|Toggle|Field|Input|Select|Range)['"]/;
 
 /** The `>` that closes the opening tag starting at `start`, skipping any `>` inside an attribute string, a `{...}` expression (an arrow's `=>`) or a comment. */
 function closingBracket(source: string, start: number): number {
@@ -237,15 +237,15 @@ describe('AD-1202 1a: the guard itself', () => {
 });
 
 describe('AD-1202 1b: the Bridge stations stay on the shared controls', () => {
-  it('the seven Bridge files scan clean with exactly six field entries', () => {
+  it('the seven Bridge files scan clean with exactly zero field entries', () => {
     // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
     expect(Object.keys(BRIDGE_FILES).sort()).toEqual([
       'bridge/BridgeCards.tsx', 'bridge/BridgeCommunications.tsx', 'bridge/BridgeEnvironment.tsx',
       'bridge/BridgeFaults.tsx', 'bridge/BridgeKanban.tsx', 'bridge/BridgeNotifications.tsx', 'bridge/BridgeSystem.tsx',
     ]);
-    expect(ALLOWLIST).toHaveLength(6);
+    expect(ALLOWLIST).toHaveLength(0);
     expect(ALLOWLIST.every(entry => entry.file in BRIDGE_FILES && !CONTROL_FREE.has(entry.file))).toBe(true);
-    // Neither stale nor ambiguous: every entry matches one token, so the six fields were found.
+    // No entry remains, so nothing is stale or ambiguous and any raw control in a scanned file is a violation.
     expect(judge(CONVERTED, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
   });
 
@@ -271,5 +271,21 @@ describe('AD-1202 1b: the Bridge stations stay on the shared controls', () => {
     // Each token is exempt and the entry is live: only the one-token rule tells the second from the first.
     expect(verdict.violations).toEqual([]);
     expect(verdict.stale).toEqual([]);
+  });
+});
+
+describe('AD-1312 S3: the form fields stay on the shared primitives', () => {
+  it('the Knowledge fields are scanned, and the shared import pattern names Input, Select and Range', () => {
+    // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
+    expect(Object.keys(KNOWLEDGE_FILES).sort()).toEqual(['knowledge/FilterRail.tsx', 'knowledge/KnowledgeSearchBox.tsx']);
+    expect(Object.keys(KNOWLEDGE_FILES).every(file => file in CONVERTED && !CONTROL_FREE.has(file))).toBe(true);
+    // Premise: the scan sees a raw input in these very sources, so a clean verdict below is not a scan that flags nothing.
+    for (const [file, source] of Object.entries(KNOWLEDGE_FILES)) {
+      expect(scanSource(file, `${source}\n<input />`).map(violation => violation.rule), file).toContain('<input>');
+    }
+    expect(judge(KNOWLEDGE_FILES, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
+    expect(importsSharedControl("import { Input } from '../ui/Input';")).toBe(true);
+    expect(importsSharedControl("import { Select } from './ui/Select';")).toBe(true);
+    expect(importsSharedControl("import { Range } from '../ui/Range';")).toBe(true);
   });
 });
