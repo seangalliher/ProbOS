@@ -163,7 +163,7 @@ async def _crew(tmp_path: Path) -> SimpleNamespace:
 
     Tucker is a real ``TrainingAgent`` whose cognitive lifecycle records instead of thinking. O'Brien (Operations,
     subscribed to Tucker's department channel with him) and Forge (Engineering) are stand-ins. The intent bus
-    records every intent and admits it; a recording dispatcher stands for the Ward Room's mention dispatch. Every
+    records every intent and admits it; the Ward Room keeps the callsign registry (BF-1055: no mention TaskEvent). Every
     Ward Room event is recorded for ``_route``.
     """
     from probos.cognitive.training_officer import TrainingAgent
@@ -203,9 +203,7 @@ async def _crew(tmp_path: Path) -> SimpleNamespace:
 
     bus = MagicMock()
     bus.dispatch_async = dispatch_async
-    dispatcher = MagicMock()
-    dispatcher.dispatch = AsyncMock()
-    ward_room.attach_dispatcher(dispatcher, callsigns)
+    ward_room.attach_callsign_registry(callsigns)  # as startup/finalize.py does (BF-1055 D2)
     trust = MagicMock()
     trust.get_score.return_value = 0.95
     router = WardRoomRouter(
@@ -220,7 +218,7 @@ async def _crew(tmp_path: Path) -> SimpleNamespace:
     await router.populate_membership_cache()
     return SimpleNamespace(
         ward_room=ward_room, router=router, callsigns=callsigns, bus=bus, sent=sent, events=events,
-        dispatcher=dispatcher, lifecycle=lifecycle, officer=officer, tucker=tucker, obrien=obrien, forge=forge,
+        lifecycle=lifecycle, officer=officer, tucker=tucker, obrien=obrien, forge=forge,
         channel=channel,
     )
 
@@ -496,7 +494,7 @@ async def test_the_training_officer_alone_is_told_of_a_missed_drill_and_his_inta
         assert thread.title == "Drill digest after resume: 1 missed"
         assert thread.body.startswith("For Tucker: The drill due check marked these drills missed:")
         assert [(i.intent, i.target_agent_id) for i in crew.sent] == [("ward_room_notification", crew.tucker.id)]
-        crew.dispatcher.dispatch.assert_not_awaited()  # the thread names nobody: no mention dispatch
+        assert "@" not in thread.body  # the thread names nobody (BF-1055: no mention dispatch exists to assert on)
         [intent] = crew.sent
         assert intent.params["thread_id"] == thread.id
         assert intent.context == f"Thread: {thread.title}\n{thread.body}"
@@ -526,7 +524,7 @@ async def test_mention_syntax_in_drill_data_names_no_agent(tmp_path: Path) -> No
         assert done.notified == [did] and [data["mentions"] for data in created] == [[]]
         [thread] = await crew.ward_room.list_threads(crew.channel.id)
         assert "@" not in thread.body and "ask (at)Forge, then (at)Tucker" in thread.body
-        crew.dispatcher.dispatch.assert_not_awaited()
+        assert [i.intent for i in crew.sent] == ["ward_room_notification"]  # BF-1055: the notice is the only intent
         assert [i.target_agent_id for i in crew.sent] == [crew.tucker.id]
     finally:
         await store.stop()

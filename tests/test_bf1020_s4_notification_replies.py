@@ -3,7 +3,7 @@
 The router tests run a real WardRoomService on tmp_path and the real WardRoomRouter, built as
 tests/test_ad628i_drill_due_checker.py builds them: the intent bus records each intent it is given, and the two crew
 members are stand-ins the router only addresses. messages.py's clock steps one second per call, so replies have
-distinct times. The mention test runs the real Ward Room, the real Dispatcher and a real TrainingAgent. No LLM runs
+distinct times. The mention test runs the real Ward Room and a real TrainingAgent (BF-1055). No LLM runs
 and no test waits on the clock.
 """
 
@@ -15,12 +15,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import probos.ward_room.messages as messages_module
-from probos.activation.dispatcher import Dispatcher
+from probos.activation import task_event_for_agent
 from probos.cognitive.cognitive_agent import CognitiveAgent
 from probos.cognitive.output_grounding import cited_ids, shown_hex_runs
 from probos.cognitive.sub_tasks.analyze import _build_thread_analysis_prompt
@@ -59,17 +59,6 @@ class _Ticks:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(time, name)
-
-
-class _Queue:
-    """The one cognitive-queue call the Dispatcher makes for an agent: it keeps each intent."""
-
-    def __init__(self) -> None:
-        self.intents: list[Any] = []
-
-    def enqueue(self, intent: Any, priority: Any) -> bool:
-        self.intents.append(intent)
-        return True
 
 
 def _registry(agents: list[Any]) -> Any:
@@ -248,32 +237,30 @@ async def test_a_thread_longer_than_the_store_lists_counts_every_reply(
 
 
 async def test_a_mention_preview_is_carried_to_no_prompt(tmp_path: Path) -> None:
+    """BF-1055 (#2116 F1, D1): the Ward Room sends no ``mention`` TaskEvent, so the 200-character ``body_preview``
+    it carried is built nowhere and reaches no prompt. Before BF-1055 this test held that the preview rode in a
+    ``mention`` intent the agent dropped (handle_intent returned None). tests/test_bf1055_mention_task_event.py
+    holds the delivery an @mention has now."""
     officer = TrainingAgent(pool="training_officer", llm_client=MagicMock(), runtime=None)
     lifecycle = AsyncMock()
     officer._run_cognitive_lifecycle = lifecycle  # records whether cognition would start
     tucker = SimpleNamespace(
         id=officer.id, agent_type="training_officer", is_alive=True, handle_intent=officer.handle_intent,
     )
-    registry = _registry([tucker])
     callsigns = CallsignRegistry()
     callsigns.load_from_profiles()
-    callsigns.bind_registry(registry)
-    queue = _Queue()
-    dispatcher = Dispatcher(
-        registry=registry, ontology=None, get_queue=lambda agent_id: queue if agent_id == officer.id else None,
-    )
+    callsigns.bind_registry(_registry([tucker]))
     ward_room = WardRoomService(db_path=str(tmp_path / "ward_room.db"))
     await ward_room.start()
     _STARTED.append(ward_room)
-    ward_room.attach_dispatcher(dispatcher, callsigns)
+    ward_room.attach_callsign_registry(callsigns)
     channel = await ward_room.get_channel_by_department(callsigns.resolve("Tucker")["department"])
     body = "@Tucker read the whole report. " + "Loop data follows. " * 40
 
-    await ward_room.create_thread(channel.id, "captain", "Long report", body, author_callsign="Captain")
+    with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+        await ward_room.create_thread(channel.id, "captain", "Long report", body, author_callsign="Captain")
 
-    [intent] = queue.intents
-    assert (intent.intent, intent.params["body_preview"]) == ("mention", body[:200])  # premise: the cut text rides in params
-    assert await officer.handle_intent(intent) is None
+    assert built.call_count == 0
     lifecycle.assert_not_awaited()
 
 

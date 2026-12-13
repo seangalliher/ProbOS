@@ -141,32 +141,23 @@ def test_the_insights_doubles_match_the_real_classes() -> None:
 
 # --- F11: Ward Room @mention Hebbian links ------------------------------------------------------
 
-class _AcceptingDispatcher:
-    """Stands for AD-654d's dispatcher, which attach_dispatcher binds with the CallsignRegistry.
+class _EpisodeHook:
+    """Stands for episodic memory: ``store`` keeps each episode and runs ``during`` once, at the next store.
 
-    It masks only the mention TaskEvent's delivery, which BF-925 does not change; the Hebbian write
-    F11 adds links the ids resolved for the dispatch, whatever the dispatch returns (A2).
+    BF-1055 removed the mention dispatch whose awaits A2 used to recycle an agent in. The reply episode's store
+    (ward_room/messages.py, AD-430a) is an await between the mention block and the Hebbian links that a test
+    reaches through a public constructor argument, so ``during`` stands there for an agent recycled meanwhile.
     """
 
-    async def dispatch(self, event: Any) -> Any:
-        return SimpleNamespace(accepted=True, rejected=0, unroutable=0)
+    def __init__(self) -> None:
+        self.stored: list[Any] = []
+        self.during: Any = None
 
-
-class _RecordingDispatcher(_AcceptingDispatcher):
-    """An accepting dispatcher that records each TaskEvent and can run one step during the dispatch.
-
-    ``during`` stands for what the real dispatcher's awaits let happen meanwhile (an agent recycled).
-    """
-
-    def __init__(self, during: Any = None) -> None:
-        self.events: list[Any] = []
-        self._during = during
-
-    async def dispatch(self, event: Any) -> Any:
-        self.events.append(event)
-        if self._during is not None:
-            await self._during()
-        return await super().dispatch(event)
+    async def store(self, episode: Any) -> None:
+        self.stored.append(episode)
+        if self.during is not None:
+            during, self.during = self.during, None
+            await during()
 
 
 _CREW = (  # (agent id, agent type, callsign, alive)
@@ -184,7 +175,8 @@ async def ward_room(tmp_path: Path):
     read. Thea opens the thread every test posts in.
     """
     router = HebbianRouter()
-    service = WardRoomService(db_path=str(tmp_path / "ward_room.db"), hebbian_router=router)
+    episodes = _EpisodeHook()
+    service = WardRoomService(db_path=str(tmp_path / "ward_room.db"), hebbian_router=router, episodic_memory=episodes)
     await service.start()
     registry = AgentRegistry()
     callsigns = CallsignRegistry()
@@ -192,11 +184,14 @@ async def ward_room(tmp_path: Path):
     for agent_id, agent_type, callsign, alive in _CREW:
         await registry.register(SimpleNamespace(id=agent_id, agent_type=agent_type, pool=agent_type, is_alive=alive))
         callsigns.set_callsign(agent_type, callsign)
-    service.attach_dispatcher(_AcceptingDispatcher(), callsigns)  # as startup/finalize.py does
+    service.attach_callsign_registry(callsigns)  # as startup/finalize.py does (BF-1055 D2)
     channel_id = (await service.list_channels())[0].id
     thread = await service.create_thread(channel_id, "thea-1", "Survey", "Opening the survey.", author_callsign="Thea")
     try:
-        yield SimpleNamespace(service=service, router=router, registry=registry, callsigns=callsigns, thread_id=thread.id)
+        yield SimpleNamespace(
+            service=service, router=router, registry=registry, callsigns=callsigns, thread_id=thread.id,
+            episodes=episodes,
+        )
     finally:
         await service.stop()
 
@@ -223,10 +218,11 @@ async def test_no_link_for_oneself_an_unknown_callsign_or_an_agent_that_is_not_a
     assert social == {("bones-1", "thea-1", REL_SOCIAL)}  # only the reply link
 
 
-async def test_the_link_goes_to_the_agent_the_mention_was_dispatched_to(ward_room: Any) -> None:
-    """A2 (round-1 review): the recipient is recycled during the dispatch (stopped, unregistered, a new
-    agent of its callsign registered). The TaskEvent and the link name the agent the mention resolved
-    to for the dispatch; resolving again would link the replacement (D3: one id per mention)."""
+async def test_the_link_goes_to_the_agent_the_mention_resolved_to(ward_room: Any) -> None:
+    """A2 (BF-925 round-1 review), kept by BF-1055: the recipient is recycled after the mention block resolved
+    it (stopped, unregistered, a new agent of its callsign registered), during the reply episode's store. The
+    link names the agent the mention resolved to; resolving again would link the replacement (BF-925 D3: one id
+    per mention). Was test_the_link_goes_to_the_agent_the_mention_was_dispatched_to."""
 
     async def replace_bones() -> None:
         bones = ward_room.registry.get("bones-1")
@@ -236,21 +232,23 @@ async def test_the_link_goes_to_the_agent_the_mention_was_dispatched_to(ward_roo
             SimpleNamespace(id="bones-2", agent_type="medical_officer", pool="medical_officer", is_alive=True)
         )
 
-    dispatcher = _RecordingDispatcher(during=replace_bones)
-    ward_room.service.attach_dispatcher(dispatcher, ward_room.callsigns)
+    ward_room.episodes.during = replace_bones
     await ward_room.service.create_post(ward_room.thread_id, "author-1", "@Bones please check the scan", author_callsign="Avery")
-    # premise, asserted here and not inside the dispatch (create_post catches an exception raised there, so
-    # the case would pass with its premise failed): the recipient was replaced, so a later resolve names the replacement
+    # premises, asserted here and not inside the store (create_post catches an exception raised there): the
+    # reply's episode was stored, so the recycle ran between the mention block and the links, and a later
+    # resolve names the replacement
+    assert ward_room.episodes.during is None
+    assert any("[Ward Room reply]" in episode.user_input for episode in ward_room.episodes.stored)
     assert ward_room.callsigns.resolve("Bones")["agent_id"] == "bones-2"
-    assert [event.target.agent_id for event in dispatcher.events] == ["bones-1"]  # premise: AD-654d unchanged
     assert _social(ward_room.router, "author-1", "bones-1") == pytest.approx(0.05)
     assert _social(ward_room.router, "author-1", "bones-2") == 0.0
 
 
-async def test_no_link_without_a_dispatcher_even_with_a_resolver(ward_room: Any) -> None:
-    """A2 (round-1 review): attach_dispatcher(None, callsigns) binds a resolver but no dispatcher, so no
-    TaskEvent is dispatched and no mention link is recorded (D3)."""
-    ward_room.service.attach_dispatcher(None, ward_room.callsigns)
+async def test_no_link_without_a_resolver(ward_room: Any) -> None:
+    """BF-1055 D3: the mention link needs only the callsign registry; with none bound, a mention records no link
+    and the reply link still holds. Was test_no_link_without_a_dispatcher_even_with_a_resolver: the Ward Room no
+    longer holds a dispatcher (D2), and startup/finalize.py binds the registry where it bound both."""
+    ward_room.service.attach_callsign_registry(None)
     await ward_room.service.create_post(ward_room.thread_id, "author-1", "@Bones please check the scan", author_callsign="Avery")
     social = {key for key in ward_room.router.all_weights_typed() if key[2] == REL_SOCIAL}
     assert social == {("author-1", "thea-1", REL_SOCIAL)}  # only the reply link

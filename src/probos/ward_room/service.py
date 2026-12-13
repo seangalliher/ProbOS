@@ -184,12 +184,11 @@ class WardRoomService(EventEmitterMixin):
         if self._messages:
             self._messages.set_social_verification(svc)
 
-    def attach_dispatcher(self, dispatcher: Any, callsign_registry: Any) -> None:
-        """AD-654d: Late-bind dispatcher into message/thread stores."""
+    def attach_callsign_registry(self, callsign_registry: Any) -> None:
+        """BF-1055 (#2116 F1, D2): late-bind the callsign registry into the message store, for the AD-453
+        mention links. The Ward Room sends no TaskEvent, so it holds no dispatcher."""
         if self._messages:
-            self._messages.attach_dispatcher(dispatcher, callsign_registry)
-        if self._threads:
-            self._threads.attach_dispatcher(dispatcher, callsign_registry)
+            self._messages.attach_callsign_registry(callsign_registry)
 
     def set_echo_services(
         self,
