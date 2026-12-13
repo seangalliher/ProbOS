@@ -308,4 +308,23 @@ describe('the notebook actions as adapters over the Knowledge state (AD-1312 S2)
     expect(state().crewManifestOpen).toBe(false);
     expect(state().knowledgeBrowserOpen).toBe(true);
   });
+
+  it('runNotebookSearch settles with its search: while the search answer is held the call has not settled and the search resource is loading; once the answer arrives the call settles and the search resource is ready or empty', async () => {
+    const answer = deferredResponse();
+    mockReads(resource => (resource === 'search' ? answer.promise : undefined));
+    await state().openNotebooks();
+    state().setNotebookSearchQuery('reactor');
+
+    let settled = false;
+    const call = state().runNotebookSearch().then(() => { settled = true; });
+    await flush();
+    // The premise: the search is out and unanswered, so a settled call did not wait for it.
+    expect(state().knowledgeBrowserResources.search.status).toBe('loading');
+    expect(settled).toBe(false);
+
+    answer.resolve(jsonResp({ query: 'reactor', results: [], count: 0 }));
+    await call;
+
+    expect(['ready', 'empty']).toContain(state().knowledgeBrowserResources.search.status);
+  });
 });

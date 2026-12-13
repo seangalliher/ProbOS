@@ -4,7 +4,7 @@
  * answer is held, the group exists when there are entries, the pressed button left the page) before a focus or an absence means
  * anything. The knowledge state is put back before and after every case, and a read a case left held is aborted by the close.
  */
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -99,7 +99,7 @@ function Rail() {
 const state = () => useStore.getState();
 const authorsGroup = () => screen.queryByRole('group', { name: 'Authors' });
 const focus = (element: HTMLElement): void => { act(() => { element.focus(); }); };
-// "Focus has fallen": `null` after a focused element is removed with its ancestor in jsdom 29, `body` in a browser (overlay.ts:159-160).
+// "Focus has fallen": document.activeElement reads body after a focused element leaves the page, in jsdom and in a browser (overlay.ts:159-160 also admits null).
 const fallen = (): boolean => document.activeElement === null || document.activeElement === document.body;
 const browseRequests = (): string[] => requests.filter(url => url.startsWith('/api/records/browse'));
 const searchRequests = (): string[] => requests.filter(url => url.startsWith('/api/records/search'));
@@ -450,5 +450,33 @@ describe('the filter rail (AD-1312 S2)', () => {
     for (const directory of DIRECTORIES) expect(screen.getByTestId(`filter-dir-${directory}`)).toHaveTextContent(directory);
     expect(CLASSIFICATIONS).toHaveLength(4);
     for (const classification of CLASSIFICATIONS) expect(screen.getByTestId(`filter-class-${classification}`)).toHaveTextContent(classification);
+  });
+
+  it('the Authors group is a programmatic focus target: it has tabindex -1, so it is not in the tab order, and data-hxi-focus, so the focus ring is drawn for it', () => {
+    render(<Rail />);
+    setDirectory('notebooks');
+    setEntries(NOTES);
+
+    // Premise: the group is rendered, with its author buttons.
+    const group = screen.getByRole('group', { name: 'Authors' });
+    expect(buttonNames(group)).toEqual(['Ezri, 2 notes', 'Kira, 1 note']);
+
+    expect(group).toHaveAttribute('tabindex', '-1');
+    expect(group).toHaveAttribute('data-hxi-focus', '');
+  });
+
+  it('submitting the Search form never navigates: the submit runs the search once and its default action is prevented, so a browser would not reload the page', async () => {
+    await openKnowledge();
+    render(<Rail />);
+    act(() => { useStore.setState({ knowledgeBrowserQuery: 'reactor' }); });
+    const form = screen.getByTestId('knowledge-search-form');
+    // Premise: the draft is set and no search has gone out yet.
+    expect(state().knowledgeBrowserQuery).toBe('reactor');
+    expect(searchRequests()).toEqual([]);
+
+    const proceeds = fireEvent.submit(form);
+
+    await waitFor(() => expect(searchRequests()).toEqual(['/api/records/search?q=reactor&scope=ship&directory=']));
+    expect(proceeds).toBe(false);
   });
 });

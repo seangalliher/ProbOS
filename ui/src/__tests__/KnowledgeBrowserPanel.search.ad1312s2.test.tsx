@@ -5,7 +5,7 @@
  * premise (the pressed element left the page, an answer is held, the tab was pressed while the Document boundary mounted) before
  * it asserts where focus ends. The store is put back before and after every case, and a read a case left held is aborted by the close.
  */
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -524,5 +524,175 @@ describe('the Knowledge panel boundary, tabs, rows and search (AD-1312 S2)', () 
     const marked = screen.getAllByTestId(/^knowledge-list-row-/).filter(candidate => candidate.hasAttribute('aria-current'));
     expect(marked.map(candidate => candidate.getAttribute('data-testid'))).toEqual([row('b')]);
     expect(marked[0]).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('in a directory that is not notebooks the list keeps the server order: the captains-log rows are not put newest first', async () => {
+    const user = userEvent.setup();
+    const log = (name: string) => `knowledge-list-row-captains-log/${name}.md`;
+    browseList = [
+      note('captains-log/a.md', { updated: '2026-12-01T08:00:00Z' }),
+      note('captains-log/b.md', { updated: '2026-12-03T08:00:00Z' }),
+      note('captains-log/c.md', { updated: '2026-12-02T08:00:00Z' }),
+    ];
+    await openPanel();
+
+    // Premise: the chip is pressed and the list was asked again for the directory; the server's order (a, b, c) is not newest first (b, c, a).
+    await user.click(screen.getByTestId('filter-dir-captains-log'));
+    expect(state().knowledgeBrowserFilters.directory).toBe('captains-log');
+    await waitFor(() => expect(requests).toContain('/api/records/browse?directory=captains-log'));
+    await waitFor(() => expect(state().knowledgeBrowserResources.browse.status).toBe('ready'));
+    expect(rowIds()).toEqual([log('a'), log('b'), log('c')]);
+  });
+
+  it('the count line sits in a plain aria-live element, and the page has no status role while the results are ready', async () => {
+    const user = userEvent.setup();
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI, KIRA]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+
+    // Premise: the count line is on screen inside the live region.
+    expect(screen.getByTestId('knowledge-search-count').parentElement).toHaveAttribute('aria-live', 'polite');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('the filtered-out sentence shows only when the filters leave none of the returned results: absent at 1 of 2, present at 0 of 2', async () => {
+    const user = userEvent.setup();
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI, KIRA]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    const author = screen.getByLabelText('Author');
+    const filteredOut = () => screen.queryByTestId('knowledge-search-filtered-out');
+
+    // Premise: the filter narrowed the answer to one of the two results, which are the count and the one row on screen.
+    await user.type(author, 'Ezri');
+    expect(screen.getByTestId('knowledge-search-count').textContent).toBe('1 of 2 results shown for “reactor”.');
+    expect(searchRows()).toHaveLength(1);
+    expect(filteredOut()).toBeNull();
+
+    await user.clear(author);
+    await user.type(author, 'Nobody');
+    expect(searchRows()).toHaveLength(0);
+    expect(filteredOut()?.textContent).toBe('None of the 2 results match the filters.');
+  });
+
+  it('a result with no classification shows ship as its class badge', async () => {
+    const user = userEvent.setup();
+    const plain = hit('notebooks/ezri/plain.md', 'Ezri', { frontmatter: { author: 'Ezri', created: '2026-12-10T10:00:00+00:00' } });
+    overrides.search = () => jsonResp(searchBody('reactor', [plain]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+
+    const row = screen.getByTestId(`knowledge-search-row-${plain.path}`);
+    expect(plain.frontmatter.classification).toBeUndefined();
+    expect(within(row).getByText('ship')).toBeInTheDocument();
+  });
+
+  it('the created date of a result shows as the day alone, cut from a full timestamp', async () => {
+    const user = userEvent.setup();
+    const stamped = hit('notebooks/ezri/stamped.md', 'Ezri', { frontmatter: { author: 'Ezri', classification: 'private', created: '2026-12-10T08:15:00Z' } });
+    overrides.search = () => jsonResp(searchBody('reactor', [stamped]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+
+    const row = screen.getByTestId(`knowledge-search-row-${stamped.path}`);
+    expect(stamped.frontmatter.created).toBe('2026-12-10T08:15:00Z');
+    expect(within(row).getByText('2026-12-10')).toBeInTheDocument();
+  });
+
+  it('a boundary other than the Document one does not take focus that has fallen to the page when it mounts: switching to Graph with focus on the body leaves it there', async () => {
+    await openPanel();
+    act(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+
+    // Premise: focus has fallen to the page and the Graph boundary is not mounted until the switch.
+    expect(document.body).toHaveFocus();
+    expect(screen.queryByRole('region', { name: 'Graph resource' })).toBeNull();
+    act(() => { state().setKnowledgeBrowserView('graph'); });
+    await screen.findByRole('region', { name: 'Graph resource' });
+    expect(document.body).toHaveFocus();
+  });
+
+  it('the view tabs are the first four buttons of the header, in the order LIST, READER, GRAPH, TIMELINE', async () => {
+    await openPanel();
+    const header = screen.getByTestId('knowledge-browser-panel').firstElementChild as HTMLElement;
+    const firstFour = Array.from(header.querySelectorAll('button')).slice(0, 4);
+
+    // Premise: all four tab buttons are in the header.
+    for (const view of ['list', 'reader', 'graph', 'timeline']) expect(header).toContainElement(tab(view));
+    expect(firstFour.map(button => button.getAttribute('data-testid'))).toEqual(['knowledge-tab-list', 'knowledge-tab-reader', 'knowledge-tab-graph', 'knowledge-tab-timeline']);
+    expect(firstFour.map(button => button.textContent)).toEqual(['LIST', 'READER', 'GRAPH', 'TIMELINE']);
+  });
+
+  it('each boundary region is a programmatic focus target: the Browse, Search results and Document regions have tabindex -1 and the data-hxi-focus attribute', async () => {
+    const user = userEvent.setup();
+    browseList = [note(EZRI.path)];
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI]));
+    await openPanel();
+    const expectFocusTarget = (region: HTMLElement): void => {
+      expect(region).toHaveAttribute('tabindex', '-1');
+      expect(region).toHaveAttribute('data-hxi-focus', '');
+    };
+
+    expectFocusTarget(screen.getByRole('region', { name: 'Browse resource' }));
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    expectFocusTarget(screen.getByRole('region', { name: 'Search results resource' }));
+    await user.click(screen.getByTestId(`knowledge-search-row-${EZRI.path}`));
+    expectFocusTarget(await screen.findByRole('region', { name: 'Document resource' }));
+  });
+
+  it('the "loading…" overlay shows while a read is pending and only then: present with the store flag set while a search answer is held, absent before the search and after the answer lands', async () => {
+    const user = userEvent.setup();
+    const held = deferredResponse();
+    overrides.search = () => held.promise;
+    await openPanel();
+
+    // Premise: no read is pending before the search, so the flag is false and the overlay is not shown.
+    expect(state().knowledgeBrowserLoading).toBe(false);
+    expect(screen.queryByTestId('knowledge-loading')).toBeNull();
+
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(state().knowledgeBrowserLoading).toBe(true));
+    expect(searchStatus()).toBe('loading');
+    expect(screen.getByTestId('knowledge-loading').textContent).toBe('loading…');
+
+    await act(async () => { held.resolve(jsonResp(searchBody('reactor', [EZRI]))); });
+    await waitFor(() => expect(state().knowledgeBrowserLoading).toBe(false));
+    expect(searchStatus()).toBe('ready');
+    expect(screen.queryByTestId('knowledge-loading')).toBeNull();
+  });
+
+  it('the Backlinks boundary and its column exist only for the Reader with a note selected: with the Reader shown and no note selected there is no region named "Backlinks resource", and with a note selected there is', async () => {
+    await openPanel();
+    act(() => { state().setKnowledgeBrowserView('reader'); });
+
+    // Premise: the Reader is shown with no note selected.
+    expect(state().knowledgeBrowserView).toBe('reader');
+    expect(state().knowledgeBrowserSelectedPath).toBeNull();
+    expect(tab('reader')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('region', { name: 'Backlinks resource' })).toBeNull();
+
+    await act(async () => { await state().selectKnowledgeBrowserEntry(EZRI.path); });
+    expect(state().knowledgeBrowserSelectedPath).toBe(EZRI.path);
+    expect(await screen.findByRole('region', { name: 'Backlinks resource' })).toBeInTheDocument();
+  });
+
+  it('a healthy panel shows no "Degraded" banner: with a Browse and a Search read answered ok and none failed, the banner named "Knowledge partial results" is absent', async () => {
+    const user = userEvent.setup();
+    browseList = [note(EZRI.path)];
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+
+    // Premise: some read is answered (ready or empty) and none is disabled, unauthorized, unavailable or failed.
+    const statuses = Object.values(state().knowledgeBrowserResources).map(resource => resource.status);
+    expect(statuses.some(status => status === 'ready' || status === 'empty')).toBe(true);
+    expect(statuses.filter(status => ['disabled', 'unauthorized', 'unavailable', 'failed'].includes(status))).toEqual([]);
+    expect(screen.queryByLabelText('Knowledge partial results')).toBeNull();
+    expect(screen.queryByText(/Degraded/)).toBeNull();
   });
 });

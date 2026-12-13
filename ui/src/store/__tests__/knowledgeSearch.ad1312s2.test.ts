@@ -502,4 +502,42 @@ describe('Knowledge search read (AD-1312 S2)', () => {
     expect(state().knowledgeBrowserResources.browse).toMatchObject({ status: 'unauthorized', data: null });
     expect(state().knowledgeBrowserEntries).toEqual([]);
   });
+
+  it('no notified state holds a committed search query beside an idle search read, or a loading search read beside a loading flag that is false: the first state with the query already holds the pending read and the flag', async () => {
+    mockReads(resource => resource === 'search' ? jsonResp(answerOf('reactor', [hit('notebooks/ezri/a.md')])) : undefined);
+    await state().openKnowledgeBrowser();
+    state().setKnowledgeBrowserQuery('reactor');
+    const seen: Array<{ committed: string | null; search: string; loading: boolean }> = [];
+    const unsubscribe = useStore.subscribe(next => {
+      seen.push({ committed: next.knowledgeBrowserSearchQuery, search: next.knowledgeBrowserResources.search.status, loading: next.knowledgeBrowserLoading });
+    });
+    try {
+      await state().runKnowledgeSearch();
+    } finally {
+      unsubscribe();
+    }
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.some(item => item.committed === 'reactor' && item.search === 'loading')).toBe(true);
+    expect(['ready', 'empty']).toContain(seen[seen.length - 1].search);
+    expect(seen.filter(item => item.committed !== null && item.search === 'idle')).toEqual([]);
+    expect(seen.filter(item => item.search === 'loading' && !item.loading)).toEqual([]);
+  });
+
+  it('a change of directory with no committed search leaves the idle search read as it was: the same resource object, not a new idle one', async () => {
+    const fetchMock = mockReads();
+    await state().openKnowledgeBrowser();
+    expect(state().knowledgeBrowserSearchQuery).toBeNull();
+    expect(searchResource().status).toBe('idle');
+    const before = searchResource();
+
+    fetchMock.mockClear();
+    state().setKnowledgeBrowserFilters({ directory: 'notebooks' });
+    await noReadLoading();
+
+    expect(state().knowledgeBrowserFilters.directory).toBe('notebooks');
+    expect(fetchMock.mock.calls.some(call => String(call[0]).startsWith('/api/records/browse') && String(call[0]).includes('directory=notebooks'))).toBe(true);
+    expect(searchUrls(fetchMock)).toEqual([]);
+    expect(searchResource()).toBe(before);
+  });
 });

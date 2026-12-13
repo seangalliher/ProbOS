@@ -57,7 +57,7 @@ function chipStyle(active: boolean): React.CSSProperties {
 // Pressing the chip that is already pressed clears the filter.
 const toggled = (current: string, value: string): string => (current === value ? '' : value);
 
-// Focus has fallen when its element left the page: `null` in jsdom, `body` in a browser (the guard of useFocusReturnOnClose, overlay.ts:159-160).
+// Focus has fallen when its element left the page: document.activeElement is then body (the guard of useFocusReturnOnClose, overlay.ts:159-160, also admits null).
 const focusHasFallen = (): boolean => document.activeElement === null || document.activeElement === document.body;
 
 function Chip({ pressed, testId, onPress, ref, children }: { pressed: boolean; testId: string; onPress: () => void; ref?: Ref<HTMLButtonElement>; children: string }) {

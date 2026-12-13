@@ -171,4 +171,20 @@ describe('knowledgeView (AD-1312 S2)', () => {
     expect(searchSummary({ query: 'drift', total: 1, shown: 0, narrowed: true }).count).toBe('0 of 1 results shown for “drift”.');
     expect(searchSummary({ query: 'drift', total: 20, shown: 3, narrowed: true }).cap).toBe('This is the most the search returns, so there may be more.');
   });
+
+  it(`directory keeps an entry whose path is the directory itself: "notebooks" keeps "notebooks"`, () => {
+    // The predicate entry.path === filters.directory is part of the helper's own contract (section 4.1 of prompts/ad-1312-s2-one-knowledge-place.md).
+    // A .md record never has the bare directory as its path, so this input is synthetic.
+    expect(matches(entry('notebooks'), { directory: 'notebooks' })).toBe(true);
+    expect(matches(entry('captains-log'), { directory: 'notebooks' })).toBe(false);
+  });
+
+  it.each([
+    { name: 'a 199-character snippet with no total is not a cut', snippet: 'x'.repeat(199), points: 199, total: undefined, expected: '' },
+    { name: 'a 200-character snippet with a total of 201 reads 200 of 201 characters', snippet: 'x'.repeat(200), points: 200, total: 201, expected: '200 of 201 characters' },
+    { name: 'a snippet of 200 astral characters counts code points, not UTF-16 units: 200 of 1,251 characters', snippet: '😀'.repeat(200), points: 200, total: 1251, expected: '200 of 1,251 characters' },
+  ])('snippetCut boundary: $name', ({ snippet, points, total, expected }) => {
+    expect(Array.from(snippet)).toHaveLength(points);
+    expect(snippetCut(snippet, total)).toBe(expected);
+  });
 });

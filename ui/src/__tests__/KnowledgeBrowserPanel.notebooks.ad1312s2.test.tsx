@@ -271,4 +271,36 @@ describe('Notebooks in the Knowledge panel (AD-1312 S2)', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Authors' })).toBeNull();
   });
+
+  it('an author press whose read fails leaves focus on the Search field: the panel hands its field to the Authors group', async () => {
+    browseList = NOTEBOOKS;
+    overrides.browse = url => (url.searchParams.get('author') === 'Ezri' ? jsonResp({ error: 'unavailable' }, 503) : undefined);
+    await openNotebooksPanel();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: 'Ezri, 2 notes' }));
+
+    // Premise: the author read failed, so the pressed button and the group are gone and the focus below is the group's doing.
+    expect(await screen.findByRole('status', { name: 'Browse status' })).toHaveTextContent('Browse: Unavailable. Retry the request.');
+    expect(state().knowledgeBrowserFilters.author).toBe('Ezri');
+    expect(screen.queryByRole('group', { name: 'Authors' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus());
+  });
+
+  it('Clear search leaves focus on the Search field: the panel hands its field to the search box', async () => {
+    searchResults = [hit('notebooks/ezri/b.md', 'Ezri')];
+    await openNotebooksPanel();
+    const user = userEvent.setup();
+    await runSearch(user, 'reactor');
+    await screen.findByTestId('knowledge-search-count');
+
+    // Premise: the search is committed and Clear search is on screen, which the press removes.
+    expect(state().knowledgeBrowserSearchQuery).toBe('reactor');
+    const clear = screen.getByRole('button', { name: 'Clear search' });
+    await user.click(clear);
+
+    expect(clear.isConnected).toBe(false);
+    expect(state().knowledgeBrowserSearchQuery).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus();
+  });
 });
