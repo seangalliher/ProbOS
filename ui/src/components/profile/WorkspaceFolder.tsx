@@ -10,6 +10,9 @@
  */
 import { useEffect, useState, useCallback } from 'react';
 
+import { useSettingsStore } from '../../store/useSettingsStore';
+import { Button } from '../ui/Button';
+
 const _AMBER = '#f0b060';
 const _DIM = '#666680';
 
@@ -62,8 +65,14 @@ interface Props {
   deps?: Deps;
 }
 
-const _hint = (text: string) => (
-  <div style={{ color: '#444', fontSize: 10, padding: '4px 0' }}>{text}</div>
+// The Settings section that holds the code-execution switch (section_registry.py: section_id "execution", label "Code Execution").
+const CODE_EXECUTION_SECTION = 'execution';
+const LINK_STYLE: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', padding: '0 2px', color: _AMBER, textDecoration: 'underline',
+};
+
+const _hint = (content: React.ReactNode) => (
+  <div style={{ color: '#444', fontSize: 10, padding: '4px 0' }}>{content}</div>
 );
 
 export function WorkspaceFolder({ agentId, deps }: Props) {
@@ -99,7 +108,14 @@ export function WorkspaceFolder({ agentId, deps }: Props) {
       {!error && info === null && <div data-testid="workspace-loading" style={{ color: '#444', fontSize: 10 }}>Loading…</div>}
       {!error && info !== null && (
         !info.enabled
-          ? _hint('Code execution is disabled. Enable it in Settings \u2192 Code Execution.')
+          ? _hint(
+            <>
+              Code execution is disabled. Enable it in{' '}
+              <Button data-testid="workspace-settings-link" onClick={() => { void useSettingsStore.getState().openSettings(CODE_EXECUTION_SECTION); }} style={LINK_STYLE}>
+                Settings {'\u2192'} Code Execution
+              </Button>.
+            </>,
+          )
           : !info.persistent
             ? _hint('Ephemeral workspaces — nothing is persisted between runs.')
             : (

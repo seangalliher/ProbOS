@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetPresentation } from '../../../layout/presentationState';
 import type { Agent } from '../../../store/types';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
 import { AgentProfilePanel } from '../AgentProfilePanel';
@@ -259,5 +260,20 @@ describe('AD-1308 S3c: the quarters keep their size under the versioned key', ()
     expect(() => dragResize({ x: 520, y: 680 }, { x: 660, y: 780 })).not.toThrow();
     expect(setItem.mock.results.some((result) => result.type === 'throw')).toBe(true);
     expect(dimensions(panel)).toEqual({ w: 560, h: 680 });
+  });
+
+  it('a presentation reset returns the room to its default size and writes the default', () => {
+    seed({ versioned: '{"w":600,"h":700}' });
+    const panel = mountQuarters();
+    // Premise: the room holds a size that is not the default, and its mount stored it under both keys.
+    expect(dimensions(panel)).toEqual({ w: 600, h: 700 });
+    expect(localStorage.getItem(VERSIONED)).toBe('{"w":600,"h":700}');
+    expect(localStorage.getItem(LEGACY)).toBe('{"w":600,"h":700}');
+
+    act(() => { resetPresentation(); });
+
+    expect(dimensions(panel)).toEqual({ w: 420, h: 580 });
+    expect(localStorage.getItem(VERSIONED)).toBe('{"w":420,"h":580}');
+    expect(localStorage.getItem(LEGACY)).toBe('{"w":420,"h":580}');
   });
 });

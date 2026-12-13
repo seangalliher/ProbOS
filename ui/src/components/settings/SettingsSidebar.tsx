@@ -1,14 +1,20 @@
 /* AD-741 — Settings panel sidebar. Grouped by domain in canonical order. */
 
+import { useRef, useState } from 'react';
+
+import { resetPresentation } from '../../layout/presentationState';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { SectionDescriptorDTO } from '../../store/useSettingsStore';
 import { ControlPanelIcon, SectionIcon } from './icons';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { SettingsConfirmStrip } from './SettingsConfirmStrip';
 import { stackedSidebarMaxHeight, type SettingsLayout } from './settingsLayout';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
+const RESET_MESSAGE = 'Resets the crew room size and the Bridge pin. Chat history, drafts and other settings are not changed.';
+const RESET_DONE = 'Window layout reset.';
 
 function matches(section: SectionDescriptorDTO, q: string): boolean {
   if (!q) return true;
@@ -28,6 +34,11 @@ export default function SettingsSidebar({ layout = 'wide', viewportHeight = 0 }:
   const search = useSettingsStore(s => s.search);
   const setSearch = useSettingsStore(s => s.setSearch);
   const openYaml = useSettingsStore(s => s.openYaml);
+  const resetRef = useRef<HTMLButtonElement>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetNote, setResetNote] = useState('');
+  const keepLayout = (): void => { resetRef.current?.focus(); setConfirmReset(false); };
+  const doReset = (): void => { resetPresentation(); resetRef.current?.focus(); setConfirmReset(false); setResetNote(RESET_DONE); };
 
   if (!snapshot) return null;
 
@@ -207,6 +218,64 @@ export default function SettingsSidebar({ layout = 'wide', viewportHeight = 0 }:
         >
           Open YAML editor →
         </Button>
+      </div>
+
+      <div
+        data-testid="settings-window-layout"
+        style={{
+          marginTop: 24,
+          paddingTop: 14,
+          borderTop: '1px solid rgba(240,176,96,0.08)',
+        }}
+      >
+        <div
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            letterSpacing: 1,
+            color: '#888899',
+            marginBottom: 4,
+          }}
+        >
+          Window layout
+        </div>
+        <Button
+          ref={resetRef}
+          data-testid="settings-reset-layout"
+          onClick={() => setConfirmReset(true)}
+          style={{
+            display: 'block',
+            background: 'transparent',
+            border: `1px solid ${STROKE_AMBER}`,
+            color: STROKE_AMBER,
+            padding: '4px 10px',
+            marginBottom: 8,
+            fontSize: 10,
+            letterSpacing: 1,
+            cursor: 'pointer',
+            borderRadius: 3,
+            fontFamily: "'JetBrains Mono', monospace",
+          }}
+        >
+          Reset window layout
+        </Button>
+        {confirmReset && (
+          <SettingsConfirmStrip
+            testId="settings-reset-confirm"
+            message={RESET_MESSAGE}
+            cancelLabel="Keep layout"
+            confirmLabel="Reset"
+            onCancel={keepLayout}
+            onConfirm={doReset}
+          />
+        )}
+        <div
+          aria-live="polite"
+          data-testid="settings-reset-note"
+          style={{ fontSize: 10, color: STROKE_DIM, lineHeight: 1.4, marginTop: 8 }}
+        >
+          {resetNote}
+        </div>
       </div>
     </div>
   );
