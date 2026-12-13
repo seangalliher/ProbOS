@@ -186,7 +186,10 @@ class WardRoomService(EventEmitterMixin):
 
     def attach_callsign_registry(self, callsign_registry: Any) -> None:
         """BF-1055 (#2116 F1, D2): late-bind the callsign registry into the message store, for the AD-453
-        mention links. The Ward Room sends no TaskEvent, so it holds no dispatcher."""
+        mention links. The Ward Room sends no TaskEvent, so it holds no dispatcher. BF-1057 (#2142, D4): and into the
+        thread manager; both read the @mentions of the events they emit with the registry's callsigns."""
+        if self._threads:
+            self._threads.attach_callsign_registry(callsign_registry)
         if self._messages:
             self._messages.attach_callsign_registry(callsign_registry)
 

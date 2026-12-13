@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 
@@ -191,6 +192,18 @@ CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_
 _MENTION_PATTERN = re.compile(r'@(\w+)')
 
 
-def extract_mentions(text: str) -> list[str]:
-    """Extract @callsign mentions from text."""
-    return _MENTION_PATTERN.findall(text)
+def extract_mentions(text: str, known_callsigns: Iterable[str] | None = None) -> list[str]:
+    """Extract @callsign mentions from text, in the order they appear, each as written.
+
+    BF-1057 (#2142, D1-D2): with ``known_callsigns`` (the callsign registry's callsigns), each ``@`` first tries those
+    callsigns, longest first and ignoring case, and takes one only when a non-word character or the end of the text
+    follows it: ``@O'Brien`` and ``@Number One`` name those callsigns, ``@Tucker's`` names Tucker, and ``@Tuckerman``
+    does not. Where none matches, and with no ``known_callsigns``, ``@word`` is read (``@captain``, a name the registry
+    does not know).
+    """
+    names = sorted({name for name in known_callsigns or () if name}, key=lambda name: (-len(name), name.casefold()))
+    if not names:
+        return _MENTION_PATTERN.findall(text)
+    alternatives = "|".join(re.escape(name) for name in names)
+    pattern = re.compile(rf"@(?:({alternatives})(?!\w)|(\w+))", re.IGNORECASE)
+    return [known or word for known, word in pattern.findall(text)]
