@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1054 -- the tray host loads every route as a hash on the runtime's root document (2026-12-13, #2138)
+
+- **The rule.** D1 of `prompts/bf-1054-tray-host-routes.md`, implemented by `hxiTargetForRoute` in `desktop/src/main/routeUrl.ts`; the reload rule is D2 there (`needsDocumentReload`), the early-link rule D3 (`deepLinkInbox.ts`).
+- **Why.** The runtime's HXI mount answers 404 for a path that names no file, and the HXI reads its shell and surface only from the hash; mapping in the desktop host opens real surfaces without touching the runtime or the HXI.
+- **Rejected.** A runtime fallback to `index.html` (shows one page for every route and must not shadow API, websocket, asset or data 404s); path routing in the HXI (HXI-lane change, not needed); hiding tray items that have no surface; a reload after every load whose target has a non-empty fragment and equals the current address once fragments are removed, the same address included (discards unsent drafts on every compact-mode Open chat).
+
 ### AD-1312 slice 2 -- one knowledge place (2026-12-12, #1366)
 
 - *Scope.* UI only: no endpoint, no backend change and no new storage key. Changed: `KnowledgeBrowserPanel.tsx`, `knowledge/FilterRail.tsx`, `knowledge/EntryListView.tsx`, `knowledge/RecordsGraphView.tsx` (one line of copy), `knowledge/types.ts`, the knowledge and notebook state, validators and actions of `useStore.ts`, `store/types.ts` and `App.tsx`; new: `knowledge/knowledgeView.ts`, `knowledge/KnowledgeSearchBox.tsx`, `knowledge/SearchResultsView.tsx` and the isolated config pair `playwright.ad1312s2.config.ts` and `vite.ad1312s2.config.ts` (port 5219, projects `w390` and `w1440`) with `e2e/ad1312s2-knowledge.spec.ts` (four tests, 8 runs); deleted: `NotebooksPanel.tsx` and `NotebooksPanel.test.tsx`. 84 new Vitest cases in 6 files (the contract's 62 and 22 from the campaign pins). The S2-D numbers are the contract's (`prompts/ad-1312-s2-one-knowledge-place.md`); every one was decided by the Architect (the fallback: a general-purpose agent on claude-sonnet-5.5 in the role of `architect.md`, because the Claude Code bridge was logged out) and posted on #1366 (comment 7658459054).
