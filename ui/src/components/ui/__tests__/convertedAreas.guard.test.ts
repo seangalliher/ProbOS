@@ -22,6 +22,11 @@ import bridgeNotificationsSource from '../../bridge/BridgeNotifications.tsx?raw'
 import bridgeKanbanSource from '../../bridge/BridgeKanban.tsx?raw';
 import filterRailSource from '../../knowledge/FilterRail.tsx?raw';
 import knowledgeSearchBoxSource from '../../knowledge/KnowledgeSearchBox.tsx?raw';
+import settingsMainSource from '../../settings/SettingsMain.tsx?raw';
+import settingsSidebarSource from '../../settings/SettingsSidebar.tsx?raw';
+import settingsTopBarSource from '../../settings/SettingsTopBar.tsx?raw';
+import settingsConfirmStripSource from '../../settings/SettingsConfirmStrip.tsx?raw';
+import settingsPanelSource from '../../settings/SettingsPanel.tsx?raw';
 
 /** A reviewed exception: a hand-rolled control that may stay, and why. */
 interface AllowEntry { file: string; snippet: string; reason: string }
@@ -47,16 +52,26 @@ const KNOWLEDGE_FILES: Readonly<Record<string, string>> = {
   'knowledge/KnowledgeSearchBox.tsx': knowledgeSearchBoxSource,
 };
 
+/** The five Settings files AD-1312 S3 moved onto the shared controls, keyed by path under src/components. */
+const SETTINGS_FILES: Readonly<Record<string, string>> = {
+  'settings/SettingsMain.tsx': settingsMainSource,
+  'settings/SettingsSidebar.tsx': settingsSidebarSource,
+  'settings/SettingsTopBar.tsx': settingsTopBarSource,
+  'settings/SettingsConfirmStrip.tsx': settingsConfirmStripSource,
+  'settings/SettingsPanel.tsx': settingsPanelSource,
+};
+
 /** The converted files, keyed by path under src/components. */
 const CONVERTED: Readonly<Record<string, string>> = {
   'BridgePanel.tsx': bridgePanelSource,
   'bridge/BridgeLauncher.tsx': bridgeLauncherSource,
   ...BRIDGE_FILES,
   ...KNOWLEDGE_FILES,
+  ...SETTINGS_FILES,
 };
 
-/** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. */
-const CONTROL_FREE: ReadonlySet<string> = new Set(['bridge/BridgeKanban.tsx']);
+/** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. SettingsPanel renders none of its own: its controls live in the top bar, the strip, the sidebar and the fields. */
+const CONTROL_FREE: ReadonlySet<string> = new Set(['bridge/BridgeKanban.tsx', 'settings/SettingsPanel.tsx']);
 
 const FORM_TAGS = ['button', 'input', 'select', 'textarea'];
 const PASSIVE_TAGS = ['div', 'span', 'li', 'tr', 'td', 'section', 'article', 'header', 'p', 'img', 'svg', 'g'];
@@ -287,5 +302,18 @@ describe('AD-1312 S3: the form fields stay on the shared primitives', () => {
     expect(importsSharedControl("import { Input } from '../ui/Input';")).toBe(true);
     expect(importsSharedControl("import { Select } from './ui/Select';")).toBe(true);
     expect(importsSharedControl("import { Range } from '../ui/Range';")).toBe(true);
+  });
+
+  it('the Settings files are scanned and clean, and SettingsPanel is control-free', () => {
+    // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
+    expect(Object.keys(SETTINGS_FILES).sort()).toEqual([
+      'settings/SettingsConfirmStrip.tsx', 'settings/SettingsMain.tsx', 'settings/SettingsPanel.tsx',
+      'settings/SettingsSidebar.tsx', 'settings/SettingsTopBar.tsx',
+    ]);
+    expect(Object.keys(SETTINGS_FILES).every(file => file in CONVERTED)).toBe(true);
+    expect(CONTROL_FREE.has('settings/SettingsPanel.tsx')).toBe(true);
+    // Premise: the scan sees a raw input in a copy of the SettingsMain source, so a clean verdict below is not a scan that flags nothing.
+    expect(scanSource('settings/SettingsMain.tsx', `${settingsMainSource}\n<input />`).map(violation => violation.rule)).toContain('<input>');
+    expect(judge(CONVERTED, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
   });
 });
