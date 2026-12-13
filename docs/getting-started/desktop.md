@@ -13,8 +13,9 @@ ProbOS HXI (the browser UI that `probos serve` serves at
 - A system-tray icon with menu (Open chat, Daily briefing, Quick capture,
   Pause/Resume proactive mode, Settings, Quit).
 - Single-instance lock (a second launch forwards the activation and exits).
-- `probos://` deep-link scheme (e.g. `probos://briefing?date=today`) with
-  strict input sanitization.
+- `probos://` deep-link scheme (e.g. `probos://chat/<agent-id>`) with
+  strict input sanitization. Each route opens a surface of the HXI; the
+  routes and the surface each opens are in `desktop/src/main/routeUrl.ts`.
 - Native OS notifications with click-through routing.
 - A disconnected-state repair surface when the runtime is unreachable.
 
