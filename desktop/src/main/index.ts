@@ -31,6 +31,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseDeepLink } from "./deepLink.js";
+import { hxiTargetForRoute, managementViewUrl, needsDocumentReload } from "./routeUrl.js";
 import {
   acquireSingleInstanceLock,
   decideSecondInstanceAction,
@@ -108,22 +109,50 @@ function writeViewMode(mode: ViewMode): void {
   }
 }
 
-function urlForViewMode(mode: ViewMode, route = "/"): string {
-  // Hash routing keeps the FastAPI SPA mount intact — the runtime serves the
-  // same `index.html` on every path; the renderer reads `location.hash` to
-  // switch between full HXI and the chat-only Yeo surface.
-  const hash = mode === "compact" ? "#compact" : "";
-  return `${getRuntimeUrl()}${route}${hash}`;
+/**
+ * BF-1054 (#2138): the main surface of a view mode. Every address the host
+ * loads from the runtime is `/` of the runtime's origin, followed by a hash or
+ * by nothing (D1 of prompts/bf-1054-tray-host-routes.md, routeUrl.ts): the
+ * runtime's HXI mount answers 404 for a path that names no file, and the HXI
+ * picks its shell and surface from the hash (`#compact` selects the chat-only
+ * Yeo surface).
+ */
+function urlForViewMode(mode: ViewMode): string {
+  return hxiTargetForRoute(getRuntimeUrl(), mode, "/").url;
 }
 
 /**
  * AD-841d: FULL-mode deep link to a management surface. The AD-841c reader
- * (`ui/src/deepLinkView.ts`) maps `#view=<id>` to a surface that exists ONLY in
- * `<App>` (not `<CompactApp>`) — so we MUST NOT append `#compact`. The
- * `#view=<id>` hash IS the entire hash.
+ * (`ui/src/deepLinkView.ts`) maps `view=<id>` to a surface that exists ONLY in
+ * `<App>` (not `<CompactApp>` or `<MobileShell>`), so the hash must select the
+ * full HXI: BF-1054 (#2138) gives it the `desktop` key, `#desktop&view=<id>`
+ * (managementViewUrl, routeUrl.ts; D1 of prompts/bf-1054-tray-host-routes.md).
  */
 function urlForManagementView(id: ViewTarget): string {
-  return `${getRuntimeUrl()}/#view=${id}`;
+  return managementViewUrl(getRuntimeUrl(), id);
+}
+
+/**
+ * BF-1054 (#2138) D2: load a runtime address into the window. A load that
+ * gives the current address a different, non-empty fragment is an in-page
+ * navigation, which keeps the document and hands the new hash to the HXI's
+ * hashchange readers alone; they apply only what the hash names. So it is
+ * followed by a reload, and the HXI applies the address at boot. The same
+ * address with a fragment, loaded again, keeps the document and the drafts it
+ * holds in memory (needsDocumentReload, routeUrl.ts).
+ */
+function loadRuntimeAddress(
+  win: BrowserWindow,
+  target: string,
+  onError: (err: unknown) => void,
+): void {
+  const reload = needsDocumentReload(win.webContents.getURL(), target);
+  win
+    .loadURL(target)
+    .then(() => {
+      if (reload && !win.isDestroyed()) win.webContents.reload();
+    })
+    .catch(onError);
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -199,10 +228,14 @@ function showAndRoute(route: string): void {
   }
   mainWindow.show();
   mainWindow.focus();
-  // Route by appending the path; if the renderer is currently on the
-  // disconnected fallback this will trigger a fresh runtime load.
-  const target = urlForViewMode(viewMode, route);
-  mainWindow.loadURL(target).catch((err: unknown) => {
+  // BF-1054 (#2138): the route becomes a hash on `/` (D1); if the renderer is
+  // currently on the disconnected fallback this triggers a fresh runtime load.
+  const routed = hxiTargetForRoute(getRuntimeUrl(), viewMode, route);
+  if (routed.fallback) {
+    logInfo("route names no HXI surface; loading the main surface", { route });
+  }
+  const target = routed.url;
+  loadRuntimeAddress(mainWindow, target, (err: unknown) => {
     logWarn("route load failed; renderer may show disconnected state", {
       target,
       err: String(err),
@@ -227,7 +260,7 @@ function showManagementView(id: ViewTarget): void {
   mainWindow.show();
   mainWindow.focus();
   const target = urlForManagementView(id);
-  mainWindow.loadURL(target).catch((err: unknown) => {
+  loadRuntimeAddress(mainWindow, target, (err: unknown) => {
     logWarn("management deep-link load failed", { target, err: String(err) });
   });
 }
@@ -268,7 +301,7 @@ function applyViewMode(mode: ViewMode): void {
   if (mainWindow) {
     const { width, height } = WINDOW_SIZE[mode];
     mainWindow.setSize(width, height);
-    mainWindow.loadURL(urlForViewMode(mode)).catch((err: unknown) => {
+    loadRuntimeAddress(mainWindow, urlForViewMode(mode), (err: unknown) => {
       logWarn("view-mode reload failed", { mode, err: String(err) });
     });
   }
