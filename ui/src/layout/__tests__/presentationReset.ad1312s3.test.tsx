@@ -247,4 +247,30 @@ describe('The presentation reset (AD-1312 S3, section 6.6)', () => {
     expect(entries()).toEqual([...OTHERS].sort(byKey));
     expect(screen.getByTestId('settings-reset-note').textContent).toBe('Window layout reset.');
   });
+
+  it('a reset tells the listeners it had when the pass began: one removed or added during the pass changes the next reset, not this one', () => {
+    const heard: string[] = [];
+    let offLater = (): void => {};
+    let changed = false;
+    const changer = (): void => {
+      heard.push('changer');
+      if (changed) return;
+      changed = true;
+      offLater();
+      listen(() => { heard.push('added'); });
+    };
+    // The changer is subscribed before the later listener, so it runs first in the same pass.
+    listen(changer);
+    offLater = listen(() => { heard.push('later'); });
+
+    resetPresentation();
+    const thisReset = heard.splice(0);
+    resetPresentation();
+    const nextReset = heard.splice(0);
+
+    // Premise: the changes were made and took effect: the next reset tells the new listener and no longer the unsubscribed one.
+    expect(nextReset).toEqual(['changer', 'added']);
+    // This reset still told the later listener once, and did not tell the new one.
+    expect(thisReset).toEqual(['changer', 'later']);
+  });
 });

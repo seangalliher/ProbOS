@@ -86,4 +86,14 @@ describe('The Work tab links into Settings (AD-1312 S3, section 6.7)', () => {
     expect(read).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledWith('/api/config');
   });
+
+  it('the link is underlined, so colour is not the only cue that the hint holds a link', async () => {
+    const off = vi.fn(async () => info({ enabled: false, path: null }));
+    render(<WorkspaceFolder agentId="ezri" deps={{ fetchWorkspace: off }} />);
+
+    const link = await screen.findByRole('button', { name: LINK_NAME });
+    // Premise: this is the control that opens Settings from the hint.
+    expect(link).toBe(screen.getByTestId('workspace-settings-link'));
+    expect(link.style.textDecoration).toBe('underline');
+  });
 });

@@ -401,4 +401,56 @@ describe('Settings fields and section list on the shared controls (AD-1312 S3, s
     for (const row of rows) expect(wrappers[0].contains(row)).toBe(false);
     expect(wrappers[0].querySelectorAll('[data-testid^="field-"]')).toHaveLength(0);
   });
+
+  it('gated text, number and enum fields are disabled, say why and look dimmed', () => {
+    const gated: ConfigSnapshot = {
+      ...SNAPSHOT,
+      sections: SNAPSHOT.sections.map(s => (s.section_id !== 'perception' ? s : section('perception', 'Perception', 'Perception & Voice', [
+        field('perception.enabled', 'Perception enabled', 'bool'),
+        field('perception.label', 'Perception label', 'text'),
+        field('perception.fps', 'Frames per second', 'int'),
+        field('perception.mode', 'Perception mode', 'enum', { enum_values: ['AUTO', 'MANUAL'] }),
+      ]))),
+    };
+    mountMain('perception', 'wide', gated);
+
+    // Premise: the master switch is off and live, so the gating rule is what disables the three fields below.
+    const master = screen.getByTestId('field-bool-perception.enabled');
+    expect(master).toHaveAttribute('aria-checked', 'false');
+    expect(master).not.toBeDisabled();
+
+    const text = screen.getByTestId('field-text-perception.label');
+    const int = screen.getByTestId('field-number-perception.fps');
+    const options = within(screen.getByTestId('field-enum-perception.mode')).getAllByRole('button');
+    expect(options).toHaveLength(2);
+    for (const control of [text, int, ...options]) {
+      expect(control).toBeDisabled();
+      expect(control).toHaveAttribute('aria-disabled', 'true');
+      expect(control).toHaveAttribute('title', 'Enable the Perception subsystem first.');
+    }
+    for (const control of [text, int, ...options]) {
+      expect(control.style.opacity).toBe('0.4');
+      expect(control.style.cursor).toBe('not-allowed');
+    }
+  });
+
+  it('the Connectors section sits inside the one custom-section wrapper', async () => {
+    const answer = vi.fn(async () => new Response('{}', { status: 404 }));
+    vi.stubGlobal('fetch', answer);
+
+    mountMain('connectors', 'wide', {
+      ...SNAPSHOT,
+      sections: [...SNAPSHOT.sections, section('connectors', 'Connectors', 'Connectivity')],
+    });
+
+    const wrapper = screen.getByTestId('settings-custom-section');
+    const connectors = screen.getByTestId('connectors-section');
+    // Premise: the section and the wrapper are both rendered, so only where the section sits is in question.
+    expect(connectors).toBeInTheDocument();
+    expect(wrapper).toBeInTheDocument();
+    expect(wrapper).toContainElement(connectors);
+
+    // The section's three reads (settings, folders, calendars) are all asked and refused, so nothing lands after the case.
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+  });
 });

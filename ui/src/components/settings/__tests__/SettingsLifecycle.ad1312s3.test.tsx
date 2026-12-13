@@ -546,4 +546,65 @@ describe('Settings: rect, lifecycle, confirm strip, YAML layer and read status (
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('settings-panel')).toBeNull();
   });
+
+  it('the stacked panel is a column with a focus region and a height-capped section list', async () => {
+    const initialHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    try {
+      await openFrom(mountBand(390));
+      const sidebar = screen.getByTestId('settings-sidebar');
+      // Premise: the sidebar is inside the region and the window is 390 by 844, so the panel loaded and read that window.
+      expect(region()).toContainElement(sidebar);
+      expect([window.innerWidth, window.innerHeight]).toEqual([390, 844]);
+
+      expect(region()).toHaveAttribute('data-hxi-focus');
+      expect(region().style.flexDirection).toBe('column');
+      // The contract's formula for an 844 px high window: Math.max(160, Math.round(0.4 * (844 - 40))) is 322.
+      expect(sidebar.style.maxHeight).toBe('322px');
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: initialHeight });
+    }
+  });
+
+  it('the top bar keeps a 6px row gap and its three buttons never wrap their labels', async () => {
+    await openFrom(mountBand());
+    const viewYaml = screen.getByTestId('settings-topbar-view-yaml');
+    const bar = viewYaml.parentElement;
+    // Premise: the parent holds the Close button, so it is the top bar.
+    expect(bar).toContainElement(closeButton());
+
+    expect(bar?.style.rowGap).toBe('6px');
+    for (const button of [viewYaml, screen.getByTestId('settings-topbar-discard'), screen.getByTestId('settings-topbar-apply')]) {
+      expect(button.style.whiteSpace).toBe('nowrap');
+    }
+  });
+
+  it('a key other than Escape leaves the YAML view open', async () => {
+    const user = userEvent.setup();
+    await openFrom(mountBand());
+
+    await user.click(screen.getByTestId('settings-topbar-view-yaml'));
+    const modal = screen.getByTestId('settings-yaml-modal');
+    const closeYaml = screen.getByRole('button', { name: 'Close YAML' });
+    // Premise: the YAML view is open and Close YAML holds focus, so the view hears the key below.
+    expect(modal).toBeInTheDocument();
+    expect(closeYaml).toHaveFocus();
+    await waitFor(() => expect(screen.getByTestId('settings-yaml-pre')).toHaveTextContent(/name: ProbOS/));
+
+    await user.keyboard('a');
+
+    expect(screen.getByTestId('settings-yaml-modal')).toBe(modal);
+    expect(useSettingsStore.getState().yamlOpen).toBe(true);
+    expect(closeYaml).toHaveFocus();
+  });
+
+  it('a window that reports no finite width reads as the narrowest layout', async () => {
+    await openFrom(mountBand(Number.NaN));
+    // Premise: the panel reads a width of NaN and Settings is open, so the layout below comes from the guard.
+    expect(window.innerWidth).toBeNaN();
+    expect(region()).toBeInTheDocument();
+
+    // A width of 0 is narrower than every threshold (SETTINGS_STACK_BELOW), so the section list stacks above the fields.
+    expect(region().style.flexDirection).toBe('column');
+  });
 });

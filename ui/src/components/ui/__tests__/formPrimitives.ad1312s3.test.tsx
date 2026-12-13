@@ -206,3 +206,14 @@ describe('the name and the numbers are required by type', () => {
     expect(typeof typeErrors).toBe('function');
   });
 });
+
+describe('Range', () => {
+  it('Range with no style from the caller keeps the default maxWidth of 100%', () => {
+    render(<Range aria-label="Level" min={0} max={1} step={0.05} />);
+
+    const slider = screen.getByRole('slider', { name: 'Level' });
+    // Premise: the style is applied (the floor is there), so a default that is missing is missing from the element.
+    expect(slider.style.minWidth).toBe('24px');
+    expect(slider.style.maxWidth).toBe('100%');
+  });
+});

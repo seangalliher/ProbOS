@@ -377,4 +377,66 @@ describe('AD-1312 S3 M2: the settings store config read, openSettings(sectionId)
     expect(s().draft).toBe(draft);
     expect(s().draftCount).toBe(1);
   });
+
+  it('6.2-15 a snapshot that omits its optional fields is accepted', async () => {
+    const body = snapshot();
+    // Premise: the unchanged body passes, so the deleted members are the one change the read must still accept.
+    expect(isConfigSnapshot(body)).toBe(true);
+    const top: Partial<Body> = body;
+    delete top.config_path;
+    delete top.domain_order;
+    for (const sectionBody of body.sections) {
+      const bareSection: Partial<SectionBody> = sectionBody;
+      delete bareSection.description;
+      for (const fieldBody of sectionBody.fields) {
+        const bareField: Partial<FieldBody> = fieldBody;
+        delete bareField.description;
+      }
+    }
+    // Premise: none of the four optional members is left anywhere in the body the read will get.
+    expect(JSON.stringify(body)).not.toMatch(/config_path|domain_order|description/);
+    stubFetch(() => jsonResponse(body));
+    await s().loadSnapshot();
+    expect(s().configRead.status).toBe('ready');
+    expect(s().loaded).toBe(true);
+  });
+
+  it('6.2-16 a 422 whose body is null is a rejection with an empty error list and the validation text', async () => {
+    const stale = { loc: ['memory', 'max_episodes'], msg: 'Must be at least 1', type: 'x' };
+    const fetchMock = stubFetch((_url, init) => (init?.method === 'POST' ? jsonResponse(null, 422) : jsonResponse(snapshot())));
+    await s().loadSnapshot();
+    s().setDraftField('memory.max_episodes', '0');
+    useSettingsStore.setState({ applyErrors: [stale] });
+    // Premise: an earlier refusal left an error, so an empty list is the answer's doing.
+    expect(s().applyErrors).toEqual([stale]);
+    await s().applyDraft();
+    // Premise: the save reached the router once and was answered.
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    expect(s().applyStatus).toBe('rejected');
+    expect(s().applyErrors).toEqual([]);
+    expect(s().applyMessage).toBe('Validation failed — see field errors below.');
+  });
+
+  it('6.2-17 a recovered read clears the message of the failed one', async () => {
+    stubFetch((_url, _init, call) => (call === 1 ? jsonResponse({ error: 'unavailable' }, 503) : jsonResponse(snapshot())));
+    await s().loadSnapshot();
+    // Premise: the failed read left its text.
+    expect(s().applyMessage).toBe('config GET failed: 503');
+    await s().retryConfigRead();
+    expect(s().configRead.status).toBe('ready');
+    expect(s().applyMessage).toBe('');
+  });
+
+  it('6.2-18 opening a known section after load clears the search', async () => {
+    stubFetch(() => jsonResponse(snapshot()));
+    await s().loadSnapshot();
+    useSettingsStore.setState({ search: 'xyz' });
+    // Premise: the snapshot is here, a search is set and another section is selected.
+    expect(s().loaded).toBe(true);
+    expect(s().search).toBe('xyz');
+    expect(s().selectedSectionId).toBe('system');
+    await s().openSettings('memory');
+    expect(s().selectedSectionId).toBe('memory');
+    expect(s().search).toBe('');
+  });
 });

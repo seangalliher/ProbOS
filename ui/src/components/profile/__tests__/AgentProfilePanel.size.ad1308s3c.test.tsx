@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetPresentation } from '../../../layout/presentationState';
 import type { Agent } from '../../../store/types';
+import { resetLessonsStoreForTests } from '../../../store/useLessonsStore';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
 import { AgentProfilePanel } from '../AgentProfilePanel';
 
@@ -39,6 +40,20 @@ vi.mock('../../../audio/speechInput', () => ({
 vi.mock('../ProfileChatTab', () => ({
   ProfileChatTab: () => <div data-testid="profile-chat-tab" />,
 }));
+
+// A call-through: the real onPresentationReset still subscribes, and each subscribe and each unsubscribe it hands out is counted.
+const resetListening = vi.hoisted(() => ({ subscribed: 0, unsubscribed: 0 }));
+vi.mock('../../../layout/presentationState', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../layout/presentationState')>();
+  return {
+    ...actual,
+    onPresentationReset: (listener: () => void): (() => void) => {
+      resetListening.subscribed += 1;
+      const off = actual.onPresentationReset(listener);
+      return () => { resetListening.unsubscribed += 1; off(); };
+    },
+  };
+});
 
 const HOST = 'agent-counselor';
 const PEER = 'agent-yeoman';
@@ -275,5 +290,31 @@ describe('AD-1308 S3c: the quarters keep their size under the versioned key', ()
     expect(dimensions(panel)).toEqual({ w: 420, h: 580 });
     expect(localStorage.getItem(VERSIONED)).toBe('{"w":420,"h":580}');
     expect(localStorage.getItem(LEGACY)).toBe('{"w":420,"h":580}');
+  });
+
+  it('the room stops listening for a presentation reset when it unmounts', () => {
+    // Answers the room's reads with a fresh real Response per call, from the same data the inherited stub serves.
+    const served = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const answer = await served(input);
+      return new Response(JSON.stringify(await answer.json()), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+    const subscribedBefore = resetListening.subscribed;
+    const unsubscribedBefore = resetListening.unsubscribed;
+
+    try {
+      mountQuarters();
+
+      // Premise: the room subscribed once and has not unsubscribed, so what follows is the unmount's doing.
+      expect(resetListening.subscribed).toBe(subscribedBefore + 1);
+      expect(resetListening.unsubscribed).toBe(unsubscribedBefore);
+
+      cleanup();
+
+      expect(resetListening.unsubscribed).toBe(unsubscribedBefore + 1);
+    } finally {
+      // The mount started a Lessons read; reset the Lessons data and invalidate pending reads.
+      resetLessonsStoreForTests();
+    }
   });
 });
