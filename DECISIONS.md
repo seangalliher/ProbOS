@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1034 -- the deep-link parser drops one trailing empty path segment (2026-12-13, #1992)
+
+- **The rule.** `parseDeepLink` drops the last segment of the path only when it is empty, once, after the query is split off and before the per-segment allow-list check. The rest is checked as before: no other empty segment is accepted, and a link with another empty segment is refused as before. The one reason that changes is `bad-query-pair`: a link that the base refused as `bad-path-segment`, whose path is valid once its last empty segment is dropped and whose query is malformed, now gets it.
+- **Why one, and why there.** Windows hands `probos://chat/` for `probos://chat` (the issue's observed log line), and an outside report says that browsers write a slash before `?`. Dropping more, or tolerating empty segments anywhere, would accept `probos://chat//x` and `probos:///`, which stay refused. The drop works on the split segments, not on the string, so `probos:///` keeps its `bad-path-segment` reason and every earlier check sees the input it saw before.
+- **Rejected.** Re-parsing with `new URL()` (changes what the filter accepts); loosening the segment pattern; normalising in the argv helpers (misses an entry path).
+
 ### BF-1052 -- the crew record's agency level comes from the live trust score, not from an agent rank (2026-12-12, #2135)
 
 - **The source.** `get_consolidated_profile` derives `agency_level` as `agency_from_rank(Rank.from_trust(score))` from the live trust score, the BF-263 pattern of the agent profile route, the runtime and the proactive loop. No agent carries a `rank` attribute. Rejected: the profile store's `rank` (a second source of truth that can be stale; the Captain's direction); a shared helper across the five sites (a refactor the bug does not need).
