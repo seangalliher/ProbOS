@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1055 -- the Ward Room sends no `mention` TaskEvent; the router's notice delivers an @mention (2026-12-13, #2116 F1)
+
+- **The rule.** D1 of `prompts/bf-1055-mention-task-event.md`; the Ward Room holds no dispatcher (D2, `WardRoomService.attach_callsign_registry`); the AD-453 mention link needs only the callsign registry (D3).
+- **Why.** AD-654d's event was meant to be processed beside the router's notice, but no agent of the repository's default catalog handles the `mention` intent (a skill installed at runtime could; the live catalog was not read), so it was dropped. Making it wake the agent would give a second turn in every routed thread, bypass the router's round, post and stop controls, and break AD-424 in `inform` threads.
+- **Rejected.** Waking the agent on `mention`; notifying @mentioned agents in `inform` threads (an AD-424 amendment, the Captain's call); keeping the event as observability with no consumer; a queue dedup by task-event id.
+
 ### BF-1054 -- the tray host loads every route as a hash on the runtime's root document (2026-12-13, #2138)
 
 - **The rule.** D1 of `prompts/bf-1054-tray-host-routes.md`, implemented by `hxiTargetForRoute` in `desktop/src/main/routeUrl.ts`; the reload rule is D2 there (`needsDocumentReload`), the early-link rule D3 (`deepLinkInbox.ts`).
