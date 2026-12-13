@@ -182,6 +182,17 @@ class AgentOnboardingService:
 
     async def wire_agent(self, agent: Any) -> None:
         """Connect an agent to the mesh infrastructure."""
+        # BF-1053 (#2116 N2): AgentSpawner.recycle marks the instance it builds (BaseAgent.is_replacement). The mark
+        # is read once and cleared here, first, so every wire consumes it: one that raises further down, or whose
+        # orientation block renders nothing or raises, leaves no mark. The pool re-wires the same live object
+        # after a failed recycle or stop, also a replacement kept after its own wire raised; its working memory is
+        # then its own, and it is no fresh replacement.
+        # getattr: agent is duck-typed here, and the identity check keeps a double's auto-created attribute from
+        # reading as a mark; it is cleared only when set, so no agent gains an attribute here.
+        _is_replacement = getattr(agent, "is_replacement", False) is True
+        if _is_replacement:
+            agent.is_replacement = False
+
         # Set callsign from registry (AD-397)
         callsign = self._callsign_registry.get_callsign(agent.agent_type)
         if callsign:
@@ -348,7 +359,15 @@ class AgentOnboardingService:
         # AD-567g: Cognitive re-localization — set orientation context after naming
         if is_crew and self._orientation_service and self._config.orientation.enabled:
             try:
-                _lifecycle = "cold_start" if not _existing_identity_callsign else "restart"
+                if not _existing_identity_callsign:
+                    _lifecycle = "cold_start"
+                elif _is_replacement:
+                    # BF-1053 (#2116 N2): AgentSpawner.recycle built this instance to replace its predecessor.
+                    # The certificate lookup cannot tell it from a restart (the slot id is the predecessor's), so the
+                    # mark, read and cleared above, does.
+                    _lifecycle = "recycle"
+                else:
+                    _lifecycle = "restart"
                 _depts: list[str] = []
                 if self._ontology:
                     _depts = [d.name for d in self._ontology.get_departments()]
@@ -376,9 +395,18 @@ class AgentOnboardingService:
                             _ctx = dataclasses.replace(_ctx, billet_title=_holder.title)
                 if not _existing_identity_callsign:
                     _rendered = self._orientation_service.render_cold_start_orientation(_ctx)
+                elif _lifecycle == "recycle":
+                    # BF-1053: a recycle is not a stasis, and the replacement's working memory is a new, empty one.
+                    _rendered = self._orientation_service.render_recycle_orientation(_ctx)
                 else:
                     _rendered = self._orientation_service.render_warm_boot_orientation(_ctx)
                 agent.set_orientation(_rendered, _ctx)
+                if _lifecycle == "recycle":
+                    logger.info(
+                        "BF-1053: %s (%s, id %s) replaced its predecessor mid-run and was oriented as a recycle, "
+                        "not as a stasis recovery",
+                        agent.callsign, agent.agent_type, agent.id,
+                    )
             except Exception:
                 logger.debug("AD-567g: Orientation failed for %s", agent.agent_type, exc_info=True)
 
@@ -494,7 +522,9 @@ class AgentOnboardingService:
                 )
 
         # AD-442: Announce new crew member on Ward Room
-        if is_crew and self._ward_room:
+        # BF-1053 (#2116 N2): only a new individual joins the crew. A crew agent whose identity was restored from a
+        # birth certificate (a recycle's replacement, a live agent the pool re-wires, a returning slot) is not one.
+        if is_crew and self._ward_room and not _existing_identity_callsign:
             try:
                 channels = await self._ward_room.list_channels()
                 all_hands = next((ch for ch in channels if ch.name == "All Hands"), None)
