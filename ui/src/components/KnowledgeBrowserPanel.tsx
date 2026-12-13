@@ -14,6 +14,8 @@ import EntryReader from './knowledge/EntryReader';
 import RecordsGraphView from './knowledge/RecordsGraphView';
 import TimelineView from './knowledge/TimelineView';
 import FilterRail from './knowledge/FilterRail';
+import KnowledgeSearchBox from './knowledge/KnowledgeSearchBox';
+import SearchResultsView from './knowledge/SearchResultsView';
 import BacklinksRail from './knowledge/BacklinksRail';
 import { knowledgeNarrowed } from './knowledge/knowledgeView';
 import { recordsRect } from './knowledge/recordsRect';
@@ -83,6 +85,10 @@ export default function KnowledgeBrowserPanel() {
     && resourceValues.some(state => ['disabled', 'unauthorized', 'unavailable', 'failed'].includes(state.status));
 
   const triggerRefresh = useCallback(() => { void refresh(); }, [refresh]);
+
+  // The Search field's ref is the panel's: the field takes it as `inputRef`, and the Authors group takes focus to it when a read
+  // that an author press started settles with no group to land on. Above the early return, like every hook here.
+  const searchFieldRef = useRef<HTMLInputElement>(null);
 
   // AD-1308 S3a (S3a-D1, S3a-D2): the one overlay lifecycle. Escape closes Ship's Records only from inside it; no window listener.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -195,10 +201,11 @@ export default function KnowledgeBrowserPanel() {
         display: 'grid', gridTemplateColumns, gap: 0,
       }}>
         <div style={{
-          borderRight: '1px solid rgba(240,176,96,0.10)', overflow: 'hidden',
+          borderRight: '1px solid rgba(240,176,96,0.10)', overflowY: 'auto', minHeight: 0,
           display: 'flex', flexDirection: 'column',
         }}>
-          <FilterRail />
+          <KnowledgeSearchBox inputRef={searchFieldRef} />
+          <FilterRail searchFieldRef={searchFieldRef} />
         </div>
         <div style={{ position: 'relative', minWidth: 0, overflow: 'hidden' }}>
           {loading && (
@@ -206,7 +213,9 @@ export default function KnowledgeBrowserPanel() {
               position: 'absolute', top: 6, right: 10, fontSize: 10, color: '#666680',
             }}>loading…</div>
           )}
-          {view === 'list' && <ResourceBoundary resource="browse" label="Browse"><EntryListView /></ResourceBoundary>}
+          {view === 'list' && (searchQuery !== null
+            ? <ResourceBoundary resource="search" label="Search results"><SearchResultsView /></ResourceBoundary>
+            : <ResourceBoundary resource="browse" label="Browse"><EntryListView /></ResourceBoundary>)}
           {view === 'reader' && (selectedPath
             ? <ResourceBoundary resource="document" label="Document" focusOnMount><EntryReader /></ResourceBoundary>
             : <EntryReader />)}

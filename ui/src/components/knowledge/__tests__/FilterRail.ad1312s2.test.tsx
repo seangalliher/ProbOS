@@ -1,14 +1,16 @@
 /**
- * AD-1312 S2 (M2a): the filter rail. The real FilterRail over the real store, with `fetch` stubbed through a route table (no
- * network). Each case asserts its premise (the lists a press empties were not empty, an answer is held, the group exists when
- * there are entries) before a focus or an absence means anything. The knowledge state is put back before and after every case,
- * and a read a case left held is aborted by the close.
+ * AD-1312 S2 (M2a, M2b): the filter rail and the search box. The real KnowledgeSearchBox and FilterRail over the real store, with
+ * `fetch` stubbed through a route table (no network). Each case asserts its premise (the lists a press empties were not empty, an
+ * answer is held, the group exists when there are entries, the pressed button left the page) before a focus or an absence means
+ * anything. The knowledge state is put back before and after every case, and a read a case left held is aborted by the close.
  */
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FilterRail from '../FilterRail';
+import KnowledgeSearchBox from '../KnowledgeSearchBox';
 import { useStore } from '../../../store/useStore';
 import { idleResource } from '../../../utils/resourceState';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../types';
@@ -17,6 +19,7 @@ import type { KnowledgeBrowserEntry, KnowledgeSearch } from '../types';
 type Answer = Response | Promise<Response>;
 type Deferred = { promise: Promise<Response>; resolve: (response: Response) => void };
 
+const W1 = "Whole words in a record's text, title, topic, tags, department or author. Up to 20 results, from private, department and ship records.";
 const W9 = 'Counted over all the notes the ship lists in this directory for these filters, whatever you searched for and however many rows the list shows. Press an author again to show everyone.';
 const W10 = {
   Author: 'A callsign, matched exactly: capitalisation counts.',
@@ -40,17 +43,23 @@ function deferredResponse(): Deferred {
 const entry = (path: string, author: string): KnowledgeBrowserEntry => ({ path, frontmatter: { author } });
 const browseBody = (documents: KnowledgeBrowserEntry[]) => ({ documents, count: documents.length, filters_applied: {} });
 const NOTES = [entry('notebooks/ezri/a.md', 'Ezri'), entry('notebooks/ezri/b.md', 'Ezri'), entry('notebooks/kira/c.md', 'Kira')];
+const EZRI_NOTES = NOTES.slice(0, 2);
+const KIRA_NOTES = NOTES.slice(2);
 
-// Each browse read takes the next prepared answer while any is left, then answers by its query string; graph and timeline answer empty.
+// Each browse read takes the next prepared answer while any is left, then answers by its query string; graph and timeline answer
+// empty and a search answers with no result. `requests` lists every URL asked, in order.
 const prepared: Array<() => Answer> = [];
+let requests: string[] = [];
 
 function stubRecords(): void {
   vi.spyOn(global, 'fetch').mockImplementation(async input => {
+    requests.push(String(input));
     const url = new URL(String(input), 'http://localhost');
     switch (url.pathname) {
       case '/api/records/browse': return (prepared.shift()?.()) ?? jsonResp(browseBody(url.search === '?directory=notebooks' ? NOTES : []));
       case '/api/records/graph': return jsonResp({ nodes: [], edges: [], generated_at: 1, node_count: 0, edge_count: 0 });
       case '/api/records/timeline': return jsonResp({ buckets: [], total: 0, bucket: 'day' });
+      case '/api/records/search': return jsonResp({ query: url.searchParams.get('q') ?? '', results: [], count: 0 });
       default: throw new Error(`Unexpected knowledge request: ${String(input)}`);
     }
   });
@@ -58,6 +67,7 @@ function stubRecords(): void {
 
 function reset(): void {
   prepared.length = 0;
+  requests = [];
   useStore.getState().closeKnowledgeBrowser();
   useStore.setState({
     knowledgeBrowserOpen: false,
@@ -75,14 +85,24 @@ function reset(): void {
   });
 }
 
-// The wrapper the contract describes (6.4): it renders the rail alone until a search box exists to share the Search field's ref.
+// The wrapper the contract describes (6.4): the panel creates the Search field's ref and hands it to the box and to the rail.
 function Rail() {
-  return <FilterRail />;
+  const searchFieldRef = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <KnowledgeSearchBox inputRef={searchFieldRef} />
+      <FilterRail searchFieldRef={searchFieldRef} />
+    </>
+  );
 }
 
 const state = () => useStore.getState();
 const authorsGroup = () => screen.queryByRole('group', { name: 'Authors' });
 const focus = (element: HTMLElement): void => { act(() => { element.focus(); }); };
+// "Focus has fallen": `null` after a focused element is removed with its ancestor in jsdom 29, `body` in a browser (overlay.ts:159-160).
+const fallen = (): boolean => document.activeElement === null || document.activeElement === document.body;
+const browseRequests = (): string[] => requests.filter(url => url.startsWith('/api/records/browse'));
+const searchRequests = (): string[] => requests.filter(url => url.startsWith('/api/records/search'));
 const setEntries = (entries: KnowledgeBrowserEntry[]): void => { act(() => { useStore.setState({ knowledgeBrowserEntries: entries }); }); };
 const setDirectory = (directory: string): void => {
   act(() => { useStore.setState({ knowledgeBrowserFilters: { ...DEFAULT_KNOWLEDGE_BROWSER_FILTERS, directory } }); });
@@ -245,6 +265,99 @@ describe('the filter rail (AD-1312 S2)', () => {
     expect(buttonNames(screen.getByRole('group', { name: 'Authors' }))).toEqual(['Ezri, 201 notes']);
   });
 
+  it('pressing an author sets the author filter and marks it pressed, and keeps focus on it across the reload; pressing it again clears the filter and keeps focus on it', async () => {
+    const user = userEvent.setup();
+    setDirectory('notebooks');
+    await openKnowledge();
+    render(<Rail />);
+    const searchField = screen.getByRole('searchbox', { name: 'Search' });
+    const group = () => screen.getByRole('group', { name: 'Authors' });
+    const authorButton = (name: string) => within(group()).getByRole('button', { name });
+
+    // Presses "Ezri, 2 notes" from the keyboard with the browse answer it starts held, and returns the hold. The premise of every
+    // focus assertion below is made here: the pressed button unmounted with the reload, so focus has fallen while the answer is held.
+    const pressEzriHeld = async (): Promise<Deferred> => {
+      const held = deferredResponse();
+      prepared.push(() => held.promise);
+      const before = browseRequests().length;
+      focus(authorButton('Ezri, 2 notes'));
+      await user.keyboard('{Enter}');
+      expect(browseRequests().slice(before)).toEqual(['/api/records/browse?author=Ezri&directory=notebooks']);
+      expect(authorsGroup()).toBeNull();
+      expect(state().knowledgeBrowserResources.browse.status).toBe('loading');
+      expect(fallen()).toBe(true);
+      return held;
+    };
+    // The unfiltered list again, as an adapter's change brings it (no press, so no memory).
+    const backToUnfiltered = async (): Promise<void> => {
+      prepared.push(() => jsonResp(browseBody(NOTES)));
+      act(() => { state().setKnowledgeBrowserFilters({ author: '' }); });
+      await waitFor(() => expect(buttonNames(group())).toEqual(['Ezri, 2 notes', 'Kira, 1 note']));
+    };
+
+    // First: Enter on the focused button. The unfiltered list holds notes by Ezri and Kira, and the pressed button is the one that lands focus.
+    expect(buttonNames(group())).toEqual(['Ezri, 2 notes', 'Kira, 1 note']);
+    expect(state().knowledgeBrowserFilters.author).toBe('');
+    const held = await pressEzriHeld();
+    expect(state().knowledgeBrowserFilters.author).toBe('Ezri');
+    await act(async () => { held.resolve(jsonResp(browseBody(EZRI_NOTES))); });
+    expect(authorButton('Ezri, 2 notes')).toHaveAttribute('aria-pressed', 'true');
+    expect(authorButton('Ezri, 2 notes')).toHaveFocus();
+
+    // Second: a pointer press on the pressed button clears the author, and focus is on it again once the unfiltered answer lands.
+    const heldClear = deferredResponse();
+    prepared.push(() => heldClear.promise);
+    await user.click(authorButton('Ezri, 2 notes'));
+    expect(state().knowledgeBrowserFilters.author).toBe('');
+    expect(authorsGroup()).toBeNull();
+    expect(state().knowledgeBrowserResources.browse.status).toBe('loading');
+    expect(fallen()).toBe(true);
+    await act(async () => { heldClear.resolve(jsonResp(browseBody(NOTES))); });
+    expect(authorButton('Ezri, 2 notes')).toHaveAttribute('aria-pressed', 'false');
+    expect(authorButton('Ezri, 2 notes')).toHaveFocus();
+
+    // Third: an answer that no longer lists the pressed author leaves focus on the group.
+    const heldKiraOnly = await pressEzriHeld();
+    await act(async () => { heldKiraOnly.resolve(jsonResp(browseBody(KIRA_NOTES))); });
+    expect(buttonNames(group())).toEqual(['Kira, 1 note']);
+    expect(group()).toHaveFocus();
+
+    // Fourth: focus moved to the Department field while the answer is held stays there, for an answer that lists the author and for a 503.
+    // The group's container held focus and left with the group (the adapter's change presses nothing), and nothing takes focus back.
+    await backToUnfiltered();
+    expect(fallen()).toBe(true);
+    const department = screen.getByLabelText('Department');
+    const heldListed = await pressEzriHeld();
+    focus(department);
+    await act(async () => { heldListed.resolve(jsonResp(browseBody(EZRI_NOTES))); });
+    expect(authorButton('Ezri, 2 notes')).toHaveAttribute('aria-pressed', 'true');
+    expect(department).toHaveFocus();
+    await backToUnfiltered();
+    const heldFailed = await pressEzriHeld();
+    focus(department);
+    await act(async () => { heldFailed.resolve(jsonResp({ error: 'down' }, 503)); });
+    expect(state().knowledgeBrowserResources.browse.status).toBe('unavailable');
+    expect(authorsGroup()).toBeNull();
+    expect(department).toHaveFocus();
+
+    // Fifth: a read that settles with no group (a 503, an empty answer) leaves focus on the Search field and forgets the press. With
+    // the field blurred, a later read that brings the group back finds no memory and leaves focus fallen.
+    const noGroupAnswers = [() => jsonResp({ error: 'down' }, 503), () => jsonResp({ documents: [], count: 0, filters_applied: {} })];
+    for (const answer of noGroupAnswers) {
+      await backToUnfiltered();
+      const heldNoGroup = await pressEzriHeld();
+      await act(async () => { heldNoGroup.resolve(answer()); });
+      expect(authorsGroup()).toBeNull();
+      expect(searchField).toHaveFocus();
+      act(() => { searchField.blur(); });
+      expect(fallen()).toBe(true);
+      prepared.push(() => jsonResp(browseBody(EZRI_NOTES)));
+      await act(async () => { await state().refreshKnowledgeBrowser(); });
+      expect(buttonNames(group())).toEqual(['Ezri, 2 notes']);
+      expect(fallen()).toBe(true);
+    }
+  });
+
   it('the Authors group renders nothing while there are no entries (browse loading, failed or empty) and never says "No authors"', async () => {
     const held = deferredResponse();
     prepared.push(() => held.promise, () => jsonResp(browseBody([])), () => jsonResp(browseBody(NOTES)));
@@ -275,6 +388,57 @@ describe('the filter rail (AD-1312 S2)', () => {
     expect(browse().status).toBe('ready');
     expect(screen.getByRole('group', { name: 'Authors' })).toBeInTheDocument();
     expect(screen.queryByText(/no authors/i)).toBeNull();
+  });
+
+  it('the search box: its field is named "Search" and described by W1; typing asks nothing; Enter in the field and the Search button each commit the query and leave focus on the element pressed (4.3, table row 4); the Clear search button exists only while a search is committed, clears it and puts focus back on the field', async () => {
+    const user = userEvent.setup();
+    await openKnowledge();
+    render(<Rail />);
+    const field = screen.getByRole('searchbox', { name: 'Search' });
+    const clearButton = () => screen.queryByRole('button', { name: 'Clear search' });
+    expect(field).toBe(screen.getByTestId('knowledge-search-input'));
+    expect(field).toHaveAccessibleDescription(W1);
+    expect(screen.getByRole('search')).toBe(screen.getByTestId('knowledge-search-form'));
+    expect(clearButton()).toBeNull();
+
+    // Typing sets the draft and asks nothing: the draft holds the text (the keystrokes arrived) and the request log has recorded
+    // the reads that opening Knowledge made (it would have recorded a search).
+    await user.click(field);
+    await user.keyboard('reactor');
+    expect(state().knowledgeBrowserQuery).toBe('reactor');
+    expect(field).toHaveValue('reactor');
+    expect(browseRequests()).not.toEqual([]);
+    expect(searchRequests()).toEqual([]);
+    expect(state().knowledgeBrowserSearchQuery).toBeNull();
+    expect(clearButton()).toBeNull();
+
+    // Enter in the field commits the query, and the field keeps focus.
+    await user.keyboard('{Enter}');
+    expect(searchRequests()).toEqual(['/api/records/search?q=reactor&scope=ship&directory=']);
+    expect(state().knowledgeBrowserSearchQuery).toBe('reactor');
+    expect(field).toHaveFocus();
+
+    // The Search button commits the draft too, and keeps focus.
+    await user.clear(field);
+    await user.type(field, 'drift');
+    expect(searchRequests()).toHaveLength(1);
+    const submit = screen.getByRole('button', { name: 'Search' });
+    focus(submit);
+    await user.keyboard('{Enter}');
+    expect(searchRequests()).toEqual(['/api/records/search?q=reactor&scope=ship&directory=', '/api/records/search?q=drift&scope=ship&directory=']);
+    expect(state().knowledgeBrowserSearchQuery).toBe('drift');
+    expect(submit).toHaveFocus();
+
+    // Clear search: the button that was pressed has left the page and focus is on the field; the search and the draft are gone.
+    const clear = screen.getByRole('button', { name: 'Clear search' });
+    focus(clear);
+    await user.keyboard('{Enter}');
+    expect(clear.isConnected).toBe(false);
+    expect(clearButton()).toBeNull();
+    expect(state().knowledgeBrowserSearchQuery).toBeNull();
+    expect(state().knowledgeBrowserQuery).toBe('');
+    expect(searchRequests()).toHaveLength(2);
+    expect(field).toHaveFocus();
   });
 
   it('the rail keeps its test ids: knowledge-filter-rail, filter-author, filter-department, filter-tags, filter-since, filter-until, filter-dir-<each of the six directories> and filter-class-<each of the four classifications>', () => {

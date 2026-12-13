@@ -1,9 +1,9 @@
 /**
- * AD-1312 S2 (M2a): the Knowledge panel's boundary, view tabs and list rows. The real KnowledgeBrowserPanel over the real store;
- * the graph view (react-force-graph-3d) is mocked as Ad562KnowledgeBrowserPanel.test.tsx mocks it, and `fetch` answers through a
- * route table keyed by pathname, as that file's does, with the search route added. Each focus case asserts its premise (the
- * pressed element left the page, an answer is held, the tab was pressed while the Document boundary mounted) before it asserts
- * where focus ends. The store is put back before and after every case, and a read a case left held is aborted by the close.
+ * AD-1312 S2 (M2a, M2b): the Knowledge panel's boundary, view tabs, list rows and search. The real KnowledgeBrowserPanel over the
+ * real store; the graph view (react-force-graph-3d) is mocked as Ad562KnowledgeBrowserPanel.test.tsx mocks it, and `fetch`
+ * answers through a route table keyed by pathname, as that file's does, with the search route added. Each focus case asserts its
+ * premise (the pressed element left the page, an answer is held, the tab was pressed while the Document boundary mounted) before
+ * it asserts where focus ends. The store is put back before and after every case, and a read a case left held is aborted by the close.
  */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,11 +19,14 @@ import KnowledgeBrowserPanel from '../components/KnowledgeBrowserPanel';
 import { useStore } from '../store/useStore';
 import type { KnowledgeResource } from '../store/useStore';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
-import type { KnowledgeBrowserEntry } from '../components/knowledge/types';
+import type { KnowledgeBrowserEntry, KnowledgeSearchResult } from '../components/knowledge/types';
 
 type Answer = Response | Promise<Response>;
 type Deferred = { promise: Promise<Response>; resolve: (response: Response) => void };
+type User = ReturnType<typeof userEvent.setup>;
 
+const W4 = 'Author, department, classification, tags and dates narrow these results after the search; they do not change which records the search finds.';
+const CAP = 'This is the most the search returns, so there may be more.';
 const W7 = 'Filters and search do not change the Graph or the Timeline.';
 const DISABLED = { error: 'off', availability: { state: 'disabled', code: 'knowledge_disabled', message: 'Disabled by configuration', retryable: false } };
 
@@ -37,9 +40,18 @@ function deferredResponse(): Deferred {
 
 const note = (path: string, frontmatter: KnowledgeBrowserEntry['frontmatter'] = {}): KnowledgeBrowserEntry => ({ path, frontmatter });
 
+// A search result: 15 characters of snippet, which is the whole body unless a case says otherwise.
+const hit = (path: string, author: string, extra: Partial<KnowledgeSearchResult> = {}): KnowledgeSearchResult => ({
+  path, frontmatter: { author, classification: 'private', created: '2026-12-10T10:00:00+00:00' }, score: 0.5, snippet: 'a short snippet', content_chars: 15, ...extra,
+});
+const searchBody = (query: string, results: KnowledgeSearchResult[]) => ({ query, results, count: results.length });
+const EZRI = hit('notebooks/ezri/a.md', 'Ezri');
+const KIRA = hit('notebooks/kira/c.md', 'Kira');
+
 // The list the browse route returns, and the answers a case puts in place of a route's default (a held promise, a status).
 let browseList: KnowledgeBrowserEntry[] = [];
 let overrides: Partial<Record<KnowledgeResource, () => Answer | undefined>> = {};
+let requests: string[] = [];
 
 function routeResource(url: URL): KnowledgeResource {
   const pathname = url.pathname;
@@ -66,6 +78,7 @@ function defaultBody(resource: KnowledgeResource, url: URL): unknown {
 
 function stubRecords(): void {
   vi.spyOn(global, 'fetch').mockImplementation(async input => {
+    requests.push(String(input));
     const url = new URL(String(input), 'http://localhost');
     const resource = routeResource(url);
     return (await overrides[resource]?.()) ?? jsonResp(defaultBody(resource, url));
@@ -75,6 +88,7 @@ function stubRecords(): void {
 function reset(): void {
   browseList = [];
   overrides = {};
+  requests = [];
   useStore.getState().closeKnowledgeBrowser();
   useStore.setState({
     knowledgeBrowserOpen: false,
@@ -97,6 +111,16 @@ const focus = (element: HTMLElement): void => { act(() => { element.focus(); });
 const tab = (view: string): HTMLElement => screen.getByTestId(`knowledge-tab-${view}`);
 const viewNote = (): HTMLElement | null => screen.queryByTestId('knowledge-view-note');
 const rowIds = (): Array<string | null> => screen.queryAllByTestId(/^knowledge-list-row-/).map(row => row.getAttribute('data-testid'));
+const searchRows = (): HTMLElement[] => screen.queryAllByTestId(/^knowledge-search-row-/);
+const searchRequests = (): string[] => requests.filter(url => url.startsWith('/api/records/search'));
+const searchStatus = () => state().knowledgeBrowserResources.search.status;
+
+// Types the text into the Search field (replacing the draft) and presses Enter in it.
+async function runSearch(user: User, text: string): Promise<void> {
+  const field = screen.getByRole('searchbox', { name: 'Search' });
+  await user.clear(field);
+  await user.type(field, `${text}{Enter}`);
+}
 
 async function openPanel(): Promise<void> {
   stubRecords();
@@ -107,7 +131,183 @@ async function openPanel(): Promise<void> {
 beforeEach(() => { vi.restoreAllMocks(); reset(); });
 afterEach(() => { cleanup(); reset(); vi.restoreAllMocks(); });
 
-describe('the Knowledge panel boundary, tabs and rows (AD-1312 S2)', () => {
+describe('the Knowledge panel boundary, tabs, rows and search (AD-1312 S2)', () => {
+  it('a search result row shows its path, "@author", the created date, "score 0.82" and the snippet; a snippet cut at 200 of 1,251 characters ends "… (200 of 1,251 characters)", and a snippet that is the whole body has no ellipsis and no notice', async () => {
+    const user = userEvent.setup();
+    const cutSnippet = 'The array drifts. '.repeat(12).slice(0, 200);
+    const wholeSnippet = 'The patrol notes the drift.';
+    overrides.search = () => jsonResp(searchBody('drift', [
+      hit('notebooks/ezri/sensor-drift.md', 'Ezri', { score: 0.82, snippet: cutSnippet, content_chars: 1251 }),
+      hit('notebooks/kira/patrol-drift.md', 'Kira', { score: 0.5, snippet: wholeSnippet, content_chars: wholeSnippet.length }),
+    ]));
+    await openPanel();
+    await runSearch(user, 'drift');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    const cutRow = screen.getByTestId('knowledge-search-row-notebooks/ezri/sensor-drift.md');
+    const wholeRow = screen.getByTestId('knowledge-search-row-notebooks/kira/patrol-drift.md');
+
+    // Premise: the first snippet is 200 characters of a longer body and the second is the whole body.
+    expect(cutSnippet).toHaveLength(200);
+    expect(wholeSnippet.length).toBeLessThan(200);
+    expect(state().knowledgeBrowserResources.search.data).toMatchObject({ results: [{ content_chars: 1251 }, { content_chars: wholeSnippet.length }] });
+
+    expect(cutRow.tagName).toBe('BUTTON');
+    for (const part of ['notebooks/ezri/sensor-drift.md', '@Ezri', '2026-12-10', 'score 0.82', 'private']) expect(cutRow).toHaveTextContent(part);
+    expect(cutRow.textContent?.endsWith(`${cutSnippet}… (200 of 1,251 characters)`)).toBe(true);
+    expect(wholeRow.textContent?.endsWith(`score 0.50${wholeSnippet}`)).toBe(true);
+    expect(wholeRow.textContent).not.toContain('…');
+    expect(wholeRow.textContent).not.toContain('characters');
+  });
+
+  it('the count line reads "2 results for “reactor”." unnarrowed; "1 of 2 results shown for “reactor”." with the W4 sentence once Author is set; a directory-only filter adds no narrowing sentence; twenty results add the cap sentence', async () => {
+    const user = userEvent.setup();
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI, KIRA]));
+    await openPanel();
+    const count = () => screen.getByTestId('knowledge-search-count').textContent;
+    const narrowing = () => screen.queryByTestId('knowledge-search-narrowing');
+
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    expect(count()).toBe('2 results for “reactor”.');
+    expect(narrowing()).toBeNull();
+    expect(screen.queryByTestId('knowledge-search-cap')).toBeNull();
+
+    // Author set: the count says how many of the returned results show, and the sentence says the filter works after the search.
+    const author = screen.getByLabelText('Author');
+    await user.type(author, 'Ezri');
+    expect(state().knowledgeBrowserFilters.author).toBe('Ezri');
+    expect(count()).toBe('1 of 2 results shown for “reactor”.');
+    expect(narrowing()?.textContent).toBe(W4);
+    expect(searchRows()).toHaveLength(1);
+    expect(searchRequests()).toHaveLength(1);
+    await user.clear(author);
+    expect(count()).toBe('2 results for “reactor”.');
+    expect(narrowing()).toBeNull();
+
+    // A directory alone narrows nothing the search returned: both results are in it, and there is no sentence. The search is asked
+    // again for the new directory, so the premise is that this second request is the one whose answer is on screen.
+    await user.click(screen.getByTestId('filter-dir-notebooks'));
+    expect(state().knowledgeBrowserFilters.directory).toBe('notebooks');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    expect(searchRequests()).toEqual(['/api/records/search?q=reactor&scope=ship&directory=', '/api/records/search?q=reactor&scope=ship&directory=notebooks']);
+    expect(count()).toBe('2 results for “reactor”.');
+    expect(narrowing()).toBeNull();
+
+    // Twenty results: the cap sentence, which the two above did not have.
+    const twenty = Array.from({ length: 20 }, (_, index) => hit(`notebooks/ezri/n${index}.md`, 'Ezri'));
+    overrides.search = () => jsonResp(searchBody('wide', twenty));
+    await runSearch(user, 'wide');
+    await waitFor(() => expect(count()).toBe('20 results for “wide”.'));
+    expect(screen.getByTestId('knowledge-search-cap').textContent).toBe(CAP);
+    expect(narrowing()).toBeNull();
+  });
+
+  it('an answered search with no results says "No records matched “reactor”."; a 503 search says "Search results: Unavailable. Retry the request." with "Retry Search results" and never the empty sentence; Retry asks again and a recovered answer replaces the status; the Retry press (Enter, with the retried answer held) leaves focus on the region named "Search results resource", while the answer is held and after it lands (4.3, table row 8)', async () => {
+    const user = userEvent.setup();
+    await openPanel();
+
+    // An answered search with no results: the empty sentence, and no status (the boundary never hands "empty" to the status view).
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('empty'));
+    expect(screen.getByTestId('knowledge-search-empty').textContent).toBe('No records matched “reactor”.');
+    expect(screen.queryByRole('status', { name: 'Search results status' })).toBeNull();
+
+    // A 503 for another query is its own status with Retry, and never the empty sentence.
+    const held = deferredResponse();
+    const answers = [() => jsonResp({ error: 'down' }, 503), () => held.promise];
+    overrides.search = () => answers.shift()?.();
+    await runSearch(user, 'drift');
+    await waitFor(() => expect(searchStatus()).toBe('unavailable'));
+    expect(screen.getByRole('status', { name: 'Search results status' }).textContent).toBe('Search results: Unavailable. Retry the request.');
+    expect(screen.queryByText(/No records matched/)).toBeNull();
+    expect(screen.queryByTestId('knowledge-search-empty')).toBeNull();
+    const retry = screen.getByRole('button', { name: 'Retry Search results' });
+
+    // The Retry press: the retried answer is held and the button has left the page, so the focus below is the handler's doing.
+    focus(retry);
+    expect(retry).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(retry.isConnected).toBe(false);
+    expect(searchRequests()).toHaveLength(3);
+    expect(searchStatus()).toBe('loading');
+    expect(screen.getByRole('status', { name: 'Search results status' }).textContent).toBe('Search results: Loading.');
+    const region = screen.getByRole('region', { name: 'Search results resource' });
+    expect(region).toHaveFocus();
+
+    await act(async () => { held.resolve(jsonResp(searchBody('drift', [EZRI]))); });
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    expect(screen.getByTestId('knowledge-search-count').textContent).toBe('1 result for “drift”.');
+    expect(screen.queryByRole('status', { name: 'Search results status' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Search results resource' })).toBe(region);
+    expect(region).toHaveFocus();
+  });
+
+  it('results the filters remove all say "None of the 2 results match the filters." and not "No records matched"; the count line reads "0 of 2 results shown for “reactor”."', async () => {
+    const user = userEvent.setup();
+    overrides.search = () => jsonResp(searchBody('reactor', [EZRI, KIRA]));
+    await openPanel();
+    await runSearch(user, 'reactor');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+
+    // Premise: both results are on screen before the filter, so the empty list below is the filter's doing.
+    expect(searchRows()).toHaveLength(2);
+    expect(screen.queryByTestId('knowledge-search-filtered-out')).toBeNull();
+    await user.type(screen.getByLabelText('Author'), 'Nobody');
+    expect(state().knowledgeBrowserFilters.author).toBe('Nobody');
+    expect(searchRows()).toHaveLength(0);
+    expect(screen.getByTestId('knowledge-search-filtered-out').textContent).toBe('None of the 2 results match the filters.');
+    expect(screen.getByTestId('knowledge-search-count').textContent).toBe('0 of 2 results shown for “reactor”.');
+    expect(screen.queryByText(/No records matched/)).toBeNull();
+    expect(screen.queryByTestId('knowledge-search-empty')).toBeNull();
+  });
+
+  it('selecting a result (Enter on the focused row) opens the reader on its path and moves focus to the region named "Document resource" (the row unmounted with the list: 4.3, table row 6); the selection survives the List, Reader, Graph and Timeline views (knowledgeBrowserSelectedPath unchanged); on the List the selected result row and the selected list row carry aria-current="true" and no other row does', async () => {
+    const user = userEvent.setup();
+    browseList = [note(EZRI.path), note(KIRA.path)];
+    overrides.search = () => jsonResp(searchBody('drift', [EZRI, KIRA]));
+    const held = deferredResponse();
+    overrides.document = () => held.promise;
+    await openPanel();
+    await runSearch(user, 'drift');
+    await waitFor(() => expect(searchStatus()).toBe('ready'));
+    const row = screen.getByTestId(`knowledge-search-row-${EZRI.path}`);
+    expect(row.tagName).toBe('BUTTON');
+    focus(row);
+    expect(row).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(state().knowledgeBrowserSelectedPath).toBe(EZRI.path);
+    expect(state().knowledgeBrowserView).toBe('reader');
+
+    // Premise: the results and their focused row are gone and the document read is still held, so the focus below is the boundary's doing.
+    expect(row.isConnected).toBe(false);
+    expect(screen.getByRole('status', { name: 'Document status' }).textContent).toBe('Document: Loading.');
+    const region = screen.getByRole('region', { name: 'Document resource' });
+    expect(region).toHaveFocus();
+    await act(async () => { held.resolve(jsonResp({ path: EZRI.path, frontmatter: {}, content: 'Body of the first' })); });
+    expect(await screen.findByText('Body of the first')).toBeInTheDocument();
+    expect(region).toHaveFocus();
+
+    // The selection is the same in every view.
+    for (const view of ['graph', 'timeline', 'reader', 'list']) {
+      await user.click(tab(view));
+      expect(state().knowledgeBrowserView).toBe(view);
+      expect(state().knowledgeBrowserSelectedPath).toBe(EZRI.path);
+    }
+
+    // On the List with the search committed, only the selected result's row is marked; with the search cleared, only the selected list row.
+    const marked = (): Array<string | null> => screen.getAllByTestId(/^knowledge-(search|list)-row-/)
+      .filter(candidate => candidate.hasAttribute('aria-current')).map(candidate => candidate.getAttribute('data-testid'));
+    expect(searchRows()).toHaveLength(2);
+    expect(marked()).toEqual([`knowledge-search-row-${EZRI.path}`]);
+    expect(screen.getByTestId(`knowledge-search-row-${EZRI.path}`)).toHaveAttribute('aria-current', 'true');
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(state().knowledgeBrowserSearchQuery).toBeNull();
+    expect(rowIds()).toEqual([`knowledge-list-row-${EZRI.path}`, `knowledge-list-row-${KIRA.path}`]);
+    expect(marked()).toEqual([`knowledge-list-row-${EZRI.path}`]);
+    expect(screen.getByTestId(`knowledge-list-row-${EZRI.path}`)).toHaveAttribute('aria-current', 'true');
+    expect(state().knowledgeBrowserSelectedPath).toBe(EZRI.path);
+  });
+
   it(`the view note: in Graph and Timeline, with a filter set or a search committed, "Filters and search do not change the Graph or the Timeline." is shown, also while the read is disabled (it sits above the status, outside the boundary); it is absent in List and Reader and when nothing is set; the Graph's empty copy is "No graph data." and never mentions filters`, async () => {
     const user = userEvent.setup();
     overrides.graph = () => jsonResp(DISABLED, 503);
