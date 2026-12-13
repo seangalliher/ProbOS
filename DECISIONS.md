@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1057 -- the Ward Room reads an @mention against the callsign registry (2026-12-13, #2142 slice 1)
+
+- **The rule.** D1 of `prompts/bf-1057-registry-aware-mention-matcher.md` (the registry's callsigns first, longest first, ignoring case, bounded by a non-word character or the end; else `@word`); no vocabulary reads as before (D2); the vocabulary is every callsign the registry maps, read at each creation (D3); the Ward Room's one registry binding reaches the thread manager and the message store (D4).
+- **Why.** Only the roster knows where a name such as `O'Brien` or `Number One` ends; every reader of the payload already resolves whole callsigns case-insensitively, so the producer was the gap.
+- **Rejected.** A wider character class (`@Tucker's` would name `Tucker's`; a space cannot be bounded); a matcher method on `CallsignRegistry` (`crew_profile.py` would import the Ward Room package, or copy the grammar); an id token written at compose time (a new protocol).
+
 ### BF-1056 -- a thread creation that carries a cap is capped at its creation (2026-12-13, #2116 F2)
 
 - **The rule.** D1 of `prompts/bf-1056-thread-creation-responder-cap.md`; the router's order and the @mention grammar are unchanged (D2); a thread created with 0 stays uncapped and `default_discuss_responder_cap` stays unread (D3).
