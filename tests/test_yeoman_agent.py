@@ -56,6 +56,24 @@ class _FakeIntentBus:
 class _FakeRuntime:
     def __init__(self) -> None:
         self.intent_bus = _FakeIntentBus()
+        # BF-1059: the digest goes to the Captain's notification queue.
+        self.notifications: list[dict[str, Any]] = []
+
+    def notify(
+        self,
+        agent_id: str,
+        title: str,
+        detail: str = "",
+        notification_type: str = "info",
+        action_url: str = "",
+    ) -> None:
+        self.notifications.append({
+            "agent_id": agent_id,
+            "title": title,
+            "detail": detail,
+            "notification_type": notification_type,
+            "action_url": action_url,
+        })
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +104,6 @@ def _make_yeo(runtime: _FakeRuntime | None = None) -> YeomanAgent:
     agent._scan_buffer = []
     agent._buffer_lock = asyncio.Lock()
     agent._flush_task = None
-    agent._pending_dispatch_tasks = set()
     YeomanAgent._live_instance_count += 1
     return agent
 
@@ -253,7 +270,7 @@ class TestProactiveSubscription:
 
 class TestDigestAggregation:
     @pytest.mark.asyncio
-    async def test_multiple_scans_collapse_into_single_dm(self) -> None:
+    async def test_multiple_scans_collapse_into_single_notification(self) -> None:
         runtime = _FakeRuntime()
         yeo = _make_yeo(runtime=runtime)
         await yeo.initialize(
@@ -269,17 +286,17 @@ class TestDigestAggregation:
         if yeo._flush_task:
             await yeo._flush_task
 
-        # All three scans MUST collapse into a single Captain DM digest.
-        assert len(runtime.intent_bus.broadcasts) == 1
-        dm = runtime.intent_bus.broadcasts[0]
-        assert dm.intent == "direct_message"
-        assert dm.params["from"] == "yeoman"
-        assert dm.params["to"] == "captain"
-        assert dm.params["kind"] == "yeoman_digest"
-        digest = dm.params["digest"]
-        assert digest["scan_count"] == 3
+        # BF-1059: all three scans collapse into ONE Captain notification, and
+        # nothing is broadcast on the intent bus.
+        assert runtime.intent_bus.broadcasts == []
+        assert len(runtime.notifications) == 1
+        note = runtime.notifications[0]
+        assert note["agent_id"] == "yeoman-001"
+        assert note["title"] == "Yeo digest: 3 scan(s)"
+        assert note["notification_type"] == "info"
+        assert "3 scan(s) in window." in note["detail"]
         # Order preserved, no duplicates.
-        assert digest["scan_types"] == ["inbox", "calendar", "teams"]
+        assert "Active: inbox, calendar, teams" in note["detail"]
 
     @pytest.mark.asyncio
     async def test_flush_now_empties_buffer(self) -> None:
@@ -293,10 +310,9 @@ class TestDigestAggregation:
         digest = await yeo.flush_now()
         assert digest is not None
         assert yeo._scan_buffer == []
-        # flush_now sometimes uses create_task for the dispatch — drain it.
-        for task in list(yeo._pending_dispatch_tasks):
-            await task
-        assert len(runtime.intent_bus.broadcasts) == 1
+        # BF-1059: the notification is queued before flush_now returns.
+        assert len(runtime.notifications) == 1
+        assert runtime.intent_bus.broadcasts == []
 
     @pytest.mark.asyncio
     async def test_flush_now_no_op_when_buffer_empty(self) -> None:
@@ -305,6 +321,7 @@ class TestDigestAggregation:
         result = await yeo.flush_now()
         assert result is None
         assert runtime.intent_bus.broadcasts == []
+        assert runtime.notifications == []
 
 
 # ---------------------------------------------------------------------------
@@ -347,9 +364,10 @@ class TestQuietHours:
         # Buffered ...
         assert len(yeo._scan_buffer) == 1
         assert yeo._scan_buffer[0]["queued"] is True
-        # ... but no flush task scheduled, so no Captain DM emitted.
+        # ... but no flush task scheduled, so no Captain notification queued.
         assert yeo._flush_task is None
         assert runtime.intent_bus.broadcasts == []
+        assert runtime.notifications == []
 
 
 # ---------------------------------------------------------------------------

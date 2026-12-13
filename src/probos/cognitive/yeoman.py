@@ -12,8 +12,10 @@ hot-reload).
 
 Proactive-scan results emitted by ``ProactiveScanAgent`` (probos.proactive)
 are aggregated into a single Captain digest within
-``yeoman_digest_window_seconds`` so the Bridge isn't flooded one DM per
-finding. Quiet-hours and out-of-work-hours scans are queued and skipped
+``yeoman_digest_window_seconds`` so the Bridge isn't flooded one entry per
+finding. The digest is one entry in the Captain's notification queue
+(AD-323, ``runtime.notify``; BF-1059); nothing is broadcast on the intent
+bus. Quiet-hours and out-of-work-hours scans are queued and skipped
 per the existing ``DutySchedule`` policy.
 """
 
@@ -176,24 +178,23 @@ class YeomanAgent(CognitiveAgent):
         self._scan_buffer: list[dict[str, Any]] = []
         self._buffer_lock = asyncio.Lock()
         self._flush_task: asyncio.Task[None] | None = None
-        # Outbound DM dispatch tasks — kept to avoid fire-and-forget.
-        self._pending_dispatch_tasks: set[asyncio.Task[None]] = set()
 
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
     async def stop(self) -> None:
-        """Cancel flush task + dispatch tasks before the agent unwires."""
+        """Cancel the digest flush task before the agent unwires.
+
+        BF-1059: the digest is queued synchronously (``runtime.notify``), so
+        no outbound dispatch task is left to cancel.
+        """
         if self._flush_task is not None and not self._flush_task.done():
             self._flush_task.cancel()
             try:
                 await self._flush_task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
-        for task in list(self._pending_dispatch_tasks):
-            if not task.done():
-                task.cancel()
         await super().stop()
         self._release_singleton_slot()
 
@@ -420,7 +421,7 @@ class YeomanAgent(CognitiveAgent):
         )
 
     async def _flush_after_window(self) -> None:
-        """Wait the digest window, then emit a single Captain DM."""
+        """Wait the digest window, then queue one Captain notification."""
         try:
             if self._digest_window_seconds > 0:
                 await asyncio.sleep(self._digest_window_seconds)
@@ -428,9 +429,12 @@ class YeomanAgent(CognitiveAgent):
         except asyncio.CancelledError:
             raise
         except Exception:
+            # BF-1059: _emit_digest handles its own delivery failure, so only a
+            # fault in the lock or in _build_digest reaches here; flush_now has
+            # drained the buffer before building, so those scans are not retried.
             logger.warning(
-                "AD-766: YeomanAgent digest flush failed; buffer retained "
-                "for the next scan-triggered flush",
+                "AD-766: YeomanAgent digest flush failed; scans already drained "
+                "for this digest are dropped",
                 exc_info=True,
             )
 
@@ -443,7 +447,7 @@ class YeomanAgent(CognitiveAgent):
             self._scan_buffer.clear()
 
         digest = self._build_digest(entries)
-        await self._emit_digest(digest)
+        self._emit_digest(digest)
         return digest
 
     def _build_digest(self, entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -472,63 +476,52 @@ class YeomanAgent(CognitiveAgent):
             "queued_count": queued_count,
         }
 
-    async def _emit_digest(self, digest: dict[str, Any]) -> None:
-        """Broadcast a single Captain direct_message with the digest payload."""
+    def _emit_digest(self, digest: dict[str, Any]) -> None:
+        """Queue the digest as one Captain notification (BF-1059; AD-323).
+
+        Delivered through the public ``runtime.notify``, the queue the HXI
+        notification panel reads (the Scout's digest uses the same queue).
+        Nothing is broadcast: the AD-766 ``direct_message`` intent's ``to`` key
+        was read by no one, and a broadcast reaches crew subscribers, not the
+        Captain.
+
+        Log-and-degrade: a failure to queue is logged with its traceback and the
+        digest is dropped. ``flush_now`` drained the buffer before this call, so
+        the scans are not re-buffered; the next window's digest carries new
+        scans only. The INFO line carries counts only, never scan content.
+        """
+        scan_count = digest.get("scan_count", 0)
         runtime = self._runtime
-        if runtime is None or not hasattr(runtime, "intent_bus"):
+        if runtime is None:
             logger.warning(
-                "AD-766: YeomanAgent has no intent_bus to emit digest; "
+                "AD-766: YeomanAgent has no runtime to deliver the digest; "
                 "scan_count=%d dropped",
-                digest.get("scan_count", 0),
+                scan_count,
             )
             return
-        dm = IntentMessage(
-            intent="direct_message",
-            params={
-                "text": _render_digest_text(digest),
-                "from": "yeoman",
-                "to": "captain",
-                "kind": "yeoman_digest",
-                "digest": digest,
-            },
-        )
         try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            await runtime.intent_bus.broadcast(dm)
-            return
-        task = loop.create_task(
-            runtime.intent_bus.broadcast(dm),
-            name=f"yeoman-digest-emit-{self.id[:8]}",
-        )
-        self._pending_dispatch_tasks.add(task)
-        task.add_done_callback(self._pending_dispatch_tasks.discard)
-        task.add_done_callback(self._report_digest_task_failure)
-
-    def _report_digest_task_failure(self, task: asyncio.Task) -> None:
-        """AD-1276: retrieve the digest broadcast's exception rather than lose it.
-
-        ``discard`` was the only done-callback, so nothing ever called
-        ``task.exception()`` and ANY failure of this broadcast vanished --
-        surfacing at best as an "exception was never retrieved" warning at
-        garbage-collection time, detached from the code that caused it.
-
-        Not the cause #1253 states. A policy denial is NOT one of these
-        exceptions: ``broadcast``'s default denial shape is ``[]``, and this
-        call does not opt into ``raise_on_denial``. The real defect is broader
-        and simpler -- every exception from this task was silent.
-        """
-        if task.cancelled():
-            return  # cancellation is lifecycle control, not a fault
-        exc = task.exception()
-        if exc is None:
-            return
-        logger.error(
-            "AD-1276: the Yeoman digest broadcast failed with %s; the Captain "
-            "will not receive this digest",
-            type(exc).__name__,
-            exc_info=exc,
-        )
+            runtime.notify(
+                agent_id=self.id,
+                title=f"Yeo digest: {scan_count} scan(s)",
+                detail=_render_digest_text(digest),
+                notification_type="info",
+            )
+        except Exception:
+            logger.warning(
+                "BF-1059: the Yeoman digest could not be queued for the Captain; "
+                "scan_count=%d dropped",
+                scan_count,
+                exc_info=True,
+            )
+        else:
+            logger.info(
+                "BF-1059: Yeoman digest queued for the Captain "
+                "(scans=%d types=%d suppressed=%d queued=%d)",
+                scan_count,
+                len(digest.get("scan_types") or []),
+                len(digest.get("suppressed_reasons") or {}),
+                digest.get("queued_count") or 0,
+            )
 
 
 # ---------------------------------------------------------------------------
