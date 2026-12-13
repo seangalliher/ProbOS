@@ -60,6 +60,7 @@ import {
   saveRuntimeConfig,
 } from "./runtimeConfig.js";
 import { startOsActivityWatcher } from "./osActivityWatcher.js";
+import { createDeepLinkInbox } from "./deepLinkInbox.js";
 
 /**
  * AD-817: runtime URL is now operator-configurable via the wizard and
@@ -481,9 +482,12 @@ function bootstrap(): void {
   });
 
   // macOS deep-link delivery path (no-op on Windows; harmless to register).
+  // BF-1054 (#2138) D3: macOS can deliver a link before `ready`, when no window
+  // can be built; the inbox holds such links until the drain below.
+  const earlyLinks = createDeepLinkInbox(handleDeepLinkArg);
   app.on("open-url", (event, url) => {
     event.preventDefault();
-    handleDeepLinkArg(url);
+    earlyLinks.deliver(url);
   });
 
   app.whenReady().then(() => {
@@ -686,6 +690,9 @@ function bootstrap(): void {
         handleDeepLinkArg(arg);
       }
     }
+    // BF-1054 (#2138) D3: links macOS delivered before `ready`, in arrival
+    // order; from here on the inbox hands each link over at once.
+    earlyLinks.open();
 
     logInfo("tray initialized", { status: connection.state });
   });
