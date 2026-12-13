@@ -28,7 +28,7 @@ import { Button } from '../ui/Button';
 import { edgeRects, useInsets, type InsetProducer } from '../ui/indicatorInset';
 import { placeRoom } from './roomPlacement';
 import { z } from '../ui/tokens';
-import { ROOM_SIZE, readPresentation, writePresentation, type RoomSize } from '../../layout/presentationState';
+import { ROOM_SIZE, onPresentationReset, readPresentation, writePresentation, type RoomSize } from '../../layout/presentationState';
 
 type ProfileTab = 'chat' | 'work' | 'profile' | 'health' | 'memory' | 'self_image' | 'service' | 'lessons';
 
@@ -142,6 +142,8 @@ export function AgentProfilePanel() {
   // preferred chat-window size survives reloads.
   const [size, setSize] = useState<RoomSize>(() => readPresentation(ROOM_SIZE));
   useEffect(() => { writePresentation(ROOM_SIZE, size); }, [size]);
+  // AD-1312 S3 (S3-D12): a presentation reset returns the room to its default size; when that changes `size`, the effect above stores it.
+  useEffect(() => onPresentationReset(() => setSize(ROOM_SIZE.fallback)), []);
   const [viewport, setViewport] = useState(readViewport);
   useEffect(() => {
     const onResize = () => setViewport(readViewport());

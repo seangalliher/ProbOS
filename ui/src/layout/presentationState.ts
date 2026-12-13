@@ -40,7 +40,7 @@ export const BRIDGE_PINNED: PresentationSpec<boolean> = {
   fallback: false,
 };
 
-/** Every spec, so a future reset can clear all of them. */
+/** Every spec; `resetPresentation` clears exactly these (AD-1312 S3-D12). */
 export const PRESENTATION_KEYS: readonly PresentationSpec<unknown>[] = [ROOM_SIZE, BRIDGE_PINNED];
 
 function resolveStorage(storage: Storage | null | undefined): Storage | null {
@@ -93,4 +93,41 @@ export function writePresentation<T>(spec: PresentationSpec<T>, value: T, storag
   } catch {
     return false;
   }
+}
+
+const resetListeners = new Set<() => void>();
+
+/** AD-1312 S3 (S3-D12, F81): told after every reset, so a consumer can drop its in-memory copy. Returns the unsubscribe. */
+export function onPresentationReset(listener: () => void): () => void {
+  resetListeners.add(listener);
+  return () => { resetListeners.delete(listener); };
+}
+
+/** Removes each listed spec's key and legacy key that holds a value: never a prefix scan, never another key. Never throws.
+ * Returns how many items it removed, then tells every listener (a listener's failure does not stop the next). */
+export function resetPresentation(storage?: Storage | null): number {
+  const store = resolveStorage(storage);
+  let removed = 0;
+  if (store !== null) {
+    for (const spec of PRESENTATION_KEYS) {
+      for (const key of [spec.key, spec.legacyKey]) {
+        if (key === undefined) continue;
+        try {
+          if (store.getItem(key) === null) continue;
+          store.removeItem(key);
+          removed += 1;
+        } catch {
+          // A storage error leaves that item; the reset goes on (S3c-D2).
+        }
+      }
+    }
+  }
+  for (const listener of [...resetListeners]) {
+    try {
+      listener();
+    } catch {
+      // One listener's failure does not stop the others.
+    }
+  }
+  return removed;
 }

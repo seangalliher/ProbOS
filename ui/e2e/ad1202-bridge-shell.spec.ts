@@ -425,7 +425,7 @@ test('every migrated control is at least 24x24 CSS px and keeps the panel font',
 
 interface FieldName { control: string; name: string; placeholder: string | null; inSettings: boolean; hiddenByInert: boolean }
 
-// Every visible input, select, textarea and pressed-state button with the accessible name the re-take
+// Every visible input, select, textarea, pressed-state button and switch (a bool field is a switch since AD-1312 S3-D2) with the accessible name the re-take
 // measured: aria-labelledby, aria-label or a <label>. An option button inside a group whose own name
 // resolves is also named by its own text. A placeholder is not a name.
 const scanFields = (page: Page): Promise<FieldName[]> => page.evaluate(() => {
@@ -439,7 +439,7 @@ const scanFields = (page: Page): Promise<FieldName[]> => page.evaluate(() => {
     return labelledByName(element) || element.getAttribute('aria-label')?.trim() || labels || optionText;
   };
   const settings = document.querySelector('[data-testid="settings-panel"]');
-  return Array.from(document.querySelectorAll('input, select, textarea, button[aria-pressed]'))
+  return Array.from(document.querySelectorAll('input, select, textarea, button[aria-pressed], [role="switch"]'))
     .filter(element => {
       const box = element.getBoundingClientRect();
       return box.width > 0 && box.height > 0;

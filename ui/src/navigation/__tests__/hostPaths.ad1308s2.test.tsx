@@ -351,16 +351,24 @@ describe('one place at a time: the host across the real openers (AD-1308 S2a)', 
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('6.5-6 Settings with a draft stays open when a room opens through navigate', () => {
+  it('6.5-6 Settings with a draft closes when another place opens and keeps its draft', () => {
+    // AD-1312 S3-D9: the host closes Settings like any other slot surface; the draft stays in the settings store.
     act(() => { useSettingsStore.setState({ open: true, draftCount: 1 }); });
+    expect(useSettingsStore.getState().open).toBe(true);
     act(() => { useStore.setState({ chatsOpen: true }); });
     expect(useStore.getState().chatsOpen).toBe(true);
-    expect(useSettingsStore.getState().open).toBe(true);
+    expect(useSettingsStore.getState().open).toBe(false);
+    expect(useSettingsStore.getState().draftCount).toBe(1);
 
+    // Reopen Settings with its draft, so the room open is the one place opening and has an open Settings to close.
+    act(() => { useSettingsStore.setState({ open: true }); });
+    expect(useSettingsStore.getState().open).toBe(true);
+    expect(useSettingsStore.getState().draftCount).toBe(1);
+    expect(useStore.getState().chatsOpen).toBe(false);
     act(() => { navigate({ kind: 'room', hostId: ALPHA, threadId: GROUP.id }); });
     expect(useStore.getState().activeProfileAgent).toBe(ALPHA);
     expect(useStore.getState().chatsOpen).toBe(false);
-    expect(useSettingsStore.getState().open).toBe(true);
+    expect(useSettingsStore.getState().open).toBe(false);
     expect(useSettingsStore.getState().draftCount).toBe(1);
   });
 

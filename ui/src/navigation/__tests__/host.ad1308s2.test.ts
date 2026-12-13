@@ -26,7 +26,6 @@ function view(overrides: Partial<HostView> = {}): HostView {
     wardroom: false,
     knowledge: false,
     settings: false,
-    settingsDraft: false,
     stage: 'canvas',
     hasBuilds: false,
     ...overrides,
@@ -113,11 +112,11 @@ describe('surfacesToClose: the slot', () => {
     expect(surfacesToClose(prev, { ...prev, room: ROOM, settings: true }, DESKTOP)).toEqual([]);
   });
 
-  it('6.1-7 Settings with a draft is never closed', () => {
-    const prev = view({ settings: true, settingsDraft: true, crew: true });
-    // The draft is skipped; the roster still closes.
-    expect(surfacesToClose(prev, { ...prev, conversations: true }, DESKTOP)).toEqual(['crew']);
-    expect(surfacesToClose(prev, { ...prev, room: ROOM }, DESKTOP)).toEqual(['crew']);
+  it("6.1-7 Settings closes like any other slot surface; the host's view no longer carries a draft (AD-1312 S3-D9, S3-D17: the draft stays in the settings store)", () => {
+    const prev = view({ settings: true, crew: true });
+    // The slot rule closes Settings with the roster, whether Conversations or the room opens.
+    expect(surfacesToClose(prev, { ...prev, conversations: true }, DESKTOP)).toEqual(['crew', 'settings']);
+    expect(surfacesToClose(prev, { ...prev, room: ROOM }, DESKTOP)).toEqual(['crew', 'settings']);
   });
 
   it('6.1-8 Settings without a draft is closed', () => {
@@ -321,18 +320,20 @@ describe('roomMeetingActive and installShellHost', () => {
     useStore.setState({ crewManifestOpen: true });
     expect(main().chatsOpen).toBe(false);
 
-    // 3. Settings with an unsaved edit survives the next surface that opens.
+    // 3. Settings with an unsaved edit closes like any other surface when the next one opens, and keeps its draft in the store (AD-1312 S3-D9).
     useSettingsStore.setState({ open: true, draftCount: 2 });
     expect(main().crewManifestOpen).toBe(false);
-    useStore.setState({ wardRoomOpen: true });
     expect(settings().open).toBe(true);
+    useStore.setState({ wardRoomOpen: true });
+    expect(settings().open).toBe(false);
+    expect(settings().draftCount).toBe(2);
 
-    // 4. A room with a call in progress survives Conversations opening; the Ward Room made way for the room.
+    // 4. A room with a call in progress survives Conversations opening; the Ward Room made way for the room. Settings stays closed (AD-1312 S3-D9).
     useStore.setState({ activeProfileAgent: 'a2' });
     expect(main().wardRoomOpen).toBe(false);
     useStore.setState({ chatsOpen: true });
     expect(main().activeProfileAgent).toBe('a2');
-    expect(settings().open).toBe(true);
+    expect(settings().open).toBe(false);
 
     // 5. At 1440 the Bridge stays beside the room, and a stage change closes it: except kanban to work with no builds.
     width = 1440;

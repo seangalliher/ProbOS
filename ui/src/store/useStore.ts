@@ -53,7 +53,7 @@ import { KNOWLEDGE_SEARCH_SCOPE, knowledgeScope } from '../components/knowledge/
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
-import { BRIDGE_PINNED, readPresentation, writePresentation } from '../layout/presentationState';
+import { BRIDGE_PINNED, onPresentationReset, readPresentation, writePresentation } from '../layout/presentationState';
 import {
   approvalKey, applyCapabilityDecision, isActionableCapabilityPayload, reconcileCapabilityRead,
   capabilityDecisionBody, isCapabilityRequestView, parseCapabilityDecision, sameCapabilityRequest,
@@ -4315,6 +4315,9 @@ export const useStore = create<HXIState>((set, get) => ({
     }
   },
 }));
+
+// AD-1312 S3 (S3-D12): a reset unpins the Bridge in memory; the key is already gone, so nothing is written.
+onPresentationReset(() => useStore.setState({ bridgePinned: false }));
 
 export const workItemReconciler = bindWorkItemReconciler(new WorkItemReconciler({
   fetch: (url, init) => fetch(url, init),
