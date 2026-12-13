@@ -45,7 +45,6 @@ export interface HostView {
   wardroom: boolean;
   knowledge: boolean;
   settings: boolean;
-  settingsDraft: boolean;
   stage: HXIState['mainViewer'];
   hasBuilds: boolean;
 }
@@ -83,7 +82,6 @@ export function viewOf(main: HXIState, settings: SettingsState): HostView {
     wardroom: main.wardRoomOpen,
     knowledge: main.knowledgeBrowserOpen,
     settings: settings.open,
-    settingsDraft: settings.draftCount > 0,
     stage: main.mainViewer,
     hasBuilds: (main.missionControlTasks?.length ?? 0) > 0,
   };
@@ -100,8 +98,8 @@ export function openedSurfaces(prev: HostView, next: HostView): HostSurface[] {
 
 /**
  * The rule table, in HOST_SURFACES order. When exactly one slot surface opens,
- * every other open slot surface closes, except Settings with unsaved edits and
- * a room with a call in progress (S2-D2). Independently, a stage change closes
+ * every other open slot surface closes, except a room with a call in progress
+ * (Settings keeps its draft in the store: AD-1312 S3-D9) (S2-D2). Independently, a stage change closes
  * the Bridge, except ViewSwitcher's own kanban-to-work fallback (S2-D3). Two
  * opens in one update, or none, close nothing by the slot rule.
  * A pinned Bridge is not closed by a stage change; below BRIDGE_SIDE_BY_SIDE_MIN_WIDTH the slot rule still closes it, and the pin stays.
@@ -114,7 +112,6 @@ export function surfacesToClose(prev: HostView, next: HostView, viewportWidth: n
     if (slot.includes(opened[0])) {
       for (const surface of slot) {
         if (surface === opened[0] || !isOpen(next, surface)) continue;
-        if (surface === 'settings' && next.settingsDraft) continue;
         if (surface === 'room' && next.roomInMeeting) continue;
         close.add(surface);
       }
