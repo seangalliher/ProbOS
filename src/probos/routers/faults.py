@@ -18,7 +18,7 @@ from probos.cognitive.trace_analysis import analyse_trace, load_trace
 from probos.credential_store import crew_scope_token
 from probos.diagnostic_safety import SanitisedTraceReader, sanitise_diagnostic_value
 from probos.fault_issue_filings import IssueFiling, IssueReceipt, valid_issue_receipt, valid_occurrence_count
-from probos.fault_report import FaultReport, FaultStatus
+from probos.fault_report import FaultReport, FaultResolutionNotWritten, FaultStatus
 from probos.routers.auth import require_crew_scope
 from probos.routers.deps import get_runtime
 
@@ -123,7 +123,7 @@ class FaultWriter(FaultReader, Protocol):
 
     async def resolve(
         self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
-        expect_open: bool = False,
+        expect_open: bool = False, durable: bool = False,
     ) -> FaultReport | None: ...
 
 
@@ -334,6 +334,11 @@ async def record_fault_resolution(
     Bridge list. 404 for an unknown id; 409 ``fault_not_open`` for a fault that is no longer
     ``open`` or ``diagnosing`` (its record is not changed); 503 while the store is absent or
     raises. The store emits ``FAULT_RESOLVED``; this route emits nothing.
+
+    BF-1058 (#2116 R1): the order is written before it takes effect (``durable=True``). A write
+    that fails answers 503 ``fault_resolution_not_written``: the fault stays open in the store and
+    on disk, nothing is audited and no ``FAULT_RESOLVED`` is emitted, so the order can be sent
+    again.
     """
     store = cast(FaultWriter, _store(runtime))
     try:
@@ -345,7 +350,12 @@ async def record_fault_resolution(
     try:
         moved = await store.resolve(
             found.id, status=body.status, resolution=f"Captain: {body.reason}", expect_open=True,
+            durable=True,
         )
+    except FaultResolutionNotWritten:
+        raise HTTPException(
+            503, "fault_resolution_not_written", headers={"Cache-Control": "no-store"},
+        ) from None
     except Exception:
         raise _unavailable() from None
     if moved is None:

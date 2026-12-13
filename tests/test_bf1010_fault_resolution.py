@@ -211,7 +211,9 @@ async def test_a_failure_on_one_fault_leaves_it_open_and_the_pass_goes_on(caplog
     first = await store.file_fault(tool_id="event_log_query", error_text="event_log_query_invalid:window")
     second = await store.file_fault(tool_id="event_log_query", error_text="event_log_query_invalid:filter_required")
     caplog.set_level(logging.WARNING, logger="probos.fault_report")
-    moved = await dismiss_caller_input_faults(_Snapshot(store, store.list_open(), failing=(first.id,)))
+    # BF-1058 (#2116 R3): the failing record is visited first, so a pass that stopped at the
+    # first failure fails here; ``list_open`` would order the two by their timestamps.
+    moved = await dismiss_caller_input_faults(_Snapshot(store, [first, second], failing=(first.id,)))
     assert moved == 1
     assert (first.status, second.status) == ("open", "dismissed")
     assert any(

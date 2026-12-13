@@ -61,6 +61,13 @@ log and answers 200 with `{id, status, resolution, resolved_at}`. An unknown id 
 absent store answers 503. The record stays in the store and leaves the list. A later occurrence
 of its signature opens a new record.
 
+BF-1058: the order is written before it takes effect. When the write fails, including on a store
+opened over a database file whose connection is gone (stopped, or not yet started), the route
+answers 503 `fault_resolution_not_written`: the fault stays open in the store and on disk, nothing
+is audited and no `FAULT_RESOLVED` is emitted, so the order can be sent again. Two cases are not
+failures and answer 200: a store with no database file (cache-only), which keeps nothing across a
+restart, and a fault with no row (it was held in memory only, after its own write failed).
+
 Each fault store start dismisses every `open` or `diagnosing` record whose error carries its own
 tool's caller-input or policy-refusal mark (`is_caller_input_error`), with the resolution
 `caller input, reclassified under AD-1356 S1.2 / BF-948`.
