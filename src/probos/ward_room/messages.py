@@ -39,16 +39,14 @@ class MessageStore:
         self._identity_registry = identity_registry
         self._social_verification: Any = None  # AD-567f: late-bound
         self._content_firewall: Any = None  # AD-529: late-bound
-        self._dispatcher: Any | None = None  # AD-654d: late-bound
-        self._callsign_registry: Any | None = None  # AD-654d: late-bound
+        self._callsign_registry: Any | None = None  # AD-453 mention links (BF-1055 D2: bound alone)
 
     def set_social_verification(self, svc: Any) -> None:
         """AD-567f: Late-bind social verification service."""
         self._social_verification = svc
 
-    def attach_dispatcher(self, dispatcher: Any, callsign_registry: Any) -> None:
-        """AD-654d: Late-bind dispatcher for mention TaskEvent emission."""
-        self._dispatcher = dispatcher
+    def attach_callsign_registry(self, callsign_registry: Any) -> None:
+        """BF-1055 (#2116 F1, D2): late-bind the callsign registry the AD-453 mention links resolve through."""
         self._callsign_registry = callsign_registry
 
     def set_content_firewall(self, firewall: Any) -> None:
@@ -270,11 +268,14 @@ class MessageStore:
     async def _after_post_commit(
         self, post: WardRoomPost, thread_channel_id: str, peer_matches: list[dict[str, Any]],
     ) -> None:
-        """The steps of ``create_post`` after its commit, in order: the post-created event, the mention TaskEvents,
+        """The steps of ``create_post`` after its commit, in order: the post-created event, the mention resolution,
         the peer-repetition event, the cascade and echo checks, the two episodes and the Hebbian links. A step that
         raises ends the rest; ``create_post`` logs it."""
         thread_id, author_id, parent_id = post.thread_id, post.author_id, post.parent_id
         author_callsign, body = post.author_callsign, post.body
+        # BF-1057 (#2142, D4): one reading of the @mentions, with the registry's callsigns, for the event and the links
+        known = self._callsign_registry.all_callsigns().values() if self._callsign_registry else None
+        mentions = extract_mentions(body, known_callsigns=known)
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_POST_CREATED, {
             "post_id": post.id,
@@ -282,51 +283,19 @@ class MessageStore:
             "author_id": author_id,
             "parent_id": parent_id,
             "author_callsign": author_callsign,
-            "mentions": extract_mentions(body),
+            "mentions": list(mentions),  # a copy: the event's list is not the one the links below read
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the post is made; "" outside one
         })
 
-        # AD-654d: Emit mention TaskEvent for each @mentioned agent
-        # BF-925 (#1655): the ids resolved here are the ids the AD-453 block below links, so the
-        # TaskEvent and the Hebbian social link name the same agent even if the recipient is replaced
-        # during the dispatch's awaits; with no dispatcher there is neither a TaskEvent nor a link.
+        # BF-925 (#1655): each @mention is resolved once, here, before the awaits below, and the AD-453 block
+        # links these ids, so the link names the agent the post addressed even if it is replaced meanwhile.
+        # BF-1055 (#2116 F1, D1): no TaskEvent is sent for a mention; the router's notification delivers it.
         mention_targets: list[str] = []
-        mentions = extract_mentions(body)
-        if mentions and self._dispatcher and self._callsign_registry:
+        if mentions and self._callsign_registry:
             for callsign in mentions:
                 resolved = self._callsign_registry.resolve(callsign)
                 if resolved and resolved.get("agent_id") and resolved["agent_id"] != author_id:
                     mention_targets.append(resolved["agent_id"])
-                    try:
-                        from probos.activation import task_event_for_agent
-                        from probos.types import Priority
-                        event = task_event_for_agent(
-                            agent_id=resolved["agent_id"],
-                            source_type="ward_room",
-                            source_id=post.id,
-                            event_type="mention",
-                            priority=Priority.NORMAL,
-                            payload={
-                                "mentioned_by": author_id,
-                                "mentioned_by_callsign": author_callsign,
-                                "channel_id": thread_channel_id,
-                                "body_preview": body[:200],
-                            },
-                            thread_id=thread_id,
-                        )
-                        _res = await self._dispatcher.dispatch(event)
-                        if not _res.accepted:
-                            # BF-810: no success record here to correct, but an
-                            # unheard mention is indistinguishable from an agent
-                            # choosing not to answer.
-                            logger.warning(
-                                "AD-654d: mention of @%s (%s) reached no agent "
-                                "(rejected=%d unroutable=%d)",
-                                callsign, resolved["agent_id"][:12],
-                                _res.rejected, _res.unroutable,
-                            )
-                    except Exception:
-                        logger.debug("AD-654d: mention TaskEvent emission failed", exc_info=True)
 
         # AD-506b: Emit peer repetition event if matches found
         if peer_matches and self._emit:
@@ -490,14 +459,12 @@ class MessageStore:
                             "rel_type": "social",
                         })
                 # @mention connections
-                # BF-925 (#1655): one link per agent the AD-654d block above dispatched a mention to, by
-                # the id it resolved for that dispatch (the CallsignRegistry attach_dispatcher binds, which
-                # reads the live AgentRegistry), whether or not the dispatch was accepted; resolving again
-                # here could name a replacement recycled in during the dispatch's awaits. The guarded
-                # _resolve_callsign_to_id never existed, so no mention was ever recorded. One reinforcement
-                # per mentioned agent per post (the thread author already has the reply link); a
-                # self-mention, an unknown callsign, an agent that is not alive or a post with no
-                # dispatcher attached records nothing.
+                # BF-925 (#1655): one link per agent the mention block above resolved, by the id it resolved
+                # there (the CallsignRegistry attach_callsign_registry binds, which reads the live
+                # AgentRegistry); resolving again here could name a replacement recycled in during the awaits
+                # between. One reinforcement per mentioned agent per post (the thread author already has the
+                # reply link); a self-mention, an unknown callsign, an agent that is not alive or a Ward Room
+                # with no callsign registry bound records nothing (BF-1055 D3).
                 if mention_targets:
                     reinforced = {trow[0]} if trow and trow[0] and trow[0] != author_id else set()
                     for mid in mention_targets:

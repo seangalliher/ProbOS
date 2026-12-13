@@ -165,16 +165,15 @@ class ThreadManager:
         self._identity_registry = identity_registry
         self._social_verification: Any = None  # AD-567f: late-bound
         self._content_firewall: Any = None  # AD-529: late-bound
-        self._dispatcher: Any | None = None  # AD-654d: late-bound
-        self._callsign_registry: Any | None = None  # AD-654d: late-bound
+        self._callsign_registry: Any | None = None  # BF-1057 (#2142, D4): late-bound; the callsigns @mentions are read with
 
     def set_social_verification(self, svc: Any) -> None:
         """AD-567f: Late-bind social verification service."""
         self._social_verification = svc
 
-    def attach_dispatcher(self, dispatcher: Any, callsign_registry: Any) -> None:
-        """AD-654d: Late-bind dispatcher for mention TaskEvent emission."""
-        self._dispatcher = dispatcher
+    def attach_callsign_registry(self, callsign_registry: Any) -> None:
+        """BF-1057 (#2142, D4): late-bind the callsign registry whose callsigns the thread-created event's @mentions are
+        read with; unbound, they are read as ``@word``."""
         self._callsign_registry = callsign_registry
 
     def set_content_firewall(self, firewall: Any) -> None:
@@ -526,11 +525,12 @@ class ThreadManager:
         return thread
 
     async def _after_thread_commit(self, thread: WardRoomThread, peer_matches: list[dict[str, Any]]) -> None:
-        """The steps of ``create_thread`` after its commit, in order: the thread-created event, the mention
-        TaskEvents, the peer-repetition event, the cascade and echo checks and the two episodes. A step that raises
-        ends the rest; ``create_thread`` logs it."""
+        """The steps of ``create_thread`` after its commit, in order: the thread-created event, the peer-repetition
+        event, the cascade and echo checks and the two episodes. A step that raises ends the rest; ``create_thread``
+        logs it. BF-1055 (#2116 F1): no mention TaskEvent is sent; the router's notification delivers an @mention."""
         channel_id, author_id, title, body = thread.channel_id, thread.author_id, thread.title, thread.body
         author_callsign, thread_mode, channel_name = thread.author_callsign, thread.thread_mode, thread.channel_name
+        known = self._callsign_registry.all_callsigns().values() if self._callsign_registry else None  # BF-1057 (D3)
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_THREAD_CREATED, {
             "thread_id": thread.id,
@@ -539,45 +539,10 @@ class ThreadManager:
             "title": title,
             "author_callsign": author_callsign,
             "thread_mode": thread_mode,
-            "mentions": extract_mentions(body),
+            "max_responders": thread.max_responders,  # BF-1056 (#2116 F2): the creation's notices are capped (D1)
+            "mentions": extract_mentions(body, known_callsigns=known),  # BF-1057 (#2142, D1)
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the thread is made; "" outside one
         })
-
-        # AD-654d: Emit mention TaskEvent for each @mentioned agent
-        mentions = extract_mentions(body)
-        if mentions and self._dispatcher and self._callsign_registry:
-            for callsign in mentions:
-                resolved = self._callsign_registry.resolve(callsign)
-                if resolved and resolved.get("agent_id") and resolved["agent_id"] != author_id:
-                    try:
-                        from probos.activation import task_event_for_agent
-                        from probos.types import Priority
-                        event = task_event_for_agent(
-                            agent_id=resolved["agent_id"],
-                            source_type="ward_room",
-                            source_id=thread.id,
-                            event_type="mention",
-                            priority=Priority.NORMAL,
-                            payload={
-                                "mentioned_by": author_id,
-                                "mentioned_by_callsign": author_callsign,
-                                "channel_id": channel_id,
-                                "body_preview": body[:200],
-                            },
-                            thread_id=thread.id,
-                        )
-                        _res = await self._dispatcher.dispatch(event)
-                        if not _res.accepted:
-                            # BF-810: as in ward_room/messages.py -- an unheard
-                            # mention looks exactly like a declined one.
-                            logger.warning(
-                                "AD-654d: mention of @%s (%s) reached no agent "
-                                "(rejected=%d unroutable=%d)",
-                                callsign, resolved["agent_id"][:12],
-                                _res.rejected, _res.unroutable,
-                            )
-                    except Exception:
-                        logger.debug("AD-654d: mention TaskEvent emission failed", exc_info=True)
 
         # AD-506b: Emit peer repetition event if matches found
         if peer_matches and self._emit:

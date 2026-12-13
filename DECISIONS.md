@@ -10,6 +10,30 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1057 -- the Ward Room reads an @mention against the callsign registry (2026-12-13, #2142 slice 1)
+
+- **The rule.** D1 of `prompts/bf-1057-registry-aware-mention-matcher.md` (the registry's callsigns first, longest first, ignoring case, bounded by a non-word character or the end; else `@word`); no vocabulary reads as before (D2); the vocabulary is every callsign the registry maps, read at each creation (D3); the Ward Room's one registry binding reaches the thread manager and the message store (D4).
+- **Why.** Only the roster knows where a name such as `O'Brien` or `Number One` ends; every reader of the payload already resolves whole callsigns case-insensitively, so the producer was the gap.
+- **Rejected.** A wider character class (`@Tucker's` would name `Tucker's`; a space cannot be bounded); a matcher method on `CallsignRegistry` (`crew_profile.py` would import the Ward Room package, or copy the grammar); an id token written at compose time (a new protocol).
+
+### BF-1056 -- a thread creation that carries a cap is capped at its creation (2026-12-13, #2116 F2)
+
+- **The rule.** D1 of `prompts/bf-1056-thread-creation-responder-cap.md`; the router's order and the @mention grammar are unchanged (D2); a thread created with 0 stays uncapped and `default_discuss_responder_cap` stays unread (D3).
+- **Why.** AD-424's cap was meant to prevent reply-all storms, but it never reached the creation's notices, so AD-1347's notice also notified peers it did not name. The router already selects a creation's cap from the event, so the producer was the gap.
+- **Rejected.** Having the router select a creation's cap from the thread row (no extra read on a creation that notifies, since the context block already reads the row, but a router edit for a value its creation path already reads from the event; its only gains are keyless pre-upgrade envelopes and a cap changed before a delayed delivery); wiring `default_discuss_responder_cap` (caps every discuss thread); fixing the @mention grammar here (a separate item).
+
+### BF-1055 -- the Ward Room sends no `mention` TaskEvent; the router's notice delivers an @mention (2026-12-13, #2116 F1)
+
+- **The rule.** D1 of `prompts/bf-1055-mention-task-event.md`; the Ward Room holds no dispatcher (D2, `WardRoomService.attach_callsign_registry`); the AD-453 mention link needs only the callsign registry (D3).
+- **Why.** AD-654d's event was meant to be processed beside the router's notice, but no agent of the repository's default catalog handles the `mention` intent (a skill installed at runtime could; the live catalog was not read), so it was dropped. Making it wake the agent would give a second turn in every routed thread, bypass the router's round, post and stop controls, and break AD-424 in `inform` threads.
+- **Rejected.** Waking the agent on `mention`; notifying @mentioned agents in `inform` threads (an AD-424 amendment, the Captain's call); keeping the event as observability with no consumer; a queue dedup by task-event id.
+
+### BF-1054 -- the tray host loads every route as a hash on the runtime's root document (2026-12-13, #2138)
+
+- **The rule.** D1 of `prompts/bf-1054-tray-host-routes.md`, implemented by `hxiTargetForRoute` in `desktop/src/main/routeUrl.ts`; the reload rule is D2 there (`needsDocumentReload`), the early-link rule D3 (`deepLinkInbox.ts`).
+- **Why.** The runtime's HXI mount answers 404 for a path that names no file, and the HXI reads its shell and surface only from the hash; mapping in the desktop host opens real surfaces without touching the runtime or the HXI.
+- **Rejected.** A runtime fallback to `index.html` (shows one page for every route and must not shadow API, websocket, asset or data 404s); path routing in the HXI (HXI-lane change, not needed); hiding tray items that have no surface; a reload after every load whose target has a non-empty fragment and equals the current address once fragments are removed, the same address included (discards unsent drafts on every compact-mode Open chat).
+
 ### AD-1312 slice 2 -- one knowledge place (2026-12-12, #1366)
 
 - *Scope.* UI only: no endpoint, no backend change and no new storage key. Changed: `KnowledgeBrowserPanel.tsx`, `knowledge/FilterRail.tsx`, `knowledge/EntryListView.tsx`, `knowledge/RecordsGraphView.tsx` (one line of copy), `knowledge/types.ts`, the knowledge and notebook state, validators and actions of `useStore.ts`, `store/types.ts` and `App.tsx`; new: `knowledge/knowledgeView.ts`, `knowledge/KnowledgeSearchBox.tsx`, `knowledge/SearchResultsView.tsx` and the isolated config pair `playwright.ad1312s2.config.ts` and `vite.ad1312s2.config.ts` (port 5219, projects `w390` and `w1440`) with `e2e/ad1312s2-knowledge.spec.ts` (four tests, 8 runs); deleted: `NotebooksPanel.tsx` and `NotebooksPanel.test.tsx`. 84 new Vitest cases in 6 files (the contract's 62 and 22 from the campaign pins). The S2-D numbers are the contract's (`prompts/ad-1312-s2-one-knowledge-place.md`); every one was decided by the Architect (the fallback: a general-purpose agent on claude-sonnet-5.5 in the role of `architect.md`, because the Claude Code bridge was logged out) and posted on #1366 (comment 7658459054).
