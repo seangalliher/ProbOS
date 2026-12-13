@@ -532,6 +532,7 @@ class ThreadManager:
             "title": title,
             "author_callsign": author_callsign,
             "thread_mode": thread_mode,
+            "max_responders": thread.max_responders,  # BF-1056 (#2116 F2): the creation's notices are capped (D1)
             "mentions": extract_mentions(body),
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the thread is made; "" outside one
         })
