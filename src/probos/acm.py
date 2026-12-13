@@ -479,15 +479,22 @@ class AgentCapitalService:
                     "neuroticism": crew_profile.personality.neuroticism,
                 }
 
-        # 3. Trust (Phase 17)
+        # 3. Trust (Phase 17). The raw score is kept for block 4, so it is read once.
+        trust_score: float | None = None
         if hasattr(runtime, 'trust_network'):
-            profile["trust"] = format_trust(runtime.trust_network.get_score(agent_id))
+            trust_score = runtime.trust_network.get_score(agent_id)
+            profile["trust"] = format_trust(trust_score)
 
-        # 4. Earned Agency (AD-357)
+        # 4. Earned Agency (AD-357), from the live trust score of block 3: BF-1052 (#2135). No agent has a
+        #    rank attribute (BF-263), so the level is derived as the agent profile route and the proactive
+        #    loop derive it, from the raw score. Agency belongs to a live agent: an id the registry does not
+        #    hold, or a runtime with no trust network, gets no key. The record's "rank" (block 2) comes from
+        #    the profile store, so it can disagree with this trust-derived level.
         agent = runtime.registry.get(agent_id) if hasattr(runtime, 'registry') else None
-        if agent and hasattr(agent, 'rank'):
+        if agent is not None and trust_score is not None:
+            from probos.crew_profile import Rank
             from probos.earned_agency import agency_from_rank
-            profile["agency_level"] = agency_from_rank(agent.rank).value
+            profile["agency_level"] = agency_from_rank(Rank.from_trust(trust_score)).value
 
         # 5. Skills (AD-428): the developmental skills the agent holds (BF-1050, #2129). Only the fetch
         #    can fail at run time (the skill store), so only the fetch is guarded: what is read from the
