@@ -25,10 +25,6 @@ import type {
   GameState,  // AD-526b
   CrewManifestEntry,  // AD-513
   CrewPresenceMap, PresenceState,    // AD-930
-  NotebookEntry,      // AD-523b
-  NotebookAuthor,     // AD-523b
-  NotebookDetail,     // AD-523b
-  NotebookSearchResult,  // AD-523b
   BehavioralSnapshot,  // AD-569g
   BehavioralMetricsLatestWire, BehavioralMetricsHistoryWire,  // AD-1312 S1b
   SpatialViewMode, SpatialSelection, SpatialGraphData, SpatialLayoutData,  // AD-520
@@ -53,7 +49,7 @@ import type {
   KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters, KnowledgeSearch, KnowledgeSearchResult,
 } from '../components/knowledge/types';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
-import { KNOWLEDGE_SEARCH_SCOPE } from '../components/knowledge/knowledgeView';
+import { KNOWLEDGE_SEARCH_SCOPE, knowledgeScope } from '../components/knowledge/knowledgeView';
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
@@ -771,15 +767,6 @@ export interface HXIState {
   // AD-1312 S1a: what each read reported; `crewManifest` and `presence` are projections of its ready or empty result.
   crewManifestResource: ResourceState<CrewManifestPayload>;
   presenceResource: ResourceState<CrewPresencePayload>;
-  // AD-523b: Crew Notebooks Browser
-  notebooksOpen: boolean;
-  notebooksAuthors: NotebookAuthor[];
-  notebooksEntries: NotebookEntry[];          // entries for currently selected author
-  notebooksSelectedAuthor: string | null;     // callsign or null
-  notebooksSelectedEntry: NotebookDetail | null;
-  notebooksSearchQuery: string;
-  notebooksSearchResults: NotebookSearchResult[] | null;  // null = not in search mode
-  notebooksLoading: boolean;
   // AD-919/AD-931: unified Chats panel (focused panel, NotebooksPanel precedent).
   chatsOpen: boolean;
   // AD-569g: Behavioral Metrics Dashboard
@@ -1915,15 +1902,6 @@ export const useStore = create<HXIState>((set, get) => ({
   presence: {},
   crewManifestResource: idleResource(),
   presenceResource: idleResource(),
-  // AD-523b
-  notebooksOpen: false,
-  notebooksAuthors: [],
-  notebooksEntries: [],
-  notebooksSelectedAuthor: null,
-  notebooksSelectedEntry: null,
-  notebooksSearchQuery: '',
-  notebooksSearchResults: null,
-  notebooksLoading: false,
   // AD-919/AD-931: unified Chats panel
   chatsOpen: false,
   // AD-569g: Behavioral Metrics Dashboard
@@ -2129,53 +2107,28 @@ export const useStore = create<HXIState>((set, get) => ({
       ? { presenceResource: result, presence: presenceProjection(result.data.presence) }
       : { presenceResource: result });
   },
-  // AD-523b: Crew Notebooks Browser
+  // AD-1312 S2: the seven notebook actions are adapters over the Knowledge state: Notebooks is Knowledge with its directory filter set to "notebooks".
   openNotebooks: async () => {
-    set({ notebooksOpen: true, notebooksLoading: true });
-    try {
-      const res = await fetch('/api/records/documents?directory=notebooks');
-      if (!res.ok) {
-        set({ notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const docs: NotebookEntry[] = (data.documents || []).map((d: any) => ({
-        path: d.path || '',
-        frontmatter: (d.frontmatter || {}) as any,
-      }));
-      // Group by author callsign (path = "notebooks/<callsign>/<file>.md")
-      const groups = new Map<string, { count: number; depts: Map<string, number> }>();
-      for (const e of docs) {
-        const parts = e.path.split('/');
-        if (parts.length < 3 || parts[0] !== 'notebooks') continue;
-        const cs = parts[1];
-        if (!groups.has(cs)) groups.set(cs, { count: 0, depts: new Map() });
-        const g = groups.get(cs)!;
-        g.count += 1;
-        const dept = e.frontmatter.department || '';
-        if (dept) g.depts.set(dept, (g.depts.get(dept) || 0) + 1);
-      }
-      const authors: NotebookAuthor[] = Array.from(groups.entries()).map(([cs, g]) => {
-        let topDept = '';
-        let topCount = 0;
-        for (const [d, c] of g.depts.entries()) {
-          if (c > topCount) { topDept = d; topCount = c; }
-        }
-        return { callsign: cs, department: topDept, entryCount: g.count };
-      }).sort((a, b) => a.callsign.localeCompare(b.callsign));
-      set({ notebooksAuthors: authors, notebooksLoading: false });
-    } catch {
-      set({ notebooksLoading: false });
-    }
+    cancelKnowledgeRequests();   // before the reset, so that no answer for the earlier scope lands after it
+    set({
+      knowledgeBrowserFilters: { ...DEFAULT_KNOWLEDGE_BROWSER_FILTERS, directory: 'notebooks' },
+      knowledgeBrowserView: 'list',
+      knowledgeBrowserQuery: '', knowledgeBrowserSearchQuery: null,
+      knowledgeBrowserSelectedPath: null, knowledgeBrowserSelectedDoc: null, knowledgeBrowserBacklinks: null,
+      knowledgeBrowserGraphData: null, knowledgeBrowserTimeline: null, knowledgeBrowserEntries: [],
+      knowledgeBrowserResources: knowledgeResources(), knowledgeBrowserLoading: false,
+    });
+    await get().openKnowledgeBrowser();
   },
-  closeNotebooks: () => set({
-    notebooksOpen: false,
-    notebooksSelectedAuthor: null,
-    notebooksSelectedEntry: null,
-    notebooksEntries: [],
-    notebooksSearchQuery: '',
-    notebooksSearchResults: null,
-  }),
+  closeNotebooks: () => { if (knowledgeScope(get().knowledgeBrowserFilters) === 'notebooks') get().closeKnowledgeBrowser(); },
+  selectNotebookAuthor: async (callsign) => get().setKnowledgeBrowserFilters({ directory: 'notebooks', author: callsign }),
+  selectNotebookEntry: (path) => get().selectKnowledgeBrowserEntry(path),
+  setNotebookSearchQuery: (q) => get().setKnowledgeBrowserQuery(q),
+  runNotebookSearch: async () => {
+    if (knowledgeScope(get().knowledgeBrowserFilters) !== 'notebooks') get().setKnowledgeBrowserFilters({ directory: 'notebooks' });
+    await get().runKnowledgeSearch();
+  },
+  clearNotebookSearch: () => get().clearKnowledgeSearch(),
   // AD-919/AD-931: Chats panel open/close (synchronous; the panel fetches on mount).
   openChats: () => set({ chatsOpen: true }),
   closeChats: () => set({ chatsOpen: false }),
@@ -2184,87 +2137,6 @@ export const useStore = create<HXIState>((set, get) => ({
   closeWorkstation: () => set({ workstationOpen: false, workstationDoc: null }),
   openWorkspace: (ws) => set({ workspaceOpen: true, activeWorkspace: ws }),  // AD-1023
   closeWorkspace: () => set({ workspaceOpen: false, activeWorkspace: null }),  // AD-1023
-  selectNotebookAuthor: async (callsign: string) => {
-    set({
-      notebooksSelectedAuthor: callsign,
-      notebooksSelectedEntry: null,
-      notebooksLoading: true,
-      notebooksSearchResults: null,
-    });
-    try {
-      const res = await fetch(`/api/records/documents?directory=notebooks/${encodeURIComponent(callsign)}`);
-      if (!res.ok) {
-        set({ notebooksEntries: [], notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const entries: NotebookEntry[] = (data.documents || []).map((d: any) => ({
-        path: d.path || '',
-        frontmatter: (d.frontmatter || {}) as any,
-      }));
-      // Sort newest first by frontmatter.updated || created
-      entries.sort((a, b) => {
-        const ta = a.frontmatter.updated || a.frontmatter.created || '';
-        const tb = b.frontmatter.updated || b.frontmatter.created || '';
-        return tb.localeCompare(ta);
-      });
-      set({ notebooksEntries: entries, notebooksLoading: false });
-    } catch {
-      set({ notebooksEntries: [], notebooksLoading: false });
-    }
-  },
-  selectNotebookEntry: async (path: string) => {
-    set({ notebooksLoading: true });
-    try {
-      const res = await fetch(`/api/records/documents/${path.split('/').map(encodeURIComponent).join('/')}?reader=captain`);
-      if (!res.ok) {
-        set({ notebooksSelectedEntry: null, notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      set({
-        notebooksSelectedEntry: {
-          path: data.path || path,
-          frontmatter: (data.frontmatter || {}) as any,
-          content: data.content || '',
-        },
-        notebooksLoading: false,
-      });
-    } catch {
-      set({ notebooksSelectedEntry: null, notebooksLoading: false });
-    }
-  },
-  setNotebookSearchQuery: (q: string) => set({ notebooksSearchQuery: q }),
-  runNotebookSearch: async () => {
-    const q = get().notebooksSearchQuery.trim();
-    if (!q) {
-      set({ notebooksSearchResults: null });
-      return;
-    }
-    set({ notebooksLoading: true });
-    try {
-      // BF-952 A1: the server confines the walk to notebooks/ before its cap of 20, so a note
-      // is not cut by twenty better matches elsewhere; the filter below stays as a guard.
-      const res = await fetch(`/api/records/search?q=${encodeURIComponent(q)}&scope=ship&directory=notebooks`);
-      if (!res.ok) {
-        set({ notebooksSearchResults: [], notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const all: NotebookSearchResult[] = (data.results || []).map((r: any) => ({
-        path: r.path || '',
-        frontmatter: (r.frontmatter || {}) as any,
-        score: r.score || 0,
-        snippet: r.snippet || '',
-      }));
-      // Filter to notebooks/* only — a guard; the server already confined the walk (BF-952 A1)
-      const filtered = all.filter(r => r.path.startsWith('notebooks/'));
-      set({ notebooksSearchResults: filtered, notebooksLoading: false });
-    } catch {
-      set({ notebooksSearchResults: [], notebooksLoading: false });
-    }
-  },
-  clearNotebookSearch: () => set({ notebooksSearchQuery: '', notebooksSearchResults: null }),
   // AD-569g: Behavioral Metrics Dashboard
   openBehavioralMetrics: async () => {
     set({ behavioralMetricsOpen: true, behavioralMetricsLoading: true });
