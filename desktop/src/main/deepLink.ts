@@ -78,6 +78,15 @@ export function parseDeepLink(raw: string): DeepLinkResult {
   }
 
   const segments = pathPart.split("/");
+  // BF-1034 (#1992): Windows' protocol launch hands over `probos://chat/` for a link opened as
+  // `probos://chat`, and browsers write `probos://chat/?x=y`. Drop ONE trailing empty segment, after
+  // the query was split off, so both route as their slash-less form. Every other empty segment is
+  // still refused below: `probos://chat//x`, `probos://chat//`, and a path of only `/` (`probos:///`
+  // splits to ["", ""] and keeps [""]). pathPart is non-empty here (checked above), so segments is
+  // never left empty, and the traversal check above has already seen the unmodified pathPart.
+  if (segments[segments.length - 1] === "") {
+    segments.pop();
+  }
   for (const seg of segments) {
     if (!SEGMENT_RE.test(seg)) {
       return { ok: false, reason: "bad-path-segment" };
