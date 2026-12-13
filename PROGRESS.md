@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1056 (2026-12-13), #2116 F2 -- a thread's `max_responders` now holds for the notices its creation sends.**
+- **Cause.** The thread-created event carried no `max_responders`, and the router selects a new thread's cap from the event (cap selection reads the thread row only for posts), so a capped discuss thread's creation notices were not capped; the cap held only from its first reply on. AD-1347's work notices therefore also notified the department's subscribed peers (those not stopped and off cooldown) beside the members they named.
+- **Change.** D1-D3 of `prompts/bf-1056-thread-creation-responder-cap.md`: one key in the event; no router change.
+- **The Captain sees.** No change in the HXI, which sends no cap. A Captain API `discuss` thread with a cap, and an AD-1347 notice while `agent_work` is on, now notify at most that many agents when created. A thread in another routed mode stays uncapped, at creation as on replies (AD-424 caps only `discuss`).
+- **Recorded, not done.** The @mention grammar drops callsigns with an apostrophe or a space (blind spot 1); `default_discuss_responder_cap` is read nowhere (blind spot 2); the router's round-participation set has no writer (blind spot 5).
+- Tests `tests/test_bf1056_thread_creation_responder_cap.py` (8; 11 collected). Contract `prompts/bf-1056-thread-creation-responder-cap.md`.
+
 **BF-1055 (2026-12-13), #2116 F1 -- the Ward Room stops sending the AD-654d `mention` TaskEvent, which the default catalog's agents dropped.**
 - **Cause.** Each @mention in a thread or post dispatched a `mention` TaskEvent to each agent it named. `CognitiveAgent.handle_intent` returns None for it by default (not a direct intent, in no `_handled_intents`, in no repository skill; a skill installed at runtime that lists `mention` would take it, and the live catalog was not read), so it only took a queue slot and could log a misleading BF-810 warning. The router's `ward_room_notification` with `was_mentioned` was already the delivery that wakes the agent.
 - **Change.** D1-D3 of `prompts/bf-1055-mention-task-event.md`: both emitters removed; the Ward Room binds only the callsign registry (`attach_callsign_registry`) for the AD-453 mention links, which keep BF-925's one-id-per-mention rule.

@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1056 -- a thread creation that carries a cap is capped at its creation (2026-12-13, #2116 F2)
+
+- **The rule.** D1 of `prompts/bf-1056-thread-creation-responder-cap.md`; the router's order and the @mention grammar are unchanged (D2); a thread created with 0 stays uncapped and `default_discuss_responder_cap` stays unread (D3).
+- **Why.** AD-424's cap was meant to prevent reply-all storms, but it never reached the creation's notices, so AD-1347's notice also notified peers it did not name. The router already selects a creation's cap from the event, so the producer was the gap.
+- **Rejected.** Having the router select a creation's cap from the thread row (no extra read on a creation that notifies, since the context block already reads the row, but a router edit for a value its creation path already reads from the event; its only gains are keyless pre-upgrade envelopes and a cap changed before a delayed delivery); wiring `default_discuss_responder_cap` (caps every discuss thread); fixing the @mention grammar here (a separate item).
+
 ### BF-1055 -- the Ward Room sends no `mention` TaskEvent; the router's notice delivers an @mention (2026-12-13, #2116 F1)
 
 - **The rule.** D1 of `prompts/bf-1055-mention-task-event.md`; the Ward Room holds no dispatcher (D2, `WardRoomService.attach_callsign_registry`); the AD-453 mention link needs only the callsign registry (D3).
