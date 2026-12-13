@@ -165,10 +165,16 @@ class ThreadManager:
         self._identity_registry = identity_registry
         self._social_verification: Any = None  # AD-567f: late-bound
         self._content_firewall: Any = None  # AD-529: late-bound
+        self._callsign_registry: Any | None = None  # BF-1057 (#2142, D4): late-bound; the callsigns @mentions are read with
 
     def set_social_verification(self, svc: Any) -> None:
         """AD-567f: Late-bind social verification service."""
         self._social_verification = svc
+
+    def attach_callsign_registry(self, callsign_registry: Any) -> None:
+        """BF-1057 (#2142, D4): late-bind the callsign registry whose callsigns the thread-created event's @mentions are
+        read with; unbound, they are read as ``@word``."""
+        self._callsign_registry = callsign_registry
 
     def set_content_firewall(self, firewall: Any) -> None:
         """AD-529: Late-bind content contagion firewall."""
@@ -524,6 +530,7 @@ class ThreadManager:
         logs it. BF-1055 (#2116 F1): no mention TaskEvent is sent; the router's notification delivers an @mention."""
         channel_id, author_id, title, body = thread.channel_id, thread.author_id, thread.title, thread.body
         author_callsign, thread_mode, channel_name = thread.author_callsign, thread.thread_mode, thread.channel_name
+        known = self._callsign_registry.all_callsigns().values() if self._callsign_registry else None  # BF-1057 (D3)
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_THREAD_CREATED, {
             "thread_id": thread.id,
@@ -533,7 +540,7 @@ class ThreadManager:
             "author_callsign": author_callsign,
             "thread_mode": thread_mode,
             "max_responders": thread.max_responders,  # BF-1056 (#2116 F2): the creation's notices are capped (D1)
-            "mentions": extract_mentions(body),
+            "mentions": extract_mentions(body, known_callsigns=known),  # BF-1057 (#2142, D1)
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the thread is made; "" outside one
         })
 

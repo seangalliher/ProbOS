@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1057 (2026-12-13), #2142 slice 1 -- an @mention of a callsign with an apostrophe, a space or a hyphen now names that callsign in the Ward Room.**
+- **Cause.** `extract_mentions` read `@(\w+)`, so `@O'Brien` gave `O` and `@Number One` gave `Number`, and neither resolved: a Captain thread addressed to either notified every subscribed agent, unmarked, and an agent post naming either marked no one and linked no one.
+- **Change.** D1-D4 of `prompts/bf-1057-registry-aware-mention-matcher.md`: `extract_mentions` takes the callsign registry's callsigns (longest first, ignoring case, a non-word character or the end after the match; else `@word`), and the thread manager and message store read with them. No router change; the payload stays a list of strings.
+- **The Captain sees.** After the next restart, a thread or reply addressed `@O'Brien` or `@Number One` notifies that member alone, marked as mentioned; single-word callsigns and `@captain` read as before.
+- **Recorded, not done.** Slice 2 of #2142 (the `crew_profile.py` parsers); `_announce` writing a slot id for a member with no callsign; look-alike apostrophes.
+- Tests `tests/test_bf1057_registry_aware_mentions.py` (12; 45 collected). Contract `prompts/bf-1057-registry-aware-mention-matcher.md`.
+
 **BF-1056 (2026-12-13), #2116 F2 -- a thread's `max_responders` now holds for the notices its creation sends.**
 - **Cause.** The thread-created event carried no `max_responders`, and the router selects a new thread's cap from the event (cap selection reads the thread row only for posts), so a capped discuss thread's creation notices were not capped; the cap held only from its first reply on. AD-1347's work notices therefore also notified the department's subscribed peers (those not stopped and off cooldown) beside the members they named.
 - **Change.** D1-D3 of `prompts/bf-1056-thread-creation-responder-cap.md`: one key in the event; no router change.

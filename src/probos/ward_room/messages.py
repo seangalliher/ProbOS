@@ -273,6 +273,9 @@ class MessageStore:
         raises ends the rest; ``create_post`` logs it."""
         thread_id, author_id, parent_id = post.thread_id, post.author_id, post.parent_id
         author_callsign, body = post.author_callsign, post.body
+        # BF-1057 (#2142, D4): one reading of the @mentions, with the registry's callsigns, for the event and the links
+        known = self._callsign_registry.all_callsigns().values() if self._callsign_registry else None
+        mentions = extract_mentions(body, known_callsigns=known)
         from probos.events import EventType
         self._emit(EventType.WARD_ROOM_POST_CREATED, {
             "post_id": post.id,
@@ -280,7 +283,7 @@ class MessageStore:
             "author_id": author_id,
             "parent_id": parent_id,
             "author_callsign": author_callsign,
-            "mentions": extract_mentions(body),
+            "mentions": list(mentions),  # a copy: the event's list is not the one the links below read
             "cycle_id": current_cycle_id(),  # AD-1393 S1b (#1973): the id bound where the post is made; "" outside one
         })
 
@@ -288,7 +291,6 @@ class MessageStore:
         # links these ids, so the link names the agent the post addressed even if it is replaced meanwhile.
         # BF-1055 (#2116 F1, D1): no TaskEvent is sent for a mention; the router's notification delivers it.
         mention_targets: list[str] = []
-        mentions = extract_mentions(body)
         if mentions and self._callsign_registry:
             for callsign in mentions:
                 resolved = self._callsign_registry.resolve(callsign)
