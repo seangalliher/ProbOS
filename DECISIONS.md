@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1052 -- the crew record's agency level comes from the live trust score, not from an agent rank (2026-12-12, #2135)
+
+- **The source.** `get_consolidated_profile` derives `agency_level` as `agency_from_rank(Rank.from_trust(score))` from the live trust score, the BF-263 pattern of the agent profile route, the runtime and the proactive loop. No agent carries a `rank` attribute. Rejected: the profile store's `rank` (a second source of truth that can be stale; the Captain's direction); a shared helper across the five sites (a refactor the bug does not need).
+- **One read.** Block 3 keeps the raw score it reads for `trust`, and block 4 uses it; the displayed `trust` is rounded to 4 places, the level is not derived from it, because the proactive gate reads the raw score.
+- **A live agent only.** The key is sent only when the registry holds the agent and a trust network gave a score; otherwise it is absent, as `trust` is absent without a network.
+- **Two ranks can disagree.** The record's `rank` comes from the profile store and its `agency_level` from the live score; the comment at the field says so, and the test pins it.
+
 ### BF-1053 -- a recycled crew agent is oriented as a recycle, by a one-shot mark the spawner sets, in a record of its own; a returning crew member is not announced as joining (2026-12-12, #2116 N2)
 
 - **The signal.** `AgentSpawner.recycle` sets `BaseAgent.is_replacement` on the instance it builds, and `wire_agent` reads it. `wire_agent` had no way to tell a recycle from a restart: both find the slot's birth certificate. The spawner is the one place that builds a replacement (the pool is its only caller; no other code replaces an agent under its own id). Rejected: a table in the onboarding service of the instances it has wired per id (state that outlives the agent); a second argument to the pool's `on_agent_spawned` callback (a protocol change for every callback); the pool setting the mark (it does not build the object).
