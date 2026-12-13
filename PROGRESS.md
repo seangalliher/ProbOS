@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1059 (2026-12-13), #2116 O1 -- the Yeoman's proactive-scan digest goes to the Captain's notification queue, not to the crew as a broadcast DM.**
+- **Cause.** `YeomanAgent._emit_digest` broadcast a `direct_message` intent with `to: "captain"`, a key nothing reads; the broadcast reaches crew subscribers, so a digest would have reached the crew as a DM from Yeo and never the Captain. No producer of `proactive_scan` runs today (#1324), so it never fired.
+- **Change.** D1-D4 of `prompts/bf-1059-yeoman-digest-captain-notification.md`: one `runtime.notify` call (AD-323) titled `Yeo digest: N scan(s)` with the existing digest text, one INFO line of counts, and log-and-degrade on failure; the broadcast, its task and the AD-1276 callback are removed, and the AD-1276 digest-task test file is retired (D4).
+- **The Captain sees.** Nothing new today, because no scan producer runs. Once one is wired, each digest window shows one `Yeo digest` card from the yeoman (Bridge) in the notification panel, and the crew receives no digest DM.
+- **Recorded, not done.** A bound on unread digests; Yeo's role text still says "DM digest"; the AD-752 cron feed (#2143); wiring `ProactiveScanAgent` (#1324).
+- Tests `tests/test_bf1059_yeoman_digest_notification.py` (6; 6 collected); 4 tests edited in `tests/test_yeoman_agent.py`, one fixture line in `tests/test_issue1419_failed_start_rollback.py`; `tests/test_ad1276_yeoman_digest_task_reports.py` retired. Contract `prompts/bf-1059-yeoman-digest-captain-notification.md`.
+
 **BF-1058 (2026-12-13), #2116 R1 and R3 -- a fault resolution the Captain orders is written before it takes effect.**
 - **Cause.** `FaultReportStore.resolve` moved the cached record, then logged and swallowed a failed write, so the order route answered 200 and audited an order whose row stayed `open`; a restart brought the fault back.
 - **Change.** D1-D5 of `prompts/bf-1058-fault-resolution-durable-result.md`: `resolve(..., durable=True)` writes first and raises `FaultResolutionNotWritten` on a failed write, leaving the record, the observer and the events unchanged; the route passes it and answers 503 `fault_resolution_not_written`, with no audit entry. The durable write runs in a task of its own; a cancelled caller is held until it ends, the record is settled to what it did, then the cancellation is raised. Callers without `durable` (the start pass, `verify_and_close`) keep today's path. R3: the BF-1010 failure test visits the failing record first.
