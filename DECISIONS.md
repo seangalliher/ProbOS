@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1058 -- a Captain's fault order that is not written takes no effect (2026-12-13, #2116 R1)
+
+- **The rule.** D2-D4 of `prompts/bf-1058-fault-resolution-durable-result.md`: a `durable` resolution writes first and changes nothing when the write fails; a cache-only store and an UPDATE that matches no row are not failures. A cancellation of the caller is held until the write has ended, the record is settled to what the write did, and the cancellation is then raised (the AD-1343 pattern of `agent_stop.py`), because aiosqlite finishes a COMMIT it has begun.
+- **Why.** The route answered 200 and audited an order the disk did not hold. A resolution relaxes (it clears a warning), so it follows hearing's unmute, which is refused and keeps the prior state, not `agent_stop`'s stop, which applies until restart. Applying until restart would also make a retry answer 409.
+- **Rejected.** A second method (two copies of the lookup and the `expect_open` check); apply-then-roll-back (a reader during the awaited write would see the move); durable by default for every caller (changes the start pass and `verify_and_close`, out of scope).
+
 ### BF-1057 -- the Ward Room reads an @mention against the callsign registry (2026-12-13, #2142 slice 1)
 
 - **The rule.** D1 of `prompts/bf-1057-registry-aware-mention-matcher.md` (the registry's callsigns first, longest first, ignoring case, bounded by a non-word character or the end; else `@word`); no vocabulary reads as before (D2); the vocabulary is every callsign the registry maps, read at each creation (D3); the Ward Room's one registry binding reaches the thread manager and the message store (D4).

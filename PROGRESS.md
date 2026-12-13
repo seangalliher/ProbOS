@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1058 (2026-12-13), #2116 R1 and R3 -- a fault resolution the Captain orders is written before it takes effect.**
+- **Cause.** `FaultReportStore.resolve` moved the cached record, then logged and swallowed a failed write, so the order route answered 200 and audited an order whose row stayed `open`; a restart brought the fault back.
+- **Change.** D1-D5 of `prompts/bf-1058-fault-resolution-durable-result.md`: `resolve(..., durable=True)` writes first and raises `FaultResolutionNotWritten` on a failed write, leaving the record, the observer and the events unchanged; the route passes it and answers 503 `fault_resolution_not_written`, with no audit entry. The durable write runs in a task of its own; a cancelled caller is held until it ends, the record is settled to what it did, then the cancellation is raised. Callers without `durable` (the start pass, `verify_and_close`) keep today's path. R3: the BF-1010 failure test visits the failing record first.
+- **The Captain sees.** An order whose write fails answers 503 `fault_resolution_not_written` and the fault stays in the Bridge list; sending it again succeeds once the store accepts the write. The HXI sends no order, so nothing changes there.
+- **Recorded, not done.** R2 (with #1352 S2c); the start pass on `durable=True` (follow-up 1).
+- Tests `tests/test_bf1058_fault_resolution_durable.py` (13; 47 collected); one test edited in `tests/test_bf1010_fault_resolution.py`. Contract `prompts/bf-1058-fault-resolution-durable-result.md`.
+
 **BF-1057 (2026-12-13), #2142 slice 1 -- an @mention of a callsign with an apostrophe, a space or a hyphen now names that callsign in the Ward Room.**
 - **Cause.** `extract_mentions` read `@(\w+)`, so `@O'Brien` gave `O` and `@Number One` gave `Number`, and neither resolved: a Captain thread addressed to either notified every subscribed agent, unmarked, and an agent post naming either marked no one and linked no one.
 - **Change.** D1-D4 of `prompts/bf-1057-registry-aware-mention-matcher.md`: `extract_mentions` takes the callsign registry's callsigns (longest first, ignoring case, a non-word character or the end after the match; else `@word`), and the thread manager and message store read with them. No router change; the payload stays a list of strings.
