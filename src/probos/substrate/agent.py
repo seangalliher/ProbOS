@@ -37,6 +37,11 @@ class BaseAgent(ABC):
     intent_descriptors: list[IntentDescriptor] = []
     initial_confidence: float = 0.8
     callsign: str = ""
+    # BF-1053 (#2116 N2): True on the instance AgentSpawner.recycle builds to replace a predecessor that had its id.
+    # The replacement is a new object, so per-instance state the predecessor held (a crew agent's working memory)
+    # is not carried over. AgentOnboardingService.wire_agent reads it once, to orient the agent as a recycle and
+    # not a stasis, and clears it: a later re-wire of the same live object is not a fresh replacement.
+    is_replacement: bool = False
 
     def __init__(self, pool: str = "default", **kwargs: Any) -> None:
         self.id: AgentID = kwargs.pop("agent_id", None) or uuid.uuid4().hex

@@ -125,6 +125,9 @@ class AgentSpawner:
             replacement = await self.spawn(
                 agent_type, pool, agent_id=agent_id, **spawn_kwargs
             )
+            # BF-1053 (#2116 N2): the replacement has the predecessor's id and none of its per-instance state. The
+            # pool wires it next, and wire_agent reads this once to orient it as a recycle, not as a stasis recovery.
+            replacement.is_replacement = True
             lost = sorted(
                 name for name in had if getattr(replacement, name, None) is None
             )

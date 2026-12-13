@@ -4,9 +4,10 @@ Builds structured orientation context for agent cognitive grounding at boot time
 inspired by MR re-localization (re-establishing position after tracking loss) and
 hippocampal cognitive map theory (O'Keefe & Nadel 1978).
 
-Three lifecycle modes:
+Four lifecycle modes:
   - Cold start: Full identity + cognitive + first-duty orientation
   - Warm boot: Stasis summary + re-orientation reminder
+  - Recycle: A replacement instance's record (no stasis) + re-orientation reminder (BF-1053)
   - Proactive supplement: Diminishing reminder during orientation window
 """
 
@@ -43,7 +44,7 @@ class OrientationContext:
     crew_count: int = 0
     departments: list[str] = field(default_factory=list)
     # Lifecycle
-    lifecycle_state: str = ""  # "first_boot", "cold_start", "stasis_recovery", "restart"
+    lifecycle_state: str = ""  # "first_boot", "cold_start", "stasis_recovery", "restart", "recycle"
     agent_age_seconds: float = 0.0
     stasis_duration_seconds: float = 0.0  # 0.0 if not stasis recovery
     # BF-144: Authoritative timestamps for stasis recovery
@@ -537,6 +538,50 @@ class OrientationService:
                 "- Memories are retrieved via cosine similarity, not by 'strength' or 'emotion.'\n"
                 f"- Nothing processed during your stasis{'.' if ctx.stasis_stop_note else ' — memories are exactly as they were.'}\n"
                 "- Dream consolidation runs now (at startup), not during offline time.\n"
+                "- Trust is a Bayesian numeric score, not a feeling.\n"
+                "- Your cognition is discrete inference cycles, not continuous awareness."
+            )
+
+        return "\n\n".join(parts)
+
+    def render_recycle_orientation(self, ctx: OrientationContext) -> str:
+        """Render the orientation of an agent instance that replaced its predecessor while the vessel kept running.
+
+        BF-1053 (#2116 N2). A pool recycle is not a stasis: nothing went offline, so there is no stasis record, no
+        Duration and no promise that memories are exactly as they were. The replacement keeps its identity and its
+        episodic memories (they are stored outside the instance). Its working memory is a new, empty one, and nothing
+        restores the predecessor's: the AD-573 restore is a stasis-recovery step that runs once, at boot.
+        """
+        parts: list[str] = []
+
+        # The record: what happened, and what is true of the replacement. Every line is a fact the code makes true.
+        parts.append("\n".join([
+            "RECYCLE RECORD (AUTHORITATIVE - cite this, do not estimate):",
+            "  What happened: the vessel's pool health pass replaced your agent instance "
+            "while the vessel kept running.",
+            "  This was not a stasis: the vessel did not go offline, so there is no stasis interval, "
+            "shutdown time or resume time.",
+            "  No downtime was measured; do not estimate one.",
+            f"  Your identity is intact - you are still {ctx.callsign or 'yourself'}"
+            f"{', ' + ctx.post + ' in ' + ctx.department if ctx.post and ctx.department else ''}.",
+            "  Your episodic memories are intact: they are stored outside your agent instance, "
+            "and the restart did not change them.",
+            "  Your working memory starts empty: what the replaced instance held in it (recent actions, "
+            "conversations, engagements and conclusions) was not carried over.",
+        ]))
+
+        parts.append("\n".join([
+            "RE-ORIENTATION:",
+            "- Activity may have gone by while you were being replaced. Review bridge alerts and Ward Room activity.",
+            "- Do not assume your recent context survived: check temporal anchors before you rely on it.",
+            "- Resume normal operations. Your cognitive grounding is active.",
+        ]))
+
+        # The warm-boot reminder less its two stasis lines: nothing went offline and nothing ran at startup.
+        if ctx.manifest:
+            parts.append(
+                "ARCHITECTURE REMINDER:\n"
+                "- Memories are retrieved via cosine similarity, not by 'strength' or 'emotion.'\n"
                 "- Trust is a Bayesian numeric score, not a feeling.\n"
                 "- Your cognition is discrete inference cycles, not continuous awareness."
             )

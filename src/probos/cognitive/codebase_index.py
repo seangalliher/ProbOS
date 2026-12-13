@@ -11,6 +11,7 @@ import ast
 import inspect
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,25 @@ _PROJECT_DOCS = [
     "docs/development/roadmap.md",
     "docs/development/contributing.md",
 ]
+
+# Documents that are a log of bold entry lines under a few headings, not a tree of headings (BF-1049, #2127).
+# PROGRESS.md records every change as one line at column 0, `**AD-1312 slice 1a (2026-12-07), #1366 -- ...**`,
+# in the order the changes were recorded, newest first. In these documents (by path under the project root) such
+# a line starts a section, so a request can name an entry, and every section is scored on its text as well as its
+# name. In every other document a bold line at column 0 is a field label inside a heading's section
+# (`**Date:**`, `**Decision.**`): the heading stays the section, scored on its name alone.
+_ENTRY_LOG_DOCS = frozenset({"PROGRESS.md"})
+
+# A bold entry line: `**` at column 0, then a lead-in that starts with a visible character and runs to the next
+# `**` (a single `*` of emphasis inside it is fine). The lead-in is the section's name.
+_ENTRY_LINE_RE = re.compile(r"\*\*([^\s*].*?)\*\*")
+
+# What a word of a request carries when it is split on whitespace ("name,", "(offline)") and a heading never does.
+_KEYWORD_PUNCTUATION = ".,;:!?()[]{}\"'`"
+
+# The most distinct words of a request that a read counts. An entry log is scanned for each of them and a request
+# has no length limit (``DesignRequest.feature`` is a bare ``str``), so the work of a read grows with the words.
+_MAX_SECTION_KEYWORDS = 32
 
 # The project's test suite, listed by name only and kept out of _file_tree (#1444)
 _TESTS_DIR = "tests"
@@ -135,6 +155,25 @@ def _list_test_files(project_root: Path) -> tuple[str, ...]:
         )  # BF-880 A-2 end of the discard warning
         return ()  # BF-880 A-2 the listing is discarded
     return tuple(f"{_TESTS_DIR}/{name}" for name in names)
+
+
+def _section_keywords(keywords: list[str]) -> list[str]:
+    """The words of a request that can name a section (BF-1049, #2127).
+
+    Lower-cased and trimmed of surrounding punctuation, minus the stop words and single characters that
+    ``query()`` and both ``introspect`` callers drop before they ask, each word once, and at most
+    ``_MAX_SECTION_KEYWORDS`` of them: a substring test would otherwise match "a", "by" or "in" against every
+    heading and every entry.
+    """
+    trimmed = (kw.lower().strip(_KEYWORD_PUNCTUATION) for kw in keywords)
+    words = dict.fromkeys(kw for kw in trimmed if len(kw) > 1 and kw not in _STOP_WORDS)
+    return list(words)[:_MAX_SECTION_KEYWORDS]
+
+
+def _section_texts(file_lines: list[str], sections: list[dict[str, Any]]) -> list[str]:
+    """The lower-cased text of each section, in section order: from its line to the line before the next one's."""
+    ends = [sec["line"] - 1 for sec in sections[1:]] + [len(file_lines)]
+    return ["".join(file_lines[sec["line"] - 1:end]).lower() for sec, end in zip(sections, ends)]
 
 
 class CodebaseIndex:
@@ -394,6 +433,12 @@ class CodebaseIndex:
 
         Returns concatenated text of matching sections, up to max_lines total.
         Falls back to reading the first max_lines if no sections match.
+
+        A section is a heading or, in a document of ``_ENTRY_LOG_DOCS``, a bold entry line. A heading is scored
+        on its name; in an entry log every section is scored on its name and its text, one point for each word
+        in each. Sections come back best match first and, among equal matches, in document order: newest first
+        for PROGRESS.md. Only the words that can name a section count (``_section_keywords``), so a request that
+        names nothing reads the top of the document: the newest entries of PROGRESS.md.
         """
         meta = self._file_tree.get(file_path)
         if meta is None or meta.get("type") != "doc":
@@ -403,11 +448,19 @@ class CodebaseIndex:
         if not sections:
             return self.read_source(file_path, end_line=max_lines)
 
-        # Score each section by keyword matches
+        # Only words that can name a section count (BF-1049, #2127)
+        keywords = _section_keywords(keywords)
+
+        # An entry log is scored on each section's text as well as its name: a request says what an entry holds
+        # far more often than it repeats the headline, so its file is read before the scoring (BF-1049)
+        full_text = self.read_source(file_path) if meta.get("entry_log") else ""
+        texts = _section_texts(full_text.splitlines(keepends=True), sections) if full_text else [""] * len(sections)
+
+        # Score each section by keyword matches: one point for the name and one for the text
         scored: list[tuple[int, dict[str, Any]]] = []
-        for sec in sections:
+        for sec, text_lower in zip(sections, texts):
             name_lower = sec["name"].lower()
-            score = sum(1 for kw in keywords if kw in name_lower)
+            score = sum((kw in name_lower) + (kw in text_lower) for kw in keywords)
             if score > 0:
                 scored.append((score, sec))
         scored.sort(key=lambda t: -t[0])
@@ -419,8 +472,8 @@ class CodebaseIndex:
         # Build section line ranges: each section runs from its start to the next section's start
         all_lines = sorted(s["line"] for s in sections)
 
-        # Read the full file to slice sections
-        full_text = self.read_source(file_path)
+        # Read the full file to slice sections (an entry log's was read for the scoring)
+        full_text = full_text or self.read_source(file_path)
         if not full_text:
             return ""
         file_lines = full_text.splitlines(keepends=True)
@@ -591,6 +644,7 @@ class CodebaseIndex:
         # First # heading is the title (equivalent to docstring)
         title: str | None = None
         sections: list[dict[str, Any]] = []  # AD-300: section name + line number
+        entry_log = rel in _ENTRY_LOG_DOCS  # BF-1049: in a log of bold entry lines, each one starts a section
         for i, line in enumerate(lines):
             stripped = line.strip()
             if stripped.startswith("# ") and title is None:
@@ -600,11 +654,19 @@ class CodebaseIndex:
                     "name": stripped.lstrip("#").strip(),
                     "line": i + 1,  # 1-indexed
                 })
+            elif entry_log and (entry := _ENTRY_LINE_RE.match(line)):
+                sections.append({
+                    "name": entry.group(1).strip(),
+                    "line": i + 1,  # 1-indexed
+                    "entry": True,
+                })
 
         return {
             "docstring": title,
-            "classes": [s["name"] for s in sections],  # keep for backward compat with query()
+            # keep for backward compat with query(): the headings only, so that no entry enters query()'s ranking
+            "classes": [s["name"] for s in sections if not s.get("entry")],
             "sections": sections,  # AD-300: structured section data
+            "entry_log": entry_log,  # BF-1049: read_doc_sections scores such a document's sections on their text
             "type": "doc",
         }
 
