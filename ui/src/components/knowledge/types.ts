@@ -16,6 +16,10 @@ export interface KnowledgeBrowserDoc extends KnowledgeBrowserEntry {
   content: string;
 }
 
+export interface KnowledgeSearchResult extends KnowledgeBrowserEntry { score: number; snippet: string; content_chars?: number | null }
+
+export interface KnowledgeSearch { query: string; results: KnowledgeSearchResult[]; count: number }
+
 export interface KnowledgeReference {
   kind: 'wikilink' | 'callsign' | 'topic_slug' | 'tag';
   target: string;

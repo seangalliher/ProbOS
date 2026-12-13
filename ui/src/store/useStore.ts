@@ -25,10 +25,6 @@ import type {
   GameState,  // AD-526b
   CrewManifestEntry,  // AD-513
   CrewPresenceMap, PresenceState,    // AD-930
-  NotebookEntry,      // AD-523b
-  NotebookAuthor,     // AD-523b
-  NotebookDetail,     // AD-523b
-  NotebookSearchResult,  // AD-523b
   BehavioralSnapshot,  // AD-569g
   BehavioralMetricsLatestWire, BehavioralMetricsHistoryWire,  // AD-1312 S1b
   SpatialViewMode, SpatialSelection, SpatialGraphData, SpatialLayoutData,  // AD-520
@@ -50,9 +46,10 @@ import { applyLessonEvent } from './useLessonsStore';
 // AD-562: Knowledge Browser types
 import type {
   KnowledgeBrowserEntry, KnowledgeBrowserDoc, KnowledgeBrowserBacklinks,
-  KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters,
+  KnowledgeBrowserGraphData, KnowledgeBrowserTimeline, KnowledgeBrowserFilters, KnowledgeSearch, KnowledgeSearchResult,
 } from '../components/knowledge/types';
 import { DEFAULT_KNOWLEDGE_BROWSER_FILTERS } from '../components/knowledge/types';
+import { KNOWLEDGE_SEARCH_SCOPE, knowledgeScope } from '../components/knowledge/knowledgeView';
 import { trustFromWire } from '../components/crew/crewTruth';
 import { idleResource, loadingResource, requestResource, nextResourcePoll } from '../utils/resourceState';
 import type { ResourceState, ResourcePoll } from '../utils/resourceState';
@@ -80,22 +77,41 @@ export function isApprovalPayload(queue: ApprovalQueue, value: unknown): value i
   return value.requests.every(isSkillRequestView);
 }
 
-export type KnowledgeResource = 'browse' | 'graph' | 'timeline' | 'document' | 'backlinks';
+export type KnowledgeResource = 'browse' | 'graph' | 'timeline' | 'document' | 'backlinks' | 'search';
 type KnowledgeBrowse = { documents: KnowledgeBrowserEntry[]; count: number; filters_applied: Record<string, unknown> };
-type KnowledgePayload = KnowledgeBrowse | KnowledgeBrowserGraphData | KnowledgeBrowserTimeline | KnowledgeBrowserDoc | KnowledgeBrowserBacklinks;
+type KnowledgePayload = KnowledgeBrowse | KnowledgeBrowserGraphData | KnowledgeBrowserTimeline | KnowledgeBrowserDoc | KnowledgeBrowserBacklinks | KnowledgeSearch;
 type KnowledgeResources = Record<KnowledgeResource, ResourceState<KnowledgePayload>>;
 
 const knowledgeRequests = new Map<KnowledgeResource, AbortController>();
 
 function knowledgeResources(): KnowledgeResources {
-  return { browse: idleResource(), graph: idleResource(), timeline: idleResource(), document: idleResource(), backlinks: idleResource() };
+  return { browse: idleResource(), graph: idleResource(), timeline: idleResource(), document: idleResource(), backlinks: idleResource(), search: idleResource() };
 }
 
-function cancelKnowledgeRequests(resources: KnowledgeResource[] = ['browse', 'graph', 'timeline', 'document', 'backlinks']): void {
+// The reads that do not depend on a committed search: a filter change that leaves `directory` alone cancels only these.
+const KNOWLEDGE_READS_WITHOUT_SEARCH: KnowledgeResource[] = ['browse', 'graph', 'timeline', 'document', 'backlinks'];
+
+function cancelKnowledgeRequests(resources: KnowledgeResource[] = [...KNOWLEDGE_READS_WITHOUT_SEARCH, 'search']): void {
   for (const resource of resources) {
     knowledgeRequests.get(resource)?.abort();
     knowledgeRequests.delete(resource);
   }
+}
+
+// The reads for the current selection; `search` is listed only when the caller says a query is committed.
+function knowledgeReads(selected: boolean, search: boolean): KnowledgeResource[] {
+  const resources: KnowledgeResource[] = ['browse', 'graph', 'timeline'];
+  if (selected) resources.push('document', 'backlinks');
+  if (search) resources.push('search');
+  return resources;
+}
+
+// The search request's URL and identity: the client-side filters are not part of either, only the query and `directory`.
+function knowledgeSearchRead(query: string, directory: string): { url: string; identity: string } {
+  return {
+    url: `/api/records/search?q=${encodeURIComponent(query)}&scope=${KNOWLEDGE_SEARCH_SCOPE}&directory=${encodeURIComponent(directory)}`,
+    identity: JSON.stringify(['search', query, directory]),
+  };
 }
 
 function knowledgeObject(value: unknown): value is Record<string, unknown> {
@@ -115,12 +131,26 @@ function knowledgeEntry(value: unknown): value is KnowledgeBrowserEntry {
     && (frontmatter.tags == null || (Array.isArray(frontmatter.tags) && frontmatter.tags.every(tag => typeof tag === 'string')));
 }
 
+function knowledgeSearchResult(value: unknown): value is KnowledgeSearchResult {
+  if (!knowledgeEntry(value)) return false;
+  const result = value as unknown as Record<string, unknown>;
+  return isFiniteNumber(result.score)
+    && typeof result.snippet === 'string'
+    && (result.content_chars == null || knowledgeCount(result.content_chars));
+}
+
 function knowledgePayload(resource: KnowledgeResource, value: unknown, path: string | null): value is KnowledgePayload {
   if (!knowledgeObject(value)) return false;
   switch (resource) {
     case 'browse':
       return Array.isArray(value.documents) && value.documents.every(knowledgeEntry)
         && knowledgeCount(value.count) && value.count === value.documents.length && knowledgeObject(value.filters_applied);
+    case 'search':
+      return typeof value.query === 'string'
+        && Array.isArray(value.results)
+        && value.results.every(knowledgeSearchResult)
+        && knowledgeCount(value.count)
+        && value.count === value.results.length;
     case 'document':
       return knowledgeEntry(value) && value.path === path && typeof (value as unknown as Record<string, unknown>).content === 'string';
     case 'backlinks':
@@ -161,6 +191,7 @@ function knowledgePayload(resource: KnowledgeResource, value: unknown, path: str
 function emptyKnowledgePayload(resource: KnowledgeResource, payload: KnowledgePayload): boolean {
   switch (resource) {
     case 'browse': return (payload as KnowledgeBrowse).documents.length === 0;
+    case 'search': return (payload as KnowledgeSearch).results.length === 0;
     case 'graph': return (payload as KnowledgeBrowserGraphData).nodes.length === 0;
     case 'timeline': return (payload as KnowledgeBrowserTimeline).buckets.length === 0;
     case 'document': return (payload as KnowledgeBrowserDoc).content.length === 0;
@@ -178,6 +209,7 @@ function knowledgeData(resource: KnowledgeResource, data: KnowledgePayload | nul
     case 'timeline': return { knowledgeBrowserTimeline: data as KnowledgeBrowserTimeline | null };
     case 'document': return { knowledgeBrowserSelectedDoc: data as KnowledgeBrowserDoc | null };
     case 'backlinks': return { knowledgeBrowserBacklinks: data as KnowledgeBrowserBacklinks | null };
+    case 'search': return {};
   }
 }
 
@@ -735,15 +767,6 @@ export interface HXIState {
   // AD-1312 S1a: what each read reported; `crewManifest` and `presence` are projections of its ready or empty result.
   crewManifestResource: ResourceState<CrewManifestPayload>;
   presenceResource: ResourceState<CrewPresencePayload>;
-  // AD-523b: Crew Notebooks Browser
-  notebooksOpen: boolean;
-  notebooksAuthors: NotebookAuthor[];
-  notebooksEntries: NotebookEntry[];          // entries for currently selected author
-  notebooksSelectedAuthor: string | null;     // callsign or null
-  notebooksSelectedEntry: NotebookDetail | null;
-  notebooksSearchQuery: string;
-  notebooksSearchResults: NotebookSearchResult[] | null;  // null = not in search mode
-  notebooksLoading: boolean;
   // AD-919/AD-931: unified Chats panel (focused panel, NotebooksPanel precedent).
   chatsOpen: boolean;
   // AD-569g: Behavioral Metrics Dashboard
@@ -772,6 +795,8 @@ export interface HXIState {
   knowledgeBrowserTimeline: KnowledgeBrowserTimeline | null;
   knowledgeBrowserLoading: boolean;
   knowledgeBrowserResources: KnowledgeResources;
+  knowledgeBrowserQuery: string;
+  knowledgeBrowserSearchQuery: string | null;
   // Assignments (AD-408)
   assignments: Assignment[];
   // Scheduled Tasks (Phase 25a)
@@ -945,6 +970,9 @@ export interface HXIState {
   selectKnowledgeBrowserEntry: (path: string) => Promise<void>;
   refreshKnowledgeBrowser: () => Promise<void>;
   retryKnowledgeResource: (resource: KnowledgeResource) => Promise<void>;
+  setKnowledgeBrowserQuery: (q: string) => void;
+  runKnowledgeSearch: () => Promise<void>;
+  clearKnowledgeSearch: () => void;
   // Ward Room HXI actions (AD-407c)
   openWardRoom: (channelId?: string) => void;
   closeWardRoom: () => void;
@@ -1874,15 +1902,6 @@ export const useStore = create<HXIState>((set, get) => ({
   presence: {},
   crewManifestResource: idleResource(),
   presenceResource: idleResource(),
-  // AD-523b
-  notebooksOpen: false,
-  notebooksAuthors: [],
-  notebooksEntries: [],
-  notebooksSelectedAuthor: null,
-  notebooksSelectedEntry: null,
-  notebooksSearchQuery: '',
-  notebooksSearchResults: null,
-  notebooksLoading: false,
   // AD-919/AD-931: unified Chats panel
   chatsOpen: false,
   // AD-569g: Behavioral Metrics Dashboard
@@ -1910,6 +1929,8 @@ export const useStore = create<HXIState>((set, get) => ({
   knowledgeBrowserTimeline: null,
   knowledgeBrowserLoading: false,
   knowledgeBrowserResources: knowledgeResources(),
+  knowledgeBrowserQuery: '',
+  knowledgeBrowserSearchQuery: null,
   // Assignments (AD-408)
   assignments: [],
   // Scheduled Tasks (Phase 25a)
@@ -2086,53 +2107,28 @@ export const useStore = create<HXIState>((set, get) => ({
       ? { presenceResource: result, presence: presenceProjection(result.data.presence) }
       : { presenceResource: result });
   },
-  // AD-523b: Crew Notebooks Browser
+  // AD-1312 S2: the seven notebook actions are adapters over the Knowledge state: Notebooks is Knowledge with its directory filter set to "notebooks".
   openNotebooks: async () => {
-    set({ notebooksOpen: true, notebooksLoading: true });
-    try {
-      const res = await fetch('/api/records/documents?directory=notebooks');
-      if (!res.ok) {
-        set({ notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const docs: NotebookEntry[] = (data.documents || []).map((d: any) => ({
-        path: d.path || '',
-        frontmatter: (d.frontmatter || {}) as any,
-      }));
-      // Group by author callsign (path = "notebooks/<callsign>/<file>.md")
-      const groups = new Map<string, { count: number; depts: Map<string, number> }>();
-      for (const e of docs) {
-        const parts = e.path.split('/');
-        if (parts.length < 3 || parts[0] !== 'notebooks') continue;
-        const cs = parts[1];
-        if (!groups.has(cs)) groups.set(cs, { count: 0, depts: new Map() });
-        const g = groups.get(cs)!;
-        g.count += 1;
-        const dept = e.frontmatter.department || '';
-        if (dept) g.depts.set(dept, (g.depts.get(dept) || 0) + 1);
-      }
-      const authors: NotebookAuthor[] = Array.from(groups.entries()).map(([cs, g]) => {
-        let topDept = '';
-        let topCount = 0;
-        for (const [d, c] of g.depts.entries()) {
-          if (c > topCount) { topDept = d; topCount = c; }
-        }
-        return { callsign: cs, department: topDept, entryCount: g.count };
-      }).sort((a, b) => a.callsign.localeCompare(b.callsign));
-      set({ notebooksAuthors: authors, notebooksLoading: false });
-    } catch {
-      set({ notebooksLoading: false });
-    }
+    cancelKnowledgeRequests();   // before the reset, so that no answer for the earlier scope lands after it
+    set({
+      knowledgeBrowserFilters: { ...DEFAULT_KNOWLEDGE_BROWSER_FILTERS, directory: 'notebooks' },
+      knowledgeBrowserView: 'list',
+      knowledgeBrowserQuery: '', knowledgeBrowserSearchQuery: null,
+      knowledgeBrowserSelectedPath: null, knowledgeBrowserSelectedDoc: null, knowledgeBrowserBacklinks: null,
+      knowledgeBrowserGraphData: null, knowledgeBrowserTimeline: null, knowledgeBrowserEntries: [],
+      knowledgeBrowserResources: knowledgeResources(), knowledgeBrowserLoading: false,
+    });
+    await get().openKnowledgeBrowser();
   },
-  closeNotebooks: () => set({
-    notebooksOpen: false,
-    notebooksSelectedAuthor: null,
-    notebooksSelectedEntry: null,
-    notebooksEntries: [],
-    notebooksSearchQuery: '',
-    notebooksSearchResults: null,
-  }),
+  closeNotebooks: () => { if (knowledgeScope(get().knowledgeBrowserFilters) === 'notebooks') get().closeKnowledgeBrowser(); },
+  selectNotebookAuthor: async (callsign) => get().setKnowledgeBrowserFilters({ directory: 'notebooks', author: callsign }),
+  selectNotebookEntry: (path) => get().selectKnowledgeBrowserEntry(path),
+  setNotebookSearchQuery: (q) => get().setKnowledgeBrowserQuery(q),
+  runNotebookSearch: async () => {
+    if (knowledgeScope(get().knowledgeBrowserFilters) !== 'notebooks') get().setKnowledgeBrowserFilters({ directory: 'notebooks' });
+    await get().runKnowledgeSearch();
+  },
+  clearNotebookSearch: () => get().clearKnowledgeSearch(),
   // AD-919/AD-931: Chats panel open/close (synchronous; the panel fetches on mount).
   openChats: () => set({ chatsOpen: true }),
   closeChats: () => set({ chatsOpen: false }),
@@ -2141,87 +2137,6 @@ export const useStore = create<HXIState>((set, get) => ({
   closeWorkstation: () => set({ workstationOpen: false, workstationDoc: null }),
   openWorkspace: (ws) => set({ workspaceOpen: true, activeWorkspace: ws }),  // AD-1023
   closeWorkspace: () => set({ workspaceOpen: false, activeWorkspace: null }),  // AD-1023
-  selectNotebookAuthor: async (callsign: string) => {
-    set({
-      notebooksSelectedAuthor: callsign,
-      notebooksSelectedEntry: null,
-      notebooksLoading: true,
-      notebooksSearchResults: null,
-    });
-    try {
-      const res = await fetch(`/api/records/documents?directory=notebooks/${encodeURIComponent(callsign)}`);
-      if (!res.ok) {
-        set({ notebooksEntries: [], notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const entries: NotebookEntry[] = (data.documents || []).map((d: any) => ({
-        path: d.path || '',
-        frontmatter: (d.frontmatter || {}) as any,
-      }));
-      // Sort newest first by frontmatter.updated || created
-      entries.sort((a, b) => {
-        const ta = a.frontmatter.updated || a.frontmatter.created || '';
-        const tb = b.frontmatter.updated || b.frontmatter.created || '';
-        return tb.localeCompare(ta);
-      });
-      set({ notebooksEntries: entries, notebooksLoading: false });
-    } catch {
-      set({ notebooksEntries: [], notebooksLoading: false });
-    }
-  },
-  selectNotebookEntry: async (path: string) => {
-    set({ notebooksLoading: true });
-    try {
-      const res = await fetch(`/api/records/documents/${path.split('/').map(encodeURIComponent).join('/')}?reader=captain`);
-      if (!res.ok) {
-        set({ notebooksSelectedEntry: null, notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      set({
-        notebooksSelectedEntry: {
-          path: data.path || path,
-          frontmatter: (data.frontmatter || {}) as any,
-          content: data.content || '',
-        },
-        notebooksLoading: false,
-      });
-    } catch {
-      set({ notebooksSelectedEntry: null, notebooksLoading: false });
-    }
-  },
-  setNotebookSearchQuery: (q: string) => set({ notebooksSearchQuery: q }),
-  runNotebookSearch: async () => {
-    const q = get().notebooksSearchQuery.trim();
-    if (!q) {
-      set({ notebooksSearchResults: null });
-      return;
-    }
-    set({ notebooksLoading: true });
-    try {
-      // BF-952 A1: the server confines the walk to notebooks/ before its cap of 20, so a note
-      // is not cut by twenty better matches elsewhere; the filter below stays as a guard.
-      const res = await fetch(`/api/records/search?q=${encodeURIComponent(q)}&scope=ship&directory=notebooks`);
-      if (!res.ok) {
-        set({ notebooksSearchResults: [], notebooksLoading: false });
-        return;
-      }
-      const data = await res.json();
-      const all: NotebookSearchResult[] = (data.results || []).map((r: any) => ({
-        path: r.path || '',
-        frontmatter: (r.frontmatter || {}) as any,
-        score: r.score || 0,
-        snippet: r.snippet || '',
-      }));
-      // Filter to notebooks/* only — a guard; the server already confined the walk (BF-952 A1)
-      const filtered = all.filter(r => r.path.startsWith('notebooks/'));
-      set({ notebooksSearchResults: filtered, notebooksLoading: false });
-    } catch {
-      set({ notebooksSearchResults: [], notebooksLoading: false });
-    }
-  },
-  clearNotebookSearch: () => set({ notebooksSearchQuery: '', notebooksSearchResults: null }),
   // AD-569g: Behavioral Metrics Dashboard
   openBehavioralMetrics: async () => {
     set({ behavioralMetricsOpen: true, behavioralMetricsLoading: true });
@@ -2286,6 +2201,8 @@ export const useStore = create<HXIState>((set, get) => ({
       knowledgeBrowserTimeline: null,
       knowledgeBrowserLoading: false,
       knowledgeBrowserResources: knowledgeResources(),
+      knowledgeBrowserQuery: '',
+      knowledgeBrowserSearchQuery: null,
     });
   },
   setKnowledgeBrowserView: (view) => set({ knowledgeBrowserView: view }),
@@ -2295,18 +2212,19 @@ export const useStore = create<HXIState>((set, get) => ({
       void get().refreshKnowledgeBrowser();
       return;
     }
-    cancelKnowledgeRequests();
-    set({
+    // Only a new `directory` changes the search request: any other filter leaves a committed search, pending or answered, as it is.
+    const rerunSearch = next.directory !== get().knowledgeBrowserFilters.directory && get().knowledgeBrowserSearchQuery !== null;
+    cancelKnowledgeRequests(rerunSearch ? undefined : KNOWLEDGE_READS_WITHOUT_SEARCH);
+    set(state => ({
       knowledgeBrowserFilters: next,
-      knowledgeBrowserResources: knowledgeResources(),
+      knowledgeBrowserResources: rerunSearch ? knowledgeResources() : { ...knowledgeResources(), search: state.knowledgeBrowserResources.search },
       knowledgeBrowserEntries: [], knowledgeBrowserGraphData: null, knowledgeBrowserTimeline: null,
       knowledgeBrowserSelectedDoc: null, knowledgeBrowserBacklinks: null, knowledgeBrowserLoading: false,
-    });
-    void get().refreshKnowledgeBrowser();
+    }));
+    void Promise.all(knowledgeReads(Boolean(get().knowledgeBrowserSelectedPath), rerunSearch).map(resource => get().retryKnowledgeResource(resource)));
   },
   refreshKnowledgeBrowser: async () => {
-    const resources: KnowledgeResource[] = ['browse', 'graph', 'timeline'];
-    if (get().knowledgeBrowserSelectedPath) resources.push('document', 'backlinks');
+    const resources = knowledgeReads(Boolean(get().knowledgeBrowserSelectedPath), get().knowledgeBrowserSearchQuery !== null);
     await Promise.all(resources.map(resource => get().retryKnowledgeResource(resource)));
   },
   selectKnowledgeBrowserEntry: async (path: string) => {
@@ -2334,6 +2252,8 @@ export const useStore = create<HXIState>((set, get) => ({
     if (!get().knowledgeBrowserOpen) return;
     const path = get().knowledgeBrowserSelectedPath;
     if ((resource === 'document' || resource === 'backlinks') && !path) return;
+    const searchQuery = get().knowledgeBrowserSearchQuery;
+    if (resource === 'search' && searchQuery === null) return;
     cancelKnowledgeRequests([resource]);
     const filters = get().knowledgeBrowserFilters;
     const query = new URLSearchParams();
@@ -2341,14 +2261,18 @@ export const useStore = create<HXIState>((set, get) => ({
       if (filters[key]) query.set(key, filters[key]);
     }
     const encodedPath = encodeURIComponent(path ?? '');
+    const searchRead = resource === 'search' ? knowledgeSearchRead(searchQuery ?? '', filters.directory) : null;
     const urls: Record<KnowledgeResource, string> = {
       browse: `/api/records/browse${query.size ? '?' + query.toString() : ''}`,
       graph: '/api/records/graph?include_quality=true&include_suggested=true',
       timeline: '/api/records/timeline?bucket=day',
       document: `/api/records/documents/${encodedPath}?reader=captain`,
       backlinks: `/api/records/backlinks/${encodedPath}?include_suggested=true`,
+      search: searchRead?.url ?? '',
     };
-    const identity = JSON.stringify([resource, query.toString(), resource === 'document' || resource === 'backlinks' ? path : null]);
+    const identity = searchRead
+      ? searchRead.identity
+      : JSON.stringify([resource, query.toString(), resource === 'document' || resource === 'backlinks' ? path : null]);
     const pending = loadingResource(get().knowledgeBrowserResources[resource], identity);
     const controller = new AbortController();
     knowledgeRequests.set(resource, controller);
@@ -2370,6 +2294,37 @@ export const useStore = create<HXIState>((set, get) => ({
         ...knowledgeData(resource, result.data),
         knowledgeBrowserResources: resources,
         knowledgeBrowserLoading: Object.values(resources).some(value => value.status === 'loading'),
+      };
+    });
+  },
+  setKnowledgeBrowserQuery: (q) => set({ knowledgeBrowserQuery: q }),
+  runKnowledgeSearch: async () => {
+    if (!get().knowledgeBrowserOpen) return;
+    const query = get().knowledgeBrowserQuery.trim();
+    if (!query) {
+      get().clearKnowledgeSearch();
+      return;
+    }
+    const { identity } = knowledgeSearchRead(query, get().knowledgeBrowserFilters.directory);
+    // The committed query and its pending resource are published together, so a query is never shown with an idle read.
+    set(state => ({
+      knowledgeBrowserSearchQuery: query,
+      knowledgeBrowserView: 'list',
+      knowledgeBrowserResources: { ...state.knowledgeBrowserResources, search: loadingResource(state.knowledgeBrowserResources.search, identity) },
+      knowledgeBrowserLoading: true,
+    }));
+    await get().retryKnowledgeResource('search');
+  },
+  clearKnowledgeSearch: () => {
+    cancelKnowledgeRequests(['search']);
+    // The aborted read never settles, so the flag is recomputed here from the reads that remain.
+    set(state => {
+      const remaining = { ...state.knowledgeBrowserResources, search: idleResource<KnowledgePayload>() };
+      return {
+        knowledgeBrowserQuery: '',
+        knowledgeBrowserSearchQuery: null,
+        knowledgeBrowserResources: remaining,
+        knowledgeBrowserLoading: Object.values(remaining).some(value => value.status === 'loading'),
       };
     });
   },

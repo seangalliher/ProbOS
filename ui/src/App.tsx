@@ -22,7 +22,6 @@ import { WelcomeOverlay } from './components/WelcomeOverlay';
 import { GamePanel } from './components/GamePanel';
 import CrewRosterPanel from './components/CrewRosterPanel';
 import CrewPersonnelConsole from './components/personnel/CrewPersonnelConsole';
-import NotebooksPanel from './components/NotebooksPanel';
 import ChatsPanel from './components/chats/ChatsPanel';
 import BehavioralMetricsPanel from './components/BehavioralMetricsPanel';
 import SpatialExplorerPanel from './components/SpatialExplorerPanel';
@@ -138,7 +137,6 @@ export default function App() {
       <WardRoomPanel />
       <CrewRosterPanel />
       <CrewPersonnelConsole />
-      <NotebooksPanel />
       <ChatsPanel />
       <BehavioralMetricsPanel />
       <SpatialExplorerPanel />
