@@ -6044,8 +6044,10 @@ async def finalize_startup(
             # AD-654d: Wire dispatcher into internal emitters
             if runtime.work_item_store:
                 runtime.work_item_store.attach_dispatcher(runtime.dispatcher)
+            # BF-1055 (#2116 F1, D2): the Ward Room sends no mention TaskEvent; it keeps the callsign registry for
+            # the AD-453 mention links, bound here where the dispatcher wiring bound it, so boot order is unchanged.
             if runtime.ward_room:
-                runtime.ward_room.attach_dispatcher(runtime.dispatcher, runtime.callsign_registry)
+                runtime.ward_room.attach_callsign_registry(runtime.callsign_registry)
 
             # AD-581 v1: HybridDispatch -- must follow AD-654c so runtime.dispatcher
             # is available. _wire_hybrid_dispatch is tier-2 log-and-degrade.

@@ -670,147 +670,89 @@ class TestWorkItemAssignment:
 
 
 # ───────────────────────────────────────────────────────────────────────────
-# 4) Ward Room @mention — mention TaskEvent
+# 4) Ward Room @mention -- no TaskEvent (BF-1055)
 # ───────────────────────────────────────────────────────────────────────────
 
 class TestWardRoomMention:
-    """Ward Room emits mention TaskEvent on @mentions in posts and threads."""
+    """BF-1055 (#2116 F1, D1 of prompts/bf-1055-mention-task-event.md): the Ward Room sends no ``mention``
+    TaskEvent. AD-654d's emitter was dropped by the repository's default catalog (no ``_handled_intents`` and no
+    repository skill lists ``mention``; the contract's section 1 states the scope), and the router's ``ward_room_notification`` is an @mention's delivery. These cases held the emission; each now
+    holds that nothing is built, with the emitted ``mentions`` as premise."""
 
     @pytest.fixture
     async def ward_room(self, tmp_path):
         from probos.ward_room.service import WardRoomService
-        db_path = str(tmp_path / "wardroom.db")
-        svc = WardRoomService(db_path=db_path, emit_event=MagicMock())
+        emit = MagicMock()
+        svc = WardRoomService(db_path=str(tmp_path / "wardroom.db"), emit_event=emit)
         await svc.start()
-        yield svc
+        yield SimpleNamespace(svc=svc, emit=emit)
         await svc.stop()
 
-    @pytest.mark.asyncio
-    async def test_mention_emits_taskevent(self, ward_room):
-        """Post with @Reed emits TaskEvent(mention) to Reed's agent_id."""
-        disp = _make_dispatcher()
-        cr = _make_callsign_registry({"Reed": "agent-reed"})
-        ward_room.attach_dispatcher(disp, cr)
-
-        ch = await ward_room.create_channel("test", "department", "system")
-        thread = await ward_room.create_thread(
-            ch.id, "agent-author", "Test Thread", "Initial body",
-            author_callsign="Author",
-        )
-        disp.dispatch.reset_mock()
-
-        await ward_room.create_post(
-            thread.id, "agent-author", "Hey @Reed check this out",
-            author_callsign="Author",
-        )
-
-        disp.dispatch.assert_called_once()
-        event: TaskEvent = disp.dispatch.call_args[0][0]
-        assert event.event_type == "mention"
-        assert event.target.agent_id == "agent-reed"
-        assert event.priority == Priority.NORMAL
-        assert event.payload["mentioned_by"] == "agent-author"
-        assert event.payload["mentioned_by_callsign"] == "Author"
-
-    @pytest.mark.asyncio
-    async def test_mention_multiple_agents(self, ward_room):
-        """Post with @Reed @Atlas emits one TaskEvent per agent."""
-        disp = _make_dispatcher()
-        cr = _make_callsign_registry({"Reed": "agent-reed", "Atlas": "agent-atlas"})
-        ward_room.attach_dispatcher(disp, cr)
-
-        ch = await ward_room.create_channel("test2", "department", "system")
-        thread = await ward_room.create_thread(
-            ch.id, "agent-author", "Multi Thread", "body",
-            author_callsign="Author",
-        )
-        disp.dispatch.reset_mock()
-
-        await ward_room.create_post(
-            thread.id, "agent-author", "Hey @Reed and @Atlas",
-            author_callsign="Author",
-        )
-
-        assert disp.dispatch.call_count == 2
-        event_types = {c[0][0].event_type for c in disp.dispatch.call_args_list}
-        assert event_types == {"mention"}
-        target_ids = {c[0][0].target.agent_id for c in disp.dispatch.call_args_list}
-        assert target_ids == {"agent-reed", "agent-atlas"}
-
-    @pytest.mark.asyncio
-    async def test_mention_self_excluded(self, ward_room):
-        """Author mentioning themselves: no TaskEvent for self."""
-        disp = _make_dispatcher()
-        cr = _make_callsign_registry({"Author": "agent-author"})
-        ward_room.attach_dispatcher(disp, cr)
-
-        ch = await ward_room.create_channel("test3", "department", "system")
-        thread = await ward_room.create_thread(
-            ch.id, "agent-author", "Self Thread", "body",
-            author_callsign="Author",
-        )
-        disp.dispatch.reset_mock()
-
-        await ward_room.create_post(
-            thread.id, "agent-author", "I'm @Author talking to myself",
-            author_callsign="Author",
-        )
-
-        disp.dispatch.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_mention_unknown_callsign_skipped(self, ward_room):
-        """Unresolvable @mention: no crash, no dispatch."""
-        disp = _make_dispatcher()
-        cr = _make_callsign_registry({})  # Nothing resolves
-        ward_room.attach_dispatcher(disp, cr)
-
-        ch = await ward_room.create_channel("test4", "department", "system")
-        thread = await ward_room.create_thread(
-            ch.id, "agent-author", "Unknown Thread", "body",
-            author_callsign="Author",
-        )
-        disp.dispatch.reset_mock()
-
-        await ward_room.create_post(
-            thread.id, "agent-author", "Hey @Nobody are you there?",
-            author_callsign="Author",
-        )
-
-        disp.dispatch.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_mention_thread_creation(self, ward_room):
-        """Thread creation with @mentions also emits mention TaskEvents."""
-        disp = _make_dispatcher()
-        cr = _make_callsign_registry({"Reed": "agent-reed"})
-        ward_room.attach_dispatcher(disp, cr)
-
-        ch = await ward_room.create_channel("test5", "department", "system")
-
-        await ward_room.create_thread(
-            ch.id, "agent-author", "Attention @Reed", "Please review this @Reed",
-            author_callsign="Author",
-        )
-
-        # Should have dispatched mention(s) — body contains @Reed
-        mention_calls = [
-            c for c in disp.dispatch.call_args_list
-            if c[0][0].event_type == "mention"
+    @staticmethod
+    def _mentions(emit: MagicMock, event_type: str) -> list[list[str]]:
+        return [
+            c.args[1]["mentions"] for c in emit.call_args_list
+            if getattr(c.args[0], "value", c.args[0]) == event_type
         ]
-        assert len(mention_calls) >= 1
-        assert mention_calls[0][0][0].target.agent_id == "agent-reed"
 
     @pytest.mark.asyncio
-    async def test_mention_no_dispatcher(self, ward_room):
-        """Graceful degradation when dispatcher is None."""
-        # Don't attach dispatcher
-        ch = await ward_room.create_channel("test6", "department", "system")
-        # Should not raise
-        await ward_room.create_thread(
-            ch.id, "agent-author", "No Dispatch", "@Reed ignored",
-            author_callsign="Author",
-        )
+    async def test_a_post_mention_builds_no_taskevent(self, ward_room):
+        """Was test_mention_emits_taskevent (AD-654d)."""
+        ward_room.svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed"}))
+        ch = await ward_room.svc.create_channel("test", "department", "system")
+        thread = await ward_room.svc.create_thread(ch.id, "agent-author", "Test Thread", "Initial body", author_callsign="Author")
+        with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+            await ward_room.svc.create_post(thread.id, "agent-author", "Hey @Reed check this out", author_callsign="Author")
+        assert self._mentions(ward_room.emit, "ward_room_post_created") == [["Reed"]]  # premise
+        assert built.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_post_naming_two_agents_builds_no_taskevent(self, ward_room):
+        """Was test_mention_multiple_agents (AD-654d)."""
+        ward_room.svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed", "Atlas": "agent-atlas"}))
+        ch = await ward_room.svc.create_channel("test2", "department", "system")
+        thread = await ward_room.svc.create_thread(ch.id, "agent-author", "Multi Thread", "body", author_callsign="Author")
+        with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+            await ward_room.svc.create_post(thread.id, "agent-author", "Hey @Reed and @Atlas", author_callsign="Author")
+        assert self._mentions(ward_room.emit, "ward_room_post_created") == [["Reed", "Atlas"]]  # premise
+        assert built.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_self_mention_builds_no_taskevent(self, ward_room):
+        """Was test_mention_self_excluded (AD-654d)."""
+        ward_room.svc.attach_callsign_registry(_make_callsign_registry({"Author": "agent-author"}))
+        ch = await ward_room.svc.create_channel("test3", "department", "system")
+        thread = await ward_room.svc.create_thread(ch.id, "agent-author", "Self Thread", "body", author_callsign="Author")
+        with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+            await ward_room.svc.create_post(thread.id, "agent-author", "I'm @Author talking to myself", author_callsign="Author")
+        assert built.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_an_unknown_mention_builds_no_taskevent(self, ward_room):
+        """Was test_mention_unknown_callsign_skipped (AD-654d): no crash, nothing built."""
+        ward_room.svc.attach_callsign_registry(_make_callsign_registry({}))
+        ch = await ward_room.svc.create_channel("test4", "department", "system")
+        thread = await ward_room.svc.create_thread(ch.id, "agent-author", "Unknown Thread", "body", author_callsign="Author")
+        with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+            await ward_room.svc.create_post(thread.id, "agent-author", "Hey @Nobody are you there?", author_callsign="Author")
+        assert built.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_thread_mention_builds_no_taskevent(self, ward_room):
+        """Was test_mention_thread_creation (AD-654d)."""
+        ward_room.svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed"}))
+        ch = await ward_room.svc.create_channel("test5", "department", "system")
+        with patch("probos.activation.task_event_for_agent", wraps=task_event_for_agent) as built:
+            await ward_room.svc.create_thread(ch.id, "agent-author", "Attention @Reed", "Please review this @Reed", author_callsign="Author")
+        assert self._mentions(ward_room.emit, "ward_room_thread_created") == [["Reed"]]  # premise: the body names Reed
+        assert built.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_mention_no_registry(self, ward_room):
+        """Was test_mention_no_dispatcher (AD-654d): with nothing bound, a mention still stores the thread."""
+        ch = await ward_room.svc.create_channel("test6", "department", "system")
+        thread = await ward_room.svc.create_thread(ch.id, "agent-author", "No Dispatch", "@Reed ignored", author_callsign="Author")
+        assert thread.title == "No Dispatch"
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -943,60 +885,41 @@ class TestUnacceptedNotificationsAreReported:
         finally:
             await store.stop()
 
-    async def test_ward_room_post_reports_an_unheard_mention(self, tmp_path, caplog):
+    async def test_ward_room_post_sends_no_mention_to_go_unheard(self, tmp_path, caplog):
+        """BF-1055 (D1): BF-810's warning reported a mention TaskEvent nobody accepted. No such event is sent
+        now, so a post that names an agent builds nothing and warns about nothing."""
         from probos.ward_room.service import WardRoomService
 
         svc = WardRoomService(db_path=str(tmp_path / "wr.db"), emit_event=MagicMock())
         await svc.start()
         try:
-            svc.attach_dispatcher(
-                _rejecting_dispatcher(), _make_callsign_registry({"Reed": "agent-reed"})
-            )
+            svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed"}))
             ch = await svc.create_channel("test", "department", "system")
-            thread = await svc.create_thread(
-                ch.id, "agent-author", "T", "body", author_callsign="Author",
-            )
-
-            with caplog.at_level(logging.WARNING):
-                await svc.create_post(
-                    thread.id, "agent-author", "Hey @Reed look",
-                    author_callsign="Author",
-                )
-
-            assert any(
-                "mention" in r.message and "reached no agent" in r.message
-                for r in caplog.records
-            ), (
-                "no warning for an unheard post mention -- if the warning "
-                "raised, the broad except swallowed it at debug level"
-            )
+            thread = await svc.create_thread(ch.id, "agent-author", "T", "body", author_callsign="Author")
+            with caplog.at_level(logging.WARNING), patch(
+                "probos.activation.task_event_for_agent", wraps=task_event_for_agent,
+            ) as built:
+                await svc.create_post(thread.id, "agent-author", "Hey @Reed look", author_callsign="Author")
+            assert built.call_count == 0
+            assert not [r for r in caplog.records if "reached no agent" in r.getMessage()]
         finally:
             await svc.stop()
 
-    async def test_ward_room_thread_reports_an_unheard_mention(self, tmp_path, caplog):
+    async def test_ward_room_thread_sends_no_mention_to_go_unheard(self, tmp_path, caplog):
+        """BF-1055 (D1): as the post case, for a thread that names an agent."""
         from probos.ward_room.service import WardRoomService
 
         svc = WardRoomService(db_path=str(tmp_path / "wr.db"), emit_event=MagicMock())
         await svc.start()
         try:
-            svc.attach_dispatcher(
-                _rejecting_dispatcher(), _make_callsign_registry({"Reed": "agent-reed"})
-            )
+            svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed"}))
             ch = await svc.create_channel("test", "department", "system")
-
-            with caplog.at_level(logging.WARNING):
-                await svc.create_thread(
-                    ch.id, "agent-author", "T", "Hey @Reed look",
-                    author_callsign="Author",
-                )
-
-            assert any(
-                "mention" in r.message and "reached no agent" in r.message
-                for r in caplog.records
-            ), (
-                "no warning for an unheard thread mention -- if the warning "
-                "raised, the broad except swallowed it at debug level"
-            )
+            with caplog.at_level(logging.WARNING), patch(
+                "probos.activation.task_event_for_agent", wraps=task_event_for_agent,
+            ) as built:
+                await svc.create_thread(ch.id, "agent-author", "T", "Hey @Reed look", author_callsign="Author")
+            assert built.call_count == 0
+            assert not [r for r in caplog.records if "reached no agent" in r.getMessage()]
         finally:
             await svc.stop()
 
@@ -1007,9 +930,7 @@ class TestUnacceptedNotificationsAreReported:
         svc = WardRoomService(db_path=str(tmp_path / "wr.db"), emit_event=MagicMock())
         await svc.start()
         try:
-            svc.attach_dispatcher(
-                _make_dispatcher(), _make_callsign_registry({"Reed": "agent-reed"})
-            )
+            svc.attach_callsign_registry(_make_callsign_registry({"Reed": "agent-reed"}))  # BF-1055 D2
             ch = await svc.create_channel("test", "department", "system")
             thread = await svc.create_thread(
                 ch.id, "agent-author", "T", "body", author_callsign="Author",
