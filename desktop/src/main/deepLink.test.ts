@@ -66,6 +66,63 @@ describe("parseDeepLink", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toBe("bad-query-pair");
   });
+
+  // BF-1034 (#1992): Windows hands the tray host `probos://chat/`. One trailing empty segment is
+  // dropped; every other empty segment stays refused, and so does a link refused for another reason.
+  it("BF-1034: accepts probos://chat/ (one trailing slash) as route /chat", () => {
+    expect(parseDeepLink("probos://chat/")).toEqual({ ok: true, route: "/chat" });
+  });
+
+  it("BF-1034: accepts probos://chat/agent_1/ as route /chat/agent_1", () => {
+    expect(parseDeepLink("probos://chat/agent_1/")).toEqual({
+      ok: true,
+      route: "/chat/agent_1",
+    });
+  });
+
+  it("BF-1034: accepts probos://chat/?x=y as route /chat?x=y", () => {
+    expect(parseDeepLink("probos://chat/?x=y")).toEqual({
+      ok: true,
+      route: "/chat?x=y",
+    });
+  });
+
+  it("BF-1034: still rejects an empty middle segment: probos://chat//x", () => {
+    expect(parseDeepLink("probos://chat//x")).toEqual({
+      ok: false,
+      reason: "bad-path-segment",
+    });
+  });
+
+  it("BF-1034: still rejects a path of only a slash: probos:///", () => {
+    expect(parseDeepLink("probos:///")).toEqual({
+      ok: false,
+      reason: "bad-path-segment",
+    });
+  });
+
+  it("BF-1034: drops only one trailing slash: probos://chat// is rejected", () => {
+    expect(parseDeepLink("probos://chat//")).toEqual({
+      ok: false,
+      reason: "bad-path-segment",
+    });
+  });
+
+  it("BF-1034: still rejects a fragment after the trailing slash: probos://chat/#top", () => {
+    expect(parseDeepLink("probos://chat/#top")).toEqual({
+      ok: false,
+      reason: "bad-path-segment",
+    });
+  });
+
+  // A malformed query after the dropped slash is still refused, as it is without the slash:
+  // `probos://briefing?date` is `bad-query-pair` (the case above), and so is the slash form.
+  it("BF-1034: the query check still runs after the drop: probos://briefing/?date", () => {
+    expect(parseDeepLink("probos://briefing/?date")).toEqual({
+      ok: false,
+      reason: "bad-query-pair",
+    });
+  });
 });
 
 describe("findDeepLinkInArgv", () => {
