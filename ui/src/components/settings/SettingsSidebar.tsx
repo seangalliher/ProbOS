@@ -3,6 +3,9 @@
 import { useSettingsStore } from '../../store/useSettingsStore';
 import type { SectionDescriptorDTO } from '../../store/useSettingsStore';
 import { ControlPanelIcon, SectionIcon } from './icons';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { stackedSidebarMaxHeight, type SettingsLayout } from './settingsLayout';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -18,7 +21,7 @@ function matches(section: SectionDescriptorDTO, q: string): boolean {
   return false;
 }
 
-export default function SettingsSidebar() {
+export default function SettingsSidebar({ layout = 'wide', viewportHeight = 0 }: { layout?: SettingsLayout; viewportHeight?: number }) {
   const snapshot = useSettingsStore(s => s.snapshot);
   const selectedSectionId = useSettingsStore(s => s.selectedSectionId);
   const selectSection = useSettingsStore(s => s.selectSection);
@@ -28,8 +31,9 @@ export default function SettingsSidebar() {
 
   if (!snapshot) return null;
 
+  const stacked = layout === 'stacked';
   const filtered = snapshot.sections.filter(s => matches(s, search));
-  const byDomain: Record<string, SectionDescriptorDTO[]> = {};
+  const byDomain: Record<string, SectionDescriptorDTO[]> = Object.create(null);
   for (const s of filtered) {
     if (!byDomain[s.domain]) byDomain[s.domain] = [];
     byDomain[s.domain].push(s);
@@ -40,9 +44,11 @@ export default function SettingsSidebar() {
     <div
       data-testid="settings-sidebar"
       style={{
-        width: 280,
-        flex: '0 0 280px',
-        borderRight: '1px solid rgba(240,176,96,0.12)',
+        width: stacked ? undefined : 280,
+        flex: stacked ? '0 0 auto' : '0 0 280px',
+        maxHeight: stacked ? stackedSidebarMaxHeight(viewportHeight) : undefined,
+        borderRight: stacked ? 'none' : '1px solid rgba(240,176,96,0.12)',
+        borderBottom: stacked ? '1px solid rgba(240,176,96,0.12)' : 'none',
         padding: '16px 12px',
         overflowY: 'auto',
         background: 'rgba(10,10,18,0.45)',
@@ -84,7 +90,7 @@ export default function SettingsSidebar() {
         Per-agent settings live in the Crew Roster.
       </div>
 
-      <input
+      <Input
         type="text"
         value={search}
         onChange={e => setSearch(e.target.value)}
@@ -101,7 +107,6 @@ export default function SettingsSidebar() {
           fontFamily: "'JetBrains Mono', monospace",
           marginBottom: 14,
           borderRadius: 4,
-          outline: 'none',
         }}
       />
 
@@ -124,10 +129,11 @@ export default function SettingsSidebar() {
             {sections.map(section => {
               const active = section.section_id === selectedSectionId;
               return (
-                <div
+                <Button
                   key={section.section_id}
-                  onClick={() => selectSection(section.section_id)}
                   data-testid={`settings-section-${section.section_id}`}
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => selectSection(section.section_id)}
                   style={{
                     padding: '6px 8px',
                     cursor: 'pointer',
@@ -142,11 +148,12 @@ export default function SettingsSidebar() {
                     color: active ? STROKE_AMBER : '#a0a0b0',
                     fontSize: 11,
                     fontFamily: "'JetBrains Mono', monospace",
+                    width: '100%',
                   }}
                 >
                   <SectionIcon sectionId={section.section_id} size={12} active={active} />
                   <span style={{ flex: 1 }}>{section.label}</span>
-                </div>
+                </Button>
               );
             })}
           </div>
@@ -183,7 +190,7 @@ export default function SettingsSidebar() {
         <div style={{ fontSize: 10, color: STROKE_DIM, lineHeight: 1.4, marginBottom: 8 }}>
           Edit system.yaml directly.
         </div>
-        <button
+        <Button
           onClick={openYaml}
           data-testid="settings-open-yaml"
           style={{
@@ -199,7 +206,7 @@ export default function SettingsSidebar() {
           }}
         >
           Open YAML editor →
-        </button>
+        </Button>
       </div>
     </div>
   );

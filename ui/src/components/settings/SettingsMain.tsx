@@ -7,6 +7,10 @@ import PerceptionLivePanel from './sections/PerceptionLivePanel';
 import ProactiveStatusSection from './sections/ProactiveStatusSection';
 import ConnectorsSection from './sections/ConnectorsSection';
 import { useField } from '../ui/useField';
+import { Toggle } from '../ui/Toggle';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import type { SettingsLayout } from './settingsLayout';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -21,6 +25,21 @@ function getNested(obj: Record<string, any>, path: string): any {
   return cursor;
 }
 
+// The input style of every text and number field, without its width: each branch sets its own.
+function fieldInputStyle(dirty: boolean, disabled: boolean): React.CSSProperties {
+  return {
+    background: 'rgba(20,20,32,0.6)',
+    border: `1px solid ${dirty ? STROKE_AMBER : 'rgba(240,176,96,0.18)'}`,
+    color: '#c8c8d8',
+    padding: '4px 8px',
+    fontSize: 11,
+    fontFamily: "'JetBrains Mono', monospace",
+    borderRadius: 3,
+    opacity: disabled ? 0.4 : 1,
+    cursor: disabled ? 'not-allowed' : 'text',
+  };
+}
+
 function FieldRow({
   field,
   initialValue,
@@ -30,6 +49,7 @@ function FieldRow({
   onChange,
   disabled = false,
   disabledReason = '',
+  layout,
 }: {
   field: FieldDescriptorDTO;
   initialValue: any;
@@ -39,9 +59,11 @@ function FieldRow({
   onChange: (value: any) => void;
   disabled?: boolean;
   disabledReason?: string;
+  layout: SettingsLayout;
 }) {
   const value = draftValue !== undefined ? draftValue : initialValue;
   const dirty = draftValue !== undefined;
+  const oneColumn = layout !== 'wide';
   // AD-1202 1a: the label, description and error elements name and describe the control (attributes only).
   const a11y = useField({ hasDescription: Boolean(field.description), hasError: errors.length > 0 });
 
@@ -72,14 +94,14 @@ function FieldRow({
     );
   } else if (field.kind === 'bool') {
     control = (
-      <button
-        onClick={() => { if (!disabled) onChange(!value); }}
+      <Toggle
+        {...a11y.controlProps}
+        checked={Boolean(value)}
+        onCheckedChange={next => { if (!disabled) onChange(next); }}
         disabled={disabled}
         aria-disabled={disabled}
         title={disabled ? disabledReason : undefined}
         data-testid={`field-bool-${field.field_id}`}
-        {...a11y.controlProps}
-        aria-pressed={Boolean(value)}
         style={{
           background: value ? 'rgba(240,176,96,0.12)' : 'transparent',
           border: `1px solid ${value ? STROKE_AMBER : STROKE_DIM}`,
@@ -90,18 +112,19 @@ function FieldRow({
           cursor: disabled ? 'not-allowed' : 'pointer',
           borderRadius: 3,
           opacity: disabled ? 0.4 : 1,
+          textAlign: 'center',
         }}
       >
         {value ? 'ON' : 'OFF'}
-      </button>
+      </Toggle>
     );
   } else if (field.kind === 'enum') {
     control = (
-      <div data-testid={`field-enum-${field.field_id}`} {...a11y.groupProps} style={{ display: 'flex', gap: 4 }}>
+      <div data-testid={`field-enum-${field.field_id}`} {...a11y.groupProps} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
         {field.enum_values.map(opt => {
           const selected = String(value) === opt;
           return (
-            <button
+            <Button
               key={opt}
               onClick={() => { if (!disabled) onChange(opt); }}
               disabled={disabled}
@@ -118,24 +141,21 @@ function FieldRow({
                 cursor: disabled ? 'not-allowed' : 'pointer',
                 borderRadius: 3,
                 opacity: disabled ? 0.4 : 1,
+                textAlign: 'center',
               }}
             >
               {opt}
-            </button>
+            </Button>
           );
         })}
       </div>
     );
   } else if (field.kind === 'int' || field.kind === 'float') {
     control = (
-      <input
+      <Input data-testid={`field-number-${field.field_id}`}
+        {...a11y.controlProps}
         type="number"
         value={value ?? ''}
-        disabled={disabled}
-        aria-disabled={disabled}
-        title={disabled ? disabledReason : undefined}
-        data-testid={`field-number-${field.field_id}`}
-        {...a11y.controlProps}
         onChange={e => {
           const raw = e.target.value;
           if (raw === '') {
@@ -145,43 +165,23 @@ function FieldRow({
           const parsed = field.kind === 'int' ? parseInt(raw, 10) : parseFloat(raw);
           onChange(Number.isNaN(parsed) ? raw : parsed);
         }}
-        style={{
-          background: 'rgba(20,20,32,0.6)',
-          border: `1px solid ${dirty ? STROKE_AMBER : 'rgba(240,176,96,0.18)'}`,
-          color: '#c8c8d8',
-          padding: '4px 8px',
-          fontSize: 11,
-          fontFamily: "'JetBrains Mono', monospace",
-          borderRadius: 3,
-          width: 180,
-          opacity: disabled ? 0.4 : 1,
-          cursor: disabled ? 'not-allowed' : 'text',
-        }}
+        disabled={disabled}
+        aria-disabled={disabled}
+        title={disabled ? disabledReason : undefined}
+        style={{ ...fieldInputStyle(dirty, disabled), width: oneColumn ? '100%' : 180, maxWidth: 180 }}
       />
     );
   } else {
     control = (
-      <input
+      <Input data-testid={`field-text-${field.field_id}`}
+        {...a11y.controlProps}
         type="text"
         value={value ?? ''}
+        onChange={e => onChange(e.target.value)}
         disabled={disabled}
         aria-disabled={disabled}
         title={disabled ? disabledReason : undefined}
-        data-testid={`field-text-${field.field_id}`}
-        {...a11y.controlProps}
-        onChange={e => onChange(e.target.value)}
-        style={{
-          background: 'rgba(20,20,32,0.6)',
-          border: `1px solid ${dirty ? STROKE_AMBER : 'rgba(240,176,96,0.18)'}`,
-          color: '#c8c8d8',
-          padding: '4px 8px',
-          fontSize: 11,
-          fontFamily: "'JetBrains Mono', monospace",
-          borderRadius: 3,
-          width: 320,
-          opacity: disabled ? 0.4 : 1,
-          cursor: disabled ? 'not-allowed' : 'text',
-        }}
+        style={{ ...fieldInputStyle(dirty, disabled), width: oneColumn ? '100%' : 320, maxWidth: 320 }}
       />
     );
   }
@@ -190,13 +190,14 @@ function FieldRow({
     <div
       style={{
         display: 'flex',
-        alignItems: 'flex-start',
-        gap: 16,
+        flexDirection: oneColumn ? 'column' : 'row',
+        alignItems: oneColumn ? 'stretch' : 'flex-start',
+        gap: oneColumn ? 6 : 16,
         padding: '8px 0',
         borderBottom: '1px solid rgba(240,176,96,0.06)',
       }}
     >
-      <div style={{ width: 240, flex: '0 0 240px' }}>
+      <div style={oneColumn ? { minWidth: 0 } : { width: 240, flex: '0 0 240px' }}>
         <div id={a11y.labelId} style={{ color: '#c8c8d8', fontSize: 11, fontWeight: 600 }}>{field.label}</div>
         <code style={{ color: STROKE_DIM, fontSize: 9 }}>{field.field_id}</code>
         {field.description && (
@@ -205,7 +206,7 @@ function FieldRow({
           </div>
         )}
       </div>
-      <div style={{ flex: 1 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
         {control}
         {errors.length > 0 && (
           <div
@@ -221,14 +222,14 @@ function FieldRow({
   );
 }
 
-export default function SettingsMain() {
+export default function SettingsMain({ layout = 'wide' }: { layout?: SettingsLayout }) {
   const snapshot = useSettingsStore(s => s.snapshot);
   const selectedSectionId = useSettingsStore(s => s.selectedSectionId);
   const draft = useSettingsStore(s => s.draft);
   const setDraftField = useSettingsStore(s => s.setDraftField);
   const applyErrors = useSettingsStore(s => s.applyErrors);
 
-  if (!snapshot) return <div style={{ padding: 24, color: STROKE_DIM }}>Loading…</div>;
+  if (!snapshot) return null;
 
   const section: SectionDescriptorDTO | undefined = snapshot.sections.find(
     s => s.section_id === selectedSectionId,
@@ -247,7 +248,16 @@ export default function SettingsMain() {
   }
 
   return (
-    <div style={{ flex: 1, padding: '20px 24px', overflowY: 'auto' }}>
+    <div
+      data-testid="settings-main"
+      style={{
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        padding: layout === 'stacked' ? '16px 16px' : '20px 24px',
+        overflowY: 'auto',
+      }}
+    >
       <div
         style={{
           display: 'flex',
@@ -291,9 +301,11 @@ export default function SettingsMain() {
         {section.description}
       </div>
 
-      {section.section_id === 'perception' && <PerceptionLivePanel />}
-      {section.section_id === 'proactive' && <ProactiveStatusSection />}
-      {section.section_id === 'connectors' && <ConnectorsSection />}
+      <div data-testid="settings-custom-section">
+        {section.section_id === 'perception' && <PerceptionLivePanel />}
+        {section.section_id === 'proactive' && <ProactiveStatusSection />}
+        {section.section_id === 'connectors' && <ConnectorsSection />}
+      </div>
 
       {section.fields.map(field => {
         const initial = getNested(snapshot.config, field.field_id);
@@ -327,6 +339,7 @@ export default function SettingsMain() {
             onChange={value => setDraftField(field.field_id, value)}
             disabled={disabled}
             disabledReason={disabledReason}
+            layout={layout}
           />
         );
       })}
