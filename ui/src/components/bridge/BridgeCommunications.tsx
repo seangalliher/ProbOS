@@ -2,7 +2,8 @@ import { useStore } from '../../store/useStore';
 import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { FIELD_SELECT_STYLE } from '../ui/Field';
-import { size } from '../ui/tokens';
+import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
 import { useField } from '../ui/useField';
 
 /** AD-485: Communications admin panel in Bridge System area */
@@ -57,7 +58,7 @@ export function BridgeCommunications() {
         <span style={labelStyle}>DM Settings</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span id={dmRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to DM:</span>
-          <select {...dmRank.controlProps} data-hxi-focus=""
+          <Select {...dmRank.controlProps}
             value={settings.dm_min_rank}
             onChange={e => updateSettings({ dm_min_rank: e.target.value })}
             style={{ ...FIELD_SELECT_STYLE }}
@@ -66,7 +67,7 @@ export function BridgeCommunications() {
             <option value="lieutenant">Lieutenant</option>
             <option value="commander">Commander</option>
             <option value="senior">Senior</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -75,7 +76,7 @@ export function BridgeCommunications() {
         <span style={labelStyle}>Recreation Settings</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span id={playRank.labelId} style={{ fontSize: 11, color: '#c0bab0' }}>Minimum rank to play:</span>
-          <select {...playRank.controlProps} data-hxi-focus=""
+          <Select {...playRank.controlProps}
             value={settings.recreation_min_rank}
             onChange={e => updateSettings({ recreation_min_rank: e.target.value })}
             style={{ ...FIELD_SELECT_STYLE }}
@@ -84,7 +85,7 @@ export function BridgeCommunications() {
             <option value="lieutenant">Lieutenant</option>
             <option value="commander">Commander</option>
             <option value="senior">Senior</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -92,7 +93,7 @@ export function BridgeCommunications() {
       <div style={sectionStyle}>
         <span id={search.labelId} style={labelStyle}>Message History Search</span>
         <div style={{ display: 'flex', gap: 6 }}>
-          <input {...search.controlProps} data-hxi-focus=""
+          <Input {...search.controlProps}
             type="text"
             placeholder="Search DM messages..."
             value={searchQuery}
@@ -103,7 +104,6 @@ export function BridgeCommunications() {
               border: '1px solid rgba(255,255,255,0.1)', borderRadius: 4,
               padding: '4px 8px', color: '#e0dcd4', fontSize: 11,
               fontFamily: "'JetBrains Mono', monospace",
-              minHeight: size.minTarget,
             }}
           />
           <Button

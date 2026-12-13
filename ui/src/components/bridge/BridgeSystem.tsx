@@ -7,7 +7,7 @@ import type { ServiceStatusResult } from '../../hooks/useServiceStatus';
 import { Button } from '../ui/Button';
 import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
-import { size } from '../ui/tokens';
+import { Input } from '../ui/Input';
 
 interface ThreadSummary {
   id: string;
@@ -125,13 +125,13 @@ function ShutdownControl() {
     <div role="group" aria-label="Shutdown" style={{ display: 'flex', gap: 6, alignItems: 'flex-end', marginTop: 6 }}>
       <Field label="Reason (optional)" style={{ flex: 1 }}>
         {(reasonControl) => (
-          <input {...reasonControl}
+          <Input {...reasonControl}
             type="text"
             placeholder="Shutdown reason..."
             value={reason}
             onChange={e => setReason(e.target.value)}
             style={{
-              width: '100%', minHeight: size.minTarget, background: 'rgba(255,255,255,0.05)',
+              width: '100%', background: 'rgba(255,255,255,0.05)',
               border: '1px solid rgba(255,255,255,0.1)',
               borderRadius: 4, padding: '4px 8px',
               color: '#ccc', fontSize: 10,

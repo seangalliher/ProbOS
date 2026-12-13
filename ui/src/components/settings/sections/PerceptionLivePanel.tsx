@@ -22,6 +22,7 @@ import {
 import { startCameraStream, stopCameraStream } from '../../../hooks/useCameraStream';
 import { startScreenStream, stopScreenStream } from '../../../hooks/useScreenStream';
 import { useScreenStore } from '../../../store/useScreenStore';
+import { Select } from '../../ui/Select';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
@@ -424,7 +425,7 @@ export default function PerceptionLivePanel() {
                     <span style={{ flex: '0 0 auto', minWidth: 50, letterSpacing: 1 }}>
                       {agentId.toUpperCase()}
                     </span>
-                  <select
+                  <Select
                     data-testid={`perception-camera-binding-select-${agentId}`}
                     aria-label={`Camera for ${agentId}`}
                     value={deviceId ?? ''}
@@ -445,7 +446,7 @@ export default function PerceptionLivePanel() {
                         {d.label || d.deviceId.slice(0, 8)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   {bound && (
                     <button
                       data-testid={`perception-camera-binding-clear-${agentId}`}

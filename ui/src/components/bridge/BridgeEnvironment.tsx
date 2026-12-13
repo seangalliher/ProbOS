@@ -12,6 +12,8 @@ import { useStore } from '../../store/useStore';
 import { soundEngine } from '../../audio/soundEngine';
 import { getAvailableVoices, setPreferredVoiceName, getCurrentVoiceName, speakResponse } from '../../audio/voice';
 import { Field, FIELD_SELECT_STYLE } from '../ui/Field';
+import { Range } from '../ui/Range';
+import { Select } from '../ui/Select';
 import { size } from '../ui/tokens';
 import { Toggle } from '../ui/Toggle';
 import { useField } from '../ui/useField';
@@ -124,8 +126,8 @@ export function BridgeEnvironment() {
         <Field label="Ambient volume" style={{ marginBottom: 8 }}>
           {(volumeControl) => (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input {...volumeControl} type="range"
-                min="0" max="1" step="0.05"
+              <Range {...volumeControl}
+                min={0} max={1} step={0.05}
                 value={volume}
                 aria-valuetext={`${pct}%`}
                 onChange={(e) => {
@@ -134,7 +136,7 @@ export function BridgeEnvironment() {
                   soundEngine.setVolume(v);
                 }}
                 style={{
-                  flex: 1, maxWidth: 240, height: size.minTarget, minHeight: size.minTarget,
+                  flex: 1, maxWidth: 240, height: size.minTarget,
                   margin: 0, cursor: 'pointer', accentColor: '#f0b060',
                 }}
               />
@@ -163,7 +165,7 @@ export function BridgeEnvironment() {
 
         <Field label="Voice" description="Used for browser speech." style={{ marginBottom: 8 }}>
           {(voiceControl) => (
-            <select {...voiceControl}
+            <Select {...voiceControl}
               value={noVoices ? '' : voiceName}
               disabled={noVoices}
               onChange={(e) => {
@@ -179,7 +181,7 @@ export function BridgeEnvironment() {
               {voiceOptions.map((option) => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
-            </select>
+            </Select>
           )}
         </Field>
 

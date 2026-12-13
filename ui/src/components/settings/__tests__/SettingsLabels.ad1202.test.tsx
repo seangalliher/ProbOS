@@ -157,20 +157,21 @@ describe('Settings names (AD-1202 1a, section 6)', () => {
     expect(described).not.toHaveAttribute('aria-invalid');
   });
 
-  it('bool control is named by its label and reports aria-pressed', () => {
+  it('bool control is named by its label and reports aria-checked', () => {
+    // AD-1312 S3-D2 (P4): an on/off setting is an APG switch, so it is found by the role "switch" and reports aria-checked.
     mountPanel();
     showSection('memory');
 
-    const toggle = screen.getByRole('button', { name: 'Consolidation' });
+    const toggle = screen.getByRole('switch', { name: 'Consolidation' });
     expect(toggle).toBe(screen.getByTestId('field-bool-memory.consolidation'));
     expect(toggle).toHaveAccessibleDescription('Merge old episodes while idle');
     expect(toggle).toHaveTextContent('ON');
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
 
     // The visible ON/OFF flips; the name stays the label.
     fireEvent.click(toggle);
     expect(toggle).toHaveTextContent('OFF');
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(toggle).toHaveAccessibleName('Consolidation');
   });
 

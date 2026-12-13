@@ -1,28 +1,49 @@
 /* AD-741 — Top bar (DISCARD, APPLY, VIEW YAML) + status bar + YAML modal. */
 
+import { useLayoutEffect, useRef } from 'react';
+
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useCameraStore } from '../../store/useCameraStore';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
+import { useFocusReturnOnClose } from '../ui/overlay';
 
 const STROKE_AMBER = '#f0b060';
 const STROKE_DIM = '#666680';
 const STROKE_ENGINEERING = '#e08040';
 
-export function SettingsTopBar() {
+export interface SettingsTopBarProps {
+  closeRef: React.Ref<HTMLButtonElement>;
+  focusSinkRef: React.RefObject<HTMLElement | null>;
+  onRequestClose: () => void;
+}
+
+export function SettingsTopBar({ closeRef, focusSinkRef, onRequestClose }: SettingsTopBarProps) {
   const draftCount = useSettingsStore(s => s.draftCount);
   const discardDraft = useSettingsStore(s => s.discardDraft);
   const applyDraft = useSettingsStore(s => s.applyDraft);
   const openYaml = useSettingsStore(s => s.openYaml);
-  const closeSettings = useSettingsStore(s => s.closeSettings);
   const applyStatus = useSettingsStore(s => s.applyStatus);
   const cameraActive = useCameraStore(s => s.active);
   const dirty = draftCount > 0;
+  const applyRef = useRef<HTMLButtonElement>(null);
+  // AD-1312 S3 (S3-D14): DISCARD and a saved APPLY disable the focused button, which drops focus to the page (Button.tsx:53-56).
+  const discard = (): void => { focusSinkRef.current?.focus(); discardDraft(); };
+  const apply = async (): Promise<void> => {
+    await applyDraft();
+    const active = document.activeElement;
+    const dropped = active === null || active === document.body || active === applyRef.current;
+    if (useSettingsStore.getState().draftCount === 0 && dropped) focusSinkRef.current?.focus();
+  };
 
   return (
     <div
       style={{
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 10,
+        rowGap: 6,
         padding: '8px 14px',
         // BF-300: reserve space on the right for the persistent CAMERA LIVE
         // indicator (position:fixed, top:8, right:8, ~170px wide) so it does
@@ -43,7 +64,7 @@ export function SettingsTopBar() {
         SETTINGS
       </span>
       <div style={{ flex: 1 }} />
-      <button
+      <Button
         onClick={openYaml}
         data-testid="settings-topbar-view-yaml"
         style={{
@@ -55,12 +76,14 @@ export function SettingsTopBar() {
           letterSpacing: 1,
           cursor: 'pointer',
           borderRadius: 3,
+          whiteSpace: 'nowrap',
+          textAlign: 'center',
         }}
       >
         VIEW YAML
-      </button>
-      <button
-        onClick={discardDraft}
+      </Button>
+      <Button
+        onClick={discard}
         disabled={!dirty}
         data-testid="settings-topbar-discard"
         style={{
@@ -72,12 +95,15 @@ export function SettingsTopBar() {
           letterSpacing: 1,
           cursor: dirty ? 'pointer' : 'default',
           borderRadius: 3,
+          whiteSpace: 'nowrap',
+          textAlign: 'center',
         }}
       >
         DISCARD
-      </button>
-      <button
-        onClick={applyDraft}
+      </Button>
+      <Button
+        ref={applyRef}
+        onClick={() => { void apply(); }}
         disabled={!dirty}
         data-testid="settings-topbar-apply"
         style={{
@@ -90,13 +116,17 @@ export function SettingsTopBar() {
           letterSpacing: 1,
           cursor: dirty ? 'pointer' : 'default',
           borderRadius: 3,
+          whiteSpace: 'nowrap',
+          textAlign: 'center',
         }}
       >
         APPLY ↵
-      </button>
-      <button
-        onClick={closeSettings}
+      </Button>
+      <IconButton
+        ref={closeRef}
+        label="Close settings"
         data-testid="settings-topbar-close"
+        onClick={onRequestClose}
         style={{
           background: 'transparent',
           border: 'none',
@@ -104,11 +134,11 @@ export function SettingsTopBar() {
           fontSize: 18,
           cursor: 'pointer',
           padding: '0 6px',
+          textAlign: 'center',
         }}
-        aria-label="Close settings"
       >
         ×
-      </button>
+      </IconButton>
       {applyStatus === 'restart_required' && (
         <span
           data-testid="settings-restart-banner"
@@ -187,11 +217,26 @@ export function YamlModal() {
   const yamlText = useSettingsStore(s => s.yamlText);
   const yamlLoading = useSettingsStore(s => s.yamlLoading);
   const closeYaml = useSettingsStore(s => s.closeYaml);
+  const closeYamlRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!yamlOpen) return;
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    closeYamlRef.current?.focus();
+  }, [yamlOpen]);
+  useFocusReturnOnClose(yamlOpen, () => openerRef.current);
 
   if (!yamlOpen) return null;
+  const onYamlKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    closeYaml();
+  };
   return (
     <div
       data-testid="settings-yaml-modal"
+      onKeyDown={onYamlKeyDown}
       style={{
         position: 'absolute',
         inset: 0,
@@ -223,7 +268,10 @@ export function YamlModal() {
           }}
         >
           <span style={{ color: STROKE_AMBER, fontSize: 11, letterSpacing: 2 }}>SYSTEM.YAML</span>
-          <button
+          <IconButton
+            ref={closeYamlRef}
+            label="Close YAML"
+            data-testid="settings-yaml-close"
             onClick={closeYaml}
             style={{
               background: 'transparent',
@@ -231,10 +279,11 @@ export function YamlModal() {
               color: STROKE_DIM,
               fontSize: 18,
               cursor: 'pointer',
+              textAlign: 'center',
             }}
           >
             ×
-          </button>
+          </IconButton>
         </div>
         <pre
           data-testid="settings-yaml-pre"

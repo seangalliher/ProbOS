@@ -9,6 +9,7 @@ import type { ReactNode, Ref, RefObject } from 'react';
 import { useStore } from '../../store/useStore';
 import { Button } from '../ui/Button';
 import { Field, FIELD_LABEL_STYLE } from '../ui/Field';
+import { Input } from '../ui/Input';
 import { color } from '../ui/tokens';
 import { useField } from '../ui/useField';
 import { authorsOf, knowledgeScope } from './knowledgeView';
@@ -153,7 +154,7 @@ function FilterField({ field, label, description }: { field: TextFilter; label: 
   return (
     <Field label={label} description={description} style={{ marginTop: 12 }}>
       {control => (
-        <input {...control} data-testid={`filter-${field}`} value={value} onChange={e => setFilters({ [field]: e.target.value })} style={inputStyle} />
+        <Input {...control} data-testid={`filter-${field}`} value={value} onChange={e => setFilters({ [field]: e.target.value })} style={inputStyle} />
       )}
     </Field>
   );

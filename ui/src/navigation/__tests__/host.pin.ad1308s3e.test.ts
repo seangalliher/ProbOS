@@ -31,7 +31,7 @@ function view(overrides: Partial<HostView> = {}): HostView {
     wardroom: false,
     knowledge: false,
     settings: false,
-    settingsDraft: false,
+    // AD-1312 S3-D17: HostView has no settingsDraft.
     stage: 'canvas',
     hasBuilds: false,
     ...overrides,
