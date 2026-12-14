@@ -2753,6 +2753,7 @@ class ProactiveCognitiveLoop:
                 skill_descs = rt.cognitive_skill_catalog.get_descriptions(
                     department=_dept,
                     agent_rank=_rank_str,
+                    agent_id=agent.id,  # BF-1062: the Captain's per-agent skill switch
                 )
                 if skill_descs:
                     context["cognitive_skills"] = [

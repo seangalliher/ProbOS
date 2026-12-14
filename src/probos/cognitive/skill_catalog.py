@@ -221,6 +221,37 @@ def _validate_spec(entry: CognitiveSkillEntry) -> list[str]:
     return errors
 
 
+def _discovers(entry: CognitiveSkillEntry, intent_name: str) -> bool:
+    """AD-626: the intent (discovery) path's rule: a discovery skill declaring the intent."""
+    return intent_name in entry.intents and entry.activation in ("discovery", "both")
+
+
+def _augments(entry: CognitiveSkillEntry, intent_name: str) -> bool:
+    """AD-626: the augmentation path's rule, department and rank aside."""
+    return entry.activation in ("augmentation", "both") and intent_name in entry.intents
+
+
+def _triggered_by(
+    entry: CognitiveSkillEntry, action_set: set[str], intent_name: str,
+) -> bool:
+    """AD-643a: the trigger path's rule, department and rank aside.
+
+    A skill that declares triggers matches when one of them is an intended
+    action; one without triggers falls back to its intents (backward compat).
+    """
+    if entry.activation not in ("augmentation", "both"):
+        return False
+    if entry.triggers:
+        return bool(action_set.intersection(entry.triggers))
+    return intent_name in entry.intents
+
+
+def _advertises_triggers(entry: CognitiveSkillEntry) -> bool:
+    """AD-643b: the ANALYZE trigger list's rule, department and rank aside:
+    an augmentation skill that declares at least one trigger."""
+    return entry.activation in ("augmentation", "both") and bool(entry.triggers)
+
+
 class CognitiveSkillCatalog:
     """Ship's Computer service — discovers, indexes, and serves cognitive skill files.
 
@@ -379,14 +410,32 @@ class CognitiveSkillCatalog:
         Tier-2: a grant-store read failure degrades to the defaults.
         """
         entries = self.list_entries(department=department, min_rank=min_rank)
+        return self._admit_for_agent(entries, agent_id)
+
+    def _admit_for_agent(
+        self, entries: list[CognitiveSkillEntry], agent_id: str,
+    ) -> list[CognitiveSkillEntry]:
+        """AD-983b, BF-1062 (#2150): the per-agent overlay on a loader's own filter.
+
+        ``entries`` is what the loader admits by department and rank. The
+        result adds every skill explicitly granted to *agent_id* (looked up in
+        the whole catalog, so a grant reaches outside the filter), then drops
+        every skill restricted for it: a restriction wins over a grant and over
+        a default. With no grant store, or no rows for the agent, the result
+        holds exactly ``entries`` in their order. Tier 2: a grant-store read
+        failure returns ``entries``, logged at warning (BF-1062 slice 2: every
+        turn's skill loaders call this, and on that branch a skill the Captain
+        switched Off for the agent is served, so the degrade must be visible).
+        """
         store = self._grant_store
         if store is None:
             return entries
         try:
             grants = store.get_active_grants_sync(agent_id)
         except Exception:
-            logger.debug(
-                "AD-983b: skill grant read failed for %s; using dept/rank defaults",
+            logger.warning(
+                "AD-983b/BF-1062: skill grant read failed for %s; serving the "
+                "dept/rank defaults without the agent's skill switches",
                 agent_id, exc_info=True,
             )
             return entries
@@ -410,12 +459,26 @@ class CognitiveSkillCatalog:
         self,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> list[tuple[str, str, str]]:
         """Return (name, description, skill_id) tuples for progressive disclosure.
 
         Only skills the agent is allowed to see (department + rank filtering).
+
+        BF-1062 slice 3 (#2150): with *agent_id*, the skills the agent
+        effectively holds (``effective_entries_for_agent``: the Captain's
+        per-agent skill switch on the same defaults). The list has no
+        activation rule of its own, so a skill switched On is listed whatever
+        its activation, and a skill switched Off is not. Without an agent id,
+        or with no rows for it, the answer is as before.
         """
-        entries = self.list_entries(department=department, min_rank=agent_rank)
+        if agent_id is None:
+            entries = self.list_entries(department=department, min_rank=agent_rank)
+        else:
+            entries = self.effective_entries_for_agent(
+                agent_id, department=department, min_rank=agent_rank,
+            )
         return [(e.name, e.description, e.skill_id) for e in entries]
 
     def get_instructions(self, name: str) -> str | None:
@@ -435,15 +498,27 @@ class CognitiveSkillCatalog:
         entry = self._cache.get(name)
         return list(entry.intents) if entry else []
 
-    def find_by_intent(self, intent_name: str) -> list[CognitiveSkillEntry]:
+    def find_by_intent(
+        self, intent_name: str, *, agent_id: str | None = None,
+    ) -> list[CognitiveSkillEntry]:
         """Reverse lookup: which skills handle a given intent (discovery mode).
 
         AD-626: Only returns skills with activation 'discovery' or 'both'.
         Augmentation-only skills are excluded from the discovery path.
+
+        BF-1062 (#2150): with *agent_id*, the Captain's per-agent skill switch
+        applies (``_admit_for_agent``), then this path's rule again. The path
+        has no department or rank filter, so every skill matching it is
+        already listed: a skill switched Off is dropped and a grant adds
+        nothing. Without an agent id, or with no rows for it, the answer is
+        as before.
         """
+        entries = [e for e in self._cache.values() if _discovers(e, intent_name)]
+        if agent_id is None:
+            return entries
         return [
-            e for e in self._cache.values()
-            if intent_name in e.intents and e.activation in ("discovery", "both")
+            e for e in self._admit_for_agent(entries, agent_id)
+            if _discovers(e, intent_name)
         ]
 
     def find_augmentation_skills(
@@ -451,18 +526,25 @@ class CognitiveSkillCatalog:
         intent_name: str,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> list[CognitiveSkillEntry]:
         """AD-626: Find skills that augment an already-handled intent.
 
         Returns skills where activation is 'augmentation' or 'both',
         intent_name is in the skill's declared intents, and department/rank
         filters pass.
+
+        BF-1062 (#2150): with *agent_id*, the Captain's per-agent skill switch
+        applies to that result (``_admit_for_agent``: a grant adds a skill from
+        outside the department or rank, a restriction drops one), then this
+        path's rule again, so a grant adds only a skill that augments
+        *intent_name*. Without an agent id, or with no rows for it, the answer
+        is as before.
         """
         results = []
         for entry in self._cache.values():
-            if entry.activation not in ("augmentation", "both"):
-                continue
-            if intent_name not in entry.intents:
+            if not _augments(entry, intent_name):
                 continue
             if department and entry.department != "*" and entry.department != department:
                 continue
@@ -471,7 +553,12 @@ class CognitiveSkillCatalog:
                 if _RANK_ORDER.get(entry.min_rank, 0) > agent_rank_order:
                     continue
             results.append(entry)
-        return results
+        if agent_id is None:
+            return results
+        return [
+            e for e in self._admit_for_agent(results, agent_id)
+            if _augments(e, intent_name)
+        ]
 
     def find_triggered_skills(
         self,
@@ -479,12 +566,21 @@ class CognitiveSkillCatalog:
         intent_name: str,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> list[CognitiveSkillEntry]:
         """AD-643a: Find augmentation skills matching specific action triggers.
 
         Unlike find_augmentation_skills() which matches by intent name,
         this matches by action trigger tags declared in probos-triggers.
         Falls back to intent matching for skills without triggers (backward compat).
+
+        BF-1062 (#2150): with *agent_id*, the Captain's per-agent skill switch
+        applies to that result (``_admit_for_agent``), then this path's rule
+        again, so a grant adds only a skill an intended action triggers (or,
+        without triggers, one declaring the intent) and a restriction drops
+        one. Without an agent id, or with no rows for it, the answer is as
+        before.
         """
         if not intended_actions:
             return []
@@ -492,16 +588,9 @@ class CognitiveSkillCatalog:
         action_set = set(intended_actions)
         results = []
         for entry in self._cache.values():
-            if entry.activation not in ("augmentation", "both"):
+            # AD-643a: match by triggers if declared, else by intent (backward compat)
+            if not _triggered_by(entry, action_set, intent_name):
                 continue
-            # AD-643a: Match by triggers if declared
-            if entry.triggers:
-                if not action_set.intersection(entry.triggers):
-                    continue
-            else:
-                # No triggers declared — fall back to intent matching (backward compat)
-                if intent_name not in entry.intents:
-                    continue
             # Department gate
             if department and entry.department != "*" and entry.department != department:
                 continue
@@ -511,23 +600,34 @@ class CognitiveSkillCatalog:
                 if _RANK_ORDER.get(entry.min_rank, 0) > agent_rank_order:
                     continue
             results.append(entry)
-        return results
+        if agent_id is None:
+            return results
+        return [
+            e for e in self._admit_for_agent(results, agent_id)
+            if _triggered_by(e, action_set, intent_name)
+        ]
 
     def get_eligible_triggers(
         self,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> dict[str, list[str]]:
         """AD-643b: Return {action_tag: [skill_names]} for eligible skills.
 
         Filters by department and rank. Used to inject trigger awareness
         into ANALYZE so agents know what actions load quality skills.
+
+        BF-1062 slice 3 (#2150): with *agent_id*, the Captain's per-agent skill
+        switch applies to that list (``_admit_for_agent``), then this list's
+        rule again, so a grant advertises only an augmentation skill that
+        declares triggers and a skill switched Off is not advertised. Without
+        an agent id, or with no rows for it, the answer is as before.
         """
-        result: dict[str, list[str]] = {}
+        eligible: list[CognitiveSkillEntry] = []
         for entry in self._cache.values():
-            if entry.activation not in ("augmentation", "both"):
-                continue
-            if not entry.triggers:
+            if not _advertises_triggers(entry):
                 continue
             # Department gate
             if department and entry.department != "*" and entry.department != department:
@@ -537,6 +637,14 @@ class CognitiveSkillCatalog:
                 agent_rank_order = _RANK_ORDER.get(agent_rank, 0)
                 if _RANK_ORDER.get(entry.min_rank, 0) > agent_rank_order:
                     continue
+            eligible.append(entry)
+        if agent_id is not None:
+            eligible = [
+                e for e in self._admit_for_agent(eligible, agent_id)
+                if _advertises_triggers(e)
+            ]
+        result: dict[str, list[str]] = {}
+        for entry in eligible:
             for tag in entry.triggers:
                 result.setdefault(tag, []).append(entry.name)
         return result

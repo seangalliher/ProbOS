@@ -4206,6 +4206,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),
                 skill_profile=getattr(self, "_skill_profile", None),
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
             composed += (
                 f"\n\nYou are playing {recreation_turn.game_type} as {recreation_turn.player}. "
@@ -4228,6 +4229,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),  # AD-596b
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
             if observation.get("intent") == "ward_room_notification":
                 # BF (2026-05-11): When the notification is for a DM channel,
@@ -4500,6 +4502,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),  # AD-596b
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
 
         # AD-596b: Append cognitive skill instructions when activated
@@ -6546,6 +6549,10 @@ class CognitiveAgent(BaseAgent):
             observation["_formatted_memories"] = ""
 
         # AD-643b: Inject eligible trigger awareness for ANALYZE prompt
+        # BF-1062 (#2150): the list follows the Captain's per-agent skill switch, and
+        # a reused observation never carries an older list forward (the BF-934 rule
+        # above): a switch can empty the list, and an empty list is not written.
+        observation.pop("_eligible_triggers", None)
         catalog = getattr(self, '_cognitive_skill_catalog', None)
         if catalog:
             _dept = observation.get("_department")
@@ -6555,6 +6562,7 @@ class CognitiveAgent(BaseAgent):
             eligible = catalog.get_eligible_triggers(
                 department=_dept,
                 agent_rank=_rank_val,
+                agent_id=self.id,
             )
             if eligible:
                 observation["_eligible_triggers"] = eligible
@@ -6651,9 +6659,10 @@ class CognitiveAgent(BaseAgent):
             department = getattr(self, 'department', None)
             rank = getattr(self, 'rank', None)
             rank_val = rank.value if hasattr(rank, 'value') else rank
+            # BF-1062 (#2150): the Captain's per-agent skill switch applies.
             entries = catalog.find_triggered_skills(
                 intended_actions, intent,
-                department=department, agent_rank=rank_val,
+                department=department, agent_rank=rank_val, agent_id=self.id,
             )
             if entries:
                 bridge = getattr(self, '_skill_bridge', None)
@@ -6725,6 +6734,7 @@ class CognitiveAgent(BaseAgent):
                             triggered = catalog.find_triggered_skills(
                                 [tag], intent,
                                 department=department, agent_rank=rank_val,
+                                agent_id=self.id,  # BF-1062: never name a switched-off skill as missed
                             )
                             missed_skills.extend(e.name for e in triggered)
                     missed_skills = list(set(missed_skills))
@@ -8388,7 +8398,9 @@ class CognitiveAgent(BaseAgent):
         if not is_direct and intent.intent not in self._handled_intents:
             _catalog = getattr(self, '_cognitive_skill_catalog', None)
             if _catalog:
-                _skill_entries = _catalog.find_by_intent(intent.intent)
+                # BF-1062 (#2150): a skill the Captain switched Off for this agent
+                # does not take the intent; with none left the agent self-deselects.
+                _skill_entries = _catalog.find_by_intent(intent.intent, agent_id=self.id)
                 if _skill_entries:
                     _entry = _skill_entries[0]
                     # AD-596c: Proficiency gate — check before loading instructions
@@ -8637,8 +8649,9 @@ class CognitiveAgent(BaseAgent):
         rank = getattr(self, 'rank', None)
         rank_val = rank.value if hasattr(rank, 'value') else rank
 
+        # BF-1062 (#2150): the Captain's per-agent skill switch applies.
         entries = catalog.find_augmentation_skills(
-            intent, department=department, agent_rank=rank_val,
+            intent, department=department, agent_rank=rank_val, agent_id=self.id,
         )
         if not entries:
             if _SKILL_DEBUG:
