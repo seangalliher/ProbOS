@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1062 slice 3b (2026-12-14), #2150 -- the chain-step compositions follow the Captain's per-agent skill switch.**
+- **Cause.** The six ANALYZE and COMPOSE prompt builders of a communication chain composed their instructions without the agent id, so their skill list was the department defaults.
+- **Change.** Each passes the chain's `_agent_id` (or none) to `get_step_instructions`.
+- **The Captain sees.** A skill switched Off for a crew member leaves the skill list of its Ward Room and DM chain prompts, and a skill switched On appears there. With no id, the output is as before.
+- Tests `tests/test_bf1062_s3b_chain_step_compositions_agent_overlay.py` (4 functions, 14 collected).
+
 **BF-1062 slice 3 (2026-12-14), #2150 -- the skill descriptions, the ANALYZE trigger list and the SkillBridge profile follow the Captain's per-agent skill switch.**
 - **Cause.** The readers that say which skills an agent has (the Service Record, the skill list in a crew member's composed instructions, the ANALYZE trigger list, the unified skill profile) read department and rank only, so a skill switched Off was still listed and a skill switched On outside the department was not.
 - **Change.** D1-D9 of `prompts/bf-1062-s3-descriptions-and-profile-agent-overlay.md`: the descriptions list the agent's effective set; the trigger list applies the switch and then its own rule; `compose_instructions` and `get_step_instructions` take the agent id; the three compositions of a crew member's turn, the trigger list, the ACM lens and the proactive context pass it; the unified profile reads the effective set; a reused observation drops an older trigger list. No agent id, or no rows: as before.
