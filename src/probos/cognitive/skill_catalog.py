@@ -379,6 +379,21 @@ class CognitiveSkillCatalog:
         Tier-2: a grant-store read failure degrades to the defaults.
         """
         entries = self.list_entries(department=department, min_rank=min_rank)
+        return self._admit_for_agent(entries, agent_id)
+
+    def _admit_for_agent(
+        self, entries: list[CognitiveSkillEntry], agent_id: str,
+    ) -> list[CognitiveSkillEntry]:
+        """AD-983b, BF-1062 (#2150): the per-agent overlay on a loader's own filter.
+
+        ``entries`` is what the loader admits by department and rank. The
+        result adds every skill explicitly granted to *agent_id* (looked up in
+        the whole catalog, so a grant reaches outside the filter), then drops
+        every skill restricted for it: a restriction wins over a grant and over
+        a default. With no grant store, or no rows for the agent, the result
+        holds exactly ``entries`` in their order. Tier 2: a grant-store read
+        failure returns ``entries``.
+        """
         store = self._grant_store
         if store is None:
             return entries

@@ -177,8 +177,10 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   supersedes every earlier row for the agent and item. On is a standing grant
   (a tool at `read`) and supersedes every restriction and every grant not above
   it; a tool grant above `read` is kept. For a skill the switch sets the
-  per-agent effective set (`effective_entries_for_agent`), which the runtime
-  skill loaders do not read yet (tracked separately).
+  per-agent effective set (`effective_entries_for_agent`). BF-1062 slice 1:
+  `use_skill` applies it (a skill switched Off is refused and not listed; a
+  skill switched On loads outside the department). The triggered,
+  augmentation and intent loaders do not read it yet (#2150).
 
 ### AD-983c — per-agent capability enablement (UI)
 *The Captain surface.* Generalize the AD-982 vision toggle into a **Capability
