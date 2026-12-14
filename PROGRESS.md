@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1062 slice 2 (2026-12-14), #2150 -- the augmentation, trigger and intent skill paths follow the Captain's per-agent skill switch.**
+- **Cause.** The three catalog paths that decide which skills a turn activates read department and rank only, so a skill switched Off still loaded on the crew member's turns.
+- **Change.** D1-D8 of `prompts/bf-1062-s2-skill-paths-agent-overlay.md`: each path takes the agent id, applies slice 1's overlay to its own result and re-applies its own rule; the four call sites in `cognitive_agent.py` pass `self.id`; the overlay's read failure is logged at warning. No agent id, or no rows: as before.
+- **The Captain sees.** A skill switched Off in Personnel no longer loads for that crew member as an augmentation, triggered or intent skill (with no other skill for the intent, the crew member stands down from it). A skill switched On shows no change on these paths today, except for the Yeoman: no code sets a rank on a live agent and only the Yeoman has a department, so these paths already load every matching skill for every other crew member, and a skill switched On outside the Yeoman's department is added for the Yeoman (separate finding). The prompt's skill list and the ANALYZE trigger list follow in slice 3.
+- Tests `tests/test_bf1062_s2_skill_paths_agent_overlay.py` (16; 16 collected); one line each in `tests/test_ad626_skill_activation.py` and `tests/test_cognitive_skill_596b.py`.
+
 **BF-1062 slice 1 (2026-12-14), #2150 -- `use_skill` now follows the Captain's per-agent skill switch.**
 - **Cause.** `use_skill` admitted skills by department and rank only, so a skill switched Off still loaded, a skill switched On outside the department was refused, and the empty-set fallback served any skill.
 - **Change.** D1-D8 of `prompts/bf-1062-s1-use-skill-agent-overlay.md`: the catalog's overlay becomes one private helper that `effective_entries_for_agent` calls; `use_skill` computes the names the agent may load through it, the AD-1068 fallback decided on the department and rank set first. A refused skill gets the existing "not available to you" answer and is not listed. Without an agent id, or with no rows for the agent, the answer is as before.

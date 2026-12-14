@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1062 slice 2 -- the skill paths apply the per-agent overlay, then their own rule (2026-12-14, #2150)
+- **The rule.** Each activation path (augmentation, trigger, intent) filters by department and rank, applies the per-agent overlay, then re-applies its own rule, so a grant only adds a skill that matches the path and a restriction always removes. The intent path has no department or rank filter, so a grant changes nothing there. The overlay's read failure stays fail-open and is logged at warning.
+- **Rejected.** Per-path public `*_for_agent` methods (three surfaces for one rule); re-applying department and rank after the overlay (erases every grant); refusing every skill on a read failure (drops every skill ship-wide); setting department and rank on live agents here (changes every crew member's skills; separate finding).
+
 ### BF-1062 slice 1 -- `use_skill` applies the per-agent skill overlay after its fallback (2026-12-14, #2150)
 - **The rule.** The per-agent overlay (grants added from the whole catalog, restrictions dropped last, so a restriction wins) is one private catalog helper applied on top of each loader's own filter. For `use_skill` the AD-1068 fallback is decided on the department and rank set, then the overlay applies: a grant never narrows the fallback, and switching off every default does not open the catalog. A refused skill gets the discovery answer with only the loadable names. No agent id or no rows: as before.
 - **Rejected.** A public overlay method (the existing `effective_entries_for_agent` covers both pools); an agent keyword on `list_entries` (touches the readers of later slices); the overlay before the fallback (wrong in both directions); an error result or a message naming the restriction for a refused skill (a second refusal contract for one meaning).
