@@ -47,7 +47,8 @@ describe('AD-1001b ShipsLockerPanel', () => {
   it('shows the loading placeholder before the fetch resolves', () => {
     const fetchCatalog = vi.fn(() => new Promise<never>(() => {}));
     render(<ShipsLockerPanel deps={{ fetchCatalog }} />);
-    expect(screen.getByTestId('ships-locker-loading')).toBeTruthy();
+    // AD-1312 S4 (P7, S4-D15): the catalog read is a ResourceState shown by ResourceStatus, so its loading line is the shared one; ships-locker-loading is removed (4.10).
+    expect(screen.getByText('Locker catalog: Loading.')).toBeTruthy();
   });
 
   it('renders all four catalog sections with counts', async () => {
@@ -98,14 +99,16 @@ describe('AD-1001b ShipsLockerPanel', () => {
     const fetchCatalog = vi.fn(async () => makeCatalog());
     render(<ShipsLockerPanel deps={{ fetchCatalog }} />);
     await waitFor(() => screen.getByTestId('ships-locker-panel'));
-    fireEvent.keyDown(window, { key: 'Escape' });
+    // AD-1312 S4 (P7, S4-D10): Escape is heard on the panel by the shared lifecycle, and the window listener is removed (4.10).
+    fireEvent.keyDown(screen.getByTestId('ships-locker-panel'), { key: 'Escape' });
     expect(useStore.getState().shipsLockerOpen).toBe(false);
   });
 
   it('shows an error state when the fetch rejects', async () => {
     const fetchCatalog = vi.fn(async () => { throw new Error('boom'); });
     render(<ShipsLockerPanel deps={{ fetchCatalog }} />);
-    await waitFor(() => expect(screen.getByTestId('ships-locker-error')).toBeTruthy());
+    // AD-1312 S4 (P7, S4-D15): a rejected catalog read is ResourceStatus's failure line with Retry; ships-locker-error and "Catalog unavailable." are removed (4.10).
+    expect(await screen.findByText('Locker catalog: Request failed. Retry the request.')).toBeTruthy();
   });
 
   it('renders empty MCP copy when none configured', async () => {

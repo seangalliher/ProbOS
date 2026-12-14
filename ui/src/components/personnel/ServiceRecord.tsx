@@ -295,6 +295,8 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   );
   const [recordAttempt, setRecordAttempt] = useState(0);
   const [certAttempt, setCertAttempt] = useState(0);
+  const recordStatusRef = useRef<HTMLDivElement>(null);
+  const qualificationsRef = useRef<HTMLDivElement>(null);
   const [tiers, setTiers] = useState<OrderTier[]>([]);
   // AD-982a: local vision-capability state. The seed is written only when this
   // crew member's record read settles (an aborted read never writes) and every settle overwrites it: from the
@@ -531,7 +533,13 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
         )}
       </div>
 
-      <ResourceStatus label="Service record" state={record} onRetry={() => setRecordAttempt((n) => n + 1)} />
+      <div ref={recordStatusRef} tabIndex={-1} data-hxi-focus="" data-testid="sr-record-status">
+        <ResourceStatus
+          label="Service record"
+          state={record}
+          onRetry={() => { recordStatusRef.current?.focus(); setRecordAttempt((n) => n + 1); }}
+        />
+      </div>
 
       {/* Skills & Proficiency */}
       <div data-testid="sr-section-skills">
@@ -587,7 +595,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
       </div>
 
       {/* Qualifications — both homes: tool certs (AD-894) + billet quals (AD-595d) */}
-      <div data-testid="sr-section-qualifications">
+      <div ref={qualificationsRef} tabIndex={-1} data-hxi-focus="" data-testid="sr-section-qualifications">
         <div style={sectionHeader('Qualifications')}>Qualifications</div>
         <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0' }}>
           CERTIFIED TOOLS
@@ -595,7 +603,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
         <ResourceStatus
           label="Tool certifications"
           state={certs}
-          onRetry={() => setCertAttempt((n) => n + 1)}
+          onRetry={() => { qualificationsRef.current?.focus(); setCertAttempt((n) => n + 1); }}
           emptyText="No tool certifications were returned."
         />
         {certs.status === 'ready' && certs.data !== null && certs.data.certifications.map(c => (

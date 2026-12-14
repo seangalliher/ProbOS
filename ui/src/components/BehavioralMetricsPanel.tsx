@@ -11,9 +11,12 @@
  * Facet breakdown (department × stimulus × occasion) lands with AD-569f.
  */
 
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { useStore } from '../store/useStore';
 import type { BehavioralSnapshot } from '../store/types';
+import { navFocusTarget } from './shell/navAnchors';
+import { IconButton } from './ui/IconButton';
+import { useOverlayLifecycle } from './ui/overlay';
 import { ResourceStatus } from './ui/ResourceStatus';
 
 interface MetricDef {
@@ -193,15 +196,13 @@ export default function BehavioralMetricsPanel() {
   const resource = useStore(s => s.behavioralMetricsResource);
   const historyResource = useStore(s => s.behavioralMetricsHistoryResource);
 
-  // ESC-to-close
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [open, close]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget(null),
+  });
 
   if (!open) return null;
 
@@ -217,6 +218,10 @@ export default function BehavioralMetricsPanel() {
   return (
     <div
       data-testid="behavioral-metrics-panel"
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
       style={{
         position: 'fixed',
         top: 60, left: 60, right: 60, bottom: 60,
@@ -234,7 +239,7 @@ export default function BehavioralMetricsPanel() {
     >
       {/* Header */}
       <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 6,
         padding: '12px 18px', borderBottom: '1px solid rgba(255,255,255,0.08)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
@@ -285,10 +290,11 @@ export default function BehavioralMetricsPanel() {
               {relativeTime(latest.timestamp)}
             </span>
           )}
-          <div
-            onClick={() => refresh()}
-            data-testid="behavioral-metrics-refresh"
+          <IconButton
+            label="Refresh behavioral metrics"
             title="Refresh"
+            data-testid="behavioral-metrics-refresh"
+            onClick={() => { void refresh(); }}
             style={{
               cursor: 'pointer', padding: '4px 10px',
               color: '#8888a0', fontSize: 12,
@@ -296,10 +302,11 @@ export default function BehavioralMetricsPanel() {
             }}
           >
             ↻
-          </div>
-          <div
-            onClick={close}
+          </IconButton>
+          <IconButton
+            label="Close behavioral metrics"
             data-testid="behavioral-metrics-close"
+            onClick={close}
             style={{
               cursor: 'pointer', padding: '4px 10px',
               color: '#8888a0', fontSize: 12,
@@ -307,14 +314,14 @@ export default function BehavioralMetricsPanel() {
             }}
           >
             ×
-          </div>
+          </IconButton>
         </div>
       </div>
 
       {/* Body */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
         {resource.status !== 'empty' && (
-          <ResourceStatus label="Behavioral metrics" state={resource} onRetry={refresh} />
+          <ResourceStatus label="Behavioral metrics" state={resource} onRetry={() => { rootRef.current?.focus(); refresh(); }} />
         )}
 
         {emptyReason !== null && (
@@ -338,7 +345,7 @@ export default function BehavioralMetricsPanel() {
         )}
 
         {readFailed(historyResource.status) && (
-          <ResourceStatus label="Metric history" state={historyResource} onRetry={refresh} />
+          <ResourceStatus label="Metric history" state={historyResource} onRetry={() => { rootRef.current?.focus(); refresh(); }} />
         )}
 
         {latest && (
