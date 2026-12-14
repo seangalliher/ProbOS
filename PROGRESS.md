@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1060 (2026-12-13), #1967 -- the trickle-provider doctor test holds its clock until doctor's listing is counted.**
+- **Cause (inferred, not reproduced under load).** `tests/test_ad1137_doctor.py::test_llm_check_returns_within_its_budget_while_a_provider_trickles` read `provider.connections` as 1, not 2, in canonical gate `b15-a` (3 workers, host commit charge at 83.8%). Its 0.4 s deadline ran on the real clock, so a stalled host could let it pass before doctor's listing had connected and been counted: the probe thread took its client after the deadline and sent nothing, or the provider's accept thread counted the connection after the check returned. It passed in b12-a, b13-a and b14-a.
+- **Change.** Test only: `_HeldClock` replaces `llm_check._clock` through `monkeypatch`, after the setup probe, and holds at its start until the provider has counted two connections or 5 s of real time pass, then reads the real clock. The assertions are unchanged; no `process_timing` mark; no source change.
+- **Evidence.** A 0.7 s scratch stall at the client hand-over, and separately at the accept count, makes the unrepaired test fail at the connection assertion and the repaired one pass; the PR carries those runs, a 30-run serial loop and the mutation record. Still on the real clock: `waited < 1.4` and the 1.5 s wait for the abandoned request to end.
+- **Flake record.** No entry: the failed tree will not be gated again, so no same-tree pair exists; the failure stays recorded on #1967 and #2116.
+- Contract `prompts/bf-1060-doctor-trickle-test-held-clock.md`.
+
 **BF-1059 (2026-12-13), #2116 O1 -- the Yeoman's proactive-scan digest goes to the Captain's notification queue, not to the crew as a broadcast DM.**
 - **Cause.** `YeomanAgent._emit_digest` broadcast a `direct_message` intent with `to: "captain"`, a key nothing reads; the broadcast reaches crew subscribers, so a digest would have reached the crew as a DM from Yeo and never the Captain. No producer of `proactive_scan` runs today (#1324), so it never fired.
 - **Change.** D1-D4 of `prompts/bf-1059-yeoman-digest-captain-notification.md`: one `runtime.notify` call (AD-323) titled `Yeo digest: N scan(s)` with the existing digest text, one INFO line of counts, and log-and-degrade on failure; the broadcast, its task and the AD-1276 callback are removed, and the AD-1276 digest-task test file is retired (D4).

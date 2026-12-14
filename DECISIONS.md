@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1060 -- a held clock, not a mark, for the trickle-provider doctor test (2026-12-13, #1967)
+
+- **The rule.** A doctor test whose deadline must not pass before a provider event holds `llm_check._clock` on that event: `_HeldClock`, keyed on the provider's own counter with a real-time cap, installed through `monkeypatch` after any setup that does not read the clock. The assertions stay as they were.
+- **Why.** The remaining wall-clock bound (`waited < 1.4` against a 0.4 s budget) held in the failing run, which stopped at the later connection assertion; a `process_timing` mark would not protect a per-change gate, which runs marked tests in its parallel run (`docs/development/engineering-principles.md`, BF-1030).
+- **Rejected.** A `process_timing` mark (no protection on per-change gates); a larger budget (moves the race, does not remove it); a change to `llm_check` (the behaviour under test is right); a hand-written flake-record entry (the record holds same-tree pairs only).
+
 ### BF-1059 -- the Yeoman's digest is a Captain notification, not an intent broadcast (2026-12-13, #2116 O1)
 
 - **The rule.** D1-D4 of `prompts/bf-1059-yeoman-digest-captain-notification.md`: a non-empty digest flush makes exactly one `runtime.notify` call (agent the Yeoman, title `Yeo digest: N scan(s)`, the existing digest text, `info`) and broadcasts nothing (D1); the only guard is a missing runtime (D2); a failure to queue is logged with its traceback and the digest is dropped, not re-buffered (D3); the AD-1276 digest-task tests are retired with the task they tested (D4).
