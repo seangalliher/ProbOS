@@ -171,6 +171,14 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   role/dept default vs explicit grant vs restriction). `POST
   /api/agent/{id}/capabilities/set` `{kind: tool|skill, id, enabled, reason}`
   (audit-logged) — the generalization of the AD-982 vision `set` endpoint.
+  BF-1061: each switch writes one new row that carries the Captain's reason and
+  soft-revokes the rows it supersedes; the store rows are the durable record
+  (the event is not persisted). Off is a restriction (a tool at `none`) and
+  supersedes every earlier row for the agent and item. On is a standing grant
+  (a tool at `read`) and supersedes every restriction and every grant not above
+  it; a tool grant above `read` is kept. For a skill the switch sets the
+  per-agent effective set (`effective_entries_for_agent`), which the runtime
+  skill loaders do not read yet (tracked separately).
 
 ### AD-983c — per-agent capability enablement (UI)
 *The Captain surface.* Generalize the AD-982 vision toggle into a **Capability

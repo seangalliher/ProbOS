@@ -1798,6 +1798,23 @@ async def get_agent_instructions(
     }
 
 
+async def _revoke_superseded(store: Any, rows: list[Any]) -> list[str]:
+    """BF-1061: soft-revoke the rows a Captain switch supersedes; return the ids revoked.
+
+    ``store`` is a ``ToolPermissionStore``, ``SkillGrantStore`` or
+    ``IntentGrantStore``; each has ``revoke_grant(grant_id) -> bool`` and keeps
+    the revoked row for audit. With an on-disk store, a row another writer
+    revoked first returns ``False`` and is not reported. A DB-less store
+    (``db_path=""``) answers ``True`` for any id, so there an already-revoked
+    row is reported. A store exception propagates (Tier 3).
+    """
+    revoked: list[str] = []
+    for row in rows:
+        if await store.revoke_grant(row.id):
+            revoked.append(row.id)
+    return revoked
+
+
 @router.post("/{agent_id}/capabilities/set")
 async def set_agent_capability(
     agent_id: str,
@@ -1806,10 +1823,19 @@ async def set_agent_capability(
 ) -> dict[str, Any]:
     """AD-983b: Captain enables/disables a tool or cognitive skill on an agent.
 
-    ``enabled=True`` issues a grant; ``enabled=False`` issues a restriction
-    (which overrides a role/department default). Audit-logged via
-    ``CAPABILITY_ACCESS_RESOLVED``. The generalization of the AD-982 vision
-    ``set`` endpoint to the full tool/skill set.
+    BF-1061: each switch writes one new row that carries the reason, then
+    soft-revokes the rows it supersedes, so the stored decision is what the
+    switch shows. Off is a restriction (for a tool at ``none``, the AD-909
+    off-switch) and supersedes every earlier grant or restriction for the
+    item. On is a standing grant (for a tool at ``read``) and supersedes every
+    restriction and every grant not above it; a tool grant above ``read`` is
+    kept, so On never lowers access. The new row is written before the
+    revocations, and ``grant_id`` is that row. The store rows are the durable
+    record; ``CAPABILITY_ACCESS_RESOLVED`` (live dispatch only: AD-1195
+    grandfathered) also names the new row and the revoked rows. For a skill
+    the switch sets the per-agent effective set (``effective_entries_for_agent``).
+    The generalization of the AD-982 vision ``set`` endpoint to the full
+    tool/skill set.
     """
     from probos.events import EventType
 
@@ -1825,11 +1851,32 @@ async def set_agent_capability(
         tool_registry = getattr(runtime, "tool_registry", None)
         if tool_registry is not None and tool_registry.get(req.id) is None:
             raise HTTPException(status_code=404, detail=f"Tool not found: {req.id}")
-        from probos.tools.protocol import ToolPermission
+        from probos.tools.protocol import ToolPermission, permission_includes
+        tool_rows = perms.get_active_grants_sync(agent_id, req.id)
+        # BF-1061: each switch writes one new row that carries the reason (the
+        # store row is the durable record; the event is not persisted). Off is
+        # a restriction at NONE (one at READ left a READ-for-all tool usable);
+        # On is a standing grant at READ. Written first, so a failed revoke on
+        # Off leaves the tool off.
         grant = await perms.issue_grant(
-            agent_id, req.id, ToolPermission.READ,
+            agent_id, req.id,
+            ToolPermission.READ if req.enabled else ToolPermission.NONE,
             is_restriction=not req.enabled, reason=reason, issued_by="captain",
         )
+        if req.enabled:
+            # On supersedes every restriction and every grant that does not
+            # exceed READ; a grant above READ (a Tool Certifications WRITE
+            # grant) is kept, so On never lowers access.
+            tool_superseded = [
+                g for g in tool_rows
+                if g.is_restriction
+                or not permission_includes(g.permission, ToolPermission.WRITE)
+            ]
+        else:
+            # Off supersedes every earlier grant or restriction, so the readers
+            # of grant rows agree with resolve_permission.
+            tool_superseded = tool_rows
+        revoked_ids = await _revoke_superseded(perms, tool_superseded)
         grant_id = grant.id
     elif req.kind == "skill":
         grant_store = getattr(runtime, "skill_grant_store", None)
@@ -1838,10 +1885,16 @@ async def set_agent_capability(
         catalog = getattr(runtime, "cognitive_skill_catalog", None)
         if catalog is not None and catalog.get_entry(req.id) is None:
             raise HTTPException(status_code=404, detail=f"Skill not found: {req.id}")
+        skill_rows = grant_store.get_active_grants_sync(agent_id, req.id)
+        # BF-1061: a restriction wins over a grant in
+        # effective_entries_for_agent, and this route is the only writer of
+        # skill rows, so each switch writes one new row that carries the reason
+        # and then revokes every earlier row: one live decision per skill.
         grant = await grant_store.issue_grant(
             agent_id, req.id,
             is_restriction=not req.enabled, reason=reason, issued_by="captain",
         )
+        revoked_ids = await _revoke_superseded(grant_store, skill_rows)
         grant_id = grant.id
     else:  # capability (AD-1007: per-agent mesh-capability gate)
         store = getattr(runtime, "intent_grant_store", None)
@@ -1854,8 +1907,9 @@ async def set_agent_capability(
         # One active decision per (agent, capability): revoke any prior
         # grant/restriction first so the AD-1007 resolver stays unambiguous
         # (agent-precedence — the latest Captain decision is the only one live).
-        for g in store.get_active_grants_sync(agent_id, req.id):
-            await store.revoke_grant(g.id)
+        revoked_ids = await _revoke_superseded(
+            store, store.get_active_grants_sync(agent_id, req.id),
+        )
         grant = await store.issue_grant(
             agent_id, req.id,
             is_restriction=not req.enabled, reason=reason, issued_by="captain",
@@ -1872,6 +1926,9 @@ async def set_agent_capability(
                 "resolution": "captain_granted" if req.enabled else "captain_restricted",
                 "reason": req.reason,
                 "source": "captain_set",
+                # BF-1061: the row that carries the decision and the rows it superseded.
+                "grant_id": grant_id,
+                "revoked_grant_ids": revoked_ids,
             },
         )
     except Exception:
