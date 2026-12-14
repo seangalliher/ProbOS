@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from probos.callsign_grammar import WORD_MENTION_PATTERN, find_mentions
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +190,7 @@ CREATE INDEX IF NOT EXISTS idx_posts_thread_created ON posts(thread_id, created_
 """
 
 
-_MENTION_PATTERN = re.compile(r'@(\w+)')
+_MENTION_PATTERN = WORD_MENTION_PATTERN  # BF-1057 slice 2a (D2): the one grammar's @word pattern, under its public name
 
 
 def extract_mentions(text: str, known_callsigns: Iterable[str] | None = None) -> list[str]:
@@ -199,11 +200,6 @@ def extract_mentions(text: str, known_callsigns: Iterable[str] | None = None) ->
     callsigns, longest first and ignoring case, and takes one only when a non-word character or the end of the text
     follows it: ``@O'Brien`` and ``@Number One`` name those callsigns, ``@Tucker's`` names Tucker, and ``@Tuckerman``
     does not. Where none matches, and with no ``known_callsigns``, ``@word`` is read (``@captain``, a name the registry
-    does not know).
+    does not know). Slice 2a: read by the one grammar, ``probos.callsign_grammar``.
     """
-    names = sorted({name for name in known_callsigns or () if name}, key=lambda name: (-len(name), name.casefold()))
-    if not names:
-        return _MENTION_PATTERN.findall(text)
-    alternatives = "|".join(re.escape(name) for name in names)
-    pattern = re.compile(rf"@(?:({alternatives})(?!\w)|(\w+))", re.IGNORECASE)
-    return [known or word for known, word in pattern.findall(text)]
+    return find_mentions(text, known_callsigns)

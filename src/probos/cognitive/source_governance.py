@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from probos.callsign_grammar import mention_name, mention_pattern
+
 logger = logging.getLogger(__name__)
 
 
@@ -706,9 +708,11 @@ def parse_anchor_query(
 
     # --- 3. Agent / participant pass ---
     # First try @callsign extraction
-    _at_mention = _re.search(r'@(\w+)', remaining)
+    # BF-1057 (#2142) slice 2b (D4): read by the one grammar with ``known_callsigns``, so "@O'Brien" and "@Number One"
+    # are whole names, each as written; without them, "@word" as before.
+    _at_mention = mention_pattern(known_callsigns).search(remaining)
     if _at_mention:
-        trigger_agent = _at_mention.group(1)
+        trigger_agent = mention_name(_at_mention)
         remaining = remaining[:_at_mention.start()] + remaining[_at_mention.end():]
 
     # Then scan indicator phrases: "by/from/with/involving/about/ask {name}"

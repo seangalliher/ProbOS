@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1057 slice 2b -- the hand-off parsers and vocatives read whole callsigns (2026-12-13, #2142)
+
+- **The rule.** D2-D3 of `prompts/bf-1057-slice-2b-handoff-parsers-and-vocatives.md`: a vocative (a name with no `@`) matches a known callsign only as registered, capitalisation included and not followed by a word character, then the word as before; an `@` name reads by the mention grammar in any case. `address_pattern` in `probos/callsign_grammar.py` holds it; without a vocabulary every pattern is the earlier one.
+- **The callers.** D4-D5: the group chat's hand-off and turn-mode reads use the room's callsigns already in hand; its mention scan reads the registry only for a turn holding an `@`, and keeps reading `@word` if that read fails; the correction detector uses its batch's speaker callsigns; the anchor query uses the callsigns its callers already pass.
+- **Rejected.** Case-insensitive vocatives (`Number one priority, ...` would address Number One); the registry as the hand-off vocabulary (only the room can take the turn, and its callsigns are in hand); a second pass for known names before the word (one alternation reads the same); rewriting an anchor trigger to the registered spelling (a matching change, not a parsing one).
+
+### BF-1057 slice 2a -- one @mention grammar for the Ward Room and the Captain's entry points (2026-12-13, #2142)
+
+- **The rule.** D1-D3 of `prompts/bf-1057-slice-2a-captain-entry-points-callsign-grammar.md`: the grammar (the registry's callsigns first, longest first, ignoring case, bounded by a non-word character or the end; else `@word`) lives in the stdlib-only module `probos/callsign_grammar.py`, which `ward_room` and `crew_profile` both import and neither imports the other; the three entry-point parsers take an optional vocabulary and read as before without one.
+- **The callers.** D4-D7: each passes the callsigns of the registry it then looks the name up in, read for each message that holds an `@`; the channel keeps reading a mention anywhere, the HXI and CLI keep the leading rule, and a paired visiting officer still needs `dm.send`.
+- **Rejected.** A second matcher in `crew_profile.py` (two grammars drift); the matcher as a `CallsignRegistry` method (the Ward Room would import the registry's module for a pure function); a compose-time id token (a protocol change); an own pattern cache (`re` caches by pattern text).
+
 ### BF-1060 -- a held clock, not a mark, for the trickle-provider doctor test (2026-12-13, #1967)
 
 - **The rule.** A doctor test whose deadline must not pass before a provider event holds `llm_check._clock` on that event: `_HeldClock`, keyed on the provider's own counter with a real-time cap, installed through `monkeypatch` after any setup that does not read the clock. The assertions stay as they were.
