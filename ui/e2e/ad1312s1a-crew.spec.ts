@@ -387,8 +387,9 @@ test('the crossing: band Crew, search, a person, their Service tab with no switc
   await reportRecordPane(page, testInfo, recordPane);
   await expect(recordPane).toContainText('Ezri');
   await expect(recordPane).not.toContainText('Select a crew member');
-  // Personnel keeps the switches: the selector that found none in the Service tab finds them here.
-  await expect(recordPane.locator('[aria-pressed]').first()).toBeVisible();
+  // Personnel keeps the access controls the Service tab has none of (:374, no button at all). Since AD-1312 S4 (S4-D3) they
+  // are draft openers marked data-access-opener, not aria-pressed switches (pin P8).
+  await expect(recordPane.locator('[data-access-opener]').first()).toBeVisible();
 
   // The journey read the Service tab's two routes and Personnel's roster, and wrote nothing (the hook after the test).
   await expect.poll(() => isolation.deliveries.map(delivery => delivery.key))
