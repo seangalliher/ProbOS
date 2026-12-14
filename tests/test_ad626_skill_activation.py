@@ -49,6 +49,8 @@ def _make_entry(
 def _make_catalog(*entries: CognitiveSkillEntry) -> CognitiveSkillCatalog:
     catalog = CognitiveSkillCatalog.__new__(CognitiveSkillCatalog)
     catalog._cache = {e.name: e for e in entries}
+    # BF-1062: __init__ sets this; the loaders read it when the agent passes its id.
+    catalog._grant_store = None
     return catalog
 
 

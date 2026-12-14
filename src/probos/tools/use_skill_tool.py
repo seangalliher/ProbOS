@@ -13,7 +13,10 @@ Governance: read-only. ``use_skill`` only surfaces instructions, so it is offere
 whenever the catalog is wired (it does not itself require ``execution.enabled`` —
 *running* the returned scripts does, via ``run_python``). Department/rank
 visibility is honored (the same filter the progressive-disclosure descriptions
-use). The tool never raises out of ``invoke`` — every miss is an honest-degrade
+use), and BF-1062 applies the Captain's per-agent skill switch on top of it
+(``CognitiveSkillCatalog.effective_entries_for_agent``): a skill switched Off is
+refused and not listed, a skill switched On loads outside the department. The
+tool never raises out of ``invoke`` — every miss is an honest-degrade
 ``ToolResult`` the loop can reason over (AD-592).
 """
 
@@ -109,6 +112,10 @@ class UseSkillTool:
         ctx = context or {}
         department = (str(ctx.get("department") or "").strip()) or None
         rank = (str(ctx.get("rank") or "").strip()) or None
+        # BF-1062 (#2150): ToolRegistry.check_and_invoke sets agent_id from its
+        # caller, so on the loop path the Captain's switch always applies. None
+        # only on a direct invoke without one: then the AD-1068 rule, unchanged.
+        agent_id = (str(ctx.get("agent_id") or "").strip()) or None
 
         try:
             visible = catalog.list_entries(department=department, min_rank=rank)
@@ -119,6 +126,11 @@ class UseSkillTool:
             )
             visible = []
         visible_names = sorted({e.name for e in visible})
+        # BF-1062: the AD-1068 fallback is decided on the department/rank set
+        # (empty -> the whole catalog); the per-agent overlay applies after it.
+        admitted = self._admitted_names(
+            catalog, agent_id, department, rank, fallback=not visible_names,
+        )
 
         name = str((params or {}).get("name") or "").strip()
         entry = catalog.get_entry(name) if name else None
@@ -126,11 +138,15 @@ class UseSkillTool:
         if (
             not name
             or entry is None
-            or (visible_names and name not in visible_names)
+            or (admitted is None and visible_names and name not in visible_names)
+            or (admitted is not None and name not in admitted)
         ):
-            available = visible_names or sorted(
-                e.name for e in self._all_entries(catalog)
-            )
+            if admitted is not None:
+                available = admitted
+            else:
+                available = visible_names or sorted(
+                    e.name for e in self._all_entries(catalog)
+                )
             return ToolResult(
                 output={
                     "found": False,
@@ -174,6 +190,42 @@ class UseSkillTool:
             return catalog.list_entries()
         except Exception:
             return []
+
+    @staticmethod
+    def _admitted_names(
+        catalog: Any,
+        agent_id: str | None,
+        department: str | None,
+        rank: str | None,
+        *,
+        fallback: bool,
+    ) -> list[str] | None:
+        """BF-1062 (#2150): the skill names this agent may load, sorted.
+
+        ``fallback`` is True when the department/rank set is empty (AD-1068:
+        the pool is then the whole catalog). The Captain's per-agent overlay
+        (grants added, restrictions dropped, a restriction winning) applies to
+        that pool, so a grant never narrows the fallback and switching off
+        every default does not open the whole catalog. ``None`` (no agent id,
+        or a catalog read failure) tells the caller to apply the AD-1068 rule
+        unchanged (Tier 2, as the catalog's own grant-read failure does).
+        """
+        if agent_id is None:
+            return None
+        try:
+            if fallback:
+                entries = catalog.effective_entries_for_agent(agent_id)
+            else:
+                entries = catalog.effective_entries_for_agent(
+                    agent_id, department=department, min_rank=rank,
+                )
+        except Exception:
+            logger.warning(
+                "BF-1062: effective_entries_for_agent failed for agent=%s; "
+                "answering by department and rank only", agent_id, exc_info=True,
+            )
+            return None
+        return sorted({e.name for e in entries})
 
     @staticmethod
     def _bundled_files(skill_dir: Path) -> list[dict[str, str]]:

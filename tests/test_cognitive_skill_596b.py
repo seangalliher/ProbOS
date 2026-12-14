@@ -43,7 +43,8 @@ def _make_catalog_mock(
     # mock returns (no per-agent grant store in this unit).
     catalog.effective_entries_for_agent.return_value = entries or []
     catalog.get_instructions.side_effect = lambda name: (instructions or {}).get(name)
-    catalog.find_by_intent.side_effect = lambda i: (intent_map or {}).get(i, [])
+    # BF-1062: handle_intent passes the agent id (no grant store in this unit).
+    catalog.find_by_intent.side_effect = lambda i, agent_id=None: (intent_map or {}).get(i, [])
     return catalog
 
 
@@ -107,6 +108,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank=None,
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
     def test_compose_filters_by_rank(self):
@@ -119,6 +121,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank="lieutenant",
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
     def test_compose_agent_rank_none_shows_all(self):
@@ -131,6 +134,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank=None,
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
 

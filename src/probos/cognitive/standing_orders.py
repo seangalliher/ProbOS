@@ -363,6 +363,7 @@ def get_step_instructions(
     callsign: str | None = None,
     agent_rank: str | None = None,
     skill_profile: object | None = None,
+    agent_id: str | None = None,  # BF-1062: the Captain's per-agent skill switch
 ) -> str:
     """Compose instructions filtered for a specific chain step.
 
@@ -382,6 +383,7 @@ def get_step_instructions(
         callsign=callsign,
         agent_rank=agent_rank,
         skill_profile=skill_profile,
+        agent_id=agent_id,
     )
     if _step_router is not None:
         return _step_router.route(full, step_name)
@@ -453,6 +455,7 @@ def compose_instructions(
     skill_profile: object | None = None,  # AD-625: SkillProfile for proficiency display
     task_type: str | None = None,
     task_context: Any | None = None,
+    agent_id: str | None = None,  # BF-1062: the Captain's per-agent skill switch (tier 7)
 ) -> str:
     """Compose an agent's complete instructions from all tiers.
 
@@ -526,9 +529,11 @@ def compose_instructions(
 
     # 7. Available cognitive skills (AD-596b/AD-631) — XML format with behavioral primer
     if _skill_catalog is not None:
+        # BF-1062 (#2150): with an agent id, the skills it effectively holds.
         skill_descs = _skill_catalog.get_descriptions(
             department=dept,
             agent_rank=agent_rank,
+            agent_id=agent_id,
         )
         if skill_descs:
             # AD-625: Build proficiency lookup from skill profile
