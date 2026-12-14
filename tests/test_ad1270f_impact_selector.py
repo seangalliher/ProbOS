@@ -3892,7 +3892,13 @@ def test_capture_map_accepts_a_clean_tree_far_enough_to_run(
     """The dirty-tree guard is a real gate, not a permanent refusal."""
     repo, _ = _make_repo(tmp_path)
     destination, errors = selector.capture_map(
-        repo_root=repo, targets=["tests"], output=tmp_path / "map.json", workers=1
+        repo_root=repo,
+        targets=["tests"],
+        output=tmp_path / "map.json",
+        workers=1,
+        # A steady charge, as in test_ad1391_map_capture.py: the host's own
+        # load must not stop the capture before the refusal this test expects.
+        charge=lambda: 10.0,
     )
     assert not any("dirty tree" in problem for problem in errors), errors
     if destination is None:
