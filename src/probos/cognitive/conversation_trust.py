@@ -150,12 +150,14 @@ def detect_conversation_corrections(
     seen: set[tuple[str, str]] = set()
     out: list[ConversationCorrectionSignal] = []
     spoke_callsign: dict[str, str] = {}  # callsign.lower() -> most-recent prior agent_id
+    # BF-1057 (#2142) slice 2b (D4): the batch's own speaker callsigns, so "O'Brien, that's not right" names O'Brien.
+    known_callsigns = tuple((r.get("callsign", "") or "") for r in replies)
     for r in replies:
         corrector = r.get("agent_id", "")
         text = r.get("text", "")
         cue_m = _CORRECTION_CUE_RE.search(text or "")
         if cue_m and corrector:
-            cs = extract_directed_callsign(text)
+            cs = extract_directed_callsign(text, known_callsigns=known_callsigns)
             corrected = spoke_callsign.get(cs) if cs else None
             if corrected and corrected != corrector:
                 pair = (corrector, corrected)

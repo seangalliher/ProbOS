@@ -43,3 +43,25 @@ def mention_name(match: re.Match[str]) -> str:
 def find_mentions(text: str, known_callsigns: Iterable[str] | None = None) -> list[str]:
     """Every @mention in ``text``, in the order they appear, each as written, repeats kept."""
     return [mention_name(match) for match in mention_pattern(known_callsigns).finditer(text)]
+
+
+def address_pattern(
+    known_callsigns: Iterable[str] | None = None, *, lead: str = "", suffix: str = "", at: bool = False,
+) -> re.Pattern[str]:
+    r"""The pattern of a name used to address someone, after ``lead`` and before ``suffix`` (regular expressions with
+    no group; default nothing). BF-1057 (#2142) slice 2b (D2).
+
+    With no non-empty callsign in ``known_callsigns`` the name is ``(\w+)``, or ``@?(\w+)`` when ``at``: the hand-off
+    parsers' reading before slice 2b. Otherwise a callsign written as registered, capitalisation included, and not
+    followed by a word character is tried first, then that word: ``O'Brien,`` and ``Number One:`` name those
+    callsigns, while ``Number one priority,`` names no one. When ``at``, an ``@`` followed by a callsign in any case
+    (the mention grammar) is tried before both. Read the name with :func:`mention_name`. ``known_callsigns`` is
+    traversed exactly once.
+    """
+    names = sorted({name for name in known_callsigns or () if name}, key=lambda name: (-len(name), name.casefold()))
+    word = r"@?(\w+)" if at else r"(\w+)"
+    if not names:
+        return re.compile(lead + word + suffix)
+    alternatives = "|".join(re.escape(name) for name in names)
+    mention = rf"@(?i:({alternatives}))(?!\w)|" if at else ""
+    return re.compile(rf"{lead}(?:{mention}({alternatives})(?!\w)|{word}){suffix}")

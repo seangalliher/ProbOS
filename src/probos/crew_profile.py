@@ -22,7 +22,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, TYPE_CHECKING
 
-from probos.callsign_grammar import mention_name, mention_pattern
+from probos.callsign_grammar import address_pattern, mention_name, mention_pattern
 
 if TYPE_CHECKING:
     from probos.substrate.registry import AgentRegistry
@@ -962,7 +962,7 @@ def extract_all_leading_callsign_mentions(
     return (callsigns, remaining.strip())
 
 
-def extract_directed_callsign(text: str) -> str | None:
+def extract_directed_callsign(text: str, known_callsigns: Iterable[str] | None = None) -> str | None:
     r"""AD-951: the callsign a message is DIRECTED TO at its start, or None.
 
     Captures Conversation-Analysis turn-allocation rule 1a ("current speaker
@@ -982,18 +982,25 @@ def extract_directed_callsign(text: str) -> str | None:
     so a non-participant word (a common opener like "Well," or a non-member name)
     is harmlessly ignored there. Reuses the same @(\w+) word primitive as the
     other parsers in this module.
+
+    BF-1057 (#2142) slice 2b (D2-D3): with ``known_callsigns`` (the room's or the registry's callsigns) the @ form is
+    read by the one grammar, ``probos.callsign_grammar`` (``@O'Brien`` gives ``o'brien``, in any case), and the
+    vocative first tries those callsigns as registered, capitalisation included, then the word as before:
+    ``O'Brien, ...`` and ``Number One: ...`` name them, ``Number one priority, ...`` names no one. Without them it
+    reads as before. The vocabulary is read once.
     """
     if not text:
         return None
+    known = tuple(known_callsigns or ())
     stripped = text.lstrip()
     # @ form first (directed-mention discipline: a LEADING @callsign).
-    m = re.match(r'@(\w+)\b', stripped)
+    m = mention_pattern(known).match(stripped)
     if m:
-        return m.group(1).lower()
+        return mention_name(m).lower()
     # Vocative form: a leading word immediately followed by ',' or ':'.
-    m = re.match(r'(\w+)\s*[,:]', stripped)
+    m = address_pattern(known, suffix=r'\s*[,:]').match(stripped)
     if m:
-        return m.group(1).lower()
+        return mention_name(m).lower()
     return None
 
 
@@ -1003,7 +1010,7 @@ def extract_directed_callsign(text: str) -> str | None:
 _HANDOFF_WINDOW = 2
 
 
-def extract_handoff_callsign(text: str) -> str | None:
+def extract_handoff_callsign(text: str, known_callsigns: Iterable[str] | None = None) -> str | None:
     r"""BF-619: the callsign an agent hands the turn to, at the START or END
     of its message, or None.
 
@@ -1033,11 +1040,17 @@ def extract_handoff_callsign(text: str) -> str | None:
     the lower-cased callsign or None; resolution to an actual participant
     happens at the call site, so a false vocative ("Well,", "So,") is harmlessly
     ignored there.
+
+    BF-1057 (#2142) slice 2b (D2-D3): with ``known_callsigns`` each case reads a known name whole, as
+    ``extract_directed_callsign`` does: a bare name only as registered, capitalisation included (``... O'Brien, your
+    read?``, ``what do you think, Number One?``), an ``@`` name in any case, and the word as before where no known
+    name fits. Without them it reads as before. The vocabulary is read once.
     """
     if not text:
         return None
+    known = tuple(known_callsigns or ())
     # 1. leading address (the AD-951 strict form).
-    leading = extract_directed_callsign(text)
+    leading = extract_directed_callsign(text, known_callsigns=known)
     if leading:
         return leading
     # Split into sentences on terminal punctuation; inspect the LAST non-empty.
@@ -1045,15 +1058,16 @@ def extract_handoff_callsign(text: str) -> str | None:
     if not sentences:
         return None
     last = sentences[-1]
+    opening = address_pattern(known, suffix=r'\s*[,:]', at=True)
     # 2. final sentence opening with a vocative ("Yeo, ..." / "@yeo ..." / "Yeo: ...").
-    m = re.match(r'@?(\w+)\s*[,:]', last)
+    m = opening.match(last)
     if m:
-        return m.group(1).lower()
+        return mention_name(m).lower()
     # 3. trailing comma-vocative ("..., Yeo"): a callsign as the LAST token,
     #    preceded by a comma (the comma rules out "with Yeo" / "told Yeo").
-    m = re.search(r',\s*@?(\w+)\s*$', last)
+    m = address_pattern(known, lead=r',\s*', suffix=r'\s*$', at=True).search(last)
     if m:
-        return m.group(1).lower()
+        return mention_name(m).lower()
     # 4. BF-635: a vocative OPENING a sentence in the final stretch, with the
     #    question continuing PAST it ("Anvil, you're in Engineering - ...? ...").
     #    Cases 2-3 only inspect the LAST sentence, so an address that opens the
@@ -1063,8 +1077,8 @@ def extract_handoff_callsign(text: str) -> str | None:
     #    sentence-opening comma/colon preserves the BF #467 ABOUT-vs-TO
     #    discipline (only a sentence ADDRESSED to a peer matches).
     for s in reversed(sentences[-(_HANDOFF_WINDOW + 1):-1]):
-        m = re.match(r'@?(\w+)\s*[,:]', s)
+        m = opening.match(s)
         if m:
-            return m.group(1).lower()
+            return mention_name(m).lower()
     return None
 

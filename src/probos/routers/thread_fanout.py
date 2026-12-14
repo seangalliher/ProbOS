@@ -53,6 +53,7 @@ from probos.cognitive.referent_gate import (
 )
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.avatars.divergence_detector import strip_intent_self_tag
+from probos.callsign_grammar import find_mentions
 from probos.crew_profile import (
     extract_all_leading_callsign_mentions,
     extract_directed_callsign,
@@ -237,11 +238,21 @@ def _assemble_speaker_signals(
     @-mention. A non-participant callsign matches no candidate and is ignored.
     """
     # @-mentions in the Captain turn -> hard-include set (lower-cased callsigns).
+    # BF-1057 (#2142) slice 2b (D4-D5): both readers use the one grammar with the registry's callsigns, so "@O'Brien"
+    # and "@Number One" are whole names. Read only when the turn holds an "@" (every mention begins with one), so a
+    # plain turn leaves the registry unread, as before. Tier-2: a missing registry or a failed read gives no
+    # vocabulary, and "@word" is read as before.
+    known_callsigns: tuple[str, ...] = ()
+    if "@" in (captain_body or ""):
+        try:
+            known_callsigns = tuple(runtime.callsign_registry.all_callsigns().values())
+        except Exception:
+            logger.debug("BF-1057: callsign vocabulary unavailable; reading @word mentions", exc_info=True)
     mention_callsigns: set[str] = set()
     try:
-        leading, _ = extract_all_leading_callsign_mentions(captain_body or "")
+        leading, _ = extract_all_leading_callsign_mentions(captain_body or "", known_callsigns=known_callsigns)
         mention_callsigns.update(leading)
-        for m in re.findall(r"@(\w+)", captain_body or ""):
+        for m in find_mentions(captain_body or "", known_callsigns):
             mention_callsigns.add(m.lower())
     except Exception:
         logger.debug("AD-915: mention parse failed", exc_info=True)
@@ -1621,7 +1632,8 @@ async def group_chat_fanout(
     policy_on = bool(getattr(cfg, "turn_mode_policy_enabled", False))
     turn_mode: str | None = None
     if policy_on:
-        _leading = extract_directed_callsign(captain_body or "")
+        # BF-1057 (#2142) slice 2b (D4): the room's callsigns, already in hand, so "O'Brien, ..." reads whole.
+        _leading = extract_directed_callsign(captain_body or "", known_callsigns=_roster_callsigns.values())
         _participant_cs = {c.lower() for c in _roster_callsigns.values() if c}
         _directed = _leading if (_leading and _leading in _participant_cs) else None
         turn_mode = classify_turn_mode(captain_body, directed_callsign=_directed)
@@ -1745,7 +1757,9 @@ async def group_chat_fanout(
             addressed: set[str] = set()
             if next_speaker_sel:
                 for r in last:
-                    cs = extract_handoff_callsign(r.get("text") or "")
+                    # BF-1057 (#2142) slice 2b (D4): the room's callsigns, already in hand, so "... O'Brien, your
+                    # read?" and "what do you think, Number One?" hand the turn to that member.
+                    cs = extract_handoff_callsign(r.get("text") or "", known_callsigns=_roster_callsigns.values())
                     if cs and cs != (r.get("callsign") or "").lower():
                         addressed.add(cs)
             # AD-961: budget gate. Within the normal cap, always continue (AD-935
