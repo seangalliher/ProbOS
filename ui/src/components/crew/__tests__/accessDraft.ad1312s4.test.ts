@@ -1,6 +1,6 @@
 /**
  * AD-1312 S4 (S4-D1, S4-D4, S4-D5, S4-D14), section 6.1: the pure access-draft module. Every sentence is asserted as the contract's
- * section 4.13 writes it (W1 to W11, T1 to T3, T7 to T11), so a reworded sentence fails here. Each rule of section 14's rows P1 to P14
+ * section 4.13 writes it (W1 to W11, T1 to T3, T8 to T11), so a reworded sentence fails here. Each rule of section 14's rows P1 to P14
  * has a case that asserts the value its mutant changes. Nothing here renders: the module touches no DOM, store or network.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -13,10 +13,10 @@ import {
   type AccessDraft, type CertRow, type Confirmation, type SwitchKind, type SwitchRow, type ToolRow, type Via, type WriteAnswer,
 } from '../accessDraft';
 
-const W1 = 'Adds a restriction at read. This record lowers a higher permission to read and never goes below read, so on its own it does not block the tool. Records already on file stay, and the ship applies them in the order it holds them.';
-const W2 = 'Adds a grant at read. It raises a lower permission to read. Records already on file stay, and the ship applies them in the order it holds them.';
-const W3 = 'Adds a restriction. The skill is withheld while any restriction on it stands.';
-const W4 = 'Adds a grant. A restriction already on file stays in force, so a restricted skill stays withheld.';
+const W1 = 'Adds a restriction at none and revokes every record of this tool already on file for this crew member, Tool Certifications records included. It lowers the tool to none.';
+const W2 = 'Adds a grant at read and revokes every restriction on this tool and every grant below write already on file for this crew member, Tool Certifications records included. A grant at write or full stays. It raises a lower permission to read.';
+const W3 = "Adds a restriction and revokes every record of this skill already on file for this crew member, so the skill is out of this crew member's effective skill set.";
+const W4 = "Adds a grant and revokes every record of this skill already on file for this crew member, restrictions included, so the skill is in this crew member's effective skill set.";
 const W5 = 'Replaces the earlier decision with a restriction: this crew member cannot request it.';
 const W6 = 'Replaces the earlier decision with a grant: this crew member may request it.';
 const W7_COUNSELOR = 'Sets ambient vision for crew type counselor: every crew member of that type, now and after a restart.';
@@ -53,7 +53,7 @@ describe('the access draft: data and words (AD-1312 S4, 6.1)', () => {
     expect(shipDoes(switchDraft('skill', true))).toBe(W4);
     expect(shipDoes(switchDraft('capability', false))).toBe(W5);
     expect(shipDoes(switchDraft('capability', true))).toBe(W6);
-    expect(changeText(switchDraft('tool', false))).toBe('A restriction at read');
+    expect(changeText(switchDraft('tool', false))).toBe('A restriction at none');
     expect(changeText(switchDraft('tool', true))).toBe('A grant at read');
     expect(changeText(switchDraft('skill', false))).toBe('A restriction');
     expect(changeText(switchDraft('skill', true))).toBe('A grant');
@@ -102,7 +102,7 @@ describe('the access draft: data and words (AD-1312 S4, 6.1)', () => {
       expect(lines[1].text, draft.kind).toBe(`File Reader (${word})`);
     }
     expect(draftLines(switchDraft('tool', false)).map(line => line.text)).toEqual([
-      'Kirk', 'File Reader (tool)', BASE.fromText, 'A restriction at read', BASE.sourceText, W1,
+      'Kirk', 'File Reader (tool)', BASE.fromText, 'A restriction at none', BASE.sourceText, W1,
     ]);
   });
 
@@ -188,7 +188,13 @@ describe('the access draft: data and words (AD-1312 S4, 6.1)', () => {
     const restriction: ToolRow = { id: 'file_reader', granted: false, source: 'restriction', permission: 'read', grant_id: 'g2' };
     const grant: ToolRow = { ...restriction, granted: true, source: 'grant' };
 
-    expect(confirmTool(before, [...before, restriction], 'file_reader', false)).toBe('applied');
+    // BF-1061 (#2155): Off leaves one restriction at none, and On adds a grant at read and keeps a grant at write.
+    const restrictionAtNone: ToolRow = { ...restriction, permission: 'none', grant_id: 'g3' };
+    const writeGrant: ToolRow = { id: 'file_reader', granted: true, source: 'grant', permission: 'write', grant_id: 'g4' };
+    expect(confirmTool(before, [restrictionAtNone], 'file_reader', false)).toBe('applied');
+    expect(confirmTool([writeGrant, restrictionAtNone], [writeGrant, { ...grant, grant_id: 'g5' }], 'file_reader', true)).toBe('applied');
+    // A fresh restriction at read is the old route's row, which the route no longer writes.
+    expect(confirmTool(before, [...before, restriction], 'file_reader', false)).toBe('unchanged');
     expect(confirmTool(before, [...before, grant], 'file_reader', true)).toBe('applied');
     expect(confirmTool(before, [...before, { ...restriction, permission: 'write' }], 'file_reader', false)).toBe('unchanged');
     expect(confirmTool(before, before, 'file_reader', false)).toBe('unchanged');
@@ -216,10 +222,10 @@ describe('the access draft: data and words (AD-1312 S4, 6.1)', () => {
     expect(confirmRevoke(certs, 'c1')).toBe('unchanged');
   });
 
-  it('6.1-8 confirmSwitch: a skill grant that is still restricted is inert, and an absent row is unchanged', () => {
+  it('6.1-8 confirmSwitch: a row that still reads the other way is unchanged for a skill as for a capability, and an absent row is unchanged', () => {
     const row = (granted?: boolean): SwitchRow => (granted === undefined ? { id: 'summarize' } : { id: 'summarize', granted });
 
-    expect(confirmSwitch('skill', row(false), true)).toBe('inert');
+    expect(confirmSwitch('skill', row(false), true)).toBe('unchanged');
     expect(confirmSwitch('skill', row(true), false)).toBe('unchanged');
     expect(confirmSwitch('skill', row(true), true)).toBe('applied');
     expect(confirmSwitch('skill', row(false), false)).toBe('applied');
@@ -248,23 +254,15 @@ describe('the access draft: data and words (AD-1312 S4, 6.1)', () => {
     const grid: Array<[Via, Confirmation, string]> = [
       ['network', 'applied', T9_YES],
       ['network', 'unchanged', T9_NO],
-      ['network', 'inert', T9_NO],
       [500, 'applied', 'The ship answered HTTP 500, and a fresh read shows the change applied.'],
       [500, 'unchanged', 'The ship answered HTTP 500, and a fresh read shows no change.'],
-      [500, 'inert', 'The ship answered HTTP 500, and a fresh read shows no change.'],
-      ['answer', 'inert', 'Applied, but the ship still reports this skill as restricted.'],
       ['answer', 'unchanged', 'Sent, but a fresh read shows no change.'],
     ];
     for (const [via, confirmation, text] of grid) expect(outcomeText(skill, confirmation, via, 'x'), `${via} ${confirmation}`).toBe(text);
     expect(outcomeText(switchDraft('tool', true), 'applied', 'answer', 'x')).toBe('Applied. The ship lists a new grant at read.');
-    expect(outcomeText(switchDraft('tool', false), 'applied', 'answer', 'x')).toBe('Applied. The ship lists a new restriction at read.');
+    expect(outcomeText(switchDraft('tool', false), 'applied', 'answer', 'x')).toBe('Applied. The ship lists a new restriction at none.');
     expect(outcomeText(skill, 'applied', 'answer', 'On (Granted explicitly)')).toBe('Applied. The ship now reports: On (Granted explicitly).');
     expect(outcomeText(switchDraft('capability', false), 'applied', 'answer', 'Disabled for this crew member')).toBe('Applied. The ship now reports: Disabled for this crew member.');
-    for (const via of ['network', 404, 500] as const) {
-      for (const confirmation of ['applied', 'unchanged', 'inert'] as const) {
-        expect(outcomeText(skill, confirmation, via, 'x'), `${via} ${confirmation}`).not.toContain('still reports this skill');
-      }
-    }
 
     expect(REREAD_FAILED).toBe('Sent, but the result could not be read. Check before trying again.');
     expect(PRE_READ_FAILED).toBe('Could not read the current value. Nothing was sent.');

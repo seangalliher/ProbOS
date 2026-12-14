@@ -83,10 +83,10 @@ export const PRE_READ_FAILED = 'Could not read the current value. Nothing was se
 export const REREAD_FAILED = 'Sent, but the result could not be read. Check before trying again.';
 export const FINISH_FIRST = 'Finish the open change first';
 
-export const W1_TOOL_RESTRICT = 'Adds a restriction at read. This record lowers a higher permission to read and never goes below read, so on its own it does not block the tool. Records already on file stay, and the ship applies them in the order it holds them.';
-export const W2_TOOL_GRANT = 'Adds a grant at read. It raises a lower permission to read. Records already on file stay, and the ship applies them in the order it holds them.';
-export const W3_SKILL_RESTRICT = 'Adds a restriction. The skill is withheld while any restriction on it stands.';
-export const W4_SKILL_GRANT = 'Adds a grant. A restriction already on file stays in force, so a restricted skill stays withheld.';
+export const W1_TOOL_RESTRICT = 'Adds a restriction at none and revokes every record of this tool already on file for this crew member, Tool Certifications records included. It lowers the tool to none.';
+export const W2_TOOL_GRANT = 'Adds a grant at read and revokes every restriction on this tool and every grant below write already on file for this crew member, Tool Certifications records included. A grant at write or full stays. It raises a lower permission to read.';
+export const W3_SKILL_RESTRICT = "Adds a restriction and revokes every record of this skill already on file for this crew member, so the skill is out of this crew member's effective skill set.";
+export const W4_SKILL_GRANT = "Adds a grant and revokes every record of this skill already on file for this crew member, restrictions included, so the skill is in this crew member's effective skill set.";
 export const W5_MESH_DISABLE = 'Replaces the earlier decision with a restriction: this crew member cannot request it.';
 export const W6_MESH_ENABLE = 'Replaces the earlier decision with a grant: this crew member may request it.';
 export const W7B_VISION_UNTYPED = "Sets ambient vision for this crew member's type, now and after a restart. The type is not reported, so who else shares it is not known.";
@@ -135,7 +135,7 @@ export function draftMessage(draft: AccessDraft): string {
 
 export function changeText(draft: AccessDraft): string {
   switch (draft.kind) {
-    case 'tool': return draft.enabled ? 'A grant at read' : 'A restriction at read';
+    case 'tool': return draft.enabled ? 'A grant at read' : 'A restriction at none';
     case 'skill': return draft.enabled ? 'A grant' : 'A restriction';
     case 'capability': return draft.enabled ? 'Enabled for this crew member' : 'Disabled for this crew member';
     case 'vision': return draft.enabled ? 'Granted' : 'Off';
@@ -195,20 +195,21 @@ export function refusalMessage(answer: WriteAnswer): string | null {
   }
 }
 
-export type Confirmation = 'applied' | 'unchanged' | 'inert';
+export type Confirmation = 'applied' | 'unchanged';
 export type Via = 'answer' | 'network' | number;
 
 export function confirmTool(before: readonly ToolRow[], after: readonly ToolRow[], toolId: string, enabled: boolean): Confirmation {
   const known = new Set(rowIdentities(before).map(identity => identity.key));
   const keys = rowIdentities(after);
   const fresh = after.filter((row, index) => row.id === toolId && !known.has(keys[index].key));
-  return fresh.some(row => row.granted === enabled && row.permission === 'read') ? 'applied' : 'unchanged';
+  // BF-1061 (#2155): On is a grant at read, Off a restriction at none.
+  const permission = enabled ? 'read' : 'none';
+  return fresh.some(row => row.granted === enabled && row.permission === permission) ? 'applied' : 'unchanged';
 }
 
 export function confirmSwitch(kind: 'skill' | 'capability', after: SwitchRow | undefined, enabled: boolean): Confirmation {
   if (after === undefined) return 'unchanged';
-  if ((after.granted ?? true) === enabled) return 'applied';
-  return kind === 'skill' && enabled ? 'inert' : 'unchanged';
+  return (after.granted ?? true) === enabled ? 'applied' : 'unchanged';
 }
 
 export function confirmCertify(before: readonly CertRow[], after: readonly CertRow[], draft: Extract<AccessDraft, { kind: 'certify' }>): Confirmation {
@@ -225,8 +226,7 @@ export function confirmRevoke(after: readonly CertRow[], grantId: string): Confi
 export function outcomeText(draft: AccessDraft, confirmation: Confirmation, via: Via, nowAfter: string): string {
   if (via === 'network') return confirmation === 'applied' ? 'No answer, but a fresh read shows the change applied.' : 'No answer, and a fresh read shows no change.';
   if (typeof via === 'number') return `The ship answered HTTP ${via}, and a fresh read shows ${confirmation === 'applied' ? 'the change applied' : 'no change'}.`;
-  if (confirmation === 'inert') return 'Applied, but the ship still reports this skill as restricted.';
   if (confirmation === 'unchanged') return 'Sent, but a fresh read shows no change.';
-  if (draft.kind === 'tool') return draft.enabled ? 'Applied. The ship lists a new grant at read.' : 'Applied. The ship lists a new restriction at read.';
+  if (draft.kind === 'tool') return draft.enabled ? 'Applied. The ship lists a new grant at read.' : 'Applied. The ship lists a new restriction at none.';
   return `Applied. The ship now reports: ${nowAfter}.`;
 }

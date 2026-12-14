@@ -11,7 +11,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 
 import { CapabilityPanel, type AgentCapability, type MeshIntent } from '../CapabilityPanel';
-import { EXPLICIT_ONLY, FINISH_FIRST, GONE_TEXT, PRE_READ_FAILED, W1_TOOL_RESTRICT, W5_MESH_DISABLE } from '../../crew/accessDraft';
+import { FINISH_FIRST, GONE_TEXT, PRE_READ_FAILED, W5_MESH_DISABLE } from '../../crew/accessDraft';
 
 afterEach(() => {
   cleanup();
@@ -104,6 +104,11 @@ const logged = (log: boolean[], element: React.JSX.Element): React.JSX.Element =
   </Profiler>
 );
 
+// Typed here, not imported, so a reworded W1 fails the cases that compare it.
+const W1 = 'Adds a restriction at none and revokes every record of this tool already on file for this crew member, Tool Certifications records included. It lowers the tool to none.';
+// Typed here, not imported, so a reworded S1 fails the cases that compare it.
+const EXPLICIT_ONLY_TEXT = 'Explicit records only; the effective permission is not reported';
+
 describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
   it('6.4-1 pressing "Grant…" on a skill opens cap-draft after its row, expands that opener and blocks every other opener', async () => {
     const user = userEvent.setup();
@@ -146,7 +151,7 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
     await user.click(screen.getByTestId('cap-toggle-tool-file_reader'));
     expect(Array.from(strip().querySelectorAll('dt'), (node) => node.textContent))
       .toEqual(['Crew member', 'Item', 'Now', 'Change', 'Source', 'What the ship does']);
-    expect(draftTexts()).toEqual(['Kirk', 'File Reader (tool)', 'Granted explicitly · read', 'A restriction at read', EXPLICIT_ONLY, W1_TOOL_RESTRICT]);
+    expect(draftTexts()).toEqual(['Kirk', 'File Reader (tool)', 'Granted explicitly · read', 'A restriction at none', EXPLICIT_ONLY_TEXT, W1]);
   });
 
   it('6.4-3 Escape in the strip is prevented for the parent, discards the draft, focuses the opener and sends nothing', async () => {
@@ -174,6 +179,7 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
   it('6.4-4 Apply reads, writes once and reads again; no row changes before the answer; the POST is today\'s route, headers and body', async () => {
     const user = userEvent.setup();
     const reply = held<Response>();
+    // The first re-read keeps the old restriction, a shape the route no longer gives a tool after #2155; it stands for the generic surviving-opener path, and 6.4-17 is the route's shape.
     const after = plus(kirkCaps(), tool('web_search', 'Web Search', { origin: 'mcp', grant_id: 'g3' }));
     const calls = ship({ kirk: [kirkCaps(), kirkCaps(), after] }, () => reply.promise);
     mount();
@@ -222,14 +228,14 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
     expect(screen.queryByTestId('cap-draft')).toBeNull();
   });
 
-  it('6.4-5 a skill grant whose re-read is still restricted says T7; with no answer it says T9 (no change) and the strip stays', async () => {
+  it('6.4-5 a skill grant whose re-read still reads restricted says T8 (sent, no change); with no answer it says T9 (no change) and the strip stays', async () => {
     const user = userEvent.setup();
     ship({ kirk: [kirkCaps()] });
     mount();
     await loaded();
     await user.click(screen.getByTestId('cap-toggle-skill-translate'));
     await user.click(applyButton());
-    expect((await screen.findByTestId('cap-draft-outcome')).textContent).toBe('Applied, but the ship still reports this skill as restricted.');
+    expect((await screen.findByTestId('cap-draft-outcome')).textContent).toBe('Sent, but a fresh read shows no change.');
     expect(screen.queryByTestId('cap-draft')).toBeNull();
     cleanup();
 
@@ -282,7 +288,8 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
 
   it('6.4-7 a rejected POST with a re-read that lists the new restriction says T9 and closes the strip; an unchanged re-read leaves it open', async () => {
     const user = userEvent.setup();
-    const restricted = plus(kirkCaps(), tool('file_reader', 'File Reader', { granted: false, source: 'restriction', grant_id: 'g5' }));
+    // BF-1061 (#2155): the route's Off row is a restriction at none, so that is the row the re-read lists.
+    const restricted = plus(kirkCaps(), tool('file_reader', 'File Reader', { granted: false, source: 'restriction', permission: 'none', grant_id: 'g5' }));
     ship({ kirk: [kirkCaps(), kirkCaps(), restricted] }, fail);
     mount();
     await loaded();
@@ -303,7 +310,7 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
     expect(applyButton().hasAttribute('aria-disabled')).toBe(false);
   });
 
-  it('6.4-8 a 500 says the ship answered HTTP 500 with the re-read\'s verdict; a still-restricted skill gives the same sentence, not T7', async () => {
+  it('6.4-8 a 500 says the ship answered HTTP 500 with the re-read\'s verdict; a skill that still reads restricted gives the same sentence', async () => {
     const user = userEvent.setup();
     ship({ kirk: [kirkCaps()] }, () => json({ detail: 'boom' }, 500));
     mount();
@@ -589,5 +596,56 @@ describe('CapabilityPanel drafts (AD-1312 S4, 6.4)', () => {
 
     view.rerender(panelFor('kirk'));
     expect((await screen.findByTestId('cap-draft-outcome')).textContent).toBe('Applied. The ship lists a new grant at read.');
+  });
+
+  it('6.4-17 "Restrict…" on one of two old file_reader records lists both, POSTs enabled false and applies as one restriction at none; the old shape says no change', async () => {
+    const user = userEvent.setup();
+    // The records an old Off and then an old On left: a restriction at read and a grant at read.
+    const stacked: Caps = {
+      ...kirkCaps(),
+      tools: [
+        tool('file_reader', 'File Reader', { granted: false, source: 'restriction', permission: 'read', grant_id: 'g6' }),
+        tool('file_reader', 'File Reader', { permission: 'read', grant_id: 'g1' }),
+      ],
+    };
+    // BF-1061 (#2155): the Off revokes both, and the fresh read lists one restriction at none, the tuple test_stored_stacked_tool_rows_collapse_on_the_next_off asserts.
+    const collapsed: Caps = {
+      ...kirkCaps(),
+      tools: [tool('file_reader', 'File Reader', { granted: false, source: 'restriction', permission: 'none', grant_id: 'g-new' })],
+    };
+    const calls = ship({ kirk: [stacked, stacked, collapsed] });
+    mount();
+    await loaded();
+    expect(document.querySelectorAll('[data-testid="cap-row-tool-file_reader"]')).toHaveLength(2);
+    expect(textOf('cap-state-tool-file_reader')).toBe('Off');
+    expect(textOf('cap-state-tool-file_reader-2')).toBe('On');
+    expect(textOf('cap-toggle-tool-file_reader-2')).toBe('Restrict…');
+
+    await user.click(screen.getByTestId('cap-toggle-tool-file_reader-2'));
+    expect(draftTexts()).toEqual([
+      'Kirk', 'File Reader (tool)', 'Restricted · read; Granted explicitly · read', 'A restriction at none', EXPLICIT_ONLY_TEXT, W1,
+    ]);
+    await user.click(applyButton());
+    expect((await screen.findByTestId('cap-draft-outcome')).textContent).toBe('Applied. The ship lists a new restriction at none.');
+    expect(posts(calls)).toHaveLength(1);
+    expect(posts(calls)[0].body).toBe('{"kind":"tool","id":"file_reader","enabled":false,"reason":"Captain disabled capability"}');
+    expect(screen.queryByTestId('cap-draft')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="cap-row-tool-file_reader"]')).toHaveLength(1);
+    expect(textOf('cap-state-tool-file_reader')).toBe('Off');
+    expect(screen.getByRole('region', { name: 'Capabilities editor' })).toHaveFocus();
+    cleanup();
+
+    // The old route's shape: both old records stay and the new restriction is at read, which the route no longer writes.
+    const oldShape: Caps = {
+      ...stacked,
+      tools: [...stacked.tools, tool('file_reader', 'File Reader', { granted: false, source: 'restriction', permission: 'read', grant_id: 'g-old' })],
+    };
+    ship({ kirk: [stacked, stacked, oldShape] });
+    mount();
+    await loaded();
+    await user.click(screen.getByTestId('cap-toggle-tool-file_reader-2'));
+    await user.click(applyButton());
+    expect((await screen.findByTestId('cap-draft-outcome')).textContent).toBe('Sent, but a fresh read shows no change.');
+    expect(screen.queryByTestId('cap-draft')).toBeNull();
   });
 });
