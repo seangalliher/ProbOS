@@ -6651,9 +6651,10 @@ class CognitiveAgent(BaseAgent):
             department = getattr(self, 'department', None)
             rank = getattr(self, 'rank', None)
             rank_val = rank.value if hasattr(rank, 'value') else rank
+            # BF-1062 (#2150): the Captain's per-agent skill switch applies.
             entries = catalog.find_triggered_skills(
                 intended_actions, intent,
-                department=department, agent_rank=rank_val,
+                department=department, agent_rank=rank_val, agent_id=self.id,
             )
             if entries:
                 bridge = getattr(self, '_skill_bridge', None)
@@ -6725,6 +6726,7 @@ class CognitiveAgent(BaseAgent):
                             triggered = catalog.find_triggered_skills(
                                 [tag], intent,
                                 department=department, agent_rank=rank_val,
+                                agent_id=self.id,  # BF-1062: never name a switched-off skill as missed
                             )
                             missed_skills.extend(e.name for e in triggered)
                     missed_skills = list(set(missed_skills))
@@ -8388,7 +8390,9 @@ class CognitiveAgent(BaseAgent):
         if not is_direct and intent.intent not in self._handled_intents:
             _catalog = getattr(self, '_cognitive_skill_catalog', None)
             if _catalog:
-                _skill_entries = _catalog.find_by_intent(intent.intent)
+                # BF-1062 (#2150): a skill the Captain switched Off for this agent
+                # does not take the intent; with none left the agent self-deselects.
+                _skill_entries = _catalog.find_by_intent(intent.intent, agent_id=self.id)
                 if _skill_entries:
                     _entry = _skill_entries[0]
                     # AD-596c: Proficiency gate — check before loading instructions
@@ -8637,8 +8641,9 @@ class CognitiveAgent(BaseAgent):
         rank = getattr(self, 'rank', None)
         rank_val = rank.value if hasattr(rank, 'value') else rank
 
+        # BF-1062 (#2150): the Captain's per-agent skill switch applies.
         entries = catalog.find_augmentation_skills(
-            intent, department=department, agent_rank=rank_val,
+            intent, department=department, agent_rank=rank_val, agent_id=self.id,
         )
         if not entries:
             if _SKILL_DEBUG:

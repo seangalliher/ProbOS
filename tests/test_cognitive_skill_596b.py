@@ -43,7 +43,8 @@ def _make_catalog_mock(
     # mock returns (no per-agent grant store in this unit).
     catalog.effective_entries_for_agent.return_value = entries or []
     catalog.get_instructions.side_effect = lambda name: (instructions or {}).get(name)
-    catalog.find_by_intent.side_effect = lambda i: (intent_map or {}).get(i, [])
+    # BF-1062: handle_intent passes the agent id (no grant store in this unit).
+    catalog.find_by_intent.side_effect = lambda i, agent_id=None: (intent_map or {}).get(i, [])
     return catalog
 
 

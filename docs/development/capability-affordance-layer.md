@@ -179,8 +179,18 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   it; a tool grant above `read` is kept. For a skill the switch sets the
   per-agent effective set (`effective_entries_for_agent`). BF-1062 slice 1:
   `use_skill` applies it (a skill switched Off is refused and not listed; a
-  skill switched On loads outside the department). The triggered,
-  augmentation and intent loaders do not read it yet (#2150).
+  skill switched On loads outside the department). BF-1062 slice 2: the
+  augmentation, trigger and intent loaders apply it to their own result and
+  then re-apply their own rule, so a skill switched Off no longer loads on a
+  turn, and a skill switched On loads only where it augments the intent or an
+  intended action triggers it. The intent path has no department or rank
+  filter, so a grant changes nothing there. No code sets a `rank` on a live
+  agent and only the Yeoman has a `department`, so for every other crew
+  member the augmentation and trigger paths filter by neither today and a
+  grant adds nothing there either (tracked separately); the Yeoman filters
+  by its department, so a grant outside it adds a skill there.
+  The prompt's skill descriptions and the ANALYZE trigger list do not read
+  the switch yet (slice 3, #2150).
 
 ### AD-983c — per-agent capability enablement (UI)
 *The Captain surface.* Generalize the AD-982 vision toggle into a **Capability
