@@ -9,6 +9,7 @@ import {
   type VoiceProfile,
 } from '../../audio/voice';
 import { useFocusReturnOnClose } from '../ui/overlay';
+import { TRUST_CAPTION, trustText } from '../crew/TrustReading';
 
 /** BF-291: union of browser and server voice sources. All share `.name`
  *  which is all the picker needs; quality/lang are surfaced when the
@@ -251,6 +252,11 @@ export function ProfileInfoTab({ profileData, agent }: Props) {
             {RANK_LABELS[profileData.rank] || profileData.rank}
           </span>
         </div>
+        <div>
+          <span style={{ color: '#8888a0' }}>Trust score (reported): </span>
+          <span data-testid="profile-trust" style={{ color: '#e0dcd4' }}>{trustText(profileData.trust)}</span>
+        </div>
+        <div data-testid="profile-trust-caption" style={{ color: '#8888a0', fontSize: 10 }}>{TRUST_CAPTION}</div>
         <div>
           <span style={{ color: '#8888a0' }}>Agency: </span>
           <span style={{ color: '#e0dcd4' }}>
