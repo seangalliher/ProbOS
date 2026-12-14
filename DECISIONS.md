@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1063 -- a capture test injects its commit charge (2026-12-14, #2152)
+
+- **The rule.** A test that runs `select_tests.capture_map` past the dirty-tree refusal passes `charge=`, so the host's load cannot stop it.
+- **Why.** The charge is a keyword-only default bound when the function is defined, so it cannot be monkeypatched through the module attribute. The default reads the real host, which a full gate loads to 96-99%.
+- **Rejected.** A change to `select_tests.py` (the stop is right for real captures); a mark or skip (it would not protect per-change gates, or the guard's check would be lost).
+
 ### BF-1057 slice 2b -- the hand-off parsers and vocatives read whole callsigns (2026-12-13, #2142)
 
 - **The rule.** D2-D3 of `prompts/bf-1057-slice-2b-handoff-parsers-and-vocatives.md`: a vocative (a name with no `@`) matches a known callsign only as registered, capitalisation included and not followed by a word character, then the word as before; an `@` name reads by the mention grammar in any case. `address_pattern` in `probos/callsign_grammar.py` holds it; without a vocabulary every pattern is the earlier one.

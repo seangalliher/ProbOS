@@ -1,5 +1,10 @@
 # ProbOS Progress
 
+**BF-1063 (2026-12-14), #2152 -- the clean-tree capture test passes a steady commit charge, so a gate on a loaded host no longer fails it.**
+- **Cause.** `test_capture_map_accepts_a_clean_tree_far_enough_to_run` called `capture_map` without `charge=`, so the capture read the host's real commit charge and stopped at 92.0%. That happened in gate b19-a of #2146 (96.4%) and in nightly `nightly-20261214-010011` (99.2%), where it was the only failure.
+- **Change.** The call passes `charge=lambda: 10.0`, the steady value the sibling capture tests use. `scripts/select_tests.py` is unchanged.
+- Tests: no new file; one call in `tests/test_ad1270f_impact_selector.py`. Contract `prompts/bf-1063-capture-map-test-calm-charge.md`.
+
 **BF-1057 (2026-12-13), #2142 slice 2b -- an agent's "... O'Brien, your read?" now addresses O'Brien, and the Captain's "@O'Brien @Tucker" brings in both.**
 - **Cause.** The hand-off parsers in `crew_profile.py` and the group chat's mention scan read one word, so a bare `O'Brien,` or `Number One,` gave nothing and `@O'Brien` was cut to `o`: an agent's hand-off to such a member was missed, `@O'Brien @Tucker` brought in only Tucker, a directed Captain turn to one was classed as broadcast, a peer correction addressed to one was not detected, and a memory anchor query read `@O'Brien` as `O`.
 - **Change.** D1-D6 of `prompts/bf-1057-slice-2b-handoff-parsers-and-vocatives.md`: `address_pattern` joins `probos/callsign_grammar.py`; a bare name matches a known callsign only as registered, capitalisation included, then the word as before; the two parsers take an optional vocabulary; the group chat passes the room's callsigns for hand-offs and turn mode and the registry's for a turn holding an `@`; the correction detector passes its batch's speaker callsigns; the anchor query passes the callsigns it already has. Without a vocabulary every parser reads as before.
