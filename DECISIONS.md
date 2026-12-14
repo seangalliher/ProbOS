@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1062 slice 3 -- the skill lists show the effective set (2026-12-14, #2150)
+- **The rule.** A reader that lists an agent's skills reads its effective set (the department and rank defaults with the Captain's per-agent switch applied); a list with a rule of its own (the ANALYZE trigger list: augmentation skills that declare triggers) applies the switch and then that rule again. The composed instructions take the agent id; the result is not cached per type, so per-agent output costs one in-memory scan per composition.
+- **Rejected.** An activation rule on the descriptions (a new policy); a per-agent cache of the composed skill block (nothing caches it today); threading the chain-step compositions here (outside the named files; follow-up).
+
 ### BF-1062 slice 2 -- the skill paths apply the per-agent overlay, then their own rule (2026-12-14, #2150)
 - **The rule.** Each activation path (augmentation, trigger, intent) filters by department and rank, applies the per-agent overlay, then re-applies its own rule, so a grant only adds a skill that matches the path and a restriction always removes. The intent path has no department or rank filter, so a grant changes nothing there. The overlay's read failure stays fail-open and is logged at warning.
 - **Rejected.** Per-path public `*_for_agent` methods (three surfaces for one rule); re-applying department and rank after the overlay (erases every grant); refusing every skill on a read failure (drops every skill ship-wide); setting department and rank on live agents here (changes every crew member's skills; separate finding).

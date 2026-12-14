@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1062 slice 3 (2026-12-14), #2150 -- the skill descriptions, the ANALYZE trigger list and the SkillBridge profile follow the Captain's per-agent skill switch.**
+- **Cause.** The readers that say which skills an agent has (the Service Record, the skill list in a crew member's composed instructions, the ANALYZE trigger list, the unified skill profile) read department and rank only, so a skill switched Off was still listed and a skill switched On outside the department was not.
+- **Change.** D1-D9 of `prompts/bf-1062-s3-descriptions-and-profile-agent-overlay.md`: the descriptions list the agent's effective set; the trigger list applies the switch and then its own rule; `compose_instructions` and `get_step_instructions` take the agent id; the three compositions of a crew member's turn, the trigger list, the ACM lens and the proactive context pass it; the unified profile reads the effective set; a reused observation drops an older trigger list. No agent id, or no rows: as before.
+- **The Captain sees.** In the Service Record a skill switched Off leaves the cognitive skills and a skill switched On appears, matching the Personnel capability panel. A crew member's one-shot turns (DMs, a routed turn handed back to the single call) list only the skills the switch allows; ANALYZE is told only the triggers of skills the switch allows. The ANALYZE and COMPOSE steps of a communication chain still list the department defaults (follow-up on #2150).
+- Tests `tests/test_bf1062_s3_descriptions_and_profile_agent_overlay.py` (21; 21 collected); three assertions in `tests/test_cognitive_skill_596b.py` gain `agent_id=None`.
+
 **BF-1062 slice 2 (2026-12-14), #2150 -- the augmentation, trigger and intent skill paths follow the Captain's per-agent skill switch.**
 - **Cause.** The three catalog paths that decide which skills a turn activates read department and rank only, so a skill switched Off still loaded on the crew member's turns.
 - **Change.** D1-D8 of `prompts/bf-1062-s2-skill-paths-agent-overlay.md`: each path takes the agent id, applies slice 1's overlay to its own result and re-applies its own rule; the four call sites in `cognitive_agent.py` pass `self.id`; the overlay's read failure is logged at warning. No agent id, or no rows: as before.
