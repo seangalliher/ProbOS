@@ -67,6 +67,7 @@ def _build_thread_analysis_prompt(
         callsign=callsign,
         agent_rank=context.get("_agent_rank"),
         skill_profile=context.get("_skill_profile"),
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
     system_prompt += (
         "\n\nYour task is to ANALYZE the following content. Do NOT compose a response.\n"
@@ -249,6 +250,7 @@ def _build_situation_review_prompt(
         callsign=callsign,
         agent_rank=context.get("_agent_rank"),
         skill_profile=context.get("_skill_profile"),
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
     system_prompt += (
         "\n\nYour task is to ASSESS the current situation. Do NOT compose a response.\n"
@@ -478,6 +480,7 @@ def _build_dm_comprehension_prompt(
         callsign=callsign,
         agent_rank=context.get("_agent_rank"),
         skill_profile=context.get("_skill_profile"),
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
     system_prompt += (
         "\n\nYour task is to UNDERSTAND the following direct message. Do NOT compose\n"

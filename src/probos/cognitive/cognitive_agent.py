@@ -398,6 +398,24 @@ _CACHE_MISSES: dict[str, int] = {}
 # and catalog state. Toggle on to diagnose skill injection issues.
 _SKILL_DEBUG = os.environ.get("PROBOS_SKILL_DEBUG", "").lower() in ("1", "true", "yes")
 
+
+def _skill_standing(agent: Any) -> tuple[str | None, str | None]:
+    """BF-1062 slice 4 (#2150): the department and live rank an agent's skill readers filter by.
+
+    The ontology and the trust network its runtime holds, read on every call, each
+    in its own guard (``read_runtime_skill_standing``: an unreadable one costs its
+    half only); nothing is stored on the agent. A module function, not a method, so
+    a test double built as ``MagicMock(spec=CognitiveAgent)`` with one loader bound
+    reads no runtime and gets ``(None, None)``.
+    """
+    from probos.cognitive.skill_catalog import read_runtime_skill_standing
+
+    return read_runtime_skill_standing(
+        getattr(agent, "_runtime", None),
+        agent_type=getattr(agent, "agent_type", ""),
+        agent_id=getattr(agent, "id", ""),
+    )
+
 # BF-1043: the direct_message senders whose message the recipient records as its
 # own experience. "hxi" is the Captain's inline mention in the HXI chat,
 # "channel" a paired external channel, "pacing_scheduler" the ship's DM
@@ -4203,7 +4221,7 @@ class CognitiveAgent(BaseAgent):
                 agent_type=self.agent_type,
                 hardcoded_instructions="",
                 callsign=self._resolve_callsign(),
-                agent_rank=getattr(self, "rank", None),
+                agent_rank=_skill_standing(self)[1],  # BF-1062 slice 4: the live rank (BF-263)
                 skill_profile=getattr(self, "_skill_profile", None),
                 task_type=_task_type,
                 agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
@@ -4226,7 +4244,7 @@ class CognitiveAgent(BaseAgent):
                 agent_type=getattr(self, "agent_type", self.__class__.__name__.lower()),
                 hardcoded_instructions="",
                 callsign=self._resolve_callsign(),
-                agent_rank=getattr(self, "rank", None),  # AD-596b
+                agent_rank=_skill_standing(self)[1],  # AD-596b; BF-1062 slice 4: the live rank (BF-263)
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
                 agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
@@ -4499,7 +4517,7 @@ class CognitiveAgent(BaseAgent):
                 agent_type=getattr(self, "agent_type", self.__class__.__name__.lower()),
                 hardcoded_instructions=self.instructions or "",
                 callsign=self._resolve_callsign(),
-                agent_rank=getattr(self, "rank", None),  # AD-596b
+                agent_rank=_skill_standing(self)[1],  # AD-596b; BF-1062 slice 4: the live rank (BF-263)
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
                 agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
@@ -6313,8 +6331,19 @@ class CognitiveAgent(BaseAgent):
         observation["_emit_event_fn"] = getattr(_rt, '_emit_event', None) if _rt else None
         observation["_agent_id"] = getattr(self, 'id', '') or getattr(self, 'agent_type', '')
 
+        # BF-1016 (#1907): the caller's seeds, read once before the chain runs; the keyword, both
+        # counts, the brief and the rank below read this tuple, never the caller's sequence again.
+        seeds = tuple(seed_results)
+
         # BF-186: Thread rank, skill_profile, and crew manifest into chain context
-        observation["_agent_rank"] = getattr(self, "rank", None)
+        # BF-1062 slice 4 (#2150): the live rank from trust (BF-263), as a string; the
+        # chain-step compositions filter their skill list by it. A seeded call is the
+        # routed chain's phase 2: that chain set the rank before its triage and showed it
+        # to ANALYZE, so phase 2 keeps that one reading, None included, and COMPOSE lists
+        # the skills of the rank this turn was triaged at. An unseeded call is an
+        # independent chain and reads afresh.
+        if not seeds:
+            observation["_agent_rank"] = _skill_standing(self)[1]
         observation["_skill_profile"] = getattr(self, '_skill_profile', None)
         observation["_crew_manifest"] = self._compose_dm_instructions()
 
@@ -6327,9 +6356,6 @@ class CognitiveAgent(BaseAgent):
         else:
             observation["_formatted_memories"] = ""
 
-        # BF-1016 (#1907): the caller's seeds, read once before the chain runs; the keyword, both
-        # counts and the brief read this tuple, never the caller's sequence again.
-        seeds = tuple(seed_results)
         # BF-1016 (#1907): the keyword goes only with seeds, so an unseeded call is the base call
         # and an injected executor whose execute() predates seed_results still runs it.
         seed_kwargs = {"seed_results": seeds} if seeds else {}
@@ -6489,7 +6515,11 @@ class CognitiveAgent(BaseAgent):
         observation["_agent_id"] = getattr(self, 'id', '') or getattr(self, 'agent_type', '')
 
         # BF-186: Thread rank, skill_profile, crew manifest
-        observation["_agent_rank"] = getattr(self, "rank", None)
+        # BF-1062 slice 4 (#2150): one resolution per routed chain, department from the
+        # ontology and rank from live trust (BF-263). The ANALYZE trigger list, the
+        # trigger loads and the chain-step compositions all filter by this answer.
+        _skill_dept, _skill_rank = _skill_standing(self)
+        observation["_agent_rank"] = _skill_rank
         observation["_skill_profile"] = getattr(self, '_skill_profile', None)
         observation["_crew_manifest"] = self._compose_dm_instructions()
 
@@ -6555,13 +6585,9 @@ class CognitiveAgent(BaseAgent):
         observation.pop("_eligible_triggers", None)
         catalog = getattr(self, '_cognitive_skill_catalog', None)
         if catalog:
-            _dept = observation.get("_department")
-            _rank_val = observation.get("_agent_rank")
-            if hasattr(_rank_val, 'value'):
-                _rank_val = _rank_val.value
             eligible = catalog.get_eligible_triggers(
-                department=_dept,
-                agent_rank=_rank_val,
+                department=_skill_dept,
+                agent_rank=_skill_rank,
                 agent_id=self.id,
             )
             if eligible:
@@ -6656,9 +6682,8 @@ class CognitiveAgent(BaseAgent):
         # --- Load targeted skills based on intended_actions ---
         catalog = getattr(self, '_cognitive_skill_catalog', None)
         if catalog:
-            department = getattr(self, 'department', None)
-            rank = getattr(self, 'rank', None)
-            rank_val = rank.value if hasattr(rank, 'value') else rank
+            # BF-1062 slice 4 (#2150): the chain's one resolution (above).
+            department, rank_val = _skill_dept, _skill_rank
             # BF-1062 (#2150): the Captain's per-agent skill switch applies.
             entries = catalog.find_triggered_skills(
                 intended_actions, intent,
@@ -8645,9 +8670,8 @@ class CognitiveAgent(BaseAgent):
                 logger.info("AD-626 [SKILL_DEBUG]: No catalog on %s", self.agent_type)
             return ""
 
-        department = getattr(self, 'department', None)
-        rank = getattr(self, 'rank', None)
-        rank_val = rank.value if hasattr(rank, 'value') else rank
+        # BF-1062 slice 4 (#2150): department from the ontology, rank from live trust.
+        department, rank_val = _skill_standing(self)
 
         # BF-1062 (#2150): the Captain's per-agent skill switch applies.
         entries = catalog.find_augmentation_skills(

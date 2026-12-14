@@ -252,6 +252,84 @@ def _advertises_triggers(entry: CognitiveSkillEntry) -> bool:
     return entry.activation in ("augmentation", "both") and bool(entry.triggers)
 
 
+def read_skill_standing(
+    *,
+    ontology: Any,
+    trust_network: Any,
+    agent_type: str,
+    agent_id: str,
+) -> tuple[str | None, str | None]:
+    """BF-1062 slice 4 (#2150): the department and rank an agent's skill defaults filter by.
+
+    Department: ``ontology.get_agent_department(agent_type)``. Rank: the live rank,
+    ``Rank.from_trust(trust_network.get_score(agent_id)).value`` (BF-263). These are
+    the reads the Personnel capability panel, the proactive context and onboarding
+    already make. Read on every call and never stored, so a promotion counts from the
+    next call.
+
+    Each half degrades on its own to ``None``, meaning no filter on that half, which
+    is what the loaders did before this slice. That happens when its service is
+    missing, raises, or answers something other than a non-empty ``str``
+    (department) or an ``int``/``float`` (score). It never refuses. Tier 2: a failed
+    read is logged at debug.
+    """
+    department: str | None = None
+    rank: str | None = None
+    if ontology is not None:
+        try:
+            answer = ontology.get_agent_department(agent_type)
+        except Exception:
+            logger.debug("BF-1062: department resolve failed for %s", agent_id, exc_info=True)
+        else:
+            if type(answer) is str and answer:
+                department = answer
+    if trust_network is not None:
+        try:
+            score = trust_network.get_score(agent_id)
+            if type(score) in (int, float):
+                from probos.crew_profile import Rank
+
+                rank = Rank.from_trust(float(score)).value
+        except Exception:
+            logger.debug("BF-1062: rank resolve failed for %s", agent_id, exc_info=True)
+    return department, rank
+
+
+def read_runtime_skill_standing(
+    runtime: Any,
+    *,
+    agent_type: str,
+    agent_id: str,
+) -> tuple[str | None, str | None]:
+    """BF-1062 slice 4 (#2150): ``read_skill_standing`` over the two services a runtime holds.
+
+    Reads ``runtime.ontology`` and ``runtime.trust_network``, each attribute read in
+    its own guard: a read that raises (a runtime property that fails, the shape of
+    BF-924 finding 4) makes that service ``None``, so the other half still answers
+    and no caller (``decide``, the skill loaders, ``/skill loaded``) fails on it.
+    A ``None`` runtime gives ``(None, None)`` and logs nothing. Tier 2: a failed
+    read is logged at debug.
+    """
+    if runtime is None:
+        return None, None
+    try:
+        ontology = getattr(runtime, "ontology", None)
+    except Exception:
+        logger.debug("BF-1062: ontology read failed for %s", agent_id, exc_info=True)
+        ontology = None
+    try:
+        trust_network = getattr(runtime, "trust_network", None)
+    except Exception:
+        logger.debug("BF-1062: trust network read failed for %s", agent_id, exc_info=True)
+        trust_network = None
+    return read_skill_standing(
+        ontology=ontology,
+        trust_network=trust_network,
+        agent_type=agent_type,
+        agent_id=agent_id,
+    )
+
+
 class CognitiveSkillCatalog:
     """Ship's Computer service — discovers, indexes, and serves cognitive skill files.
 

@@ -75,9 +75,13 @@ async def _skill_loaded(runtime: ProbOSRuntime, console: Console, args: str) -> 
         console.print(f"[red]Agent not found: {agent_id}[/red]")
         return
 
-    department = getattr(agent, "department", None)
-    rank = getattr(agent, "rank", None)
-    rank_val = rank.value if hasattr(rank, "value") else rank
+    # BF-1062 slice 4 (#2150): the department and live rank the loader filters by,
+    # each service read in its own guard, so an unreadable one costs its half only.
+    from probos.cognitive.skill_catalog import read_runtime_skill_standing
+
+    department, rank_val = read_runtime_skill_standing(
+        runtime, agent_type=getattr(agent, "agent_type", ""), agent_id=agent_id,
+    )
 
     entries = catalog.find_augmentation_skills(
         intent, department=department, agent_rank=rank_val,

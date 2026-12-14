@@ -85,6 +85,7 @@ def _build_ward_room_compose_prompt(
         callsign=callsign,
         agent_rank=agent_rank,
         skill_profile=skill_profile,
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
 
     # AD-649: Communication context and register adaptation
@@ -205,6 +206,7 @@ def _build_dm_compose_prompt(
         callsign=callsign,
         agent_rank=context.get("_agent_rank"),
         skill_profile=context.get("_skill_profile"),
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
 
     # AD-649: Dynamic recipient awareness
@@ -248,6 +250,7 @@ def _build_proactive_compose_prompt(
         callsign=callsign,
         agent_rank=context.get("_agent_rank"),
         skill_profile=context.get("_skill_profile"),
+        agent_id=context.get("_agent_id") or None,  # BF-1062: the Captain's per-agent skill switch
     )
 
     # AD-644 Phase 1: Duty-aware framing
