@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1062 slice 4 -- skill readers read department and rank live, never store them (2026-12-14, #2150)
+- **The rule.** An agent's skill readers take its department from the ontology and its rank from live trust (`read_skill_standing`), read afresh by each independent call. Each service is read off the runtime in its own guard (`read_runtime_skill_standing`); each half that cannot be read, whether its service is missing, its attribute read raises or its answer is malformed, filters by nothing, never refuses, and no caller fails on it. No department or rank attribute on an agent is read for skills. The routed chain reads once and gives the answer to all its readers, its phase 2 included: a seeded continuation keeps the reading its triage ran under.
+- **Rejected.** A method on `CognitiveAgent` (spec-mock tests bind single methods); changing `_department` or `compose_instructions`' department (they also select prompts and department orders); the static map as a fallback for a missing ontology (a narrowing where the loaders filtered by nothing); converging the panel, proactive and onboarding copies now (follow-up).
+
 ### BF-1062 slice 3 -- the skill lists show the effective set (2026-12-14, #2150)
 - **The rule.** A reader that lists an agent's skills reads its effective set (the department and rank defaults with the Captain's per-agent switch applied); a list with a rule of its own (the ANALYZE trigger list: augmentation skills that declare triggers) applies the switch and then that rule again. The composed instructions take the agent id; the result is not cached per type, so per-agent output costs one in-memory scan per composition.
 - **Rejected.** An activation rule on the descriptions (a new policy); a per-agent cache of the composed skill block (nothing caches it today); threading the chain-step compositions here (outside the named files; follow-up).

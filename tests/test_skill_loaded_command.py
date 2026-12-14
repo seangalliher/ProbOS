@@ -23,17 +23,16 @@ def _make_runtime_with_catalog(agent_id: str, *, department: str, rank: str) -> 
 
     catalog = CognitiveSkillCatalog(skills_dir=Path("config/skills"))
     asyncio.run(catalog.scan_and_register())
-    # Build agent stub with the structural fields find_augmentation_skills reads.
-    agent = SimpleNamespace(
-        agent_id=agent_id,
-        agent_type="counselor",
-        department=department,
-        rank=SimpleNamespace(value=rank),
-    )
+    # BF-1062 slice 4 (#2150): the command reads department from the ontology and
+    # rank from live trust, as the loader does; the agent stub carries neither.
+    agent = SimpleNamespace(agent_id=agent_id, agent_type="counselor")
     registry = SimpleNamespace(get=lambda _id: agent if _id == agent_id else None)
+    scores = {"ensign": 0.3, "lieutenant": 0.6}
     return SimpleNamespace(
         cognitive_skill_catalog=catalog,
         registry=registry,
+        ontology=SimpleNamespace(get_agent_department=lambda _type: department),
+        trust_network=SimpleNamespace(get_score=lambda _id: scores[rank]),
     )
 
 

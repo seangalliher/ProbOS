@@ -13,10 +13,9 @@ then driven through its real consumer on ``CognitiveAgent``:
   so it is held by an AST check and by the catalog call with its arguments;
 - intent: ``handle_intent`` on AD-596b's agent rig (perceive and decide mocked).
 
-``department`` and ``rank`` are set on the agent here. The two calls read them
-with ``getattr(self, ..., None)``; no ``src`` code sets ``rank`` on a live agent
-and only ``YeomanAgent`` sets ``department``, so the department cases hold where
-the attributes are set.
+``department`` and ``rank`` come from the agent's runtime (BF-1062 slice 4):
+``_crew`` gives it a stand-in ontology (science) and trust network (an
+ensign's score), the two services the loaders read.
 """
 
 from __future__ import annotations
@@ -34,7 +33,6 @@ from fastapi.testclient import TestClient
 
 from probos.cognitive.cognitive_agent import CognitiveAgent
 from probos.cognitive.sub_task import SubTaskExecutor, SubTaskResult, SubTaskType
-from probos.crew_profile import Rank
 from probos.types import IntentMessage
 from tests import test_cognitive_skill_596b as ad596b
 from tests.test_ad983b_capability_enablement import _api_runtime
@@ -102,13 +100,49 @@ def _rows(runtime: Any, agent: str) -> list[tuple[str, bool, str]]:
     )
 
 
+_ENSIGN_TRUST = 0.3  # below TRUST_LIEUTENANT (0.5): Rank.from_trust gives ensign
+
+
+class _Ontology:
+    """The one ontology read the skill loaders make (BF-1062 slice 4)."""
+
+    def __init__(self, departments: dict[str, str]) -> None:
+        self._departments = departments
+
+    def get_agent_department(self, agent_type: str) -> str | None:
+        return self._departments.get(agent_type)
+
+
+class _Trust:
+    """The one trust read the skill loaders make; a test may move a score (a promotion)."""
+
+    def __init__(self, scores: dict[str, Any]) -> None:
+        self.scores = scores
+
+    def get_score(self, agent_id: str) -> Any:
+        return self.scores.get(agent_id, 0.5)
+
+
+class _StandingRuntime:
+    """A runtime holding only the two services the skill loaders read; nothing else is wired."""
+
+    def __init__(self, ontology: Any = None, trust_network: Any = None) -> None:
+        self.ontology = ontology
+        self.trust_network = trust_network
+
+
 def _crew(runtime: Any, agent_id: str) -> Any:
-    """A real science ensign holding the real catalog (attached as onboarding does)."""
+    """A real science ensign holding the real catalog (attached as onboarding does).
+
+    BF-1062 slice 4: the loaders read department from the ontology and rank from
+    live trust through the agent's runtime; the agent carries neither attribute.
+    """
     agent = CognitiveAgent(agent_id=agent_id, instructions="Test instructions.", runtime=None)
     agent.agent_type = "science_officer"
     agent.callsign = agent_id
-    agent.department = "science"
-    agent.rank = Rank.ENSIGN
+    agent._runtime = _StandingRuntime(
+        _Ontology({"science_officer": "science"}), _Trust({agent_id: _ENSIGN_TRUST}),
+    )
     agent._cognitive_skill_catalog = runtime.cognitive_skill_catalog
     return agent
 
