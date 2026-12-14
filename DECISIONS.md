@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1061 -- every capability switch writes its own row (2026-12-14, #2146)
+
+- **The rule.** D1-D7 of `prompts/bf-1061-capability-switch-tool-off-skill-on.md`: each switch writes one new row carrying the Captain's reason, then soft-revokes what it supersedes. Off: a restriction (a tool at none), superseding every earlier grant and restriction for the agent and item, so exactly one row stays active. On: a standing grant (a tool at read), superseding every restriction and every grant not above it; for a tool, grants above read stay (so On never lowers access and two certification grants stay two); for a skill exactly one row stays active. The new row is written before the revocations; if a revocation fails the route answers 500 and the rows not yet revoked stay active beside the new one. The store rows are the durable record; the event stays live-only (AD-1195 grandfathered) and adds the new row and the revoked rows. Rows stored before the change read as before until the next switch; no migration.
+- **Why.** A restriction only lowers to its own level, so a read-level Off left read access; and a restriction wins over a grant for skills, so a stacked On did nothing. The MCP, ARD and AD-909 off-switches already restrict at none, and the AD-1007 capability branch already writes one row per switch; revoking the grants on Off also makes the readers of raw grant rows (offered tools, triage precedent, the locker) agree with the permission check. On writes its own row, rather than reusing a standing grant, because the store row is the only permanent record of the Captain's reason: events.db prunes after seven days.
+- **Scope.** For skills the switch governs the per-agent effective set (Personnel, onboarding); the runtime skill loaders are #2150.
+- **Rejected.** A separate disabled marker (schema change for every reader); a startup rewrite of old read-level Off rows (the only marker is UI reason text, and it would silently remove access in use); an On that grants only where the base lacks access (needs the executor's rank in the route, a tool would vanish from Personnel); reusing an existing grant on On (the decision's reason would be stored nowhere permanent); promoting the event to durable instead (deferred: retention-bound, not a permanent record).
+
 ### BF-1063 -- a capture test injects its commit charge (2026-12-14, #2152)
 
 - **The rule.** A test that runs `select_tests.capture_map` past the dirty-tree refusal passes `charge=`, so the host's load cannot stop it.
