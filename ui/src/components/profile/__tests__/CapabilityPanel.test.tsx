@@ -3,13 +3,24 @@
 // the AD-982 vision toggle). Uses the `deps` injection so no global fetch mock
 // is needed. HXI #3 (no emoji) is asserted.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { CapabilityPanel, type AgentCapability, type MeshIntent } from '../CapabilityPanel';
+import type { WriteAnswer } from '../../crew/accessDraft';
 
 afterEach(cleanup);
 
 // Matches any emoji / pictographic codepoint (HXI #3 guard).
 const EMOJI = /\p{Extended_Pictographic}/u;
+
+// AD-1312 S4 (S4-D5): the writer answers a WriteAnswer, and a row changes only with a read that follows the write.
+const WROTE: WriteAnswer = { status: 200, detail: null, body: null };
+const REFUSED: WriteAnswer = { status: 500, detail: null, body: null };
+
+function held<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 function makeCaps(): { tools: AgentCapability[]; skills: AgentCapability[]; mesh_intents: MeshIntent[] } {
   return {
@@ -29,10 +40,12 @@ function makeCaps(): { tools: AgentCapability[]; skills: AgentCapability[]; mesh
 }
 
 describe('AD-983c CapabilityPanel', () => {
-  it('shows the loading placeholder before the fetch resolves', () => {
+  it('shows the loading status before the fetch resolves', () => {
     const fetchCapabilities = vi.fn(() => new Promise<never>(() => {})); // never resolves
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
-    expect(screen.getByTestId('cap-panel-loading')).toBeTruthy();
+    // S4-D15: the read is a ResourceState shown through ResourceStatus; the cap-panel-loading placeholder is gone.
+    expect(screen.getByRole('status', { name: 'Capabilities status' }).textContent).toBe('Capabilities: Loading.');
+    expect(screen.queryByTestId('capability-panel')).toBeNull();
   });
 
   it('renders TOOLS and SKILLS sections with counts and rows', async () => {
@@ -48,17 +61,20 @@ describe('AD-983c CapabilityPanel', () => {
     expect(screen.getByTestId('cap-row-skill-translate')).toBeTruthy();
   });
 
-  it('reflects granted state On/Off and aria-pressed per row', async () => {
+  it('reflects granted state On/Off per row, and each opener is collapsed (no aria-pressed)', async () => {
     const fetchCapabilities = vi.fn(async () => makeCaps());
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
 
-    const granted = screen.getByTestId('cap-toggle-tool-file_reader');
-    const ungranted = screen.getByTestId('cap-toggle-tool-web_search');
+    // S4-D5: the state is its own element and the opener only opens a draft, so it is a disclosure and not a toggle.
+    const granted = screen.getByTestId('cap-state-tool-file_reader');
+    const ungranted = screen.getByTestId('cap-state-tool-web_search');
     expect(granted.textContent).toBe('On');
-    expect(granted.getAttribute('aria-pressed')).toBe('true');
     expect(ungranted.textContent).toBe('Off');
-    expect(ungranted.getAttribute('aria-pressed')).toBe('false');
+    for (const id of ['cap-toggle-tool-file_reader', 'cap-toggle-tool-web_search']) {
+      expect(screen.getByTestId(id).getAttribute('aria-expanded')).toBe('false');
+      expect(screen.getByTestId(id).hasAttribute('aria-pressed')).toBe(false);
+    }
   });
 
   it('renders human source labels (grant / restriction / role_default / dept_default)', async () => {
@@ -66,48 +82,65 @@ describe('AD-983c CapabilityPanel', () => {
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
     const panel = screen.getByTestId('capability-panel');
-    expect(panel.textContent).toContain('granted');
-    expect(panel.textContent).toContain('restricted');
-    expect(panel.textContent).toContain('role default');
-    expect(panel.textContent).toContain('dept default');
+    // S4-D1: the editor says the S1a words. A tool row's role_default is a source the tool route never sends (measurement 10.1).
+    expect(screen.getByTestId('cap-source-tool-file_reader').textContent).toBe('Source not reported');
+    expect(screen.getByTestId('cap-source-tool-web_search').textContent).toBe('Restricted');
+    expect(screen.getByTestId('cap-source-skill-summarize').textContent).toBe('Granted explicitly');
+    expect(screen.getByTestId('cap-source-skill-translate').textContent).toBe('From department and rank');
+    for (const retired of ['role default', 'dept default']) expect(panel.textContent).not.toContain(retired);
   });
 
-  it('optimistically toggles a tool on and POSTs {kind, id, enabled}', async () => {
-    const fetchCapabilities = vi.fn(async () => makeCaps());
-    const setCapability = vi.fn(async () => true);
+  it('a tool Grant… draft POSTs {kind, id, enabled} on Apply, and the row changes only with the re-read', async () => {
+    // S4-D5: no optimistic flip. The editor reads, Apply reads again, writes once, and the re-read (held here) is what changes the rows.
+    const afterWrite = makeCaps();
+    afterWrite.tools.push({ id: 'web_search', name: 'Web Search', granted: true, source: 'grant', origin: 'mcp', permission: 'read', grant_id: 'g9' });
+    const reread = held<ReturnType<typeof makeCaps>>();
+    const fetchCapabilities = vi.fn()
+      .mockResolvedValueOnce(makeCaps())
+      .mockResolvedValueOnce(makeCaps())
+      .mockReturnValueOnce(reread.promise);
+    const setCapability = vi.fn(async () => WROTE);
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities, setCapability }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
 
-    const toggle = screen.getByTestId('cap-toggle-tool-web_search');
-    expect(toggle.textContent).toBe('Off');
-    fireEvent.click(toggle);
+    expect(screen.getByTestId('cap-state-tool-web_search').textContent).toBe('Off');
+    expect(screen.getByTestId('cap-toggle-tool-web_search').textContent).toBe('Grant…');
+    fireEvent.click(screen.getByTestId('cap-toggle-tool-web_search'));
+    expect(setCapability).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cap-draft-confirm'));
 
-    // optimistic flip is synchronous
-    expect(toggle.textContent).toBe('On');
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(setCapability).toHaveBeenCalledWith('kirk', 'tool', 'web_search', true);
+    await waitFor(() => expect(setCapability).toHaveBeenCalledWith('kirk', 'tool', 'web_search', true));
+    expect(screen.getByTestId('cap-state-tool-web_search').textContent).toBe('Off');
+    expect(screen.queryByTestId('cap-state-tool-web_search-2')).toBeNull();
+
+    await act(async () => { reread.resolve(afterWrite); });
+    await waitFor(() => expect(screen.getByTestId('cap-state-tool-web_search-2').textContent).toBe('On'));
   });
 
-  it('reverts the toggle when the POST fails', async () => {
+  it('a failed POST leaves the row as the ship reports it: there is no optimistic flip to revert', async () => {
     const fetchCapabilities = vi.fn(async () => makeCaps());
-    const setCapability = vi.fn(async () => false); // server rejects
+    const setCapability = vi.fn(async () => REFUSED); // server rejects
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities, setCapability }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
 
-    const toggle = screen.getByTestId('cap-toggle-skill-translate');
-    expect(toggle.textContent).toBe('Off');
-    fireEvent.click(toggle);
-    // optimistic on
-    expect(toggle.textContent).toBe('On');
-    // reverts after the failed POST resolves
-    await waitFor(() => expect(toggle.textContent).toBe('Off'));
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    const state = screen.getByTestId('cap-state-skill-translate');
+    expect(state.textContent).toBe('Off');
+    fireEvent.click(screen.getByTestId('cap-toggle-skill-translate'));
+    fireEvent.click(screen.getByTestId('cap-draft-confirm'));
+    // S4-D5: the row never reads On, in flight or after the failure; the strip says what the ship answered.
+    expect(state.textContent).toBe('Off');
+    await waitFor(() => expect(within(screen.getByTestId('cap-draft')).getByRole('status').textContent)
+      .toBe('The ship answered HTTP 500, and a fresh read shows no change.'));
+    expect(state.textContent).toBe('Off');
   });
 
-  it('shows an error placeholder when the fetch rejects', async () => {
+  it('shows the failed-read status when the fetch rejects', async () => {
     const fetchCapabilities = vi.fn(async () => { throw new Error('boom'); });
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
-    await waitFor(() => expect(screen.getByTestId('cap-panel-error')).toBeTruthy());
+    // S4-D15: a failed read is said through ResourceStatus, with a Retry; "Capabilities unavailable." is gone.
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Capabilities status' }).textContent)
+      .toBe('Capabilities: Request failed. Retry the request.'));
+    expect(screen.getByRole('button', { name: 'Retry Capabilities' })).toBeTruthy();
   });
 
   it('renders empty-state copy when an agent has no tools or skills', async () => {
@@ -187,27 +220,45 @@ describe('AD-983c CapabilityPanel', () => {
     expect(screen.getByTestId('mesh-toggle-http_fetch')).toBeTruthy();   // can-request
   });
 
-  it('toggles a CAN REQUEST capability and POSTs kind=capability (AD-1008)', async () => {
-    const fetchCapabilities = vi.fn(async () => makeCaps());
-    const setCapability = vi.fn(async () => true);
+  it('a CAN REQUEST capability Disable… draft POSTs kind=capability on Apply (AD-1008)', async () => {
+    // S4-D5: no optimistic disable. The row reads Enabled until the re-read (held here) says otherwise.
+    const afterWrite = makeCaps();
+    afterWrite.mesh_intents[1] = { ...afterWrite.mesh_intents[1], granted: false, source: 'restriction' };
+    const reread = held<ReturnType<typeof makeCaps>>();
+    const fetchCapabilities = vi.fn()
+      .mockResolvedValueOnce(makeCaps())
+      .mockResolvedValueOnce(makeCaps())
+      .mockReturnValueOnce(reread.promise);
+    const setCapability = vi.fn(async () => WROTE);
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities, setCapability }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
-    const toggle = screen.getByTestId('mesh-toggle-http_fetch');
-    expect(toggle.textContent).toBe('On');   // granted defaults to true
-    fireEvent.click(toggle);
-    expect(toggle.textContent).toBe('Off');  // optimistic disable
-    expect(setCapability).toHaveBeenCalledWith('kirk', 'capability', 'http_fetch', false);
+    const state = screen.getByTestId('mesh-state-http_fetch');
+    const opener = screen.getByTestId('mesh-toggle-http_fetch');
+    expect(state.textContent).toBe('Enabled');   // granted defaults to true
+    expect(opener.textContent).toBe('Disable…');
+    fireEvent.click(opener);
+    expect(setCapability).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('cap-draft-confirm'));
+    await waitFor(() => expect(setCapability).toHaveBeenCalledWith('kirk', 'capability', 'http_fetch', false));
+    expect(state.textContent).toBe('Enabled');
+
+    await act(async () => { reread.resolve(afterWrite); });
+    await waitFor(() => expect(screen.getByTestId('mesh-state-http_fetch').textContent).toBe('Disabled'));
   });
 
-  it('reverts a capability toggle when the POST fails (AD-1008)', async () => {
+  it('a failed capability POST leaves the row as the ship reports it (AD-1008)', async () => {
     const fetchCapabilities = vi.fn(async () => makeCaps());
-    const setCapability = vi.fn(async () => false);
+    const setCapability = vi.fn(async () => REFUSED);
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities, setCapability }} />);
     await waitFor(() => screen.getByTestId('capability-panel'));
-    const toggle = screen.getByTestId('mesh-toggle-http_fetch');
-    fireEvent.click(toggle);
-    expect(toggle.textContent).toBe('Off');                 // optimistic
-    await waitFor(() => expect(toggle.textContent).toBe('On'));  // reverts
+    const state = screen.getByTestId('mesh-state-http_fetch');
+    fireEvent.click(screen.getByTestId('mesh-toggle-http_fetch'));
+    fireEvent.click(screen.getByTestId('cap-draft-confirm'));
+    // S4-D5: the row reads Enabled in flight and after the failure; there is nothing to revert.
+    expect(state.textContent).toBe('Enabled');
+    await waitFor(() => expect(within(screen.getByTestId('cap-draft')).getByRole('status').textContent)
+      .toBe('The ship answered HTTP 500, and a fresh read shows no change.'));
+    expect(state.textContent).toBe('Enabled');
   });
 
   it('renders empty mesh copy when none are reachable', async () => {

@@ -319,14 +319,22 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     const panel = await screen.findByTestId('capability-panel');
     const note = screen.getByText(W13);
     expect(note.parentElement).toBe(screen.getByTestId('sr-section-capabilities'));
-    // The note sits directly above the panel whose SKILLS list it describes.
-    expect(note.nextElementSibling).toBe(panel);
+    // The note sits directly above the editor region that holds the panel whose SKILLS list it describes.
+    // S4 (4.4, S4-D5): the editor's region wraps the panel.
+    const region = screen.getByRole('region', { name: 'Capabilities editor' });
+    expect(region).toContainElement(panel);
+    expect(note.nextElementSibling).toBe(region);
 
     // The list the note describes holds the restricted skill as an Off row, after the note.
     const restricted = await screen.findByTestId('cap-row-skill-sedate');
-    expect(within(restricted).getByRole('button').textContent).toBe('Off');
+    // S4 (4.4): the row's state is its own span; the opener names the change.
+    expect(within(restricted).getByTestId('cap-state-skill-sedate').textContent).toBe('Off');
+    expect(within(restricted).getByTestId('cap-toggle-skill-sedate').textContent).toBe('Grant…');
     expect(note.compareDocumentPosition(restricted) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(await screen.findByTestId('cap-row-skill-summarize')).getByRole('button').textContent).toBe('On');
+    // S4 (4.4): the row's state is its own span; the opener names the change.
+    const summarize = await screen.findByTestId('cap-row-skill-summarize');
+    expect(within(summarize).getByTestId('cap-state-skill-summarize').textContent).toBe('On');
+    expect(within(summarize).getByTestId('cap-toggle-skill-summarize').textContent).toBe('Restrict…');
   });
 
   it('tools ["web_search", "file_reader"] list as file_reader then web_search under "TOOL ACCESS (2)" with the S1a note; a record without tools reads "Tool access not reported."', async () => {
