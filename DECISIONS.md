@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1062 slice 1 -- `use_skill` applies the per-agent skill overlay after its fallback (2026-12-14, #2150)
+- **The rule.** The per-agent overlay (grants added from the whole catalog, restrictions dropped last, so a restriction wins) is one private catalog helper applied on top of each loader's own filter. For `use_skill` the AD-1068 fallback is decided on the department and rank set, then the overlay applies: a grant never narrows the fallback, and switching off every default does not open the catalog. A refused skill gets the discovery answer with only the loadable names. No agent id or no rows: as before.
+- **Rejected.** A public overlay method (the existing `effective_entries_for_agent` covers both pools); an agent keyword on `list_entries` (touches the readers of later slices); the overlay before the fallback (wrong in both directions); an error result or a message naming the restriction for a refused skill (a second refusal contract for one meaning).
+
 ### BF-1061 -- every capability switch writes its own row (2026-12-14, #2146)
 
 - **The rule.** D1-D7 of `prompts/bf-1061-capability-switch-tool-off-skill-on.md`: each switch writes one new row carrying the Captain's reason, then soft-revokes what it supersedes. Off: a restriction (a tool at none), superseding every earlier grant and restriction for the agent and item, so exactly one row stays active. On: a standing grant (a tool at read), superseding every restriction and every grant not above it; for a tool, grants above read stay (so On never lowers access and two certification grants stay two); for a skill exactly one row stays active. The new row is written before the revocations; if a revocation fails the route answers 500 and the rows not yet revoked stay active beside the new one. The store rows are the durable record; the event stays live-only (AD-1195 grandfathered) and adds the new row and the revoked rows. Rows stored before the change read as before until the next switch; no migration.

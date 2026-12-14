@@ -1,5 +1,11 @@
 # ProbOS Progress
 
+**BF-1062 slice 1 (2026-12-14), #2150 -- `use_skill` now follows the Captain's per-agent skill switch.**
+- **Cause.** `use_skill` admitted skills by department and rank only, so a skill switched Off still loaded, a skill switched On outside the department was refused, and the empty-set fallback served any skill.
+- **Change.** D1-D8 of `prompts/bf-1062-s1-use-skill-agent-overlay.md`: the catalog's overlay becomes one private helper that `effective_entries_for_agent` calls; `use_skill` computes the names the agent may load through it, the AD-1068 fallback decided on the department and rank set first. A refused skill gets the existing "not available to you" answer and is not listed. Without an agent id, or with no rows for the agent, the answer is as before.
+- **The Captain sees.** On a turn that offers `use_skill`, a skill switched Off in Personnel is refused to that crew member and missing from its list; a skill switched On loads even outside its department. Its prompt's skill descriptions do not follow the switch yet (slice 3), nor do triggered, augmentation and intent skills (slice 2).
+- Tests `tests/test_bf1062_s1_use_skill_agent_overlay.py` (9; 9 collected).
+
 **BF-1061 (2026-12-14), #2146 -- the Captain's capability switch now stores the decision it shows: a tool Off removes access, and a skill On after an Off puts the skill back in the crew member's effective skill set.**
 - **Cause.** `POST /api/agent/{id}/capabilities/set` wrote a tool Off as a restriction at read, which never lowers a read-for-all tool and only lowers a write tool to read; and it wrote every switch as one more row, so an On after an Off for a skill left the earlier restriction in force (a restriction wins over a grant).
 - **Change.** D1-D7 of `prompts/bf-1061-capability-switch-tool-off-skill-on.md`: each switch writes one new row carrying the Captain's reason and soft-revokes the rows it supersedes. Off is a restriction (a tool at none) and supersedes every earlier row for the agent and item; On is a standing grant (a tool at read) and supersedes every restriction and every grant not above it, keeping a tool grant above read. The store rows are the durable record; the capability-access event (live only, not persisted) also names the new row and the revoked rows. Request and response shapes are unchanged.
