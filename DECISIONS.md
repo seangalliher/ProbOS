@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1057 slice 2b -- the hand-off parsers and vocatives read whole callsigns (2026-12-13, #2142)
+
+- **The rule.** D2-D3 of `prompts/bf-1057-slice-2b-handoff-parsers-and-vocatives.md`: a vocative (a name with no `@`) matches a known callsign only as registered, capitalisation included and not followed by a word character, then the word as before; an `@` name reads by the mention grammar in any case. `address_pattern` in `probos/callsign_grammar.py` holds it; without a vocabulary every pattern is the earlier one.
+- **The callers.** D4-D5: the group chat's hand-off and turn-mode reads use the room's callsigns already in hand; its mention scan reads the registry only for a turn holding an `@`, and keeps reading `@word` if that read fails; the correction detector uses its batch's speaker callsigns; the anchor query uses the callsigns its callers already pass.
+- **Rejected.** Case-insensitive vocatives (`Number one priority, ...` would address Number One); the registry as the hand-off vocabulary (only the room can take the turn, and its callsigns are in hand); a second pass for known names before the word (one alternation reads the same); rewriting an anchor trigger to the registered spelling (a matching change, not a parsing one).
+
 ### BF-1057 slice 2a -- one @mention grammar for the Ward Room and the Captain's entry points (2026-12-13, #2142)
 
 - **The rule.** D1-D3 of `prompts/bf-1057-slice-2a-captain-entry-points-callsign-grammar.md`: the grammar (the registry's callsigns first, longest first, ignoring case, bounded by a non-word character or the end; else `@word`) lives in the stdlib-only module `probos/callsign_grammar.py`, which `ward_room` and `crew_profile` both import and neither imports the other; the three entry-point parsers take an optional vocabulary and read as before without one.
