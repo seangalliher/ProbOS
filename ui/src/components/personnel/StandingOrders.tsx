@@ -19,6 +19,10 @@
 
 import { useState, useEffect, useCallback } from 'react';
 
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { Textarea } from '../ui/Textarea';
+
 interface OrderTier {
   tier: string;
   source_file?: string | null;
@@ -197,33 +201,33 @@ export default function StandingOrders({ agentId, tiers }: Props) {
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                   {pending && (
-                    <button
+                    <Button
                       type="button"
                       data-testid={`so-approve-${d.id}`}
                       onClick={() => approve(d.id)}
                       style={chipStyle('#50b0a0')}
                     >
                       Approve
-                    </button>
+                    </Button>
                   )}
                   {confirmRevokeId === d.id ? (
-                    <button
+                    <Button
                       type="button"
                       data-testid={`so-revoke-confirm-${d.id}`}
                       onClick={() => revoke(d.id)}
                       style={chipStyle('#d05050')}
                     >
                       Confirm revoke
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button
                       type="button"
                       data-testid={`so-revoke-${d.id}`}
                       onClick={() => setConfirmRevokeId(d.id)}
                       style={chipStyle('#8888a0')}
                     >
                       Revoke
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -233,8 +237,9 @@ export default function StandingOrders({ agentId, tiers }: Props) {
 
         {/* Issue a new Captain's order. */}
         <div style={{ marginTop: 12 }}>
-          <textarea
+          <Textarea
             data-testid="so-issue-content"
+            aria-label="Issue a Captain's order..."
             value={draft}
             onChange={e => setDraft(e.target.value)}
             placeholder="Issue a Captain's order..."
@@ -254,9 +259,10 @@ export default function StandingOrders({ agentId, tiers }: Props) {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
             <label style={{ fontSize: 10, color: '#8888a0' }}>Priority</label>
-            <input
+            <Input
               type="number"
               data-testid="so-issue-priority"
+              aria-label="Priority"
               value={priority}
               min={1}
               max={10}
@@ -272,7 +278,7 @@ export default function StandingOrders({ agentId, tiers }: Props) {
                 padding: '4px 6px',
               }}
             />
-            <button
+            <Button
               type="button"
               data-testid="so-issue-submit"
               onClick={issueOrder}
@@ -285,7 +291,7 @@ export default function StandingOrders({ agentId, tiers }: Props) {
               }}
             >
               Issue Order
-            </button>
+            </Button>
           </div>
           {error && (
             <div data-testid="so-issue-error" style={{ fontSize: 10, color: '#d05050', marginTop: 4 }}>

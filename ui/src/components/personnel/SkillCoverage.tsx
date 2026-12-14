@@ -18,6 +18,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 import { ResourceStatus } from '../ui/ResourceStatus';
+import { Button } from '../ui/Button';
+import { Disclosure } from '../ui/Disclosure';
 import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -97,6 +99,7 @@ export default function SkillCoverage({ deps }: SkillCoverageProps = {}) {
   );
   const [expanded, setExpanded] = useState<string | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const regionRef = useRef<HTMLElement>(null);
 
   // One read at a time: a new read (Retry, or another fetcher) and the unmount abort the one before, whose answer then
   // changes nothing. Nothing of an earlier read stays on screen while the new one is pending.
@@ -118,6 +121,8 @@ export default function SkillCoverage({ deps }: SkillCoverageProps = {}) {
     return () => reading.current?.abort();
   }, [load]);
 
+  const retry = (): void => { regionRef.current?.focus(); load(); };
+
   const data = state.status === 'ready' || state.status === 'empty' ? state.data : null;
 
   const barWidth = useCallback((n: number): number => {
@@ -125,67 +130,83 @@ export default function SkillCoverage({ deps }: SkillCoverageProps = {}) {
     return Math.round((n / max) * 100);
   }, [data]);
 
-  if (data === null) {
-    return <ResourceStatus label="Skill coverage" state={state} onRetry={load} />;
-  }
-
   return (
-    <div data-testid="skill-coverage" style={{ fontFamily: "'JetBrains Mono', monospace", color: '#c8c8d4', marginBottom: 18 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8 }}>
-        <span style={{ fontSize: 11, color: '#a8a8b8', letterSpacing: 0.5 }}>Skill Coverage</span>
-        {data.skills.length > 0 && (
-          <span data-testid="skill-coverage-summary" style={{ fontSize: 10, color: '#8888a0' }}>
-            {data.skills.length} skills · {data.crew_count} crew · {data.gap_count} gaps
-          </span>
-        )}
-      </div>
-
-      {data.skills.length > 0 && (
-        <div data-testid="skill-coverage-limit" style={{ fontSize: 10, color: '#8888a0', marginBottom: 8 }}>
-          {GAP_LIMIT}
-        </div>
-      )}
-
-      {data.skills.length === 0 ? (
-        <div data-testid="skill-coverage-empty" style={{ fontSize: 11, color: '#8888a0', padding: '6px 0' }}>
-          {EMPTY_COVERAGE}
-        </div>
+    <section ref={regionRef} tabIndex={-1} data-hxi-focus="" aria-label="Skill coverage">
+      {data === null ? (
+        <ResourceStatus label="Skill coverage" state={state} onRetry={retry} />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {data.skills.map((s) => {
-            const accent = s.gap ? '#d05050' : '#50b0a0';
-            const isOpen = expanded === s.skill_id;
-            return (
-              <div key={s.skill_id} data-testid={`coverage-${s.skill_id}`} style={{ borderLeft: `3px solid ${accent}`, paddingLeft: 8 }}>
-                <button
-                  data-testid={`coverage-row-${s.skill_id}`}
-                  onClick={() => setExpanded(isOpen ? null : s.skill_id)}
-                  style={{ background: 'transparent', border: 'none', cursor: s.holder_count > 0 ? 'pointer' : 'default', color: '#c8c8d4', padding: '2px 0', width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10 }}
-                >
-                  <span style={{ fontSize: 11, minWidth: 160 }}>{s.name}</span>
-                  {/* coverage bar */}
-                  <span style={{ flex: 1, height: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 3, overflow: 'hidden', minWidth: 60 }}>
-                    <span style={{ display: 'block', height: '100%', width: `${barWidth(s.holder_count)}%`, background: accent }} />
-                  </span>
-                  <span style={{ fontSize: 10, color: s.gap ? '#d05050' : '#8888a0', minWidth: 54, textAlign: 'right' }}>
-                    {s.gap ? 'GAP' : `${s.holder_count} crew`}
-                  </span>
-                </button>
-                {isOpen && s.holders.length > 0 && (
-                  <div data-testid={`coverage-holders-${s.skill_id}`} style={{ fontSize: 9, color: '#8888a0', padding: '2px 0 6px 0' }}>
-                    {s.holders.map((h) => (
-                      <span key={h.agent_id} style={{ marginRight: 10 }}>
-                        {h.callsign || h.agent_id} <span style={{ color: '#50b0a0' }}>({h.proficiency_label})</span>
-                      </span>
-                    ))}
+        <div data-testid="skill-coverage" style={{ fontFamily: "'JetBrains Mono', monospace", color: '#c8c8d4', marginBottom: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 8 }}>
+            <span style={{ fontSize: 11, color: '#a8a8b8', letterSpacing: 0.5 }}>Skill Coverage</span>
+            {data.skills.length > 0 && (
+              <span data-testid="skill-coverage-summary" style={{ fontSize: 10, color: '#8888a0' }}>
+                {data.skills.length} skills · {data.crew_count} crew · {data.gap_count} gaps
+              </span>
+            )}
+          </div>
+
+          {data.skills.length > 0 && (
+            <div data-testid="skill-coverage-limit" style={{ fontSize: 10, color: '#8888a0', marginBottom: 8 }}>
+              {GAP_LIMIT}
+            </div>
+          )}
+
+          {data.skills.length === 0 ? (
+            <div data-testid="skill-coverage-empty" style={{ fontSize: 11, color: '#8888a0', padding: '6px 0' }}>
+              {EMPTY_COVERAGE}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {data.skills.map((s) => {
+                const accent = s.gap ? '#d05050' : '#50b0a0';
+                const isOpen = expanded === s.skill_id;
+                const expandable = s.holders.length > 0;
+                const rowStyle: React.CSSProperties = { background: 'transparent', border: 'none', cursor: expandable ? 'pointer' : 'default', color: '#c8c8d4', padding: '2px 0', width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10 };
+                const rowContent = (
+                  <>
+                    <span style={{ fontSize: 11, minWidth: 160 }}>{s.name}</span>
+                    {/* coverage bar */}
+                    <span style={{ flex: 1, height: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 3, overflow: 'hidden', minWidth: 60 }}>
+                      <span style={{ display: 'block', height: '100%', width: `${barWidth(s.holder_count)}%`, background: accent }} />
+                    </span>
+                    <span style={{ fontSize: 10, color: s.gap ? '#d05050' : '#8888a0', minWidth: 54, textAlign: 'right' }}>
+                      {s.gap ? 'GAP' : `${s.holder_count} crew`}
+                    </span>
+                  </>
+                );
+                return (
+                  <div key={s.skill_id} data-testid={`coverage-${s.skill_id}`} style={{ borderLeft: `3px solid ${accent}`, paddingLeft: 8 }}>
+                    {expandable ? (
+                      <Disclosure
+                        data-testid={`coverage-row-${s.skill_id}`}
+                        expanded={isOpen}
+                        onToggle={() => setExpanded(isOpen ? null : s.skill_id)}
+                        style={rowStyle}
+                      >
+                        {rowContent}
+                      </Disclosure>
+                    ) : (
+                      <Button data-testid={`coverage-row-${s.skill_id}`} style={rowStyle}>
+                        {rowContent}
+                      </Button>
+                    )}
+                    {isOpen && expandable && (
+                      <div data-testid={`coverage-holders-${s.skill_id}`} style={{ fontSize: 9, color: '#8888a0', padding: '2px 0 6px 0' }}>
+                        {s.holders.map((h) => (
+                          <span key={h.agent_id} style={{ marginRight: 10 }}>
+                            {h.callsign || h.agent_id} <span style={{ color: '#50b0a0' }}>({h.proficiency_label})</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 

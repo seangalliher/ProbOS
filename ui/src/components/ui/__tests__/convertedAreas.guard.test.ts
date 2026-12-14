@@ -9,7 +9,8 @@
  * (checked on synthetic sources below). A native field that must stay gets an
  * entry with its reason in ALLOWLIST; its snippet sits on the token's own line.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { cleanup } from '@testing-library/react';
 
 import bridgePanelSource from '../../BridgePanel.tsx?raw';
 import bridgeLauncherSource from '../../bridge/BridgeLauncher.tsx?raw';
@@ -27,6 +28,19 @@ import settingsSidebarSource from '../../settings/SettingsSidebar.tsx?raw';
 import settingsTopBarSource from '../../settings/SettingsTopBar.tsx?raw';
 import confirmStripSource from '../ConfirmStrip.tsx?raw';
 import settingsPanelSource from '../../settings/SettingsPanel.tsx?raw';
+import crewPersonnelConsoleSource from '../../personnel/CrewPersonnelConsole.tsx?raw';
+import serviceRecordSource from '../../personnel/ServiceRecord.tsx?raw';
+import toolCertificationsSource from '../../personnel/ToolCertifications.tsx?raw';
+import skillManagementSource from '../../personnel/SkillManagement.tsx?raw';
+import skillLibrarySource from '../../personnel/SkillLibrary.tsx?raw';
+import standingOrdersSource from '../../personnel/StandingOrders.tsx?raw';
+import rolePickerSource from '../../personnel/RolePicker.tsx?raw';
+import skillCoverageSource from '../../personnel/SkillCoverage.tsx?raw';
+import capabilityPanelSource from '../../profile/CapabilityPanel.tsx?raw';
+import profileHealthTabSource from '../../profile/ProfileHealthTab.tsx?raw';
+import behavioralMetricsPanelSource from '../../BehavioralMetricsPanel.tsx?raw';
+import shipsLockerPanelSource from '../../bridge/ShipsLockerPanel.tsx?raw';
+import accessDraftStripSource from '../../crew/AccessDraftStrip.tsx?raw';
 
 /** A reviewed exception: a hand-rolled control that may stay, and why. */
 interface AllowEntry { file: string; snippet: string; reason: string }
@@ -65,6 +79,23 @@ const SHARED_FILES: Readonly<Record<string, string>> = {
   'ui/ConfirmStrip.tsx': confirmStripSource,
 };
 
+/** AD-1312 S4 (S4-D12, P1): the thirteen administration files moved onto the shared controls, keyed by path under src/components. */
+const ADMIN_FILES: Readonly<Record<string, string>> = {
+  'personnel/CrewPersonnelConsole.tsx': crewPersonnelConsoleSource,
+  'personnel/ServiceRecord.tsx': serviceRecordSource,
+  'personnel/ToolCertifications.tsx': toolCertificationsSource,
+  'personnel/SkillManagement.tsx': skillManagementSource,
+  'personnel/SkillLibrary.tsx': skillLibrarySource,
+  'personnel/StandingOrders.tsx': standingOrdersSource,
+  'personnel/RolePicker.tsx': rolePickerSource,
+  'personnel/SkillCoverage.tsx': skillCoverageSource,
+  'profile/CapabilityPanel.tsx': capabilityPanelSource,
+  'profile/ProfileHealthTab.tsx': profileHealthTabSource,
+  'BehavioralMetricsPanel.tsx': behavioralMetricsPanelSource,
+  'bridge/ShipsLockerPanel.tsx': shipsLockerPanelSource,
+  'crew/AccessDraftStrip.tsx': accessDraftStripSource,
+};
+
 /** The converted files, keyed by path under src/components. */
 const CONVERTED: Readonly<Record<string, string>> = {
   'BridgePanel.tsx': bridgePanelSource,
@@ -73,10 +104,11 @@ const CONVERTED: Readonly<Record<string, string>> = {
   ...KNOWLEDGE_FILES,
   ...SETTINGS_FILES,
   ...SHARED_FILES,
+  ...ADMIN_FILES,
 };
 
-/** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. SettingsPanel renders none of its own: its controls live in the top bar, the strip, the sidebar and the fields. */
-const CONTROL_FREE: ReadonlySet<string> = new Set(['bridge/BridgeKanban.tsx', 'settings/SettingsPanel.tsx']);
+/** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. SettingsPanel renders none of its own: its controls live in the top bar, the strip, the sidebar and the fields. AccessDraftStrip renders only the shared strip. */
+const CONTROL_FREE: ReadonlySet<string> = new Set(['bridge/BridgeKanban.tsx', 'settings/SettingsPanel.tsx', 'crew/AccessDraftStrip.tsx']);
 
 const FORM_TAGS = ['button', 'input', 'select', 'textarea'];
 const PASSIVE_TAGS = ['div', 'span', 'li', 'tr', 'td', 'section', 'article', 'header', 'p', 'img', 'svg', 'g'];
@@ -321,6 +353,30 @@ describe('AD-1312 S3: the form fields stay on the shared primitives', () => {
     expect(CONTROL_FREE.has('settings/SettingsPanel.tsx')).toBe(true);
     // Premise: the scan sees a raw input in a copy of the SettingsMain source, so a clean verdict below is not a scan that flags nothing.
     expect(scanSource('settings/SettingsMain.tsx', `${settingsMainSource}\n<input />`).map(violation => violation.rule)).toContain('<input>');
+    expect(judge(CONVERTED, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
+  });
+});
+
+describe('AD-1312 S4: the administration files stay on the shared controls', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('6.11-2 the 13 administration files are scanned and clean, and AccessDraftStrip is control-free', () => {
+    // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
+    expect(Object.keys(ADMIN_FILES).sort()).toEqual([
+      'BehavioralMetricsPanel.tsx', 'bridge/ShipsLockerPanel.tsx', 'crew/AccessDraftStrip.tsx',
+      'personnel/CrewPersonnelConsole.tsx', 'personnel/RolePicker.tsx', 'personnel/ServiceRecord.tsx',
+      'personnel/SkillCoverage.tsx', 'personnel/SkillLibrary.tsx', 'personnel/SkillManagement.tsx',
+      'personnel/StandingOrders.tsx', 'personnel/ToolCertifications.tsx',
+      'profile/CapabilityPanel.tsx', 'profile/ProfileHealthTab.tsx',
+    ]);
+    expect(Object.keys(ADMIN_FILES).every(file => file in CONVERTED)).toBe(true);
+    expect(CONTROL_FREE.has('crew/AccessDraftStrip.tsx')).toBe(true);
+    // Premise: the scan sees a raw input in a copy of the ToolCertifications source, so a clean verdict below is not a scan that flags nothing.
+    expect(scanSource('personnel/ToolCertifications.tsx', `${toolCertificationsSource}\n<input />`).map(violation => violation.rule)).toContain('<input>');
     expect(judge(CONVERTED, ALLOWLIST)).toEqual({ violations: [], stale: [], ambiguous: [] });
   });
 });

@@ -18,7 +18,9 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Button } from '../ui/Button';
 import { ResourceStatus } from '../ui/ResourceStatus';
+import { Select } from '../ui/Select';
 import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -275,7 +277,7 @@ export default function SkillManagement({ agentId }: Props) {
                 <span style={{ fontSize: 9, letterSpacing: 1, color: '#50b0a0' }}>{label}</span>
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                <button
+                <Button
                   type="button"
                   data-testid={`skill-up-${s.skill_id}`}
                   onClick={() => reLevel(s.skill_id, level + 1)}
@@ -283,18 +285,18 @@ export default function SkillManagement({ agentId }: Props) {
                   style={{ ...chipStyle('#50b0a0'), opacity: level >= 7 ? 0.4 : 1 }}
                 >
                   Level up
-                </button>
+                </Button>
                 {confirmDownId === s.skill_id ? (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-down-confirm-${s.skill_id}`}
                     onClick={() => reLevel(s.skill_id, level - 1)}
                     style={chipStyle('#d0a030')}
                   >
                     Confirm down-level
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-down-${s.skill_id}`}
                     onClick={() => setConfirmDownId(s.skill_id)}
@@ -302,35 +304,35 @@ export default function SkillManagement({ agentId }: Props) {
                     style={{ ...chipStyle('#8888a0'), opacity: level <= 1 ? 0.4 : 1 }}
                   >
                     Level down
-                  </button>
+                  </Button>
                 )}
                 {s.suspended ? (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-reinstate-${s.skill_id}`}
                     onClick={() => reinstate(s.skill_id)}
                     style={chipStyle('#f0b060')}
                   >
                     Reinstate
-                  </button>
+                  </Button>
                 ) : confirmSuspendId === s.skill_id ? (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-suspend-confirm-${s.skill_id}`}
                     onClick={() => suspend(s.skill_id)}
                     style={chipStyle('#d05050')}
                   >
                     Confirm suspend
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-suspend-${s.skill_id}`}
                     onClick={() => setConfirmSuspendId(s.skill_id)}
                     style={chipStyle('#8888a0')}
                   >
                     Suspend
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -345,7 +347,7 @@ export default function SkillManagement({ agentId }: Props) {
 
       {/* Acquire a developmental skill from the registry catalog. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
-        <select
+        <Select
           data-testid="skill-acquire-pick"
           aria-label="Skill to acquire"
           value={pick}
@@ -367,8 +369,8 @@ export default function SkillManagement({ agentId }: Props) {
               {c.name || c.skill_id}
             </option>
           ))}
-        </select>
-        <button
+        </Select>
+        <Button
           type="button"
           data-testid="skill-acquire-submit"
           onClick={acquire}
@@ -380,7 +382,7 @@ export default function SkillManagement({ agentId }: Props) {
           }}
         >
           Acquire
-        </button>
+        </Button>
       </div>
       {error && (
         <div data-testid="skill-acquire-error" style={{ fontSize: 10, color: '#d05050', marginTop: 4 }}>

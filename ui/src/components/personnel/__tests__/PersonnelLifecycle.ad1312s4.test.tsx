@@ -31,6 +31,16 @@ function routes(): Record<string, unknown> {
     '/api/crew/roster': { crew: MEMBERS, count: MEMBERS.length },
     '/api/skills/registry': { skills: [] },
     '/api/tools': { tools: CATALOG, count: CATALOG.length },
+    '/api/crew/roles': { roles: [] },
+    '/api/skills/coverage': {
+      skills: [
+        { skill_id: 'active-listening', name: 'Active Listening', category: 'core', holder_count: 1, gap: false,
+          holders: [{ agent_id: 'agent-data', callsign: 'Data', proficiency: 3, proficiency_label: 'Competent' }] },
+        { skill_id: 'gap-skill', name: 'Gap Skill', category: 'core', holder_count: 0, holders: [], gap: true },
+      ],
+      crew_count: 2,
+      gap_count: 1,
+    },
     '/api/agent/agent-data/capabilities': caps('file_reader', 'File Reader'),
     '/api/agent/agent-worf/capabilities': caps('phaser_control', 'Phaser Control'),
   };
@@ -206,6 +216,25 @@ describe('Personnel lifecycle and box (AD-1312 S4, 6.9)', () => {
     await retryKeepsFocus(user, '/api/crew/roster', 'Personnel roster', console_, null);
     await retryKeepsFocus(user, '/api/crew/agent-data/record', 'Service record', () => screen.getByTestId('sr-record-status'), 'agent-data');
     await retryKeepsFocus(user, '/api/crew/agent-worf/tools', 'Tool certifications', () => screen.getByTestId('sr-section-qualifications'), 'agent-worf');
+
+    // Skill coverage sits behind the Skills view, which the helper does not press, so the leg presses it inline.
+    const coverageHeld = failThenHold('/api/skills/coverage');
+    const coverageLoading = (): boolean => screen.queryByRole('status', { name: 'Skill coverage status' })?.textContent?.includes('Skill coverage: Loading.') ?? false;
+    openFrom(outside);
+    await user.click(screen.getByTestId('personnel-tab-skills'));
+    const coverageRetry = await screen.findByRole('button', { name: 'Retry Skill coverage' });
+    act(() => { coverageRetry.focus(); });
+    // Premise: the failed status and its Retry exist, and the Retry holds focus before the press.
+    expect(document.activeElement).toBe(coverageRetry);
+    await user.click(coverageRetry);
+    expect(screen.queryByRole('button', { name: 'Retry Skill coverage' })).toBeNull();
+    expect(coverageLoading()).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Skill coverage' }));
+    await act(async () => { coverageHeld.release(); });
+    await waitFor(() => expect(coverageLoading()).toBe(false));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Skill coverage' }));
+    await user.keyboard('{Escape}');
+    expect(isOpen()).toBe(false);
   });
 
   it('6.9-2 Escape inside an open capability draft removes only the draft; a second Escape closes Personnel', async () => {
@@ -382,5 +411,58 @@ describe('Personnel lifecycle and box (AD-1312 S4, 6.9)', () => {
     fireEvent.mouseUp(window);
     expect(useStore.getState().personnelWindowRect).toEqual({ x: 220, y: 230, w: 880, h: 660 });
     expect(box.style.left).toBe('220px');
+  });
+
+  it('6.9-8 the crew pickers keep their minimum widths and a linked label, an empty coverage row is a button with no expanded state, and the order textarea is named by its placeholder', async () => {
+    const user = userEvent.setup();
+    const calls = ship();
+    render(<Harness />);
+    openFrom(screen.getByTestId('outside'));
+
+    // (a) The Roles picker: a real label above the select, the 240 px floor on the field container.
+    await user.click(screen.getByTestId('personnel-tab-roles'));
+    const roleSelect = await screen.findByLabelText('Apply to crew member');
+    expect(roleSelect).toBe(screen.getByTestId('role-agent-select'));
+    expect(roleSelect.hasAttribute('aria-label')).toBe(false);
+    const roleLabel = document.getElementById(roleSelect.getAttribute('aria-labelledby') ?? '');
+    expect(roleLabel).not.toBeNull();
+    expect(roleLabel?.tagName).toBe('LABEL');
+    expect(roleLabel?.getAttribute('for')).toBe(roleSelect.id);
+    expect(roleSelect.id).not.toBe('');
+    expect(roleSelect.parentElement?.style.width).toBe('fit-content');
+    expect(roleSelect.parentElement?.style.minWidth).toBe('240px');
+
+    // (b) The Tool Certs picker: the 200 px floor on a wrapper, the select filling it.
+    await user.click(screen.getByTestId('personnel-tab-tools'));
+    const toolSelect = await screen.findByTestId('tool-agent-select');
+    expect(toolSelect.style.width).toBe('100%');
+    const toolWrapper = toolSelect.parentElement;
+    expect(toolWrapper?.style.minWidth).toBe('200px');
+    expect(toolWrapper?.previousElementSibling?.textContent).toBe('TOOL QUALIFICATIONS');
+
+    // (c) Skills: a row with holders expands; a row with none is a button that never claims a state.
+    await user.click(screen.getByTestId('personnel-tab-skills'));
+    const filled = await screen.findByTestId('coverage-row-active-listening');
+    const empty = screen.getByTestId('coverage-row-gap-skill');
+    expect(filled.getAttribute('aria-expanded')).toBe('false');
+    await user.click(filled);
+    expect(filled.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('coverage-holders-active-listening')).toBeInTheDocument();
+    expect(empty.tagName).toBe('BUTTON');
+    expect(empty.hasAttribute('aria-expanded')).toBe(false);
+    await user.click(empty);
+    expect(empty.hasAttribute('aria-expanded')).toBe(false);
+    expect(screen.queryByTestId('coverage-holders-gap-skill')).toBeNull();
+    expect(filled.getAttribute('aria-expanded')).toBe('true');
+
+    // (d) The record view: the order textarea is named by its own placeholder, dots included.
+    await user.click(screen.getByTestId('personnel-tab-roster'));
+    await user.click(await rowOf('agent-data'));
+    const order = await screen.findByRole('textbox', { name: "Issue a Captain's order..." });
+    expect(order).toBe(screen.getByTestId('so-issue-content'));
+    expect(order.getAttribute('placeholder')).toBe("Issue a Captain's order...");
+    expect(order).toHaveAccessibleName(order.getAttribute('placeholder') ?? '');
+
+    expect(writes(calls)).toEqual([]);
   });
 });

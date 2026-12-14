@@ -16,6 +16,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
+import { Textarea } from '../ui/Textarea';
+
 interface SkillDef {
   skill_id: string;
   name: string;
@@ -223,8 +228,9 @@ export default function SkillLibrary() {
         <span style={{ fontSize: 11, letterSpacing: 1.5, fontWeight: 700, color: '#f0b060' }}>
           SKILL LIBRARY
         </span>
-        <select
+        <Select
           data-testid="skill-filter-category"
+          aria-label="Filter by category"
           value={filterCategory}
           onChange={e => setFilterCategory(e.target.value)}
           style={{ ...fieldStyle, width: 'auto' }}
@@ -235,15 +241,15 @@ export default function SkillLibrary() {
               {CATEGORY_LABELS[c]}
             </option>
           ))}
-        </select>
-        <button
+        </Select>
+        <Button
           type="button"
           data-testid="skill-new"
           onClick={openCreate}
           style={{ ...chipStyle('#f0b060'), marginLeft: 'auto' }}
         >
           New Skill
-        </button>
+        </Button>
       </div>
 
       {/* Definition list */}
@@ -279,25 +285,25 @@ export default function SkillLibrary() {
                 {builtin && (
                   <span style={{ fontSize: 9, color: '#50b0a0', letterSpacing: 1 }}>BUILT-IN</span>
                 )}
-                <button
+                <Button
                   type="button"
                   data-testid={`skill-edit-${d.skill_id}`}
                   onClick={() => openEdit(d)}
                   style={{ ...chipStyle('#8888a0'), marginLeft: 'auto' }}
                 >
                   Edit
-                </button>
+                </Button>
                 {confirmDeleteId === d.skill_id ? (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-delete-confirm-${d.skill_id}`}
                     onClick={() => retire(d.skill_id)}
                     style={chipStyle('#d05050')}
                   >
                     Confirm retire
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     data-testid={`skill-delete-${d.skill_id}`}
                     onClick={() => {
@@ -307,7 +313,7 @@ export default function SkillLibrary() {
                     style={chipStyle('#d05050')}
                   >
                     Retire
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
@@ -336,23 +342,26 @@ export default function SkillLibrary() {
             {mode === 'create' ? 'NEW SKILL DEFINITION' : 'EDIT SKILL DEFINITION'}
           </div>
           {mode === 'create' && (
-            <input
+            <Input
               data-testid="skill-form-id"
+              aria-label="skill_id"
               value={form.skill_id}
               onChange={e => setForm({ ...form, skill_id: e.target.value })}
               placeholder="skill_id"
               style={{ ...fieldStyle, marginBottom: 6 }}
             />
           )}
-          <input
+          <Input
             data-testid="skill-form-name"
+            aria-label="Name"
             value={form.name}
             onChange={e => setForm({ ...form, name: e.target.value })}
             placeholder="Name"
             style={{ ...fieldStyle, marginBottom: 6 }}
           />
-          <select
+          <Select
             data-testid="skill-form-category"
+            aria-label="Category"
             value={form.category}
             onChange={e => setForm({ ...form, category: e.target.value })}
             style={{ ...fieldStyle, marginBottom: 6 }}
@@ -362,46 +371,49 @@ export default function SkillLibrary() {
                 {CATEGORY_LABELS[c]}
               </option>
             ))}
-          </select>
-          <textarea
+          </Select>
+          <Textarea
             data-testid="skill-form-description"
+            aria-label="Description"
             value={form.description}
             onChange={e => setForm({ ...form, description: e.target.value })}
             placeholder="Description"
             rows={2}
             style={{ ...fieldStyle, marginBottom: 6, resize: 'vertical' }}
           />
-          <input
+          <Input
             data-testid="skill-form-domain"
+            aria-label="Domain (* for all)"
             value={form.domain}
             onChange={e => setForm({ ...form, domain: e.target.value })}
             placeholder="Domain (* for all)"
             style={{ ...fieldStyle, marginBottom: 6 }}
           />
-          <input
+          <Input
             data-testid="skill-form-prerequisites"
+            aria-label="Prerequisites (comma-separated skill_ids)"
             value={form.prerequisites}
             onChange={e => setForm({ ...form, prerequisites: e.target.value })}
             placeholder="Prerequisites (comma-separated skill_ids)"
             style={{ ...fieldStyle, marginBottom: 8 }}
           />
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button
+            <Button
               type="button"
               data-testid="skill-form-submit"
               onClick={submitForm}
               style={chipStyle('#f0b060')}
             >
               {mode === 'create' ? 'Create' : 'Save'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-testid="skill-form-cancel"
               onClick={closeForm}
               style={chipStyle('#8888a0')}
             >
               Cancel
-            </button>
+            </Button>
           </div>
           {formError && (
             <div data-testid="skill-form-error" style={{ fontSize: 10, color: '#d05050', marginTop: 6 }}>

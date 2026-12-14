@@ -1,4 +1,5 @@
 import type { Agent, AgentProfileData } from '../../store/types';
+import { Range } from '../ui/Range';
 
 interface Props {
   profileData: AgentProfileData | null;
@@ -127,8 +128,8 @@ export function ProfileHealthTab({ profileData, agent, onRefresh }: Props): Reac
             Proactive Think Interval
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <input
-              type="range"
+            <Range
+              aria-label="Proactive think interval"
               min={60}
               max={1800}
               step={30}

@@ -24,7 +24,11 @@ import {
   PRE_READ_FAILED, readAnswer, refusalMessage, REREAD_FAILED, revokeFingerprint,
   type AccessDraft, type Confirmation, type Via, type WriteAnswer,
 } from '../crew/accessDraft';
+import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
+import { Field } from '../ui/Field';
+import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
 import { readResource } from '../../utils/resourceState';
 import { isCertificationsPayload } from './ServiceRecord';
 
@@ -379,19 +383,22 @@ export default function ToolCertifications({ active = true }: ToolCertifications
         }}
       >
         <div style={{ fontSize: 13, letterSpacing: 1, color: '#f0b060' }}>TOOL QUALIFICATIONS</div>
-        <select
-          data-testid="tool-agent-select"
-          value={selectedAgentId}
-          onChange={(e) => setSelectedAgentId(e.target.value)}
-          style={{ ...fieldStyle, width: 'auto', minWidth: 200 }}
-        >
-          <option value="">Select crew member…</option>
-          {roster.map((r) => (
-            <option key={r.agent_id} value={r.agent_id}>
-              {(r.callsign || r.agent_id) + (r.post ? ` — ${r.post}` : '')}
-            </option>
-          ))}
-        </select>
+        <div style={{ minWidth: 200 }}>
+          <Select
+            data-testid="tool-agent-select"
+            aria-label="Crew member"
+            value={selectedAgentId}
+            onChange={(e) => setSelectedAgentId(e.target.value)}
+            style={fieldStyle}
+          >
+            <option value="">Select crew member…</option>
+            {roster.map((r) => (
+              <option key={r.agent_id} value={r.agent_id}>
+                {(r.callsign || r.agent_id) + (r.post ? ` — ${r.post}` : '')}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
 
       <section ref={host.regionRef} tabIndex={-1} data-hxi-focus="" aria-label="Tool qualifications">
@@ -413,73 +420,82 @@ export default function ToolCertifications({ active = true }: ToolCertifications
             Restrict issues the per-agent off-switch (caps at NONE), overriding a
             role/ship default — e.g. turn off web_search for one agent. */}
         <div data-testid="tool-grant-mode" style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-          <button
+          <Button
             data-testid="tool-mode-grant"
             onClick={() => setGrant({ ...grant, is_restriction: false })}
             style={chipStyle(grant.is_restriction ? '#666680' : '#50b0a0')}
           >
             Grant
-          </button>
-          <button
+          </Button>
+          <Button
             data-testid="tool-mode-restrict"
             onClick={() => setGrant({ ...grant, is_restriction: true })}
             style={chipStyle(grant.is_restriction ? '#d05050' : '#666680')}
           >
             Restrict
-          </button>
+          </Button>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, marginBottom: 10 }}>
-          <div>
-            <label style={labelStyle}>Tool</label>
-            <select
-              data-testid="tool-grant-tool"
-              value={grant.tool_id}
-              onChange={(e) => setGrant({ ...grant, tool_id: e.target.value })}
-              style={fieldStyle}
-            >
-              <option value="">Select tool…</option>
-              {catalog.map((t) => (
-                <option key={t.tool_id} value={t.tool_id}>
-                  {t.name || t.tool_id}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label style={labelStyle}>{grant.is_restriction ? 'Effect' : 'Permission'}</label>
-            {grant.is_restriction ? (
+          <Field label="Tool">
+            {(toolControl) => (
+              <Select
+                {...toolControl}
+                data-testid="tool-grant-tool"
+                value={grant.tool_id}
+                onChange={(e) => setGrant({ ...grant, tool_id: e.target.value })}
+                style={fieldStyle}
+              >
+                <option value="">Select tool…</option>
+                {catalog.map((t) => (
+                  <option key={t.tool_id} value={t.tool_id}>
+                    {t.name || t.tool_id}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {grant.is_restriction ? (
+            <div>
+              <label style={labelStyle}>Effect</label>
               <div
                 data-testid="tool-restrict-note"
                 style={{ ...fieldStyle, color: '#d05050', display: 'flex', alignItems: 'center' }}
               >
                 blocked (none)
               </div>
-            ) : (
-              <select
-                data-testid="tool-grant-permission"
-                value={grant.permission}
-                onChange={(e) => setGrant({ ...grant, permission: e.target.value })}
-                style={fieldStyle}
-              >
-                {PERMISSIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+            </div>
+          ) : (
+            <Field label="Permission">
+              {(permissionControl) => (
+                <Select
+                  {...permissionControl}
+                  data-testid="tool-grant-permission"
+                  value={grant.permission}
+                  onChange={(e) => setGrant({ ...grant, permission: e.target.value })}
+                  style={fieldStyle}
+                >
+                  {PERMISSIONS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
         </div>
-        <div style={{ marginBottom: 10 }}>
-          <label style={labelStyle}>Reason</label>
-          <input
-            data-testid="tool-grant-reason"
-            value={grant.reason}
-            onChange={(e) => setGrant({ ...grant, reason: e.target.value })}
-            placeholder="Qualification rationale (optional)"
-            style={fieldStyle}
-          />
-        </div>
+        <Field label="Reason" style={{ marginBottom: 10 }}>
+          {(reasonControl) => (
+            <Input
+              {...reasonControl}
+              data-testid="tool-grant-reason"
+              value={grant.reason}
+              onChange={(e) => setGrant({ ...grant, reason: e.target.value })}
+              placeholder="Qualification rationale (optional)"
+              style={fieldStyle}
+            />
+          )}
+        </Field>
         {grantError && (
           <div data-testid="tool-grant-error" style={{ fontSize: 11, color: '#d05050', marginBottom: 8 }}>
             {grantError}
