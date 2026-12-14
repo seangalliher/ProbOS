@@ -195,9 +195,9 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   leaves them and a skill switched On appears; the ANALYZE trigger list
   applies the switch and then its own rule (an augmentation skill that
   declares triggers); the SkillBridge unified profile lists the effective
-  set. The ANALYZE and COMPOSE steps of a communication chain compose their
-  prompts without the agent id yet, so they still list the department
-  defaults (tracked on #2150).
+  set. BF-1062 slice 3b: the ANALYZE and COMPOSE steps of a communication
+  chain compose their prompts with the agent id, so their skill list is the
+  effective set too.
 
 ### AD-983c — per-agent capability enablement (UI)
 *The Captain surface.* Generalize the AD-982 vision toggle into a **Capability
