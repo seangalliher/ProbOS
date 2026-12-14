@@ -207,6 +207,7 @@ panel** rendered in two places (the AD-982 pattern): the `AgentProfilePanel`
 grant/restrict toggles bound to `GET/POST .../capabilities`, optimistic with
 revert-on-failure, HXI-compliant (stroke SVG, no emoji). This is what makes
 "add a tool/skill to an agent" a click rather than a YAML/CLI edit.
+AD-1312 slice 4 replaced Personnel's optimistic toggles with one-change drafts confirmed by a fresh read.
 
 ### AD-983d — manifest + lazy retrieval (scale to hundreds)
 *The deferred-tool model.* Today `PromptBuilder.build_system_prompt` renders
