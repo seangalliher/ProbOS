@@ -3233,7 +3233,8 @@ class ProactiveCognitiveConfig(BaseModel):
     min_stagger_seconds: float = 5.0
     # AD-766: YeomanAgent proactive-scan digest aggregation window. Multiple
     # proactive_scan emissions arriving within this window are collapsed into
-    # a single Captain DM digest. Set <= 0 to flush each scan immediately.
+    # one Captain notification (AD-323 queue; BF-1059). Set <= 0 to flush each
+    # scan immediately.
     yeoman_digest_window_seconds: float = 60.0
     # AD-1228 (#1201): standing interests -- an agent registers interest in one declared
     # condition and is told in its next proactive think when it becomes true (no polling).

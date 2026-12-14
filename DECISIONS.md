@@ -10,6 +10,18 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1059 -- the Yeoman's digest is a Captain notification, not an intent broadcast (2026-12-13, #2116 O1)
+
+- **The rule.** D1-D4 of `prompts/bf-1059-yeoman-digest-captain-notification.md`: a non-empty digest flush makes exactly one `runtime.notify` call (agent the Yeoman, title `Yeo digest: N scan(s)`, the existing digest text, `info`) and broadcasts nothing (D1); the only guard is a missing runtime (D2); a failure to queue is logged with its traceback and the digest is dropped, not re-buffered (D3); the AD-1276 digest-task tests are retired with the task they tested (D4).
+- **Why.** The Captain's own surface is the AD-323 queue the HXI panel reads, and the Scout's digest already uses it; the broadcast's `to` key had no reader and its audience was the crew.
+- **Rejected.** A `to`-aware Captain consumer for the broadcast (a new protocol, and the crew still hears it); the AD-485 Captain DM channel (a Ward Room thread per heartbeat summary); re-buffering on failure (retry and double-count rules for a summary with no findings).
+
+### BF-1058 -- a Captain's fault order that is not written takes no effect (2026-12-13, #2116 R1)
+
+- **The rule.** D2-D4 of `prompts/bf-1058-fault-resolution-durable-result.md`: a `durable` resolution writes first and changes nothing when the write fails; a cache-only store and an UPDATE that matches no row are not failures. A cancellation of the caller is held until the write has ended, the record is settled to what the write did, and the cancellation is then raised (the AD-1343 pattern of `agent_stop.py`), because aiosqlite finishes a COMMIT it has begun.
+- **Why.** The route answered 200 and audited an order the disk did not hold. A resolution relaxes (it clears a warning), so it follows hearing's unmute, which is refused and keeps the prior state, not `agent_stop`'s stop, which applies until restart. Applying until restart would also make a retry answer 409.
+- **Rejected.** A second method (two copies of the lookup and the `expect_open` check); apply-then-roll-back (a reader during the awaited write would see the move); durable by default for every caller (changes the start pass and `verify_and_close`, out of scope).
+
 ### AD-1312 slice 3 -- Settings on the shared form family (2026-12-13, #1366)
 
 - *Scope.* UI only: no endpoint, no backend change and no new storage key. New: `components/ui/Input.tsx`, `Select.tsx` and `Range.tsx`, `components/settings/settingsLayout.ts` and `SettingsConfirmStrip.tsx`, and the isolated config pair `playwright.ad1312s3.config.ts` and `vite.ad1312s3.config.ts` (port 5221, projects `w390`, `w768` and `w1440`) with `e2e/ad1312s3-settings.spec.ts` (five tests, 15 runs) and the fixture `e2e/fixtures/ad1312s3-config-snapshot.json`. Changed: the Settings panel, main pane, sidebar and top bar, `sections/PerceptionLivePanel.tsx` (one select), `useSettingsStore.ts`, `navigation/host.ts`, `layout/presentationState.ts`, `useStore.ts`, `AgentProfilePanel.tsx`, `WorkspaceFolder.tsx`, the Bridge's `BridgeSystem.tsx`, `BridgeCommunications.tsx` and `BridgeEnvironment.tsx`, and Knowledge's `FilterRail.tsx` and `KnowledgeSearchBox.tsx`. 84 new Vitest cases in 7 new files (the 71 of the contract's milestones that sit in new files and the 13 campaign pins that do), 4 more cases appended to two existing files, and the pin changes P1 to P7. The S3-D numbers are the contract's (`prompts/ad-1312-s3-settings-on-the-shared-form-family.md`); every one was decided by the Architect (`claude-architect`, Opus 5.5, through the bridge, not a fallback) and posted on #1366 (comment 7672073342).
