@@ -184,11 +184,13 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   then re-apply their own rule, so a skill switched Off no longer loads on a
   turn, and a skill switched On loads only where it augments the intent or an
   intended action triggers it. The intent path has no department or rank
-  filter, so a grant changes nothing there. No code sets a `rank` on a live
-  agent and only the Yeoman has a `department`, so for every other crew
-  member the augmentation and trigger paths filter by neither today and a
-  grant adds nothing there either (tracked separately); the Yeoman filters
-  by its department, so a grant outside it adds a skill there.
+  filter, so a grant changes nothing there. BF-1062 slice 4: the agent's skill
+  readers (augmentation, trigger, the ANALYZE trigger list, and the rank of
+  its composed skill lists) take the department from the ontology and the
+  rank from live trust, read afresh for each turn (the steps of one routed
+  chain share one reading), so a grant outside the department or above the
+  rank adds a skill, and a promotion counts from the next turn. A missing
+  or unreadable ontology or trust network filters by nothing on that half.
   BF-1062 slice 3: the skill descriptions (the Service Record's cognitive
   skills and the `<available_skills>` block of a crew member's composed
   instructions) list the agent's effective set, so a skill switched Off
