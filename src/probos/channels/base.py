@@ -371,7 +371,10 @@ class ChannelAdapter(ABC):
 
         # AD-397/BF-009: @callsign one-shot direct message via channel (anywhere in text)
         from probos.crew_profile import extract_callsign_mention
-        mention = extract_callsign_mention(text)
+        # BF-1057 (#2142) slice 2a (D4, D5, D7): read with the callsigns of the registry the name is looked up in below;
+        # a mention anywhere in the text, as before
+        known_callsigns = self.runtime.callsign_registry.all_callsigns().values() if "@" in text else ()
+        mention = extract_callsign_mention(text, known_callsigns=known_callsigns)
         if mention:
             callsign, message_text = mention
             resolved = self.runtime.callsign_registry.resolve(callsign)
@@ -420,7 +423,10 @@ class ChannelAdapter(ABC):
                 did, self.channel_name,
             )
             return _PAIRED_NO_COMMANDS
-        mention = extract_callsign_mention(text)
+        # BF-1057 (#2142) slice 2a (D4, D5, D7): read with the callsigns of the registry the next line looks the name up
+        # in; dm.send is still required below
+        known_callsigns = self.runtime.callsign_registry.all_callsigns().values() if "@" in text else ()
+        mention = extract_callsign_mention(text, known_callsigns=known_callsigns)
         resolved = None if mention is None else self.runtime.callsign_registry.resolve(mention[0])
         if mention is None or resolved is None:
             logger.warning(

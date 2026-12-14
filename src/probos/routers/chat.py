@@ -118,6 +118,11 @@ async def chat(
         is_directed_mention,
     )
 
+    # BF-1057 (#2142) slice 2a (D4-D5): the registry's callsigns, read for this message, so that every parser below
+    # reads @O'Brien and @Number One whole; each name is then looked up in this same registry. Read only when the text
+    # holds an "@" (every mention begins with one), so a plain message leaves the registry unread, as before.
+    known_callsigns = runtime.callsign_registry.all_callsigns().values() if "@" in text else ()
+
     # BF (2026-05-11): Attachment augmentation for callsign-DM paths.
     # The mention-fan-out and legacy single-mention branches below early-return
     # without running the attachment pipeline at line ~257, silently dropping
@@ -126,7 +131,7 @@ async def chat(
     # (and `req.message`) with extracted attachment text + image markers so
     # the receiving agent at least sees the attachment in its prompt.
     # Tier-2 log-and-degrade: failures fall back to original text.
-    if req.attachment_ids and is_directed_mention(text):
+    if req.attachment_ids and is_directed_mention(text, known_callsigns=known_callsigns):
         _cfg_attach = getattr(runtime.config, "attachments", None)
         if _cfg_attach is not None and getattr(_cfg_attach, "enabled", False):
             from probos.cognitive.vision_dispatch import (
@@ -153,8 +158,8 @@ async def chat(
     # (>= 1) so attribution + episodic-write parity is consistent. The legacy
     # single-mention DM path below is kept only as fall-through for unrelated
     # callsign edge cases (parse misses).
-    if is_directed_mention(text):
-        all_callsigns, remaining_message = extract_all_leading_callsign_mentions(text)
+    if is_directed_mention(text, known_callsigns=known_callsigns):
+        all_callsigns, remaining_message = extract_all_leading_callsign_mentions(text, known_callsigns=known_callsigns)
         # BF-287 (2026-05-13): AD-719 spec was single-mention → legacy DM
         # path (response field), multi-mention → fan-out (per_agent_replies).
         # The original implementation used ``>= 1`` which caught EVERY mention
@@ -481,8 +486,8 @@ async def chat(
                 "thread_id": MAIN_CHAT_THREAD_ID if _main_thread_store is not None else None,  # AD-791g
             }
 
-    mention = extract_callsign_mention(text)
-    if mention and is_directed_mention(text):
+    mention = extract_callsign_mention(text, known_callsigns=known_callsigns)
+    if mention and is_directed_mention(text, known_callsigns=known_callsigns):
         callsign, message_text = mention
         resolved = runtime.callsign_registry.resolve(callsign)
         if resolved is not None:

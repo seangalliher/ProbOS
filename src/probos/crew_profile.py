@@ -16,10 +16,13 @@ import logging
 import re
 import sqlite3
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar, TYPE_CHECKING
+
+from probos.callsign_grammar import mention_name, mention_pattern
 
 if TYPE_CHECKING:
     from probos.substrate.registry import AgentRegistry
@@ -886,22 +889,28 @@ async def load_seed_profile_async(agent_type: str, profiles_dir: str = "") -> di
     return await loop.run_in_executor(None, load_seed_profile, agent_type)
 
 
-def extract_callsign_mention(text: str) -> tuple[str, str] | None:
+def extract_callsign_mention(
+    text: str, known_callsigns: Iterable[str] | None = None,
+) -> tuple[str, str] | None:
     """Extract the first @callsign mention from text (BF-009).
 
     Returns (callsign, remaining_text) or None if no @mention found.
     The remaining_text has the @callsign removed and is stripped.
+
+    BF-1057 (#2142) slice 2a (D3): with ``known_callsigns`` (the callsign registry's callsigns) the mention is read by
+    the one grammar, ``probos.callsign_grammar``: ``@O'Brien hi`` gives ``("O'Brien", "hi")`` and ``@Number One hi``
+    gives ``("Number One", "hi")``, the name as written. Without them (None or empty) it reads ``@word``, as before.
     """
-    match = re.search(r'@(\w+)', text)
+    match = mention_pattern(known_callsigns).search(text)
     if match:
-        callsign = match.group(1)
+        callsign = mention_name(match)
         remaining = text[:match.start()] + text[match.end():]
         remaining = re.sub(r'  +', ' ', remaining).strip()
         return (callsign, remaining)
     return None
 
 
-def is_directed_mention(text: str) -> bool:
+def is_directed_mention(text: str, known_callsigns: Iterable[str] | None = None) -> bool:
     """BF #467: distinguish 'message TO someone' from 'message ABOUT someone'.
 
     A directed mention starts the message (after optional whitespace) with
@@ -911,14 +920,20 @@ def is_directed_mention(text: str) -> bool:
 
     Returns True when the message should be DM-routed; False when it
     should be broadcast even though it contains an @callsign.
+
+    BF-1057 (#2142) slice 2a (D3): ``known_callsigns`` reads the leading mention by the one grammar, as the other two
+    parsers do. A callsign the naming ceremony accepts starts with a letter, so for those the answer is the same with
+    or without it.
     """
     if not text:
         return False
     stripped = text.lstrip()
-    return bool(re.match(r'@\w+', stripped))
+    return bool(mention_pattern(known_callsigns).match(stripped))
 
 
-def extract_all_leading_callsign_mentions(text: str) -> tuple[list[str], str]:
+def extract_all_leading_callsign_mentions(
+    text: str, known_callsigns: Iterable[str] | None = None,
+) -> tuple[list[str], str]:
     """AD-719: extract leading run of @callsign tokens.
 
     Walks tokens from the start of the (left-stripped) text, peeling off
@@ -928,16 +943,21 @@ def extract_all_leading_callsign_mentions(text: str) -> tuple[list[str], str]:
     Returns ([], text) if the message does not start with @.
 
     Reuses the same word-character primitive as extract_callsign_mention.
+
+    BF-1057 (#2142) slice 2a (D3): with ``known_callsigns`` each token is read by the one grammar, so a known
+    multi-word callsign is one token: ``@Tucker @O'Brien hi`` gives ``(["tucker", "o'brien"], "hi")``. The
+    vocabulary is read once, before the walk.
     """
     if not text:
         return ([], text)
+    leading = mention_pattern(known_callsigns, suffix=r"\s*")
     callsigns: list[str] = []
     remaining = text.lstrip()
     while True:
-        m = re.match(r'@(\w+)\s*', remaining)
+        m = leading.match(remaining)
         if not m:
             break
-        callsigns.append(m.group(1).lower())
+        callsigns.append(mention_name(m).lower())
         remaining = remaining[m.end():]
     return (callsigns, remaining.strip())
 
