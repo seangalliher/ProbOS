@@ -232,8 +232,10 @@ class ProbOSShell:
             # message's leading token (DM intent) — referential mentions
             # ("Hello @Tucker, can you help?") should fall through to NL.
             from probos.crew_profile import extract_callsign_mention, is_directed_mention
-            mention = extract_callsign_mention(line)
-            if mention and is_directed_mention(line):
+            # BF-1057 (#2142) slice 2a (D4-D5): the callsigns of the registry handle_at_parsed looks the name up in
+            known_callsigns = self.runtime.callsign_registry.all_callsigns().values() if "@" in line else ()
+            mention = extract_callsign_mention(line, known_callsigns=known_callsigns)
+            if mention and is_directed_mention(line, known_callsigns=known_callsigns):
                 # Allow switching sessions via @callsign during a session
                 await self.session.handle_at_parsed(
                     mention[0], mention[1], self.runtime, self.console,
@@ -245,8 +247,10 @@ class ProbOSShell:
         # BF-009: detect @callsign anywhere in the line
         # BF #467: same leading-token rule outside session mode.
         from probos.crew_profile import extract_callsign_mention as _ecm, is_directed_mention as _idm
-        mention = _ecm(line)
-        if mention and _idm(line):
+        # BF-1057 (#2142) slice 2a (D4-D5): as in the session branch above
+        known_callsigns = self.runtime.callsign_registry.all_callsigns().values() if "@" in line else ()
+        mention = _ecm(line, known_callsigns=known_callsigns)
+        if mention and _idm(line, known_callsigns=known_callsigns):
             await self.session.handle_at_parsed(
                 mention[0], mention[1], self.runtime, self.console,
             )

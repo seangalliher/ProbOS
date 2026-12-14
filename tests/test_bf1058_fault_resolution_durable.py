@@ -1,0 +1,527 @@
+"""BF-1058 (#2116 R1): a fault resolution the Captain orders is written before it takes effect.
+
+``FaultReportStore.resolve(..., durable=True)`` writes the row first and moves the cached record
+only after the write commits; a failed write raises ``FaultResolutionNotWritten`` and leaves the
+record, the observer's candidate and the events as they were. The order route passes
+``durable=True`` and answers 503 ``fault_resolution_not_written``. A cancelled caller's order is
+settled to what its write did before the cancellation is raised.
+
+Every test runs the real ``FaultReportStore`` over a SQLite file in ``tmp_path`` (or the
+cache-only store). A real SQLite trigger refuses the status UPDATE. ``_CommitGate`` holds a write
+in flight at its COMMIT on an ``asyncio.Event`` (no second connection holds a SQLite lock, so no
+verdict waits on SQLite's busy timeout). The route tests run the real router through
+``create_app`` and ``httpx.ASGITransport`` with a real ``AuditLog``. No test sleeps or calls a
+model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import aiosqlite
+import httpx
+import pytest
+
+from probos import fault_report as fault_report_module
+from probos.api import create_app
+from probos.config import SystemConfig
+from probos.events import EventType
+from probos.fault_detection import ToolFaultObserver
+from probos.fault_report import FaultReport, FaultReportStore, FaultResolutionNotWritten
+from probos.security.audit import AuditLog
+
+TOKEN = "correct"
+CAPTAIN = {"Authorization": f"Bearer {TOKEN}"}
+REAL = {"tool_id": "browser", "error_text": "Opening the page failed: unknown action"}
+OPEN = ("open", "", None)
+
+
+def _rows(db: Path) -> dict[str, tuple[str, str, float | None]]:
+    """Every stored record as ``id -> (status, resolution, resolved_at)``, read with a plain sqlite3 connection."""
+    with closing(sqlite3.connect(db)) as conn:
+        return {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute("SELECT id, status, resolution, resolved_at FROM fault_reports")
+        }
+
+
+def _refuse_status_updates(db: Path) -> None:
+    """A real SQLite refusal of every UPDATE that sets ``status``; the occurrence UPDATE sets none."""
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "CREATE TRIGGER bf1058_refuse BEFORE UPDATE OF status ON fault_reports "
+            "BEGIN SELECT RAISE(ABORT, 'BF1058_REFUSED'); END"
+        )
+        conn.commit()
+
+
+def _accept_status_updates(db: Path) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DROP TRIGGER bf1058_refuse")
+        conn.commit()
+
+
+class _Events:
+    """The store's ``emit_event``: records every ``(event_type, data)`` it is called with."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[Any, dict[str, Any]]] = []
+
+    def __call__(self, event_type: Any, data: dict[str, Any]) -> None:
+        self.seen.append((event_type, data))
+
+    def resolved(self) -> list[dict[str, Any]]:
+        return [data for event_type, data in self.seen if event_type is EventType.FAULT_RESOLVED]
+
+
+async def _filed(db: Path, *, refuse: bool = False) -> tuple[FaultReportStore, FaultReport, _Events]:
+    """A store restarted over one open fault; the status UPDATE is refused when ``refuse``."""
+    first = FaultReportStore(str(db))
+    await first.start()
+    try:
+        fault_id = (await first.file_fault(**REAL)).id
+    finally:
+        await first.stop()
+    if refuse:
+        _refuse_status_updates(db)
+    events = _Events()
+    store = FaultReportStore(str(db), emit_event=events)
+    await store.start()
+    fault = store.get(fault_id)
+    assert fault is not None and (fault.status, fault.resolution, fault.resolved_at) == OPEN
+    return store, fault, events
+
+
+async def _open_after_restart(db: Path) -> list[str]:
+    store = FaultReportStore(str(db))
+    await store.start()
+    try:
+        return [r.id for r in store.list_open()]
+    finally:
+        await store.stop()
+
+
+def _state(fault: FaultReport) -> tuple[str, str, float | None]:
+    return (fault.status, fault.resolution, fault.resolved_at)
+
+
+@pytest.fixture
+def forgotten(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every signature ``ToolFaultObserver.forget`` is called with; the real method still runs."""
+    calls: list[str] = []
+    original = ToolFaultObserver.forget
+
+    def _recording(self: ToolFaultObserver, signature: str) -> None:
+        calls.append(signature)
+        original(self, signature)
+
+    monkeypatch.setattr(ToolFaultObserver, "forget", _recording)
+    return calls
+
+
+@pytest.fixture
+def writes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Every ``(fault_id, status)`` the module-level ``_write_resolution`` is called with; the real write still runs."""
+    calls: list[tuple[str, str]] = []
+    original = fault_report_module._write_resolution
+
+    async def _recording(
+        db: Any, lock: asyncio.Lock, fault_id: str, status: str, resolution: str, resolved_at: float | None,
+    ) -> None:
+        calls.append((fault_id, status))
+        await original(db, lock, fault_id, status, resolution, resolved_at)
+
+    monkeypatch.setattr(fault_report_module, "_write_resolution", _recording)
+    return calls
+
+
+class _CommitGate:
+    """Holds the first aiosqlite COMMIT until ``release`` is set; later COMMITs pass straight through.
+
+    ``after``: the real COMMIT runs first, so the write is held once its row is durable. Otherwise
+    the write is held with its UPDATE run and not committed, and with ``refuse`` the gate then
+    raises in place of the COMMIT (an injected COMMIT failure; the ROLLBACK ``fault_transaction``
+    runs next is real). The store's connection is an unwrapped ``aiosqlite.Connection``.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, after: bool, refuse: bool = False) -> None:
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+        original = aiosqlite.Connection.commit
+
+        async def _commit(conn: aiosqlite.Connection) -> None:
+            if self.reached.is_set():
+                await original(conn)
+                return
+            if after:
+                await original(conn)
+            self.reached.set()
+            await self.release.wait()
+            if refuse:
+                raise sqlite3.OperationalError("BF1058_COMMIT_REFUSED")
+            if not after:
+                await original(conn)
+
+        monkeypatch.setattr(aiosqlite.Connection, "commit", _commit)
+
+    async def holding(self, order: asyncio.Task[Any]) -> None:
+        """Return once the write is held at the gate; fail, not hang, if the order ends first."""
+        reached = asyncio.create_task(self.reached.wait())
+        try:
+            await asyncio.wait({order, reached}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            reached.cancel()
+        assert self.reached.is_set() and not order.done(), "premise: the write is held at its COMMIT"
+
+
+# -- the store ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["id", "signature"])
+@pytest.mark.parametrize("expect_open", [True, False])
+@pytest.mark.parametrize("status", ["dismissed", "repaired", "diagnosing"])
+@pytest.mark.parametrize("failure", ["refused", "stopped"])
+async def test_a_durable_resolution_that_is_not_written_leaves_the_fault_as_it_was(
+    tmp_path: Path, caplog: Any, forgotten: list[str],
+    failure: str, status: str, expect_open: bool, key: str,
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db, refuse=failure == "refused")
+    if failure == "stopped":
+        await store.stop()
+    caplog.set_level(logging.ERROR, logger="probos.fault_report")
+    try:
+        with pytest.raises(FaultResolutionNotWritten):
+            await store.resolve(
+                getattr(fault, key), status=status, resolution="Captain: r",
+                expect_open=expect_open, durable=True,
+            )
+        assert _state(fault) == OPEN
+        assert [r.id for r in store.list_open()] == [fault.id]
+        assert store.get(fault.signature) is fault
+        assert events.seen == [] and forgotten == []
+    finally:
+        await store.stop()
+    assert any(
+        r.levelno == logging.ERROR and "BF-1058" in r.getMessage() and fault.id in r.getMessage()
+        for r in caplog.records
+    )
+    assert _rows(db) == {fault.id: OPEN}
+    assert await _open_after_restart(db) == [fault.id]
+
+
+@pytest.mark.parametrize("key", ["id", "signature"])
+@pytest.mark.parametrize("status", ["dismissed", "repaired", "diagnosing"])
+async def test_a_written_durable_resolution_moves_the_record_and_the_row_together(
+    tmp_path: Path, forgotten: list[str], writes: list[tuple[str, str]], status: str, key: str,
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    settled = status != "diagnosing"
+    try:
+        moved = await store.resolve(
+            getattr(fault, key), status=status, resolution="x" * 2500, expect_open=True, durable=True,
+        )
+        assert moved is fault
+        assert (fault.status, fault.resolution) == (status, "x" * 2000)
+        assert (fault.resolved_at is not None) is settled
+        assert events.seen == [(EventType.FAULT_RESOLVED, {
+            "fault_id": fault.id, "tool_id": "browser", "signature": fault.signature,
+            "occurrences": 1, "status": status,
+        })]
+        assert forgotten == ([fault.signature] if settled else [])
+        assert writes == [(fault.id, status)]  # one write per durable order, not a second default one
+    finally:
+        await store.stop()
+    assert _rows(db) == {fault.id: (status, "x" * 2000, fault.resolved_at)}
+    assert await _open_after_restart(db) == ([] if settled else [fault.id])
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+async def test_a_reader_sees_the_fault_open_while_its_durable_write_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refuse: bool,
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    gate = _CommitGate(monkeypatch, after=False, refuse=refuse)
+    order = asyncio.create_task(store.resolve(
+        fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+    ))
+    try:
+        await gate.holding(order)  # the UPDATE has run; its COMMIT is held
+        assert _state(fault) == OPEN
+        assert [r.id for r in store.list_open()] == [fault.id]
+        assert store.get(fault.id) is fault
+        assert events.seen == []
+        gate.release.set()
+        if refuse:
+            with pytest.raises(FaultResolutionNotWritten):
+                await order
+            assert _state(fault) == OPEN
+        else:
+            assert await order is fault
+            assert fault.status == "dismissed"
+            assert [d["status"] for d in events.resolved()] == ["dismissed"]
+    finally:
+        gate.release.set()
+        await asyncio.wait({order})
+        await store.stop()
+    assert _rows(db)[fault.id][0] == ("open" if refuse else "dismissed")
+
+
+async def test_a_durable_resolution_of_a_fault_no_longer_open_writes_nothing(
+    tmp_path: Path, forgotten: list[str],
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    try:
+        assert await store.resolve(fault.id, status="repaired", resolution="verified", durable=True) is fault
+        stamped = fault.resolved_at
+        events.seen.clear()
+        forgotten.clear()
+        assert await store.resolve(
+            fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+        ) is None
+        assert _state(fault) == ("repaired", "verified", stamped)
+        assert events.seen == [] and forgotten == []
+    finally:
+        await store.stop()
+    assert _rows(db) == {fault.id: ("repaired", "verified", stamped)}
+
+
+async def test_a_cache_only_store_takes_a_durable_resolution(forgotten: list[str]) -> None:
+    events = _Events()
+    store = FaultReportStore(emit_event=events)
+    await store.start()
+    fault = await store.file_fault(**REAL)
+    events.seen.clear()
+    assert await store.resolve(
+        fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+    ) is fault
+    assert fault.status == "dismissed" and store.list_open() == []
+    assert [d["status"] for d in events.resolved()] == ["dismissed"]
+    assert forgotten == [fault.signature]
+
+
+async def test_a_durable_resolution_of_a_fault_with_no_row_stands(tmp_path: Path) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DELETE FROM fault_reports WHERE id = ?", (fault.id,))
+        conn.commit()
+    try:
+        # The UPDATE matches no row and raises nothing; there is no row a restart could bring back (D4).
+        assert await store.resolve(
+            fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+        ) is fault
+        assert fault.status == "dismissed"
+        assert [d["status"] for d in events.resolved()] == ["dismissed"]
+    finally:
+        await store.stop()
+    assert _rows(db) == {}
+
+
+@pytest.mark.parametrize("failure", ["refused", "stopped"])
+async def test_without_durable_a_failed_write_still_moves_the_fault_for_the_session(
+    tmp_path: Path, caplog: Any, forgotten: list[str], writes: list[tuple[str, str]], failure: str,
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db, refuse=failure == "refused")
+    if failure == "stopped":
+        await store.stop()
+    caplog.set_level(logging.WARNING, logger="probos.fault_report")
+    try:
+        assert await store.resolve(fault.id, status="dismissed", resolution="r") is fault
+        assert (fault.status, fault.resolution) == ("dismissed", "r") and fault.resolved_at is not None
+        assert [d["status"] for d in events.resolved()] == ["dismissed"]
+        assert forgotten == [fault.signature]
+        # One write per default order while the store has a connection; none once it has stopped.
+        assert writes == ([(fault.id, "dismissed")] if failure == "refused" else [])
+    finally:
+        await store.stop()
+    assert _rows(db) == {fault.id: OPEN}
+    warned = [r for r in caplog.records if "AD-1169: could not persist resolution" in r.getMessage()]
+    assert len(warned) == (1 if failure == "refused" else 0)
+    assert not any("BF-1058" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("after", "refuse"), [(True, False), (False, False), (False, True)],
+    ids=["after-the-commit", "before-the-commit", "before-a-refused-commit"],
+)
+async def test_a_cancelled_order_settles_the_fault_as_its_write_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any, forgotten: list[str],
+    after: bool, refuse: bool,
+) -> None:
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    gate = _CommitGate(monkeypatch, after=after, refuse=refuse)
+    caplog.set_level(logging.ERROR, logger="probos.fault_report")
+    order = asyncio.create_task(store.resolve(
+        fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+    ))
+    try:
+        await gate.holding(order)
+        if after:
+            assert _rows(db)[fault.id][0] == "dismissed"  # premise: the row is durable before the cancel
+        order.cancel()
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await order
+        if refuse:
+            assert _state(fault) == OPEN
+            assert [r.id for r in store.list_open()] == [fault.id]
+            assert events.seen == [] and forgotten == []
+            assert any(
+                r.levelno == logging.ERROR and "BF-1058" in r.getMessage() and fault.id in r.getMessage()
+                for r in caplog.records
+            )
+        else:
+            assert (fault.status, fault.resolution) == ("dismissed", "Captain: r")
+            assert fault.resolved_at is not None and store.list_open() == []
+            assert [d["status"] for d in events.resolved()] == ["dismissed"]
+            assert forgotten == [fault.signature]
+    finally:
+        gate.release.set()
+        await asyncio.wait({order})
+        await store.stop()
+    assert _rows(db) == {fault.id: OPEN if refuse else ("dismissed", "Captain: r", fault.resolved_at)}
+    assert await _open_after_restart(db) == ([fault.id] if refuse else [])
+
+
+# -- the Captain's order --------------------------------------------------------------------------
+
+
+def _runtime(store: Any) -> SimpleNamespace:
+    runtime = SimpleNamespace(
+        config=SystemConfig(), fault_report_store=store, attachment_store=None,
+        credential_store=None, audit_log=AuditLog(),
+    )
+    runtime.config.auth.crew_scope_token = TOKEN
+    return runtime
+
+
+@asynccontextmanager
+async def _rig(db: Path, *, refuse: bool) -> AsyncIterator[SimpleNamespace]:
+    store, fault, events = await _filed(db, refuse=refuse)
+    runtime = _runtime(store)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(runtime)), base_url="http://test",
+        ) as client:
+            yield SimpleNamespace(client=client, runtime=runtime, store=store, fault=fault, events=events)
+    finally:
+        await store.stop()
+
+
+async def _order(rig: SimpleNamespace, status: str = "dismissed") -> httpx.Response:
+    return await rig.client.post(
+        f"/api/faults/{rig.fault.id}/resolution",
+        json={"status": status, "reason": "seen once"}, headers=CAPTAIN,
+    )
+
+
+def _audited(rig: SimpleNamespace) -> list[Any]:
+    return [entry for entry in rig.runtime.audit_log.entries if entry.category == "fault_resolution"]
+
+
+@pytest.mark.parametrize("status", ["dismissed", "repaired"])
+async def test_a_refused_order_answers_503_and_takes_no_effect(tmp_path: Path, status: str) -> None:
+    db = tmp_path / "faults.db"
+    async with _rig(db, refuse=True) as rig:
+        response = await _order(rig, status)
+        assert (response.status_code, response.json()) == (503, {"detail": "fault_resolution_not_written"})
+        assert response.headers["cache-control"] == "no-store"
+        assert _state(rig.fault) == OPEN
+        listing = (await rig.client.get("/api/faults", headers=CAPTAIN)).json()
+        assert [row["id"] for row in listing["faults"]] == [rig.fault.id]
+        detail = (await rig.client.get(f"/api/faults/{rig.fault.id}", headers=CAPTAIN)).json()["fault"]
+        assert detail["status"] == "open"
+        assert _audited(rig) == [] and rig.events.seen == []
+        fault_id = rig.fault.id
+    assert _rows(db) == {fault_id: OPEN}
+
+
+async def test_the_order_is_taken_once_the_write_is_accepted_again(tmp_path: Path) -> None:
+    db = tmp_path / "faults.db"
+    async with _rig(db, refuse=True) as rig:
+        assert (await _order(rig)).status_code == 503
+        _accept_status_updates(db)
+        response = await _order(rig)
+        assert response.status_code == 200
+        assert response.json() == {
+            "id": rig.fault.id, "status": "dismissed",
+            "resolution": "Captain: seen once", "resolved_at": rig.fault.resolved_at,
+        }
+        entries = _audited(rig)
+        assert len(entries) == 1 and json.loads(entries[0].detail)["status"] == "dismissed"
+        assert [d["status"] for d in rig.events.resolved()] == ["dismissed"]
+        fault_id, stamped = rig.fault.id, rig.fault.resolved_at
+    assert _rows(db) == {fault_id: ("dismissed", "Captain: seen once", stamped)}
+
+
+async def test_an_order_on_a_stopped_store_answers_503(tmp_path: Path) -> None:
+    db = tmp_path / "faults.db"
+    async with _rig(db, refuse=False) as rig:
+        await rig.store.stop()
+        response = await _order(rig)
+        assert (response.status_code, response.json()) == (503, {"detail": "fault_resolution_not_written"})
+        assert _state(rig.fault) == OPEN
+        assert _audited(rig) == [] and rig.events.seen == []
+        fault_id = rig.fault.id
+    assert _rows(db) == {fault_id: OPEN}
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+async def test_two_concurrent_orders_take_effect_at_most_once(tmp_path: Path, refuse: bool) -> None:
+    db = tmp_path / "faults.db"
+    async with _rig(db, refuse=refuse) as rig:
+        first, second = await asyncio.gather(_order(rig, "dismissed"), _order(rig, "repaired"))
+        codes = sorted([first.status_code, second.status_code])
+        fault_id = rig.fault.id
+        if refuse:
+            assert codes == [503, 503]
+            assert _state(rig.fault) == OPEN
+            assert _audited(rig) == [] and rig.events.seen == []
+            expected = OPEN
+        else:
+            assert codes == [200, 409]
+            winner = (first if first.status_code == 200 else second).json()["status"]
+            assert rig.fault.status == winner
+            assert len(_audited(rig)) == 1 and len(rig.events.resolved()) == 1
+            expected = (winner, "Captain: seen once", rig.fault.resolved_at)
+    assert _rows(db) == {fault_id: expected}
+
+
+class _ResolveRaises:
+    """The real store, except that ``resolve`` raises an error that is not ``FaultResolutionNotWritten``."""
+
+    def __init__(self, store: FaultReportStore) -> None:
+        self.store = store
+        self.issue_filings = store.issue_filings
+
+    def list_open(self) -> list[FaultReport]:
+        return self.store.list_open()
+
+    def get(self, signature_or_id: str) -> FaultReport | None:
+        return self.store.get(signature_or_id)
+
+    async def resolve(self, signature_or_id: str, **kwargs: Any) -> FaultReport | None:
+        raise RuntimeError("BF1058_RESOLVE_SENTINEL")
+
+
+async def test_another_store_error_still_answers_fault_store_unavailable(tmp_path: Path) -> None:
+    db = tmp_path / "faults.db"
+    async with _rig(db, refuse=False) as rig:
+        rig.runtime.fault_report_store = _ResolveRaises(rig.store)
+        response = await _order(rig)
+        assert (response.status_code, response.json()) == (503, {"detail": "fault_store_unavailable"})
+        assert _state(rig.fault) == OPEN and _audited(rig) == []

@@ -622,6 +622,47 @@ async def dismiss_caller_input_faults(store: "FaultReportStore") -> int:
     return moved
 
 
+class FaultResolutionNotWritten(RuntimeError):
+    """BF-1058 (#2116 R1): a ``durable`` resolution whose write failed; the fault was left as it was."""
+
+
+async def _write_resolution(
+    db: Any, lock: asyncio.Lock, fault_id: str, status: str, resolution: str,
+    resolved_at: float | None,
+) -> None:
+    """BF-1058 (#2116 R1): write one fault resolution in its own transaction.
+
+    ``db`` and ``lock`` are a ``FaultReportStore``'s connection and persistence lock. Raises
+    whatever ``fault_transaction`` or the UPDATE raises (``FilingUnavailable`` when ``db`` is
+    None), so ``FaultReportStore.resolve`` decides whether a failure refuses the order or is logged.
+    """
+    async with fault_transaction(db, lock) as conn:
+        await conn.execute(
+            "UPDATE fault_reports SET status = ?, resolution = ?, "
+            "resolved_at = ? WHERE id = ?",
+            (status, resolution, resolved_at, fault_id),
+        )
+
+
+async def _cancellation_held(write: asyncio.Task[None]) -> asyncio.CancelledError | None:
+    """BF-1058 (#2116 R1): wait until ``write`` has ended, holding the caller's cancellation.
+
+    aiosqlite completes a COMMIT it has begun even when its caller is cancelled, so a resolution
+    whose caller stopped waiting may be on disk all the same. The write runs in a task of its own
+    and a cancellation of the caller is not passed to it: it is kept and returned, and
+    ``FaultReportStore.resolve`` raises it once the record matches what the write did (the AD-1343
+    pattern of ``agent_stop.py``). ``asyncio.wait`` neither cancels ``write`` nor raises its error.
+    Unbounded, as an uncancelled write is.
+    """
+    cancellation: asyncio.CancelledError | None = None
+    while not write.done():
+        try:
+            await asyncio.wait({write})
+        except asyncio.CancelledError as exc:
+            cancellation = cancellation or exc
+    return cancellation
+
+
 class FaultReportStore:
     """Durable, coalescing store of fault reports.
 
@@ -967,13 +1008,23 @@ class FaultReportStore:
 
     async def resolve(
         self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
-        expect_open: bool = False,
+        expect_open: bool = False, durable: bool = False,
     ) -> FaultReport | None:
         """Move a fault out of ``open``. Returns None when nothing matched.
 
         BF-1010: with ``expect_open`` the fault moves only while its status is ``open`` or
         ``diagnosing``; otherwise it is left as it is and None is returned. The check and the
         change run under the same lock, so two such callers cannot both move one open fault.
+
+        BF-1058 (#2116 R1): with ``durable`` the row is written first and the record moves only
+        after the write commits, so a reader never sees a move whose write has not committed. A
+        write that fails, including on a store opened over a file whose connection is gone, raises
+        ``FaultResolutionNotWritten``; the record, the observer's candidate and the events are
+        left as they were. The write runs in a task of its own: a cancellation of the caller is
+        held until it has ended, the record is settled to what it did, and the cancellation is
+        then raised. A cache-only store (``db_path=""``) has no file to write, and an UPDATE that
+        matches no row raises nothing; in both the move stands. Without ``durable`` a failed write
+        is logged and the move stands for this session (AD-1169).
         """
         async with self._fault_observer.transition():
             report = self._cache.get(signature_or_id)
@@ -986,25 +1037,48 @@ class FaultReportStore:
                 return None
             if expect_open and report.status not in ("open", "diagnosing"):
                 return None
-            report.status = status
-            report.resolution = str(resolution or "")[:_ERROR_MAX]
-            report.resolved_at = time.time() if status in ("repaired", "dismissed") else None
-            if status in ("repaired", "dismissed"):
-                self._fault_observer.forget(report.signature)
-            if self._db:
+            settled = status in ("repaired", "dismissed")
+            clipped = str(resolution or "")[:_ERROR_MAX]
+            resolved_at = time.time() if settled else None
+            cancelled: asyncio.CancelledError | None = None
+            if durable and self.db_path:
+                write = asyncio.create_task(
+                    _write_resolution(
+                        self._db, self._persistence_lock,
+                        report.id, status, clipped, resolved_at,
+                    ),
+                    name="bf1058-fault-resolution-write",
+                )
+                cancelled = await _cancellation_held(write)
                 try:
-                    async with fault_transaction(self._db, self._persistence_lock) as db:
-                        await db.execute(
-                            "UPDATE fault_reports SET status = ?, resolution = ?, "
-                            "resolved_at = ? WHERE id = ?",
-                            (report.status, report.resolution, report.resolved_at, report.id),
-                        )
+                    write.result()  # CancelledError only if the write itself was cancelled
+                except Exception as exc:
+                    logger.exception(
+                        "BF-1058: the resolution of fault %s to %s was not written; the fault "
+                        "stays %s and the order is refused", report.id, status, report.status,
+                    )
+                    if cancelled is not None:
+                        raise cancelled from exc
+                    raise FaultResolutionNotWritten(report.id) from exc
+            report.status = status
+            report.resolution = clipped
+            report.resolved_at = resolved_at
+            if settled:
+                self._fault_observer.forget(report.signature)
+            if not durable and self._db:
+                try:
+                    await _write_resolution(
+                        self._db, self._persistence_lock,
+                        report.id, report.status, report.resolution, report.resolved_at,
+                    )
                 except Exception:
                     logger.warning(
                         "AD-1169: could not persist resolution of fault %s",
                         report.id, exc_info=True,
                     )
             self._emit_fault("FAULT_RESOLVED", report)
+            if cancelled is not None:
+                raise cancelled
             return report
 
     def list_open(self) -> list[FaultReport]:

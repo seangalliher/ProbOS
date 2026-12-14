@@ -947,7 +947,6 @@ async def test_an_instance_built_without_init_still_releases_on_stop(
     monkeypatch.setattr(CognitiveAgent, "stop", unwired)
     yeoman = object.__new__(YeomanAgent)
     yeoman._flush_task = None
-    yeoman._pending_dispatch_tasks = set()
     YeomanAgent._live_instance_count += 1
 
     await yeoman.stop()
