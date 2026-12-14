@@ -14,9 +14,13 @@
  * suspend), so there is no new consensus gate (Minimal Authority).
  *
  * HXI compliance: stroke-only chrome, amber accents, no emoji, honest-degrade.
+ * AD-1312 S4 (S4-D15): both reads go through the resource model, so a read that failed says so (with Retry) instead of reading as "no skills".
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { ResourceStatus } from '../ui/ResourceStatus';
+import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import type { ResourceState } from '../../utils/resourceState';
 
 interface SkillRecord {
   skill_id: string;
@@ -33,8 +37,52 @@ interface RegistrySkill {
   category?: string;
 }
 
+interface SkillsPayload {
+  skills: SkillRecord[];
+}
+
+interface RegistryPayload {
+  skills?: RegistrySkill[];
+}
+
 interface Props {
   agentId: string;
+}
+
+// A body is accepted only when every member the page reads has the shape the page reads, so a malformed member
+// fails the read (with a status) instead of throwing while the page renders.
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isTextOrAbsent(value: unknown): boolean {
+  return value === undefined || typeof value === 'string';
+}
+
+function isSkillRecord(member: unknown): boolean {
+  return isObject(member) && typeof member.skill_id === 'string'
+    && Number.isFinite(member.proficiency)
+    && isTextOrAbsent(member.name) && isTextOrAbsent(member.category) && isTextOrAbsent(member.proficiency_label)
+    && (member.suspended === undefined || typeof member.suspended === 'boolean');
+}
+
+function isSkillsPayload(payload: unknown): payload is SkillsPayload {
+  return isObject(payload) && Array.isArray(payload.skills) && payload.skills.every(isSkillRecord);
+}
+
+function isRegistrySkill(member: unknown): boolean {
+  return isObject(member) && typeof member.skill_id === 'string' && isTextOrAbsent(member.name) && isTextOrAbsent(member.category);
+}
+
+// A missing `skills` is no catalog entries, as before; a present one must be a list of entries.
+function isRegistryPayload(payload: unknown): payload is RegistryPayload {
+  return isObject(payload) && (payload.skills === undefined || (Array.isArray(payload.skills) && payload.skills.every(isRegistrySkill)));
+}
+
+const REGISTRY = 'registry';
+
+function isReadIssue(status: string): boolean {
+  return status === 'disabled' || status === 'unauthorized' || status === 'unavailable' || status === 'failed';
 }
 
 const PROFICIENCY_LABELS: Record<number, string> = {
@@ -60,52 +108,61 @@ const chipStyle = (color: string): React.CSSProperties => ({
 });
 
 export default function SkillManagement({ agentId }: Props) {
-  const [skills, setSkills] = useState<SkillRecord[]>([]);
-  const [catalog, setCatalog] = useState<RegistrySkill[]>([]);
+  const [skillsState, setSkillsState] = useState<ResourceState<SkillsPayload>>(
+    () => loadingResource(idleResource<SkillsPayload>(agentId), agentId),
+  );
+  const [catalogState, setCatalogState] = useState<ResourceState<RegistryPayload>>(
+    () => loadingResource(idleResource<RegistryPayload>(REGISTRY), REGISTRY),
+  );
+  const [attempt, setAttempt] = useState(0);
+  const regionRef = useRef<HTMLElement>(null);
+  const live = useRef<{ controller: AbortController; agentId: string } | null>(null);
   const [pick, setPick] = useState('');
   const [confirmDownId, setConfirmDownId] = useState<string | null>(null);
   const [confirmSuspendId, setConfirmSuspendId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (!agentId) return;
-    try {
-      const resp = await fetch(`/api/crew/${agentId}/skills`);
-      if (!resp.ok) {
-        setSkills([]);
-        return;
-      }
-      const data = await resp.json();
-      setSkills(Array.isArray(data?.skills) ? data.skills : []);
-    } catch {
-      setSkills([]);
-    }
+  const readSkills = useCallback(async (signal: AbortSignal): Promise<void> => {
+    const next = await requestResource(
+      `/api/crew/${agentId}/skills`, idleResource<SkillsPayload>(agentId), isSkillsPayload,
+      (payload) => payload.skills.length === 0, signal,
+    );
+    // null: aborted, because the crew member changed or the view closed.
+    if (next === null || signal.aborted) return;
+    setSkillsState(next);
   }, [agentId]);
 
-  const loadCatalog = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/skills/registry');
-      if (!resp.ok) {
-        setCatalog([]);
-        return;
-      }
-      const data = await resp.json();
-      setCatalog(Array.isArray(data?.skills) ? data.skills : []);
-    } catch {
-      setCatalog([]);
-    }
+  const readCatalog = useCallback(async (signal: AbortSignal): Promise<void> => {
+    const next = await requestResource(
+      '/api/skills/registry', idleResource<RegistryPayload>(REGISTRY), isRegistryPayload, () => false, signal,
+    );
+    if (next === null || signal.aborted) return;
+    setCatalogState(next);
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      await Promise.all([refresh(), loadCatalog()]);
-      if (cancelled) return;
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [refresh, loadCatalog]);
+    const controller = new AbortController();
+    live.current = { controller, agentId };
+    if (agentId) {
+      setSkillsState(loadingResource(idleResource<SkillsPayload>(agentId), agentId));
+      void readSkills(controller.signal);
+    }
+    setCatalogState(loadingResource(idleResource<RegistryPayload>(REGISTRY), REGISTRY));
+    void readCatalog(controller.signal);
+    return () => controller.abort();
+  }, [agentId, attempt, readSkills, readCatalog]);
+
+  // After a write the same resource is read again; it shares the signal of the effect above, so a change of crew member ends it.
+  const refresh = useCallback(async (): Promise<void> => {
+    if (!agentId || live.current === null || live.current.agentId !== agentId) return;
+    await readSkills(live.current.controller.signal);
+  }, [agentId, readSkills]);
+
+  // Retry reads both again; focus moves to the region first, because the status that held it unmounts.
+  const retry = (): void => {
+    regionRef.current?.focus();
+    setAttempt((n) => n + 1);
+  };
 
   const acquire = useCallback(async () => {
     if (!pick) return;
@@ -174,18 +231,24 @@ export default function SkillManagement({ agentId }: Props) {
     }
   }, [agentId, refresh]);
 
+  // A state for another crew member is never shown under this one while its own read is pending.
+  const skillsView = skillsState.identity === agentId
+    ? skillsState
+    : loadingResource(idleResource<SkillsPayload>(agentId), agentId);
+  const skills = skillsView.data?.skills ?? [];
+  const catalog = catalogState.data?.skills ?? [];
   const held = new Set(skills.map(s => s.skill_id));
   const acquirable = catalog.filter(c => !held.has(c.skill_id));
 
   return (
     <div data-testid="skill-management">
+      <section ref={regionRef} tabIndex={-1} aria-label="Skill records">
       <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0 8px' }}>
         DEVELOPMENTAL SKILLS
       </div>
 
-      {skills.length === 0 ? (
-        <div style={{ fontSize: 11, color: '#666680' }}>No developmental skills.</div>
-      ) : (
+      <ResourceStatus label="Skill records" state={skillsView} onRetry={retry} emptyText="No developmental skills." />
+      {
         skills.map(s => {
           const level = s.proficiency || 1;
           const label = PROFICIENCY_LABELS[level] || (s.proficiency_label || '').toUpperCase();
@@ -273,12 +336,18 @@ export default function SkillManagement({ agentId }: Props) {
             </div>
           );
         })
+      }
+
+      {/* The catalog read fails on its own: the pick then has no entries, and the status says why. */}
+      {isReadIssue(catalogState.status) && (
+        <ResourceStatus label="Skill catalog" state={catalogState} onRetry={retry} />
       )}
 
       {/* Acquire a developmental skill from the registry catalog. */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12 }}>
         <select
           data-testid="skill-acquire-pick"
+          aria-label="Skill to acquire"
           value={pick}
           onChange={e => setPick(e.target.value)}
           style={{
@@ -318,6 +387,7 @@ export default function SkillManagement({ agentId }: Props) {
           {error}
         </div>
       )}
+      </section>
     </div>
   );
 }

@@ -105,9 +105,13 @@ describe('ToolCertifications (AD-899)', () => {
     await screen.findByText('Shell Executor');
     // Select the crew member, then the tool, then certify.
     fireEvent.change(screen.getByTestId('tool-agent-select'), { target: { value: 'agent-1' } });
+    // S4 (P6): the certify gate, review round 3: a submit before the member's tools read has answered is refused, so wait for it.
+    await screen.findByTestId('tool-cert-grant-1');
     fireEvent.change(screen.getByTestId('tool-grant-tool'), { target: { value: 'tool-http' } });
     fireEvent.change(screen.getByTestId('tool-grant-permission'), { target: { value: 'read' } });
     fireEvent.click(screen.getByTestId('tool-grant-submit'));
+    // S4 (P6, S4-D9): the submit opens a draft; Apply writes.
+    fireEvent.click(screen.getByTestId('tool-cert-draft-confirm'));
     await waitFor(() => {
       const post = calls.find(c => c.method === 'POST');
       expect(post).toBeTruthy();
@@ -135,9 +139,9 @@ describe('ToolCertifications (AD-899)', () => {
     fireEvent.change(screen.getByTestId('tool-agent-select'), { target: { value: 'agent-1' } });
     await screen.findByTestId('tool-cert-grant-1');
     fireEvent.click(screen.getByTestId('tool-revoke-grant-1'));
-    // No DELETE yet — only the confirm button appears.
+    // No DELETE yet — only the draft strip appears (S4, P6: its Apply is the second step).
     expect(calls.some(c => c.method === 'DELETE')).toBe(false);
-    fireEvent.click(screen.getByTestId('tool-revoke-confirm-grant-1'));
+    fireEvent.click(screen.getByTestId('tool-cert-draft-confirm'));
     await waitFor(() => {
       const del = calls.find(c => c.method === 'DELETE');
       expect(del).toBeTruthy();
@@ -152,9 +156,11 @@ describe('ToolCertifications (AD-899)', () => {
     fireEvent.change(screen.getByTestId('tool-agent-select'), { target: { value: 'agent-1' } });
     await screen.findByTestId('tool-cert-grant-1');
     fireEvent.click(screen.getByTestId('tool-revoke-grant-1'));
-    fireEvent.click(screen.getByTestId('tool-revoke-confirm-grant-1'));
+    fireEvent.click(screen.getByTestId('tool-cert-draft-confirm'));
+    // S4 (P6, S4-D5): the rejection is read from the strip ("Refused: …"), not from the removed tool-row-error.
     await waitFor(() => {
-      expect(screen.getByTestId('tool-row-error').textContent).toContain('locked');
+      expect(screen.getByTestId('tool-cert-draft').textContent).toContain('Refused: ');
+      expect(screen.getByTestId('tool-cert-draft').textContent).toContain('locked');
     });
   });
 
@@ -170,12 +176,16 @@ describe('ToolCertifications (AD-899)', () => {
     render(<ToolCertifications />);
     await screen.findByText('Shell Executor');
     fireEvent.change(screen.getByTestId('tool-agent-select'), { target: { value: 'agent-1' } });
+    // S4 (P6): the certify gate, review round 3: a submit before the member's tools read has answered is refused, so wait for it.
+    await screen.findByTestId('tool-cert-grant-1');
     fireEvent.change(screen.getByTestId('tool-grant-tool'), { target: { value: 'tool-http' } });
     // Switch to Restrict mode — the permission selector becomes a "blocked" note.
     fireEvent.click(screen.getByTestId('tool-mode-restrict'));
     expect(screen.getByTestId('tool-restrict-note').textContent).toContain('blocked');
     expect(screen.getByTestId('tool-grant-submit').textContent).toContain('Restrict');
     fireEvent.click(screen.getByTestId('tool-grant-submit'));
+    // S4 (P6, S4-D9): the submit opens a draft; Apply writes.
+    fireEvent.click(screen.getByTestId('tool-cert-draft-confirm'));
     await waitFor(() => {
       const post = calls.find(c => c.method === 'POST');
       expect(post).toBeTruthy();
@@ -190,8 +200,12 @@ describe('ToolCertifications (AD-899)', () => {
     render(<ToolCertifications />);
     await screen.findByText('Shell Executor');
     fireEvent.change(screen.getByTestId('tool-agent-select'), { target: { value: 'agent-1' } });
+    // S4 (P6): the certify gate, review round 3: a submit before the member's tools read has answered is refused, so wait for it.
+    await screen.findByTestId('tool-cert-grant-1');
     fireEvent.change(screen.getByTestId('tool-grant-tool'), { target: { value: 'tool-http' } });
     fireEvent.click(screen.getByTestId('tool-grant-submit'));
+    // S4 (P6, S4-D9): the submit opens a draft; Apply writes.
+    fireEvent.click(screen.getByTestId('tool-cert-draft-confirm'));
     await waitFor(() => {
       const post = calls.find(c => c.method === 'POST');
       expect(post!.body.is_restriction).toBe(false);

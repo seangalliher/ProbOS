@@ -178,7 +178,8 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     expect(callsTo(fetchMock, '/api/crew/ezri/record')).toHaveLength(2);
     expect(valueOf('Developmental skills')).toBe('3');
     expect(valueOf('Episodes')).toBe('12');
-    expect(valueOf('Trust')).toBe('0.7523');
+    // S4 (P5, S4-D7): the row is "Trust score (reported)", and the ship's number reads as a percentage.
+    expect(valueOf('Trust score (reported)')).toBe('75%');
     expect(screen.queryByRole('status', { name: 'Service record status' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry Service record' })).toBeNull();
   });
@@ -437,7 +438,8 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     const member = (id: string, extra: Record<string, unknown> = {}) => ({ ...SUMMARY, agent_id: id, callsign: id, ...extra });
 
     const view = render(<ServiceRecord agentId="kirk" summary={member('kirk')} />);
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Granted');
+    // S4 (P5, S4-D5): the value is read from sr-vision-state; the sr-vision-toggle checks below stay (the opener and the state render together).
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Granted');
 
     view.rerender(<ServiceRecord agentId="spock" summary={member('spock')} />);
     // Spock's record is pending: no toggle, and certainly not Kirk's "Granted".
@@ -445,13 +447,13 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     await waitFor(() => expect(callsTo(fetchMock, '/api/crew/spock/record')).toHaveLength(1));
     expect(screen.queryByTestId('sr-vision-toggle')).toBeNull();
     await act(async () => { answerSpock(json({ ...RECORD, agent_id: 'spock', vision_capable: false })); });
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Off');
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Off');
 
     // A failed record read seeds the toggle from the roster summary.
     view.rerender(<ServiceRecord agentId="uhura" summary={member('uhura', { vision_capable: true })} />);
     expect(screen.queryByTestId('sr-vision-toggle')).toBeNull();
     await screen.findByText(UNAVAILABLE);
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Granted');
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Granted');
 
     // With no summary value either, there is nothing to seed and no toggle.
     view.rerender(<ServiceRecord agentId="worf" summary={member('worf')} />);
@@ -476,7 +478,7 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     });
 
     view.rerender(<ServiceRecord agentId="kirk" summary={member('kirk')} />);
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Granted');
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Granted');
     view.rerender(<ServiceRecord agentId="spock" summary={member('spock')} />);
     await waitFor(() => expect(callsTo(again, '/api/crew/spock/record')).toHaveLength(1));
     view.rerender(<ServiceRecord agentId="kirk" summary={member('kirk')} />);
@@ -484,20 +486,20 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     // Kirk's second read is pending: the seed from his first read ("Granted") is not shown.
     expect(screen.queryByTestId('sr-vision-toggle')).toBeNull();
     await act(async () => { answerKirk(json({ ...RECORD, agent_id: 'kirk', vision_capable: false })); });
-    await waitFor(() => expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Off'));
+    await waitFor(() => expect(screen.getByTestId('sr-vision-state').textContent).toBe('Off'));
     // Spock's late answer, for a read that was abandoned, changes nothing.
     await act(async () => { answerSpockLate(json({ ...RECORD, agent_id: 'spock', vision_capable: true })); });
-    expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Off');
+    expect(screen.getByTestId('sr-vision-state').textContent).toBe('Off');
 
     // Retry: after a failed read the toggle shows the summary's value; while the second read pends it is absent.
     view.rerender(<ServiceRecord agentId="uhura" summary={member('uhura', { vision_capable: true })} />);
     await screen.findByText(UNAVAILABLE);
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Granted');
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Granted');
     fireEvent.click(screen.getByRole('button', { name: 'Retry Service record' }));
     await waitFor(() => expect(callsTo(again, '/api/crew/uhura/record')).toHaveLength(2));
     expect(screen.queryByTestId('sr-vision-toggle')).toBeNull();
     await act(async () => { answerUhura(json({ ...RECORD, agent_id: 'uhura', vision_capable: false })); });
-    await waitFor(() => expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Off'));
+    await waitFor(() => expect(screen.getByTestId('sr-vision-state').textContent).toBe('Off'));
   });
 
   it(`late certification and standing-orders answers for the previous crew member never land on the next: with agent A's two reads pending, rerender with agent B; B's rows and tiers render, A's answers then resolve and change nothing, and A's two request signals are aborted`, async () => {
@@ -566,22 +568,23 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     const member = (id: string) => ({ ...SUMMARY, agent_id: id, callsign: id });
 
     const view = render(<ServiceRecord agentId="kirk" summary={member('kirk')} />);
-    expect((await screen.findByTestId('sr-vision-toggle')).textContent).toBe('Off');
+    expect((await screen.findByTestId('sr-vision-state')).textContent).toBe('Off');
+    // S4 (P5, S4-D5): the press opens the draft; Apply sends the write, which is held here.
     fireEvent.click(screen.getByTestId('sr-vision-toggle'));
-    // Premise: Kirk's write is in flight, and shows optimistically.
+    fireEvent.click(await screen.findByTestId('sr-vision-draft-confirm'));
+    // Premise: Kirk's write is in flight, and nothing shows optimistically: his state still reports Off.
     await waitFor(() => expect(callsTo(fetchMock, '/api/agent/kirk/vision-capability/set')).toHaveLength(1));
-    expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted');
+    expect(screen.getByTestId('sr-vision-state').textContent).toBe('Off');
 
     view.rerender(<ServiceRecord agentId="spock" summary={member('spock')} />);
     await waitFor(() => expect(callsTo(fetchMock, '/api/crew/spock/record')).toHaveLength(1));
-    // Premise: Spock's record has settled and his toggle shows his value, which differs from Kirk's reverted one.
-    await waitFor(() => expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted'));
-    expect(screen.getByTestId('sr-vision-toggle').getAttribute('title')).toContain('Ambient vision ON');
+    // Premise: Spock's record has settled and his state shows his value, which differs from Kirk's.
+    await waitFor(() => expect(screen.getByTestId('sr-vision-state').textContent).toBe('Granted'));
 
     await act(async () => { kirkWrite.answer(json({ detail: 'write failed' }, 500)); });
 
-    expect(screen.getByTestId('sr-vision-toggle').textContent).toBe('Granted');
-    expect(screen.getByTestId('sr-vision-toggle').getAttribute('title')).toContain('Ambient vision ON');
+    // The titles of the old toggle are gone (S4-D5), so Spock's state is read from its own span alone.
+    expect(screen.getByTestId('sr-vision-state').textContent).toBe('Granted');
   });
 
   it('a record whose callsign, department, rank, lifecycle_state, agency_level, trust, billet title or duty cron is an object, or whose assignment status is an object, is a failed read, never a render error', async () => {
