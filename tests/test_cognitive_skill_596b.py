@@ -108,6 +108,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank=None,
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
     def test_compose_filters_by_rank(self):
@@ -120,6 +121,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank="lieutenant",
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
     def test_compose_agent_rank_none_shows_all(self):
@@ -132,6 +134,7 @@ class TestComposeSkillIntegration:
         catalog.get_descriptions.assert_called_once_with(
             department="engineering",
             agent_rank=None,
+            agent_id=None,  # BF-1062: compose passes the agent id; none was given here
         )
 
 

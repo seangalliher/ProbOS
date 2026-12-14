@@ -537,6 +537,7 @@ class AgentCapitalService:
                 descriptions = runtime.cognitive_skill_catalog.get_descriptions(
                     department=profile.get("department"),
                     agent_rank=profile.get("rank"),
+                    agent_id=agent_id,  # BF-1062: the Captain's per-agent skill switch
                 )
                 profile["cognitive_skills"] = [
                     {"name": name, "description": description, "skill_id": skill_id}

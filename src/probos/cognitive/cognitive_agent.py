@@ -4206,6 +4206,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),
                 skill_profile=getattr(self, "_skill_profile", None),
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
             composed += (
                 f"\n\nYou are playing {recreation_turn.game_type} as {recreation_turn.player}. "
@@ -4228,6 +4229,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),  # AD-596b
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
             if observation.get("intent") == "ward_room_notification":
                 # BF (2026-05-11): When the notification is for a DM channel,
@@ -4500,6 +4502,7 @@ class CognitiveAgent(BaseAgent):
                 agent_rank=getattr(self, "rank", None),  # AD-596b
                 skill_profile=getattr(self, '_skill_profile', None),  # AD-625
                 task_type=_task_type,
+                agent_id=self.id,  # BF-1062: the Captain's per-agent skill switch
             )
 
         # AD-596b: Append cognitive skill instructions when activated
@@ -6546,6 +6549,10 @@ class CognitiveAgent(BaseAgent):
             observation["_formatted_memories"] = ""
 
         # AD-643b: Inject eligible trigger awareness for ANALYZE prompt
+        # BF-1062 (#2150): the list follows the Captain's per-agent skill switch, and
+        # a reused observation never carries an older list forward (the BF-934 rule
+        # above): a switch can empty the list, and an empty list is not written.
+        observation.pop("_eligible_triggers", None)
         catalog = getattr(self, '_cognitive_skill_catalog', None)
         if catalog:
             _dept = observation.get("_department")
@@ -6555,6 +6562,7 @@ class CognitiveAgent(BaseAgent):
             eligible = catalog.get_eligible_triggers(
                 department=_dept,
                 agent_rank=_rank_val,
+                agent_id=self.id,
             )
             if eligible:
                 observation["_eligible_triggers"] = eligible

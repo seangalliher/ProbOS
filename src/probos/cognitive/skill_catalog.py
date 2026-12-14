@@ -246,6 +246,12 @@ def _triggered_by(
     return intent_name in entry.intents
 
 
+def _advertises_triggers(entry: CognitiveSkillEntry) -> bool:
+    """AD-643b: the ANALYZE trigger list's rule, department and rank aside:
+    an augmentation skill that declares at least one trigger."""
+    return entry.activation in ("augmentation", "both") and bool(entry.triggers)
+
+
 class CognitiveSkillCatalog:
     """Ship's Computer service — discovers, indexes, and serves cognitive skill files.
 
@@ -453,12 +459,26 @@ class CognitiveSkillCatalog:
         self,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> list[tuple[str, str, str]]:
         """Return (name, description, skill_id) tuples for progressive disclosure.
 
         Only skills the agent is allowed to see (department + rank filtering).
+
+        BF-1062 slice 3 (#2150): with *agent_id*, the skills the agent
+        effectively holds (``effective_entries_for_agent``: the Captain's
+        per-agent skill switch on the same defaults). The list has no
+        activation rule of its own, so a skill switched On is listed whatever
+        its activation, and a skill switched Off is not. Without an agent id,
+        or with no rows for it, the answer is as before.
         """
-        entries = self.list_entries(department=department, min_rank=agent_rank)
+        if agent_id is None:
+            entries = self.list_entries(department=department, min_rank=agent_rank)
+        else:
+            entries = self.effective_entries_for_agent(
+                agent_id, department=department, min_rank=agent_rank,
+            )
         return [(e.name, e.description, e.skill_id) for e in entries]
 
     def get_instructions(self, name: str) -> str | None:
@@ -591,17 +611,23 @@ class CognitiveSkillCatalog:
         self,
         department: str | None = None,
         agent_rank: str | None = None,
+        *,
+        agent_id: str | None = None,
     ) -> dict[str, list[str]]:
         """AD-643b: Return {action_tag: [skill_names]} for eligible skills.
 
         Filters by department and rank. Used to inject trigger awareness
         into ANALYZE so agents know what actions load quality skills.
+
+        BF-1062 slice 3 (#2150): with *agent_id*, the Captain's per-agent skill
+        switch applies to that list (``_admit_for_agent``), then this list's
+        rule again, so a grant advertises only an augmentation skill that
+        declares triggers and a skill switched Off is not advertised. Without
+        an agent id, or with no rows for it, the answer is as before.
         """
-        result: dict[str, list[str]] = {}
+        eligible: list[CognitiveSkillEntry] = []
         for entry in self._cache.values():
-            if entry.activation not in ("augmentation", "both"):
-                continue
-            if not entry.triggers:
+            if not _advertises_triggers(entry):
                 continue
             # Department gate
             if department and entry.department != "*" and entry.department != department:
@@ -611,6 +637,14 @@ class CognitiveSkillCatalog:
                 agent_rank_order = _RANK_ORDER.get(agent_rank, 0)
                 if _RANK_ORDER.get(entry.min_rank, 0) > agent_rank_order:
                     continue
+            eligible.append(entry)
+        if agent_id is not None:
+            eligible = [
+                e for e in self._admit_for_agent(eligible, agent_id)
+                if _advertises_triggers(e)
+            ]
+        result: dict[str, list[str]] = {}
+        for entry in eligible:
             for tag in entry.triggers:
                 result.setdefault(tag, []).append(entry.name)
         return result

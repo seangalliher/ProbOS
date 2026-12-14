@@ -93,10 +93,11 @@ class SkillBridge:
         Developmental (T3) skills come from ``AgentSkillService.get_profile`` —
         proficiency-tracked ``AgentSkillRecord``s in ``pccs``/``role_skills``/
         ``acquired_skills``. Cognitive (T2) skills come from the
-        ``CognitiveSkillCatalog`` (instruction-defined ``SKILL.md`` entries),
-        optionally filtered by ``department``/``agent_rank`` (defaults to all
-        visible entries), and are appended to ``SkillProfile.cognitive_skills``
-        each tagged ``kind="cognitive"``.
+        ``CognitiveSkillCatalog`` (instruction-defined ``SKILL.md`` entries):
+        the agent's effective set (``effective_entries_for_agent``, BF-1062:
+        the ``department``/``agent_rank`` defaults, every entry when neither is
+        given, with the Captain's per-agent skill switch applied), appended to
+        ``SkillProfile.cognitive_skills`` each tagged ``kind="cognitive"``.
 
         The merge happens here in the bridge — ``AgentSkillService`` stays
         T3-pure and the catalog stays its own store. A catalog failure
@@ -105,8 +106,10 @@ class SkillBridge:
         """
         profile = await self._service.get_profile(agent_id)
         try:
-            entries = self._catalog.list_entries(
-                department=department, min_rank=agent_rank
+            # BF-1062 slice 3 (#2150): a skill switched Off leaves the profile, a
+            # skill switched On enters it.
+            entries = self._catalog.effective_entries_for_agent(
+                agent_id, department=department, min_rank=agent_rank,
             )
         except Exception:
             logger.warning(

@@ -189,8 +189,15 @@ Filed: epic **#913**; sub-issues **AD-983a #914**, **AD-983b #915**, **AD-983c #
   member the augmentation and trigger paths filter by neither today and a
   grant adds nothing there either (tracked separately); the Yeoman filters
   by its department, so a grant outside it adds a skill there.
-  The prompt's skill descriptions and the ANALYZE trigger list do not read
-  the switch yet (slice 3, #2150).
+  BF-1062 slice 3: the skill descriptions (the Service Record's cognitive
+  skills and the `<available_skills>` block of a crew member's composed
+  instructions) list the agent's effective set, so a skill switched Off
+  leaves them and a skill switched On appears; the ANALYZE trigger list
+  applies the switch and then its own rule (an augmentation skill that
+  declares triggers); the SkillBridge unified profile lists the effective
+  set. The ANALYZE and COMPOSE steps of a communication chain compose their
+  prompts without the agent id yet, so they still list the department
+  defaults (tracked on #2150).
 
 ### AD-983c — per-agent capability enablement (UI)
 *The Captain surface.* Generalize the AD-982 vision toggle into a **Capability
