@@ -815,6 +815,27 @@ class _Trickle:
         self._server.close()
 
 
+class _HeldClock:
+    """Stands in for llm_check._clock: holds at its start until ``provider`` has counted ``connections``.
+
+    BF-1060 (#1967): a gate once read a count of 1 here. A stalled host can let doctor's deadline pass before its
+    listing is counted: the abandoned listing then sends nothing, or the provider counts it after the check returns.
+    Held, the deadline cannot pass first. Once the count is reached, or ``cap_s`` s of real time have passed, it reads
+    the real clock, so a run whose count never arrives still ends in about ``cap_s`` s.
+    """
+
+    def __init__(self, provider: _Trickle, connections: int = 2, cap_s: float = 5.0) -> None:
+        self._provider, self._connections = provider, connections
+        self._start = time.monotonic()
+        self._cap = self._start + cap_s
+
+    def __call__(self) -> float:
+        now = time.monotonic()
+        if self._provider.connections >= self._connections or now >= self._cap:
+            return now
+        return self._start
+
+
 def _probe_threads() -> list[threading.Thread]:
     return [thread for thread in threading.enumerate() if thread.name == "probos-doctor-probe"]
 
@@ -896,6 +917,9 @@ async def test_llm_check_returns_within_its_budget_while_a_provider_trickles(
         cognitive = _cognitive(**{f"llm_base_url_{tier}": provider.base_url for tier in ps.TEXT_TIERS})
         path = _write(tmp_path / "trickle.yaml", {"cognitive": cognitive})
         ctx = build_context(home_dir=tmp_path / "home", data_dir=tmp_path / "data", config_path=path)
+        # BF-1060 (#1967): a stalled host can let the deadline pass before doctor's listing is counted; held until it
+        # is, the deadline cannot pass first. Installed after the setup probe, which never reads llm_check._clock.
+        monkeypatch.setattr(llm_check, "_clock", _HeldClock(provider))
 
         started = time.monotonic()
         result = await llm_check._LLMCheck().run(ctx)
