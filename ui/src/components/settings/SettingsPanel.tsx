@@ -14,7 +14,7 @@ import { ResourceStatus } from '../ui/ResourceStatus';
 import { z } from '../ui/tokens';
 import SettingsSidebar from './SettingsSidebar';
 import SettingsMain from './SettingsMain';
-import { SettingsConfirmStrip } from './SettingsConfirmStrip';
+import { ConfirmStrip } from '../ui/ConfirmStrip';
 import { SettingsTopBar, SettingsStatusBar, YamlModal } from './SettingsTopBar';
 import { settingsLayout, settingsRect } from './settingsLayout';
 
@@ -90,7 +90,7 @@ export default function SettingsPanel() {
     >
       <SettingsTopBar closeRef={closeButtonRef} focusSinkRef={regionRef} onRequestClose={requestClose} />
       {showConfirm && (
-        <SettingsConfirmStrip
+        <ConfirmStrip
           testId="settings-close-confirm"
           message={discardMessage(draftCount)}
           cancelLabel="Keep editing"

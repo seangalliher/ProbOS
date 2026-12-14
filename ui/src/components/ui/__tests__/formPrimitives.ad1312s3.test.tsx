@@ -2,7 +2,8 @@
  * AD-1312 S3 (S3-D1, S3-D18): the shared Input, Select and Range. Each renders one native element with no wrapper. The
  * caller's style lands on the defaults, and border-box and the 24 px width and height floors land last, so no caller can
  * shrink them. A name is required by type (the last case: `npx tsc -b` is its proof). Controls are driven with real
- * user-event, and every style is read back from the rendered element.
+ * user-event, and every style is read back from the rendered element. AD-1312 S4 (S4-D13) adds the Textarea, which follows the
+ * same rules.
  */
 import { createRef, useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -13,6 +14,7 @@ import { Field } from '../Field';
 import { Input } from '../Input';
 import { Range } from '../Range';
 import { Select } from '../Select';
+import { Textarea } from '../Textarea';
 import { useField } from '../useField';
 
 afterEach(() => {
@@ -215,5 +217,28 @@ describe('Range', () => {
     // Premise: the style is applied (the floor is there), so a default that is missing is missing from the element.
     expect(slider.style.minWidth).toBe('24px');
     expect(slider.style.maxWidth).toBe('100%');
+  });
+});
+
+describe('Textarea', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('6.11-1 Textarea renders one textarea and no wrapper, and the floors land last over a hostile style', () => {
+    const { container } = render(
+      <Textarea aria-label="Notes" style={{ minHeight: 10, minWidth: 10, boxSizing: 'content-box' }} />,
+    );
+
+    expect(container.children).toHaveLength(1);
+    const area = screen.getByRole('textbox', { name: 'Notes' });
+    expect(area).toBe(container.firstElementChild);
+    expect(area.tagName).toBe('TEXTAREA');
+    expect(area).toHaveAttribute('data-hxi-focus', '');
+    expect(area.style.minHeight).toBe('24px');
+    expect(area.style.minWidth).toBe('24px');
+    expect(area.style.boxSizing).toBe('border-box');
+    expect(area.style.maxWidth).toBe('100%');   // the default, kept because the caller's style names none
   });
 });

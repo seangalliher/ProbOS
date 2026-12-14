@@ -25,7 +25,7 @@ import knowledgeSearchBoxSource from '../../knowledge/KnowledgeSearchBox.tsx?raw
 import settingsMainSource from '../../settings/SettingsMain.tsx?raw';
 import settingsSidebarSource from '../../settings/SettingsSidebar.tsx?raw';
 import settingsTopBarSource from '../../settings/SettingsTopBar.tsx?raw';
-import settingsConfirmStripSource from '../../settings/SettingsConfirmStrip.tsx?raw';
+import confirmStripSource from '../ConfirmStrip.tsx?raw';
 import settingsPanelSource from '../../settings/SettingsPanel.tsx?raw';
 
 /** A reviewed exception: a hand-rolled control that may stay, and why. */
@@ -52,13 +52,17 @@ const KNOWLEDGE_FILES: Readonly<Record<string, string>> = {
   'knowledge/KnowledgeSearchBox.tsx': knowledgeSearchBoxSource,
 };
 
-/** The five Settings files AD-1312 S3 moved onto the shared controls, keyed by path under src/components. */
+/** The four Settings files AD-1312 S3 moved onto the shared controls, keyed by path under src/components. */
 const SETTINGS_FILES: Readonly<Record<string, string>> = {
   'settings/SettingsMain.tsx': settingsMainSource,
   'settings/SettingsSidebar.tsx': settingsSidebarSource,
   'settings/SettingsTopBar.tsx': settingsTopBarSource,
-  'settings/SettingsConfirmStrip.tsx': settingsConfirmStripSource,
   'settings/SettingsPanel.tsx': settingsPanelSource,
+};
+
+/** AD-1312 S4 (S4-D2): the confirmation strip S3 built for Settings, promoted to the shared controls, keyed by path under src/components. */
+const SHARED_FILES: Readonly<Record<string, string>> = {
+  'ui/ConfirmStrip.tsx': confirmStripSource,
 };
 
 /** The converted files, keyed by path under src/components. */
@@ -68,6 +72,7 @@ const CONVERTED: Readonly<Record<string, string>> = {
   ...BRIDGE_FILES,
   ...KNOWLEDGE_FILES,
   ...SETTINGS_FILES,
+  ...SHARED_FILES,
 };
 
 /** Files with no control at all: no shared import is required, any raw control fails, and no allowlist entry may name one. SettingsPanel renders none of its own: its controls live in the top bar, the strip, the sidebar and the fields. */
@@ -77,7 +82,7 @@ const FORM_TAGS = ['button', 'input', 'select', 'textarea'];
 const PASSIVE_TAGS = ['div', 'span', 'li', 'tr', 'td', 'section', 'article', 'header', 'p', 'img', 'svg', 'g'];
 const TAG_OPENER = new RegExp(`<(${[...FORM_TAGS, ...PASSIVE_TAGS].join('|')})\\b`, 'g');
 const ROLE_BUTTON = /role=["']button/g;
-const SHARED_CONTROL_IMPORT = /from\s+['"]\.{1,2}\/ui\/(?:Button|IconButton|Disclosure|Toggle|Field|Input|Select|Range)['"]/;
+const SHARED_CONTROL_IMPORT = /from\s+['"](?:\.{1,2}\/ui\/|\.\/)(?:Button|IconButton|Disclosure|Toggle|Field|Input|Select|Range|Textarea)['"]/;
 
 /** The `>` that closes the opening tag starting at `start`, skipping any `>` inside an attribute string, a `{...}` expression (an arrow's `=>`) or a comment. */
 function closingBracket(source: string, start: number): number {
@@ -306,11 +311,13 @@ describe('AD-1312 S3: the form fields stay on the shared primitives', () => {
 
   it('the Settings files are scanned and clean, and SettingsPanel is control-free', () => {
     // The scope is the guard's own premise: a file dropped from the scan would pass without being read.
+    // AD-1312 S4 (S4-D2): the strip moved to ui/ConfirmStrip.tsx (SHARED_FILES), so it is no longer a Settings file and its scan is pinned below.
     expect(Object.keys(SETTINGS_FILES).sort()).toEqual([
-      'settings/SettingsConfirmStrip.tsx', 'settings/SettingsMain.tsx', 'settings/SettingsPanel.tsx',
-      'settings/SettingsSidebar.tsx', 'settings/SettingsTopBar.tsx',
+      'settings/SettingsMain.tsx', 'settings/SettingsPanel.tsx', 'settings/SettingsSidebar.tsx', 'settings/SettingsTopBar.tsx',
     ]);
     expect(Object.keys(SETTINGS_FILES).every(file => file in CONVERTED)).toBe(true);
+    expect(Object.keys(SHARED_FILES)).toEqual(['ui/ConfirmStrip.tsx']);
+    expect(Object.keys(SHARED_FILES).every(file => file in CONVERTED)).toBe(true);
     expect(CONTROL_FREE.has('settings/SettingsPanel.tsx')).toBe(true);
     // Premise: the scan sees a raw input in a copy of the SettingsMain source, so a clean verdict below is not a scan that flags nothing.
     expect(scanSource('settings/SettingsMain.tsx', `${settingsMainSource}\n<input />`).map(violation => violation.rule)).toContain('<input>');
