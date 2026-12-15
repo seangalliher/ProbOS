@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1071 -- a speculative chain runs as the agent its prediction names (2026-12-15, #2143 J10)
+- **The rule.** `SpeculationExecutor.dispatch` passes `request.descriptor.agent_id` and `request.descriptor.agent_type` to `SubTaskExecutor.execute`. The budget and the cache were already keyed by the descriptor's agent; the chain's attribution now agrees with them.
+- **Why.** `execute` requires `agent_id`; without it no speculative chain could run. The descriptor is the one record of whom the prediction is for, so no new parameter is needed.
+- **Rejected.** A new identity argument on `dispatch` (a second source that could disagree with the descriptor the budget and cache use); a `source` argument on `execute` for the speculation tag (a change to a shared signature for a feature that is off; recorded as a follow-up); passing the predicted intent as `intent` (it would label journal rows and events with a guess).
+
 ### BF-1070 -- the Service Record reads the live standing and counts active skills (2026-12-15, #2143)
 - **The rule.** The Service Record's rank is the rank the live trust score earns (`Rank.from_trust`, as the roster, the agency level and the skill loaders derive it). Its cognitive skills and tool list filter by the standing the skill loaders read: the ontology's department for the agent's type and that rank. Each half falls back to the profile store's value when the live read gives nothing. Developmental skill counts and the mean proficiency, on the record and the roster, are taken over `SkillProfile.active_skills`, the skills held and not suspended.
 - **Kept.** `CrewProfile.rank` stays in the persisted profile (removing it would change a stored schema); no code writes it after creation, so it is only a fallback. `SkillProfile.all_skills` still lists suspended skills: enrollment, commissioning and the violin skill read every record held. The record still shows the profile store's department.
