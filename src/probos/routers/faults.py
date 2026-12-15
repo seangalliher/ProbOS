@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Annotated, Any, Literal, Protocol, cast
 
@@ -124,6 +125,7 @@ class FaultWriter(FaultReader, Protocol):
     async def resolve(
         self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
         expect_open: bool = False, durable: bool = False,
+        on_moved: Callable[[FaultReport], None] | None = None,
     ) -> FaultReport | None: ...
 
 
@@ -339,6 +341,12 @@ async def record_fault_resolution(
     that fails answers 503 ``fault_resolution_not_written``: the fault stays open in the store and
     on disk, nothing is audited and no ``FAULT_RESOLVED`` is emitted, so the order can be sent
     again.
+
+    BF-1080 (#2143 D2): the order is audited by the store's ``on_moved`` call, once, when the record
+    moves. A request cancelled while its write is in flight is held until the write ends: when the
+    write committed the record moves and the order is audited before the cancellation is raised;
+    when the write failed nothing moves and nothing is audited. A request cancelled before its
+    write starts takes no effect and is not audited.
     """
     store = cast(FaultWriter, _store(runtime))
     try:
@@ -351,6 +359,9 @@ async def record_fault_resolution(
         moved = await store.resolve(
             found.id, status=body.status, resolution=f"Captain: {body.reason}", expect_open=True,
             durable=True,
+            on_moved=lambda fault: _audit_resolution(
+                runtime, fault, status=body.status, reason=body.reason,
+            ),
         )
     except FaultResolutionNotWritten:
         raise HTTPException(
@@ -365,6 +376,5 @@ async def record_fault_resolution(
         resolved_at=moved.resolved_at,
     )
     logger.info("BF-1010: the Captain moved fault %s to %s", moved.id, body.status)
-    _audit_resolution(runtime, moved, status=body.status, reason=body.reason)
     response.headers["Cache-Control"] = "no-store"
     return result

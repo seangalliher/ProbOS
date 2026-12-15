@@ -9,6 +9,10 @@ settled to what its write did before the cancellation is raised.
 BF-1067 (#2143 D1, D4): the fault store's start pass also dismisses with ``durable=True``, and an
 order cancelled twice raises the first cancellation.
 
+BF-1080 (#2143 D2, D5, K8, K9): ``on_moved`` and the route's audit of a cancelled order, a COMMIT
+SQLite itself refuses, a write task cancelled after its COMMIT, a start cancelled during its pass,
+and the store's refusal line, which names no order.
+
 Every test runs the real ``FaultReportStore`` over a SQLite file in ``tmp_path`` (or the
 cache-only store). A real SQLite trigger refuses the status UPDATE. ``_CommitGate`` holds a write
 in flight at its COMMIT on an ``asyncio.Event`` (no second connection holds a SQLite lock, so no
@@ -32,13 +36,16 @@ from typing import Any
 import aiosqlite
 import httpx
 import pytest
+from fastapi import Response
 
 from probos import fault_report as fault_report_module
 from probos.api import create_app
 from probos.config import SystemConfig
 from probos.events import EventType
 from probos.fault_detection import ToolFaultObserver
+from probos.fault_issue_filings import FilingUnavailable
 from probos.fault_report import FaultReport, FaultReportStore, FaultResolutionNotWritten
+from probos.routers.faults import FaultResolutionRequest, record_fault_resolution
 from probos.security.audit import AuditLog
 
 TOKEN = "correct"
@@ -155,15 +162,23 @@ class _CommitGate:
     the write is held with its UPDATE run and not committed, and with ``refuse`` the gate then
     raises in place of the COMMIT (an injected COMMIT failure; the ROLLBACK ``fault_transaction``
     runs next is real). The store's connection is an unwrapped ``aiosqlite.Connection``.
+
+    BF-1080 (#2143 K8): with ``write_only`` a COMMIT made by any task but the store's resolution
+    write passes straight through, so the gate holds the start pass's write, not the start's own
+    schema COMMIT.
     """
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, after: bool, refuse: bool = False) -> None:
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, after: bool, refuse: bool = False, write_only: bool = False,
+    ) -> None:
         self.reached = asyncio.Event()
         self.release = asyncio.Event()
         original = aiosqlite.Connection.commit
 
         async def _commit(conn: aiosqlite.Connection) -> None:
-            if self.reached.is_set():
+            task = asyncio.current_task()
+            other = write_only and (task is None or task.get_name() != _HeldCancellations.WRITE)
+            if self.reached.is_set() or other:
                 await original(conn)
                 return
             if after:
@@ -487,10 +502,12 @@ async def test_the_start_pass_leaves_a_caller_input_fault_open_when_its_write_is
         if r.levelno == logging.WARNING and r.getMessage().startswith("BF-1010:") and fault_id in r.getMessage()
     ]
     assert len(warned) == 1 and "its write was refused" in warned[0]
-    assert any(
-        r.levelno == logging.ERROR and "BF-1058" in r.getMessage() and fault_id in r.getMessage()
-        for r in caplog.records
-    )
+    refused = [
+        r.getMessage() for r in caplog.records
+        if r.levelno == logging.ERROR and "BF-1058" in r.getMessage() and fault_id in r.getMessage()
+    ]
+    # BF-1080 (#2143 K9): the store's line names no order; the start pass is the caller here.
+    assert len(refused) == 1 and "order" not in refused[0]
     assert _rows(db) == {fault_id: OPEN}
     _accept_status_updates(db)
     assert await _open_after_restart(db) == []  # the next start, its write accepted, moves it
@@ -625,3 +642,265 @@ async def test_another_store_error_still_answers_fault_store_unavailable(tmp_pat
         response = await _order(rig)
         assert (response.status_code, response.json()) == (503, {"detail": "fault_store_unavailable"})
         assert _state(rig.fault) == OPEN and _audited(rig) == []
+
+
+# -- BF-1080 (#2143 D2, D5, K8) -------------------------------------------------------------------
+
+
+class _ForeignKeysOn:
+    """BF-1080 (#2143 D5, G1): a ``ConnectionFactory`` whose connection enforces foreign keys.
+
+    The store's own factory keeps SQLite's default (no enforcement), so a deferred foreign key can
+    make SQLite refuse a COMMIT only on a connection opened this way.
+    """
+
+    async def connect(self, db_path: str, *, read_only: bool = False) -> Any:
+        conn = await aiosqlite.connect(db_path)
+        await conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+
+def _defer_a_violation_to_the_commit(db: Path) -> None:
+    """Each status UPDATE inserts a child row whose deferred foreign key has no parent."""
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript(
+            "CREATE TABLE bf1080_parent (id INTEGER PRIMARY KEY);"
+            "CREATE TABLE bf1080_child (parent INTEGER REFERENCES bf1080_parent(id) "
+            "DEFERRABLE INITIALLY DEFERRED);"
+            "CREATE TRIGGER bf1080_defer AFTER UPDATE OF status ON fault_reports "
+            "BEGIN INSERT INTO bf1080_child (parent) VALUES (1); END;"
+        )
+
+
+def _stop_deferring(db: Path) -> None:
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DROP TRIGGER bf1080_defer")
+        conn.commit()
+
+
+@pytest.mark.parametrize("durable", [True, False])
+async def test_on_moved_sees_the_moved_record_once_after_its_event(tmp_path: Path, durable: bool) -> None:
+    """BF-1080 (#2143 D2): ``on_moved`` runs once, with the record moved and its event emitted."""
+    store, fault, events = await _filed(tmp_path / "faults.db")
+    seen: list[tuple[bool, tuple[str, str, float | None], int]] = []
+
+    def _moved(report: FaultReport) -> None:
+        seen.append((report is fault, _state(report), len(events.resolved())))
+
+    try:
+        moved = await store.resolve(
+            fault.id, status="dismissed", resolution="Captain: r", expect_open=True,
+            durable=durable, on_moved=_moved,
+        )
+        assert moved is fault
+        assert seen == [(True, ("dismissed", "Captain: r", fault.resolved_at), 1)]
+        again = await store.resolve(
+            fault.id, status="repaired", resolution="Captain: again", expect_open=True,
+            durable=durable, on_moved=_moved,
+        )
+        assert again is None and len(seen) == 1  # nothing moved, so nothing is reported
+    finally:
+        await store.stop()
+
+
+async def test_on_moved_is_not_called_when_the_write_is_refused(tmp_path: Path) -> None:
+    """BF-1080 (#2143 D2): a refused write moves nothing, so ``on_moved`` is not called."""
+    store, fault, events = await _filed(tmp_path / "faults.db", refuse=True)
+    seen: list[FaultReport] = []
+    try:
+        with pytest.raises(FaultResolutionNotWritten):
+            await store.resolve(
+                fault.id, status="dismissed", resolution="Captain: r", expect_open=True,
+                durable=True, on_moved=seen.append,
+            )
+        assert seen == [] and _state(fault) == OPEN and events.seen == []
+    finally:
+        await store.stop()
+
+
+async def test_a_raising_on_moved_leaves_the_move_standing(tmp_path: Path, caplog: Any) -> None:
+    """BF-1080 (#2143 D2): an error from ``on_moved`` is logged; the record, the row and the event stand."""
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    caplog.set_level(logging.WARNING, logger="probos.fault_report")
+
+    def _raises(report: FaultReport) -> None:
+        raise RuntimeError("BF1080_ON_MOVED_SENTINEL")
+
+    try:
+        moved = await store.resolve(
+            fault.id, status="dismissed", resolution="Captain: r", expect_open=True,
+            durable=True, on_moved=_raises,
+        )
+        assert moved is fault and (fault.status, fault.resolution) == ("dismissed", "Captain: r")
+        assert [d["status"] for d in events.resolved()] == ["dismissed"]
+    finally:
+        await store.stop()
+    assert _rows(db) == {fault.id: ("dismissed", "Captain: r", fault.resolved_at)}
+    assert any(
+        r.levelno == logging.WARNING and "BF-1080" in r.getMessage() and fault.id in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.parametrize(
+    ("after", "refuse"), [(True, False), (False, True)],
+    ids=["after-the-commit", "before-a-refused-commit"],
+)
+async def test_an_order_cancelled_after_its_write_ended_is_audited_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, after: bool, refuse: bool,
+) -> None:
+    """BF-1080 (#2143 D2): the route audits through ``on_moved``, so a cancelled route still audits what took effect.
+
+    The route is awaited as a coroutine with its dependencies passed, as FastAPI calls it once they
+    are met, so the cancellation reaches the route itself. How a client's disconnect reaches it
+    through the ASGI stack is not what this test drives.
+    """
+    db = tmp_path / "faults.db"
+    store, fault, events = await _filed(db)
+    runtime = _runtime(store)
+    gate = _CommitGate(monkeypatch, after=after, refuse=refuse)
+    order = asyncio.create_task(record_fault_resolution(
+        body=FaultResolutionRequest(status="dismissed", reason="seen once"), response=Response(),
+        fault_id=fault.id, runtime=runtime, _captain=None,
+    ))
+    try:
+        await gate.holding(order)
+        order.cancel()
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await order
+        entries = [e for e in runtime.audit_log.entries if e.category == "fault_resolution"]
+        if refuse:
+            assert _state(fault) == OPEN and entries == [] and events.seen == []
+        else:
+            assert (fault.status, fault.resolution) == ("dismissed", "Captain: seen once")
+            assert len(entries) == 1
+            assert json.loads(entries[0].detail) == {
+                "v": 1, "by": "captain", "fault_id": fault.id, "signature": fault.signature,
+                "tool_id": "browser", "status": "dismissed", "reason": "seen once",
+            }
+    finally:
+        gate.release.set()
+        await asyncio.wait({order})
+        await store.stop()
+    assert _rows(db)[fault.id][0] == ("open" if refuse else "dismissed")
+
+
+async def test_a_start_cancelled_during_its_start_pass_shuts_its_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BF-1080 (#2143 K8): the start pass runs inside the start's guard, so a cancellation there shuts the connection."""
+    db = tmp_path / "faults.db"
+    first = FaultReportStore(str(db))
+    await first.start()
+    try:
+        fault_id = (await first.file_fault(**CALLER_INPUT)).id
+    finally:
+        await first.stop()
+    shut: list[aiosqlite.Connection] = []
+    original_close = aiosqlite.Connection.close
+
+    async def _close(conn: aiosqlite.Connection) -> None:
+        shut.append(conn)
+        await original_close(conn)
+
+    monkeypatch.setattr(aiosqlite.Connection, "close", _close)
+    gate = _CommitGate(monkeypatch, after=True, write_only=True)
+    store = FaultReportStore(str(db))
+    start = asyncio.create_task(store.start())
+    try:
+        await gate.holding(start)  # the pass's write is held after its real COMMIT
+        start.cancel()
+        gate.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        assert len(shut) == 1  # the start shut the connection it opened
+        with pytest.raises(FilingUnavailable):
+            await store.issue_filings.get("a" * 64)
+    finally:
+        gate.release.set()
+        await asyncio.wait({start})
+        await store.stop()
+    assert len(shut) == 1  # stop after the cancelled start shuts nothing twice
+    assert _rows(db)[fault_id][:2] == ("dismissed", fault_report_module.CALLER_INPUT_RECLASSIFIED)
+
+
+async def test_a_commit_sqlite_refuses_leaves_the_fault_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BF-1080 (#2143 D5, G1): SQLite itself refuses the COMMIT after the UPDATE ran; nothing is injected at the COMMIT."""
+    db = tmp_path / "faults.db"
+    first = FaultReportStore(str(db))
+    await first.start()
+    try:
+        fault_id = (await first.file_fault(**REAL)).id
+    finally:
+        await first.stop()
+    _defer_a_violation_to_the_commit(db)
+    events = _Events()
+    store = FaultReportStore(str(db), connection_factory=_ForeignKeysOn(), emit_event=events)
+    await store.start()
+    refusals: list[str] = []
+    original = aiosqlite.Connection.commit
+
+    async def _recording(conn: aiosqlite.Connection) -> None:
+        try:
+            await original(conn)
+        except sqlite3.IntegrityError as exc:
+            refusals.append(str(exc))
+            raise
+
+    monkeypatch.setattr(aiosqlite.Connection, "commit", _recording)
+    try:
+        fault = store.get(fault_id)
+        assert fault is not None and _state(fault) == OPEN
+        with pytest.raises(FaultResolutionNotWritten):
+            await store.resolve(
+                fault_id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+            )
+        assert refusals == ["FOREIGN KEY constraint failed"]  # premise: SQLite refused the COMMIT, not the UPDATE
+        assert _state(fault) == OPEN and store.list_open() == [fault] and events.seen == []
+        assert _rows(db) == {fault_id: OPEN}
+        _stop_deferring(db)  # takes the write lock, so the refused transaction was rolled back
+        moved = await store.resolve(
+            fault_id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+        )
+        assert moved is fault and [d["status"] for d in events.resolved()] == ["dismissed"]
+    finally:
+        await store.stop()
+    assert _rows(db) == {fault_id: ("dismissed", "Captain: r", fault.resolved_at)}
+
+
+async def test_a_write_cancelled_after_its_commit_raises_the_cancellation_and_the_row_stands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any,
+) -> None:
+    """BF-1080 (#2143 D5, G2): the write task itself is cancelled once its COMMIT has completed.
+
+    A recorded limit, not a guarantee: the record in memory stays as it was (``open``) while the
+    row reads ``dismissed`` until the next start, and this test asserts neither the record nor the
+    events. It pins what holds: the caller gets the cancellation, not ``FaultResolutionNotWritten``
+    (the row is written, so "not written" would be false), and the next start reads the row.
+    """
+    db = tmp_path / "faults.db"
+    store, fault, _ = await _filed(db)
+    gate = _CommitGate(monkeypatch, after=True)
+    caplog.set_level(logging.ERROR, logger="probos.fault_report")
+    order = asyncio.create_task(store.resolve(
+        fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+    ))
+    try:
+        await gate.holding(order)
+        assert _rows(db)[fault.id][0] == "dismissed"  # premise: the COMMIT has completed
+        writes = [t for t in asyncio.all_tasks() if t.get_name() == _HeldCancellations.WRITE]
+        assert len(writes) == 1  # premise: the store's write task, held at the gate
+        writes[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await order
+        assert not any("BF-1058" in r.getMessage() for r in caplog.records)
+    finally:
+        gate.release.set()
+        await asyncio.wait({order})
+        await store.stop()
+    assert _rows(db)[fault.id][:2] == ("dismissed", "Captain: r")
+    assert await _open_after_restart(db) == []

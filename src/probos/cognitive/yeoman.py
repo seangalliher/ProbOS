@@ -132,7 +132,6 @@ class YeomanAgent(CognitiveAgent):
 
     agent_type = "yeoman"
     tier = "domain"
-    department = "Bridge"  # ontology is the source of truth; this is documentation
     callsign = "Yeo"
 
     _handled_intents = {
