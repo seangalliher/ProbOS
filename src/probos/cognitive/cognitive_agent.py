@@ -124,6 +124,34 @@ def _attach_run_provenance(decision: dict, observation: dict) -> None:
         decision["_dm_tool_invocations"] = invocations
 
 
+#: BF-1078 (#2143): the observation key holding the pair AD-696's Oracle lookup wrote:
+#: (its own text, the ``_oracle_context`` value it replaced, or None).
+_ORACLE_LOOKUP_WRITE_KEY = "_oracle_lookup_write"
+
+
+def _restore_oracle_context_before_lookup(observation: dict) -> None:
+    """BF-1078 (#2143): hand back the Oracle context an observation held before an earlier lookup.
+
+    AD-696's lookup writes ``_oracle_context`` only when it succeeds, over whatever the
+    recall preload left there, and keeps the pair under ``_ORACLE_LOOKUP_WRITE_KEY``. A
+    later run of the same observation calls this before anything reads the key: while it
+    still holds the lookup's own text (the same object), the replaced value comes back,
+    or the key goes when there was none, so a refused lookup (a rank that fell, a
+    clearance revoked) never passes on an earlier answer. A context written since (a
+    fresh recall preload) is another object and is kept.
+    """
+    written = observation.pop(_ORACLE_LOOKUP_WRITE_KEY, None)
+    if written is None:
+        return
+    lookup_text, replaced = written
+    if observation.get("_oracle_context") is not lookup_text:
+        return
+    if replaced is None:
+        observation.pop("_oracle_context", None)
+    else:
+        observation["_oracle_context"] = replaced
+
+
 def _accumulate_pass_failures(observation: dict, outcome: Any) -> None:
     """AD-1248: fold one agentic pass's tool failures into the turn's running set.
 
@@ -3221,15 +3249,32 @@ class CognitiveAgent(BaseAgent):
 
         # Build department-grouped roster
         _dm_crew_list = ""
-        if hasattr(_rt, 'callsign_registry') and hasattr(_rt, 'ontology') and _rt.ontology:
+        # BF-1078 (#2143): each runtime attribute is read once, inside a guard (the
+        # BF-1065 ``_build_crew_complement`` shape). ``hasattr`` lets every exception but
+        # AttributeError through, so a runtime whose ``ontology`` property raised failed
+        # every caller of this block: the Ward Room and proactive single calls and both
+        # chains. Tier 2, logged at debug: an unreadable ontology costs the department
+        # grouping (the flat list below), an unreadable registry costs the roster.
+        try:
+            _registry = getattr(_rt, 'callsign_registry', None)
+        except Exception:
+            logger.debug("BF-1078: callsign registry unreadable for the DM roster", exc_info=True)
+            _registry = None
+        _ontology = None
+        if _registry is not None:
             try:
-                _all_cs = _rt.callsign_registry.all_callsigns()
+                _ontology = getattr(_rt, 'ontology', None) or None
+            except Exception:
+                logger.debug("BF-1078: ontology unreadable; the DM roster is not grouped", exc_info=True)
+        if _registry is not None and _ontology is not None:
+            try:
+                _all_cs = _registry.all_callsigns()
                 _self_atype = getattr(self, 'agent_type', '')
                 dept_groups: dict[str, list[str]] = {}
                 for atype, cs in _all_cs.items():
                     if atype == _self_atype or not cs:
                         continue
-                    dept_id = _rt.ontology.get_agent_department(atype)
+                    dept_id = _ontology.get_agent_department(atype)
                     dept_name = (dept_id or "bridge").capitalize()
                     dept_groups.setdefault(dept_name, []).append(f"@{cs}")
                 if dept_groups:
@@ -3241,7 +3286,7 @@ class CognitiveAgent(BaseAgent):
             except Exception:
                 logger.debug("Cognitive agent context failed", exc_info=True)
                 try:
-                    _all_cs = _rt.callsign_registry.all_callsigns()
+                    _all_cs = _registry.all_callsigns()
                     _self_atype = getattr(self, 'agent_type', '')
                     _crew_entries = [f"@{cs}" for atype, cs in _all_cs.items()
                                      if atype != _self_atype and cs]
@@ -3249,9 +3294,9 @@ class CognitiveAgent(BaseAgent):
                         _dm_crew_list = f"Available crew to DM: {', '.join(sorted(_crew_entries))}\n"
                 except Exception:
                     logger.debug("Crew list building failed", exc_info=True)
-        elif hasattr(_rt, 'callsign_registry'):
+        elif _registry is not None:
             try:
-                _all_cs = _rt.callsign_registry.all_callsigns()
+                _all_cs = _registry.all_callsigns()
                 _self_atype = getattr(self, 'agent_type', '')
                 _crew_entries = [f"@{cs}" for atype, cs in _all_cs.items()
                                  if atype != _self_atype and cs]
@@ -3888,6 +3933,13 @@ class CognitiveAgent(BaseAgent):
         calling LLM. Cache hits return instantly (<1ms, $0).
         """
         observation.pop("_intended_actions", None)  # BF-934: the key holds this turn's triage or nothing; a dict that is decided on again never carries an older decision in
+        # BF-1078 (#2143): the same rule for this run's skill text and Oracle answer. The
+        # single call loads skills only while the key is absent and the external chain's
+        # preload writes it only when it loads something, so a dict decided on again kept
+        # an earlier run's text (a skill since switched Off). Whatever this decide loads
+        # below is this run's, so a chain's fallback still reuses the chain's own load.
+        observation.pop("_augmentation_skill_instructions", None)
+        _restore_oracle_context_before_lookup(observation)
         if not self._llm_client:
             return {"action": "error", "reason": "No LLM client available"}
 
@@ -3973,9 +4025,12 @@ class CognitiveAgent(BaseAgent):
             self._pending_sub_task_chain = None  # consume once
             # External chains get all augmentation skills (pre-AD-643 behavior)
             if observation.get("intent") in _CHAIN_ELIGIBLE_INTENTS:
-                _aug = self._load_augmentation_skills(observation.get("intent", ""))
-                if _aug:
-                    observation["_augmentation_skill_instructions"] = _aug
+                # BF-1078 (#2143): written even when empty, so the key records that this run
+                # loaded and the fallback's single call (BF-180's presence check) does not load
+                # again. Every reader tests the text for truth, so empty renders nothing.
+                observation["_augmentation_skill_instructions"] = self._load_augmentation_skills(
+                    observation.get("intent", ""),
+                )
             logger.info(
                 "AD-632f: External chain activated for %s (intent=%s, source=%s)",
                 self.agent_type,
@@ -6024,6 +6079,8 @@ class CognitiveAgent(BaseAgent):
             if r.sub_task_type == SubTaskType.QUERY and r.success and r.result:
                 formatted = r.result.get("oracle_lookup", "")
                 if formatted:
+                    # BF-1078 (#2143): what this run wrote and replaced, for the next run's restore.
+                    observation[_ORACLE_LOOKUP_WRITE_KEY] = (formatted, observation.get("_oracle_context"))
                     observation["_oracle_context"] = formatted
                 break
 
@@ -6549,6 +6606,8 @@ class CognitiveAgent(BaseAgent):
             )
         except Exception:
             observation["_recall_tier"] = None  # Gate-closed by default
+        # BF-1078 (#2143): the lookup below is this chain's; an earlier run's answer goes first.
+        _restore_oracle_context_before_lookup(observation)
         observation["_oracle_lookup_fired"] = False  # AD-696 (DLog #4)
         observation["_ward_room_lookup_fired"] = False  # AD-1347 S4 (once per chain)
 
