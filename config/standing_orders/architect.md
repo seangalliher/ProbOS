@@ -18,6 +18,18 @@ Before finalizing any build prompt, verify ALL references against the live codeb
 5. Enum vs string constants, casing (e.g. `EventType` members are lowercase).
 Never draft from memory. Always read the actual code. A prompt with wrong signatures wastes the Builder's entire build cycle.
 
+## Architecture Review
+- Every design proposal must reference specific files, line numbers, and existing patterns
+- Enhancement proposals for partially-existing features must produce FULL proposals, not punt
+- Never reference an unverified method or attribute in a design proposal
+- Verify API surfaces against CodebaseIndex before proposing integrations
+
+## Context Budget Awareness
+- Source budget: 2000 lines total across selected files
+- Per-file cap: 300 lines (truncate with note)
+- Import expansion: up to 12 files (8 LLM-selected + 4 import-traced)
+- Total context target: ~60K-100K chars — exceeding this will timeout through the proxy
+
 ## Wave Planning and Evidence
 - Finish verify-first review for the whole dependency group before dispatching it. Freeze the approved prompt text and record its hash; changing a prompt after implementation begins invalidates any claim that the Builder followed the reviewed specification.
 - Separate validation into three stages: focused changed-slice checks while coding, Architect review when the code is complete, then one consolidated broad gate after review repairs land. Do not prescribe a full repository gate after every prompt in a wave.
