@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "last_reviewed": "2026-12-09",
+  "last_reviewed": "2026-12-15",
   "schema_notes": [
     "BF-1030 (#1967). One entry per test that failed in one canonical full gate and passed in another of the same tested tree. scripts/gate_flake_record.py --check finds new ones; --write adds them; the wrapper's manifest field flake_listed names the listed ones that failed.",
     "Seed (2026-11-30): mapped mechanically from the orchestrator's census of 183 full gates (2026-08-31 to 2026-11-30, flake-seed.json). Each pair keeps the census's tree, both manifest file names, labels, started_at, heads, worker counts and the failure text.",
@@ -355,6 +355,37 @@
             "label": "ad-1391-b2a",
             "started_at": "2026-12-01T10:29:35.515462+00:00",
             "head": "1afd8b42a13d25fc30a2d7ae9ce4cbe0e166bf08",
+            "workers": 3
+          }
+        }
+      ]
+    },
+    {
+      "nodeid": "tests/test_ad637c_wardroom_nats.py::TestWardRoomNATSEmission::test_emit_returns_immediately",
+      "status": "fixed",
+      "class": "A",
+      "marked": false,
+      "repaired_by": [
+        "5ffcbf29"
+      ],
+      "issue": 1967,
+      "mechanism": "The test timed 10 synchronous emit calls, each of which only schedules a publish task, against a 1.0 s wall clock. The 2026-12-15 scheduled night (8 workers, tree c03772fb) read 1.531 s, and the --now night (3 workers) on the same tree passed; its bisect did not reproduce the failure. 5ffcbf29: the test asserts that no handler had started when emit returned and that ten publish tasks were pending, with no wall clock.",
+      "evidence": [
+        {
+          "tree": "c03772fb6fec83d34d698088be2324a94386b9db",
+          "failed": {
+            "manifest": "20261215T080004.900535Z-nightly-20261215-010004-798d32bf70c4-p93468-e41d08a1.json",
+            "label": "nightly-20261215-010004",
+            "started_at": "2026-12-15T08:00:04.933124+00:00",
+            "head": "798d32bf70c4274bd36d471e46ffced894f0829a",
+            "workers": 8,
+            "message": "assert 1.5310000000754371 < 1.0"
+          },
+          "passed": {
+            "manifest": "20261215T090038.460803Z-nightly-20261215-020037-798d32bf70c4-p41620-b144de67.json",
+            "label": "nightly-20261215-020037",
+            "started_at": "2026-12-15T09:00:38.495834+00:00",
+            "head": "798d32bf70c4274bd36d471e46ffced894f0829a",
             "workers": 3
           }
         }
