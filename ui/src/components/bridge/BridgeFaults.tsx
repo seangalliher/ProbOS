@@ -132,13 +132,13 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
   const root = useRef<HTMLDivElement>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const total = useRef(0);
-  const [notice, setNotice] = useState('');
   useLayoutEffect(() => { total.current = page?.total ?? 0; });
   // BF-1010: the closed fault leaves the list at the re-read the order started. If focus is still in that fault's row,
   // or was lost, it goes to the next fault, else the previous, else Refresh while faults remain on other pages, else the
   // Bridge heading: with none left the Faults section unmounts (`BridgePanel.tsx:532`). If the Captain moved on while
-  // the order was in flight, his focus stays where he put it.
-  const closed = (id: string, message: string): void => {
+  // the order was in flight, his focus stays where he put it. Round 2: the hook calls this step only while this list is
+  // mounted (an order outlives a collapsed Faults section, whose body unmounts, `BridgePanel.tsx:127`) and holds the notice.
+  const closed = (id: string): void => {
     const rows = [...(root.current?.querySelectorAll<HTMLElement>('article[data-fault-id]') ?? [])];
     const index = rows.findIndex(row => row.dataset.faultId === id);
     const active = document.activeElement;
@@ -149,8 +149,8 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
         ?? (total.current > 1 ? refreshButton.current : null);
       if (target) target.focus(); else fallbackFocus();
     }
-    setNotice(message);
   };
+  useLayoutEffect(() => reports.receiveClosed(closed));
   return <div data-testid="bridge-faults" ref={root} style={{ fontSize: 11, color: '#c8cee0', minWidth: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
       <div role="status" aria-label="Fault reports status" style={{ flex: 1, overflowWrap: 'anywhere' }}>
@@ -164,7 +164,7 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
         <ApprovalRefreshGlyph />
       </IconButton>
     </div>
-    <p role="status" aria-label="Fault order status" style={{ margin: 0, overflowWrap: 'anywhere' }}>{notice}</p>
+    <p role="status" aria-label="Fault order status" style={{ margin: 0, overflowWrap: 'anywhere' }}>{reports.closedNotice}</p>
     {page?.faults.map(row => {
       const expanded = row.id === selectedId;
       const evidence = expanded && detail.data?.fault.id === row.id ? detail.data.fault : null;
@@ -190,7 +190,7 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
           </p>}
           {detail.refreshing && <p role="status">Refreshing stored evidence.</p>}
           {evidence && <Detail fault={evidence} />}
-          {evidence && <FaultActions fault={row} given={reports.orders.get(row.id)} resolve={reports.resolve} onClosed={closed} />}
+          {evidence && <FaultActions fault={row} given={reports.orders.get(row.id)} resolve={reports.resolve} onClosed={reports.announceClosed} />}
         </div>}
       </article>;
     })}

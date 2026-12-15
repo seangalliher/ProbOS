@@ -70,6 +70,13 @@ export interface FaultReports {
   refresh: () => void;
   resolve: (id: string, status: FaultResolutionStatus, reason: string) => Promise<FaultResolutionOutcome>;
   orders: ReadonlyMap<string, FaultOrder>;
+  /** BF-1010 round 2: the last closing order's words. The hook holds them, so the Faults section collapsing and
+   * reopening (its body unmounts, `BridgePanel.tsx:127`) neither drops nor repeats them. */
+  closedNotice: string;
+  /** Called once when an order closes a fault: runs the mounted list's focus step, if a list is mounted, and sets `closedNotice`. */
+  announceClosed: (id: string, notice: string) => void;
+  /** The mounted fault list registers its focus step; the returned function unregisters it. */
+  receiveClosed: (focus: (id: string) => void) => () => void;
   select: (id: string) => void;
   previousPage: () => void;
   nextPage: () => void;
@@ -164,6 +171,8 @@ export function useFaultReports(open: boolean): FaultReports {
   const detailController = useRef<AbortController | null>(null);
   const [orders, setOrders] = useState<ReadonlyMap<string, FaultOrder>>(() => new Map());
   const inFlight = useRef(new Set<string>());
+  const [closedNotice, setClosedNotice] = useState('');
+  const closedFocus = useRef<((id: string) => void) | null>(null);
 
   const publishList = (next: ResourceState<FaultList>): void => {
     listState.current = next;
@@ -221,6 +230,9 @@ export function useFaultReports(open: boolean): FaultReports {
       if (result.status === 'unauthorized') { deny(); return; }
       previous = result;
       publishList(result);
+      // BF-1010 round 2: with no fault left the Faults section unmounts (`BridgePanel.tsx:532`), so the last closing
+      // order's words are not carried to a list that mounts later for another fault.
+      if (result.status === 'empty') setClosedNotice('');
       if (current(result) && result.data) {
         if (!result.data.faults.some(row => row.id === selection.current)) clearSelection();
         if (offset > 0 && offset >= result.data.total) {
@@ -319,6 +331,16 @@ export function useFaultReports(open: boolean): FaultReports {
     });
     return outcome;
   };
+  // BF-1010 round 2: an order can outlive the list that gave it (the Faults section collapses and its body unmounts),
+  // so its landing goes to the list mounted now, never to the one that sent it. With none mounted, focus is not moved.
+  const announceClosed = (id: string, notice: string): void => {
+    closedFocus.current?.(id);
+    setClosedNotice(notice);
+  };
+  const receiveClosed = (focus: (id: string) => void): (() => void) => {
+    closedFocus.current = focus;
+    return () => { closedFocus.current = null; };
+  };
   const page = (next: number): void => {
     if (!open || authPaused || !current(listState.current)) return;
     listController.current?.abort();
@@ -326,7 +348,7 @@ export function useFaultReports(open: boolean): FaultReports {
     setOffset(next);
   };
   return {
-    resource, detail, selectedId, paused, detailPaused, refresh, resolve, orders,
+    resource, detail, selectedId, paused, detailPaused, refresh, resolve, orders, closedNotice, announceClosed, receiveClosed,
     select: (id): void => {
       if (!open || denied.current || !listState.current.data?.faults.some(row => row.id === id)) return;
       const next = selection.current === id ? null : id;

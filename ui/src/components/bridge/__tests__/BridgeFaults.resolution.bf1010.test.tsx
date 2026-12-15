@@ -120,6 +120,7 @@ const reads = (mock: Fetch): string[] => [...new Set(faultCalls(mock)
   .map(call => `${call.url} ${call.headers.get('Authorization') ?? 'none'}`))];
 
 const rowButton = (n: number): HTMLElement => screen.getByRole('button', { name: `Behavior failure ${n}` });
+const faultsSection = (): HTMLElement => screen.getByRole('button', { name: /^Faults \(/ });
 const reasonBox = (): HTMLElement => screen.getByRole('textbox', { name: 'Reason for closing this fault' });
 const orderStatus = (): HTMLElement => screen.getByRole('status', { name: 'Fault order status' });
 const orderResult = (): HTMLElement => screen.getByRole('status', { name: 'Fault order result' });
@@ -490,5 +491,63 @@ describe('BF-1010 slice 2: the Bridge closes a fault with a reason', () => {
     expect(landed).toEqual({ kind: 'resolved', status: 'dismissed' });
     expect(result.current.orders.has(id)).toBe(false);
     expect(posts(mock)).toHaveLength(1);
+  });
+
+  // Kills R26, R27, R30, R31: a Faults section remount in flight still moves focus to the neighbour and shows the notice.
+  it('T17 a section remount in flight keeps the focus move and the notice', async () => {
+    const user = userEvent.setup();
+    const { gate, held, vessel, mock } = await holdOrder(user, [row(1), row(2)]);
+    await user.click(faultsSection());
+    expect(screen.queryByRole('button', { name: DISMISS })).toBeNull();
+    await user.click(faultsSection());
+    const dismiss = await screen.findByRole('button', { name: DISMISS });
+    expect(dismiss).toHaveAttribute('aria-busy', 'true');
+    dismiss.focus();
+    expect(dismiss).toHaveFocus();
+    gate.resolve(accepted(vessel, held[0].id, held[0].init));
+    await waitFor(() => expect(rowButton(2)).toHaveFocus());
+    await waitFor(() => expect(orderStatus()).toHaveTextContent('Fault dismissed: Behavior failure 1. Updating the list.'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Behavior failure 1' })).toBeNull());
+    expect(rowButton(2)).toHaveFocus();
+    expect(posts(mock)).toHaveLength(1);
+    await user.click(faultsSection());
+    await user.click(faultsSection());
+    expect(orderStatus()).toHaveTextContent('Fault dismissed: Behavior failure 1. Updating the list.');
+    expect(faultsSection()).toHaveFocus();
+  });
+
+  // Kills R27, R28, R31 (and R26 through the dead list): an order that lands while the section is collapsed moves no focus and shows its notice when the section reopens.
+  it.each([
+    { name: 'focus on the section disclosure', lost: false },
+    { name: 'focus lost', lost: true },
+  ])('T18 an order that lands while the section is collapsed moves no focus and shows its notice on reopening ($name)', async ({ lost }) => {
+    const user = userEvent.setup();
+    const { gate, held, vessel, mock } = await holdOrder(user, [row(1), row(2)]);
+    await user.click(faultsSection());
+    if (lost) (document.activeElement as HTMLElement).blur();
+    if (lost) expect(document.body).toHaveFocus();
+    gate.resolve(accepted(vessel, held[0].id, held[0].init));
+    await waitFor(() => expect(faultsSection()).toHaveAccessibleName('Faults (1)'));
+    if (lost) expect(document.body).toHaveFocus(); else expect(faultsSection()).toHaveFocus();
+    await user.click(faultsSection());
+    expect(orderStatus()).toHaveTextContent('Fault dismissed: Behavior failure 1. Updating the list.');
+    expect(screen.queryByRole('button', { name: 'Behavior failure 1' })).toBeNull();
+    expect(posts(mock)).toHaveLength(1);
+  });
+
+  // Kills R29: a list read with no faults left clears the notice, so it does not reappear over a later, unrelated fault.
+  it('T19 a list read with no faults left clears the notice', async () => {
+    const user = userEvent.setup();
+    const vessel: Vessel = { rows: [row(1)] };
+    serve(vessel);
+    const view = mount();
+    await openFault(user, 1);
+    await give(user, 'noise', DISMISS);
+    await screen.findByText('No activity');
+    vessel.rows = [row(2)];
+    view.rerender(<BridgePanel open={false} onClose={() => {}} />);
+    view.rerender(<BridgePanel open onClose={() => {}} />);
+    await screen.findByRole('button', { name: 'Behavior failure 2' });
+    expect(orderStatus().textContent).toBe('');
   });
 });
