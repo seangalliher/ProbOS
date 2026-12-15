@@ -131,7 +131,8 @@ class AgentCognitiveQueue:
         item = QueueItem(intent=intent, priority=priority, js_msg=js_msg)
 
         if len(self._queue) >= self._max_size:
-            # Shed the lowest-priority, oldest item
+            # Shed the newest item of the lowest priority (the largest enqueued_at; on a tie, the first in the
+            # queue). An arrival of equal or lower priority is refused below, so older work keeps its place.
             if not self._queue:
                 return False
 

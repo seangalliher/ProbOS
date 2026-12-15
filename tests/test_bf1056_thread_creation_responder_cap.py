@@ -187,8 +187,9 @@ async def test_a_captain_thread_with_a_cap_notifies_that_many_at_creation(tmp_pa
 
 @pytest.mark.parametrize("thread_mode", ["action", "memory_query"])
 async def test_a_routed_non_discuss_thread_with_a_cap_notifies_every_target(tmp_path: Path, thread_mode: str) -> None:
-    """AD-424 caps only discuss threads, at creation as on replies. The Captain API passes thread_mode unvalidated
-    (CreateThreadRequest) and social_memory sends memory_query with a cap; such a creation with cap 1 notifies all."""
+    """AD-424 caps only discuss threads, at creation as on replies. The Captain API takes action (one of the
+    ontology's four modes, BF-1072) and social_memory sends memory_query with a cap in process; such a creation with
+    cap 1 notifies all."""
     crew = await _crew(tmp_path)
     created = await _create(
         crew, "captain", "Captain", "Coolant loop status, anyone?", thread_mode=thread_mode, max_responders=1,
