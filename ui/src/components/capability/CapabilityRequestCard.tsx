@@ -7,6 +7,7 @@ import {
   standingApprovalEligible, standingApprovalPolicy,
 } from '../../store/capabilityApprovals';
 import { HxiApprovalFocus } from '../approvals/HxiApprovalFocus';
+import { Button } from '../ui/Button';
 
 const AMBER = '#f0b060';
 const DIM = '#666680';
@@ -55,10 +56,17 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
   const ordinary = expected?.kind === 'action' && expected.payload?.tool_id !== 'repair';
   // AD-1347 S3 A2 (F18), BF-947: approving a validated agent-work call counts toward its item's next run, so it is not "decision only".
   const agentWork = expected !== undefined && isAgentWorkApproval(expected);
-  const standingDisabled = !known || busy || sharedBusy || policy.issue !== null || !inspection.ok;
+  // BF-1064 (#2153): a decision or a read in flight keeps the decision buttons focusable and marks them busy (AD-1202 1b,
+  // `Button`'s `pending`), so focus is still inside the card if it retires (`onRetired`, below). A reason that holds at
+  // rest (an uninspectable payload, an invalid standing choice, a failed or stale read) disables them natively.
+  const inFlight = busy || sharedBusy || resource.refreshing;
+  const standingBlocked = policy.issue !== null || !inspection.ok;
+  const standingDisabled = !known || busy || sharedBusy || standingBlocked;
   const ttlValid = /^\d+$/.test(ttl) && Number.isSafeInteger(Number(ttl))
     && policy.maxHours !== null && Number(ttl) >= 1 && Number(ttl) <= policy.maxHours;
   const waiting = busy || sharedBusy || !known;
+  const approveBlocked = (ordinary && !inspection.ok) || (eligible && selected && (standingBlocked || !ttlValid));
+  const unavailable = !known && !inFlight;
   const inspectText = useMemo(() => {
     if (!expected?.payload) return null;
     try { return formatApprovalPayload(expected.payload); } catch { return null; }
@@ -74,6 +82,7 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       focused.current = false;
     }
   }, [request]);
+  // BF-1064: pending buttons keep focus inside the card while a decision or read is in flight.
   useLayoutEffect(() => () => {
     if (root.current?.contains(document.activeElement)) retired.current?.();
   }, []);
@@ -175,21 +184,22 @@ export function CapabilityRequestCard({ requestId, request, inline = false, onDe
       {error && <div role="alert" style={{ color: RED, marginBottom: 6 }}>{error}</div>}
       {feedback && <div role="status" aria-label={`Request ${requestId} decision`}>{capabilityFeedbackText(feedback)}</div>}
       <div style={{ display: 'flex', gap: 6 }}>
-        <button type="button" data-hxi-focus="" aria-label={name(expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve')}
-          disabled={waiting || (ordinary && !inspection.ok) || (eligible && selected && (standingDisabled || !ttlValid))}
+        <Button type="button" data-hxi-focus="" aria-label={name(expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve')}
+          pending={inFlight && !approveBlocked}
+          disabled={approveBlocked || unavailable}
           onClick={() => { void decide(expected.can_retry_fulfilment ? 'retry' : 'approve'); }}
           style={{ ...CONTROL, color: AMBER, borderColor: `${AMBER}55`, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={AMBER} strokeWidth={1.5}
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
           {expected.can_retry_fulfilment ? 'Retry fulfilment' : 'Approve'}
-        </button>
-        {!expected.can_retry_fulfilment && <button type="button" data-hxi-focus="" aria-label={name('Deny')}
-          disabled={waiting} onClick={() => { void decide('deny'); }}
+        </Button>
+        {!expected.can_retry_fulfilment && <Button type="button" data-hxi-focus="" aria-label={name('Deny')}
+          pending={inFlight} disabled={unavailable} onClick={() => { void decide('deny'); }}
           style={{ ...CONTROL, color: RED, borderColor: `${RED}55`, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={RED} strokeWidth={1.5}
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           Deny
-        </button>}
+        </Button>}
       </div>
     </div>}
   </div>;

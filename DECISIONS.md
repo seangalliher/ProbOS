@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
+
+- **The rule.** While a decision or a queue read is in flight (`busy || sharedBusy || resource.refreshing`), the capability request card's Approve, Retry fulfilment and Deny use the shared `Button`'s `pending` (focusable, `aria-disabled`, `aria-busy`, activation blocked). A reason that holds at rest (an uninspectable payload, an invalid standing choice, a failed or stale read) keeps the native `disabled`. The set of states in which a press reaches `decide()` is unchanged.
+- **Why.** A focused button that becomes natively disabled can drop focus to `body`, and the card reports its retirement only while focus is inside it. So a request removed after a held decision or a poll left keyboard focus on `body`. The issue's narrower rule (only `busy` and `sharedBusy`) would have kept the defect: the decision's own queue read sets `refreshing`, which the card counts as unknown.
+- **Rejected.** Moving focus to the host before disabling (chat has no host target, and it duplicates `onRetired`); firing `onRetired` on any unmount (it would steal focus from another surface); a store change (not needed).
+
 ### BF-1067 -- the fault store's start pass writes before it moves a record (2026-12-14, #2143 D1)
 - **The rule.** `dismiss_caller_input_faults` moves each caller-input fault with `durable=True`: a write that is refused or fails leaves the record, the observer's candidate and the events as they were, the pass logs one warning and goes on, and the next start tries again from the row. Nothing but a cancellation leaves the pass, so the start stands.
 - **Why.** The row is what the next start reads; a record moved in memory over an `open` row showed the Bridge list one state and the disk another until the next start.

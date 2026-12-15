@@ -771,13 +771,18 @@ describe('issue #1368 capability resource lifecycle', () => {
     first.unmount();
     render(<CapabilityRequestPanel hosted={hosted} />);
     await tick();
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    // BF-1064 (#2153): another instance's decision in flight is pending (focusable, aria-disabled, aria-busy), not native disabled.
+    const blocked = screen.getByRole('button', { name: 'Approve' });
+    expect(blocked).not.toBeDisabled();
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(blocked).toHaveAttribute('aria-busy', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     expect(transport.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
     await act(async () => { late.resolve(response({}, 503)); });
     await tick();
     expect(useStore.getState().capabilityDecidingIds.size).toBe(0);
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-disabled');
   });
 
   it.each([false, true])('replaces an in-flight read after accepted capability events and repairs (hosted=%s)', async hosted => {
