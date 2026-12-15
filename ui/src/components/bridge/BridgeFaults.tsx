@@ -3,7 +3,8 @@ import { ChevronDown, ChevronRight } from '../icons/Glyphs';
 import { ApprovalRefreshGlyph } from '../skill/SkillRequestPanel';
 import { resourceMessage } from '../../utils/resourceState';
 import {
-  FAULT_REASON_MAX, type FaultDetail, type FaultReports, type FaultResolutionStatus, type FaultSummary,
+  FAULT_REASON_MAX, type FaultDetail, type FaultOrder, type FaultReports, type FaultResolutionOutcome,
+  type FaultResolutionStatus, type FaultSummary,
 } from '../../hooks/useFaultReports';
 import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
@@ -76,37 +77,37 @@ function refusalText(status: number | null, code: string | null): string {
   return `The vessel refused: ${code ?? status}.`;
 }
 
+/** BF-1010 round 1: the row's result line, from the order the hook kept (a closing outcome's words go to the list's notice). */
+function resultText(outcome: FaultResolutionOutcome | null | undefined): string {
+  if (outcome?.kind === 'unconfirmed') return "The vessel's answer was not understood. Updating the list.";
+  if (outcome?.kind === 'refused') return refusalText(outcome.status, outcome.code);
+  return '';
+}
+
 // BF-1010 (#1896): the Captain's order on one open fault. The typed reason is the deliberate step: nothing is deleted.
 // In flight both buttons are `pending` (focusable, never natively disabled, AD-1202 1b) and the reason is read-only.
-function FaultActions({ fault, resolve, onClosed }: {
-  fault: FaultSummary; resolve: FaultReports['resolve']; onClosed: (id: string, notice: string) => void;
+// The order lives in the hook (`given`), so controls that remount in flight come back pending with the reason sent.
+function FaultActions({ fault, given, resolve, onClosed }: {
+  fault: FaultSummary; given: FaultOrder | undefined; resolve: FaultReports['resolve'];
+  onClosed: (id: string, notice: string) => void;
 }): React.ReactNode {
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(() => given?.reason ?? '');
   const [error, setError] = useState('');
-  const [result, setResult] = useState('');
-  const [sending, setSending] = useState(false);
+  const sending = given?.outcome === null;
   const field = useRef<HTMLTextAreaElement>(null);
   const order = async (status: FaultResolutionStatus): Promise<void> => {
-    if (sending) return;
     const text = reason.trim();
     if (!text) {
       setError('Enter a reason.');
       field.current?.focus();
       return;
     }
-    setResult('');
-    setSending(true);
     const outcome = await resolve(fault.id, status, text);
     if (outcome.kind === 'resolved') {
       onClosed(fault.id, `${outcome.status === 'dismissed' ? 'Fault dismissed' : 'Fault marked repaired'}: ${fault.summary}. Updating the list.`);
     } else if (outcome.kind === 'not_open') {
       onClosed(fault.id, `That fault was already closed: ${fault.summary}. Updating the list.`);
-    } else if (outcome.kind === 'unconfirmed') {
-      setResult("The vessel's answer was not understood. Updating the list.");
-    } else {
-      setResult(refusalText(outcome.status, outcome.code));
     }
-    setSending(false);
   };
   return <div role="group" aria-label="Close this fault"
     style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '8px 0 10px' }}>
@@ -119,7 +120,7 @@ function FaultActions({ fault, resolve, onClosed }: {
       <Button pending={sending} onClick={() => { void order('dismissed'); }} style={BUTTON}>Dismiss: not a fault</Button>
       <Button pending={sending} onClick={() => { void order('repaired'); }} style={BUTTON}>Mark repaired</Button>
     </div>
-    <p role="status" aria-label="Fault order result" style={{ margin: 0, overflowWrap: 'anywhere' }}>{result}</p>
+    <p role="status" aria-label="Fault order result" style={{ margin: 0, overflowWrap: 'anywhere' }}>{resultText(given?.outcome)}</p>
   </div>;
 }
 
@@ -133,16 +134,21 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
   const total = useRef(0);
   const [notice, setNotice] = useState('');
   useLayoutEffect(() => { total.current = page?.total ?? 0; });
-  // BF-1010: the closed fault leaves the list at the re-read the order started. Focus goes to the next fault, else the
-  // previous, else Refresh while faults remain on other pages, else the Bridge heading: with none left the Faults
-  // section unmounts (`BridgePanel.tsx:532`).
+  // BF-1010: the closed fault leaves the list at the re-read the order started. If focus is still in that fault's row,
+  // or was lost, it goes to the next fault, else the previous, else Refresh while faults remain on other pages, else the
+  // Bridge heading: with none left the Faults section unmounts (`BridgePanel.tsx:532`). If the Captain moved on while
+  // the order was in flight, his focus stays where he put it.
   const closed = (id: string, message: string): void => {
     const rows = [...(root.current?.querySelectorAll<HTMLElement>('article[data-fault-id]') ?? [])];
     const index = rows.findIndex(row => row.dataset.faultId === id);
-    const neighbour = index === -1 ? rows[0] : (rows[index + 1] ?? rows[index - 1]);
-    const target = neighbour?.querySelector<HTMLButtonElement>('button[aria-expanded]')
-      ?? (total.current > 1 ? refreshButton.current : null);
-    if (target) target.focus(); else fallbackFocus();
+    const active = document.activeElement;
+    const movedOn = active !== document.body && !rows[index]?.contains(active);
+    if (!movedOn) {
+      const neighbour = index === -1 ? rows[0] : (rows[index + 1] ?? rows[index - 1]);
+      const target = neighbour?.querySelector<HTMLButtonElement>('button[aria-expanded]')
+        ?? (total.current > 1 ? refreshButton.current : null);
+      if (target) target.focus(); else fallbackFocus();
+    }
     setNotice(message);
   };
   return <div data-testid="bridge-faults" ref={root} style={{ fontSize: 11, color: '#c8cee0', minWidth: 0 }}>
@@ -184,7 +190,7 @@ export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports
           </p>}
           {detail.refreshing && <p role="status">Refreshing stored evidence.</p>}
           {evidence && <Detail fault={evidence} />}
-          {evidence && <FaultActions fault={row} resolve={reports.resolve} onClosed={closed} />}
+          {evidence && <FaultActions fault={row} given={reports.orders.get(row.id)} resolve={reports.resolve} onClosed={closed} />}
         </div>}
       </article>;
     })}

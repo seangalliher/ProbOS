@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { BridgePanel } from '../../BridgePanel';
 import { useStore } from '../../../store/useStore';
-import type { FaultDetailPayload, FaultList, FaultSummary } from '../../../hooks/useFaultReports';
+import { useFaultReports, type FaultDetailPayload, type FaultList, type FaultResolutionOutcome, type FaultSummary } from '../../../hooks/useFaultReports';
 import fixture from '../../../../e2e/fixtures/ad1207-faults.json';
 
 // BF-1010 slice 2 (#1896): the Bridge closes a fault with a reason. The reads, the order and the focus are the actual
@@ -388,5 +388,107 @@ describe('BF-1010 slice 2: the Bridge closes a fault with a reason', () => {
     await waitFor(() => expect(afterPost(mock)).toContain(LIST_READ));
     expect(orderStatus().textContent).toBe('');
     expect(rowButton(1)).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  // The order in flight, held, for a row the Captain then collapses and reopens.
+  async function holdOrder(user: User, rows: FaultSummary[]) {
+    const gate = deferred<Response>();
+    const held: { id: string; init: RequestInit }[] = [];
+    const vessel: Vessel = { rows, post: (id, init) => { held.push({ id, init }); return gate.promise; } };
+    const mock = serve(vessel);
+    mount();
+    await openFault(user, 1);
+    await give(user, 'held order', DISMISS);
+    await waitFor(() => expect(screen.getByRole('button', { name: DISMISS })).toHaveAttribute('aria-busy', 'true'));
+    return { gate, held, vessel, mock };
+  }
+
+  // Kills R18, R19: a disclosure that closes and reopens in flight comes back pending with the reason sent, and sends no second order.
+  it('T13 a disclosure remount in flight keeps the order pending and sends no second order', async () => {
+    const user = userEvent.setup();
+    const { gate, held, vessel, mock } = await holdOrder(user, [row(1), row(2)]);
+    await user.click(rowButton(1));
+    expect(screen.queryByRole('button', { name: DISMISS })).toBeNull();
+    await openFault(user, 1);
+    const dismiss = screen.getByRole('button', { name: DISMISS });
+    expect(dismiss).toHaveAttribute('aria-busy', 'true');
+    expect(dismiss).toHaveAttribute('aria-disabled', 'true');
+    expect(dismiss).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: REPAIRED })).toHaveAttribute('aria-busy', 'true');
+    expect(reasonBox()).toHaveAttribute('readonly');
+    expect(reasonBox()).toHaveValue('held order');
+    await user.click(dismiss);
+    await user.click(screen.getByRole('button', { name: REPAIRED }));
+    expect(posts(mock)).toHaveLength(1);
+    gate.resolve(accepted(vessel, held[0].id, held[0].init));
+    await waitFor(() => expect(rowButton(2)).toHaveFocus());
+    await waitFor(() => expect(orderStatus()).toHaveTextContent('Fault dismissed: Behavior failure 1. Updating the list.'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Behavior failure 1' })).toBeNull());
+    expect(posts(mock)).toHaveLength(1);
+    expect(rowButton(2)).toHaveFocus();
+  });
+
+  // Kills R24, R25 (and R18, R19): a refusal that lands after the remount is shown in the reopened row, which is released for a retry.
+  it('T14 a refusal that lands after a remount shows in the reopened row', async () => {
+    const user = userEvent.setup();
+    const { gate, mock } = await holdOrder(user, [row(1)]);
+    await user.click(rowButton(1));
+    await openFault(user, 1);
+    gate.resolve(json({ detail: 'fault_resolution_not_written' }, 503));
+    await waitFor(() => expect(orderResult().textContent).toBe('The order was not written, so the fault is still open. Try again.'));
+    expect(screen.getByRole('button', { name: DISMISS })).not.toHaveAttribute('aria-busy');
+    expect(reasonBox()).not.toHaveAttribute('readonly');
+    expect(reasonBox()).toHaveValue('held order');
+    expect(rowButton(1)).toHaveFocus();
+    expect(posts(mock)).toHaveLength(1);
+  });
+
+  // Kills R21, R22, R20 (moved-on row) and R22 (lost row): the order's landing moves focus only from its own row or from nowhere.
+  it.each([
+    { name: 'the Captain moved to another fault' },
+    { name: 'focus was lost' },
+  ])('T15 the order lands after $name', async ({ name }) => {
+    const user = userEvent.setup();
+    const { gate, held, vessel } = await holdOrder(user, [row(1), row(2), row(3)]);
+    if (name === 'focus was lost') {
+      (document.activeElement as HTMLElement).blur();
+      expect(document.body).toHaveFocus();
+    } else {
+      await openFault(user, 3);
+      expect(screen.getByRole('button', { name: DISMISS })).not.toHaveAttribute('aria-busy');
+      await user.type(reasonBox(), 'next reason');
+      expect(reasonBox()).toHaveValue('next reason');
+    }
+    gate.resolve(accepted(vessel, held[0].id, held[0].init));
+    await waitFor(() => expect(orderStatus()).toHaveTextContent('Fault dismissed: Behavior failure 1. Updating the list.'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Behavior failure 1' })).toBeNull());
+    if (name === 'focus was lost') expect(rowButton(2)).toHaveFocus();
+    else expect(reasonBox()).toHaveFocus();
+  });
+
+  // Kills R17: the hook itself refuses a second order for a fault already in flight.
+  it('T16 the hook refuses a second order for a fault already in flight', async () => {
+    const gate = deferred<Response>();
+    const held: { id: string; init: RequestInit }[] = [];
+    const vessel: Vessel = { rows: [row(1)], post: (id, init) => { held.push({ id, init }); return gate.promise; } };
+    const mock = serve(vessel);
+    const { result } = renderHook(() => useFaultReports(true));
+    await waitFor(() => expect(result.current.resource.status).toBe('ready'));
+    const id = row(1).id;
+    let first!: Promise<FaultResolutionOutcome>;
+    let second!: Promise<FaultResolutionOutcome>;
+    act(() => {
+      first = result.current.resolve(id, 'dismissed', 'held order');
+      second = result.current.resolve(id, 'repaired', 'another reason');
+    });
+    expect(posts(mock)).toHaveLength(1);
+    expect(await second).toEqual({ kind: 'in_flight' });
+    expect(result.current.orders.get(id)).toEqual({ reason: 'held order', outcome: null });
+    gate.resolve(accepted(vessel, held[0].id, held[0].init));
+    let landed!: FaultResolutionOutcome;
+    await act(async () => { landed = await first; });
+    expect(landed).toEqual({ kind: 'resolved', status: 'dismissed' });
+    expect(result.current.orders.has(id)).toBe(false);
+    expect(posts(mock)).toHaveLength(1);
   });
 });

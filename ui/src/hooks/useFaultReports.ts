@@ -49,12 +49,17 @@ export interface FaultDetailPayload { fault: FaultDetail }
 export type FaultResolutionStatus = 'dismissed' | 'repaired';
 /** The route's reason limit (`routers/faults.py:87`). `maxLength` counts UTF-16 units, never fewer than code points, so it never admits more. */
 export const FAULT_REASON_MAX = 500;
-/** One order's result: moved; no longer open (404/409); a 200 whose body is not this order's; or refused (`status` null: no answer). */
+/** One order's result: moved; no longer open (404/409); a 200 whose body is not this order's; refused (`status` null: no answer);
+ * or `in_flight`: an order for this fault is already in flight, so none was sent. */
 export type FaultResolutionOutcome =
   | { kind: 'resolved'; status: FaultResolutionStatus }
   | { kind: 'not_open' }
   | { kind: 'unconfirmed' }
-  | { kind: 'refused'; status: number | null; code: string | null };
+  | { kind: 'refused'; status: number | null; code: string | null }
+  | { kind: 'in_flight' };
+/** BF-1010 round 1: a fault's order as the hook holds it, so it outlives the expanded row: the reason sent, and the
+ * outcome (`null` while in flight). Only an outcome that leaves the fault listed (refused, unconfirmed) is kept. */
+export interface FaultOrder { reason: string; outcome: FaultResolutionOutcome | null }
 
 export interface FaultReports {
   resource: ResourceState<FaultList>;
@@ -64,6 +69,7 @@ export interface FaultReports {
   detailPaused: boolean;
   refresh: () => void;
   resolve: (id: string, status: FaultResolutionStatus, reason: string) => Promise<FaultResolutionOutcome>;
+  orders: ReadonlyMap<string, FaultOrder>;
   select: (id: string) => void;
   previousPage: () => void;
   nextPage: () => void;
@@ -156,6 +162,8 @@ export function useFaultReports(open: boolean): FaultReports {
   const denied = useRef(false);
   const listController = useRef<AbortController | null>(null);
   const detailController = useRef<AbortController | null>(null);
+  const [orders, setOrders] = useState<ReadonlyMap<string, FaultOrder>>(() => new Map());
+  const inFlight = useRef(new Set<string>());
 
   const publishList = (next: ResourceState<FaultList>): void => {
     listState.current = next;
@@ -278,8 +286,9 @@ export function useFaultReports(open: boolean): FaultReports {
     setRevision(value => value + 1);
   };
   // BF-1010 (#1896): the Captain's order on one fault. A moved fault, or one the route says is no longer open, leaves
-  // the list at the re-read this starts; a refusal changed nothing, so it starts no read.
-  const resolve = async (id: string, status: FaultResolutionStatus, reason: string): Promise<FaultResolutionOutcome> => {
+  // the list at the re-read this starts; a refusal changed nothing, so it starts no read. It never rejects: the POST's
+  // rejection is caught here and `readJson` catches its own (`crewScopeFetch.ts:27-33`).
+  const send = async (id: string, status: FaultResolutionStatus, reason: string): Promise<FaultResolutionOutcome> => {
     let response: Response;
     try {
       response = await jsonPost(`${LIST}/${encodeURIComponent(id)}/resolution`, { status, reason });
@@ -294,6 +303,22 @@ export function useFaultReports(open: boolean): FaultReports {
     if (response.ok) { refresh(); return { kind: 'unconfirmed' }; }
     return { kind: 'refused', status: response.status, code };
   };
+  // BF-1010 round 1: one order per fault at a time. The set is the synchronous guard; `orders` renders it, so controls
+  // that unmount and remount in flight come back pending, with the reason sent and, once it lands, the result.
+  const resolve = async (id: string, status: FaultResolutionStatus, reason: string): Promise<FaultResolutionOutcome> => {
+    if (inFlight.current.has(id)) return { kind: 'in_flight' };
+    inFlight.current.add(id);
+    setOrders(previous => new Map(previous).set(id, { reason, outcome: null }));
+    const outcome = await send(id, status, reason);
+    inFlight.current.delete(id);
+    const kept = outcome.kind === 'refused' || outcome.kind === 'unconfirmed' ? outcome : null;
+    setOrders(previous => {
+      const next = new Map(previous);
+      if (kept) next.set(id, { reason, outcome: kept }); else next.delete(id);
+      return next;
+    });
+    return outcome;
+  };
   const page = (next: number): void => {
     if (!open || authPaused || !current(listState.current)) return;
     listController.current?.abort();
@@ -301,7 +326,7 @@ export function useFaultReports(open: boolean): FaultReports {
     setOffset(next);
   };
   return {
-    resource, detail, selectedId, paused, detailPaused, refresh, resolve,
+    resource, detail, selectedId, paused, detailPaused, refresh, resolve, orders,
     select: (id): void => {
       if (!open || denied.current || !listState.current.data?.faults.some(row => row.id === id)) return;
       const next = selection.current === id ? null : id;
