@@ -430,7 +430,7 @@ REPLACE:
       }
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
 ```
-SEARCH `  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, threadId, speechOwner]);` and REPLACE with `  }, [agentId, micMode, meetingActive, callAudioEnabled, callPlaysElsewhere, voiceProfile, ttsKey, threadId, speechOwner]);`.
+SEARCH `  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, threadId, speechOwner]);` and REPLACE with `  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner]);` (the new dep goes after `ttsKey`: the `voicewave :72-74` pin needs `agentId` to `ttsKey` together and in order; amendment A1, 2026-12-15, after the Builder's M1 run).
 
 **E8, the notice, after the call bar (`:2451-2459`).** SEARCH:
 ```tsx
@@ -628,6 +628,7 @@ export function fakeLockManager(): FakeLocks {
 **Existing tests and pins: unchanged, with the reasons.**
 - Every existing ProfileChatTab test runs without `navigator.locks`, so the role is `unsupported`: E3, E6 and E7 return as today, and E8 renders nothing.
 - `voicewave.test.tsx:40` and `:45` still match: `if (meetingActive)` and then `if (!callAudioEnabled)` are kept.
+- `voicewave.test.tsx:72-74` (the deps regex, open after `ttsKey`): E7 adds `callPlaysElsewhere` after `ttsKey`, so `agentId` to `ttsKey` stay together and in order (amendment A1).
 - `voicewave :81` and `threadTranscript :541` (emoji): there are no emoji in W1 to W3.
 - `audioControl.test.tsx:1063`: no `callMicEnabled` token. The new flag is `callPlaysElsewhere`.
 - `audioControl :426/:439/:453`: there is still exactly one `output-audio-toggle`.
@@ -931,7 +932,7 @@ grep conversationController.ts -> 247 armConversationMode; 491 disarmConversatio
 Read Button.tsx:44-48 (pending prop), 66-84 (no disabled when pending; aria-disabled/aria-busy)
 grep desktop/src/main -> index.ts:376-386 BrowserWindow webPreferences (no partition); runtimeConfig.ts:23 DEFAULT_RUNTIME_URL http://127.0.0.1:18900
 grep api.py -> 461 app.mount("/", CacheAwareStaticFiles(directory=str(_ui_dist), html=True))
-grep pins -> voicewave:21,40,45,81; audioControl:1063 callMicEnabled, 426/439/453; ad1062:185,191,199,210-211; threadTranscript:541,596-605
+grep pins -> voicewave:21,40,45,72-74,81; audioControl:1063 callMicEnabled, 426/439/453; ad1062:185,191,199,210-211; threadTranscript:541,596-605
 grep _helpers.ts -> 159 installIssue1369Isolation(context,...); 194 deny list; 211-215 speak; 216 play denied; 232 media bypass; 276 deniedHttp; 279-303 /ws/events + onEventSocket
 grep playwright.*.config.ts _PORT defaults -> 5189..5227 (5229 free); playwright.config.ts:14 baseURL http://localhost:5173
 grep 'chat_thread_message_appended' -> useStore.ts:3569-3570; bf720LiveDropInstrumentation.test.ts:42
