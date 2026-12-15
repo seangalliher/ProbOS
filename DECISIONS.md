@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1010 slice 2 -- the Bridge closes a fault with a required reason and no confirm step; focus moves to the next fault (2026-12-15, #1896)
+- **The rule.** Once its evidence is loaded, the expanded fault offers "Dismiss: not a fault" and "Mark repaired" under a required reason (1 to 500 characters, trimmed), posted with the page's crew-scope token as a bearer header. The fault list and detail reads carry the same token. After the order lands, or the route says the fault is no longer open, focus moves to the next fault, else the previous, else Refresh fault reports while faults remain on other pages, else the Bridge heading. A refusal leaves focus on the pressed button and shows the route's reason.
+- **Why.** The order deletes nothing: the record and evidence stay, the route audits it, and a recurrence opens a new fault. So the typed reason is the deliberate step, and a confirm would add a focus move that protects nothing. Without the token on the reads, the list the Captain acts from is refused as soon as he configures the token the order requires.
+- **Rejected.** A ConfirmStrip (it exists for destructive deletes); a token field in the HXI (a credential-storage change, the Captain's); removing the row before the re-read (it breaks the list's count check); widening `requestResource`'s `fetchImpl` type (a shared signature for one caller).
+
 ### BF-1068 -- the Service Record's cognitive skills list is named as the list on record (2026-12-14, #2159)
 
 - **The rule.** The heading reads `COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER (n)` and the empty line reads `None on record for this crew member.`; the count and "Not reported." are unchanged.

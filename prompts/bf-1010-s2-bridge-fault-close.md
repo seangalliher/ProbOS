@@ -503,3 +503,45 @@ FOUND: no matches            HOLDS: yes
 1. `git log -1 --format=%H origin/main`, then the §11 BF-1068 check.
 2. Re-grep each anchor in §3 (`controller.signal,` at `:187` and `:231`, `<BridgeFaults reports={faultReports} />`, `headingRef`) and each §6 `old` after the build.
 3. Check port 5227 is free before M2.
+
+## Build notes
+
+**Built 2026-12-15 (UTC) by Builders on `claude-sonnet-5.5`, from `origin/main` `60b7e2c6e` (BF-1068, merged as #2163).** Commits on the branch: this prompt `2846ac2a5`, M1 `8f1ede133`, M2 `f8656fae7` (tree `8a77d541727fd6ccba1789422d60a0f3cbc01e4d`) and the documents commit. The readings the Builders took where this prompt is silent are in the M1 and M2 commit bodies (`git show -s 8f1ede133 f8656fae7`). Leftovers (AD-1359): none; every import M1 added has a use in its file, and the nine lines it removed were replaced in place.
+
+**M1 (§3, §4).** `tsc -b` exit 0; the §8 command 2 Vitest set 17 files, 317 tests passed (baseline 16 files, 296: the 12 named cases are 21 runtime tests). Pin P1: the live crossing in `BridgeFaults.test.tsx` now presses Dismiss against the real route, which refuses with 403 `fault_resolution_requires_crew_scope_token` with the store snapshot unchanged, and the POST count is 3. Criterion 1 holds on `f8656fae7`: `grep -c -F "tokenFetch,"` prints 2 in the hook, and `<textarea` and `<button` print 0 in `BridgeFaults.tsx` (case-sensitive: `<Textarea` and `<Button` are the shared components).
+
+**Departure: the `row(n)` helper (§4).** The prompt's formula builds an id and a signature that fail `validSummary` for n >= 10, and T4 uses 51 rows. The test slices the id to its last 12 characters and the signature to its last 64; for n < 10 the result is identical, so T2's literal URL stands.
+
+**M2, the measurement (§7).** Chromium 148.0.7778.96, project w1440, port 5227. The Builder ran the spec twice in a row (12.3 s each, green), and the orchestrator once on the frozen files (12.7 s, green). A hold sample is `document.activeElement` after a double animation frame.
+
+| Case | Hold samples | Landing and final focus | Resolution POSTs | During the hold: `disabled` / `aria-disabled` / `aria-busy` | focusout |
+|---|---|---|---|---|---|
+| B1 | 3 over about 390 ms, all `Dismiss: not a fault` | `Behavior failure 3`; 2 articles remain, unchanged | 1, body `{status, reason}` | false / true / true | 1, in the release phase |
+| B2 | 3 over about 360 ms, all `Mark repaired` | `Bridge`; the Faults section is gone, unchanged | 1, body `{status, reason}` | false / true / true | 1, in the release phase |
+
+No production repair was needed: the §2 focus order holds in Chromium as written. The Builder's negative controls (spec only, reverted by hash): a blur during B1's hold, and a mismatched answer id in B2, each fail their hard samples. `ad1207`, the other spec that answers the fault list: 4 passed. `ad1202` could not run in this work tree (every test fails at app boot on a denied `/@fs/` read, because `ui/node_modules` is a junction into another work tree). In the Playwright lab (a real `node_modules`, with `src` and `e2e` synced from an export of `f8656fae7`) it ran: `ad1202` 40 passed in 1.3 min, `ad1207` 4 passed, and the new spec passed there too.
+
+**Recorded, not done: F1 and its sibling (§12).** M2's negative control shows that an accepted order whose answer is not this order's (`unconfirmed`, `BridgeFaults.tsx:104`) refreshes the list without moving focus, so the poll that removes the row drops focus to `body`. That is F1's family (a removal of the focused row by anything other than the order the Bridge moved focus for). The orchestrator files both after the merge.
+
+**The campaign of record (§6).** Base: the M2 commit `f8656fae7`, tree `8a77d541727fd6ccba1789422d60a0f3cbc01e4d`; `useFaultReports.ts` sha256 `8a954d424f339cc7945378128663949923cf33bc431b0deacbf0c4abfd44f648`; `BridgeFaults.tsx` sha256 `669151784197e1d660d87cfcfb4f34d49bfec56da852b435473e6f6cecc1d559` (the campaign export's copies of all five M1 files were compared with the worktree's after the run: equal). Run on 2026-12-15 (UTC) in an export of that commit (`ui`, `src` and the whole `tests/`, because the live crossing in `BridgeFaults.test.tsx` starts the repo's Python test bridge and imports `tests.test_ad1207_fault_visibility` and `tests.test_ad1205_fault_paths`; `node_modules` by junction). The harness refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, and it restores the file and compares it by hash after every row (0 restore failures in 16 row runs). It ran in two passes: R1 to R13 (13:45Z to 13:56Z), then R14 to R16 (13:57Z to 14:00Z), because the first pass stopped printing R14's failing list (the live crossing's title contains `→`, which the Windows console code page cannot encode); the export was restored and verified by hash between them, and the second pass ran with `PYTHONIOENCODING=utf-8`. Baselines: B1010A `Tests  317 passed (317)` in both passes.
+
+| Row | Result | Named case among the failures |
+|---|---|---|
+| R1 | KILLED | T1: 1 failed, 316 passed |
+| R2 | KILLED | T1: 1 failed, 316 passed |
+| R3 | KILLED | T12: 1 failed, 316 passed |
+| R4 | KILLED | T2 among 5 failed (also T3, T4, T5, T7) |
+| R5 | KILLED | T2 among 3 failed (also T9 twice) |
+| R6 | KILLED | T5: 1 failed, 316 passed |
+| R7 | KILLED | T3: 1 failed, 316 passed |
+| R8 | KILLED | T4: 1 failed, 316 passed |
+| R9 | KILLED | T6: 1 failed, 316 passed |
+| R10 | KILLED | T2 among 2 failed (also T6) |
+| R11 | KILLED | T7: 1 failed, 316 passed |
+| R12 | KILLED | T7: 1 failed, 316 passed |
+| R13 | KILLED | T11: 1 failed, 316 passed |
+| R14 | KILLED | T8's `'403 token required'` row among 2 failed (also the live crossing, pin P1) |
+| R15 | KILLED | T3: 1 failed, 316 passed |
+| R16 | KILLED | T9, both the `'404 fault_not_found'` and the `'409 fault_not_open'` rows: 2 failed, 315 passed |
+
+No row survived. Criterion 5 holds: 16 of 16 rows killed by their named case.
