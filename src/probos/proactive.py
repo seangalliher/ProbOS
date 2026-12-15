@@ -32,6 +32,7 @@ from probos.config import format_trust
 from probos.admission.seam import shadow_at  # AD-1346 M3c
 from probos.agent_stop import SEAM_PROACTIVE, active_stop
 from probos.crew_profile import Rank
+from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12): the one CHALLENGE tag grammar
 from probos.crew_utils import is_crew_agent
 from probos.cycle_trace import cycle_scope, result_cycle_id  # AD-1360 (#1828)
 from probos.cognitive.cognitive_agent import CognitiveAgent
@@ -47,6 +48,7 @@ from probos.cognitive.action_billets import withdrawal_reason  # BF-976
 from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_block  # BF-934
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
+from probos.cognitive.skill_catalog import read_skill_standing  # BF-1076 (#2143 J7)
 from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#1904)
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
@@ -2894,6 +2896,8 @@ class ProactiveCognitiveLoop:
             # BF-950 Amendment 1: bound before the listing, so the read-back below
             # still runs when the index or repetition enrichment raises.
             entries: list[dict] = []
+            reader_dept = read_skill_standing(  # BF-1076 (#2143 J7): the ontology's department, read once; "" if none
+                ontology=getattr(rt, "ontology", None), trust_network=None, agent_type=agent.agent_type, agent_id=agent.id)[0] or ""
             try:
                 if hasattr(rt, '_records_store') and rt._records_store:
                     entries = await rt._records_store.list_entries(
@@ -2948,7 +2952,7 @@ class ProactiveCognitiveLoop:
                                 entry_data = await rt._records_store.read_entry(
                                     e["path"],
                                     reader_id=callsign,
-                                    reader_department=getattr(agent, 'department', ''),
+                                    reader_department=reader_dept,
                                 )
                                 if entry_data and entry_data.get("content"):
                                     preview = entry_data["content"][:150].replace("\n", " ").strip()
@@ -3001,13 +3005,12 @@ class ProactiveCognitiveLoop:
             # failure on one entry no longer skips the read-back. It still runs only
             # when the listing above returned entries.
             try:
-                dept = getattr(agent, 'department', '')
-                if dept and entries:
+                if reader_dept and entries:
                     search_results = await rt._records_store.search(
-                        dept,
+                        reader_dept,
                         scope="ship",
                         reader_id=callsign,
-                        reader_department=dept,
+                        reader_department=reader_dept,
                         directory=f"notebooks/{callsign}",
                     )
                     if search_results:
@@ -3033,7 +3036,7 @@ class ProactiveCognitiveLoop:
                         entry = await rt._records_store.read_entry(
                             f"notebooks/{callsign}/{topic_slug}.md",
                             reader_id=callsign,
-                            reader_department=getattr(agent, 'department', ''),
+                            reader_department=reader_dept,
                         )
                         if entry:
                             body = entry.get("content", "")
@@ -3748,7 +3751,7 @@ class ProactiveCognitiveLoop:
                 callsign = rt.callsign_registry.get_callsign(agent.agent_type)
 
             # AD-526a: [CHALLENGE @callsign game_type] — challenge another crew member to a game
-            challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+            challenge_pattern = CHALLENGE_TAG_PATTERN  # BF-1073: a multi-word or apostrophe name too
             for match in re.finditer(challenge_pattern, text):
                 target_callsign = match.group(1)
                 game_type = match.group(2)
@@ -4357,7 +4360,7 @@ class ProactiveCognitiveLoop:
         reply_body = re.sub(r'\][`*]{1,3}', ']', reply_body)
 
         # --- CHALLENGE ---
-        challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        challenge_pattern = CHALLENGE_TAG_PATTERN  # BF-1073: a multi-word or apostrophe name too
         for match in re.finditer(challenge_pattern, reply_body):
             target_callsign = match.group(1)
             game_type = match.group(2)

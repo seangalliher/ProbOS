@@ -1343,6 +1343,17 @@ describe('useStore work-item wiring (issue #1375)', () => {
     expect(useStore.getState().workBookings).toEqual([booking]);
   });
 
+  // BF-1077 (#2143 B1): a booking start sends work_item_updated with the started booking; the same case replaces it.
+  it('replaces the booking carried by work_item_updated', async () => {
+    answer(() => reply(503, {}));
+    const scheduled = { id: 'b-1', resource_id: 'worker-a', work_item_id: 'x', status: 'scheduled' } as unknown as BookingView;
+    const active = { id: 'b-1', resource_id: 'worker-a', work_item_id: 'x', status: 'active' } as unknown as BookingView;
+    useStore.setState({ workBookings: [scheduled] });
+    useStore.getState().handleEvent(frame('work_item_updated', { work_item: wire('x', 'in_progress'), booking: active }, 1));
+    await workItemReconciler.whenIdle();
+    expect(useStore.getState().workBookings).toEqual([active]);
+  });
+
   it('removes a deleted item only after its by-ID read returns 404', async () => {
     const urls = answer(() => reply(404, { detail: 'Work item not found' }));
     await populated();

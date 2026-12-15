@@ -12,7 +12,6 @@ import aiosqlite
 from probos.admission.seam import check_at
 from probos.admission.taxonomy import EFFECT_STORE_WRITE
 from probos.config import format_trust
-from probos.events import EventType
 from probos.protocols import ConnectionFactory, DatabaseConnection, EventEmitterMixin
 from probos.visiting_officers import (
     CAP_DM_RECEIVE,

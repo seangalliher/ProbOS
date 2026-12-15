@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
+from probos.callsign_grammar import CHALLENGE_TAG_PATTERN
+
 if TYPE_CHECKING:
     from probos.runtime import RuntimeOS
 
@@ -33,9 +35,8 @@ logger = logging.getLogger(__name__)
 _MARKDOWN_OPEN_RE = re.compile(r"[`*]{1,3}\[")
 _MARKDOWN_CLOSE_RE = re.compile(r"\][`*]{1,3}")
 
-# BF-119: well-formed challenge tag.
-_CHALLENGE_RE = re.compile(r"\[CHALLENGE\s+@(\w+)\s+(\w+)\]")
-_CHALLENGE_STRIP_RE = re.compile(r"\[CHALLENGE\s+@\w+\s+\w+\]")
+# BF-119: well-formed challenge tag. BF-1073 (#2143 F12): read and stripped by ``CHALLENGE_TAG_PATTERN``, the one tag
+# grammar, which reads a multi-word or apostrophe callsign.
 
 # AD-572: well-formed move tag.
 _MOVE_RE = re.compile(r"\[MOVE\s+(\S+)\]")
@@ -225,7 +226,7 @@ class DmSanityGate:
         """
         if not text:
             return None
-        m = _CHALLENGE_RE.search(text)
+        m = CHALLENGE_TAG_PATTERN.search(text)
         if not m:
             return None
         return m.group(1), m.group(2)
@@ -238,7 +239,7 @@ class DmSanityGate:
         """
         if not text:
             return text
-        return _CHALLENGE_STRIP_RE.sub("", text).strip()
+        return CHALLENGE_TAG_PATTERN.sub("", text).strip()
 
     def extract_move(self, text: str) -> str | None:
         """AD-572: extract the move position from a `[MOVE pos]` tag.

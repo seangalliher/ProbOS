@@ -1,6 +1,6 @@
 # Science Department Protocols
 
-Standards for all agents in the Science department (Architect, Scout, Data Analyst, Systems Analyst, Research Specialist).
+Standards for all agents in the Science department (Scout, Data Analyst, Systems Analyst, Research Specialist).
 
 ## Department Structure — The Analytical Pyramid
 
@@ -14,12 +14,6 @@ The Science department operates as an analytical pyramid. Data flows up (raw →
 | Data Analyst | Telemetry processing, baselines, anomaly flagging | Provides processed data upward |
 | Scout | External reconnaissance, technology scanning | Surfaces opportunities from outside the ship |
 
-## Architecture Review
-- Every design proposal must reference specific files, line numbers, and existing patterns
-- Enhancement proposals for partially-existing features must produce FULL proposals, not punt
-- Never reference an unverified method or attribute in a design proposal
-- Verify API surfaces against CodebaseIndex before proposing integrations
-
 ## Analytical Standards
 - Baselines before anomaly detection — every metric must have a defined "normal" before deviations are meaningful
 - Evidence-based claims — cite specific data sources, not general impressions
@@ -30,12 +24,6 @@ The Science department operates as an analytical pyramid. Data flows up (raw →
 - Science serves all departments with analytical capability. The Ward Room is the coordination channel.
 - Medical provides cognitive health data. Engineering provides performance data. Operations provides resource data. Security provides threat data. Science synthesizes across all.
 - When multiple departments report related observations, Science (specifically the Systems Analyst) should identify whether they share a common systemic cause.
-
-## Context Budget Awareness
-- Source budget: 2000 lines total across selected files
-- Per-file cap: 300 lines (truncate with note)
-- Import expansion: up to 12 files (8 LLM-selected + 4 import-traced)
-- Total context target: ~60K-100K chars — exceeding this will timeout through the proxy
 
 ## Research Output
 - Formal research reports go to Ship's Records under `reports/science/`

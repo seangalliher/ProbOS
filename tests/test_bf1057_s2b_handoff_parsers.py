@@ -312,8 +312,9 @@ async def test_a_captains_vocative_to_a_whole_name_is_a_directed_turn(tmp_path: 
 # A room of five under the tracked facilitation values. config/system.yaml sets
 # scale_aware_facilitation_enabled: true and facilitation_gate_threshold: 5, so a room of five or more stays
 # gated by max_speakers_per_turn: 1 (AD-956). A room of 2-4 is advisory there: every member may answer in
-# round 0, and the next round, which excludes the last round's speakers, has no one left for a hand-off.
-# That is pre-existing and not pinned here (contract section 15, F4).
+# round 0. The next round excludes the last round's speakers except a member a reply of that round addressed
+# (BF-1079, #2143 F1); a member who declined stays eligible. tests/test_bf1079_same_round_addressee.py pins
+# both, in rooms of four and of five.
 _GATED_ROOM = {**_ROOM, "troi1": "counselor"}
 
 

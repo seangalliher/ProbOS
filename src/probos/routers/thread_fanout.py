@@ -247,7 +247,8 @@ def _assemble_speaker_signals(
         try:
             known_callsigns = tuple(runtime.callsign_registry.all_callsigns().values())
         except Exception:
-            logger.debug("BF-1057: callsign vocabulary unavailable; reading @word mentions", exc_info=True)
+            # BF-1074 (#2143 F2): WARNING, because without the vocabulary a multi-word name is not hard-included.
+            logger.warning("BF-1057: callsign vocabulary unavailable; reading @word mentions", exc_info=True)
     mention_callsigns: set[str] = set()
     try:
         leading, _ = extract_all_leading_callsign_mentions(captain_body or "", known_callsigns=known_callsigns)
@@ -255,7 +256,8 @@ def _assemble_speaker_signals(
         for m in find_mentions(captain_body or "", known_callsigns):
             mention_callsigns.add(m.lower())
     except Exception:
-        logger.debug("AD-915: mention parse failed", exc_info=True)
+        # BF-1074 (#2143 F2): WARNING, because the names this scan reads drop out of the hard-include set.
+        logger.warning("AD-915: mention parse failed", exc_info=True)
     # turns_since_last_spoke from prior (oldest->newest). Default large = quiet.
     last_idx: dict[str, int] = {}
     for i, m in enumerate(prior):
@@ -1690,9 +1692,13 @@ async def group_chat_fanout(
     all_replies.extend(round0)
 
     # AD-935: bounded synchronous agent-to-agent cascade. Each extra round fans
-    # the PREVIOUS round's new agent messages to the OTHER crew (excluding that
-    # round's speakers — an agent never reacts to its own message), gated by the
-    # AD-915 convergence gate, [NO_RESPONSE] declines, and the round cap. The
+    # the PREVIOUS round's new agent messages to the crew. Discussion mode
+    # excludes that round's speakers except (BF-1079, #2143 F1) each participant
+    # a reply of that round addressed: it has not read the hand-off, so it
+    # answers it and sees its own reply of that round in the same trigger.
+    # Broadcast mode excludes every member who has spoken (AD-963a). Rounds are
+    # gated by the AD-915 convergence gate, [NO_RESPONSE] declines, and the
+    # round cap. The
     # cap is the hard backstop; the convergence gate is the semantic terminator
     # (it returns an empty speaking_order once the exchange converges). Default
     # OFF -> the loop is skipped -> round 0 is byte-identical to AD-914.
@@ -1710,8 +1716,11 @@ async def group_chat_fanout(
         # tell a REAL directed address (to a participant who can answer) from a
         # false vocative opener ("Agreed," / "Well,") that extract_directed_callsign
         # also matches. Built once; Tier-2 empty => no extension ever fires.
+        # BF-1079 (#2143 F1): the same-round exemption below reads it too, so it is built whenever next-speaker
+        # selection is on (max_address_extensions: 0 included). Read here, after round 0, not taken from the roster
+        # read before it: round 0 awaits, and a callsign can change meanwhile (onboarding's naming ceremony).
         _callsign_to_agent: dict[str, str] = {}
-        if max_addr_ext > 0:
+        if next_speaker_sel:
             for _aid, _cs in _resolve_callsigns(runtime, agent_ids).items():
                 if _cs:
                     _callsign_to_agent[_cs.lower()] = _aid
@@ -1762,11 +1771,22 @@ async def group_chat_fanout(
                     cs = extract_handoff_callsign(r.get("text") or "", known_callsigns=_roster_callsigns.values())
                     if cs and cs != (r.get("callsign") or "").lower():
                         addressed.add(cs)
+            # AD-963a: exclude EVERY prior speaker in broadcast (round-robin, once
+            # each); discussion excludes only the last round's speakers.
+            # BF-1079 (#2143 F1): less every participant a reply of that round addressed. A round's replies are
+            # dispatched in parallel, so a speaker addressed in its own round has not read the hand-off, and
+            # AD-951's rule 1a gives it the next turn. The pool holds each member once, so an addressed member
+            # answers once however many replies address it. Broadcast mode keeps every member once.
+            if broadcast_mode:
+                _exclude = broadcast_spoke
+            else:
+                _exclude = spoke_ids - {_callsign_to_agent[cs] for cs in addressed if cs in _callsign_to_agent}
             # AD-961: budget gate. Within the normal cap, always continue (AD-935
             # byte-identical). PAST the cap, continue ONLY for an address to a
-            # REAL participant who hasn't just spoken (a peer who can take the
-            # turn) — never a false vocative opener — and only while extension
-            # budget remains. Each such round consumes one extension.
+            # REAL participant (a peer who can take the turn: BF-1079 keeps every
+            # addressed participant out of ``_exclude``) — never a false vocative
+            # opener — and only while extension budget remains. Each such round
+            # consumes one extension.
             # AD-963a: broadcast mode round-robins every crew participant once,
             # bounded by the participant count (naturally finite) — it bypasses
             # the discussion cap + the AD-961 address-extension budget. Discussion
@@ -1775,20 +1795,13 @@ async def group_chat_fanout(
                 if len(broadcast_spoke) >= len(agent_ids):
                     break  # every crew participant has spoken once
             elif rounds_done >= max_rounds:
-                _answerable = any(
-                    _callsign_to_agent.get(cs) is not None
-                    and _callsign_to_agent.get(cs) not in spoke_ids
-                    for cs in addressed
-                )
+                _answerable = any(cs in _callsign_to_agent for cs in addressed)
                 if not (_answerable and addr_ext_used < max_addr_ext):
                     break
                 addr_ext_used += 1
             trigger = "\n".join(
                 f"{r['callsign'] or r['agent_id']}: {r['text']}" for r in last
             )
-            # AD-963a: exclude EVERY prior speaker in broadcast (round-robin, once
-            # each); discussion excludes only the last round's speakers.
-            _exclude = broadcast_spoke if broadcast_mode else spoke_ids
             try:
                 nxt = await _fan_one_round(
                     runtime, store, thread_id,

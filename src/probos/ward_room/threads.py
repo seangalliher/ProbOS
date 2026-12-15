@@ -8,7 +8,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Callable, Awaitable
+from typing import Any, Callable
 
 from probos.cognitive.similarity import jaccard_similarity, text_to_words
 from probos.cycle_trace import current_cycle_id  # AD-1360 (#1828)

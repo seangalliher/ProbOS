@@ -531,12 +531,12 @@ class WardRoomRouter:
         if not target_agent_ids:
             return
 
-        # AD-424: Apply responder cap for DISCUSS threads
+        # AD-424: the responder cap of a DISCUSS thread. BF-1072 (#2143 C2): _route_to_agents counts it on the
+        # notices that pass its filters, so a filtered target leaves no slot empty.
         thread_max_responders = data.get("max_responders", 0)
         if thread_detail and "thread" in thread_detail:
             thread_max_responders = thread_detail["thread"].get("max_responders", 0)
-        if thread_mode == "discuss" and thread_max_responders > 0:
-            target_agent_ids = target_agent_ids[:thread_max_responders]
+        responder_cap = thread_max_responders if thread_mode == "discuss" and thread_max_responders > 0 else 0
 
         # AD-623: DM convergence gate — thread-level check (before per-agent loop)
         if channel and channel.channel_type == "dm" and thread_id:
@@ -647,6 +647,7 @@ class WardRoomRouter:
                 mentioned_agent_ids, channel, thread_id, channel_id,
                 event_type, title, author_id, data, thread_context,
                 cooldown, current_round, round_participants, thread_detail,
+                responder_cap=responder_cap,
             )
         finally:
             # BF-188: Signal Captain delivery complete (even on error)
@@ -659,11 +660,15 @@ class WardRoomRouter:
         mentioned_agent_ids, channel, thread_id, channel_id,
         event_type, title, author_id, data, thread_context,
         cooldown, current_round, round_participants, thread_detail=None,
+        *, responder_cap: int = 0,
     ):
         """Route intents to target agents — extracted for BF-188 try/finally.
 
         BF-193: Three-phase structure — pre-filter, dispatch, process.
         Captain messages dispatch concurrently; non-Captain sequential.
+
+        BF-1072 (#2143 C2): a ``responder_cap`` above 0 (AD-424's cap of a discuss thread) ends Phase 1 once that many
+        notices have passed the filters; the targets after that point are not visited. 0 is no cap.
         """
         from probos.types import IntentMessage
         now = time.time()
@@ -770,6 +775,9 @@ class WardRoomRouter:
                 ttl_seconds=120.0 if is_captain else 30.0,
             )
             eligible.append((agent_id, intent))
+            # BF-1072 (#2143 C2): the cap counts these notices, so a target the filters above skip takes no slot.
+            if responder_cap > 0 and len(eligible) >= responder_cap:
+                break
 
         if not eligible:
             return
@@ -870,7 +878,7 @@ class WardRoomRouter:
             return text
 
         # --- CHALLENGE ---
-        challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        from probos.callsign_grammar import CHALLENGE_TAG_PATTERN as challenge_pattern  # BF-1073 (#2143 F12)
         for match in re.finditer(challenge_pattern, text):
             target_callsign = match.group(1)
             game_type = match.group(2)
@@ -979,7 +987,9 @@ class WardRoomRouter:
         if mentions:
             for callsign in mentions:
                 resolved = self._callsign_registry.resolve(callsign)
-                if resolved and resolved["agent_id"] and resolved["agent_id"] != author_id:
+                # BF-1072 (#2143 C3): one target per agent, however often or in whatever case it is named.
+                if (resolved and resolved["agent_id"] and resolved["agent_id"] != author_id
+                        and resolved["agent_id"] not in target_ids):
                     target_ids.append(resolved["agent_id"])
 
         # BF-016a: If Captain @mentions specific agents, only target those.
@@ -1067,7 +1077,9 @@ class WardRoomRouter:
         if mentions:
             for callsign in mentions:
                 resolved = self._callsign_registry.resolve(callsign)
-                if resolved and resolved["agent_id"] and resolved["agent_id"] != author_id:
+                # BF-1072 (#2143 C3): one target per agent, however often or in whatever case it is named.
+                if (resolved and resolved["agent_id"] and resolved["agent_id"] != author_id
+                        and resolved["agent_id"] not in target_ids):
                     target_ids.append(resolved["agent_id"])
 
         # 2. DM channel: notify the other participant

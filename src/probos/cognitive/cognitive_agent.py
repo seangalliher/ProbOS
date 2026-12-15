@@ -124,6 +124,34 @@ def _attach_run_provenance(decision: dict, observation: dict) -> None:
         decision["_dm_tool_invocations"] = invocations
 
 
+#: BF-1078 (#2143): the observation key holding the pair AD-696's Oracle lookup wrote:
+#: (its own text, the ``_oracle_context`` value it replaced, or None).
+_ORACLE_LOOKUP_WRITE_KEY = "_oracle_lookup_write"
+
+
+def _restore_oracle_context_before_lookup(observation: dict) -> None:
+    """BF-1078 (#2143): hand back the Oracle context an observation held before an earlier lookup.
+
+    AD-696's lookup writes ``_oracle_context`` only when it succeeds, over whatever the
+    recall preload left there, and keeps the pair under ``_ORACLE_LOOKUP_WRITE_KEY``. A
+    later run of the same observation calls this before anything reads the key: while it
+    still holds the lookup's own text (the same object), the replaced value comes back,
+    or the key goes when there was none, so a refused lookup (a rank that fell, a
+    clearance revoked) never passes on an earlier answer. A context written since (a
+    fresh recall preload) is another object and is kept.
+    """
+    written = observation.pop(_ORACLE_LOOKUP_WRITE_KEY, None)
+    if written is None:
+        return
+    lookup_text, replaced = written
+    if observation.get("_oracle_context") is not lookup_text:
+        return
+    if replaced is None:
+        observation.pop("_oracle_context", None)
+    else:
+        observation["_oracle_context"] = replaced
+
+
 def _accumulate_pass_failures(observation: dict, outcome: Any) -> None:
     """AD-1248: fold one agentic pass's tool failures into the turn's running set.
 
@@ -1174,6 +1202,30 @@ def _proactive_llm_status(observation: Mapping[str, Any] | None) -> str:
         return "operational"
     status = infrastructure.get("llm_status")
     return status if isinstance(status, str) else "operational"
+
+
+async def _start_pushed_booking(store: Any, booking_id: Any, agent_id: str) -> bool:
+    """BF-1077 (#2143 B1): admit a Captain's push by starting its own booking, before the run.
+
+    The push names the booking it made. Starting it is one compare-and-set in the store's booking transaction: the
+    booking still scheduled and this agent's, its item still ``scheduled`` and assigned to this agent. Anything else
+    (unassigned, reassigned, parked, already started, ended) is refused and nothing is written. A missing store or
+    booking id, or a start that raises, refuses too: running the work twice is the worse failure, and the booking
+    stays visible on the board.
+    """
+    if store is None or type(booking_id) is not str or not booking_id:
+        return False
+    try:
+        started = await store.start_booking(
+            booking_id, expected_status="scheduled", expected_assigned_to=agent_id,
+        )
+    except Exception:
+        logger.warning(
+            "BF-1077: booking %s could not be started for %s; the push is not run", booking_id, agent_id,
+            exc_info=True,
+        )
+        return False
+    return started is not None
 
 
 class CognitiveAgent(BaseAgent):
@@ -2324,6 +2376,23 @@ class CognitiveAgent(BaseAgent):
         """
         params = intent.params or {}
         work_item_id = params.get("work_item_id", "")
+        # BF-1077 (#2143 B1): a Captain's push runs only if starting its own booking now succeeds; that start is its
+        # claim. The Dispatcher writes ``_source_type`` after the payload (activation/dispatcher.py), so a payload
+        # cannot set it. Every other delivery is handled as before.
+        pushed = params.get("_source_type") == "workforce"
+        if pushed and not await _start_pushed_booking(
+            getattr(self._runtime, "work_item_store", None) if self._runtime else None,
+            params.get("booking_id"), self.id,
+        ):
+            logger.info(
+                "BF-1077: a pushed delivery of work_item %s to %s is not run: its booking %s is no longer scheduled "
+                "for this agent with the item scheduled and assigned to it; the item and its bookings stay as they are",
+                work_item_id, self.id, params.get("booking_id"),
+            )
+            return IntentResult(
+                intent_id=intent.id, agent_id=self.id, success=False,
+                error="work_item_delivery_stale", confidence=self.confidence,
+            )
         title = (params.get("title") or "").strip()
         description = (params.get("description") or "").strip()
 
@@ -2476,7 +2545,8 @@ class CognitiveAgent(BaseAgent):
             current = None
             try:
                 current = await store.get_work_item(work_item_id)
-                if current is not None and not current.assigned_to:
+                # BF-1077: a push was claimed by its booking start; an unassign made during its run is not undone.
+                if current is not None and not current.assigned_to and not pushed:
                     await store.update_work_item(work_item_id, assigned_to=self.id)
             except Exception:
                 logger.warning(
@@ -2491,7 +2561,11 @@ class CognitiveAgent(BaseAgent):
             # status only, so it does not know what holds the item (a request, or a status set at
             # creation).
             read_status = current.status if current is not None else None
-            if read_status is None:
+            if pushed:
+                # BF-1077 (#2143 B1): the booking start before the run moved this push's item; a reassignment made
+                # during the run is not moved for the new assignee.
+                pass
+            elif read_status is None:
                 logger.warning(
                     "BF-900: work_item %s could not be read before the claim; it is not moved "
                     "to in_progress and remains in its prior status",
@@ -3221,15 +3295,32 @@ class CognitiveAgent(BaseAgent):
 
         # Build department-grouped roster
         _dm_crew_list = ""
-        if hasattr(_rt, 'callsign_registry') and hasattr(_rt, 'ontology') and _rt.ontology:
+        # BF-1078 (#2143): each runtime attribute is read once, inside a guard (the
+        # BF-1065 ``_build_crew_complement`` shape). ``hasattr`` lets every exception but
+        # AttributeError through, so a runtime whose ``ontology`` property raised failed
+        # every caller of this block: the Ward Room and proactive single calls and both
+        # chains. Tier 2, logged at debug: an unreadable ontology costs the department
+        # grouping (the flat list below), an unreadable registry costs the roster.
+        try:
+            _registry = getattr(_rt, 'callsign_registry', None)
+        except Exception:
+            logger.debug("BF-1078: callsign registry unreadable for the DM roster", exc_info=True)
+            _registry = None
+        _ontology = None
+        if _registry is not None:
             try:
-                _all_cs = _rt.callsign_registry.all_callsigns()
+                _ontology = getattr(_rt, 'ontology', None) or None
+            except Exception:
+                logger.debug("BF-1078: ontology unreadable; the DM roster is not grouped", exc_info=True)
+        if _registry is not None and _ontology is not None:
+            try:
+                _all_cs = _registry.all_callsigns()
                 _self_atype = getattr(self, 'agent_type', '')
                 dept_groups: dict[str, list[str]] = {}
                 for atype, cs in _all_cs.items():
                     if atype == _self_atype or not cs:
                         continue
-                    dept_id = _rt.ontology.get_agent_department(atype)
+                    dept_id = _ontology.get_agent_department(atype)
                     dept_name = (dept_id or "bridge").capitalize()
                     dept_groups.setdefault(dept_name, []).append(f"@{cs}")
                 if dept_groups:
@@ -3241,7 +3332,7 @@ class CognitiveAgent(BaseAgent):
             except Exception:
                 logger.debug("Cognitive agent context failed", exc_info=True)
                 try:
-                    _all_cs = _rt.callsign_registry.all_callsigns()
+                    _all_cs = _registry.all_callsigns()
                     _self_atype = getattr(self, 'agent_type', '')
                     _crew_entries = [f"@{cs}" for atype, cs in _all_cs.items()
                                      if atype != _self_atype and cs]
@@ -3249,9 +3340,9 @@ class CognitiveAgent(BaseAgent):
                         _dm_crew_list = f"Available crew to DM: {', '.join(sorted(_crew_entries))}\n"
                 except Exception:
                     logger.debug("Crew list building failed", exc_info=True)
-        elif hasattr(_rt, 'callsign_registry'):
+        elif _registry is not None:
             try:
-                _all_cs = _rt.callsign_registry.all_callsigns()
+                _all_cs = _registry.all_callsigns()
                 _self_atype = getattr(self, 'agent_type', '')
                 _crew_entries = [f"@{cs}" for atype, cs in _all_cs.items()
                                  if atype != _self_atype and cs]
@@ -3888,6 +3979,13 @@ class CognitiveAgent(BaseAgent):
         calling LLM. Cache hits return instantly (<1ms, $0).
         """
         observation.pop("_intended_actions", None)  # BF-934: the key holds this turn's triage or nothing; a dict that is decided on again never carries an older decision in
+        # BF-1078 (#2143): the same rule for this run's skill text and Oracle answer. The
+        # single call loads skills only while the key is absent and the external chain's
+        # preload writes it only when it loads something, so a dict decided on again kept
+        # an earlier run's text (a skill since switched Off). Whatever this decide loads
+        # below is this run's, so a chain's fallback still reuses the chain's own load.
+        observation.pop("_augmentation_skill_instructions", None)
+        _restore_oracle_context_before_lookup(observation)
         if not self._llm_client:
             return {"action": "error", "reason": "No LLM client available"}
 
@@ -3973,9 +4071,12 @@ class CognitiveAgent(BaseAgent):
             self._pending_sub_task_chain = None  # consume once
             # External chains get all augmentation skills (pre-AD-643 behavior)
             if observation.get("intent") in _CHAIN_ELIGIBLE_INTENTS:
-                _aug = self._load_augmentation_skills(observation.get("intent", ""))
-                if _aug:
-                    observation["_augmentation_skill_instructions"] = _aug
+                # BF-1078 (#2143): written even when empty, so the key records that this run
+                # loaded and the fallback's single call (BF-180's presence check) does not load
+                # again. Every reader tests the text for truth, so empty renders nothing.
+                observation["_augmentation_skill_instructions"] = self._load_augmentation_skills(
+                    observation.get("intent", ""),
+                )
             logger.info(
                 "AD-632f: External chain activated for %s (intent=%s, source=%s)",
                 self.agent_type,
@@ -6024,6 +6125,8 @@ class CognitiveAgent(BaseAgent):
             if r.sub_task_type == SubTaskType.QUERY and r.success and r.result:
                 formatted = r.result.get("oracle_lookup", "")
                 if formatted:
+                    # BF-1078 (#2143): what this run wrote and replaced, for the next run's restore.
+                    observation[_ORACLE_LOOKUP_WRITE_KEY] = (formatted, observation.get("_oracle_context"))
                     observation["_oracle_context"] = formatted
                 break
 
@@ -6549,6 +6652,8 @@ class CognitiveAgent(BaseAgent):
             )
         except Exception:
             observation["_recall_tier"] = None  # Gate-closed by default
+        # BF-1078 (#2143): the lookup below is this chain's; an earlier run's answer goes first.
+        _restore_oracle_context_before_lookup(observation)
         observation["_oracle_lookup_fired"] = False  # AD-696 (DLog #4)
         observation["_ward_room_lookup_fired"] = False  # AD-1347 S4 (once per chain)
 

@@ -26,17 +26,6 @@ class SessionManager:
     def active(self) -> bool:
         return bool(self.callsign)
 
-    async def handle_at(self, line: str, runtime: ProbOSRuntime, console: Console) -> None:
-        """Parse @callsign and enter 1:1 session mode."""
-        from probos.crew_profile import extract_callsign_mention
-        # BF-1057 (#2142) slice 2a (D4-D5): the callsigns of the registry handle_at_parsed looks the name up in
-        known_callsigns = runtime.callsign_registry.all_callsigns().values() if "@" in line else ()
-        mention = extract_callsign_mention(line, known_callsigns=known_callsigns)
-        if not mention:
-            console.print("[red]Usage: @callsign [message][/red]")
-            return
-        await self.handle_at_parsed(mention[0], mention[1], runtime, console)
-
     async def handle_at_parsed(
         self, callsign: str, message: str, runtime: ProbOSRuntime, console: Console
     ) -> None:

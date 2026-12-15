@@ -13,7 +13,6 @@ import ast
 import asyncio
 import inspect
 import logging
-import re
 import uuid
 from importlib import import_module
 from types import SimpleNamespace
@@ -583,7 +582,7 @@ class TestDelegationTags:
 # ───────────────────────────────────────────────────────────────────────────
 
 class TestWorkItemAssignment:
-    """WorkItemStore emits work_item_assigned TaskEvent on assign."""
+    """WorkItemStore sends the assigned agent a TaskEvent (BF-1077: a push nothing else runs is work_item_dispatched)."""
 
     @pytest.fixture
     async def store(self, tmp_path):
@@ -613,7 +612,9 @@ class TestWorkItemAssignment:
 
         disp.dispatch.assert_called_once()
         event: TaskEvent = disp.dispatch.call_args[0][0]
-        assert event.event_type == "work_item_assigned"
+        # BF-1077 (#2143 B1): an open task with no router bound is the push's own to run, so it goes as the intent
+        # AD-839's handler acts on; a legacy claim keeps work_item_assigned (test_work_item_legacy_claim_emits_taskevent).
+        assert event.event_type == "work_item_dispatched"
         assert event.target.agent_id == "agent-eng"
         assert event.priority == Priority.NORMAL
 
@@ -878,8 +879,9 @@ class TestUnacceptedNotificationsAreReported:
             with caplog.at_level(logging.WARNING):
                 await store.assign_work_item(item.id, "agent-eng", source="captain")
 
+            # BF-1077 (#2143 B1): the warning names the intent the push sent.
             assert any(
-                "work_item_assigned" in r.message and "reached no agent" in r.message
+                "work_item_dispatched" in r.message and "reached no agent" in r.message
                 for r in caplog.records
             ), "no warning for an unheard assignment notification"
         finally:
