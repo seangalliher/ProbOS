@@ -1,5 +1,12 @@
 # ProbOS Progress
 
+**BF-1067 (2026-12-14), #2143 D1 and D4 -- the fault store's start pass moves a caller-input fault only after its write is accepted.**
+- **Cause.** `dismiss_caller_input_faults` moved each record on the default path, so a refused write left the fault dismissed in the store's memory until the next start while its row stayed `open`, and its warning described only a raised error. Separately, the cancellation test of BF-1058 did not pin that the first of two cancellations is the one raised.
+- **Change.** The pass passes `durable=True`, so a refused write raises `FaultResolutionNotWritten`, which the pass already catches per record; its warning now names a refused write. The cancellation test delivers two cancellations, each taken by the write hold on its own, and asserts that the first is raised. Contract `prompts/bf-1067-fault-start-pass-durable.md`.
+- **The Captain sees.** Nothing while writes succeed. A start whose write is refused keeps the fault in the Bridge list and logs one warning for it, and the next start moves it.
+- **Recorded, not done.** D2, D3 and D5 of #2143; a start cancelled during the pass leaves its connection open (as before); the store's error line names an order when the start pass is the caller.
+- Tests `tests/test_bf1058_fault_resolution_durable.py` (14; 48 collected): one new, one extended.
+
 **BF-1066 (2026-12-14), #2143 G1 and G4 -- the Captain layer applies tool grant rows in issue order.**
 - **Cause.** The registry's Captain layer applies each active tool grant or restriction in the order the permission store returns it. The store returned its cache in write order while running, but in the database's scan order after a restart. A tool Off whose revoke failed, over an earlier timed WRITE grant, read `none` while running and `write` after a restart.
 - **Change.** `ToolPermissionStore.get_active_grants_sync` returns the active rows by `issued_at`, ties in write order, and the load at start reads `ORDER BY issued_at, rowid`. The running process and a restart now apply the same rows in the same order: the latest act decides. Two statements in the Personnel route now say where each holds (G4).

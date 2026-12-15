@@ -10,6 +10,11 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1067 -- the fault store's start pass writes before it moves a record (2026-12-14, #2143 D1)
+- **The rule.** `dismiss_caller_input_faults` moves each caller-input fault with `durable=True`: a write that is refused or fails leaves the record, the observer's candidate and the events as they were, the pass logs one warning and goes on, and the next start tries again from the row. Nothing but a cancellation leaves the pass, so the start stands.
+- **Why.** The row is what the next start reads; a record moved in memory over an `open` row showed the Bridge list one state and the disk another until the next start.
+- **Rejected.** A retry within the same start (the next start retries already, and a refusal is rarely transient); a separate warning branch for `FaultResolutionNotWritten` (the store already logs the cause at ERROR; one message covers both cases).
+
 ### BF-1066 -- tool grant rows apply in issue order, the latest act decides (2026-12-14, #2143)
 - **The rule.** The registry's Captain layer applies an agent's active tool grants and restrictions in issue order: `issued_at` ascending, ties in write order. The permission store returns that order on both paths that feed the layer: the sync read in the running process and the cache it loads at start. Each row moves the level from where the earlier rows left it, so a later grant lifts an earlier Off and a later Off lowers an earlier grant. The listing with a database (`list_grants`) still shows newest first, and no caller applies it in order.
 - **Rejected.** A restriction wins (the skills rule): a later triage approval could no longer lift a Personnel Off, which changes an approval rule (the Captain's call). Ties broken by row id: ids are random, so two rows stamped in one clock tick would apply in a random order. An index on `issued_at`: the load reads every active row once at start, and the sync read sorts a handful of rows.
