@@ -1204,6 +1204,30 @@ def _proactive_llm_status(observation: Mapping[str, Any] | None) -> str:
     return status if isinstance(status, str) else "operational"
 
 
+async def _start_pushed_booking(store: Any, booking_id: Any, agent_id: str) -> bool:
+    """BF-1077 (#2143 B1): admit a Captain's push by starting its own booking, before the run.
+
+    The push names the booking it made. Starting it is one compare-and-set in the store's booking transaction: the
+    booking still scheduled and this agent's, its item still ``scheduled`` and assigned to this agent. Anything else
+    (unassigned, reassigned, parked, already started, ended) is refused and nothing is written. A missing store or
+    booking id, or a start that raises, refuses too: running the work twice is the worse failure, and the booking
+    stays visible on the board.
+    """
+    if store is None or type(booking_id) is not str or not booking_id:
+        return False
+    try:
+        started = await store.start_booking(
+            booking_id, expected_status="scheduled", expected_assigned_to=agent_id,
+        )
+    except Exception:
+        logger.warning(
+            "BF-1077: booking %s could not be started for %s; the push is not run", booking_id, agent_id,
+            exc_info=True,
+        )
+        return False
+    return started is not None
+
+
 class CognitiveAgent(BaseAgent):
     # AD-647b v1: agents that own a registered ProcessChainDefinition set
     # this to the chain_id ("name" of the definition). When set, the
@@ -2352,6 +2376,23 @@ class CognitiveAgent(BaseAgent):
         """
         params = intent.params or {}
         work_item_id = params.get("work_item_id", "")
+        # BF-1077 (#2143 B1): a Captain's push runs only if starting its own booking now succeeds; that start is its
+        # claim. The Dispatcher writes ``_source_type`` after the payload (activation/dispatcher.py), so a payload
+        # cannot set it. Every other delivery is handled as before.
+        pushed = params.get("_source_type") == "workforce"
+        if pushed and not await _start_pushed_booking(
+            getattr(self._runtime, "work_item_store", None) if self._runtime else None,
+            params.get("booking_id"), self.id,
+        ):
+            logger.info(
+                "BF-1077: a pushed delivery of work_item %s to %s is not run: its booking %s is no longer scheduled "
+                "for this agent with the item scheduled and assigned to it; the item and its bookings stay as they are",
+                work_item_id, self.id, params.get("booking_id"),
+            )
+            return IntentResult(
+                intent_id=intent.id, agent_id=self.id, success=False,
+                error="work_item_delivery_stale", confidence=self.confidence,
+            )
         title = (params.get("title") or "").strip()
         description = (params.get("description") or "").strip()
 
@@ -2504,7 +2545,8 @@ class CognitiveAgent(BaseAgent):
             current = None
             try:
                 current = await store.get_work_item(work_item_id)
-                if current is not None and not current.assigned_to:
+                # BF-1077: a push was claimed by its booking start; an unassign made during its run is not undone.
+                if current is not None and not current.assigned_to and not pushed:
                     await store.update_work_item(work_item_id, assigned_to=self.id)
             except Exception:
                 logger.warning(
@@ -2519,7 +2561,11 @@ class CognitiveAgent(BaseAgent):
             # status only, so it does not know what holds the item (a request, or a status set at
             # creation).
             read_status = current.status if current is not None else None
-            if read_status is None:
+            if pushed:
+                # BF-1077 (#2143 B1): the booking start before the run moved this push's item; a reassignment made
+                # during the run is not moved for the new assignee.
+                pass
+            elif read_status is None:
                 logger.warning(
                     "BF-900: work_item %s could not be read before the claim; it is not moved "
                     "to in_progress and remains in its prior status",

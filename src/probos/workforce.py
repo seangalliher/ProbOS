@@ -114,6 +114,8 @@ class AssignmentMode(str, Enum):
 # ---------------------------------------------------------------------------
 
 _TERMINAL_STATUSES = frozenset({"done", "cancelled", "failed"})
+# BF-1077 (#2143 B1): the statuses before ``in_progress`` from which a Captain's push is run by its assignee.
+_PUSH_RUN_STATUSES = frozenset({"draft", "open", "scheduled"})
 
 
 # ---------------------------------------------------------------------------
@@ -2802,6 +2804,8 @@ class WorkItemStore(EventEmitterMixin):
         self._tick_task: asyncio.Task[None] | None = None
         self._running = False
         self._dispatcher: Any | None = None  # AD-654d: set via attach_dispatcher()
+        # BF-1077: the work item router's is_dispatchable, set via attach_dispatch_predicate(); None = no router wired.
+        self._router_dispatchable: Callable[[dict[str, Any]], bool] | None = None
         # In-memory registries (populated from ACM at startup)
         self._resources: dict[str, BookableResource] = {}
         self._calendars: dict[str, AgentCalendar] = {}
@@ -2836,8 +2840,14 @@ class WorkItemStore(EventEmitterMixin):
     # -- Lifecycle --
 
     def attach_dispatcher(self, dispatcher: Any) -> None:
-        """AD-654d: Late-bind dispatcher for work_item_assigned TaskEvent."""
+        """AD-654d: Late-bind dispatcher for the assignment TaskEvent (BF-1077: a push its assignee runs is dispatched work)."""
         self._dispatcher = dispatcher
+
+    def attach_dispatch_predicate(self, predicate: Callable[[dict[str, Any]], bool] | None) -> None:
+        """BF-1077 (#2143 B1): late-bind the work item router's ``is_dispatchable``, its one definition of the work
+        it delivers itself. A push of such an item stays a notice (``work_item_assigned``): the router is that item's
+        sender. Unbound (no router wired), the router delivers nothing, so no item is the router's."""
+        self._router_dispatchable = predicate
 
     def claim_crew_session_admission_port(self) -> CrewSessionAdmissionPort:
         if self._crew_session_admission_port_claimed:
@@ -11344,6 +11354,48 @@ class WorkItemStore(EventEmitterMixin):
         await self._record_timestamp(booking.id, "scheduled", source)
         return booking
 
+    async def _push_is_run_by_assignee(self, item: WorkItem) -> bool:
+        """BF-1077 (#2143 B1): whether a push of ``item`` is sent as work its assignee runs (``work_item_dispatched``).
+
+        One sender per item: only an item no other runner owns and that nothing has started. Not one the work item
+        router delivers itself (its ``is_dispatchable``, bound by ``attach_dispatch_predicate``). Not one another
+        runner marks with a key an unassign keeps (``unassign_work_item`` writes only the assignee and the status):
+        an item bound to a parent, thread, room, session or crew run (``_standalone_pull_item``, AD-1187's
+        definition; an AD-1165 promoted turn carries ``thread_id`` and runs inline with no booking), agent-created
+        work (its AD-1347 runner), or an item published for AD-1187's pull (its claimant works it in its own loop).
+        Only a type with an ``in_progress`` status, from a status before it; and not an item a booking was ever
+        started on (a run of an earlier push may still be going after an unassign or an AD-875 reroute). Anything
+        else is pushed as before, as a notice. Called in the push's transaction, on the item as it was before the
+        push writes.
+        """
+        assert self._db is not None
+        if item.status not in _PUSH_RUN_STATUSES:
+            return False
+        if (
+            not self._standalone_pull_item(item)
+            or AGENT_WORK_METADATA_KEY in item.metadata
+            or "agent_pull" in item.metadata
+        ):
+            return False
+        work_type = self.work_type_registry.get(item.work_type)
+        if work_type is None or not any(t.to_status == "in_progress" for t in work_type.valid_transitions):
+            return False
+        predicate = self._router_dispatchable
+        if predicate is not None:
+            try:
+                if predicate(item.to_dict()):
+                    return False
+            except Exception:
+                logger.warning(
+                    "BF-1077: the router's dispatchable check raised for work_item %s; the push is sent as a notice "
+                    "(work_item_assigned), as before", item.id, exc_info=True,
+                )
+                return False
+        cursor = await self._db.execute(
+            "SELECT 1 FROM bookings WHERE work_item_id = ? AND actual_start IS NOT NULL LIMIT 1", (item.id,),
+        )
+        return await cursor.fetchone() is None
+
     async def assign_work_item(
         self,
         work_item_id: str,
@@ -11370,16 +11422,23 @@ class WorkItemStore(EventEmitterMixin):
                 or not await self._has_booking_capacity(resource)
             ):
                 return None
+            # BF-1077 (#2143 B1): decided on the item as it was before this push writes (its status and bookings).
+            task_intent = "work_item_assigned"
+            if self._dispatcher is not None and await self._push_is_run_by_assignee(item):
+                task_intent = "work_item_dispatched"
             booking = await self._assign_work_item(item, resource, source)
             if booking is None:
                 return None
             updated_item = await self.get_work_item(work_item_id) or item
-        await self._publish_assignment(updated_item, booking, resource, source=source)
+        await self._publish_assignment(
+            updated_item, booking, resource, source=source, task_intent=task_intent,
+        )
         return booking
 
     async def _publish_assignment(
         self, item: WorkItem, booking: Booking, resource: BookableResource, *,
         source: str, claimed: bool = False, agent_pull: bool = False,
+        task_intent: str = "work_item_assigned",
     ) -> None:
         try:
             await self._refresh_snapshot_cache()
@@ -11412,7 +11471,7 @@ class WorkItemStore(EventEmitterMixin):
                     agent_id=resource.resource_id,
                     source_type="workforce",
                     source_id=item.id,
-                    event_type="work_item_assigned",
+                    event_type=task_intent,
                     priority=Priority.NORMAL,
                     payload={
                         "work_item_id": item.id,
@@ -11421,6 +11480,8 @@ class WorkItemStore(EventEmitterMixin):
                         "work_type": item.work_type,
                         "status": "scheduled",
                         "assigned_by": source,
+                        # BF-1077: AD-839's handler admits a push by starting exactly this booking.
+                        "booking_id": booking.id,
                     },
                 )
                 _res = await asyncio.wait_for(self._dispatcher.dispatch(event), timeout=5)
@@ -11428,9 +11489,9 @@ class WorkItemStore(EventEmitterMixin):
                     # BF-810: the booking is durable and stands; only the
                     # notification failed. Say so rather than dropping it.
                     logger.warning(
-                        "AD-654d: work_item_assigned for %s reached no agent "
+                        "AD-654d: %s for %s reached no agent "
                         "(rejected=%d unroutable=%d); booking still stands",
-                        item.id, _res.rejected, _res.unroutable,
+                        task_intent, item.id, _res.rejected, _res.unroutable,
                     )
             except Exception:
                 logger.warning(
@@ -11570,8 +11631,16 @@ class WorkItemStore(EventEmitterMixin):
     # Booking lifecycle
     # ======================================================================
 
-    async def start_booking(self, booking_id: str) -> Booking | None:
-        """Transition booking: scheduled → active."""
+    async def start_booking(
+        self, booking_id: str, *,
+        expected_status: str | None = None, expected_assigned_to: str | None = None,
+    ) -> Booking | None:
+        """Transition booking: scheduled → active.
+
+        BF-1077 (#2143 B1): the keywords make the start a compare-and-set, read in this transaction: the booking's
+        resource must be ``expected_assigned_to``, and its item must exist with ``expected_status`` and that assignee.
+        Otherwise None is returned and nothing is written or emitted.
+        """
         if not self._db:
             return None
         async with self._booking_transaction():
@@ -11579,23 +11648,60 @@ class WorkItemStore(EventEmitterMixin):
             await self._guard_owned_booking(booking_id)
             if not booking or booking.status != "scheduled":
                 return None
+            if expected_assigned_to is not None and booking.resource_id != expected_assigned_to:
+                return None
             item = await self.get_work_item(booking.work_item_id)
             if item is not None and item.work_type == "crew_session":
                 raise ValueError("crew_session_write_reserved")
+            if (expected_status is not None or expected_assigned_to is not None) and (
+                item is None
+                or (expected_status is not None and item.status != expected_status)
+                or (expected_assigned_to is not None and item.assigned_to != expected_assigned_to)
+            ):
+                return None
             now = time.time()
             await self._db.execute(
                 "UPDATE bookings SET status = 'active', actual_start = ? WHERE id = ?",
                 (now, booking_id),
             )
             await self._record_timestamp(booking_id, "active", "system")
+            moved = None
             if item is not None:
                 await self._db.execute(
                     "UPDATE work_items SET status = 'in_progress', updated_at = ? WHERE id = ?",
                     (now, booking.work_item_id),
                 )
+                moved = dataclasses.replace(item, status="in_progress", updated_at=now)
             updated = await self.get_booking(booking_id)
-        await self._refresh_snapshot_cache()
-        self._emit(EventType.BOOKING_STARTED, {"booking": updated.to_dict() if updated else {}})
+        # BF-1077 (#2143 B1): the start is committed and is the claim. A failure to publish it is logged and the started
+        # booking is returned, as _publish_assignment treats its own: a caller told nothing started would leave an
+        # active booking that no run follows.
+        try:
+            await self._refresh_snapshot_cache()
+        except Exception:
+            logger.warning(
+                "BF-1077: booking %s is started (committed); the snapshot refresh after it failed and the start stands",
+                booking_id, exc_info=True,
+            )
+        if moved is not None and updated is not None:
+            # The board does not read BOOKING_STARTED. This frame makes it re-read the item and carries the started
+            # booking, as the assignment frame carries its booking.
+            try:
+                self._emit(EventType.WORK_ITEM_UPDATED, {
+                    "work_item": self._event_work_item_projection(moved), "booking": updated.to_dict(),
+                })
+            except Exception:
+                logger.warning(
+                    "BF-1077: booking %s is started (committed); its work_item_updated frame was not delivered and the "
+                    "start stands", booking_id, exc_info=True,
+                )
+        try:
+            self._emit(EventType.BOOKING_STARTED, {"booking": updated.to_dict() if updated else {}})
+        except Exception:
+            logger.warning(
+                "BF-1077: booking %s is started (committed); its booking_started frame was not delivered and the start "
+                "stands", booking_id, exc_info=True,
+            )
         return updated
 
     async def pause_booking(self, booking_id: str) -> Booking | None:
