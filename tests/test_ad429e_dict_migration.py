@@ -110,8 +110,8 @@ class TestDepartmentLookup:
 
         ont = _mock_ontology(dept_map={})  # returns None for everything
         result = (ont.get_agent_department("architect") if ont else None) or get_department("architect")
-        # Legacy dict has architect -> science
-        assert result == "science"
+        # Legacy dict has architect -> bridge (BF-1075: it agrees with the ontology)
+        assert result == "bridge"
 
 
 # ---- Test 5-6: WardRoom channels ----

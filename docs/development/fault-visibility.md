@@ -68,6 +68,14 @@ is audited and no `FAULT_RESOLVED` is emitted, so the order can be sent again. T
 failures and answer 200: a store with no database file (cache-only), which keeps nothing across a
 restart, and a fault with no row (it was held in memory only, after its own write failed).
 
+BF-1080: the audit entry is appended inside the store's move, once, when the record moves. A request
+cancelled while its write is in flight is held until the write ends: when the write was accepted
+the record moves and the order is audited before the cancellation is raised; when the write was
+refused nothing moves, the fault stays open and nothing is audited. A request cancelled before its
+write starts takes no effect and is not audited. One gap remains: a write task that is itself
+cancelled after its COMMIT (only a loop being torn down does that) leaves the row moved and the
+record in memory open until the next start, with no event and no audit entry.
+
 Each fault store start dismisses every `open` or `diagnosing` record whose error carries its own
 tool's caller-input or policy-refusal mark (`is_caller_input_error`), with the resolution
 `caller input, reclassified under AD-1356 S1.2 / BF-948`. Each record's row is written before the

@@ -37,6 +37,8 @@ _DEFAULT_ORDERS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "co
 # Legacy fallback — remove when ontology is mandatory.
 # Department mapping: agent_type -> department name
 # Ontology equivalent: VesselOntologyService.get_agent_department()
+# Every agent type the ontology assigns maps here to the ontology's department
+# (tests/test_bf1075_composed_department_follows_the_ontology.py checks it).
 _AGENT_DEPARTMENTS: dict[str, str] = {
     # Engineering
     "builder": "engineering",
@@ -49,7 +51,6 @@ _AGENT_DEPARTMENTS: dict[str, str] = {
     "infrastructure_swe": "engineering",
     "data_swe": "engineering",
     # Science
-    "architect": "science",
     "emergent_detector": "science",
     "codebase_index": "science",
     "scout": "science",
@@ -70,6 +71,7 @@ _AGENT_DEPARTMENTS: dict[str, str] = {
     "operations_officer": "operations",
     "training_officer": "operations",  # AD-628 Tucker
     # Bridge
+    "architect": "bridge",  # BF-1075: the First Officer's post (organization.yaml)
     "counselor": "bridge",
     "yeoman": "bridge",  # AD-910 — Captain's Yeoman is a Bridge officer (AD-766)
 }

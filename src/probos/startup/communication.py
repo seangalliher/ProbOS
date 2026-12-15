@@ -447,7 +447,6 @@ async def init_communication(
             admission=admission,  # AD-1346 M3e4d8 (D336): the work item store's check; None checks nothing
         )
         await work_item_store.start()
-        await register_workforce_resources_fn(work_item_store)
         logger.info("workforce-scheduling-engine started")
 
     # --- Ward Room (AD-407) ---
@@ -846,6 +845,8 @@ async def init_communication(
         for agent in registry.all():
             ontology.wire_agent(agent.agent_type, agent.id)
         logger.info("ontology initialized")
+    if work_item_store is not None:  # BF-1076 (#2143 J7): registered once the ontology exists, which names each department
+        await register_workforce_resources_fn(work_item_store, ontology=ontology)
 
     # --- AD-423a: Seed tool registry from ontology tool capabilities ---
     if ontology:

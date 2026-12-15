@@ -77,7 +77,7 @@ async def _self_monitoring(store: RecordsStore, callsign: str) -> dict[str, Any]
     """``callsign``'s self-monitoring context at trust 0.75, with no Ward Room posts and no episodic memory."""
     agent = SimpleNamespace(
         id=f"id-{callsign}", agent_type="engineering_agent", callsign=callsign,
-        rank=Rank.COMMANDER, department="engineering", sovereign_id=f"id-{callsign}",
+        rank=Rank.COMMANDER, sovereign_id=f"id-{callsign}",
     )
     trust = MagicMock()
     trust.get_score = MagicMock(return_value=0.75)
@@ -86,6 +86,7 @@ async def _self_monitoring(store: RecordsStore, callsign: str) -> dict[str, Any]
     runtime = SimpleNamespace(
         ward_room=ward_room, episodic_memory=None, _records_store=store, trust_network=trust,
         _lifecycle_state="warm_boot", _start_time_wall=time.time() - 7200,
+        ontology=_FakeOntology({"engineering_agent": "engineering"}),  # BF-1076: the reader's department
     )
     loop = ProactiveCognitiveLoop(interval=120.0, cooldown=300.0)
     return await loop._build_self_monitoring_context(agent, callsign, runtime)

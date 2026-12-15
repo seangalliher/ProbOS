@@ -37,7 +37,7 @@ class _Runtime:
 
 
 async def _register(rt: _Runtime) -> None:
-    # "architect" maps to the "science" department in _AGENT_DEPARTMENTS.
+    # "architect" maps to the "bridge" department in _AGENT_DEPARTMENTS.
     await rt.registry.register(_Agent("agent-arch", "architect", callsign="ARCH"))
 
 
@@ -62,7 +62,7 @@ def _client_for(runtime: _Runtime) -> TestClient:
 def test_get_order_tiers_returns_four_named_tiers(tmp_path: Path) -> None:
     (tmp_path / "federation.md").write_text("fed text", encoding="utf-8")
     (tmp_path / "ship.md").write_text("ship text", encoding="utf-8")
-    (tmp_path / "science.md").write_text("science dept text", encoding="utf-8")
+    (tmp_path / "bridge.md").write_text("bridge dept text", encoding="utf-8")
     # No architect.md -> agent tier absent.
 
     tiers = standing_orders.get_order_tiers("architect", orders_dir=tmp_path)
@@ -73,14 +73,14 @@ def test_get_order_tiers_returns_four_named_tiers(tmp_path: Path) -> None:
     assert by_tier["federation"]["text"] == "fed text"
     assert by_tier["ship"]["present"] is True
     assert by_tier["department"]["present"] is True
-    assert by_tier["department"]["source_file"] == "science.md"
-    assert by_tier["department"]["text"] == "science dept text"
+    assert by_tier["department"]["source_file"] == "bridge.md"
+    assert by_tier["department"]["text"] == "bridge dept text"
 
 
 def test_get_order_tiers_missing_agent_file_present_false(tmp_path: Path) -> None:
     (tmp_path / "federation.md").write_text("fed", encoding="utf-8")
     (tmp_path / "ship.md").write_text("ship", encoding="utf-8")
-    (tmp_path / "science.md").write_text("sci", encoding="utf-8")
+    (tmp_path / "bridge.md").write_text("bridge", encoding="utf-8")
 
     tiers = standing_orders.get_order_tiers("architect", orders_dir=tmp_path)
     agent_tier = next(t for t in tiers if t["tier"] == "agent")

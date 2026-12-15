@@ -118,7 +118,7 @@ class TestRegistration:
         assert YeomanAgent.agent_type == "yeoman"
         assert YeomanAgent.callsign == "Yeo"
         assert YeomanAgent.tier == "domain"
-        assert YeomanAgent.department == "Bridge"
+        assert not hasattr(YeomanAgent, "department")  # BF-1076: the ontology names it (bridge)
         assert YeomanAgent.handler_latency_class == HandlerLatencyClass.COGNITIVE
 
     def test_handled_intents_cover_all_five_capabilities(self) -> None:

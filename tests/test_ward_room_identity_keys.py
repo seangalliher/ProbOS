@@ -284,7 +284,7 @@ async def test_r1_thread_and_reply_episodes_carry_their_authors_departments(tmp_
     threads = _episodes_of(episodes, status_id, "ward_room_post")
     replies = {ep.anchors.trigger_agent: ep.anchors.department for ep in _episodes_of(episodes, status_id, "ward_room_reply")}
     assert [ep.anchors.department for ep in threads] == ["medical"]
-    assert replies == {"Quill": "science", "Marrow": "medical", "Forge": "engineering"}
+    assert replies == {"Quill": "bridge", "Marrow": "medical", "Forge": "engineering"}  # BF-1075: Quill is the architect
 
 
 @until_built("#1792")
@@ -312,7 +312,7 @@ async def test_r1_thread_priority_reads_the_departments_of_production_shaped_aut
         service = ThreadPriorityService(runtime=SimpleNamespace(ward_room=room), scorer=ThreadPriorityScorer())
         built = await service._build_input(thread.id)
     assert built is not None
-    assert built.participant_departments == ["engineering", "science"]
+    assert built.participant_departments == ["engineering", "bridge"]  # BF-1075: Forge, then Quill (the architect)
 
 
 @until_built("#1792")

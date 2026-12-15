@@ -137,7 +137,8 @@ class TestDepartmentLookup:
         assert get_department("builder") == "engineering"
 
     def test_department_lookup_architect(self):
-        assert get_department("architect") == "science"
+        # BF-1075: the ontology's department, the First Officer's post on the Bridge.
+        assert get_department("architect") == "bridge"
 
     def test_department_lookup_diagnostician(self):
         assert get_department("diagnostician") == "medical"
