@@ -13,11 +13,16 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from probos.callsign_grammar import mention_name, mention_pattern
+
 logger = logging.getLogger(__name__)
 
 _WIKILINK_RE = re.compile(r"\[\[([^\]\n]+)\]\]")
 # Callsign: @name preceded by start-of-string OR non-word char (avoids email-like @x suffix in foo@example).
-_CALLSIGN_RE = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z][A-Za-z0-9_-]{1,31})")
+# BF-1073 (#2143 F12): the name reads by the one mention grammar over the valid callsigns, so "@Number One" and
+# "@O'Brien" read whole. This lead keeps the rule above; (?-i:) keeps it ASCII under the grammar's IGNORECASE, under
+# which [A-Za-z] would also match four non-ASCII letters.
+_CALLSIGN_LEAD = r"(?<!(?-i:[A-Za-z0-9_]))"
 
 
 @dataclass(frozen=True)
@@ -56,12 +61,13 @@ def extract_references(
     """
     refs: list[Reference] = []
     try:
+        callsign_re = mention_pattern(valid_callsigns, lead=_CALLSIGN_LEAD)
         for m in _WIKILINK_RE.finditer(content or ""):
             target = m.group(1).strip()
             if target:
                 refs.append(Reference(kind="wikilink", target=target, raw_match=m.group(0)))
-        for m in _CALLSIGN_RE.finditer(content or ""):
-            cs = m.group(1).lower()
+        for m in callsign_re.finditer(content or ""):
+            cs = mention_name(m).lower()
             if cs in valid_callsigns:
                 refs.append(Reference(kind="callsign", target=cs, raw_match=m.group(0)))
         # Frontmatter contributions

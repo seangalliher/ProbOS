@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from probos.knowledge.backlinks import (
     BacklinkIndex,
     BacklinkRecord,
@@ -69,6 +71,16 @@ def test_extract_references_unknown_callsign_filtered_out() -> None:
     )
     targets = {r.target for r in out if r.kind == "callsign"}
     assert targets == {"chapel"}
+
+
+@pytest.mark.parametrize(("valid", "expected"), [
+    pytest.param({"forge"}, "forge", id="callsign-then-hyphen"),
+    pytest.param({"forge", "forge-notes"}, "forge-notes", id="longer-name-first"),
+])
+def test_extract_references_reads_a_known_callsign_before_a_hyphen(valid: set[str], expected: str) -> None:
+    """BF-1073: mentions read by the one grammar, so @forge-notes names Forge unless forge-notes is itself a callsign."""
+    out = extract_references("see @forge-notes", {}, valid_callsigns=valid, valid_topic_slugs=set())
+    assert [r.target for r in out if r.kind == "callsign"] == [expected]
 
 
 def test_extract_references_frontmatter_topic_slug_and_tags() -> None:

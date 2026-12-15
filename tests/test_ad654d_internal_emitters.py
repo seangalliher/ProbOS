@@ -13,7 +13,6 @@ import ast
 import asyncio
 import inspect
 import logging
-import re
 import uuid
 from importlib import import_module
 from types import SimpleNamespace

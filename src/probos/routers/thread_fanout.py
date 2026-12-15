@@ -247,7 +247,8 @@ def _assemble_speaker_signals(
         try:
             known_callsigns = tuple(runtime.callsign_registry.all_callsigns().values())
         except Exception:
-            logger.debug("BF-1057: callsign vocabulary unavailable; reading @word mentions", exc_info=True)
+            # BF-1074 (#2143 F2): WARNING, because without the vocabulary a multi-word name is not hard-included.
+            logger.warning("BF-1057: callsign vocabulary unavailable; reading @word mentions", exc_info=True)
     mention_callsigns: set[str] = set()
     try:
         leading, _ = extract_all_leading_callsign_mentions(captain_body or "", known_callsigns=known_callsigns)
@@ -255,7 +256,8 @@ def _assemble_speaker_signals(
         for m in find_mentions(captain_body or "", known_callsigns):
             mention_callsigns.add(m.lower())
     except Exception:
-        logger.debug("AD-915: mention parse failed", exc_info=True)
+        # BF-1074 (#2143 F2): WARNING, because the names this scan reads drop out of the hard-include set.
+        logger.warning("AD-915: mention parse failed", exc_info=True)
     # turns_since_last_spoke from prior (oldest->newest). Default large = quiet.
     last_idx: dict[str, int] = {}
     for i, m in enumerate(prior):

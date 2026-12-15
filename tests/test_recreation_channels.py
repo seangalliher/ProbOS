@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from probos.callsign_grammar import CHALLENGE_TAG_PATTERN
 from probos.events import EventType
 from probos.recreation.service import RecreationService
 
@@ -20,10 +21,10 @@ class TestEventType:
 
 
 class TestChallengePattern:
-    """Verify CHALLENGE regex extraction."""
+    """Verify CHALLENGE regex extraction, on the pattern the readers use (BF-1073), not a copy of it."""
 
     def test_challenge_pattern_match(self):
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        pattern = CHALLENGE_TAG_PATTERN
         text = "I challenge you! [CHALLENGE @bones tictactoe]"
         match = re.search(pattern, text)
         assert match
@@ -31,14 +32,14 @@ class TestChallengePattern:
         assert match.group(2) == "tictactoe"
 
     def test_challenge_pattern_strip(self):
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        pattern = CHALLENGE_TAG_PATTERN
         text = "I challenge you! [CHALLENGE @bones tictactoe] Let's go!"
         cleaned = re.sub(pattern, '', text).strip()
         assert "[CHALLENGE" not in cleaned
         assert "I challenge you!" in cleaned
 
     def test_multiple_challenges(self):
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        pattern = CHALLENGE_TAG_PATTERN
         text = "[CHALLENGE @bones tictactoe] [CHALLENGE @worf tictactoe]"
         matches = list(re.finditer(pattern, text))
         assert len(matches) == 2
@@ -74,7 +75,7 @@ class TestBF120MarkdownStripping:
     def test_bold_wrapped_challenge(self):
         text = "Let's play! **[CHALLENGE @Horizon tictactoe]**"
         cleaned = self._strip_markdown(text)
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        pattern = CHALLENGE_TAG_PATTERN
         match = re.search(pattern, cleaned)
         assert match, f"Regex should match after stripping, got: {cleaned!r}"
         assert match.group(1) == "Horizon"
@@ -83,7 +84,7 @@ class TestBF120MarkdownStripping:
     def test_backtick_wrapped_challenge(self):
         text = "Issuing: `[CHALLENGE @Echo tictactoe]`"
         cleaned = self._strip_markdown(text)
-        match = re.search(r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]', cleaned)
+        match = CHALLENGE_TAG_PATTERN.search(cleaned)
         assert match
         assert match.group(1) == "Echo"
 
@@ -97,7 +98,7 @@ class TestBF120MarkdownStripping:
     def test_bold_italic_wrapped(self):
         text = "***[CHALLENGE @Forge tictactoe]***"
         cleaned = self._strip_markdown(text)
-        match = re.search(r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]', cleaned)
+        match = CHALLENGE_TAG_PATTERN.search(cleaned)
         assert match
         assert match.group(1) == "Forge"
 
@@ -116,7 +117,7 @@ class TestBF120MarkdownStripping:
     def test_mixed_formatted_and_plain(self):
         text = "**[CHALLENGE @Atlas tictactoe]** and [MOVE 4]"
         cleaned = self._strip_markdown(text)
-        assert re.search(r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]', cleaned)
+        assert CHALLENGE_TAG_PATTERN.search(cleaned)
         assert re.search(r'\[MOVE\s+(\S+)\]', cleaned)
 
 
@@ -186,8 +187,8 @@ class TestBF122CallsignResolution:
 
     def test_challenge_regex_matches_standard_format(self):
         """Verify challenge regex works on typical agent output."""
-        # The regex pattern from proactive.py
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        # The pattern proactive.py reads (BF-1073: the shared one)
+        pattern = CHALLENGE_TAG_PATTERN
         text = "I'll challenge you! [CHALLENGE @Vega tictactoe] Let's play!"
         match = re.search(pattern, text)
         assert match, "Challenge pattern should match standard format"
@@ -219,14 +220,14 @@ class TestBF121ReplyBlockNesting:
 
         # After stripping REPLY blocks, CHALLENGE is gone from text
         cleaned = reply_pattern.sub('', text).strip()
-        challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        challenge_pattern = CHALLENGE_TAG_PATTERN
         assert not re.search(challenge_pattern, cleaned), \
             "CHALLENGE should NOT survive REPLY block stripping"
 
     def test_challenge_in_reply_body_matches_regex(self):
         """Verify CHALLENGE regex works on extracted reply body."""
         reply_body = "Challenge accepted! [CHALLENGE @Horizon tictactoe] Fair warning!"
-        pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        pattern = CHALLENGE_TAG_PATTERN
         match = re.search(pattern, reply_body)
         assert match
         assert match.group(1) == "Horizon"
@@ -255,7 +256,7 @@ class TestBF121ReplyBlockNesting:
         reply_body = match.group(2).strip()
 
         # Extract challenge from reply body (the BF-121 fix)
-        challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        challenge_pattern = CHALLENGE_TAG_PATTERN
         ch_match = re.search(challenge_pattern, reply_body)
         assert ch_match
         assert ch_match.group(1) == "Atlas"
