@@ -10,6 +10,12 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
+
+- **The rule.** While a decision or a queue read is in flight (`busy || sharedBusy || resource.refreshing`), the capability request card's Approve, Retry fulfilment and Deny use the shared `Button`'s `pending` (focusable, `aria-disabled`, `aria-busy`, activation blocked). A reason that holds at rest (an uninspectable payload, an invalid standing choice, a failed or stale read) keeps the native `disabled`. The set of states in which a press reaches `decide()` is unchanged.
+- **Why.** A focused button that becomes natively disabled can drop focus to `body`, and the card reports its retirement only while focus is inside it. So a request removed after a held decision or a poll left keyboard focus on `body`. The issue's narrower rule (only `busy` and `sharedBusy`) would have kept the defect: the decision's own queue read sets `refreshing`, which the card counts as unknown.
+- **Rejected.** Moving focus to the host before disabling (chat has no host target, and it duplicates `onRetired`); firing `onRetired` on any unmount (it would steal focus from another surface); a store change (not needed).
+
 ### AD-1312 slice 4 -- Administration in context (2026-12-14, #1366)
 
 - *Scope.* UI only: no route, body, reason string, audit event or backend change and no new storage key. New: `components/ui/ConfirmStrip.tsx` (moved from `settings/SettingsConfirmStrip.tsx`) and `Textarea.tsx`, `components/crew/accessDraft.ts`, `AccessDraftStrip.tsx` and `TrustReading.ts`, `components/personnel/personnelRect.ts`, and the isolated config pair `playwright.ad1312s4.config.ts` and `vite.ad1312s4.config.ts` (port 5223, projects `w390`, `w768` and `w1440`) with `e2e/ad1312s4-administration.spec.ts` (three tests, nine runs). Changed: the capability editor, the Service Record, Tool Certifications, Skill management, Skill library, Standing Orders, Role picker, Skill coverage, Personnel's console, Metrics, the Ship's Locker, the profile's Health and Info tabs, Settings' panel and sidebar (an import path) and `useStore.ts`. 78 named cases (76 in 11 new files and 2 appended) and 90 runtime tests, and the pins P1 to P8. The S4-D numbers are the contract's (`prompts/ad-1312-s4-administration-in-context.md`); every one was decided by the Architect (`claude-architect`, Opus 5.5, through the bridge).

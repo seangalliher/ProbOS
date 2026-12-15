@@ -479,3 +479,44 @@ scripts/gen_ad_ledger.py:26-28 usage; :292-303 local git only; :355-357 gh only 
 2. Re-run each grep or read above. If a line moved, re-derive the anchor and record it in the build notes.
 3. Confirm the 7 `old` strings are absent before M2 (`grep -c -F` prints 0) and that `<button type="button" data-hxi-focus=""` occurs twice.
 4. Confirm `Button.tsx:66` still destructures `pending`, and that `PENDING_ATTRIBUTES` still holds both marks.
+
+## Build notes
+
+**Built 2026-12-15 (UTC) by Builders on `claude-sonnet-5.5`, from `origin/main` `20005080a` (AD-1312 slice 4, merged as #2158).** Commits on the branch: this prompt `992c7de62`, M1 `f3486a8b8`, M2 `8ce8dbf62` (tree `10dbfa503f4435f106b625bcbcaad37b4a53c6a4`) and the documents commit. M2 is §3 and §4 as written; the readings the Builders took where this prompt is silent are in the M1 and M2 commit bodies (`git show -s f3486a8b8 8ce8dbf62`). Leftovers (AD-1359): none; `waiting` and `standingDisabled` keep their consumers (the reason input and the checkbox and lifetime field), and `inFlight`, `standingBlocked`, `approveBlocked` and `unavailable` are each used.
+
+**M1, the measurement (§5): the decision is CONFIRMED.** Chromium 148.0.7778.96, the unfixed tree `992c7de62`, project w1440, port 5225: 6 failed and 1 passed in 34.5 s and again in 32.9 s (the Builder) and in 38.4 s (the orchestrator, on the frozen files). Only focus assertions fail and there is no harness failure. A hold sample is `document.activeElement` after a double animation frame and again 250 ms later.
+
+| Case | Hold samples | Release lands on | Target | Focus asserts |
+|---|---|---|---|---|
+| E1 Bridge Approvals dialog, 404 | BODY, BODY | BODY | Refresh capability requests | hold FAIL, release FAIL |
+| E2a Service Record, 404 | BODY, BODY | BODY | Pending capability requests | hold FAIL, release FAIL |
+| E2b Service Record, success | BODY, BODY | the request status | the request status | hold FAIL, release pass |
+| E3a chat card, 404 | BODY, BODY | the request status | the request status | hold FAIL, release pass |
+| E3b chat card, success | BODY, BODY | the request status | the request status | hold FAIL, release pass |
+| E4 Service Record, poll | BODY, BODY | BODY | Pending capability requests | hold FAIL, release FAIL |
+
+Report-only, the same in every case: the pressed button is natively `disabled` during the hold (`aria-disabled` and `aria-busy` null); the card sees one focusout, at the press (`relatedTarget` null); Approve's box at rest is 76.34 x 26 on all three surfaces. E3 was reached. E4's report-only leg (F1's evidence): focus goes from the reason textbox to BODY during a held read, and the textbox is disabled. The chat card's status landings pass on the unfixed tree only because its `focused` flag is not cleared by that blur.
+
+**M2, the change and its tests (§3, §4).** `tsc -b` exit 0; the M2 Vitest set (§7 command 2) 9 files, 280 passed (271 before); M1's spec 7 passed on the fixed card (every hold sample is the pressed button, every release lands on its target, Approve's box at rest is 76.34375 x 26, 0 px different from M1's); `ad1312s4` 9 passed. With the card put back to the old logic 11 tests fail (W1 x2, W2, W3, W4, C1 x2, S1 x2, P1 x2) and 269 pass.
+
+**Departure: §13 criterion 5 and `approval-ui` (§7 M2 command 4).** The command exits non-zero on this host. 13 of 17 pass and the same 4 fail with the card at the candidate, with the card at its previous blob, and on four bases in temporary work trees: `origin/main` `20005080a`, `c47b0f518`, `896393d53` and `e85f6a4b0` (AD-1312 slice 4's base). The four are the standing-approval tests of `ui/e2e/approval-ui.spec.ts` (`:188`, `:271` twice, for the null and the invalid receipt, and `:293`), each failing at `expect(evidence.action.active_approvals).toHaveLength(1)` (`:199`, `:282`, `:310`) with 0 received; the UI says "Approval recorded; standing authority was not confirmed. Future runs may ask again." The test that covers this change (`:585`, with `:588-592` and `:610-614`) passes on the candidate and on every base.
+
+The Architect ruled on 2026-12-15 (read-only bridge call, session `73a5e79b-d6b7-4f64-817d-33ee92036f23`): BF-1064 proceeds, and criterion 5 is read as "no change against the base for `approval-ui`". The wording of criterion 5 in §13 is not changed; this note is the annotation. The bisect is also recorded in the pull request.
+
+Cause, read in the code and not observed in a log (the fixture runs at warning level and the withholding is an INFO line): AD-1321 (`0debd77b7`, 2026-10-09, #1476) made a standing rule fail closed unless the request's work item has a confirmed value band and stakes (`_work_item_value_confirmed` in `src/probos/routers/capability_requests.py`, `value_context_standing_eligible` in `src/probos/workforce.py`). The fixture's `_work_item` (`tests/fixtures/approval_ui_bridge.py:396-401`, last changed 2026-10-08) creates its work items without either (`create_work_item` sets neither, and the `WorkItem` fields default to `None`, `workforce.py:981-982`), so each standing grant the spec asks for is withheld by design and the one-time approval stands. The decision itself is recorded (the response is a success). The three "AD-1169" lines in the run's stderr are the fixture's own scenario faults (`logger.warning` at `fault_report.py:902-906`, filed at `approval_ui_bridge.py:420`), not the cause, and neither AD-1154 warning for a failed issue (no store, a failed write) appears. No gate or CI runs the spec: nothing in `scripts/*.py` or `tests/` names it, and `.github/workflows/ci.yml:64` mentions Playwright only in a pip comment. It is filed after the merge as an item of the one follow-up, with F1 (§12). `approval-ui.spec.ts` and the fixture are not edited here (§0).
+
+**The campaign of record (§6).** Base: the M2 commit `8ce8dbf62`, tree `10dbfa503f4435f106b625bcbcaad37b4a53c6a4`; `CapabilityRequestCard.tsx` sha256 `a8017cc5afb63797c2a48db28729a0214aba31b05b17ff7018bf344bd4ac4285`. Run on 2026-12-15 (UTC) in an export of that commit (`ui`, `src`, `tests/__init__.py` and `tests/fixtures`, because ApprovalWave's Python-boundary cases read them; `node_modules` by junction). The harness refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, and it restores the file and compares it by hash after every row (0 restore failures in 11 row runs). Baselines: B1064A `Tests  280 passed (280)`, B1064E exit 0 (7 passed in the same export's log).
+
+| Row | Part | Result | Named case among the failures |
+|---|---|---|---|
+| R1 | A | KILLED | P1, both instances (hosted false and true): 2 failed, 278 passed |
+| R2 | A | KILLED | W3: 1 failed, 279 passed |
+| R3 | A | KILLED | W1 x2 among 10 failed (also C1 x2, S1 x2, W2, W3, P1 x2) |
+| R4 | A | KILLED | W1 x2 among 10 failed (the same ten) |
+| R5 | A | KILLED | W2 among 8 failed (also C1 x2, S1 x2, W1 Approve, W3, W4) |
+| R6 | A | KILLED | W3: 1 failed, 279 passed |
+| R7 | A | KILLED | W4: 1 failed, 279 passed |
+| R4e | B | KILLED | E2a among 6 of 7 failed (E1, E2a, E2b, E3a, E3b, E4) |
+| R6e | B | KILLED | E4 among 6 of 7 failed (the same six) |
+
+No row survived, and no §5 browser row was "not reproduced", because M1 confirmed. The equivalent non-row of §6 (dropping `busy ||` from `inFlight`) was run as two extra rows to check the argument instead of assuming it: EQ1 (Vitest) SURVIVED with `Tests  280 passed (280)`, and EQ1e (Chromium) SURVIVED with exit 0; both restored by hash. Criterion 6 holds.
