@@ -381,8 +381,8 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   const duties = rec.duties;
   const assignments = rec.active_assignments || [];
   const cognitiveSkills = rec.cognitive_skills;
-  // BF-1068 (#2159): the record lists the crew member's effective skill set (defaults plus the Captain's On, minus Off).
-  const cognitiveHeading = 'COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER'
+  // BF-1068 (#2159): the heading names what the record reports (acm.py block 7, at the record's stored rank), not what the runtime serves (F-S4-3).
+  const cognitiveHeading = 'COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER'
     + (cognitiveSkills === undefined ? '' : ` (${rec.cognitive_skill_count ?? cognitiveSkills.length})`);
   const billet = rec.billet;
 
@@ -564,7 +564,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
               <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>{NOT_REPORTED}.</div>
             ) : cognitiveSkills.length === 0 ? (
               <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>
-                None enabled for this crew member.
+                None on record for this crew member.
               </div>
             ) : (
               cognitiveSkills.map(s => (
