@@ -373,6 +373,13 @@ def ttl_words(seconds: int) -> str:
     return f"{seconds} s"
 
 
+def member_mention(slot_id: str, callsign: str) -> str:
+    """How a notice names a member: ``@<callsign>``, or the plain slot id when ``callsign`` is the slot id, which is
+    what ``callsign_of`` gives for a member with no callsign. A slot id is not a callsign and its hyphen would end the
+    mention, so it carries no ``@`` (#2143 F11)."""
+    return f"@{callsign}" if callsign != slot_id else slot_id
+
+
 async def _record_outcome(store: Any, item: WorkItem, executor: str, outcome: Any) -> None:
     """A1 (F4): how a run that neither filed a call nor was parked is recorded. Done only when the executor completed
     with an answer; any other stop (its step limit, its token budget, an error, an empty answer) is failed, with the
@@ -521,7 +528,7 @@ class AgentWorkRunner:
         # A1 (F8): the requester and every watcher of a deduplicated request; posted once (the decline is claimed above).
         recipients = await self._service.notice_recipients(item.id)
         names = [self._callsign_of(slot) for slot in recipients]
-        mentions = " ".join(f"@{name}" for name in names)
+        mentions = " ".join(member_mention(slot, name) for slot, name in zip(recipients, names))
         posted = await self._post(item, record, f"{mentions} {self._callsign_of(member.slot_id)} declined work item {short} (\"{item.title}\"): {why}")
         told = ", ".join(names)
         if not posted:  # A1 (F9, the literal): a post that did not go through is not "told"
@@ -561,7 +568,7 @@ class AgentWorkRunner:
                 claimed = [notice.recipient for notice in notices if await self._service.claim_notice(work_item_id, notice.recipient)]
                 if not claimed:
                     continue
-                mentions = " ".join(f"@{self._callsign_of(recipient)}" for recipient in claimed)
+                mentions = " ".join(member_mention(recipient, self._callsign_of(recipient)) for recipient in claimed)
                 body = outcome_text(item, notices[0].outcome, mentions=mentions, denial=await _denial_reason(self._requests, item))
                 if await self._post(item, record, body):
                     told += len(claimed)
@@ -777,7 +784,7 @@ class AgentWorkRunner:
             return 0
         reason = _provenance(item).get("reason", "")
         body = (
-            " ".join(f"@{self._callsign_of(slot)}" for slot in fresh)
+            " ".join(member_mention(slot, self._callsign_of(slot)) for slot in fresh)
             + f" {self._callsign_of(record.requester)} asks {record.department} for work with {record.tool_id}: "
             f"\"{item.title}\". Reason: {reason}. Work item {item.id}. To take it, reply in this thread with "
             f"[CLAIM_WORK {item.id}]. If it is not yours to do, reply with [DECLINE_WORK {item.id}] and your reason, "

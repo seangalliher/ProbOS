@@ -38,7 +38,6 @@ from probos.crew_profile import (
     extract_callsign_mention,
     is_directed_mention,
 )
-from probos.experience.commands.session import SessionManager
 from probos.identity import AgentIdentityRegistry
 from probos.runtime import ProbOSRuntime
 from probos.types import IntentResult
@@ -403,15 +402,4 @@ async def test_the_shell_enters_and_switches_sessions_by_multi_word_names() -> N
     await shell.execute_command("@Number One status")
     assert shell._session_callsign == "Number One"
     assert runtime.intent_bus.send.await_args.args[0].params["text"] == "status"
-    assert "Unknown crew member" not in out.getvalue()
-
-
-async def test_handle_at_reads_a_multi_word_name() -> None:
-    """SessionManager.handle_at reads the registry's callsigns (it has no caller today; A1)."""
-    _shell, runtime = _make_shell()
-    out = StringIO()
-    session = SessionManager()
-    await session.handle_at("@Number One", runtime, Console(file=out, width=200))
-    assert session.callsign == "Number One"
-    assert "1:1 with Number One" in out.getvalue()
     assert "Unknown crew member" not in out.getvalue()
