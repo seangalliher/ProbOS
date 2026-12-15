@@ -3204,6 +3204,10 @@ def _wire_hybrid_dispatch(*, runtime: Any, config: "SystemConfig") -> bool:
         config=cfg,
         emit_event=emit_fn,
     )
+    # BF-1077 (#2143 B1): the store asks the router's own predicate whether a push is the router's to deliver.
+    work_item_store = getattr(runtime, "work_item_store", None)
+    if work_item_store is not None:
+        work_item_store.attach_dispatch_predicate(runtime.work_item_router.is_dispatchable)
 
     # AD-581a: register WorkItemRouter as listener for WORK_ITEM_CREATED.
     # runtime.add_event_listener handles async callables via asyncio.create_task.
