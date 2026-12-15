@@ -8,7 +8,7 @@ import type { SectionDescriptorDTO } from '../../store/useSettingsStore';
 import { ControlPanelIcon, SectionIcon } from './icons';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
-import { SettingsConfirmStrip } from './SettingsConfirmStrip';
+import { ConfirmStrip } from '../ui/ConfirmStrip';
 import { stackedSidebarMaxHeight, type SettingsLayout } from './settingsLayout';
 
 const STROKE_AMBER = '#f0b060';
@@ -260,7 +260,7 @@ export default function SettingsSidebar({ layout = 'wide', viewportHeight = 0 }:
           Reset window layout
         </Button>
         {confirmReset && (
-          <SettingsConfirmStrip
+          <ConfirmStrip
             testId="settings-reset-confirm"
             message={RESET_MESSAGE}
             cancelLabel="Keep layout"

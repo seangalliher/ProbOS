@@ -161,7 +161,8 @@ describe('Ship\'s Locker truth (AD-1312 S1b)', () => {
     const subtitle = screen.getByText(SUBTITLE);
     expect(note.parentElement).toBe(subtitle.parentElement);
     expect(subtitle.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByTestId('ships-locker-loading')).toBeInTheDocument();
+    // AD-1312 S4 (P7, S4-D15): the pending catalog shows ResourceStatus's loading line; ships-locker-loading is removed (4.10).
+    expect(screen.getByText('Locker catalog: Loading.')).toBeInTheDocument();
   });
 
   it('five holders read as three callsigns and "+2"', async () => {

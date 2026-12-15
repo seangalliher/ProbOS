@@ -23,17 +23,30 @@
  * successful read a field the ship did not send says "Not reported" and never
  * reads as zero or none.
  *
+ * AD-1312 S4: the ambient-vision grant is a one-change draft (Apply reads the record again, writes once and reads again, so
+ * the row shows only what the ship reports), the crew member's pending capability requests appear through the shared
+ * decision card, and trust is a captioned reported number.
+ *
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import StandingOrders from './StandingOrders';
 import SkillManagement from './SkillManagement';
 import { CapabilityPanel } from '../profile/CapabilityPanel';
+import { CapabilityRequestCard } from '../capability/CapabilityRequestCard';
+import { AccessDraftStrip, useAccessDraft } from '../crew/AccessDraftStrip';
+import {
+  draftStatus, isSuccess, outcomeText, PRE_READ_FAILED, readAnswer, refusalMessage, REREAD_FAILED, SOURCE_NOT_REPORTED, visionNowText,
+  type AccessDraft, type Confirmation, type Via, type WriteAnswer,
+} from '../crew/accessDraft';
 import { ToolAccessList } from '../crew/ToolAccessList';
 import { NOT_REPORTED, reportedNumber, toolAccessFromRecord } from '../crew/crewTruth';
+import { TRUST_CAPTION, trustText } from '../crew/TrustReading';
+import { Disclosure } from '../ui/Disclosure';
 import { ResourceStatus } from '../ui/ResourceStatus';
-import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
+import { isCapabilityRequestView, useStore } from '../../store/useStore';
+import { idleResource, loadingResource, readResource, requestResource, resourceMessage } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
 interface Personality {
@@ -134,7 +147,19 @@ interface RosterSummary {
 interface Props {
   agentId: string;
   summary?: RosterSummary | null;
+  /** AD-1312 S4: false (Personnel closed) ends an open draft, as a change of crew member does. Default true. */
+  active?: boolean;
 }
+
+// AD-1312 S4 (S4-D6): the wording of the pending-requests section.
+export const NO_PENDING_REQUESTS = 'No pending capability requests for this crew member.';
+export const REQUESTS_STALE = ' Showing last-known requests; current count unknown.';
+export const REQUESTS_NOTE = 'Requests filed by the system or under another name are not listed here.';
+export const REQUESTS_HEADER = 'Pending Capability Requests';
+
+type VisionDraft = Extract<AccessDraft, { enabled: boolean }> & { readonly kind: 'vision' };
+
+const isVisionDraft = (draft: AccessDraft): draft is VisionDraft => draft.kind === 'vision';
 
 // AD-1312 S1b (S1b-D10): a body is accepted only when every member the page reads has the shape the page reads, so a
 // malformed member fails the read instead of throwing while the page renders.
@@ -238,7 +263,30 @@ function Bar({ value }: { value: number }) {
   );
 }
 
-export default function ServiceRecord({ agentId, summary }: Props) {
+/* AD-1312 S4 (S4-D6, P-D8): this crew member's pending capability requests, through the shared decision card. A request
+ * filed by the system or under another name is not listed (R3); a decision the card has retired moves focus to the region. */
+function PendingCapabilityRequests({ agentId }: { agentId: string }): React.JSX.Element {
+  const resource = useStore(state => state.approvalResources.capability);
+  const feedback = useStore(state => state.capabilityDecisionFeedback);
+  const regionRef = useRef<HTMLElement>(null);
+  const rows = (resource.data?.requests.filter(isCapabilityRequestView) ?? []).filter(row => row.agent_id === agentId);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const ids = [...byId.keys(), ...[...feedback.entries()].filter(([id, entry]) => !byId.has(id) && entry.outcome.request.agent_id === agentId).map(([id]) => id)];
+  const known = resource.status === 'ready' || resource.status === 'empty';
+  return (
+    <section ref={regionRef} tabIndex={-1} data-hxi-focus="" aria-label="Pending capability requests" data-testid="sr-section-requests">
+      <div style={sectionHeader(REQUESTS_HEADER)}>{REQUESTS_HEADER}</div>
+      <div role="status" aria-label="Pending capability requests status" style={{ fontSize: 11, color: '#666680', marginBottom: 6 }}>
+        {known ? (ids.length === 0 ? NO_PENDING_REQUESTS : null) : resourceMessage(resource.status)}
+        {(resource.stale || resource.refreshing) && REQUESTS_STALE}
+      </div>
+      <div data-testid="sr-requests-note" style={{ fontSize: 10, color: '#666680', marginBottom: 6 }}>{REQUESTS_NOTE}</div>
+      {ids.map(id => <CapabilityRequestCard key={id} requestId={id} request={byId.get(id)} onRetired={() => regionRef.current?.focus()} />)}
+    </section>
+  );
+}
+
+export default function ServiceRecord({ agentId, summary, active = true }: Props) {
   const [recordState, setRecordState] = useState<ResourceState<CrewRecord>>(
     () => loadingResource(idleResource<CrewRecord>(agentId), agentId),
   );
@@ -247,13 +295,17 @@ export default function ServiceRecord({ agentId, summary }: Props) {
   );
   const [recordAttempt, setRecordAttempt] = useState(0);
   const [certAttempt, setCertAttempt] = useState(0);
+  const recordStatusRef = useRef<HTMLDivElement>(null);
+  const qualificationsRef = useRef<HTMLDivElement>(null);
   const [tiers, setTiers] = useState<OrderTier[]>([]);
-  // AD-982a: local vision-capability state, optimistically updated on toggle. The seed is written only when this
+  // AD-982a: local vision-capability state. The seed is written only when this
   // crew member's record read settles (an aborted read never writes) and every settle overwrites it: from the
-  // record, else the roster summary, else null. Invariant: the toggle renders only when the identity-checked record
+  // record, else the roster summary, else null. Invariant: the vision row renders only when the identity-checked record
   // has settled and the seed belongs to this crew member, so a seed from an earlier read is never shown while a
-  // new read (another member's, a return to this one, or a Retry) is pending. null = unknown.
+  // new read (another member's, a return to this one, or a Retry) is pending. null = unknown. AD-1312 S4: a grant or
+  // revoke writes this state only from a fresh read of the record (never optimistically), through the identity-checked setter below.
   const [vision, setVision] = useState<{ agentId: string; value: boolean } | null>(null);
+  const visionHost = useAccessDraft(agentId, active);
 
   useEffect(() => {
     if (!agentId) return;
@@ -333,6 +385,72 @@ export default function ServiceRecord({ agentId, summary }: Props) {
     + (cognitiveSkills === undefined ? '' : ` (${rec.cognitive_skill_count ?? cognitiveSkills.length})`);
   const billet = rec.billet;
 
+  // The seed is written through the identity it was read for, so a result for another crew member lands nowhere.
+  const showVision = (identity: string, value: boolean): void => setVision((current) => (
+    current !== null && current.agentId === identity ? { agentId: identity, value } : current
+  ));
+  // null: the read failed, or the record does not say (the draft cannot be checked against what the ship reports).
+  const readVision = async (identity: string): Promise<boolean | null> => {
+    try {
+      const fresh = await readResource(`/api/crew/${encodeURIComponent(identity)}/record`, isCrewRecord);
+      return typeof fresh.vision_capable === 'boolean' ? fresh.vision_capable : null;
+    } catch {
+      return null;
+    }
+  };
+  const openVision = (current: boolean): void => visionHost.toggle({
+    agentId, callsign, kind: 'vision', itemId: 'vision', itemName: 'Ambient vision', rowKey: 'vision', enabled: !current,
+    agentType: summary?.agent_type ?? '', from: String(current), fromText: visionNowText(current), sourceText: SOURCE_NOT_REPORTED,
+  });
+  const applyVision = async (draft: VisionDraft): Promise<void> => {
+    if (!visionHost.begin(draft)) return;
+    const before = await readVision(draft.agentId);
+    if (before === null) {
+      visionHost.settle(draft, PRE_READ_FAILED);
+      return;
+    }
+    showVision(draft.agentId, before);
+    if (!visionHost.isCurrent(draft)) return;
+    if (String(before) !== draft.from) {
+      visionHost.settle(draft, null);
+      visionHost.discardRef.current?.focus();
+      return;
+    }
+    const next = draft.enabled;
+    let answer: WriteAnswer | null = null;
+    try {
+      const resp = await fetch(`/api/agent/${agentId}/vision-capability/set`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled: next,
+          reason: next ? 'Captain granted ambient vision' : 'Captain revoked ambient vision',
+        }),
+      });
+      answer = await readAnswer(resp);
+    } catch {
+      answer = null;
+    }
+    const refusal = answer === null ? null : refusalMessage(answer);
+    if (refusal !== null) {
+      visionHost.settle(draft, refusal);
+      return;
+    }
+    const via: Via = answer === null ? 'network' : isSuccess(answer) ? 'answer' : answer.status;
+    const after = await readVision(draft.agentId);
+    if (after === null) {
+      visionHost.finish(draft, REREAD_FAILED, 'sr-vision-draft');
+      return;
+    }
+    showVision(draft.agentId, after);
+    const confirmValue: Confirmation = after === draft.enabled ? 'applied' : 'unchanged';
+    const text = outcomeText(draft, confirmValue, via, visionNowText(after));
+    if (via !== 'answer' && confirmValue !== 'applied') visionHost.settle(draft, text);
+    else visionHost.finish(draft, text, 'sr-vision-draft');
+  };
+  const visionDraft = visionHost.access !== null && isVisionDraft(visionHost.access.draft) ? visionHost.access.draft : null;
+  const verb = visionCapable ? 'Revoke…' : 'Grant…';
+
   const labelRow = (label: string, value: React.ReactNode) => (
     <div style={{ display: 'flex', gap: 12, fontSize: 11, padding: '2px 0' }}>
       <span style={{ width: 130, flexShrink: 0, color: '#8888a0' }}>{label}</span>
@@ -355,48 +473,49 @@ export default function ServiceRecord({ agentId, summary }: Props) {
           {labelRow('Department', department || '\u2014')}
           {labelRow('Post / Billet', post || 'Unbilleted')}
           {rec.lifecycle_state && labelRow('Lifecycle', rec.lifecycle_state)}
-          {/* AD-982a: ambient vision-capability grant/revoke. Permanent
-              (persists across restart). Renders only once state is known. */}
-          {visionCapable !== null && (
-            <div style={{ display: 'flex', gap: 12, fontSize: 11, padding: '6px 0', alignItems: 'center' }}>
-              <span style={{ width: 130, flexShrink: 0, color: '#8888a0' }}>Ambient vision</span>
-              <button
-                data-testid="sr-vision-toggle"
-                onClick={async () => {
-                  const next = !visionCapable;
-                  // The write settles only while the toggle still belongs to this crew member.
-                  const settle = (value: boolean) => setVision((current) => (
-                    current !== null && current.agentId === agentId ? { agentId, value } : current
-                  ));
-                  settle(next);  // optimistic
-                  try {
-                    const resp = await fetch(`/api/agent/${agentId}/vision-capability/set`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        enabled: next,
-                        reason: next ? 'Captain granted ambient vision' : 'Captain revoked ambient vision',
-                      }),
-                    });
-                    if (!resp.ok) settle(!next);  // revert on failure
-                  } catch {
-                    settle(!next);  // revert on error
-                  }
-                }}
-                style={{
-                  background: visionCapable ? 'rgba(240,176,96,0.15)' : 'rgba(255,255,255,0.05)',
-                  border: `1px solid ${visionCapable ? 'rgba(240,176,96,0.5)' : 'rgba(255,255,255,0.15)'}`,
-                  borderRadius: 4, padding: '2px 10px', cursor: 'pointer',
-                  color: visionCapable ? '#f0b060' : '#8888a0', fontSize: 11,
-                }}
-                title={visionCapable
-                  ? 'Ambient vision ON (camera/screen) — click to revoke. Persists across restart.'
-                  : 'Ambient vision OFF — click to grant camera/screen access. Persists across restart.'}
-              >
-                {visionCapable ? 'Granted' : 'Off'}
-              </button>
-            </div>
-          )}
+          {/* AD-982a: ambient vision-capability grant/revoke. Permanent (persists across restart). AD-1312 S4: the row's
+              opener drafts one change; the state and the opener render only once the state is known. */}
+          <section ref={visionHost.regionRef} tabIndex={-1} aria-label="Ambient vision">
+            {visionCapable !== null && (
+              <div style={{ display: 'flex', gap: 12, fontSize: 11, padding: '6px 0', alignItems: 'center' }}>
+                <span style={{ width: 130, flexShrink: 0, color: '#8888a0' }}>Ambient vision</span>
+                <span
+                  data-testid="sr-vision-state"
+                  style={{
+                    background: visionCapable ? 'rgba(240,176,96,0.15)' : 'rgba(255,255,255,0.05)',
+                    border: `1px solid ${visionCapable ? 'rgba(240,176,96,0.5)' : 'rgba(255,255,255,0.15)'}`,
+                    borderRadius: 4, padding: '2px 10px',
+                    color: visionCapable ? '#f0b060' : '#8888a0', fontSize: 11,
+                  }}
+                >{visionCapable ? 'Granted' : 'Off'}</span>
+                <Disclosure
+                  data-testid="sr-vision-toggle"
+                  data-access-opener="vision"
+                  expanded={visionDraft !== null}
+                  controls={visionHost.stripId}
+                  aria-label={`${verb} ambient vision`}
+                  onToggle={() => openVision(visionCapable)}
+                  style={{
+                    border: '1px solid rgba(255,255,255,0.15)', borderRadius: 4, padding: '2px 10px', cursor: 'pointer',
+                    color: '#c8c8d4', fontSize: 11,
+                  }}
+                >
+                  {verb}
+                </Disclosure>
+              </div>
+            )}
+            {visionHost.access !== null && visionDraft !== null && (
+              <AccessDraftStrip
+                host={visionHost}
+                access={visionHost.access}
+                testId="sr-vision-draft"
+                status={draftStatus(visionDraft, agentId, visionCapable === null ? null : String(visionCapable))}
+                nowText={visionCapable === null ? '' : visionNowText(visionCapable)}
+                onApply={() => { void applyVision(visionDraft); }}
+              />
+            )}
+            {visionHost.outcome !== null && <div role="status" data-testid="sr-vision-draft-outcome">{visionHost.outcome}</div>}
+          </section>
         </div>
         {Object.keys(personality).length > 0 && (
           <div style={{ marginTop: 12 }} data-testid="sr-personality">
@@ -414,7 +533,13 @@ export default function ServiceRecord({ agentId, summary }: Props) {
         )}
       </div>
 
-      <ResourceStatus label="Service record" state={record} onRetry={() => setRecordAttempt((n) => n + 1)} />
+      <div ref={recordStatusRef} tabIndex={-1} data-hxi-focus="" data-testid="sr-record-status">
+        <ResourceStatus
+          label="Service record"
+          state={record}
+          onRetry={() => { recordStatusRef.current?.focus(); setRecordAttempt((n) => n + 1); }}
+        />
+      </div>
 
       {/* Skills & Proficiency */}
       <div data-testid="sr-section-skills">
@@ -455,6 +580,8 @@ export default function ServiceRecord({ agentId, summary }: Props) {
         </div>
       </div>
 
+      <PendingCapabilityRequests agentId={agentId} />
+
       {/* AD-983c: per-agent capability enablement — the Captain enables/disables
           tools + cognitive skills on this agent (bound to the AD-983b API). */}
       <div data-testid="sr-section-capabilities">
@@ -464,11 +591,11 @@ export default function ServiceRecord({ agentId, summary }: Props) {
           SKILLS below lists the cognitive skills enabled for this crew member by department and rank defaults or
           explicit grants (On), and the skills explicitly restricted for this crew member (Off).
         </div>
-        <CapabilityPanel agentId={agentId} />
+        <CapabilityPanel agentId={agentId} callsign={callsign} active={active} />
       </div>
 
       {/* Qualifications — both homes: tool certs (AD-894) + billet quals (AD-595d) */}
-      <div data-testid="sr-section-qualifications">
+      <div ref={qualificationsRef} tabIndex={-1} data-hxi-focus="" data-testid="sr-section-qualifications">
         <div style={sectionHeader('Qualifications')}>Qualifications</div>
         <div style={{ fontSize: 10, color: '#8888a0', letterSpacing: 1, margin: '4px 0' }}>
           CERTIFIED TOOLS
@@ -476,7 +603,7 @@ export default function ServiceRecord({ agentId, summary }: Props) {
         <ResourceStatus
           label="Tool certifications"
           state={certs}
-          onRetry={() => setCertAttempt((n) => n + 1)}
+          onRetry={() => { qualificationsRef.current?.focus(); setCertAttempt((n) => n + 1); }}
           emptyText="No tool certifications were returned."
         />
         {certs.status === 'ready' && certs.data !== null && certs.data.certifications.map(c => (
@@ -565,7 +692,8 @@ export default function ServiceRecord({ agentId, summary }: Props) {
       {recordReady && (
         <div data-testid="sr-section-experience">
           <div style={sectionHeader('Experience')}>Experience</div>
-          {labelRow('Trust', rec.trust || '\u2014')}
+          {labelRow('Trust score (reported)', trustText(rec.trust))}
+          <div data-testid="sr-trust-caption" style={{ fontSize: 10, color: '#666680', padding: '0 0 2px 142px' }}>{TRUST_CAPTION}</div>
           {labelRow('Earned agency', rec.agency_level || '\u2014')}
           {labelRow('Episodes', reportedCount(rec.episode_count))}
         </div>

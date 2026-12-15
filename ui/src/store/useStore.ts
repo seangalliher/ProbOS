@@ -1209,7 +1209,7 @@ function persistWardRoomRect(rect: WardRoomWindowRect): void {
 // experience, not a docked sidebar).
 const PERSONNEL_MODE_KEY = 'probos.personnel.mode';
 const PERSONNEL_RECT_KEY = 'probos.personnel.rect';
-const PERSONNEL_DEFAULT_RECT: WardRoomWindowRect = { x: 120, y: 80, w: 880, h: 660 };
+export const PERSONNEL_DEFAULT_RECT: WardRoomWindowRect = { x: 120, y: 80, w: 880, h: 660 };
 
 export function loadPersonnelLayout(): {
   mode: WardRoomDisplayMode;

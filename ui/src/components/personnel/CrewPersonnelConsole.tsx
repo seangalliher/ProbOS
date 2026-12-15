@@ -23,9 +23,12 @@ import SkillCoverage from './SkillCoverage';
 import ToolCertifications from './ToolCertifications';
 import RolePicker from './RolePicker';
 import ClinicalPanel from '../clinical/ClinicalPanel';
-import { closedSurfaceProps } from '../ui/overlay';
+import { closedSurfaceProps, useOverlayLifecycle } from '../ui/overlay';
+import { Button } from '../ui/Button';
+import { IconButton } from '../ui/IconButton';
 import { ResourceStatus } from '../ui/ResourceStatus';
-import { TOP_BAND_BOTTOM } from '../shell/topBand';
+import { navFocusTarget } from '../shell/navAnchors';
+import { PERSONNEL_STACKED_PADDING, personnelRect, rosterCap } from './personnelRect';
 import { idleResource, loadingResource, requestResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -76,6 +79,11 @@ function deptColor(dept: string | null | undefined): string {
   return DEPT_COLORS[dept.toLowerCase()] || '#8888a0';
 }
 
+const readViewport = (): { w: number; h: number } => ({
+  w: Number.isFinite(window.innerWidth) ? window.innerWidth : 0,
+  h: Number.isFinite(window.innerHeight) ? window.innerHeight : 0,
+});
+
 export default function CrewPersonnelConsole() {
   const open = useStore(s => s.personnelConsoleOpen);
   const close = useStore(s => s.closePersonnelConsole);
@@ -85,6 +93,22 @@ export default function CrewPersonnelConsole() {
 
   const preselectId = useStore(s => s.personnelConsoleAgentId);
   const clearPreselect = useStore(s => s.clearPersonnelPreselect);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState(readViewport);
+  useEffect(() => {
+    const onResize = (): void => setViewport(readViewport());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget('crew'),
+  });
+  // AD-1312 S4 (S4-D11): the box is derived at render from the stored rectangle and the window, and is never written back.
+  const placement = personnelRect(windowRect, displayMode, viewport.w, viewport.h);
 
   const [rosterState, setRosterState] = useState<ResourceState<RosterPayload>>(() => idleResource<RosterPayload>(ROSTER_URL));
   const roster = rosterState.data?.crew ?? [];
@@ -149,10 +173,10 @@ export default function CrewPersonnelConsole() {
   // Drag (floating only) — mirror Ward Room's add-on-down / remove-on-up
   // listener discipline (no always-on global listeners).
   const onHeaderMouseDown = useCallback((e: React.MouseEvent) => {
-    if (displayMode !== 'floating') return;
+    if (displayMode !== 'floating' || placement.full) return;
     setIsDragging(true);
-    dragOffset.current = { x: e.clientX - windowRect.x, y: e.clientY - windowRect.y };
-  }, [displayMode, windowRect]);
+    dragOffset.current = { x: e.clientX - placement.left, y: e.clientY - placement.top };
+  }, [displayMode, placement.full, placement.left, placement.top]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -208,12 +232,14 @@ export default function CrewPersonnelConsole() {
     fontFamily: "'JetBrains Mono', monospace",
     color: '#e0dcd4',
   };
+  const box: React.CSSProperties = {
+    position: 'fixed', left: placement.left, top: placement.top, width: placement.width, height: placement.height,
+  };
   let containerStyle: React.CSSProperties;
   if (displayMode === 'maximized') {
     containerStyle = {
       ...baseChrome,
-      position: 'fixed',
-      inset: 16,
+      ...box,
       border: '1px solid rgba(240, 176, 96, 0.25)',
       borderRadius: 12,
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
@@ -226,9 +252,7 @@ export default function CrewPersonnelConsole() {
   } else if (displayMode === 'docked') {
     containerStyle = {
       ...baseChrome,
-      position: 'fixed',
-      top: TOP_BAND_BOTTOM, right: 0, bottom: 0,
-      width: 520,
+      ...box,
       borderLeft: '1px solid rgba(240, 176, 96, 0.15)',
       zIndex: 20,
       transform: open ? 'translateX(0)' : 'translateX(100%)',
@@ -239,9 +263,7 @@ export default function CrewPersonnelConsole() {
     // floating (default)
     containerStyle = {
       ...baseChrome,
-      position: 'fixed',
-      left: windowRect.x, top: windowRect.y,
-      width: windowRect.w, height: windowRect.h,
+      ...box,
       border: '1px solid rgba(240, 176, 96, 0.25)',
       borderRadius: 12,
       boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
@@ -264,7 +286,16 @@ export default function CrewPersonnelConsole() {
   const selected = roster.find(e => e.agent_id === selectedId) || null;
 
   return (
-    <div data-testid="personnel-console" data-mode={displayMode} style={containerStyle} {...closedSurfaceProps(open)}>
+    <div
+      data-testid="personnel-console"
+      data-mode={displayMode}
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
+      style={containerStyle}
+      {...closedSurfaceProps(open)}
+    >
       {/* Header (drag handle in floating mode) */}
       <div
         onMouseDown={onHeaderMouseDown}
@@ -284,38 +315,35 @@ export default function CrewPersonnelConsole() {
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {/* Dock/Undock toggle */}
-          <span
-            role="button"
-            aria-label={displayMode === 'docked' ? 'Undock Crew Personnel Console' : 'Dock Crew Personnel Console'}
+          <IconButton
+            label={displayMode === 'docked' ? 'Undock Crew Personnel Console' : 'Dock Crew Personnel Console'}
             title={displayMode === 'docked' ? 'Undock to floating window' : 'Dock to sidebar'}
             onMouseDown={e => e.stopPropagation()}
             onClick={() => setDisplayMode(displayMode === 'docked' ? 'floating' : 'docked')}
-            style={{ cursor: 'pointer', display: 'flex', color: displayMode === 'docked' ? '#8888a0' : '#f0b060' }}
+            style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: displayMode === 'docked' ? '#8888a0' : '#f0b060' }}
           >
             {displayMode === 'docked' ? <Undock size={15} /> : <Dock size={15} />}
-          </span>
+          </IconButton>
           {/* Maximize/Restore — hidden in docked mode */}
           {displayMode !== 'docked' && (
-            <span
-              role="button"
-              aria-label={displayMode === 'maximized' ? 'Restore Crew Personnel Console' : 'Maximize Crew Personnel Console'}
+            <IconButton
+              label={displayMode === 'maximized' ? 'Restore Crew Personnel Console' : 'Maximize Crew Personnel Console'}
               title={displayMode === 'maximized' ? 'Restore window' : 'Maximize'}
               onMouseDown={e => e.stopPropagation()}
               onClick={() => setDisplayMode(displayMode === 'maximized' ? 'floating' : 'maximized')}
-              style={{ cursor: 'pointer', display: 'flex', color: '#f0b060' }}
+              style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f0b060' }}
             >
               {displayMode === 'maximized' ? <Restore size={15} /> : <Maximize size={15} />}
-            </span>
+            </IconButton>
           )}
-          <span
-            role="button"
-            aria-label="Close Crew Personnel Console"
+          <IconButton
+            label="Close Crew Personnel Console"
             onClick={close}
             onMouseDown={e => e.stopPropagation()}
-            style={{ cursor: 'pointer', color: '#8888a0', display: 'flex' }}
+            style={{ cursor: 'pointer', color: '#8888a0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <Close size={16} />
-          </span>
+          </IconButton>
         </div>
       </div>
 
@@ -336,10 +364,10 @@ export default function CrewPersonnelConsole() {
         ] as [ConsoleView, string][]).map(([key, label]) => {
           const active = view === key;
           return (
-            <button
+            <Button
               key={key}
-              type="button"
               data-testid={`personnel-tab-${key}`}
+              aria-pressed={active}
               onClick={() => setView(key)}
               style={{
                 fontSize: 10, letterSpacing: 1, fontWeight: 700,
@@ -354,7 +382,7 @@ export default function CrewPersonnelConsole() {
               }}
             >
               {label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -374,7 +402,7 @@ export default function CrewPersonnelConsole() {
           data-testid="personnel-tools-pane"
           style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20 }}
         >
-          <ToolCertifications />
+          <ToolCertifications active={open} />
         </div>
       ) : view === 'roles' ? (
         /* Role-template picker surface (AD-1010). */
@@ -394,13 +422,15 @@ export default function CrewPersonnelConsole() {
         </div>
       ) : (
       /* Master-detail body */
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div style={{ display: 'flex', flexDirection: placement.stacked ? 'column' : 'row', flex: 1, minHeight: 0 }}>
         {/* Master — roster */}
         <div
           data-testid="personnel-roster-pane"
           style={{
-            width: 260, flexShrink: 0, overflowY: 'auto',
-            borderRight: '1px solid rgba(255,255,255,0.06)',
+            ...(placement.stacked
+              ? { width: '100%', maxHeight: rosterCap(placement.height), flexShrink: 0, borderBottom: '1px solid rgba(255,255,255,0.06)' }
+              : { width: 260, flexShrink: 0, borderRight: '1px solid rgba(255,255,255,0.06)' }),
+            overflowY: 'auto',
           }}
         >
           {preselectMissed && (
@@ -411,7 +441,7 @@ export default function CrewPersonnelConsole() {
           <ResourceStatus
             label="Personnel roster"
             state={rosterState}
-            onRetry={() => { void readRoster(); }}
+            onRetry={() => { rootRef.current?.focus(); void readRoster(); }}
             emptyText="No crew aboard."
           />
           {roster.length > 0 && (
@@ -428,16 +458,18 @@ export default function CrewPersonnelConsole() {
                   const isSel = entry.agent_id === selectedId;
                   const rankKey = (entry.rank || '').toLowerCase();
                   return (
-                    <div
+                    <Button
                       key={entry.agent_id}
-                      role="button"
                       data-testid={`personnel-roster-row-${entry.agent_id}`}
+                      aria-current={isSel ? 'true' : undefined}
                       onClick={() => { setSelectedId(entry.agent_id); setPreselectMissed(false); }}
                       style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         padding: '6px 14px',
                         cursor: 'pointer',
                         background: isSel ? 'rgba(240, 176, 96, 0.12)' : 'transparent',
+                        width: '100%', textAlign: 'left',
+                        border: 'none',
                         borderLeft: isSel ? '2px solid #f0b060' : '2px solid transparent',
                       }}
                     >
@@ -452,7 +484,7 @@ export default function CrewPersonnelConsole() {
                           {RANK_LABELS[rankKey] || rankKey.toUpperCase()}
                         </span>
                       )}
-                    </div>
+                    </Button>
                   );
                 })}
               </div>
@@ -464,11 +496,11 @@ export default function CrewPersonnelConsole() {
         <div
           data-testid="personnel-record-pane"
           style={{
-            flex: 1, minWidth: 0, overflowY: 'auto', padding: 24,
+            flex: 1, minWidth: 0, overflowY: 'auto', padding: placement.stacked ? PERSONNEL_STACKED_PADDING : 24,
           }}
         >
           {selected ? (
-            <ServiceRecord agentId={selected.agent_id} summary={selected} />
+            <ServiceRecord agentId={selected.agent_id} summary={selected} active={open} />
           ) : (
             <div style={{
               height: '100%', display: 'flex', flexDirection: 'column',
@@ -482,8 +514,8 @@ export default function CrewPersonnelConsole() {
       </div>
       )}
 
-      {/* Resize handle (floating only) */}
-      {displayMode === 'floating' && (
+      {/* Resize handle (floating only; a box that fills the window cannot be resized) */}
+      {displayMode === 'floating' && !placement.full && (
         <div
           data-testid="personnel-resize-handle"
           onMouseDown={onResizeMouseDown}

@@ -15,6 +15,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 
+import { Button } from '../ui/Button';
+import { Disclosure } from '../ui/Disclosure';
+import { Field } from '../ui/Field';
+import { Select } from '../ui/Select';
+
 interface RoleSkill {
   id: string;
   min_proficiency: number;
@@ -178,24 +183,24 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
         restrictions override the role.
       </div>
 
-      <div style={{ marginBottom: 14 }}>
-        <label style={{ fontSize: 9, letterSpacing: 1, color: '#8888a0', textTransform: 'uppercase', display: 'block', marginBottom: 3 }}>
-          Apply to crew member
-        </label>
-        <select
-          data-testid="role-agent-select"
-          value={selectedAgentId}
-          onChange={(e) => { setSelectedAgentId(e.target.value); setResult(null); setError(null); }}
-          style={{ ...fieldStyle, minWidth: 240 }}
-        >
-          <option value="">Select crew member…</option>
-          {roster.map((r) => (
-            <option key={r.agent_id} value={r.agent_id}>
-              {r.callsign || r.agent_id}{r.post ? ` — ${r.post}` : ''}
-            </option>
-          ))}
-        </select>
-      </div>
+      <Field label="Apply to crew member" style={{ marginBottom: 14, width: 'fit-content', minWidth: 240 }}>
+        {(agentControl) => (
+          <Select
+            {...agentControl}
+            data-testid="role-agent-select"
+            value={selectedAgentId}
+            onChange={(e) => { setSelectedAgentId(e.target.value); setResult(null); setError(null); }}
+            style={fieldStyle}
+          >
+            <option value="">Select crew member…</option>
+            {roster.map((r) => (
+              <option key={r.agent_id} value={r.agent_id}>
+                {r.callsign || r.agent_id}{r.post ? ` — ${r.post}` : ''}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
 
       {error && (
         <div data-testid="role-error" style={{ fontSize: 11, color: '#d05050', marginBottom: 8 }}>
@@ -224,9 +229,10 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <button
+                  <Disclosure
                     data-testid={`role-expand-${role.role_id}`}
-                    onClick={() => setExpanded(isOpen ? null : role.role_id)}
+                    expanded={isOpen}
+                    onToggle={() => setExpanded(isOpen ? null : role.role_id)}
                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', color: '#c8c8d4', padding: 0 }}
                   >
                     <span style={{ fontSize: 12 }}>{role.title || role.agent_type}</span>
@@ -238,15 +244,15 @@ export default function RolePicker({ deps }: RolePickerProps = {}) {
                     <span style={{ fontSize: 9, color: '#8888a0', marginLeft: 8 }}>
                       {role.skills.length} skills · {role.tools.length} tools · {role.capabilities.length} caps
                     </span>
-                  </button>
-                  <button
+                  </Disclosure>
+                  <Button
                     data-testid={`role-apply-${role.role_id}`}
                     onClick={() => apply(role.role_id)}
                     disabled={busyRole === role.role_id}
                     style={chipStyle('#f0b060')}
                   >
                     {busyRole === role.role_id ? 'Applying…' : 'Apply'}
-                  </button>
+                  </Button>
                 </div>
 
                 {isOpen && (

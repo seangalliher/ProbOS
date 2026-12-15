@@ -60,9 +60,10 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
     const fetchCapabilities = vi.fn(async () => caps());
 
     // Premise: the selectors below find the controls where they exist, so an absence is not a bad selector.
+    // S4-D5: the editor's openers are disclosures and it no longer renders aria-pressed, so the premise counts [aria-expanded].
     const editor = render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
     await loaded();
-    expect(editor.container.querySelectorAll('[aria-pressed]').length).toBeGreaterThan(0);
+    expect(editor.container.querySelectorAll('[aria-expanded]').length).toBeGreaterThan(0);
     expect(editor.container.querySelectorAll('[data-testid^="cap-toggle-"]').length).toBe(5);
     expect(editor.container.querySelectorAll('[data-testid^="mesh-toggle-"]').length).toBe(3);
     editor.unmount();
@@ -77,6 +78,7 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
     expect(panel.querySelectorAll('[data-testid^="mesh-row-"]').length).toBe(4);
 
     expect(panel.querySelectorAll('[aria-pressed]').length).toBe(0);
+    expect(panel.querySelectorAll('[aria-expanded]').length).toBe(0);
     expect(panel.querySelectorAll('[data-testid^="cap-toggle-"]').length).toBe(0);
     expect(panel.querySelectorAll('[data-testid^="mesh-toggle-"]').length).toBe(0);
     expect(panel.querySelectorAll('button, [role="button"], [role="switch"], input').length).toBe(0);
@@ -87,7 +89,7 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
     const serve = vi.fn<typeof fetch>(async (input) => (String(input).endsWith('/capabilities') ? json(caps()) : json({ ok: true })));
     vi.stubGlobal('fetch', serve);
 
-    const exercise = async (root: HTMLElement): Promise<{ elements: number; focusable: number }> => {
+    const exercise = async (root: HTMLElement): Promise<{ elements: number }> => {
       const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))];
       for (const element of elements) {
         fireEvent.click(element);
@@ -100,15 +102,18 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
         await user.keyboard('{Enter}');
         await user.keyboard(' ');
       }
-      return { elements: elements.length, focusable: focusable.length };
+      return { elements: elements.length };
     };
 
-    // Premise: the same exercise on the editor reaches setCapability and sends POSTs, so a zero below is not a harness artifact.
+    // Premise: the editor reaches setCapability and sends a POST, so a zero below is not a harness artifact. S4-D5: the editor
+    // writes only through a draft, so the premise presses the first opener and then Apply.
     const editorSet = vi.fn(setCapability);
     render(<CapabilityPanel agentId="kirk" deps={{ setCapability: editorSet }} />);
-    const editorRun = await exercise(await loaded());
-    expect(editorRun.focusable).toBeGreaterThan(0);
-    expect(editorSet.mock.calls.length).toBeGreaterThan(0);
+    await loaded();
+    await user.click(screen.getByTestId('cap-toggle-tool-file_reader'));
+    expect(editorSet).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('cap-draft-confirm'));
+    await waitFor(() => expect(editorSet.mock.calls.length).toBeGreaterThan(0));
     await waitFor(() => expect(postCalls(serve).length).toBeGreaterThan(0));
     cleanup();
     serve.mockClear();
@@ -257,16 +262,20 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
     expect(await screen.findByRole('button', { name: 'Retry Capabilities' })).toBeInTheDocument();
   });
 
-  it("without a mode prop the panel renders today's toggles (edit is the default)", async () => {
+  it("without a mode prop the panel renders the editor's states and openers (edit is the default)", async () => {
     const fetchCapabilities = vi.fn(async () => caps());
     render(<CapabilityPanel agentId="kirk" deps={{ fetchCapabilities }} />);
     const panel = await loaded();
 
+    // S4-D5: each row's state is its own element, and its opener is a collapsed disclosure, not an aria-pressed toggle.
     expect(panel.getAttribute('data-mode')).toBeNull();
-    expect(screen.getByTestId('cap-toggle-tool-file_reader').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('cap-toggle-tool-web_search').getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByTestId('mesh-toggle-http_fetch').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('mesh-toggle-run_python').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('cap-state-tool-file_reader').textContent).toBe('On');
+    expect(screen.getByTestId('cap-state-tool-web_search').textContent).toBe('Off');
+    expect(screen.getByTestId('mesh-state-http_fetch').textContent).toBe('Enabled');
+    expect(screen.getByTestId('mesh-state-run_python').textContent).toBe('Disabled');
+    for (const id of ['cap-toggle-tool-file_reader', 'cap-toggle-tool-web_search', 'mesh-toggle-http_fetch', 'mesh-toggle-run_python']) {
+      expect(screen.getByTestId(id).getAttribute('aria-expanded')).toBe('false');
+    }
     expect(panel.textContent).toContain('TOOLS (2)');
     expect(panel.textContent).not.toContain('EXPLICIT TOOL GRANTS');
     cleanup();
@@ -274,7 +283,7 @@ describe('CapabilityPanel inspect mode (AD-1312 S1a)', () => {
     // "edit" asks for the same thing the missing prop does.
     render(<CapabilityPanel agentId="kirk" mode="edit" deps={{ fetchCapabilities }} />);
     await loaded();
-    expect(screen.getByTestId('cap-toggle-skill-summarize').textContent).toBe('On');
+    expect(screen.getByTestId('cap-state-skill-summarize').textContent).toBe('On');
   });
 
   it('a response for the previous crew member never lands on the next', async () => {

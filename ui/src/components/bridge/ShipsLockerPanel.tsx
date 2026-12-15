@@ -11,11 +11,19 @@
  *  AD-1312 S1b: holders show as callsigns and the header says the lists are explicit grants only; the pack list and
  *  a pack's components read through the resource model, so a read that fails is a failure with Retry, never
  *  "disabled" and never "Loading" for ever. A pack answer applies only to the read that is still current (latest wins).
+ *
+ *  AD-1312 S4: the panel uses the shared overlay lifecycle (Escape on the panel, focus back to its opener), starts below the
+ *  navigation band, and reads its catalog through the resource model, so a read that fails or is malformed says so with Retry.
  */
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useStore } from '../../store/useStore';
 import { callsignOf } from '../crew/crewTruth';
 import { ResourceStatus } from '../ui/ResourceStatus';
+import { Disclosure } from '../ui/Disclosure';
+import { IconButton } from '../ui/IconButton';
+import { useOverlayLifecycle } from '../ui/overlay';
+import { navFocusTarget } from '../shell/navAnchors';
+import { TOP_BAND_BOTTOM } from '../shell/topBand';
 import { failedResource, idleResource, loadingResource, readErrorStatus, readResource } from '../../utils/resourceState';
 import type { ResourceState } from '../../utils/resourceState';
 
@@ -35,15 +43,13 @@ export interface Catalog {
 }
 
 export async function fetchCatalog(): Promise<Catalog> {
-  const resp = await fetch('/api/tools/catalog');
-  if (!resp.ok) throw new Error(`catalog fetch failed: ${resp.status}`);
-  const d = await resp.json();
+  const d = await readResource('/api/tools/catalog', isCatalogBody);
   return {
-    tools: Array.isArray(d?.tools) ? d.tools : [],
-    skills: Array.isArray(d?.skills) ? d.skills : [],
-    mesh_intents: Array.isArray(d?.mesh_intents) ? d.mesh_intents : [],
-    mcp_servers: Array.isArray(d?.mcp_servers) ? d.mcp_servers : [],
-    counts: d?.counts ?? { tools: 0, skills: 0, mesh_intents: 0, mcp_servers: 0 },
+    tools: d.tools ?? [],
+    skills: d.skills ?? [],
+    mesh_intents: d.mesh_intents ?? [],
+    mcp_servers: d.mcp_servers ?? [],
+    counts: d.counts ?? { tools: 0, skills: 0, mesh_intents: 0, mcp_servers: 0 },
   };
 }
 
@@ -81,6 +87,50 @@ function isOptionalText(value: unknown): boolean {
 
 function isOptionalFlag(value: unknown): boolean {
   return value === undefined || typeof value === 'boolean';
+}
+
+function isTextList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+// AD-1312 S4 (S4-D15): the catalog read is accepted only when every member the rows read has the shape it reads, so a
+// malformed member (a holder id that is not text) is a failed read with Retry, never an error thrown while the rows render.
+function isCatalogTool(tool: unknown): boolean {
+  return isObject(tool) && typeof tool.id === 'string' && typeof tool.name === 'string' && typeof tool.origin === 'string'
+    && isTextList(tool.held_by);
+}
+
+function isCatalogSkill(skill: unknown): boolean {
+  return isObject(skill) && typeof skill.id === 'string' && typeof skill.name === 'string'
+    && (skill.department === undefined || typeof skill.department === 'string')
+    && isTextList(skill.held_by);
+}
+
+function isCatalogMeshIntent(intent: unknown): boolean {
+  return isObject(intent) && typeof intent.id === 'string' && typeof intent.name === 'string' && typeof intent.tier === 'string'
+    && typeof intent.requires_consensus === 'boolean';
+}
+
+function isCatalogMcp(server: unknown): boolean {
+  return isObject(server) && typeof server.url === 'string';
+}
+
+function isCatalogCounts(counts: unknown): boolean {
+  return isObject(counts) && [counts.tools, counts.skills, counts.mesh_intents, counts.mcp_servers].every(isFiniteNumber);
+}
+
+// An absent array is normalized to [] by fetchCatalog; a present one must hold records the rows can read.
+function absentOrEvery(value: unknown, isMember: (member: unknown) => boolean): boolean {
+  return value === undefined || (Array.isArray(value) && value.every(isMember));
+}
+
+function isCatalogBody(payload: unknown): payload is Partial<Catalog> {
+  return isObject(payload)
+    && absentOrEvery(payload.tools, isCatalogTool)
+    && absentOrEvery(payload.skills, isCatalogSkill)
+    && absentOrEvery(payload.mesh_intents, isCatalogMeshIntent)
+    && absentOrEvery(payload.mcp_servers, isCatalogMcp)
+    && (payload.counts === undefined || isCatalogCounts(payload.counts));
 }
 
 function isPackInfo(member: unknown): boolean {
@@ -150,6 +200,7 @@ interface Props {
 // The pack list is one subject; a pack's components are about the pack they were read for (the state's identity).
 const PACKS = 'packs';
 const NO_PACK = '';
+const CATALOG = 'catalog';
 
 function readState<Data>(identity: string, data: Data, empty: boolean): ResourceState<Data> {
   const status = empty ? 'empty' : 'ready';
@@ -162,17 +213,25 @@ export function ShipsLockerPanel({ deps }: Props) {
   const _fetch = deps?.fetchCatalog ?? fetchCatalog;
   const _fetchPacks = deps?.fetchPacks ?? fetchPacks;
   const _fetchPackDetail = deps?.fetchPackDetail ?? fetchPackDetail;
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogRead, setCatalogRead] = useState<ResourceState<Catalog>>(() => loadingResource(idleResource<Catalog>(CATALOG), CATALOG));
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [packs, setPacks] = useState<ResourceState<PacksInventory>>(() => idleResource<PacksInventory>(PACKS));
   const [expandedPack, setExpandedPack] = useState<string | null>(null);
   const [packDetail, setPackDetail] = useState<ResourceState<PackDetail>>(() => idleResource<PackDetail>(NO_PACK));
-  const [error, setError] = useState(false);
   // The latest pack-list read and the latest components read: an answer applies only while its read is still the
   // latest, so a later read, a collapse or a close makes whatever is in flight change nothing.
   const packsRead = useRef(0);
   const detailRead = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const catalogRef = useRef<HTMLElement>(null);
 
   const close = useCallback(() => useStore.setState({ shipsLockerOpen: false }), []);
+  const lifecycle = useOverlayLifecycle({
+    open,
+    onClose: close,
+    containerRef: rootRef,
+    fallbackFocus: () => navFocusTarget(null),
+  });
 
   const loadPacks = useCallback(() => {
     const read = ++packsRead.current;
@@ -219,11 +278,13 @@ export function ShipsLockerPanel({ deps }: Props) {
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    setCatalog(null);
-    setError(false);
-    _fetch().then((c) => { if (alive) setCatalog(c); }).catch(() => { if (alive) setError(true); });
+    setCatalogRead(loadingResource(idleResource<Catalog>(CATALOG), CATALOG));
+    _fetch().then(
+      (loaded) => { if (alive) setCatalogRead(readState(CATALOG, loaded, false)); },
+      (failure: unknown) => { if (alive) setCatalogRead(failedResource(idleResource<Catalog>(CATALOG), readErrorStatus(failure))); },
+    );
     return () => { alive = false; };
-  }, [open, _fetch]);
+  }, [open, _fetch, catalogAttempt]);
 
   // AD-1003d: packs are an independent read — a packs failure never blocks the catalog (the locker's primary content).
   useEffect(() => {
@@ -239,15 +300,9 @@ export function ShipsLockerPanel({ deps }: Props) {
     };
   }, [open, loadPacks]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, close]);
-
   if (!open) return null;
 
+  const catalog = catalogRead.status === 'ready' ? catalogRead.data : null;
   const inventory = packs.status === 'ready' || packs.status === 'empty' ? packs.data : null;
   const packsPending = packs.status === 'idle' || packs.status === 'loading';
   // The components state counts only for the pack it was read for.
@@ -264,8 +319,12 @@ export function ShipsLockerPanel({ deps }: Props) {
   return (
     <div
       data-testid="ships-locker-panel"
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={lifecycle.onKeyDown}
+      onFocus={lifecycle.onFocus}
       style={{
-        position: 'fixed', inset: 0, zIndex: 30, background: 'rgba(6,6,12,0.94)',
+        position: 'fixed', top: TOP_BAND_BOTTOM, left: 0, right: 0, bottom: 0, zIndex: 30, background: 'rgba(6,6,12,0.94)',
         backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)',
         display: 'flex', flexDirection: 'column', fontFamily: "'JetBrains Mono', monospace",
         color: '#c8c8d8', padding: '0',
@@ -284,23 +343,32 @@ export function ShipsLockerPanel({ deps }: Props) {
             Held by lists explicit grants only, as the ship could read them; access from rank and department is not listed.
           </div>
         </div>
-        <button
+        <IconButton
+          label="Close Ship's Locker"
           data-testid="ships-locker-close"
           onClick={close}
-          aria-label="Close Ship's Locker"
           style={{
             background: 'none', border: '1px solid rgba(255,255,255,0.15)', borderRadius: 4,
-            color: _DIM, fontSize: 14, width: 28, height: 28, cursor: 'pointer', lineHeight: 1,
+            color: _DIM, fontSize: 14, width: 28, height: 28, cursor: 'pointer', lineHeight: 1, textAlign: 'center',
           }}
         >
           {'\u00D7'}
-        </button>
+        </IconButton>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '8px 18px 24px', fontSize: 12 }}>
-        {error && <div data-testid="ships-locker-error" style={{ color: _DIM, padding: '16px 0' }}>Catalog unavailable.</div>}
-        {!error && catalog === null && <div data-testid="ships-locker-loading" style={{ color: _DIM, padding: '16px 0' }}>Loading catalog…</div>}
-        {!error && catalog !== null && (
+      <section
+        ref={catalogRef}
+        tabIndex={-1}
+        data-hxi-focus=""
+        aria-label="Locker catalog"
+        style={{ flex: 1, overflowY: 'auto', padding: '8px 18px 24px', fontSize: 12 }}
+      >
+        <ResourceStatus
+          label="Locker catalog"
+          state={catalogRead}
+          onRetry={() => { catalogRef.current?.focus(); setCatalogAttempt(n => n + 1); }}
+        />
+        {catalog !== null && (
           <>
             {sectionHeader('TOOLS', catalog.counts.tools)}
             {catalog.tools.map((t) => (
@@ -351,7 +419,7 @@ export function ShipsLockerPanel({ deps }: Props) {
             {packsPending ? (
               <div data-testid="locker-packs-loading" style={{ color: '#555568', fontSize: 11 }}>Loading packs…</div>
             ) : inventory === null ? (
-              <ResourceStatus label="Capability packs" state={packs} onRetry={loadPacks} />
+              <ResourceStatus label="Capability packs" state={packs} onRetry={() => { catalogRef.current?.focus(); loadPacks(); }} />
             ) : !inventory.enabled ? (
               <div data-testid="locker-packs-disabled" style={{ color: '#555568', fontSize: 11 }}>
                 Capability Packs are disabled. Enable <code style={{ color: '#7a8aa0' }}>packs.enabled</code> to load packs.
@@ -363,13 +431,14 @@ export function ShipsLockerPanel({ deps }: Props) {
                 <div key={p.name} data-testid={`locker-pack-${p.name}`}>
                   <div style={{ display: 'flex', gap: 10, padding: '2px 0', alignItems: 'center' }}>
                     {p.ok ? (
-                      <button
+                      <Disclosure
                         data-testid={`locker-pack-expand-${p.name}`}
-                        onClick={() => togglePack(p.name)}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#c8d0e0', padding: 0, minWidth: 160, textAlign: 'left', fontFamily: 'inherit', fontSize: 'inherit' }}
+                        expanded={expandedPack === p.name}
+                        onToggle={() => togglePack(p.name)}
+                        style={{ cursor: 'pointer', color: '#c8d0e0', flexBasis: 160, flexShrink: 0, overflowWrap: 'anywhere' }}
                       >
                         {expandedPack === p.name ? '\u2212 ' : '+ '}{p.name}
-                      </button>
+                      </Disclosure>
                     ) : (
                       <span style={{ color: '#d05050', minWidth: 160 }}>{p.name}</span>
                     )}
@@ -390,7 +459,7 @@ export function ShipsLockerPanel({ deps }: Props) {
                       {detail === null || detail.status === 'idle' || detail.status === 'loading' ? (
                         <div style={{ color: '#555568', fontSize: 10 }}>Loading components…</div>
                       ) : components === null ? (
-                        <ResourceStatus label="Pack components" state={detail} onRetry={() => loadDetail(p.name)} />
+                        <ResourceStatus label="Pack components" state={detail} onRetry={() => { catalogRef.current?.focus(); loadDetail(p.name); }} />
                       ) : (components.skills.length === 0 && components.agents.length === 0) ? (
                         <div style={{ color: '#555568', fontSize: 10 }}>No declared components.</div>
                       ) : (
@@ -414,7 +483,7 @@ export function ShipsLockerPanel({ deps }: Props) {
             )}
           </>
         )}
-      </div>
+      </section>
     </div>
   );
 }

@@ -4,8 +4,9 @@
  * The asset/certification surface: browse the ship-wide tool catalog
  * (`GET /api/tools`), select a crew agent (`GET /api/crew/roster`), view their
  * active certifications (`GET /api/crew/{id}/tools`), grant a certification
- * (`POST /api/crew/{id}/tools`), and revoke one behind an explicit two-step
- * confirm (`DELETE /api/crew/{id}/tools/{grant_id}`).
+ * (`POST /api/crew/{id}/tools`), and revoke one
+ * (`DELETE /api/crew/{id}/tools/{grant_id}`). AD-1312 S4: a certify, restrict or revoke press opens a one-change draft
+ * under its place; Apply reads the list again, writes once and reads again, so the list shows only what the ship reports.
  *
  * Framed as PQS-style qualification — the asset-management counterpart to the
  * personnel record. A grant is a Captain-authority privilege edit recorded as
@@ -16,7 +17,20 @@
  * HXI compliance: stroke-only chrome, amber accents, no emoji.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useLayoutEffect, useRef, Fragment } from 'react';
+import { AccessDraftStrip, useAccessDraft } from '../crew/AccessDraftStrip';
+import {
+  certFingerprint, certNowText, confirmCertify, confirmRevoke, draftStatus, EXPLICIT_ONLY, FINISH_FIRST, isSuccess, outcomeText,
+  PRE_READ_FAILED, readAnswer, refusalMessage, REREAD_FAILED, revokeFingerprint,
+  type AccessDraft, type Confirmation, type Via, type WriteAnswer,
+} from '../crew/accessDraft';
+import { Button } from '../ui/Button';
+import { Disclosure } from '../ui/Disclosure';
+import { Field } from '../ui/Field';
+import { Input } from '../ui/Input';
+import { Select } from '../ui/Select';
+import { readResource } from '../../utils/resourceState';
+import { isCertificationsPayload } from './ServiceRecord';
 
 interface CatalogTool {
   tool_id: string;
@@ -40,8 +54,8 @@ interface Certification {
   tool_id: string;
   permission: string;
   is_restriction: boolean;
-  reason: string;
-  issued_by: string;
+  reason?: string | null;
+  issued_by?: string | null;
 }
 
 interface GrantForm {
@@ -94,15 +108,33 @@ const labelStyle: React.CSSProperties = {
   display: 'block',
 };
 
-export default function ToolCertifications() {
+type CertifyDraft = Extract<AccessDraft, { kind: 'certify' }>;
+type RevokeDraft = Extract<AccessDraft, { kind: 'revoke' }>;
+
+const isCertifyDraft = (draft: AccessDraft): draft is CertifyDraft => draft.kind === 'certify';
+const isRevokeDraft = (draft: AccessDraft): draft is RevokeDraft => draft.kind === 'revoke';
+
+interface ToolCertificationsProps {
+  /** AD-1312 S4: false (Personnel closed) ends an open draft, as a change of crew member does. Default true. */
+  active?: boolean;
+}
+
+export default function ToolCertifications({ active = true }: ToolCertificationsProps) {
   const [catalog, setCatalog] = useState<CatalogTool[]>([]);
   const [roster, setRoster] = useState<RosterEntry[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
-  const [certifications, setCertifications] = useState<Certification[]>([]);
+  // The list is tagged with the crew member it was read for: another member's rows are never shown under this one.
+  const [certs, setCerts] = useState<{ agentId: string; rows: Certification[] }>({ agentId: '', rows: [] });
   const [grant, setGrant] = useState<GrantForm>(EMPTY_GRANT);
   const [grantError, setGrantError] = useState<string | null>(null);
-  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
+  const host = useAccessDraft(selectedAgentId, active);
+  const selectedRef = useRef(selectedAgentId);
+  useLayoutEffect(() => { selectedRef.current = selectedAgentId; });
+  // Every read and re-read is shown through this: a late answer for a crew member no longer selected lands nowhere.
+  const showCerts = useCallback((agentId: string, rows: Certification[]): void => {
+    if (selectedRef.current === agentId) setCerts({ agentId, rows });
+  }, []);
+  const certifications = certs.agentId === selectedAgentId ? certs.rows : null;
 
   const refreshCatalog = useCallback(async () => {
     try {
@@ -134,21 +166,21 @@ export default function ToolCertifications() {
 
   const refreshCertifications = useCallback(async (agentId: string) => {
     if (!agentId) {
-      setCertifications([]);
+      showCerts(agentId, []);
       return;
     }
     try {
       const resp = await fetch(`/api/crew/${encodeURIComponent(agentId)}/tools`);
       if (!resp.ok) {
-        setCertifications([]);
+        showCerts(agentId, []);
         return;
       }
       const data = await resp.json();
-      setCertifications(Array.isArray(data?.certifications) ? data.certifications : []);
+      showCerts(agentId, Array.isArray(data?.certifications) ? data.certifications : []);
     } catch {
-      setCertifications([]);
+      showCerts(agentId, []);
     }
-  }, []);
+  }, [showCerts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,11 +195,22 @@ export default function ToolCertifications() {
 
   useEffect(() => {
     refreshCertifications(selectedAgentId);
-    setConfirmRevokeId(null);
-    setRowError(null);
   }, [selectedAgentId, refreshCertifications]);
 
-  const submitGrant = useCallback(async () => {
+  const selectedCallsign = roster.find((r) => r.agent_id === selectedAgentId)?.callsign || selectedAgentId;
+
+  // null: the read failed, or answered a body the page does not accept; the draft then sends nothing (T3).
+  const readCertifications = async (agentId: string): Promise<Certification[] | null> => {
+    try {
+      return (await readResource(`/api/crew/${encodeURIComponent(agentId)}/tools`, isCertificationsPayload)).certifications;
+    } catch {
+      return null;
+    }
+  };
+
+  const submitGrant = useCallback(() => {
+    // A blocked opener does nothing (S4-D4): another draft is open and this one is not.
+    if (host.access !== null && host.access.draft.rowKey !== 'certify') return;
     setGrantError(null);
     if (!selectedAgentId) {
       setGrantError('Select a crew member first.');
@@ -181,62 +224,152 @@ export default function ToolCertifications() {
       setGrantError('Permission is required.');
       return;
     }
+    if (certifications === null) { setGrantError('Tool qualifications were still loading. Try again.'); return; }
+    host.toggle({
+      agentId: selectedAgentId, callsign: selectedCallsign, kind: 'certify', itemId: grant.tool_id,
+      itemName: catalog.find((t) => t.tool_id === grant.tool_id)?.name || grant.tool_id, rowKey: 'certify',
+      permission: grant.permission, isRestriction: grant.is_restriction, reason: grant.reason,
+      from: certFingerprint(certifications, grant.tool_id), fromText: certNowText(certifications, grant.tool_id), sourceText: EXPLICIT_ONLY,
+    });
+  }, [selectedAgentId, selectedCallsign, grant, certifications, catalog, host]);
+
+  const openRevoke = (c: Certification): void => {
+    if (certifications === null) return;
+    host.toggle({
+      agentId: selectedAgentId, callsign: selectedCallsign, kind: 'revoke', itemId: c.grant_id, itemName: c.tool_id,
+      rowKey: `revoke:${c.grant_id}`, toolId: c.tool_id, from: revokeFingerprint(certifications, c.grant_id) ?? '',
+      fromText: certNowText([c], c.tool_id), sourceText: EXPLICIT_ONLY,
+    });
+  };
+
+  // The form resets only for a draft that is still current, tested before finish clears it.
+  const finishCertify = (draft: CertifyDraft, text: string): void => {
+    const reset = host.isCurrent(draft);
+    host.finish(draft, text, 'tool-cert-draft');
+    if (reset) setGrant(EMPTY_GRANT);
+  };
+
+  const applyCertify = async (draft: CertifyDraft): Promise<void> => {
+    if (!host.begin(draft)) return;
+    const before = await readCertifications(draft.agentId);
+    if (before === null) {
+      host.settle(draft, PRE_READ_FAILED);
+      return;
+    }
+    showCerts(draft.agentId, before);
+    if (!host.isCurrent(draft)) return;
+    if (certFingerprint(before, draft.itemId) !== draft.from) {
+      host.settle(draft, null);
+      host.discardRef.current?.focus();
+      return;
+    }
+    let answer: WriteAnswer | null = null;
     try {
-      const resp = await fetch(`/api/crew/${encodeURIComponent(selectedAgentId)}/tools`, {
+      const resp = await fetch(`/api/crew/${encodeURIComponent(draft.agentId)}/tools`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tool_id: grant.tool_id,
+          tool_id: draft.itemId,
           // AD-909a: a restriction is the off-switch — cap at NONE (fully block
           // a READ-for-all mesh tool). A grant uses the selected permission.
-          permission: grant.is_restriction ? 'none' : grant.permission,
-          reason: grant.reason,
-          is_restriction: grant.is_restriction,
+          permission: draft.isRestriction ? 'none' : draft.permission,
+          reason: draft.reason,
+          is_restriction: draft.isRestriction,
         }),
       });
-      if (!resp.ok) {
-        let detail = 'Grant rejected.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setGrantError(detail);
-        return;
-      }
-      setGrant(EMPTY_GRANT);
-      await refreshCertifications(selectedAgentId);
+      answer = await readAnswer(resp);
     } catch {
-      setGrantError('Grant failed.');
+      answer = null;
     }
-  }, [selectedAgentId, grant, refreshCertifications]);
+    const refusal = answer === null ? null : refusalMessage(answer);
+    if (refusal !== null) {
+      host.settle(draft, refusal);
+      return;
+    }
+    const via: Via = answer === null ? 'network' : isSuccess(answer) ? 'answer' : answer.status;
+    const after = await readCertifications(draft.agentId);
+    if (after === null) {
+      finishCertify(draft, REREAD_FAILED);
+      return;
+    }
+    showCerts(draft.agentId, after);
+    const confirmation: Confirmation = confirmCertify(before, after, draft);
+    const text = outcomeText(draft, confirmation, via, certNowText(after, draft.itemId));
+    if (via !== 'answer' && confirmation !== 'applied') host.settle(draft, text);
+    else finishCertify(draft, text);
+  };
 
-  const revoke = useCallback(async (grantId: string) => {
-    setRowError(null);
+  const applyRevoke = async (draft: RevokeDraft): Promise<void> => {
+    if (!host.begin(draft)) return;
+    const before = await readCertifications(draft.agentId);
+    if (before === null) {
+      host.settle(draft, PRE_READ_FAILED);
+      return;
+    }
+    showCerts(draft.agentId, before);
+    if (!host.isCurrent(draft)) return; // revoke: before the gone check and the DELETE
+    if (revokeFingerprint(before, draft.itemId) === null) {
+      host.settle(draft, null);
+      host.discardRef.current?.focus();
+      return;
+    }
+    let answer: WriteAnswer | null = null;
     try {
       const resp = await fetch(
-        `/api/crew/${encodeURIComponent(selectedAgentId)}/tools/${encodeURIComponent(grantId)}`,
+        `/api/crew/${encodeURIComponent(draft.agentId)}/tools/${encodeURIComponent(draft.itemId)}`,
         { method: 'DELETE' },
       );
-      if (!resp.ok) {
-        let detail = 'Revoke rejected.';
-        try {
-          const body = await resp.json();
-          if (body?.detail) detail = body.detail;
-        } catch {
-          /* keep default */
-        }
-        setRowError(detail);
-        return;
-      }
-      await refreshCertifications(selectedAgentId);
+      answer = await readAnswer(resp);
     } catch {
-      setRowError('Revoke failed.');
-    } finally {
-      setConfirmRevokeId(null);
+      answer = null;
     }
-  }, [selectedAgentId, refreshCertifications]);
+    const refusal = answer === null ? null : refusalMessage(answer);
+    if (refusal !== null) {
+      host.settle(draft, refusal);
+      return;
+    }
+    const via: Via = answer === null ? 'network' : isSuccess(answer) ? 'answer' : answer.status;
+    const after = await readCertifications(draft.agentId);
+    if (after === null) {
+      host.finish(draft, REREAD_FAILED, 'tool-cert-draft');
+      return;
+    }
+    showCerts(draft.agentId, after);
+    const confirmation: Confirmation = confirmRevoke(after, draft.itemId);
+    const text = outcomeText(draft, confirmation, via, certNowText(after, draft.toolId));
+    if (via !== 'answer' && confirmation !== 'applied') host.settle(draft, text);
+    // An applied revoke removes its row's opener in the commit that clears the draft, so the region takes focus first.
+    else host.finish(draft, text, 'tool-cert-draft', confirmation === 'applied');
+  };
+
+  const certifyDraft = host.access !== null && isCertifyDraft(host.access.draft) ? host.access.draft : null;
+  const revokeDraft = host.access !== null && isRevokeDraft(host.access.draft) ? host.access.draft : null;
+  const certifyOpen = certifyDraft !== null;
+  const certifyBlocked = host.access !== null && !certifyOpen;
+  const rowKeys = new Set((certifications ?? []).map((c) => `revoke:${c.grant_id}`));
+  // A revoke draft whose row no list shows any more renders once after the list, so its Discard stays in reach.
+  const relocated = revokeDraft !== null && !rowKeys.has(revokeDraft.rowKey);
+
+  const strip = (isRelocated: boolean): React.JSX.Element | null => {
+    const draft = certifyDraft ?? revokeDraft;
+    if (host.access === null || draft === null) return null;
+    const current = certifications === null ? null
+      : draft.kind === 'certify' ? certFingerprint(certifications, draft.itemId) : revokeFingerprint(certifications, draft.itemId);
+    const now = certifications === null ? ''
+      : draft.kind === 'certify' ? certNowText(certifications, draft.itemId)
+        : certNowText(certifications.filter((c) => c.grant_id === draft.itemId), draft.toolId);
+    return (
+      <AccessDraftStrip
+        host={host}
+        access={host.access}
+        testId="tool-cert-draft"
+        status={draftStatus(draft, selectedAgentId, current)}
+        nowText={now}
+        onApply={() => { void (draft.kind === 'certify' ? applyCertify(draft) : applyRevoke(draft)); }}
+        relocated={isRelocated}
+      />
+    );
+  };
 
   return (
     <div data-testid="tool-certifications" style={{ fontFamily: "'JetBrains Mono', monospace", color: '#c8c8d4' }}>
@@ -250,21 +383,25 @@ export default function ToolCertifications() {
         }}
       >
         <div style={{ fontSize: 13, letterSpacing: 1, color: '#f0b060' }}>TOOL QUALIFICATIONS</div>
-        <select
-          data-testid="tool-agent-select"
-          value={selectedAgentId}
-          onChange={(e) => setSelectedAgentId(e.target.value)}
-          style={{ ...fieldStyle, width: 'auto', minWidth: 200 }}
-        >
-          <option value="">Select crew member…</option>
-          {roster.map((r) => (
-            <option key={r.agent_id} value={r.agent_id}>
-              {(r.callsign || r.agent_id) + (r.post ? ` — ${r.post}` : '')}
-            </option>
-          ))}
-        </select>
+        <div style={{ minWidth: 200 }}>
+          <Select
+            data-testid="tool-agent-select"
+            aria-label="Crew member"
+            value={selectedAgentId}
+            onChange={(e) => setSelectedAgentId(e.target.value)}
+            style={fieldStyle}
+          >
+            <option value="">Select crew member…</option>
+            {roster.map((r) => (
+              <option key={r.agent_id} value={r.agent_id}>
+                {(r.callsign || r.agent_id) + (r.post ? ` — ${r.post}` : '')}
+              </option>
+            ))}
+          </Select>
+        </div>
       </div>
 
+      <section ref={host.regionRef} tabIndex={-1} data-hxi-focus="" aria-label="Tool qualifications">
       {/* Grant form */}
       <div
         data-testid="tool-grant-form"
@@ -283,98 +420,108 @@ export default function ToolCertifications() {
             Restrict issues the per-agent off-switch (caps at NONE), overriding a
             role/ship default — e.g. turn off web_search for one agent. */}
         <div data-testid="tool-grant-mode" style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-          <button
+          <Button
             data-testid="tool-mode-grant"
             onClick={() => setGrant({ ...grant, is_restriction: false })}
             style={chipStyle(grant.is_restriction ? '#666680' : '#50b0a0')}
           >
             Grant
-          </button>
-          <button
+          </Button>
+          <Button
             data-testid="tool-mode-restrict"
             onClick={() => setGrant({ ...grant, is_restriction: true })}
             style={chipStyle(grant.is_restriction ? '#d05050' : '#666680')}
           >
             Restrict
-          </button>
+          </Button>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, marginBottom: 10 }}>
-          <div>
-            <label style={labelStyle}>Tool</label>
-            <select
-              data-testid="tool-grant-tool"
-              value={grant.tool_id}
-              onChange={(e) => setGrant({ ...grant, tool_id: e.target.value })}
-              style={fieldStyle}
-            >
-              <option value="">Select tool…</option>
-              {catalog.map((t) => (
-                <option key={t.tool_id} value={t.tool_id}>
-                  {t.name || t.tool_id}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label style={labelStyle}>{grant.is_restriction ? 'Effect' : 'Permission'}</label>
-            {grant.is_restriction ? (
+          <Field label="Tool">
+            {(toolControl) => (
+              <Select
+                {...toolControl}
+                data-testid="tool-grant-tool"
+                value={grant.tool_id}
+                onChange={(e) => setGrant({ ...grant, tool_id: e.target.value })}
+                style={fieldStyle}
+              >
+                <option value="">Select tool…</option>
+                {catalog.map((t) => (
+                  <option key={t.tool_id} value={t.tool_id}>
+                    {t.name || t.tool_id}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          {grant.is_restriction ? (
+            <div>
+              <label style={labelStyle}>Effect</label>
               <div
                 data-testid="tool-restrict-note"
                 style={{ ...fieldStyle, color: '#d05050', display: 'flex', alignItems: 'center' }}
               >
                 blocked (none)
               </div>
-            ) : (
-              <select
-                data-testid="tool-grant-permission"
-                value={grant.permission}
-                onChange={(e) => setGrant({ ...grant, permission: e.target.value })}
-                style={fieldStyle}
-              >
-                {PERMISSIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+            </div>
+          ) : (
+            <Field label="Permission">
+              {(permissionControl) => (
+                <Select
+                  {...permissionControl}
+                  data-testid="tool-grant-permission"
+                  value={grant.permission}
+                  onChange={(e) => setGrant({ ...grant, permission: e.target.value })}
+                  style={fieldStyle}
+                >
+                  {PERMISSIONS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
         </div>
-        <div style={{ marginBottom: 10 }}>
-          <label style={labelStyle}>Reason</label>
-          <input
-            data-testid="tool-grant-reason"
-            value={grant.reason}
-            onChange={(e) => setGrant({ ...grant, reason: e.target.value })}
-            placeholder="Qualification rationale (optional)"
-            style={fieldStyle}
-          />
-        </div>
+        <Field label="Reason" style={{ marginBottom: 10 }}>
+          {(reasonControl) => (
+            <Input
+              {...reasonControl}
+              data-testid="tool-grant-reason"
+              value={grant.reason}
+              onChange={(e) => setGrant({ ...grant, reason: e.target.value })}
+              placeholder="Qualification rationale (optional)"
+              style={fieldStyle}
+            />
+          )}
+        </Field>
         {grantError && (
           <div data-testid="tool-grant-error" style={{ fontSize: 11, color: '#d05050', marginBottom: 8 }}>
             {grantError}
           </div>
         )}
-        <button
+        <Disclosure
           data-testid="tool-grant-submit"
-          onClick={submitGrant}
+          data-access-opener="certify"
+          expanded={certifyOpen}
+          controls={host.stripId}
+          aria-disabled={certifyBlocked ? true : undefined}
+          title={certifyBlocked ? FINISH_FIRST : undefined}
+          onToggle={submitGrant}
           style={chipStyle(grant.is_restriction ? '#d05050' : '#f0b060')}
         >
           {grant.is_restriction ? 'Restrict' : 'Certify'}
-        </button>
+        </Disclosure>
       </div>
+      {certifyDraft !== null && strip(false)}
 
       {/* Certification list */}
-      {rowError && (
-        <div data-testid="tool-row-error" style={{ fontSize: 11, color: '#d05050', marginBottom: 8 }}>
-          {rowError}
-        </div>
-      )}
       {!selectedAgentId ? (
         <div style={{ fontSize: 11, color: '#8888a0', padding: '8px 0' }}>
           Select a crew member to view their tool qualifications.
         </div>
-      ) : certifications.length === 0 ? (
+      ) : certifications === null ? null : certifications.length === 0 ? (
         <div data-testid="tool-cert-empty" style={{ fontSize: 11, color: '#8888a0', padding: '8px 0' }}>
           No tool certifications.
         </div>
@@ -382,9 +529,12 @@ export default function ToolCertifications() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {certifications.map((c) => {
             const accent = c.is_restriction ? '#d05050' : '#50b0a0';
+            const rowKey = `revoke:${c.grant_id}`;
+            const rowOpen = host.access?.draft.rowKey === rowKey;
+            const blocked = host.access !== null && !rowOpen;
             return (
+              <Fragment key={c.grant_id}>
               <div
-                key={c.grant_id}
                 data-testid={`tool-cert-${c.grant_id}`}
                 style={{
                   border: `1px solid ${accent}40`,
@@ -413,31 +563,28 @@ export default function ToolCertifications() {
                     <div style={{ fontSize: 10, color: '#8888a0', marginTop: 3 }}>{c.reason}</div>
                   )}
                 </div>
-                {confirmRevokeId === c.grant_id ? (
-                  <button
-                    data-testid={`tool-revoke-confirm-${c.grant_id}`}
-                    onClick={() => revoke(c.grant_id)}
-                    style={chipStyle('#d05050')}
-                  >
-                    Confirm revoke
-                  </button>
-                ) : (
-                  <button
-                    data-testid={`tool-revoke-${c.grant_id}`}
-                    onClick={() => {
-                      setConfirmRevokeId(c.grant_id);
-                      setRowError(null);
-                    }}
-                    style={chipStyle('#d05050')}
-                  >
-                    Revoke
-                  </button>
-                )}
+                <Disclosure
+                  data-testid={`tool-revoke-${c.grant_id}`}
+                  data-access-opener={rowKey}
+                  expanded={rowOpen}
+                  controls={host.stripId}
+                  aria-disabled={blocked ? true : undefined}
+                  title={blocked ? FINISH_FIRST : undefined}
+                  onToggle={() => openRevoke(c)}
+                  style={chipStyle('#d05050')}
+                >
+                  Revoke
+                </Disclosure>
               </div>
+              {rowOpen && strip(false)}
+              </Fragment>
             );
           })}
         </div>
       )}
+      {relocated && strip(true)}
+      {host.outcome !== null && <div role="status" data-testid="tool-cert-draft-outcome">{host.outcome}</div>}
+      </section>
     </div>
   );
 }
