@@ -381,7 +381,8 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   const duties = rec.duties;
   const assignments = rec.active_assignments || [];
   const cognitiveSkills = rec.cognitive_skills;
-  const cognitiveHeading = 'COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT'
+  // BF-1068 (#2159): the heading claims only what the record reports (acm.py block 7), true whichever standing the record filters by.
+  const cognitiveHeading = 'COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER'
     + (cognitiveSkills === undefined ? '' : ` (${rec.cognitive_skill_count ?? cognitiveSkills.length})`);
   const billet = rec.billet;
 
@@ -563,7 +564,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
               <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>{NOT_REPORTED}.</div>
             ) : cognitiveSkills.length === 0 ? (
               <div style={{ fontSize: 11, color: '#666680', padding: '4px 0' }}>
-                None visible to this rank and department.
+                None on record for this crew member.
               </div>
             ) : (
               cognitiveSkills.map(s => (

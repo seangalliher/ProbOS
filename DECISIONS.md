@@ -10,6 +10,14 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1068 -- the Service Record's cognitive skills list is named as the list on record (2026-12-14, #2159)
+
+- **The rule.** The heading reads `COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER (n)` and the empty line reads `None on record for this crew member.`; the count and "Not reported." are unchanged.
+- **Why.** AD-1312 S1b named the list "visible to this rank and department" (W3, S1b-D6: "visible, not enabled or used") when it held only the department and rank defaults. Since #2150 slice 3 the record route adds the Captain's switches (`get_descriptions` with `agent_id`), so W3's rule no longer describes the list. "On record" claims only what the record reports, on every branch of `acm.py` block 7, and matches the page's other "on record for ..." lines.
+- **History (F-S4-3, resolved).** Review round 1 rejected "enabled": the record then filtered by the profile store's department and rank, which no code updates, while the Capabilities panel and the turn loaders read the ontology's department and the live trust rank, so the lists could differ both ways (F-S4-3 of `prompts/bf-1062-s4-department-and-rank-for-the-skill-loaders.md`; #2143 J4). BF-1070 (`prompts/bf-1070-service-record-live-rank-and-active-skills.md`) resolved it: the record's rank and filters now come from the same standing reads, so in normal operation the record lists the panel's On skills.
+- **Degraded case.** No marker. When a standing read falls back, the record filters by the profile store's value while the panel and the loaders apply no filter on that half, so the record can list fewer skills than the panel, never one the panel does not. For an id the registry does not hold there is no panel (the route answers 404). On a grant-store read failure all of them fall back to the department and rank defaults. "On record" stays true on each branch; "enabled" would not, for the count and the empty line.
+- **Rejected.** "...ENABLED FOR THIS CREW MEMBER" (false before BF-1070; after it, false for the count and the empty line in the fallbacks); "...ENABLED AT THE RANK AND DEPARTMENT ON THIS RECORD" (false when the record lists the unfiltered catalog, and long); "...FOR THIS CREW MEMBER" (it implies the set applies); a degrade marker (it needs a backend field).
+
 ### BF-1071 -- a speculative chain runs as the agent its prediction names (2026-12-15, #2143 J10)
 - **The rule.** `SpeculationExecutor.dispatch` passes `request.descriptor.agent_id` and `request.descriptor.agent_type` to `SubTaskExecutor.execute`. The budget and the cache were already keyed by the descriptor's agent; the chain's attribution now agrees with them.
 - **Why.** `execute` requires `agent_id`; without it no speculative chain could run. The descriptor is the one record of whom the prediction is for, so no new parameter is needed.
