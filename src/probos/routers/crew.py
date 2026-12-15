@@ -10,9 +10,11 @@ docstrings below record which surface owns which field:
   - ``GET /api/crew/{id}/record``   — ACM-authoritative consolidated HR record.
 
 Because the roster reads org-chart facets from the ontology and the record
-reads role facets from the ACM (CrewProfileStore), department/rank can drift
+reads role facets from the ACM (CrewProfileStore), department can drift
 between the two surfaces. This is intentional and not reconciled here — each
-surface reports its own source of truth.
+surface reports its own source of truth. Rank does not drift for a billeted
+agent while the runtime has a trust network: both surfaces derive it from the
+live trust score (BF-1070, #2143 J4).
 """
 
 from __future__ import annotations
@@ -121,11 +123,12 @@ async def crew_roster(runtime: Any = Depends(get_runtime)) -> dict[str, Any]:
                     agent_id, exc_info=True,
                 )
 
-        # Cheap skill_count from the skill service profile.
+        # Cheap skill_count from the skill service profile: the skills held and not
+        # suspended, as the Service Record counts them (BF-1070, #2143 H1).
         if skill_service is not None and agent_id:
             try:
                 profile = await skill_service.get_profile(agent_id)
-                entry["skill_count"] = len(profile.all_skills)
+                entry["skill_count"] = len(profile.active_skills)
             except Exception:
                 logger.debug(
                     "crew_roster: skill_count fetch failed for %s; omitting field",
@@ -247,7 +250,8 @@ async def crew_record(
 
     Authority note: this endpoint is ACM-authoritative for the agent's
     consolidated HR record; the roster endpoint is ontology-authoritative for
-    org-chart facets. Department/rank may differ between the two surfaces.
+    org-chart facets. Department may differ between the two surfaces; rank is
+    derived from the live trust score on both (BF-1070, #2143 J4).
 
     Raises 503 when the ACM is unavailable; 404 when the agent is unknown.
     """

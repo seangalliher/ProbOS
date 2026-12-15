@@ -59,7 +59,8 @@ class _Grant:
 
 @dataclass
 class _Profile:
-    all_skills: list[Any] = field(default_factory=list)
+    # BF-1070 (#2143 H1): the roster counts SkillProfile.active_skills, the skills not suspended.
+    active_skills: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -122,7 +123,7 @@ class _FakeAcm:
 
 class _FakeSkillService:
     async def get_profile(self, agent_id: str) -> _Profile:
-        return _Profile(all_skills=["s1", "s2", "s3"])
+        return _Profile(active_skills=["s1", "s2", "s3"])
 
 
 class _FakeToolPerms:

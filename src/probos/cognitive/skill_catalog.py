@@ -262,10 +262,11 @@ def read_skill_standing(
     """BF-1062 slice 4 (#2150): the department and rank an agent's skill defaults filter by.
 
     Department: ``ontology.get_agent_department(agent_type)``. Rank: the live rank,
-    ``Rank.from_trust(trust_network.get_score(agent_id)).value`` (BF-263). These are
-    the reads the Personnel capability panel, the proactive context and onboarding
-    already make. Read on every call and never stored, so a promotion counts from the
-    next call.
+    ``Rank.from_trust(trust_network.get_score(agent_id)).value`` (BF-263). The skill
+    loaders, ``/skill loaded`` and the Personnel capability panel read through
+    ``read_runtime_skill_standing``, onboarding through this function (BF-1069).
+    Read on every call and never stored, so a promotion counts from the next call;
+    onboarding reads once per wire (``AgentOnboardingService.wire_agent``).
 
     Each half degrades on its own to ``None``, meaning no filter on that half, which
     is what the loaders did before this slice. That happens when its service is
