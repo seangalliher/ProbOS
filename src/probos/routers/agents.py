@@ -1218,27 +1218,6 @@ def _tool_origin(tool_type: str, provider: str) -> str:
     return "built_in"
 
 
-def _rank_dept_for_agent(runtime: Any, agent: Any) -> tuple[str | None, str | None]:
-    """Resolve (department, rank) for an agent the way onboarding does, for the
-    dept/rank skill defaults. Tier-2: returns (None, None) on any failure."""
-    dept: str | None = None
-    rank: str | None = None
-    try:
-        ontology = getattr(runtime, "ontology", None)
-        if ontology is not None:
-            dept = ontology.get_agent_department(agent.agent_type)
-    except Exception:
-        logger.debug("AD-983b: department resolve failed for %s", agent.id, exc_info=True)
-    try:
-        trust_net = getattr(runtime, "trust_network", None)
-        if trust_net is not None:
-            from probos.crew_profile import Rank
-            rank = Rank.from_trust(trust_net.get_score(agent.id)).value
-    except Exception:
-        logger.debug("AD-983b: rank resolve failed for %s", agent.id, exc_info=True)
-    return dept, rank
-
-
 @router.get("/{agent_id}/capabilities")
 async def get_agent_capabilities(
     agent_id: str,
@@ -1281,7 +1260,14 @@ async def get_agent_capabilities(
     catalog = getattr(runtime, "cognitive_skill_catalog", None)
     grant_store = getattr(runtime, "skill_grant_store", None)
     if catalog is not None:
-        dept, rank = _rank_dept_for_agent(runtime, agent)
+        # BF-1069 (#2143 J2): the shared standing read the skill loaders make
+        # (department from the ontology, rank from live trust), each half
+        # degrading on its own to None, meaning no filter on that half.
+        from probos.cognitive.skill_catalog import read_runtime_skill_standing
+
+        dept, rank = read_runtime_skill_standing(
+            runtime, agent_type=getattr(agent, "agent_type", ""), agent_id=agent_id,
+        )
         # Explicit grants/restrictions for source tagging.
         explicit_grant: set[str] = set()
         explicit_restrict: set[str] = set()

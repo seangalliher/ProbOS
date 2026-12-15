@@ -12,8 +12,8 @@ writer). Each reader is driven through its consumer:
   model client);
 - Service Record: the real ``AgentCapitalService.get_consolidated_profile`` over
   AD-885's lens runtime;
-- proactive context: the call argument only (the block's output is discarded
-  today: the contract's F2);
+- proactive context: no skill read since BF-1069 (#2143 I1) deleted the block
+  whose output was discarded (the contract's F2);
 - ANALYZE trigger list: the real ``_execute_chain_with_intent_routing`` on slice
   2's chain rig; the stand-in ANALYZE records the ``_eligible_triggers`` it is
   handed, the value ``analyze._format_trigger_awareness`` renders;
@@ -265,8 +265,10 @@ def test_a_grant_store_read_failure_leaves_the_service_record_on_the_defaults_an
 # --- proactive context ---------------------------------------------------------
 
 
-def test_the_proactive_context_passes_the_agent_id() -> None:
-    # An empty list: the block's non-empty branch discards its output today (F2).
+def test_the_proactive_context_reads_no_skill_list() -> None:
+    # BF-1069 (#2143 I1): this test asserted the agent id of the block's
+    # get_descriptions call. That block never delivered its result (F2) and is
+    # deleted, so the context makes no skill read at all.
     catalog = ad596b._make_catalog_mock(descriptions=[])
     loop, rt = ad596b.TestGatherContextSkills()._make_loop_and_rt(catalog=catalog)
     rt.ontology.get_agent_department.return_value = "science"
@@ -277,8 +279,7 @@ def test_the_proactive_context_passes_the_agent_id() -> None:
 
     asyncio.run(loop._gather_context(agent, 0.5))
 
-    assert catalog.get_descriptions.call_args is not None
-    assert catalog.get_descriptions.call_args.kwargs.get("agent_id") == "sci-1"
+    catalog.get_descriptions.assert_not_called()
 
 
 # --- ANALYZE trigger list ------------------------------------------------------
