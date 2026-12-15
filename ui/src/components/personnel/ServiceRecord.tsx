@@ -381,7 +381,7 @@ export default function ServiceRecord({ agentId, summary, active = true }: Props
   const duties = rec.duties;
   const assignments = rec.active_assignments || [];
   const cognitiveSkills = rec.cognitive_skills;
-  // BF-1068 (#2159): the heading names what the record reports (acm.py block 7, at the record's stored rank), not what the runtime serves (F-S4-3).
+  // BF-1068 (#2159): the heading claims only what the record reports (acm.py block 7), true whichever standing the record filters by.
   const cognitiveHeading = 'COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER'
     + (cognitiveSkills === undefined ? '' : ` (${rec.cognitive_skill_count ?? cognitiveSkills.length})`);
   const billet = rec.billet;

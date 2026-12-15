@@ -223,7 +223,7 @@ describe('Service Record truth (AD-1312 S1b)', () => {
   });
 
   it('without cognitive_skills the cognitive block reads "Not reported."; with [] it reads "None on record for this crew member."', async () => {
-    // BF-1068 (#2159): both strings name the record's own list, which can differ from what the runtime serves (F-S4-3).
+    // BF-1068 (#2159): both strings name the record's own list and claim no more than the record reports.
     await showRecord(without(RECORD, 'cognitive_skills', 'cognitive_skill_count'));
     expect(screen.getByText('Not reported.')).toBeInTheDocument();
     expect(screen.queryByText('None on record for this crew member.')).toBeNull();
@@ -315,7 +315,7 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     }));
     render(<ServiceRecord agentId="ezri" summary={SUMMARY} />);
     await screen.findByText('Developmental skills');
-    // BF-1068 (#2159): the cognitive heading names the record's list, not an enabled set (F-S4-3).
+    // BF-1068 (#2159): the cognitive heading names the record's own list; the W13 note names the panel's.
     expect(screen.getByTestId('sr-cognitive-skills-header').textContent)
       .toBe('COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER (1)');
     // The developmental count keeps its label: it names the skill framework's population.

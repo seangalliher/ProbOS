@@ -115,7 +115,7 @@ describe('ServiceRecord (AD-897)', () => {
     expect(screen.getByTestId('sr-section-skills')).toBeTruthy();
     expect(await screen.findByText('Sensor Analysis')).toBeTruthy();
     expect(screen.getByText('Developmental skills')).toBeTruthy();
-    // BF-1068 (#2159), superseding AD-1312 S1b W3: the heading names the record's own list (acm.py block 7: get_descriptions at the record's stored department and rank, with agent_id), not the runtime's set; it claims neither enabled nor used.
+    // BF-1068 (#2159), superseding AD-1312 S1b W3: the heading names the record's own list (acm.py block 7: get_descriptions with agent_id, at the standing the record reads); it claims neither enabled nor used.
     expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toContain('COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER (1)');
     // Qualifications — tool cert + billet missing quals (both homes)
     expect(await screen.findByTestId('sr-tool-cert-scanner')).toBeTruthy();
@@ -148,7 +148,7 @@ describe('ServiceRecord (AD-897)', () => {
     expect(await screen.findByText('No standing duties.')).toBeTruthy();
     // AD-1312 S1b (P2, W6, W12, W4): the assignments, certifications and standing-orders lines can each come from a
     // failed or absent source, so each says what was reported, returned or found, not that there is none. The
-    // cognitive skills line is the exception: a failure or an absent catalog omits the field (acm.py:535-548), so [] is
+    // cognitive skills line is the exception: a failure or an absent catalog omits the field (acm.py:587-600), so [] is
     // the successfully reported empty list on record (BF-1068, #2159).
     expect(screen.getByText('No open assignments reported.')).toBeTruthy();
     expect(screen.getByText('No tool certifications were returned.')).toBeTruthy();
