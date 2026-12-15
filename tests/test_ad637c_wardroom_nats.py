@@ -1,7 +1,6 @@
 """AD-637c: Ward Room Event Emission → NATS JetStream tests."""
 
 import asyncio
-import time
 
 import pytest
 
@@ -285,9 +284,13 @@ class TestWardRoomNATSEmission:
     @pytest.mark.asyncio
     async def test_emit_returns_immediately(self, mock_nats_bus):
         """Test 11: Emit is non-blocking — core user-facing benefit of JetStream."""
-        # Subscribe a slow consumer
+        # Subscribe a slow consumer that holds every delivery until released
+        entered: list = []
+        release = asyncio.Event()
+
         async def slow_handler(msg):
-            await asyncio.sleep(2.0)
+            entered.append(msg)
+            await release.wait()
 
         await mock_nats_bus.js_subscribe("wardroom.events.>", slow_handler)
 
@@ -299,12 +302,19 @@ class TestWardRoomNATSEmission:
             asyncio.Semaphore(10),
         )
 
-        t0 = time.monotonic()
+        before = asyncio.all_tasks()
         for i in range(10):
             emit("ward_room_post_created", {"n": i})
-        elapsed = time.monotonic() - t0
+        publish_tasks = asyncio.all_tasks() - before
 
-        # All 10 emits should complete in well under 200ms
-        # (they just create tasks, don't await slow handler)
-        assert elapsed < 1.0
+        # emit is synchronous and only schedules the publishes, and nothing has
+        # awaited since: no consumer has run, so the ten calls cannot have waited
+        # on the slow handler, whatever the speed of the host.
+        assert entered == []
         assert len(ws_events) == 10
+        assert len(publish_tasks) == 10
+        assert not any(task.done() for task in publish_tasks)
+
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*publish_tasks), timeout=5)
+        assert len(entered) == 10
