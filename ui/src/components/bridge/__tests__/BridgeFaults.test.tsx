@@ -538,6 +538,11 @@ it('crosses one live test session: historical loop/trace → Bridge → real app
     await act(async () => { await useStore.getState().refreshPendingApprovals(); });
     await screen.findByText('2', { selector: 'dd' });
     expect(await control({ action: 'snapshot' })).toEqual(fixture.pending);
+    // BF-1010 slice 2: the order reaches the real route, which refuses it while no crew-scope token is configured; the store is unchanged.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Reason for closing this fault' }), { target: { value: 'caller input' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss: not a fault' }));
+    await screen.findByText('Closing a fault is a Captain order: set a crew-scope token first (the same token that stops an agent), then open the HXI with it.');
+    expect(await control({ action: 'snapshot' })).toEqual(fixture.pending);
 
     const approvalHeader = screen.getByRole('button', { name: /^Approvals \(1\)/ });
     const faultHeader = screen.getByRole('button', { name: 'Faults (1)' });
@@ -585,7 +590,7 @@ it('crosses one live test session: historical loop/trace → Bridge → real app
       posts: 1, http_calls: 1, credential_calls: 1, internal_repairs: 0, sandbox_calls: 8,
     });
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/faults?limit=50&offset=0')).toBe(true);
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(3); // two approvals and BF-1010's refused order
     view.unmount();
   } finally {
     cleanup();

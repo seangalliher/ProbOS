@@ -3,6 +3,7 @@ import {
   failedResource, idleResource, loadingResource, nextResourcePoll, requestResource,
   type ResourcePoll, type ResourceState,
 } from '../utils/resourceState';
+import { crewScopeFetch, errorCode, jsonPost, readJson } from '../utils/crewScopeFetch';
 
 export interface FaultIssue {
   repository: string;
@@ -44,6 +45,17 @@ export interface FaultList {
 
 export interface FaultDetailPayload { fault: FaultDetail }
 
+/** BF-1010 (#1896): the two orders the Captain can give on an open fault (`routers/faults.py:86`). */
+export type FaultResolutionStatus = 'dismissed' | 'repaired';
+/** The route's reason limit (`routers/faults.py:87`). `maxLength` counts UTF-16 units, never fewer than code points, so it never admits more. */
+export const FAULT_REASON_MAX = 500;
+/** One order's result: moved; no longer open (404/409); a 200 whose body is not this order's; or refused (`status` null: no answer). */
+export type FaultResolutionOutcome =
+  | { kind: 'resolved'; status: FaultResolutionStatus }
+  | { kind: 'not_open' }
+  | { kind: 'unconfirmed' }
+  | { kind: 'refused'; status: number | null; code: string | null };
+
 export interface FaultReports {
   resource: ResourceState<FaultList>;
   detail: ResourceState<FaultDetailPayload>;
@@ -51,6 +63,7 @@ export interface FaultReports {
   paused: boolean;
   detailPaused: boolean;
   refresh: () => void;
+  resolve: (id: string, status: FaultResolutionStatus, reason: string) => Promise<FaultResolutionOutcome>;
   select: (id: string) => void;
   previousPage: () => void;
   nextPage: () => void;
@@ -71,6 +84,16 @@ const integer = (value: unknown, min: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 const current = (resource: ResourceState<unknown>): boolean =>
   resource.status === 'ready' || resource.status === 'empty';
+
+// BF-1010: the reads carry the page's crew-scope token, as the order does (`require_crew_scope` guards the whole
+// router, `routers/faults.py:28`). `requestResource` passes only its own string URL (`resourceState.ts:109`).
+const tokenFetch: typeof fetch = (input, init) => crewScopeFetch(String(input), init);
+
+function validResolution(value: unknown, id: string, status: FaultResolutionStatus): boolean {
+  return object(value) && value.id === id && value.status === status
+    && typeof value.resolution === 'string'
+    && typeof value.resolved_at === 'number' && Number.isFinite(value.resolved_at);
+}
 
 function validIssue(value: unknown): value is FaultIssue | null {
   if (value === null) return true;
@@ -184,7 +207,7 @@ export function useFaultReports(open: boolean): FaultReports {
       const result = await requestResource(
         identity, previous,
         (value): value is FaultList => validFaultList(value) && value.limit === LIMIT && value.offset === offset,
-        data => data.total === 0, controller.signal,
+        data => data.total === 0, controller.signal, tokenFetch,
       );
       if (!active || controller.signal.aborted || denied.current || result === null) return;
       if (result.status === 'unauthorized') { deny(); return; }
@@ -228,7 +251,7 @@ export function useFaultReports(open: boolean): FaultReports {
       const result = await requestResource(
         identity, previous,
         (value): value is FaultDetailPayload => validFaultDetail(value) && value.fault.id === id,
-        () => false, controller.signal,
+        () => false, controller.signal, tokenFetch,
       );
       if (!active || controller.signal.aborted || denied.current || selection.current !== id || result === null) return;
       if (result.status === 'unauthorized') { deny(); return; }
@@ -254,6 +277,23 @@ export function useFaultReports(open: boolean): FaultReports {
     setAuthPaused(false);
     setRevision(value => value + 1);
   };
+  // BF-1010 (#1896): the Captain's order on one fault. A moved fault, or one the route says is no longer open, leaves
+  // the list at the re-read this starts; a refusal changed nothing, so it starts no read.
+  const resolve = async (id: string, status: FaultResolutionStatus, reason: string): Promise<FaultResolutionOutcome> => {
+    let response: Response;
+    try {
+      response = await jsonPost(`${LIST}/${encodeURIComponent(id)}/resolution`, { status, reason });
+    } catch {
+      return { kind: 'refused', status: null, code: null };
+    }
+    const body = await readJson(response);
+    const code = errorCode(body);
+    if (response.ok && validResolution(body, id, status)) { refresh(); return { kind: 'resolved', status }; }
+    const gone = (response.status === 404 && code === 'fault_not_found') || (response.status === 409 && code === 'fault_not_open');
+    if (gone) { refresh(); return { kind: 'not_open' }; }
+    if (response.ok) { refresh(); return { kind: 'unconfirmed' }; }
+    return { kind: 'refused', status: response.status, code };
+  };
   const page = (next: number): void => {
     if (!open || authPaused || !current(listState.current)) return;
     listController.current?.abort();
@@ -261,7 +301,7 @@ export function useFaultReports(open: boolean): FaultReports {
     setOffset(next);
   };
   return {
-    resource, detail, selectedId, paused, detailPaused, refresh,
+    resource, detail, selectedId, paused, detailPaused, refresh, resolve,
     select: (id): void => {
       if (!open || denied.current || !listState.current.data?.faults.some(row => row.id === id)) return;
       const next = selection.current === id ? null : id;

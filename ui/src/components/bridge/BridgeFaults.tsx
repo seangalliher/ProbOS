@@ -1,10 +1,15 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from '../icons/Glyphs';
 import { ApprovalRefreshGlyph } from '../skill/SkillRequestPanel';
 import { resourceMessage } from '../../utils/resourceState';
-import type { FaultDetail, FaultReports, FaultSummary } from '../../hooks/useFaultReports';
+import {
+  FAULT_REASON_MAX, type FaultDetail, type FaultReports, type FaultResolutionStatus, type FaultSummary,
+} from '../../hooks/useFaultReports';
 import { Button } from '../ui/Button';
 import { Disclosure } from '../ui/Disclosure';
+import { Field } from '../ui/Field';
 import { IconButton } from '../ui/IconButton';
+import { Textarea } from '../ui/Textarea';
 
 const BUTTON: React.CSSProperties = {
   border: '1px solid rgba(255,255,255,0.15)',
@@ -51,12 +56,96 @@ function Detail({ fault }: { fault: FaultDetail }): React.ReactNode {
   </>;
 }
 
-export function BridgeFaults({ reports }: { reports: FaultReports }): React.ReactNode {
+const REASON_DESCRIPTION = 'Required, up to 500 characters. Dismiss it if it was not a fault; mark it repaired if the cause is fixed. '
+  + 'Either way it leaves this list, its record and evidence are kept, and a new occurrence opens a new fault.';
+const TOKEN_REQUIRED = 'Closing a fault is a Captain order: set a crew-scope token first (the same token that stops an agent), then open the HXI with it.';
+const REASON_FIELD: React.CSSProperties = {
+  width: '100%', background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+  borderRadius: 4, padding: '4px 8px', color: '#c8cee0', font: 'inherit', resize: 'vertical',
+};
+
+/** BF-1010: the route's refusal in the Captain's words (codes: `routers/faults.py:142`, `:153`, `:357`; `routers/auth.py:53`, `:68`, `:72`). */
+function refusalText(status: number | null, code: string | null): string {
+  if (status === null) return 'Could not reach the vessel. Refresh the list to see whether the order took effect.';
+  if (status === 403 && code === 'fault_resolution_requires_crew_scope_token') return TOKEN_REQUIRED;
+  if (status === 403 && code === 'crew_scope_token_unavailable') return 'The crew-scope token cannot be read on the vessel, so no fault can be closed.';
+  if (status === 401) return "The token in this page's address was refused.";
+  if (status === 422) return 'The vessel refused the reason.';
+  if (status === 503 && code === 'fault_resolution_not_written') return 'The order was not written, so the fault is still open. Try again.';
+  if (status === 503) return 'The fault store is unavailable. Refresh the list before trying again.';
+  return `The vessel refused: ${code ?? status}.`;
+}
+
+// BF-1010 (#1896): the Captain's order on one open fault. The typed reason is the deliberate step: nothing is deleted.
+// In flight both buttons are `pending` (focusable, never natively disabled, AD-1202 1b) and the reason is read-only.
+function FaultActions({ fault, resolve, onClosed }: {
+  fault: FaultSummary; resolve: FaultReports['resolve']; onClosed: (id: string, notice: string) => void;
+}): React.ReactNode {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [result, setResult] = useState('');
+  const [sending, setSending] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const order = async (status: FaultResolutionStatus): Promise<void> => {
+    if (sending) return;
+    const text = reason.trim();
+    if (!text) {
+      setError('Enter a reason.');
+      field.current?.focus();
+      return;
+    }
+    setResult('');
+    setSending(true);
+    const outcome = await resolve(fault.id, status, text);
+    if (outcome.kind === 'resolved') {
+      onClosed(fault.id, `${outcome.status === 'dismissed' ? 'Fault dismissed' : 'Fault marked repaired'}: ${fault.summary}. Updating the list.`);
+    } else if (outcome.kind === 'not_open') {
+      onClosed(fault.id, `That fault was already closed: ${fault.summary}. Updating the list.`);
+    } else if (outcome.kind === 'unconfirmed') {
+      setResult("The vessel's answer was not understood. Updating the list.");
+    } else {
+      setResult(refusalText(outcome.status, outcome.code));
+    }
+    setSending(false);
+  };
+  return <div role="group" aria-label="Close this fault"
+    style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '8px 0 10px' }}>
+    <Field label="Reason for closing this fault" description={REASON_DESCRIPTION} error={error || undefined}>
+      {control => <Textarea {...control} ref={field} rows={2} maxLength={FAULT_REASON_MAX} aria-required={true}
+        readOnly={sending} value={reason} onChange={event => { setReason(event.target.value); setError(''); }}
+        style={REASON_FIELD} />}
+    </Field>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <Button pending={sending} onClick={() => { void order('dismissed'); }} style={BUTTON}>Dismiss: not a fault</Button>
+      <Button pending={sending} onClick={() => { void order('repaired'); }} style={BUTTON}>Mark repaired</Button>
+    </div>
+    <p role="status" aria-label="Fault order result" style={{ margin: 0, overflowWrap: 'anywhere' }}>{result}</p>
+  </div>;
+}
+
+export function BridgeFaults({ reports, fallbackFocus }: { reports: FaultReports; fallbackFocus: () => void }): React.ReactNode {
   const { resource, detail, selectedId } = reports;
   const known = resource.status === 'ready' || resource.status === 'empty';
   const page = resource.data;
   const detailKnown = detail.status === 'ready';
-  return <div data-testid="bridge-faults" style={{ fontSize: 11, color: '#c8cee0', minWidth: 0 }}>
+  const root = useRef<HTMLDivElement>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const total = useRef(0);
+  const [notice, setNotice] = useState('');
+  useLayoutEffect(() => { total.current = page?.total ?? 0; });
+  // BF-1010: the closed fault leaves the list at the re-read the order started. Focus goes to the next fault, else the
+  // previous, else Refresh while faults remain on other pages, else the Bridge heading: with none left the Faults
+  // section unmounts (`BridgePanel.tsx:532`).
+  const closed = (id: string, message: string): void => {
+    const rows = [...(root.current?.querySelectorAll<HTMLElement>('article[data-fault-id]') ?? [])];
+    const index = rows.findIndex(row => row.dataset.faultId === id);
+    const neighbour = index === -1 ? rows[0] : (rows[index + 1] ?? rows[index - 1]);
+    const target = neighbour?.querySelector<HTMLButtonElement>('button[aria-expanded]')
+      ?? (total.current > 1 ? refreshButton.current : null);
+    if (target) target.focus(); else fallbackFocus();
+    setNotice(message);
+  };
+  return <div data-testid="bridge-faults" ref={root} style={{ fontSize: 11, color: '#c8cee0', minWidth: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
       <div role="status" aria-label="Fault reports status" style={{ flex: 1, overflowWrap: 'anywhere' }}>
         {known ? `${page?.total ?? 0} current fault records.` : `${resourceMessage(resource.status)} Current count unknown.`}
@@ -65,10 +154,11 @@ export function BridgeFaults({ reports }: { reports: FaultReports }): React.Reac
         {reports.paused && ' Automatic refresh paused.'}
       </div>
       <IconButton label="Refresh fault reports" title="Refresh fault reports"
-        onClick={reports.refresh} style={BUTTON}>
+        onClick={reports.refresh} ref={refreshButton} style={BUTTON}>
         <ApprovalRefreshGlyph />
       </IconButton>
     </div>
+    <p role="status" aria-label="Fault order status" style={{ margin: 0, overflowWrap: 'anywhere' }}>{notice}</p>
     {page?.faults.map(row => {
       const expanded = row.id === selectedId;
       const evidence = expanded && detail.data?.fault.id === row.id ? detail.data.fault : null;
@@ -94,6 +184,7 @@ export function BridgeFaults({ reports }: { reports: FaultReports }): React.Reac
           </p>}
           {detail.refreshing && <p role="status">Refreshing stored evidence.</p>}
           {evidence && <Detail fault={evidence} />}
+          {evidence && <FaultActions fault={row} resolve={reports.resolve} onClosed={closed} />}
         </div>}
       </article>;
     })}
