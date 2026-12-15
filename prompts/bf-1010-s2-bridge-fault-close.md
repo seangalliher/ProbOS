@@ -634,4 +634,40 @@ Rejected: a parked or queued completion (focus could jump minutes later); the co
 
 The Builder built it as specified in the repair commit `5f501800b` (tree `c274ec905491a542ba4e32592af166428fda01ba`): `useFaultReports.ts` sha256 `57c65b78c08572fafaceb71b576079fbaa66a35dd6b41da5b4222b57255eece4` and `BridgeFaults.tsx` sha256 `03b93b42220ec5ad39ee2d859991d3b21d6463c77aeb3c8566b9d447cf612add`; `BridgePanel.tsx` and `FaultActions` are unchanged; cases T17 to T19 are new (19 named cases, 30 runtime tests; T1 to T16 unchanged). `tsc -b` exit 0 and the §8 command 2 Vitest set 17 files, 326 passed (322 before), the Builder's and the orchestrator's run alike. Departures: none. Readings where the repair was silent: T17 and T18 drive the section with `user.click(faultsSection())`; T18 asserts that `body` has focus before the release in its lost-focus variant; T19 re-renders the panel (`open={false}`, then `open`). Browser reruns on the repair commit, because the focus path now goes through the hook (Chromium 148.0.7778.96): the new spec 2 passed (19.7 s): B1 held 3 samples over 403 ms, all `Dismiss: not a fault`, and landed on `Behavior failure 3`; B2 held 3 samples over 371 ms, all `Mark repaired`, and landed on `Bridge`; one POST each; `disabled` false, `aria-disabled` true, `aria-busy` true during the hold; one focusout each, in the release phase. `ad1207`: 4 passed (32.1 s). Round 3 is a whole-candidate review (`FaultReports` gained `closedNotice`, `announceClosed` and `receiveClosed`, and the notice now survives a remount).
 
-**The campaign of record (§6, after Repair 2).** Base: the repair commit `5f501800b`, tree `c274ec905491a542ba4e32592af166428fda01ba`; 31 rows (R1 to R31, `old` strings each occurring exactly once), baseline B1010A `Tests  326 passed (326)`. It started at 16:49Z on an export of that commit and was still running when this text was committed for round 3's review (R1 to R9 killed so far, each by its named case); its table is added to these notes when it ends.
+**The campaign of record (§6, after Repair 2).** Base: the repair commit `5f501800b`, tree `c274ec905491a542ba4e32592af166428fda01ba`; `useFaultReports.ts` sha256 `57c65b78c08572fafaceb71b576079fbaa66a35dd6b41da5b4222b57255eece4`; `BridgeFaults.tsx` sha256 `03b93b42220ec5ad39ee2d859991d3b21d6463c77aeb3c8566b9d447cf612add`. Run on 2026-12-15 (UTC, 16:49Z to 17:34Z) in an export of that commit (`ui`, `src` and the whole `tests/`, `node_modules` by junction), with the same harness (it refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, restores the file and compares it by hash after every row: 0 restore failures in 31 row runs; the export's three code files equal the candidate's after the run), in one pass with `PYTHONIOENCODING=utf-8`. The harness waited out the capped runner's refusals for host memory (once before R1 and nine times before R10, while another lane's gate held the memory). Baseline: B1010A `Tests  326 passed (326)`. The count in each cell is the harness's `failed` count against the 326 tests; the named case is checked against the failing titles by script.
+
+| Row | Result | Named case among the failures |
+|---|---|---|
+| R1 | KILLED | T1: 1 failed, 325 passed |
+| R2 | KILLED | T1: 1 failed, 325 passed |
+| R3 | KILLED | T12: 1 failed, 325 passed |
+| R4 | KILLED | T2 among 12 failed (also T3, T4, T5, T7, T13, T15 twice, T17, T18 twice, T19) |
+| R5 | KILLED | T2 among 3 failed (also T9 twice) |
+| R6 | KILLED | T5: 1 failed, 325 passed |
+| R7 | KILLED | T3: 1 failed, 325 passed |
+| R8 | KILLED | T4: 1 failed, 325 passed |
+| R9 | KILLED | T6: 1 failed, 325 passed |
+| R10 | KILLED | T2 among 2 failed (also T6) |
+| R11 | KILLED | T7 among 8 failed (also T13, T14, T15 twice, T17, T18 twice) |
+| R12 | KILLED | T7 among 2 failed (also T13) |
+| R13 | KILLED | T11: 1 failed, 325 passed |
+| R14 | KILLED | T8's `'403 token required'` row among 2 failed (also the live crossing, pin P1) |
+| R15 | KILLED | T3: 1 failed, 325 passed |
+| R16 | KILLED | T9, both the `'404 fault_not_found'` and the `'409 fault_not_open'` rows: 2 failed, 324 passed |
+| R17 | KILLED | T16: 1 failed, 325 passed |
+| R18 | KILLED | T13 among 2 failed (also T14) |
+| R19 | KILLED | T13 among 19 failed (T7, T8, T12, T14, T15, T17 and T18 are among the others) |
+| R20 | KILLED | T15, the moved-on row: 1 failed, 325 passed |
+| R21 | KILLED | T15, the moved-on row: 1 failed, 325 passed |
+| R22 | KILLED | T15, the lost row: 1 failed, 325 passed |
+| R23 | KILLED | T2 among 8 failed (also T3, T4, T5, T9 twice, T13, T17) |
+| R24 | KILLED | T14 among 12 failed (also T8 nine times, T12 and the live crossing) |
+| R25 | KILLED | T14: 1 failed, 325 passed |
+| R26 | KILLED | T17 among 9 failed (also T2 to T5, T9 twice, T13, T15's lost row) |
+| R27 | KILLED | T17 among 10 failed (also T2, T7, T9 twice, T13, T15 twice, T18 twice) |
+| R28 | KILLED | T18, the lost row: 1 failed, 325 passed |
+| R29 | KILLED | T19: 1 failed, 325 passed |
+| R30 | KILLED | T17 among 9 failed (also T2 to T5, T9 twice, T13, T15's lost row) |
+| R31 | KILLED | T17 among 10 failed (also T2, T7, T9 twice, T13, T15 twice, T18 twice) |
+
+No row survived. Criterion 5 holds: 31 of 31 rows killed by their named case. One note on T19 (round 3's review): it passes with Repair 2 wholly reverted, because before Repair 2 the notice was component-local and the empty list's unmount already discarded it; it guards the new hook-held notice (R29), while T17 and T18 are the cases that need Repair 2.
