@@ -134,6 +134,52 @@ async def _add_template_fingerprint_column(db: DatabaseConnection) -> None:
     if "template_fingerprint" not in columns:
         await db.execute("ALTER TABLE commissioning_records ADD COLUMN template_fingerprint TEXT")
 
+
+def _live_rank(trust_score: Any) -> str | None:
+    """BF-1070 (#2143 J4): the rank the record's trust score earns, or ``None``.
+
+    ``Rank.from_trust`` (BF-263) over a real number, as the roster's manifest
+    (``ontology/service.py``) and the skill loaders (``read_skill_standing``)
+    derive it. Only an ``int`` or ``float`` counts, the type check of
+    ``read_skill_standing``: anything else (no trust network, a stand-in that
+    answers a mock) gives ``None``, and the record keeps the profile store's
+    rank, which no code updates after the profile is created. A module function
+    to keep the service within its SRP budget.
+    """
+    if type(trust_score) not in (int, float):
+        return None
+    from probos.crew_profile import Rank
+
+    return Rank.from_trust(float(trust_score)).value
+
+
+def _live_department(runtime: Any, agent: Any, agent_id: str) -> str | None:
+    """BF-1070 (#2143 J4): the department the skill loaders filter this agent by, or ``None``.
+
+    The ontology's department for the agent's type, read through
+    ``read_skill_standing`` (BF-1062 slice 4), the read the skill loaders make.
+    ``None`` when ``agent`` is ``None`` (the registry does not hold the id), its
+    ``agent_type`` is not a non-empty ``str``, the runtime has no ``ontology``,
+    or the read raises or answers anything but a non-empty ``str``; the caller
+    then filters by the profile store's department. The rank half is not read
+    here (``trust_network=None``): the record takes its rank from the one score
+    block 3 reads. Tier 2: a failed read is logged at debug.
+    """
+    try:
+        agent_type = getattr(agent, "agent_type", None)
+        ontology = getattr(runtime, "ontology", None)
+    except Exception:
+        logger.debug("BF-1070: standing read failed for %s", agent_id, exc_info=True)
+        return None
+    if type(agent_type) is not str or not agent_type:
+        return None
+    from probos.cognitive.skill_catalog import read_skill_standing
+
+    department, _ = read_skill_standing(
+        ontology=ontology, trust_network=None, agent_type=agent_type, agent_id=agent_id,
+    )
+    return department
+
 # ── Service ─────────────────────────────────────────────────────────
 
 class AgentCapitalService:
@@ -479,17 +525,21 @@ class AgentCapitalService:
                     "neuroticism": crew_profile.personality.neuroticism,
                 }
 
-        # 3. Trust (Phase 17). The raw score is kept for block 4, so it is read once.
+        # 3. Trust (Phase 17). The raw score is kept for block 4, so it is read once. BF-1070 (#2143 J4): the
+        #    record's rank is the one this score earns, as the roster's is; block 2's stored rank stays without one.
         trust_score: float | None = None
         if hasattr(runtime, 'trust_network'):
             trust_score = runtime.trust_network.get_score(agent_id)
             profile["trust"] = format_trust(trust_score)
+        live_rank = _live_rank(trust_score)
+        if live_rank is not None:
+            profile["rank"] = live_rank
 
         # 4. Earned Agency (AD-357), from the live trust score of block 3: BF-1052 (#2135). No agent has a
         #    rank attribute (BF-263), so the level is derived as the agent profile route and the proactive
         #    loop derive it, from the raw score. Agency belongs to a live agent: an id the registry does not
-        #    hold, or a runtime with no trust network, gets no key. The record's "rank" (block 2) comes from
-        #    the profile store, so it can disagree with this trust-derived level.
+        #    hold, or a runtime with no trust network, gets no key. The record's "rank" (block 3, BF-1070)
+        #    comes from the same score, so the two agree whenever both are sent.
         agent = runtime.registry.get(agent_id) if hasattr(runtime, 'registry') else None
         if agent is not None and trust_score is not None:
             from probos.crew_profile import Rank
@@ -511,7 +561,7 @@ class AgentCapitalService:
             else:
                 from probos.skill_framework import ProficiencyLevel
 
-                skills = skill_profile.all_skills  # PCC + role + acquired: the roster's skill_count
+                skills = skill_profile.active_skills  # BF-1070 (#2143 H1, H2): not suspended, as the roster counts
                 profile["skill_count"] = len(skills)
                 if skills:
                     # Mean level as a fraction of the scale's top level (SHAPE, 7): the 0-1 value the
@@ -530,12 +580,14 @@ class AgentCapitalService:
                     logger.debug("Episode count failed", exc_info=True)
 
         # 7. Cognitive skills (AD-596) — instruction-knowledge the agent has access to.
-        #    AD-885: filtered by the agent's crew identity (department + rank) so the
-        #    lens shows what THIS agent can actually see, not the ship-wide catalogue.
+        #    AD-885: filtered by the agent's standing (department + rank) so the lens shows what THIS
+        #    agent can actually see. BF-1070 (#2143 J4): the standing the skill loaders read, the
+        #    ontology's department and block 3's rank, each falling back to the profile store's value.
+        skill_department = _live_department(runtime, agent, agent_id) or profile.get("department")
         if hasattr(runtime, 'cognitive_skill_catalog') and runtime.cognitive_skill_catalog:
             try:
                 descriptions = runtime.cognitive_skill_catalog.get_descriptions(
-                    department=profile.get("department"),
+                    department=skill_department,
                     agent_rank=profile.get("rank"),
                     agent_id=agent_id,  # BF-1062: the Captain's per-agent skill switch
                 )
@@ -548,15 +600,15 @@ class AgentCapitalService:
                 logger.debug("Cognitive skill fetch failed", exc_info=True)
 
         # 8. Tool grants (AD-423) — tools this agent is permitted to invoke. Resolved
-        #    through the real permission chain using the agent's true rank/department
-        #    (from block 2 crew identity); falling back to ensign-level would understate
+        #    through the real permission chain using block 7's standing (BF-1070, #2143 J4: block 3's
+        #    rank, the ontology's department); falling back to ensign-level would understate
         #    a senior agent's grants.
         if hasattr(runtime, 'tool_registry') and runtime.tool_registry:
             try:
                 from probos.tools.protocol import ToolPermission
 
                 agent_rank = profile.get("rank") or "ensign"
-                agent_department = profile.get("department")
+                agent_department = skill_department
                 granted_tools = [
                     reg.tool_id
                     for reg in runtime.tool_registry.list_tools()

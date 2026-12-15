@@ -9,8 +9,9 @@ Real here: ``SkillRegistry`` and ``AgentSkillService`` on temporary SQLite files
 ``httpx.ASGITransport``, and the JSON encoding of the response. Faked: the runtime (a dataclass with the three
 attributes the route and the ACM read), the agents (stubs that carry only the attributes the registry and the route
 read, as in ``tests/test_ad892_crew_record_api.py``) and, in the two failure tests only, a skill service that raises
-or that returns a profile without ``all_skills``. Nothing faked sits between the real profile and the number in the
-response, so a read of an attribute the real profile lacks cannot pass here.
+or that returns a profile without ``active_skills``. Nothing faked sits between the real profile and the number in the
+response, so a read of an attribute the real profile lacks cannot pass here. BF-1070 (#2143 H1, H2): the count and
+the mean leave suspended skills out, as ``SkillProfile.breadth`` does, on the record and the roster alike.
 """
 
 from __future__ import annotations
@@ -38,9 +39,10 @@ from probos.skill_framework import (
 )
 from probos.substrate.registry import AgentRegistry
 
-# agent-1 holds four skills at levels 1, 3, 5 and 2 (the last one suspended): a mean level of 2.75 of a scale that
-# tops out at 7. Written out, so a test that read the divisor from the module could not catch a changed one.
-_AGENT_1_MEAN = (1 + 3 + 5 + 2) / 4 / 7
+# agent-1 holds four skills at levels 1, 3, 5 and 2; the last one is suspended, so it is neither counted nor averaged
+# (BF-1070, #2143 H2): a mean level of 3 of a scale that tops out at 7. Written out, so a test that read the divisor
+# from the module could not catch a changed one.
+_AGENT_1_MEAN = (1 + 3 + 5) / 3 / 7
 
 
 @dataclass
@@ -66,7 +68,7 @@ class _SkillStoreDown:
 
 
 class _ProfileWithoutSkills:
-    """A skill service whose profile has no ``all_skills``: what the ACM would meet if it read a wrong name."""
+    """A skill service whose profile has no ``active_skills``: what the ACM would meet if it read a wrong name."""
 
     async def get_profile(self, agent_id: str) -> Any:
         return SimpleNamespace(agent_id=agent_id)
@@ -144,8 +146,9 @@ async def test_the_record_route_sends_the_count_and_the_mean_level_of_the_real_s
     assert first.status_code == 200 and second.status_code == 200
     one, two = first.json(), second.json()
 
-    # Four skills held, from all three lists, one of them suspended: every one counts, as in the roster.
-    assert one["skill_count"] == 4 and type(one["skill_count"]) is int
+    # Four skills held, from all three lists, one of them suspended: the three active ones count, as in the roster
+    # (BF-1070, #2143 H1, H2).
+    assert one["skill_count"] == 3 and type(one["skill_count"]) is int
     assert type(one["avg_proficiency"]) is float
     assert one["avg_proficiency"] == pytest.approx(_AGENT_1_MEAN)
     # One skill at the top of the scale: the bar is full, and not fuller.
@@ -175,7 +178,8 @@ async def test_the_record_and_the_roster_report_the_same_skill_count_for_every_a
         roster = {e["agent_id"]: e for e in (await client.get("/api/crew/roster")).json()["crew"]}
         records = {a: (await client.get(f"/api/crew/{a}/record")).json() for a in ("agent-1", "agent-2", "agent-3")}
     record_counts = {a: record["skill_count"] for a, record in records.items()}
-    assert record_counts == {"agent-1": 4, "agent-2": 1, "agent-3": 0}
+    # agent-1's suspended skill counts on neither surface (BF-1070, #2143 H1).
+    assert record_counts == {"agent-1": 3, "agent-2": 1, "agent-3": 0}
     assert {a: roster[a]["skill_count"] for a in records} == record_counts
 
 
@@ -200,7 +204,7 @@ async def test_a_profile_without_the_attributes_the_acm_reads_is_an_error_and_no
     world: _World,
 ) -> None:
     runtime = SimpleNamespace(skill_service=_ProfileWithoutSkills())
-    with pytest.raises(AttributeError, match="all_skills"):
+    with pytest.raises(AttributeError, match="active_skills"):  # BF-1070: the attribute block 5 reads
         await world.acm.get_consolidated_profile("agent-1", runtime)
 
 

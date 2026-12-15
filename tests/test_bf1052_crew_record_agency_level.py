@@ -157,8 +157,10 @@ async def test_the_agency_level_follows_the_trust_score_and_not_the_stored_rank(
     finally:
         store.close()
 
-    assert profile["rank"] == "ensign"  # the profile store's rank, block 2
-    assert profile["agency_level"] == "unrestricted"  # the live score's level: the two can disagree
+    # BF-1070 (#2143 J4): the record's rank is the one the live score earns, not the stored ensign, so it and the
+    # agency level now agree.
+    assert profile["rank"] == "senior_officer"
+    assert profile["agency_level"] == "unrestricted"
 
 
 @pytest.mark.parametrize(
