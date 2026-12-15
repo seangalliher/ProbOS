@@ -736,6 +736,9 @@ class FaultReportStore:
                 await self._migrate_observed_as_column()
                 await self._load_cache()
                 self.issue_filings.bind(self._db)
+            # BF-1010 (#1896): after the lock block, because ``resolve`` takes the persistence lock to write.
+            # BF-1080 (#2143 K8): inside the guard, so a start cancelled during the pass shuts its connection.
+            await dismiss_caller_input_faults(self)
         except (Exception, asyncio.CancelledError):
             self.issue_filings.bind(None)
             logger.error(
@@ -755,8 +758,6 @@ class FaultReportStore:
                     exc_info=True,
                 )
             raise
-        # BF-1010 (#1896): after the lock block, because ``resolve`` takes the persistence lock to write.
-        await dismiss_caller_input_faults(self)
 
     async def _migrate_observed_as_column(self) -> None:
         """AD-1269: add ``observed_as`` to a pre-AD-1269 15-column table.
@@ -1016,6 +1017,7 @@ class FaultReportStore:
     async def resolve(
         self, signature_or_id: str, *, status: FaultStatus, resolution: str = "",
         expect_open: bool = False, durable: bool = False,
+        on_moved: Callable[[FaultReport], None] | None = None,
     ) -> FaultReport | None:
         """Move a fault out of ``open``. Returns None when nothing matched.
 
@@ -1032,6 +1034,12 @@ class FaultReportStore:
         then raised. A cache-only store (``db_path=""``) has no file to write, and an UPDATE that
         matches no row raises nothing; in both the move stands. Without ``durable`` a failed write
         is logged and the move stands for this session (AD-1169).
+
+        BF-1080 (#2143 D2): ``on_moved`` is called once with the record after it has moved and its
+        ``FAULT_RESOLVED`` is emitted, before a held cancellation is raised, so a caller cancelled
+        after its write committed still records what took effect. It is not called when nothing
+        moved. It runs under the transition lock and cannot await; an ``Exception`` it raises is
+        logged at WARNING and the move stands.
         """
         async with self._fault_observer.transition():
             report = self._cache.get(signature_or_id)
@@ -1060,9 +1068,10 @@ class FaultReportStore:
                 try:
                     write.result()  # CancelledError only if the write itself was cancelled
                 except Exception as exc:
+                    # BF-1080 (#2143 K9): "the move", not "the order": the start pass calls this too.
                     logger.exception(
                         "BF-1058: the resolution of fault %s to %s was not written; the fault "
-                        "stays %s and the order is refused", report.id, status, report.status,
+                        "stays %s and the move is refused", report.id, status, report.status,
                     )
                     if cancelled is not None:
                         raise cancelled from exc
@@ -1084,6 +1093,14 @@ class FaultReportStore:
                         report.id, exc_info=True,
                     )
             self._emit_fault("FAULT_RESOLVED", report)
+            if on_moved is not None:
+                try:
+                    on_moved(report)
+                except Exception:
+                    logger.warning(
+                        "BF-1080: the on_moved call for fault %s raised; the move stands",
+                        report.id, exc_info=True,
+                    )
             if cancelled is not None:
                 raise cancelled
             return report
