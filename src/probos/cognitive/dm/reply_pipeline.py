@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from probos import work_item_steps as owned_steps
 from probos.admission.seam import shadow_at  # AD-1346 M3c
+from probos.callsign_grammar import CHALLENGE_TAG_PATTERN  # BF-1073 (#2143 F12)
 from probos.cognitive.dm.earlier_lookup import (  # BF-1013 S2 (#1900)
     EARLIER_TURNS,
     earlier_turn_lookup,
@@ -803,8 +804,8 @@ class DmReplyPipeline:
                 # AD-724: Strip [CHALLENGE] tag from Captain-visible text.
                 if self.ctx.sanity_gate is not None:
                     self.ctx.response_text = self.ctx.sanity_gate.strip_challenge(self.ctx.response_text)
-                else:
-                    self.ctx.response_text = re.sub(r'\[CHALLENGE\s+@\w+\s+\w+\]', '', self.ctx.response_text).strip()
+                else:  # BF-1073: unreachable today (step 2 parses only with a gate); the shared pattern all the same
+                    self.ctx.response_text = CHALLENGE_TAG_PATTERN.sub('', self.ctx.response_text).strip()
 
     # --- step 3: AD-572 move parse ---
     async def step_3_move_parse(self) -> None:

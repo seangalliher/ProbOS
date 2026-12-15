@@ -878,7 +878,7 @@ class WardRoomRouter:
             return text
 
         # --- CHALLENGE ---
-        challenge_pattern = r'\[CHALLENGE\s+@(\w+)\s+(\w+)\]'
+        from probos.callsign_grammar import CHALLENGE_TAG_PATTERN as challenge_pattern  # BF-1073 (#2143 F12)
         for match in re.finditer(challenge_pattern, text):
             target_callsign = match.group(1)
             game_type = match.group(2)
