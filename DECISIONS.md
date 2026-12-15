@@ -10,12 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
-### BF-1068 -- the Service Record's cognitive skills list is named as the crew member's enabled set (2026-12-14, #2159)
+### BF-1068 -- the Service Record's cognitive skills list is named as the list on record (2026-12-14, #2159)
 
-- **The rule.** The heading reads `COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER (n)` and the empty line reads `None enabled for this crew member.`; the count and "Not reported." are unchanged.
-- **Why.** AD-1312 S1b named the list "visible to this rank and department" (W3, S1b-D6: "visible, not enabled or used") when it held the department and rank defaults. Since #2150 slice 3 the record route lists the effective set (`get_descriptions` with `agent_id`, so `effective_entries_for_agent`), so W3's premise no longer holds; "not used" still does. The words match the Capabilities note on the same page.
-- **Degraded case.** No marker: the profile reports none, and on a grant-store read failure the record and every turn's skill loaders fall back to the same defaults, so the heading still states what the ship serves.
-- **Rejected.** "...by department and rank defaults and the Captain's switches" (no more accurate on the degraded branch, and it repeats the note); a degrade marker (it needs a backend field).
+- **The rule.** The heading reads `COGNITIVE SKILLS ON RECORD FOR THIS CREW MEMBER (n)` and the empty line reads `None on record for this crew member.`; the count and "Not reported." are unchanged.
+- **Why.** AD-1312 S1b named the list "visible to this rank and department" (W3, S1b-D6: "visible, not enabled or used") when it held only the department and rank defaults. Since #2150 slice 3 the record route adds the Captain's switches (`get_descriptions` with `agent_id`), so W3's rule no longer describes the list. "Enabled" would be wrong too: the record filters by the profile store's rank (`acm.py:466-473`, which no code updates), while the Capabilities panel and every turn's loaders use the live trust rank (`routers/agents.py:1232-1236`), so a skill can be On in the panel and absent from the record, or the reverse. "On record" claims only what the record reports and matches the page's other "on record for ..." lines.
+- **Known limit.** The record and the panel can list different skills while the stored rank differs from the live one. Whether the record should show the live rank is F-S4-3 (`prompts/bf-1062-s4-department-and-rank-for-the-skill-loaders.md`), not this entry.
+- **Degraded case.** No marker. On a grant-store read failure the record and the loaders both fall back to the department and rank defaults, each at its own rank; the heading claims no more than the record holds.
+- **Rejected.** "...ENABLED FOR THIS CREW MEMBER" (false when the stored and live ranks differ: review round 1); "...ENABLED AT THE RANK AND DEPARTMENT ON THIS RECORD" (false when the record has no rank or department and lists the unfiltered catalog); "...FOR THIS CREW MEMBER" (it implies the set applies); a degrade marker (it needs a backend field); live rank in `acm.py` block 7 (Python, F-S4-3's owner).
 
 ### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
 
