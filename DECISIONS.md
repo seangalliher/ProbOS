@@ -10,6 +10,13 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1068 -- the Service Record's cognitive skills list is named as the crew member's enabled set (2026-12-14, #2159)
+
+- **The rule.** The heading reads `COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER (n)` and the empty line reads `None enabled for this crew member.`; the count and "Not reported." are unchanged.
+- **Why.** AD-1312 S1b named the list "visible to this rank and department" (W3, S1b-D6: "visible, not enabled or used") when it held the department and rank defaults. Since #2150 slice 3 the record route lists the effective set (`get_descriptions` with `agent_id`, so `effective_entries_for_agent`), so W3's premise no longer holds; "not used" still does. The words match the Capabilities note on the same page.
+- **Degraded case.** No marker: the profile reports none, and on a grant-store read failure the record and every turn's skill loaders fall back to the same defaults, so the heading still states what the ship serves.
+- **Rejected.** "...by department and rank defaults and the Captain's switches" (no more accurate on the degraded branch, and it repeats the note); a degrade marker (it needs a backend field).
+
 ### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
 
 - **The rule.** While a decision or a queue read is in flight (`busy || sharedBusy || resource.refreshing`), the capability request card's Approve, Retry fulfilment and Deny use the shared `Button`'s `pending` (focusable, `aria-disabled`, `aria-busy`, activation blocked). A reason that holds at rest (an uninspectable payload, an invalid standing choice, a failed or stale read) keeps the native `disabled`. The set of states in which a press reaches `decide()` is unchanged.

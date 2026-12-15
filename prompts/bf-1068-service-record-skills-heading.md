@@ -224,3 +224,26 @@ HOLDS: yes
 1. **BF-1064 is on the base.** `grep -c -F "### BF-1064 -- " DECISIONS.md` and `grep -c -F "**BF-1064 (2026-12-14), #2153" PROGRESS.md` each print 1. If either prints 0, BF-1064 has not merged: **stop and report to the orchestrator; do not build.** Do not place the entries any other way, and do not build on BF-1064's branch.
 2. Each SEARCH block in §3 and each line in §4 matches exactly. Each §5 `old` prints 1 with `grep -c -F` after the edit.
 3. `git diff --stat origin/main -- ui/src/components/personnel/ServiceRecord.tsx ui/src/components/personnel/ServiceRecord.test.tsx ui/src/components/personnel/__tests__/ServiceRecord.truth.ad1312s1b.test.tsx` prints nothing before you edit.
+
+## Build notes
+
+**Built 2026-12-15 (UTC) by Builders on `claude-sonnet-5.5`, from `origin/main` `4d1c734730a8abc9c44e27089f4d8d0e832bf2d8` (BF-1064 merged as #2161).** Commits on the branch: this prompt `7894a92a5`, M1 `c023b3caa` (tree `a134080863814900901fcc3e9e99c37b2373fbb1`) and the documents commit. The Architect's decisions are recorded on #2159 (`issuecomment-7725004168`). Leftovers (AD-1359): none.
+
+**M1 (§3, §4).** Built as written, with the one departure below. Checks: `npx tsc -b` exit 0; `npx vitest run --maxWorkers=2 --cache=false src/components/personnel`: 18 files and 123 tests before and after (0 new cases); with `src/components/ui/__tests__/convertedAreas.guard.test.ts` (it reads `ServiceRecord.tsx` as `?raw`): 19 files, 187 tests passed. On the committed M1: `git grep -n -i -E "visible to this rank|None visible" -- ui/src ui/e2e` prints nothing; `git grep -n -i "rank and department" -- ui/src ui/e2e` prints exactly the three Locker lines (`ui/e2e/ad1312s1b-records.spec.ts:141`, `ShipsLockerPanel.tsx:343`, `ShipsLockerPanel.truth.ad1312s1b.test.tsx:15`); §11 criterion 2's two counts are 1 and 1; each of §5's four `old` strings occurs once.
+
+**Departure: §4 P1's comment against §11 criterion 1.** P1's mandated comment quoted the old heading, so criterion 1 (and §8 property 3) could not hold with it. The Builder built P1 as written, stopped and returned the finding. The orchestrator took criterion 1 over the comment text (the intent of both is that the old strings occur nowhere in `ui/src` and `ui/e2e`) and had the comment reworded to "(it was the rank-and-department visibility heading)". The wording of P1 in §4 above is unchanged; this note is the annotation.
+
+**Readings** the Builder took where the prompt is silent are in M1's commit body (`git show -s c023b3caa`): where the P1 and P2 comments sit, that P3's comment is the first line of its case, P4's comment wording (P3's wording has no referent there) and P5's one-line comment. The W13 note now sits at `ServiceRecord.tsx:592-593`, one line below the base anchor of §7 (`:591-592`), because M1 added one comment line above it.
+
+**P2 has no §5 row.** It is a maintenance pin: it keeps the false-fact entry testing something once the old prefix is gone. R1 to R4 mutate the read state and the pin guards the unavailable state, so no row is expected to kill it alone.
+
+**The campaign of record (§5).** Base: the M1 commit `c023b3caa`, tree `a134080863814900901fcc3e9e99c37b2373fbb1`; `ServiceRecord.tsx` sha256 `2c9bdcedeb99b952f38cbc4e431b8590059fac5e1b6ad9baf3bfb27f526b6fef`. Run on 2026-12-15 (UTC) in an export of that commit (`ui` only, `node_modules` by junction). Each `old` occurs once, the harness restores the file and compares it by hash after every row (0 restore failures in 4 row runs), and the command is `npx vitest run --maxWorkers=2 --cache=false src/components/personnel`. Baseline `Tests  123 passed (123)`.
+
+| Row | Result | Named case among the failures |
+|---|---|---|
+| R1 | KILLED | P3 (`without cognitive_skills the cognitive block reads ...`) among 6 failed (also P4 and P5, and the 503, malformed-member and thrown-read cases, which open with the read-record premise) |
+| R2 | KILLED | P3 among 2 failed (also P6, `2. empty facets degrade gracefully`) |
+| R3 | KILLED | P4 (`the populations are named: ...`) among 3 failed (also P3 and P5) |
+| R4 | KILLED | P3 among 2 failed (also P6) |
+
+No row survived, so criterion 5 holds.
