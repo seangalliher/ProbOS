@@ -18,8 +18,9 @@ const W13 = 'SKILLS below lists the cognitive skills enabled for this crew membe
 const S1A_NOTE = 'Tools at read access or higher, as the service record resolves them from rank, department and '
   + 'explicit grants. The permission level and the deciding rule are not reported here.';
 // Everything the page shows only for a record that was read.
+// BF-1068 (#2159): the cognitive heading names the enabled set (it was the rank-and-department visibility heading).
 const RECORD_ONLY = [
-  'Developmental skills', 'COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT', 'BILLET QUALIFICATION STANDING',
+  'Developmental skills', 'COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER', 'BILLET QUALIFICATION STANDING',
   'STANDING DUTIES', 'ACTIVE ASSIGNMENTS', 'Episodes', 'TOOL ACCESS (2)',
 ];
 
@@ -134,7 +135,8 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     expect(screen.getAllByText(UNAVAILABLE)).toHaveLength(1);
     expectNoRecordRows();
     // None of the lines the page used to print for a record it never read.
-    for (const falseFact of ['No billet', 'No standing duties', 'No open assignments', 'No active assignments', 'None visible', 'Not reported']) {
+    // BF-1068 (#2159): the empty skills line now starts "None enabled"; the old prefix would test nothing.
+    for (const falseFact of ['No billet', 'No standing duties', 'No open assignments', 'No active assignments', 'None enabled', 'Not reported']) {
       expect(text(), falseFact).not.toContain(falseFact);
     }
     expect(screen.getByRole('button', { name: 'Retry Service record' })).toBeInTheDocument();
@@ -220,18 +222,19 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     expect(screen.queryByText('Not reported')).toBeNull();
   });
 
-  it('without cognitive_skills the cognitive block reads "Not reported."; with [] it reads "None visible to this rank and department."', async () => {
+  it('without cognitive_skills the cognitive block reads "Not reported."; with [] it reads "None enabled for this crew member."', async () => {
+    // BF-1068 (#2159): both strings name the enabled set since #2150 slice 3.
     await showRecord(without(RECORD, 'cognitive_skills', 'cognitive_skill_count'));
     expect(screen.getByText('Not reported.')).toBeInTheDocument();
-    expect(screen.queryByText('None visible to this rank and department.')).toBeNull();
+    expect(screen.queryByText('None enabled for this crew member.')).toBeNull();
     // No count: the ship did not say how many, and "(0)" would say none.
-    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toBe('COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT');
+    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toBe('COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER');
     cleanup();
 
     await showRecord({ ...RECORD, cognitive_skills: [], cognitive_skill_count: 0 });
-    expect(screen.getByText('None visible to this rank and department.')).toBeInTheDocument();
+    expect(screen.getByText('None enabled for this crew member.')).toBeInTheDocument();
     expect(screen.queryByText('Not reported.')).toBeNull();
-    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toBe('COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT (0)');
+    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toBe('COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER (0)');
   });
 
   it('without duties the block reads "Standing duties not reported."; with [] it reads "No standing duties."', async () => {
@@ -312,8 +315,9 @@ describe('Service Record truth (AD-1312 S1b)', () => {
     }));
     render(<ServiceRecord agentId="ezri" summary={SUMMARY} />);
     await screen.findByText('Developmental skills');
+    // BF-1068 (#2159): the cognitive heading names the enabled set since #2150 slice 3.
     expect(screen.getByTestId('sr-cognitive-skills-header').textContent)
-      .toBe('COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT (1)');
+      .toBe('COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER (1)');
     // The developmental count keeps its label: it names the skill framework's population.
     expect(valueOf('Developmental skills')).toBe('3');
 

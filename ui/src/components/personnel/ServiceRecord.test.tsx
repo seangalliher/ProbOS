@@ -115,9 +115,8 @@ describe('ServiceRecord (AD-897)', () => {
     expect(screen.getByTestId('sr-section-skills')).toBeTruthy();
     expect(await screen.findByText('Sensor Analysis')).toBeTruthy();
     expect(screen.getByText('Developmental skills')).toBeTruthy();
-    // AD-1312 S1b (P1, S1b-D6, W3): the heading names the population (what this rank and department can see),
-    // not what is enabled or used.
-    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toContain('COGNITIVE SKILLS VISIBLE TO THIS RANK AND DEPARTMENT (1)');
+    // BF-1068 (#2159), superseding AD-1312 S1b W3: the record lists the crew member's effective skill set (acm.py get_descriptions with agent_id), so the heading says "enabled"; it still claims no use.
+    expect(screen.getByTestId('sr-cognitive-skills-header').textContent).toContain('COGNITIVE SKILLS ENABLED FOR THIS CREW MEMBER (1)');
     // Qualifications — tool cert + billet missing quals (both homes)
     expect(await screen.findByTestId('sr-tool-cert-scanner')).toBeTruthy();
     expect(await screen.findByTestId('sr-billet-missing')).toBeTruthy();
@@ -149,12 +148,12 @@ describe('ServiceRecord (AD-897)', () => {
     expect(await screen.findByText('No standing duties.')).toBeTruthy();
     // AD-1312 S1b (P2, W6, W12, W4): the assignments, certifications and standing-orders lines can each come from a
     // failed or absent source, so each says what was reported, returned or found, not that there is none. The
-    // cognitive skills line is the exception: a failure or an absent catalog omits the field (acm.py:514-526), so [] is
-    // the successfully reported empty visible population.
+    // cognitive skills line is the exception: a failure or an absent catalog omits the field (acm.py:535-548), so [] is
+    // the successfully reported empty enabled set (BF-1068, #2159).
     expect(screen.getByText('No open assignments reported.')).toBeTruthy();
     expect(screen.getByText('No tool certifications were returned.')).toBeTruthy();
     expect(screen.getByText('No standing orders.')).toBeTruthy();
-    expect(screen.getByText('None visible to this rank and department.')).toBeTruthy();
+    expect(screen.getByText('None enabled for this crew member.')).toBeTruthy();
   });
 
   // AD-1312 S1b (P3, W1): the stub answers 404, which the route sends only for an unknown agent (crew.py:258-261),
