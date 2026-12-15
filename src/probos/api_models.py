@@ -208,19 +208,24 @@ class CreateChannelRequest(BaseModel):
     created_by: str  # agent_id
 
 
+#: BF-1072 (#2143 C5): the thread modes the Ward Room API accepts, the ontology's (config/ontology/communication.yaml
+#: ``thread_modes``). multi_agent and memory_query are created in process only, never through this API.
+WardRoomThreadMode = Literal["inform", "discuss", "action", "announce"]
+
+
 class CreateThreadRequest(BaseModel):
     author_id: str
     title: str
     body: str
     author_callsign: str = ""
-    thread_mode: str = "discuss"      # AD-424
+    thread_mode: WardRoomThreadMode = "discuss"  # AD-424
     max_responders: int = 0           # AD-424
 
 
 class UpdateThreadRequest(BaseModel):
     """AD-424: Captain thread management."""
     locked: bool | None = None
-    thread_mode: str | None = None     # "inform" | "discuss" | "action"
+    thread_mode: WardRoomThreadMode | None = None  # BF-1072 (#2143 C5): the ontology's four modes
     max_responders: int | None = None
     pinned: bool | None = None
 
