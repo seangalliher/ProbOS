@@ -10,6 +10,8 @@ import {
 import { denialNotice, policyDenialOf } from '../../chat/policyDenial';
 import { useMeetingVoice } from '../../audio/useMeetingVoice';
 import type { PerAgentReply } from '../../audio/meetingVoice';
+import { callSpeaker, mayPlayCallAudio } from '../../audio/callSpeaker';
+import { useCallSpeaker } from '../../audio/useCallSpeaker';
 import { startListening, isSpeechRecognitionSupported, type ListeningHandle } from '../../audio/speechInput';
 import { ArtifactCard, type ArtifactOpenCallback } from '../artifacts/ArtifactCard';
 import { parseArtifactStub } from '../artifacts/artifactApi';
@@ -70,6 +72,7 @@ import { MeetingView } from './MeetingView';
 // AD-1058: Teams-style call control + the get-or-create-1:1-thread helper that
 // lets a call start from a fresh chat (no message first), and the shared camera.
 import { CallMenu } from './CallMenu';
+import { Button } from '../ui/Button';
 import { repairThreadMessages, setMeetingActive, getOrCreateAgentThread, getThread } from '../sidebar/threadApi';
 import { startCameraStream, stopCameraStream } from '../../hooks/useCameraStream';
 // AD-936: per-message avatar + timestamp row (extracted; keeps the heavy
@@ -956,6 +959,21 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   const meetingActive = useStore((s) =>
     !!(activeThreadId && (s.chatThreads.get(activeThreadId)?.metadata as Record<string, unknown> | undefined)?.meeting_active),
   );
+  // BF-1027 (#1961): which open HXI plays this call. A tab that does not play it shows the transcript
+  // silently, keeps no open mic for it, and says so with a control to take the call.
+  const callTakeOverRef = useRef<string | null>(null);
+  const playHereFocusRef = useRef(false);
+  const outputAudioToggleRef = useRef<HTMLButtonElement>(null);
+  const callSpeakerRole = useCallSpeaker(activeThreadId ?? null, meetingActive, callTakeOverRef);
+  const callPlaysElsewhere = !mayPlayCallAudio(callSpeakerRole);
+  // BF-1027: when "Play here instead" leaves because this tab now plays the call, the focus it held moves to
+  // the call audio control rather than dropping to the page.
+  useEffect(() => {
+    if (callPlaysElsewhere || !playHereFocusRef.current) return;
+    playHereFocusRef.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) outputAudioToggleRef.current?.focus();
+  }, [callPlaysElsewhere]);
   // AD-1291: the live-call signal, extracted so the send path's speech CLASS
   // and the output-audio policy cannot drift apart. The same reply is a
   // conversational turn during a live call and narration of already-rendered
@@ -988,7 +1006,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         : state.threadIdByAgent.get(targetAgentId)
     );
     const liveMeetingActive = isCallLiveNow(resolvedThreadId);
-    if (liveMeetingActive) return state.callAudioEnabled;
+    // BF-1027: in a live call only the tab that plays the call speaks. Every caller claims the message in
+    // this tab's ledger before asking, so taking the call later does not replay it.
+    if (liveMeetingActive) return state.callAudioEnabled && mayPlayCallAudio(callSpeaker().role(resolvedThreadId));
     if (targetAgentId === mountedAgentId) return ttsEnabledRef.current;
     const stored = localStorage.getItem(`hxi_chat_tts_${targetAgentId}`);
     return stored === null ? state.voiceEnabled : stored === '1';
@@ -1250,6 +1270,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         tid = thread.id;
       }
       const updated = await setMeetingActive(tid, true);
+      // BF-1027: starting the call here is the Captain choosing this tab to play it. Recorded before the store
+      // update, which renders the call live and runs the join that consumes it.
+      if (updated && !callSpeaker().takeOver(tid)) callTakeOverRef.current = tid;
       if (updated) useStore.getState().setChatThread(updated);
       if (video) void startCameraStream();
       // AD-1062: greet once the call surface is live (1:1 only — the CallMenu
@@ -1662,6 +1685,8 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     // it yields to this real turn instead of double-greeting / talking over.
     greetTokenRef.current += 1;
     const sendGeneration = greetTokenRef.current;
+    // BF-1027: a send into a live call is the Captain choosing this tab, so this tab plays the call from now on.
+    if (groupThreadId && isCallLiveNow(groupThreadId)) callSpeaker().takeOver(groupThreadId);
 
     // AD-430b: Capture conversation history BEFORE adding current message
     const conv = useStore.getState().agentConversations.get(requestAgentId);
@@ -1883,7 +1908,9 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
           const _meetingLive = !!(
             _meetingThread?.metadata as Record<string, unknown> | undefined
           )?.meeting_active;
-          const _callAudioOn = useStore.getState().callAudioEnabled;
+          // BF-1027: a tab that does not play this call reveals the replies as text, unspoken.
+          const _callAudioOn = useStore.getState().callAudioEnabled
+            && mayPlayCallAudio(callSpeaker().role(groupThreadId));
           const ownsSpeech = (): boolean => greetTokenRef.current === sendGeneration
             && groupSpeechEpochRef.current === speechEpoch
             && transcriptOwnerRef.current.agentId === requestAgentId
@@ -2111,6 +2138,12 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         disarmConversationMode();
         return;
       }
+      // BF-1027 (#1961): only the tab that plays the call keeps an open mic, so two tabs never both send the
+      // Captain's speech. Taking the call moves the mic with the audio.
+      if (callPlaysElsewhere) {
+        disarmConversationMode();
+        return;
+      }
       console.info(`AD-985: meeting open-mic armed for thread of agent ${agentId}`);
       const disposeConversation = armConversationMode({
         agentId: armAgentId,
@@ -2334,7 +2367,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       retirePendingReplies();
       disposeConversation();
     };
-  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, threadId, speechOwner]);
+  }, [agentId, micMode, meetingActive, callAudioEnabled, voiceProfile, ttsKey, callPlaysElsewhere, threadId, speechOwner]);
 
   // AD-973: the single mic is the composer mic next to Send (the MicIndicator
   // button below). It already captures one VAD-bounded utterance via the
@@ -2455,6 +2488,33 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             onAudioCall={() => { void handleStartCall(false); }}
             onEndCall={() => { void handleEndCall(); }}
           />
+        </div>
+      )}
+      {/* BF-1027 (#1961): one open HXI plays a live call. The region is rendered for the whole live call
+          wherever Web Locks exist, so it is in place before its text changes; the control appears only
+          while another tab plays the call. */}
+      {meetingActive && callSpeakerRole !== 'unsupported' && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
+          padding: callPlaysElsewhere ? '6px 12px' : 0,
+        }}>
+          <div role="status" aria-label="Call audio status" style={{ color: '#bbb', fontSize: 11 }}>
+            {callPlaysElsewhere ? 'This call is playing in another tab.' : ''}
+          </div>
+          {callPlaysElsewhere && activeThreadId && (
+            <Button
+              pending={callSpeakerRole === 'claiming'}
+              onFocus={() => { playHereFocusRef.current = true; }}
+              onBlur={(event) => { if (event.relatedTarget !== null) playHereFocusRef.current = false; }}
+              onClick={() => { callSpeaker().takeOver(activeThreadId); }}
+              style={{
+                padding: '2px 8px', fontSize: 11, color: '#f0b060',
+                border: '1px solid rgba(240, 176, 96, 0.4)', borderRadius: 4,
+              }}
+            >
+              Play here instead
+            </Button>
+          )}
         </div>
       )}
       {/* AD-917: in-chat group controls (rename / participants / add). Renders
@@ -2788,6 +2848,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
             per-agent preference outside calls and session call audio inside
             any active 1:1/group call; the two backing states stay independent. */}
         <button
+          ref={outputAudioToggleRef}
           type="button"
           data-testid="output-audio-toggle"
           onClick={toggleOutputAudio}

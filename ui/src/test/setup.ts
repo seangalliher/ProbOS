@@ -22,11 +22,15 @@ import { resetSharedSpeechLedger } from '../components/profile/speechLedgerStore
 import { resetSpeechArbiterForTests } from '../audio/speechQueueStore';
 // Issue #1375: the live-read fence is module-scoped and importless for the same reason.
 import { resetLiveReadFenceForTests } from '../store/liveReadFence';
+// BF-1027: the call player election is module-scoped and importless for the same reason; a seat held in
+// one case would otherwise decide who plays the call in the next.
+import { resetCallSpeakerForTests } from '../audio/callSpeaker';
 
 beforeEach(() => {
   resetSharedSpeechLedger();
   resetSpeechArbiterForTests();
   resetLiveReadFenceForTests();
+  resetCallSpeakerForTests();
 });
 
 // AD-722b: jsdom ships a `WebSocket` global that hangs in CONNECTING and
