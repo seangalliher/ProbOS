@@ -537,7 +537,7 @@ export function BridgePanel({ open, onClose }: { open: boolean; onClose: () => v
             defaultOpen={true}
             accentColor="#80b8e0"
           >
-            <BridgeFaults reports={faultReports} />
+            <BridgeFaults reports={faultReports} fallbackFocus={() => headingRef.current?.focus()} />
           </BridgeSection>
         )}
 
