@@ -788,3 +788,112 @@ describe('AD-1212 real Python-wire numeric boundary consumers', () => {
     }, 30_000,
   );
 });
+
+function pendingMarks(button: HTMLElement): void {
+  expect(button).not.toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(button).toHaveAttribute('aria-busy', 'true');
+}
+function held(): { promise: Promise<Response>; release: (response: Response) => void } {
+  let release!: (response: Response) => void;
+  const promise = new Promise<Response>(complete => { release = complete; });
+  return { promise, release };
+}
+
+describe('BF-1064 pending decision buttons stay focusable (#2153)', () => {
+  it.each([
+    { label: 'Approve', request: row() },
+    { label: 'Retry fulfilment', request: row({
+      kind: 'continue', status: 'approved', can_retry_fulfilment: true,
+      payload: { tool_id: 'dm_agentic', action: 'continue', params: {}, scope_key: '', session_id: null, thread_id: 'thread-a' },
+    }) },
+  ])('W1 $label stays focused and busy through a held decision, sends no second POST, and focus lands on Refresh once the request has left the queue', async ({ label, request }) => {
+    const user = userEvent.setup();
+    const post = held();
+    let absent = false;
+    const transport = await load(vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? post.promise : queue(absent ? [] : [request])));
+    const posts = (): unknown[] => transport.mock.calls.filter(([, init]) => init?.method === 'POST');
+    render(<CapabilityRequestPanel hosted />);
+    const button = screen.getByRole('button', { name: label });
+    button.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(button).toHaveFocus();
+    pendingMarks(button);
+    if (label === 'Approve') pendingMarks(screen.getByRole('button', { name: 'Deny' }));
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(posts()).toHaveLength(1);
+    absent = true;
+    await act(async () => { post.release(json({ detail: 'gone' }, 404)); });
+    await waitFor(() => expect(screen.queryByTestId('capability-request-card')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Refresh capability requests' })).toHaveFocus();
+  });
+  it('W2 Deny keeps focus and, with Approve, is busy through a held denial, then focus lands on the request status', async () => {
+    const user = userEvent.setup();
+    const post = held();
+    const transport = await load(vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST' ? post.promise : queue()));
+    const posts = (): unknown[] => transport.mock.calls.filter(([, init]) => init?.method === 'POST');
+    render(<CapabilityRequestPanel hosted />);
+    await user.type(screen.getByLabelText('decision reason'), 'declined');
+    const deny = screen.getByRole('button', { name: 'Deny' });
+    await user.click(deny);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(deny).toHaveFocus();
+    pendingMarks(deny);
+    pendingMarks(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {
+      post.release(json({ request: { ...row(), status: 'denied', decided_at: 20, decided_by: 'captain' }, fulfilled: false }));
+    });
+    await waitFor(() => expect(screen.getByLabelText(`Request ${ID} status`)).toHaveFocus());
+    expect(screen.getByLabelText(`Request ${ID} status`)).toHaveTextContent('Denial recorded.');
+  });
+  it('W3 a queue read in flight alone makes Approve and Deny busy, not natively disabled, and focus lands on Refresh when the read drops the request', async () => {
+    await load();
+    render(<CapabilityRequestPanel hosted />);
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    approve.focus();
+    const read = held();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => read.promise));
+    let refreshed!: Promise<void>;
+    act(() => { refreshed = useStore.getState().refreshPendingApprovals({ queues: ['capability'] }); });
+    // Premise: a read is in flight and no decision is.
+    expect(useStore.getState().approvalResources.capability.refreshing).toBe(true);
+    expect(approve).toHaveFocus();
+    pendingMarks(approve);
+    pendingMarks(screen.getByRole('button', { name: 'Deny' }));
+    await act(async () => { read.release(queue([])); await refreshed; });
+    expect(screen.queryByTestId('capability-request-card')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh capability requests' })).toHaveFocus();
+  });
+  it('W4 a blocked Approve stays natively disabled and unmarked while Deny alone is busy, and both settle disabled and unmarked when the read after a failed decision fails', async () => {
+    const request = row({ payload: { ...row().payload, params: {
+      allowed: 0.5, nested: [{ value: Number.MAX_SAFE_INTEGER + 1 }],
+    } } });
+    const user = userEvent.setup();
+    const post = held();
+    let down = false;
+    const transport = await load(vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? post.promise : down ? json({}, 503) : queue([request])));
+    const posts = (): unknown[] => transport.mock.calls.filter(([, init]) => init?.method === 'POST');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<CapabilityRequestPanel hosted />);
+    await user.type(screen.getByLabelText('decision reason'), 'declined');
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-busy');
+    pendingMarks(screen.getByRole('button', { name: 'Deny' }));
+    expect(screen.getByRole('button', { name: 'Deny' })).toHaveFocus();
+    down = true;
+    await act(async () => { post.release(json({}, 503)); });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('decision failed (503)'));
+    for (const name of ['Approve', 'Deny']) {
+      const settled = screen.getByRole('button', { name });
+      expect(settled).toBeDisabled();
+      expect(settled).not.toHaveAttribute('aria-busy');
+      expect(settled).not.toHaveAttribute('aria-disabled');
+    }
+  });
+});

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { parseContinueApprovalNotice } from '../InlineCapabilityApproval';
 import { ChatMessageRow } from '../ChatMessageRow';
 import { loadThreadMessages, threadDtoToMessage } from '../profileTranscript';
@@ -159,5 +160,45 @@ describe('AD-1216 explicit canonical provenance and shared actions', () => {
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('No longer actionable.');
     expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+});
+
+function pendingMarks(button: HTMLElement): void {
+  expect(button).not.toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(button).toHaveAttribute('aria-busy', 'true');
+}
+function held(): { promise: Promise<Response>; release: (response: Response) => void } {
+  let release!: (response: Response) => void;
+  const promise = new Promise<Response>(complete => { release = complete; });
+  return { promise, release };
+}
+
+describe('BF-1064 pending decision buttons in the chat card (#2153)', () => {
+  it.each([
+    { leg: '404', answer: () => json({ detail: 'gone' }, 404), text: 'No longer actionable.' },
+    {
+      leg: 'success',
+      answer: () => json({ request: { ...request(), status: 'fulfilled', decided_at: 20, decided_by: 'captain' }, fulfilled: true }),
+      text: 'fulfilment confirmed',
+    },
+  ])('C1 the chat Approve and Deny are busy through a held decision, then focus lands on the request status ($leg)', async ({ answer, text }) => {
+    await ready();
+    const post = held();
+    let absent = false;
+    const transport = vi.fn<typeof fetch>(async (_url, init) => init?.method === 'POST'
+      ? post.promise : json({ view: 'actionable', requests: absent ? [] : [request()] }));
+    vi.stubGlobal('fetch', transport);
+    renderMessage();
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: `Approve for request ${ID}` }).focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(transport.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1));
+    pendingMarks(screen.getByRole('button', { name: `Approve for request ${ID}` }));
+    pendingMarks(screen.getByRole('button', { name: `Deny for request ${ID}` }));
+    absent = true;
+    await act(async () => { post.release(answer()); });
+    await waitFor(() => expect(screen.getByLabelText(`Request ${ID} status`)).toHaveFocus());
+    expect(screen.getByLabelText(`Request ${ID} status`)).toHaveTextContent(text);
   });
 });

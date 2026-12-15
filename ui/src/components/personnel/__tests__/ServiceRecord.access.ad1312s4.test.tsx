@@ -122,6 +122,16 @@ const seed = (resource: ResourceState<ApprovalPayload>, feedback: Array<[string,
 const KIRK = { agent_id: 'kirk', agent_type: 'captain', callsign: 'Kirk' };
 const mountKirk = (): ReturnType<typeof render> => render(<ServiceRecord agentId="kirk" summary={KIRK} />);
 const requestsStatus = (): HTMLElement => screen.getByRole('status', { name: 'Pending capability requests status' });
+function pendingMarks(button: HTMLElement): void {
+  expect(button).not.toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  expect(button).toHaveAttribute('aria-busy', 'true');
+}
+function held(): { promise: Promise<Response>; release: (response: Response) => void } {
+  let release!: (response: Response) => void;
+  const promise = new Promise<Response>(complete => { release = complete; });
+  return { promise, release };
+}
 
 describe('Service Record access (AD-1312 S4, 6.5)', () => {
   it('6.5-1 Grant… opens sr-vision-draft with W7 naming yeoman; Apply reads the record, POSTs today\'s body, reads it again; the state reads the re-read and focus is on the opener', async () => {
@@ -324,5 +334,39 @@ describe('Service Record access (AD-1312 S4, 6.5)', () => {
     // The opener still works after the close and reopen.
     await user.click(screen.getByTestId('sr-vision-toggle'));
     expect(strip()).toBeInTheDocument();
+  });
+
+  it.each([
+    { leg: '404', answer: () => json({ detail: 'gone' }, 404), target: (): HTMLElement => screen.getByRole('region', { name: 'Pending capability requests' }) },
+    {
+      leg: 'success',
+      answer: () => json({ request: { ...requestRow('r-kirk', 'kirk'), status: 'fulfilled', decided_at: 20, decided_by: 'captain' }, fulfilled: true }),
+      target: (): HTMLElement => screen.getByLabelText('Request r-kirk status'),
+    },
+  ])('S1 a card whose decision is held keeps focus on Approve with Approve and Deny busy, then focus lands on its target ($leg)', async ({ answer, target }) => {
+    // The ship answers the decision only when the case releases it, so the card is observed with its decision in flight.
+    const post = held();
+    let decided = false;
+    const calls = ship({
+      ...reads('kirk', [record('kirk')]),
+      '/api/capability-requests/actionable': [() => json({ view: 'actionable', requests: decided ? [] : [requestRow('r-kirk', 'kirk')] })],
+    }, () => post.promise);
+    await act(async () => { await useStore.getState().refreshPendingApprovals({ queues: ['capability'] }); });
+    expect(useStore.getState().approvalResources.capability.status).toBe('ready');
+
+    mountKirk();
+    const user = userEvent.setup();
+    const section = await screen.findByTestId('sr-section-requests');
+    const approve = within(section).getByRole('button', { name: 'Approve' });
+    act(() => { approve.focus(); });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(callsTo(calls, '/api/capability-requests/r-kirk/decide', 'POST')).toHaveLength(1));
+    expect(document.activeElement).toBe(approve);
+    pendingMarks(approve);
+    pendingMarks(within(section).getByRole('button', { name: 'Deny' }));
+
+    decided = true;
+    await act(async () => { post.release(answer()); });
+    await waitFor(() => expect(document.activeElement).toBe(target()));
   });
 });
