@@ -10,6 +10,10 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1069 -- the skill defaults have one standing read; the proactive context carries no skill list (2026-12-15, #2143)
+- **The rule.** Code that filters an agent's cognitive skills by department and rank reads them through `skill_catalog.read_skill_standing` (with the services in hand) or `read_runtime_skill_standing` (with a runtime), not through its own ontology and trust reads. Each half degrades on its own to None, meaning no filter on that half. The prompt's skill list has one source, `compose_instructions`; the proactive context builds none. Onboarding computes an agent's skill intents once per wire: a promotion or a Captain switch reaches the subscription at the agent's next wire.
+- **Rejected.** Unpacking three names and giving the proactive key a reader: the prompt would carry the list twice. Re-subscribing on a rank change: no event names one, and on the tracked skills every rank gets the same set (all four declare department `*` and `probos-min-rank: ensign`). Keeping onboarding's raising read: the shared read is Tier 2 by design, and a department read that keeps raising still stops the wire at its later, unguarded read (a recorded follow-up).
+
 ### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
 
 - **The rule.** While a decision or a queue read is in flight (`busy || sharedBusy || resource.refreshing`), the capability request card's Approve, Retry fulfilment and Deny use the shared `Button`'s `pending` (focusable, `aria-disabled`, `aria-busy`, activation blocked). A reason that holds at rest (an uninspectable payload, an invalid standing choice, a failed or stale read) keeps the native `disabled`. The set of states in which a press reaches `decide()` is unchanged.
