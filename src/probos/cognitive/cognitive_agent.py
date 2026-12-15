@@ -6524,15 +6524,18 @@ class CognitiveAgent(BaseAgent):
         observation["_crew_manifest"] = self._compose_dm_instructions()
 
         # AD-696: Resolve recall tier for the agentic-oracle gate (DLog #6).
-        # Mirrors the existing AD-620 resolver call at cognitive_agent.py:5007-5019
-        # line-for-line — same import, same narrowed args (ontology + clearance_grant_store,
-        # NOT _rt itself).
+        # BF-1065 (#2143): the rank is the live one this chain read above for its skill
+        # readers (``_skill_standing``: trust through ``Rank.from_trust``, BF-263), not an
+        # agent ``rank`` attribute, which no code sets. With no readable trust network it
+        # is None and the tier is the rank-less default. Billet clearance and grants are
+        # read as before (ontology + clearance_grant_store, NOT _rt itself).
         try:
+            from probos.crew_profile import Rank
             from probos.earned_agency import (
                 effective_recall_tier, resolve_billet_clearance,
                 resolve_active_grants, RecallTier,
             )
-            _rank = getattr(self, "rank", None)
+            _rank = Rank(_skill_rank) if _skill_rank else None
             _billet_clearance = resolve_billet_clearance(
                 getattr(self, "agent_type", ""),
                 getattr(_rt, "ontology", None) if _rt else None,
@@ -6583,6 +6586,11 @@ class CognitiveAgent(BaseAgent):
         # a reused observation never carries an older list forward (the BF-934 rule
         # above): a switch can empty the list, and an empty list is not written.
         observation.pop("_eligible_triggers", None)
+        # BF-1065 (#2143): the same rule for this run's skill text. The no-decision
+        # load and the trigger load below write it only when they load something, and
+        # COMPOSE, REFLECT and the single call read it as found, so text from an
+        # earlier run (a skill since switched Off) would reach the next request.
+        observation.pop("_augmentation_skill_instructions", None)
         catalog = getattr(self, '_cognitive_skill_catalog', None)
         if catalog:
             eligible = catalog.get_eligible_triggers(
@@ -10537,14 +10545,25 @@ class CognitiveAgent(BaseAgent):
         Injected into all prompt paths via _build_temporal_context().
         """
         rt = getattr(self, '_runtime', None)
-        if not rt or not getattr(rt, 'ontology', None):
+        if not rt:
             return ""
 
+        # BF-1065 (#2143): the ontology attribute read sits inside the guard too, so a
+        # runtime whose ``ontology`` property raises costs this block, not the caller's
+        # ``decide`` (the BF-924 finding-4 shape; ``read_runtime_skill_standing`` reads
+        # the attribute the same way). Tier 2: the roster is left out, logged at debug.
         try:
-            manifest = rt.ontology.get_crew_manifest(
+            ontology = getattr(rt, 'ontology', None)
+            if not ontology:
+                return ""
+            manifest = ontology.get_crew_manifest(
                 callsign_registry=getattr(rt, 'callsign_registry', None),
             )
         except Exception:
+            logger.debug(
+                "BF-1065: crew complement unavailable for %s",
+                getattr(self, 'agent_type', ''), exc_info=True,
+            )
             return ""
 
         if not manifest:

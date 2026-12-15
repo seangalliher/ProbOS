@@ -70,7 +70,9 @@ restart, and a fault with no row (it was held in memory only, after its own writ
 
 Each fault store start dismisses every `open` or `diagnosing` record whose error carries its own
 tool's caller-input or policy-refusal mark (`is_caller_input_error`), with the resolution
-`caller input, reclassified under AD-1356 S1.2 / BF-948`.
+`caller input, reclassified under AD-1356 S1.2 / BF-948`. Each record's row is written before the
+record moves. When that write is refused or fails, the record stays open in the store and in the
+Bridge list, no fault event is emitted, one warning is logged, and the next start tries it again.
 
 ## Shared privacy boundary
 

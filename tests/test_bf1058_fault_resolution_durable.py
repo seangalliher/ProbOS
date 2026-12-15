@@ -6,6 +6,9 @@ record, the observer's candidate and the events as they were. The order route pa
 ``durable=True`` and answers 503 ``fault_resolution_not_written``. A cancelled caller's order is
 settled to what its write did before the cancellation is raised.
 
+BF-1067 (#2143 D1, D4): the fault store's start pass also dismisses with ``durable=True``, and an
+order cancelled twice raises the first cancellation.
+
 Every test runs the real ``FaultReportStore`` over a SQLite file in ``tmp_path`` (or the
 cache-only store). A real SQLite trigger refuses the status UPDATE. ``_CommitGate`` holds a write
 in flight at its COMMIT on an ``asyncio.Event`` (no second connection holds a SQLite lock, so no
@@ -42,6 +45,8 @@ TOKEN = "correct"
 CAPTAIN = {"Authorization": f"Bearer {TOKEN}"}
 REAL = {"tool_id": "browser", "error_text": "Opening the page failed: unknown action"}
 OPEN = ("open", "", None)
+#: BF-1067: an error ``is_caller_input_error`` marks, so a store start dismisses its fault.
+CALLER_INPUT = {"tool_id": "event_log_query", "error_text": "event_log_query_invalid:window"}
 
 
 def _rows(db: Path) -> dict[str, tuple[str, str, float | None]]:
@@ -180,6 +185,48 @@ class _CommitGate:
         finally:
             reached.cancel()
         assert self.reached.is_set() and not order.done(), "premise: the write is held at its COMMIT"
+
+
+class _HeldCancellations:
+    """BF-1067 (#2143 D4): the args of each ``CancelledError`` the write hold takes while it waits on the write.
+
+    Wraps ``asyncio.wait`` through ``monkeypatch``: the real wait runs and every exception is
+    re-raised, so the hold behaves as without it; only a cancellation raised while waiting on the
+    task named ``WRITE`` is recorded. ``cancel`` returns once the hold has taken that cancellation
+    and waits on the write again, so a second one is delivered on its own, not merged into the first.
+    """
+
+    WRITE = "bf1058-fault-resolution-write"
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.taken: list[tuple[Any, ...]] = []
+        self._took = asyncio.Event()
+        original = asyncio.wait
+        self._wait = original
+
+        async def _wait(fs: Any, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await original(fs, *args, **kwargs)
+            except asyncio.CancelledError as exc:
+                if any(isinstance(f, asyncio.Task) and f.get_name() == self.WRITE for f in fs):
+                    self.taken.append(exc.args)
+                    self._took.set()
+                raise
+
+        monkeypatch.setattr(asyncio, "wait", _wait)
+
+    async def cancel(self, order: asyncio.Task[Any], message: str) -> None:
+        """Cancel ``order`` with ``message``; fail, not hang, if the order ends instead of waiting again."""
+        self._took.clear()
+        order.cancel(message)
+        took = asyncio.create_task(self._took.wait())
+        try:
+            await self._wait({order, took}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            took.cancel()
+        assert self._took.is_set() and not order.done(), (
+            f"premise: the hold took {message!r} and waits on the write again"
+        )
 
 
 # -- the store ------------------------------------------------------------------------------------
@@ -364,18 +411,32 @@ async def test_a_cancelled_order_settles_the_fault_as_its_write_ended(
     db = tmp_path / "faults.db"
     store, fault, events = await _filed(db)
     gate = _CommitGate(monkeypatch, after=after, refuse=refuse)
+    held = _HeldCancellations(monkeypatch)
     caplog.set_level(logging.ERROR, logger="probos.fault_report")
-    order = asyncio.create_task(store.resolve(
-        fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
-    ))
+    raised: list[asyncio.CancelledError] = []
+
+    async def _ordered() -> FaultReport | None:
+        try:
+            return await store.resolve(
+                fault.id, status="dismissed", resolution="Captain: r", expect_open=True, durable=True,
+            )
+        except asyncio.CancelledError as exc:
+            raised.append(exc)
+            raise
+
+    order = asyncio.create_task(_ordered())
     try:
         await gate.holding(order)
         if after:
             assert _rows(db)[fault.id][0] == "dismissed"  # premise: the row is durable before the cancel
-        order.cancel()
+        # BF-1067 (#2143 D4): two cancellations, each taken by the hold on its own; the first is raised.
+        await held.cancel(order, "first")
+        await held.cancel(order, "second")
+        assert held.taken == [("first",), ("second",)]  # premise: both reached the hold separately
         gate.release.set()
         with pytest.raises(asyncio.CancelledError):
             await order
+        assert [exc.args for exc in raised] == [("first",)]
         if refuse:
             assert _state(fault) == OPEN
             assert [r.id for r in store.list_open()] == [fault.id]
@@ -395,6 +456,45 @@ async def test_a_cancelled_order_settles_the_fault_as_its_write_ended(
         await store.stop()
     assert _rows(db) == {fault.id: OPEN if refuse else ("dismissed", "Captain: r", fault.resolved_at)}
     assert await _open_after_restart(db) == ([fault.id] if refuse else [])
+
+
+async def test_the_start_pass_leaves_a_caller_input_fault_open_when_its_write_is_refused(
+    tmp_path: Path, caplog: Any, forgotten: list[str], writes: list[tuple[str, str]],
+) -> None:
+    """BF-1067 (#2143 D1): the start pass dismisses with ``durable=True``, so a refused write moves nothing."""
+    db = tmp_path / "faults.db"
+    first = FaultReportStore(str(db))
+    await first.start()
+    try:
+        fault_id = (await first.file_fault(**CALLER_INPUT)).id
+    finally:
+        await first.stop()
+    _refuse_status_updates(db)
+    events = _Events()
+    store = FaultReportStore(str(db), emit_event=events)
+    caplog.set_level(logging.WARNING, logger="probos.fault_report")
+    await store.start()  # the start pass runs at its end
+    try:
+        assert writes == [(fault_id, "dismissed")]  # premise: the pass tried the write the trigger refuses
+        fault = store.get(fault_id)
+        assert fault is not None and _state(fault) == OPEN
+        assert [r.id for r in store.list_open()] == [fault_id]
+        assert events.seen == [] and forgotten == []
+    finally:
+        await store.stop()
+    warned = [
+        r.getMessage() for r in caplog.records
+        if r.levelno == logging.WARNING and r.getMessage().startswith("BF-1010:") and fault_id in r.getMessage()
+    ]
+    assert len(warned) == 1 and "its write was refused" in warned[0]
+    assert any(
+        r.levelno == logging.ERROR and "BF-1058" in r.getMessage() and fault_id in r.getMessage()
+        for r in caplog.records
+    )
+    assert _rows(db) == {fault_id: OPEN}
+    _accept_status_updates(db)
+    assert await _open_after_restart(db) == []  # the next start, its write accepted, moves it
+    assert _rows(db)[fault_id][:2] == ("dismissed", fault_report_module.CALLER_INPUT_RECLASSIFIED)
 
 
 # -- the Captain's order --------------------------------------------------------------------------
