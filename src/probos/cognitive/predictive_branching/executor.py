@@ -1,9 +1,13 @@
 """AD-633b: Speculation Executor — wraps SubTaskExecutor with speculation accounting.
 
-Speculative chains are tagged ``source="speculation"`` so AD-632 token
-attribution can route them to the speculation budget pool. Emits
-PREDICTION_ERROR_RECORDED (AD-633h) when a previously-cached prediction is
-later observed to diverge from the agent's actual decision.
+Each speculative chain runs as the agent its descriptor names: ``dispatch``
+passes the descriptor's ``agent_id`` and ``agent_type`` to
+``SubTaskExecutor.execute`` (BF-1071), which requires the first. The
+``source="speculation"`` tag meant for AD-632 token attribution is not applied:
+``execute`` takes no source argument, and this module leaves ``chain.source``
+as the caller built it. Emits PREDICTION_ERROR_RECORDED (AD-633h) when a
+previously-cached prediction is later observed to diverge from the agent's
+actual decision.
 """
 
 from __future__ import annotations
@@ -91,7 +95,14 @@ class SpeculationExecutor:
             return None
 
         try:
-            results = await self._executor.execute(request.chain, context or {})
+            # BF-1071: execute() requires agent_id; the chain runs as the agent the
+            # prediction is for, as every chain caller in cognitive_agent.py passes it.
+            results = await self._executor.execute(
+                request.chain,
+                context or {},
+                agent_id=request.descriptor.agent_id,
+                agent_type=request.descriptor.agent_type,
+            )
         except Exception:
             logger.warning(
                 "AD-633b: speculative chain execute failed for %s; skipping",

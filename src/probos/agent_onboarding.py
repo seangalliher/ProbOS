@@ -181,7 +181,18 @@ class AgentOnboardingService:
         self._billet_registry = registry
 
     async def wire_agent(self, agent: Any) -> None:
-        """Connect an agent to the mesh infrastructure."""
+        """Connect an agent to the mesh infrastructure.
+
+        BF-1069 (#2143 J8), a known limit: the intent-bus subscription adds the
+        intents of the cognitive skills the agent holds when it is wired
+        (``effective_entries_for_agent`` over the standing read, department and
+        live rank, then the Captain's per-agent switch). It is computed once per
+        wire, so a later promotion or a later Captain switch reaches the
+        subscription only when the agent is wired again. Nothing re-subscribes:
+        ``EventType`` has ``TRUST_UPDATE`` and no rank event. The step runs only
+        once a catalog is set (``set_cognitive_skill_catalog``; startup sets it in
+        finalize).
+        """
         # BF-1053 (#2116 N2): AgentSpawner.recycle marks the instance it builds (BaseAgent.is_replacement). The mark
         # is read once and cleared here, first, so every wire consumes it: one that raises further down, or whose
         # orientation block renders nothing or raises, leaves no mark. The pool re-wires the same live object
@@ -222,16 +233,19 @@ class AgentOnboardingService:
 
             # AD-596b: Add intents from cognitive skills available to this agent
             if self._cognitive_skill_catalog:
-                _dept = None
-                if self._ontology:
-                    _dept = self._ontology.get_agent_department(agent.agent_type)
-                _rank_str = None
-                try:
-                    _trust = self._trust_network.get_score(agent.id)
-                    from probos.crew_profile import Rank
-                    _rank_str = Rank.from_trust(_trust).value
-                except Exception:
-                    pass
+                # BF-1069 (#2143 J2): the shared standing read: department from the
+                # ontology, rank from live trust. Each half degrades on its own to
+                # None, meaning no filter on that half, so a read that raises no
+                # longer stops the wire at this step. Read once per wire (J8: the
+                # docstring above).
+                from probos.cognitive.skill_catalog import read_skill_standing
+
+                _dept, _rank_str = read_skill_standing(
+                    ontology=self._ontology,
+                    trust_network=self._trust_network,
+                    agent_type=agent.agent_type,
+                    agent_id=agent.id,
+                )
                 for entry in self._cognitive_skill_catalog.effective_entries_for_agent(
                     agent.id, department=_dept, min_rank=_rank_str,
                 ):

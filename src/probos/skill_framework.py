@@ -677,6 +677,14 @@ class SkillProfile:
         return self.pccs + self.role_skills + self.acquired_skills
 
     @property
+    def active_skills(self) -> list[AgentSkillRecord]:
+        """BF-1070 (#2143 H1, H2): the skills held and not suspended, as ``breadth`` and
+        ``get_proficiency`` leave suspended ones out. The Service Record's skill count and mean
+        proficiency and the roster's skill count are taken over it. ``all_skills`` still lists
+        suspended skills: enrollment, commissioning and the violin skill read every record held."""
+        return [s for s in self.all_skills if not s.suspended]
+
+    @property
     def depth(self) -> int:
         """Max proficiency across all skills."""
         if not self.all_skills:

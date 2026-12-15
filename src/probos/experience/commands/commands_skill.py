@@ -83,8 +83,12 @@ async def _skill_loaded(runtime: ProbOSRuntime, console: Console, args: str) -> 
         runtime, agent_type=getattr(agent, "agent_type", ""), agent_id=agent_id,
     )
 
+    # BF-1069 (#2143 J6): with the agent id, as the loader passes it
+    # (CognitiveAgent._load_augmentation_skills), so the list applies the
+    # Captain's per-agent skill switch too: a skill switched On is listed if it
+    # augments the intent, and one switched Off is not.
     entries = catalog.find_augmentation_skills(
-        intent, department=department, agent_rank=rank_val,
+        intent, department=department, agent_rank=rank_val, agent_id=agent_id,
     )
 
     header = (

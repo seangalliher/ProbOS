@@ -144,7 +144,7 @@ class TestComposeSkillIntegration:
 
 
 class TestGatherContextSkills:
-    """Cognitive skill descriptions in proactive _gather_context()."""
+    """Proactive _gather_context() and the skill catalog (BF-1069: it reads no skill list)."""
 
     def _make_loop_and_rt(self, catalog=None):
         """Build a minimal ProactiveCognitiveLoop with mocked internals.
@@ -184,10 +184,16 @@ class TestGatherContextSkills:
         loop._runtime = rt
         return loop, rt
 
-    def test_gather_context_includes_cognitive_skills(self):
-        """Context dict has cognitive_skills key when catalog exists."""
+    def test_gather_context_has_no_cognitive_skills_key(self):
+        """BF-1069 (#2143 I1): ``_gather_context`` reads no skill list.
+
+        This test pinned a ``cognitive_skills`` key built from two-tuples, a shape
+        ``get_descriptions`` does not return: it returns ``(name, description,
+        skill_id)``, on which the deleted block raised ``ValueError`` and set
+        nothing. The prompt's skill list comes from ``compose_instructions``.
+        """
         catalog = _make_catalog_mock(
-            descriptions=[("my-skill", "Does things")]
+            descriptions=[("my-skill", "Does things", "my_skill")]
         )
         loop, rt = self._make_loop_and_rt(catalog=catalog)
         rt.ontology.get_agent_department.return_value = "engineering"
@@ -199,10 +205,8 @@ class TestGatherContextSkills:
 
         context = asyncio.run(loop._gather_context(agent, 0.5))
 
-        assert "cognitive_skills" in context
-        assert context["cognitive_skills"] == [
-            {"name": "my-skill", "description": "Does things"}
-        ]
+        assert "cognitive_skills" not in context
+        catalog.get_descriptions.assert_not_called()
 
     def test_gather_context_no_catalog_no_skills(self):
         """Without catalog, context has no cognitive_skills key."""
@@ -216,8 +220,12 @@ class TestGatherContextSkills:
 
         assert "cognitive_skills" not in context
 
-    def test_gather_context_filters_by_department_and_rank(self):
-        """Department and rank are passed to get_descriptions."""
+    def test_gather_context_makes_no_skill_read(self):
+        """BF-1069 (#2143 I1): no skill read, so no department or rank is passed.
+
+        This test asserted the department and rank of the ``get_descriptions``
+        call; the block that made it never delivered its result and is deleted.
+        """
         catalog = _make_catalog_mock(descriptions=[])
         loop, rt = self._make_loop_and_rt(catalog=catalog)
         rt.ontology.get_agent_department.return_value = "engineering"
@@ -229,12 +237,7 @@ class TestGatherContextSkills:
 
         asyncio.run(loop._gather_context(agent, 0.7))
 
-        # Verify department and rank were passed
-        call_args = catalog.get_descriptions.call_args
-        assert call_args is not None
-        assert call_args.kwargs.get("department") == "engineering"
-        # Rank is resolved from trust score via Rank.from_trust()
-        assert call_args.kwargs.get("agent_rank") is not None
+        catalog.get_descriptions.assert_not_called()
 
 
 # ===========================================================================

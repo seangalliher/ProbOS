@@ -220,7 +220,9 @@ class TestToolGrantsBlock:
     async def test_tools_use_real_rank_not_ensign(self, acm):
         """A rank-gated tool is granted to a commander but not an ensign.
 
-        Proves block 8 passes the agent's REAL rank, not the ensign default.
+        Proves block 8 passes the profile store's rank, not the ensign default, when the
+        runtime has no trust network. BF-1070 (#2143 J4): with one, the rank the live score
+        earns is passed instead (tests/test_bf1070_service_record_live_rank_and_active_skills.py).
         """
         await acm.onboard("a1", "engineering_officer", "pool", "engineering")
         registry = ToolRegistry()

@@ -10,6 +10,20 @@ See [PROGRESS.md](PROGRESS.md) for project status. See [docs/development/roadmap
 
 ## Era V — Civilization (Phases 31-36)
 
+### BF-1071 -- a speculative chain runs as the agent its prediction names (2026-12-15, #2143 J10)
+- **The rule.** `SpeculationExecutor.dispatch` passes `request.descriptor.agent_id` and `request.descriptor.agent_type` to `SubTaskExecutor.execute`. The budget and the cache were already keyed by the descriptor's agent; the chain's attribution now agrees with them.
+- **Why.** `execute` requires `agent_id`; without it no speculative chain could run. The descriptor is the one record of whom the prediction is for, so no new parameter is needed.
+- **Rejected.** A new identity argument on `dispatch` (a second source that could disagree with the descriptor the budget and cache use); a `source` argument on `execute` for the speculation tag (a change to a shared signature for a feature that is off; recorded as a follow-up); passing the predicted intent as `intent` (it would label journal rows and events with a guess).
+
+### BF-1070 -- the Service Record reads the live standing and counts active skills (2026-12-15, #2143)
+- **The rule.** The Service Record's rank is the rank the live trust score earns (`Rank.from_trust`, as the roster, the agency level and the skill loaders derive it). Its cognitive skills and tool list filter by the standing the skill loaders read: the ontology's department for the agent's type and that rank. Each half falls back to the profile store's value when the live read gives nothing. Developmental skill counts and the mean proficiency, on the record and the roster, are taken over `SkillProfile.active_skills`, the skills held and not suspended.
+- **Kept.** `CrewProfile.rank` stays in the persisted profile (removing it would change a stored schema); no code writes it after creation, so it is only a fallback. `SkillProfile.all_skills` still lists suspended skills: enrollment, commissioning and the violin skill read every record held. The record still shows the profile store's department.
+- **Rejected.** Writing the live rank back into `CrewProfile.rank` on every trust change: a second copy of a derived value, and it needs a rank-change event that does not exist. A second trust read for the rank: the rank and the agency level could then come from different scores.
+
+### BF-1069 -- the skill defaults have one standing read; the proactive context carries no skill list (2026-12-15, #2143)
+- **The rule.** Code that filters an agent's cognitive skills by department and rank reads them through `skill_catalog.read_skill_standing` (with the services in hand) or `read_runtime_skill_standing` (with a runtime), not through its own ontology and trust reads. Each half degrades on its own to None, meaning no filter on that half. The prompt's skill list has one source, `compose_instructions`; the proactive context builds none. Onboarding computes an agent's skill intents once per wire: a promotion or a Captain switch reaches the subscription at the agent's next wire.
+- **Rejected.** Unpacking three names and giving the proactive key a reader: the prompt would carry the list twice. Re-subscribing on a rank change: no event names one, and on the tracked skills every rank gets the same set (all four declare department `*` and `probos-min-rank: ensign`). Keeping onboarding's raising read: the shared read is Tier 2 by design, and a department read that keeps raising still stops the wire at its later, unguarded read (a recorded follow-up).
+
 ### BF-1064 -- a decision or read in flight makes the request card's buttons pending, not disabled (2026-12-14, #2153)
 
 - **The rule.** While a decision or a queue read is in flight (`busy || sharedBusy || resource.refreshing`), the capability request card's Approve, Retry fulfilment and Deny use the shared `Button`'s `pending` (focusable, `aria-disabled`, `aria-busy`, activation blocked). A reason that holds at rest (an uninspectable payload, an invalid standing choice, a failed or stale read) keeps the native `disabled`. The set of states in which a press reaches `decide()` is unchanged.
