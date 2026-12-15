@@ -1,7 +1,7 @@
 # BF-1010 slice 2 -- the Bridge dismisses a fault or marks it repaired, with a reason (#1896)
 
 **Drafted by:** `claude-architect` (Claude Code, Opus 5.5), 2026-12-15
-**Status:** ready to build from `origin/main` after BF-1068 merges. **Anchors** were read at `7d78205b9` (`origin/main` `798d32bf7` plus BF-1068, which touches no file named here). **Dependencies:** slice 1, merged in #2109 (`0617f8b4`). **Tests:** 12 new named cases (21 runtime tests) in one new file, one existing live crossing extended (pin P1), and one new browser spec (verification, 2 cases). **Numbers:** BF-1010 is the issue's own number. No new AD or BF.
+**Status:** ready to build from `origin/main` after BF-1068 merges. **Anchors** were read at `7d78205b9` (`origin/main` `798d32bf7` plus BF-1068, which touches no file named here). **Dependencies:** slice 1, merged in #2109 (`0617f8b4`). **Tests:** 16 new named cases (26 runtime tests; T1 to T12 as first built, T13 to T16 added by Repair 1, see the Build notes) in one new file, one existing live crossing extended (pin P1), and one new browser spec (verification, 2 cases). **Numbers:** BF-1010 is the issue's own number. No new AD or BF.
 
 **License posture.** No new dependency and no copied code. Everything is built on the repo's own `Field`, `Textarea`, `Button`, `crewScopeFetch` and e2e isolation helper.
 
@@ -33,7 +33,8 @@ Verify all changes comply with the Engineering Principles in `.github/copilot-in
 - `useFaultReports` gains `resolve(id, status, reason)`. It posts with `jsonPost` and classifies the answer. A moved fault, or one the route reports as no longer open, starts a re-read; a refusal starts none.
 - Both reads pass a `typeof fetch` adapter over `crewScopeFetch`, the pattern of `useConsultedTrace.ts:288`. `crewScopeFetch(input: string, …)` is not assignable to `typeof fetch` under strict TypeScript (`tsconfig.json:14`).
 - `BridgeFaults` renders `FaultActions` inside the expanded evidence region, once evidence is loaded: `Field` + `Textarea` for the reason, and two shared `Button`s.
-- On a moved or no-longer-open outcome, focus goes to the next row's disclosure, else the previous row's, else `Refresh fault reports` while faults remain on other pages, else the Bridge heading. The heading fallback is the new required prop `fallbackFocus`.
+- On a moved or no-longer-open outcome, focus that is still in that fault's row, or was lost, goes to the next row's disclosure, else the previous row's, else `Refresh fault reports` while faults remain on other pages, else the Bridge heading; if the Captain moved on while the order was in flight, his focus stays. The heading fallback is the new required prop `fallbackFocus`.
+- **Repair 1 (review round 1).** The hook, not the expanded row, holds each fault's order: `orders` (the reason sent, and the outcome that leaves the fault listed) and a synchronous in-flight set; `resolve` refuses a second order for a fault in flight with `{ kind: 'in_flight' }`. `FaultActions` renders its pending state, its reason and its result from `orders`, so controls that remount in flight (the row collapsed and reopened, another fault opened, a page change) come back pending with the reason sent, and a late refusal still shows. §3 below is the code as first built; the Build notes record what Repair 1 changed in it.
 
 **Rejected:**
 - A `ConfirmStrip` before the post: it exists for destructive deletes, and this order deletes nothing (record kept, audited at `faults.py:368`, a recurrence opens a new fault).
@@ -249,6 +250,12 @@ At `:540`, change `<BridgeFaults reports={faultReports} />` to `<BridgeFaults re
 | T10 the reason field's contract | Accessible name `Reason for closing this fault`; description contains `up to 500 characters`; `maxLength` 500; `aria-required="true"`; named by `aria-labelledby` | — |
 | T11 the actions wait for evidence | Detail read held; row expanded; no `Dismiss: not a fault`; release; it appears | R13 |
 | T12 a 200 that is not this order's | Body `id` differs. Result `The vessel's answer was not understood. Updating the list.`; focus stays on Dismiss; list re-read | R3 |
+| T13 a disclosure remount in flight keeps the order pending and sends no second order (Repair 1) | 2 rows; POST held; open row 1, type `held order`, press Dismiss, wait for `aria-busy="true"`. Collapse row 1 (Dismiss is gone) and expand it again: Dismiss has `aria-busy="true"` and `aria-disabled="true"` and is `not.toBeDisabled()`; Mark repaired has `aria-busy`; the reason box is `readOnly` with value `held order`. Click Dismiss, then Mark repaired: one POST in all. Release 200: focus on row 2's disclosure; notice `Fault dismissed: Behavior failure 1. Updating the list.`; row 1 gone; still one POST | R18, R19 |
+| T14 a refusal that lands after a remount shows in the reopened row (Repair 1) | The T13 setup, then release with 503 `fault_resolution_not_written`: "Fault order result" reads `The order was not written, so the fault is still open. Try again.`; Dismiss has no `aria-busy`; the reason box is not `readOnly` and keeps `held order`; focus on row 1's disclosure; one POST | R18, R24, R25 |
+| T15 (`it.each`, 2) the order lands after the Captain moved to another fault, or after focus was lost (Repair 1) | 3 rows; POST held on row 1. Moved on: expand row 3 and type `next reason`. Lost: blur the active element (focus is `body`). Release 200: notice `Fault dismissed: Behavior failure 1. …`; row 1 gone. Moved on: row 3's reason box keeps focus and its text. Lost: focus goes to row 2's disclosure | R20, R21, R22 |
+| T16 the hook refuses a second order for a fault already in flight (Repair 1) | `renderHook(() => useFaultReports(true))`, the list ready; inside one synchronous `act` call `resolve(id, 'dismissed', 'held order')` and `resolve(id, 'repaired', 'another reason')`: one POST; the second resolves to `{ kind: 'in_flight' }`; `orders.get(id)` is `{ reason: 'held order', outcome: null }`. Release 200: the first resolves `{ kind: 'resolved', status: 'dismissed' }`; `orders` no longer holds the id; still one POST | R17 |
+
+T1 to T12 are unchanged by Repair 1 (T7's second press is now blocked by `Button`, with the hook's guard behind it).
 
 **S1 (pin P1, `BridgeFaults.test.tsx`, the live crossing at `:503`).**
 - After `expect(await control({ action: 'snapshot' })).toEqual(fixture.pending);` (`:540`), add: `fireEvent.change` on textbox `Reason for closing this fault` with `caller input`; click `Dismiss: not a fault`; `await screen.findByText(<TOKEN_REQUIRED literal>)`; `expect(await control({ action: 'snapshot' })).toEqual(fixture.pending)`.
@@ -301,8 +308,17 @@ At `:540`, change `<BridgeFaults reports={faultReports} />` to `<BridgeFaults re
 | R14 | faults | `if (status === 403 && code === 'fault_resolution_requires_crew_scope_token') return TOKEN_REQUIRED;` | (empty) | T8 (token row) |
 | R15 | faults | `if (target) target.focus(); else fallbackFocus();` | `if (target) target.focus();` | T3 |
 | R16 | hook | `if (gone) { refresh(); return { kind: 'not_open' }; }` | `if (gone) { return { kind: 'not_open' }; }` | T9 |
+| R17 | hook | `if (inFlight.current.has(id)) return { kind: 'in_flight' };` | (empty) | T16 |
+| R18 | faults | `useState(() => given?.reason ?? '')` | `useState('')` | T13 (also T14) |
+| R19 | faults | `given={reports.orders.get(row.id)}` | `given={undefined}` | T13, among others (T7, T8, T12, T14) |
+| R20 | faults | `given={reports.orders.get(row.id)}` | `given={reports.orders.values().next().value}` | T15 (moved-on row) |
+| R21 | faults | `const movedOn = active !== document.body && !rows[index]?.contains(active);` | `const movedOn = false;` | T15 (moved-on row) |
+| R22 | faults | `active !== document.body && ` | (empty) | T15 (lost row) |
+| R23 | faults | `!rows[index]?.contains(active)` | `true` | T2, among others |
+| R24 | hook | `const kept = outcome.kind === 'refused' \|\| outcome.kind === 'unconfirmed' ? outcome : null;` | `const kept = null;` | T14 (also T8, T12) |
+| R25 | faults | `const sending = given?.outcome === null;` | `const sending = given !== undefined;` | T14 |
 
-R5 and R6 share an `old` and are applied one at a time; likewise R7 and R8. **Expected survivors:** none. Rerun the uniqueness count after any repair round.
+R5 and R6 share an `old` and are applied one at a time; likewise R7 and R8. R17 to R25 are Repair 1's rows (the repair leaves every `old` of R1 to R16 unchanged, R5 to R8 and R15 only indented; R4 and R16 now sit in `send`). R19 and R20 share an `old`, and R21, R22 and R23 overlap, so apply each of them on its own. In R24's `old`, `\|\|` is `||` in the code. **Expected survivors:** none. Rerun the uniqueness count after any repair round.
 
 ## 7. The browser verification (M2): `ui/e2e/bf1010s2-fault-close-focus.spec.ts`
 
@@ -334,7 +350,7 @@ Run commands from `ui/`. Before a browser run, check port 5227 is free (`netstat
 
 | M | Files | Commands | Commit body records |
 |---|---|---|---|
-| M1 | `src/hooks/useFaultReports.ts`, `src/components/bridge/BridgeFaults.tsx`, `src/components/BridgePanel.tsx`, the new test file, `src/components/bridge/__tests__/BridgeFaults.test.tsx` | 1. `npx tsc -b` 2. `npx vitest run src/components/bridge/__tests__ src/components/ui/__tests__/convertedAreas.guard.test.ts src/__tests__/App.bf710.test.tsx src/components/approvals/__tests__/ApprovalsInBridge.test.tsx src/utils/__tests__/crewScopeFetch.test.ts` | cases (12 named, 21 runtime), pin P1 and its reason, S1's real refusal |
+| M1 | `src/hooks/useFaultReports.ts`, `src/components/bridge/BridgeFaults.tsx`, `src/components/BridgePanel.tsx`, the new test file, `src/components/bridge/__tests__/BridgeFaults.test.tsx` | 1. `npx tsc -b` 2. `npx vitest run src/components/bridge/__tests__ src/components/ui/__tests__/convertedAreas.guard.test.ts src/__tests__/App.bf710.test.tsx src/components/approvals/__tests__/ApprovalsInBridge.test.tsx src/utils/__tests__/crewScopeFetch.test.ts` | cases (16 named, 26 runtime), pin P1 and its reason, S1's real refusal |
 | M2 | `e2e/bf1010s2-fault-close-focus.spec.ts`, `playwright.bf1010s2.config.ts`, `vite.bf1010s2.config.ts` | `npx playwright test -c playwright.bf1010s2.config.ts`; `npx playwright test -c playwright.ad1202.config.ts`; `npx playwright test -c playwright.ad1207.config.ts` | Chromium version, each sample, each final focus, focusout count |
 | M3 | this prompt's build notes, `PROGRESS.md`, `DECISIONS.md`, the ledger pair | §6 | the campaign of record |
 
@@ -349,19 +365,23 @@ Run commands from `ui/`. Before a browser run, check port 5227 is free (`netstat
 
 ## 10. Review brief (paste to the Diff Reviewer)
 
-> **Change.** BF-1010 slice 2 (#1896), UI only. The expanded Bridge fault gets "Dismiss: not a fault" and "Mark repaired" under a required reason, posted to `POST /api/faults/{id}/resolution` with `jsonPost`. The fault list and detail reads carry the page's crew-scope token through a `typeof fetch` adapter. After a moved or no-longer-open outcome, focus moves to the next fault, else the previous, else Refresh, else the Bridge heading. Contract: `prompts/bf-1010-s2-bridge-fault-close.md`.
+> **Change.** BF-1010 slice 2 (#1896), UI only. The expanded Bridge fault gets "Dismiss: not a fault" and "Mark repaired" under a required reason, posted to `POST /api/faults/{id}/resolution` with `jsonPost`. The fault list and detail reads carry the page's crew-scope token through a `typeof fetch` adapter. The hook holds each fault's order (Repair 1), so the controls survive a collapse and reopen in flight. After a moved or no-longer-open outcome, focus that is still in that fault's row (or lost) moves to the next fault, else the previous, else Refresh, else the Bridge heading; focus the Captain has moved elsewhere stays. Contract: `prompts/bf-1010-s2-bridge-fault-close.md`.
 >
 > **Properties.**
 > 1. Production lines change only in `useFaultReports.ts`, `BridgeFaults.tsx` and `BridgePanel.tsx` (one prop). No file under `src/` (Python) or `tests/*.py` changes, and neither does `ad1207-faults.json`.
 > 2. With no `?token` on the page, the reads' URLs and `signal` are unchanged and they carry no `Authorization`. With one, both reads and the POST carry `Bearer <token>`.
 > 3. The POST body is exactly `{status, reason}`: `status` is one of the two literals; `reason` is trimmed, non-empty and at most 500. The URL is `/api/faults/<id>/resolution`.
-> 4. No action control is ever natively disabled. `pending` holds only in flight; the reason is `readOnly`, never `disabled`.
-> 5. A refusal starts no read and leaves focus on the pressed button. Moved, 404 `fault_not_found` and 409 `fault_not_open` start one re-read and move focus in §2's order.
+> 4. No action control is ever natively disabled. `pending` holds exactly while the hook holds that fault's order in flight, across any unmount and remount (collapse, another fault, page, panel). The reason is `readOnly`, never `disabled`.
+> 5. A refusal starts no read and leaves focus where it is. Moved, 404 `fault_not_found` and 409 `fault_not_open` start one refresh cycle. Focus moves in §2's order only if it is in the closed fault's row or on `body`; otherwise it stays.
 > 6. Each refusal text is keyed on a code the route or `require_crew_scope` actually returns (cite the line).
 > 7. `convertedAreas` stays at an empty allowlist.
 > 8. P1 is the only edited existing assertion, with its reason inline.
 > 9. The spec holds requests only through the isolation fixture map, exempts only the resolution POST key, and asserts its count.
 > 10. Each mutation `old` occurs exactly once.
+> 11. At most one resolution POST per fault id is in flight. A second `resolve` for that id returns `in_flight` without a request.
+> 12. `orders` keeps only `refused` and `unconfirmed` outcomes; an in-flight entry is replaced or deleted when the order lands. `send` cannot reject, so no entry can stay pending forever.
+> 13. A remounted row shows the reason that was sent, and the kept result.
+> 14. `onClosed` runs once per order. No join, no double notice.
 >
 > **Tags.** Severity (Critical/High/Medium/Low), reach (ordinary or injected-only), regression (yes/no), and size where it applies. The Builder's listed judgements are attached for your Assumptions check.
 >
@@ -379,14 +399,14 @@ Run commands from `ui/`. Before a browser run, check port 5227 is free (`netstat
 2. **`PROGRESS.md`:** a new top entry above BF-1068: `**BF-1010 slice 2 (2026-12-15), #1896 -- the Bridge dismisses a fault or marks it repaired, with a reason, and the fault reads carry the crew-scope token.**` Bullets:
    - Cause (§1);
    - Change (§2; rebuild `ui/dist`, no restart);
-   - Tests (12 named, 21 runtime, P1, browser B1/B2 with the Chromium version);
+   - Tests (16 named, 26 runtime, P1, browser B1/B2 with the Chromium version);
    - The Captain sees (with no crew-scope token, the order shows how to set one);
    - Recorded, not done (F1; #1990 UH-F7);
    - Contract path.
 3. **`DECISIONS.md`:** directly under `## Era V — Civilization (Phases 31-36)`, above BF-1068. ASCII:
 
    ### BF-1010 slice 2 -- the Bridge closes a fault with a required reason and no confirm step; focus moves to the next fault (2026-12-15, #1896)
-   - **The rule.** Once its evidence is loaded, the expanded fault offers "Dismiss: not a fault" and "Mark repaired" under a required reason (1 to 500 characters, trimmed), posted with the page's crew-scope token as a bearer header. The fault list and detail reads carry the same token. After the order lands, or the route says the fault is no longer open, focus moves to the next fault, else the previous, else Refresh fault reports while faults remain on other pages, else the Bridge heading. A refusal leaves focus on the pressed button and shows the route's reason.
+   - **The rule.** Once its evidence is loaded, the expanded fault offers "Dismiss: not a fault" and "Mark repaired" under a required reason (1 to 500 characters, trimmed), posted with the page's crew-scope token as a bearer header. The fault list and detail reads carry the same token. After the order lands, or the route says the fault is no longer open, focus that is still in that fault's row, or was lost, moves to the next fault, else the previous, else Refresh fault reports while faults remain on other pages, else the Bridge heading; if the Captain moved on while the order was in flight, his focus stays. One order per fault is in flight at a time, held by the hook, so a row reopened in flight comes back pending with the reason sent and then shows the result. A refusal leaves focus where it is and shows the route's reason.
    - **Why.** The order deletes nothing: the record and evidence stay, the route audits it, and a recurrence opens a new fault. So the typed reason is the deliberate step, and a confirm would add a focus move that protects nothing. Without the token on the reads, the list the Captain acts from is refused as soon as he configures the token the order requires.
    - **Rejected.** A ConfirmStrip (it exists for destructive deletes); a token field in the HXI (a credential-storage change, the Captain's); removing the row before the re-read (it breaks the list's count check); widening `requestResource`'s `fetchImpl` type (a shared signature for one caller).
 4. **`docs/development/roadmap.md`:** no row (BF-1064 §11 item 4).
@@ -421,7 +441,7 @@ When a list poll removes a fault row while focus is inside it (its disclosure, l
 2. Each §6 `old` prints 1 with `grep -c -F` in its file.
 3. `git diff --name-only origin/main...HEAD` lists exactly 13 files: M1's 5, M2's 3, this prompt, `PROGRESS.md`, `DECISIONS.md`, `docs/development/ad-ledger-snapshot.json`, `docs/development/open-ads-report.md`.
 4. All M1 and M2 commands exit 0; S1 sees the real 403 refusal.
-5. The campaign of record shows 16 of 16 rows killed by their named case.
+5. The campaign of record shows every row of the §6 table killed by its named case (16 of 16 as first built; 25 of 25 after Repair 1).
 6. `gen_ad_ledger.py --check` exits 0, and `grep -c -F "### BF-1010 slice 2 -- " DECISIONS.md` prints 1.
 7. The broad gate is green with a receipt: `scripts/run_test_gate.py --label bf-1010-s2 --receipt logs/gates/bf-1010-s2.receipt.json`.
 8. Verify all changes comply with the Engineering Principles in `.github/copilot-instructions.md`.
@@ -508,11 +528,11 @@ FOUND: no matches            HOLDS: yes
 
 **Built 2026-12-15 (UTC) by Builders on `claude-sonnet-5.5`, from `origin/main` `60b7e2c6e` (BF-1068, merged as #2163).** Commits on the branch: this prompt `2846ac2a5`, M1 `8f1ede133`, M2 `f8656fae7` (tree `8a77d541727fd6ccba1789422d60a0f3cbc01e4d`) and the documents commit. The readings the Builders took where this prompt is silent are in the M1 and M2 commit bodies (`git show -s 8f1ede133 f8656fae7`). Leftovers (AD-1359): none; every import M1 added has a use in its file, and the nine lines it removed were replaced in place.
 
-**M1 (§3, §4).** `tsc -b` exit 0; the §8 command 2 Vitest set 17 files, 317 tests passed (baseline 16 files, 296: the 12 named cases are 21 runtime tests). Pin P1: the live crossing in `BridgeFaults.test.tsx` now presses Dismiss against the real route, which refuses with 403 `fault_resolution_requires_crew_scope_token` with the store snapshot unchanged, and the POST count is 3. Criterion 1 holds on `f8656fae7`: `grep -c -F "tokenFetch,"` prints 2 in the hook, and `<textarea` and `<button` print 0 in `BridgeFaults.tsx` (case-sensitive: `<Textarea` and `<Button` are the shared components).
+**M1 as first built (§3, §4; before Repair 1).** `tsc -b` exit 0; the §8 command 2 Vitest set 17 files, 317 tests passed (baseline 16 files, 296: the 12 named cases are 21 runtime tests). Pin P1: the live crossing in `BridgeFaults.test.tsx` now presses Dismiss against the real route, which refuses with 403 `fault_resolution_requires_crew_scope_token` with the store snapshot unchanged, and the POST count is 3. Criterion 1 holds on `f8656fae7`: `grep -c -F "tokenFetch,"` prints 2 in the hook, and `<textarea` and `<button` print 0 in `BridgeFaults.tsx` (case-sensitive: `<Textarea` and `<Button` are the shared components).
 
 **Departure: the `row(n)` helper (§4).** The prompt's formula builds an id and a signature that fail `validSummary` for n >= 10, and T4 uses 51 rows. The test slices the id to its last 12 characters and the signature to its last 64; for n < 10 the result is identical, so T2's literal URL stands.
 
-**M2, the measurement (§7).** Chromium 148.0.7778.96, project w1440, port 5227. The Builder ran the spec twice in a row (12.3 s each, green), and the orchestrator once on the frozen files (12.7 s, green). A hold sample is `document.activeElement` after a double animation frame.
+**M2, the measurement (§7), as first built.** Chromium 148.0.7778.96, project w1440, port 5227. The Builder ran the spec twice in a row (12.3 s each, green), and the orchestrator once on the frozen files (12.7 s, green). A hold sample is `document.activeElement` after a double animation frame.
 
 | Case | Hold samples | Landing and final focus | Resolution POSTs | During the hold: `disabled` / `aria-disabled` / `aria-busy` | focusout |
 |---|---|---|---|---|---|
@@ -523,7 +543,7 @@ No production repair was needed: the §2 focus order holds in Chromium as writte
 
 **Recorded, not done: F1 and its sibling (§12).** M2's negative control shows that an accepted order whose answer is not this order's (`unconfirmed`, `BridgeFaults.tsx:104`) refreshes the list without moving focus, so the poll that removes the row drops focus to `body`. That is F1's family (a removal of the focused row by anything other than the order the Bridge moved focus for). The orchestrator files both after the merge.
 
-**The campaign of record (§6).** Base: the M2 commit `f8656fae7`, tree `8a77d541727fd6ccba1789422d60a0f3cbc01e4d`; `useFaultReports.ts` sha256 `8a954d424f339cc7945378128663949923cf33bc431b0deacbf0c4abfd44f648`; `BridgeFaults.tsx` sha256 `669151784197e1d660d87cfcfb4f34d49bfec56da852b435473e6f6cecc1d559` (the campaign export's copies of all five M1 files were compared with the worktree's after the run: equal). Run on 2026-12-15 (UTC) in an export of that commit (`ui`, `src` and the whole `tests/`, because the live crossing in `BridgeFaults.test.tsx` starts the repo's Python test bridge and imports `tests.test_ad1207_fault_visibility` and `tests.test_ad1205_fault_paths`; `node_modules` by junction). The harness refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, and it restores the file and compares it by hash after every row (0 restore failures in 16 row runs). It ran in two passes: R1 to R13 (13:45Z to 13:56Z), then R14 to R16 (13:57Z to 14:00Z), because the first pass stopped printing R14's failing list (the live crossing's title contains `→`, which the Windows console code page cannot encode); the export was restored and verified by hash between them, and the second pass ran with `PYTHONIOENCODING=utf-8`. Baselines: B1010A `Tests  317 passed (317)` in both passes.
+**The first campaign (§6, before Repair 1; superseded by the campaign of record after Repair 1 below).** Base: the M2 commit `f8656fae7`, tree `8a77d541727fd6ccba1789422d60a0f3cbc01e4d`; `useFaultReports.ts` sha256 `8a954d424f339cc7945378128663949923cf33bc431b0deacbf0c4abfd44f648`; `BridgeFaults.tsx` sha256 `669151784197e1d660d87cfcfb4f34d49bfec56da852b435473e6f6cecc1d559` (the campaign export's copies of all five M1 files were compared with the worktree's after the run: equal). Run on 2026-12-15 (UTC) in an export of that commit (`ui`, `src` and the whole `tests/`, because the live crossing in `BridgeFaults.test.tsx` starts the repo's Python test bridge and imports `tests.test_ad1207_fault_visibility` and `tests.test_ad1205_fault_paths`; `node_modules` by junction). The harness refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, and it restores the file and compares it by hash after every row (0 restore failures in 16 row runs). It ran in two passes: R1 to R13 (13:45Z to 13:56Z), then R14 to R16 (13:57Z to 14:00Z), because the first pass stopped printing R14's failing list (the live crossing's title contains `→`, which the Windows console code page cannot encode); the export was restored and verified by hash between them, and the second pass ran with `PYTHONIOENCODING=utf-8`. Baselines: B1010A `Tests  317 passed (317)` in both passes.
 
 | Row | Result | Named case among the failures |
 |---|---|---|
@@ -544,4 +564,48 @@ No production repair was needed: the §2 focus order holds in Chromium as writte
 | R15 | KILLED | T3: 1 failed, 316 passed |
 | R16 | KILLED | T9, both the `'404 fault_not_found'` and the `'409 fault_not_open'` rows: 2 failed, 315 passed |
 
-No row survived. Criterion 5 holds: 16 of 16 rows killed by their named case.
+No row survived. This first campaign held 16 of 16 rows killed by their named case.
+
+**Repair 1 (review round 1).** `gpt-6.1-sol`'s round 1 (the whole candidate `f4dd9ca78`, 21 minutes) found one P2 (ordinary reach, not a regression, `Size findings: 0`): `sending` and its guard were local to the conditionally mounted `FaultActions`, so collapsing and reopening a fault while its order was in flight brought back live controls and a second POST for the same fault; T7 pressed the same mounted button and missed the boundary. The Architect (a read-only bridge call, session `bb5ceb4f-e470-4f9e-9181-41dfc808087c`, recorded on #1896) confirmed it, found three faults of the same family and decided to repair all four in this slice (each has ordinary reach):
+- **The order lives in the hook.** `orders` holds the reason sent and, for an outcome that leaves the fault listed (refused, unconfirmed), the outcome; a synchronous in-flight set guards it. `resolve` is a wrapper over the unchanged `send` and returns `{ kind: 'in_flight' }` for a second order on the same fault, sending nothing. `FaultActions` renders its pending state, its reason and its result from `orders`.
+- **A late refusal still shows.** A refusal that lands after the row was collapsed shows in the reopened row (it was lost with the unmounted component's state).
+- **The reason survives the remount.** The reopened row shows the reason that was sent, read-only while in flight and editable after a refusal.
+- **Focus.** `closed()` moves focus only if it is still in the closed fault's row or was lost to `body`; it no longer takes focus from where the Captain has moved. (When the closed row is not in the list at all, focus stays unless it is on `body`.)
+
+Rejected: a join of the second press to the first order's promise (the remounted row still shows live controls and `onClosed` would run twice); a module-level store (global state, test leakage); the set lifted into `BridgeFaults` (lost when the panel closes). No `try/finally` and no pruning of `orders`: `send` cannot reject (the POST's rejection is caught and `readJson` catches its own), and an entry holds at most one fault's last refusal.
+
+The Builder built it as specified in the repair commit `8191622c8` (tree `b50e8dc1cc2a787305b856b8afa7edbc991985f9`): production in `useFaultReports.ts` (sha256 `a3f434d0a0618340b0d4729d41f64d643760d68c80b4022df6e733765bb8fd2e`) and `BridgeFaults.tsx` (sha256 `10e85bb80bc5dc54a5f3c4d7c03e1ed4781ab77a2985effe75a2774aad6a905a`); `BridgePanel.tsx` is unchanged; cases T13 to T16 are new in `BridgeFaults.resolution.bf1010.test.tsx` and T1 to T12 are unchanged (16 named cases, 26 runtime tests). `tsc -b` exit 0; the §8 command 2 Vitest set 17 files, 322 passed (317 before), the Builder's and the orchestrator's run alike. Departures: none. Readings the Builder took where the repair was silent: a shared `holdOrder` helper for T13 to T15, and an `it.each` over `{ name }` for T15. Two whitespace artifacts in the hook (an indented interface member and a run of five spaces) were fixed before the commit. Round 2 is a whole-candidate review (a shared return shape changed: `FaultReports.orders` and `FaultResolutionOutcome.in_flight`; and behaviour was added: the late refusal, the kept reason and the focus rule).
+
+**M2 after Repair 1.** The browser checks were rerun on the repair commit, because `closed()` changed: Chromium 148.0.7778.96, the new spec 2 passed (13.1 s): B1 held 3 samples over 386 ms, all `Dismiss: not a fault`, and landed on `Behavior failure 3`; B2 held 3 samples over 360 ms, all `Mark repaired`, and landed on `Bridge`; one resolution POST each; during the hold `disabled` false, `aria-disabled` true, `aria-busy` true; one focusout each, in the release phase. `ad1207`: 4 passed (29.2 s). `ad1202`: 40 passed (1.6 min) in the Playwright lab, synced from an export of the repair commit (the lab's code files equal the candidate's by hash). Neither spec nor fixtures changed.
+
+**The campaign of record (§6, after Repair 1).** Base: the repair commit `8191622c8`, tree `b50e8dc1cc2a787305b856b8afa7edbc991985f9`; `useFaultReports.ts` sha256 `a3f434d0a0618340b0d4729d41f64d643760d68c80b4022df6e733765bb8fd2e`; `BridgeFaults.tsx` sha256 `10e85bb80bc5dc54a5f3c4d7c03e1ed4781ab77a2985effe75a2774aad6a905a`. Run on 2026-12-15 (UTC, 15:21Z to 15:46Z) in an export of that commit (`ui`, `src` and the whole `tests/`, `node_modules` by junction), with the harness of the first campaign (it refuses a row unless its `old` occurs exactly once and the file equals the candidate's blob, restores the file and compares it by hash after every row: 0 restore failures in 25 row runs; the export's three code files equal the candidate's after the run). It ran in one pass with `PYTHONIOENCODING=utf-8`; the harness waited out one refusal for host memory. Baseline: B1010A `Tests  322 passed (322)`. The count in each cell is the harness's `failed` count against the 322 tests; the named case is checked against the failing titles by script.
+
+| Row | Result | Named case among the failures |
+|---|---|---|
+| R1 | KILLED | T1: 1 failed, 321 passed |
+| R2 | KILLED | T1: 1 failed, 321 passed |
+| R3 | KILLED | T12: 1 failed, 321 passed |
+| R4 | KILLED | T2 among 8 failed (also T3, T4, T5, T7, T13, T15 twice) |
+| R5 | KILLED | T2 among 3 failed (also T9 twice) |
+| R6 | KILLED | T5: 1 failed, 321 passed |
+| R7 | KILLED | T3: 1 failed, 321 passed |
+| R8 | KILLED | T4: 1 failed, 321 passed |
+| R9 | KILLED | T6: 1 failed, 321 passed |
+| R10 | KILLED | T2 among 2 failed (also T6) |
+| R11 | KILLED | T7 among 5 failed (also T13, T14, T15 twice) |
+| R12 | KILLED | T7 among 2 failed (also T13) |
+| R13 | KILLED | T11: 1 failed, 321 passed |
+| R14 | KILLED | T8's `'403 token required'` row among 2 failed (also the live crossing, pin P1) |
+| R15 | KILLED | T3: 1 failed, 321 passed |
+| R16 | KILLED | T9, both the `'404 fault_not_found'` and the `'409 fault_not_open'` rows: 2 failed, 320 passed |
+| R17 | KILLED | T16: 1 failed, 321 passed |
+| R18 | KILLED | T13 among 2 failed (also T14) |
+| R19 | KILLED | T13 among 16 failed (T7, T8, T12, T14 and T15 are among the others) |
+| R20 | KILLED | T15, the moved-on row: 1 failed, 321 passed |
+| R21 | KILLED | T15, the moved-on row: 1 failed, 321 passed |
+| R22 | KILLED | T15, the lost row: 1 failed, 321 passed |
+| R23 | KILLED | T2 among 7 failed (also T3, T4, T5, T9 twice, T13) |
+| R24 | KILLED | T14 among 12 failed (also T8 nine times, T12 and the live crossing) |
+| R25 | KILLED | T14: 1 failed, 321 passed |
+
+No row survived. Criterion 5 holds: 25 of 25 rows killed by their named case.
