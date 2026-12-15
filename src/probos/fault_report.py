@@ -585,8 +585,14 @@ async def dismiss_caller_input_faults(store: "FaultReportStore") -> int:
     so it keeps its data, gains ``CALLER_INPUT_RECLASSIFIED`` and the time, and emits
     ``FAULT_RESOLVED``; a record no longer open is left as it is. Returns the number moved.
 
-    Log-and-degrade: a failure to list the faults, or on one record, is logged at WARNING and the
-    other records are still tried. Nothing raises to the caller, so the store's start stands.
+    BF-1067 (#2143 D1): also with ``durable``, so the row is written before the record moves. A
+    write that is refused or fails raises ``FaultResolutionNotWritten`` and leaves the record, the
+    observer's candidate and the events as they were; the next start, which reads the row, tries
+    the record again.
+
+    Log-and-degrade: a failure to list the faults, or on one record (a refused write included), is
+    logged at WARNING and the other records are still tried. Nothing but a cancellation raises to
+    the caller, so the store's start stands.
     """
     try:
         candidates = [
@@ -604,12 +610,13 @@ async def dismiss_caller_input_faults(store: "FaultReportStore") -> int:
         try:
             done = await store.resolve(
                 report.id, status="dismissed", resolution=CALLER_INPUT_RECLASSIFIED,
-                expect_open=True,
+                expect_open=True, durable=True,
             )
         except Exception:
             logger.warning(
-                "BF-1010: could not dismiss caller-input fault %s; it stays open "
-                "until the next start", report.id, exc_info=True,
+                "BF-1010: could not dismiss caller-input fault %s (its write was refused, or the "
+                "store raised); it stays open and the next start tries it again",
+                report.id, exc_info=True,
             )
             continue
         if done is not None:

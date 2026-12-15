@@ -80,13 +80,21 @@ class ToolPermissionStore:
             self._db = None
 
     async def _load_cache(self) -> None:
-        """Load all active grants into cache."""
+        """Load all active grants into cache, in issue order.
+
+        BF-1066 (#2143): ``ORDER BY issued_at, rowid``. ``rowid`` is the write
+        order (rows are soft-revoked, never deleted), so a tie keeps write
+        order. Without an ORDER BY, SQLite returns rows in whatever order its
+        plan visits them, and a restart could apply them in a different order
+        from the running process (see ``get_active_grants_sync``).
+        """
         self._cache.clear()
         if not self._db:
             return
         now = time.time()
         async with self._db.execute(
-            "SELECT * FROM tool_access_grants WHERE revoked = 0 AND (expires_at IS NULL OR expires_at > ?)",
+            "SELECT * FROM tool_access_grants WHERE revoked = 0 AND (expires_at IS NULL OR expires_at > ?) "
+            "ORDER BY issued_at, rowid",
             (now,),
         ) as cur:
             async for row in cur:
@@ -183,6 +191,13 @@ class ToolPermissionStore:
         """Sync read from cache — zero I/O.
 
         Filters expired grants lazily (removes from cache on access).
+
+        BF-1066 (#2143): returns the rows in issue order, ``issued_at``
+        ascending, ties in write order. The sort is stable and the cache keeps
+        write order for equal stamps (``issue_grant`` appends; ``_load_cache``
+        reads ``ORDER BY issued_at, rowid``). The registry's Captain layer
+        applies the rows in this order, so the running process and a restart
+        reach the same level.
         """
         now = time.time()
         active: list[ToolAccessGrant] = []
@@ -198,6 +213,7 @@ class ToolPermissionStore:
             active.append(g)
         if expired_ids:
             self._cache = [g for g in self._cache if g.id not in expired_ids]
+        active.sort(key=lambda g: g.issued_at)
         return active
 
     async def list_grants(self, *, active_only: bool = True) -> list[ToolAccessGrant]:

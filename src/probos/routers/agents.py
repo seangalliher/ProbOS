@@ -1802,8 +1802,10 @@ async def _revoke_superseded(store: Any, rows: list[Any]) -> list[str]:
     """BF-1061: soft-revoke the rows a Captain switch supersedes; return the ids revoked.
 
     ``store`` is a ``ToolPermissionStore``, ``SkillGrantStore`` or
-    ``IntentGrantStore``; each has ``revoke_grant(grant_id) -> bool`` and keeps
-    the revoked row for audit. With an on-disk store, a row another writer
+    ``IntentGrantStore``; each has ``revoke_grant(grant_id) -> bool``. An
+    on-disk store (the kind production opens) keeps the revoked row for audit;
+    a DB-less store keeps no row, it only drops the id from its cache (BF-1066,
+    #2143 G4). With an on-disk store, a row another writer
     revoked first returns ``False`` and is not reported. A DB-less store
     (``db_path=""``) answers ``True`` for any id, so there an already-revoked
     row is reported. A store exception propagates (Tier 3).
@@ -1857,7 +1859,10 @@ async def set_agent_capability(
         # store row is the durable record; the event is not persisted). Off is
         # a restriction at NONE (one at READ left a READ-for-all tool usable);
         # On is a standing grant at READ. Written first, so a failed revoke on
-        # Off leaves the tool off.
+        # Off leaves the tool off, in this process and after a restart: the
+        # Captain layer applies rows in issue order and the Off is the newest
+        # row (BF-1066, #2143 G4), unless the wall clock stepped back between
+        # the writes.
         grant = await perms.issue_grant(
             agent_id, req.id,
             ToolPermission.READ if req.enabled else ToolPermission.NONE,

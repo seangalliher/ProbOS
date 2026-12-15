@@ -326,6 +326,8 @@ class ToolRegistry:
             base_perm = ToolPermission.READ
 
         # Layer 4: Captain override (grant up / restrict down)
+        # BF-1066 (#2143): rows apply in the store's issue order (issued_at, ties in write
+        # order), so a later grant lifts an earlier Off and a later Off lowers an earlier grant.
         if self._permission_store:
             grants = self._permission_store.get_active_grants_sync(agent_id, tool_id)
             for grant in grants:

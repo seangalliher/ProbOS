@@ -9,7 +9,7 @@ metadata:
   probos-department: "*"
   probos-skill-id: ""
   probos-min-proficiency: 1
-  probos-min-rank: lieutenant_commander
+  probos-min-rank: ensign
   probos-intents: "proactive_think"
   probos-activation: augmentation
   probos-triggers: "leadership_review"

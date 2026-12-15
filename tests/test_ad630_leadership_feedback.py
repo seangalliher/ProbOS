@@ -649,20 +649,28 @@ class TestSkillContent:
     _SKILL_PATH = Path(__file__).resolve().parent.parent / "config" / "skills" / "leadership-feedback" / "SKILL.md"
 
     def test_skill_loads_for_chief_rank(self):
-        from probos.cognitive.skill_catalog import parse_skill_file
+        """BF-1065 (#2143): the declared rank is a catalog rank, ``ensign``.
+
+        This test pinned ``lieutenant_commander``, which is not one of the catalog's
+        ranks (``skill_catalog._RANK_ORDER``): the loaders read an unknown value as
+        ensign and ``/skill validate`` reported it. The skill now declares ``ensign``,
+        the behaviour it already had. A Chief still gets it; what scopes it to Chiefs
+        is the billet (it acts only on ``<subordinate_activity>``), not the rank.
+        """
+        from probos.cognitive.skill_catalog import _RANK_ORDER, parse_skill_file
         entry = parse_skill_file(self._SKILL_PATH)
         assert entry is not None
-        assert entry.min_rank == "lieutenant_commander"
+        assert entry.min_rank == "ensign"
+        assert entry.min_rank in _RANK_ORDER
 
-    def test_skill_not_loaded_for_ensign(self):
-        """Ensign rank is below lieutenant_commander -- skill should be filtered."""
-        from probos.cognitive.skill_catalog import parse_skill_file
+    def test_skill_kept_for_every_rank(self):
+        """BF-1065 (#2143): was ``test_skill_not_loaded_for_ensign``, which compared the
+        invalid rank against a rank list the catalog does not use. Every catalog rank,
+        ensign included, is at or above the declared minimum."""
+        from probos.cognitive.skill_catalog import _RANK_ORDER, parse_skill_file
         entry = parse_skill_file(self._SKILL_PATH)
-        rank_order = ["ensign", "lieutenant_junior", "lieutenant", "lieutenant_commander", "commander", "captain"]
-        min_rank = entry.min_rank
-        min_idx = rank_order.index(min_rank) if min_rank in rank_order else 0
-        ensign_idx = rank_order.index("ensign")
-        assert ensign_idx < min_idx, "Ensign should be below lieutenant_commander"
+        floor = _RANK_ORDER[entry.min_rank]
+        assert all(order >= floor for order in _RANK_ORDER.values())
 
     def test_skill_validates(self):
         """SKILL.md passes basic structural validation."""
