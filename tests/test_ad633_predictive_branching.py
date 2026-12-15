@@ -1,11 +1,11 @@
-"""AD-633 v1: Predictive Cognitive Branching — 35 focused tests.
+"""AD-633 v1: Predictive Cognitive Branching — 36 focused tests.
 
 Test classes:
   A. TestPredictionEngine          — 8 tests (engine.py)
   B. TestSpeculationCache          — 7 tests (cache.py)
   C. TestSpeculationBudget         — 6 tests (budget.py)
   D. TestAccuracyTracker           — 4 tests (accuracy.py)
-  E. TestSpeculationExecutor       — 4 tests (executor.py)
+  E. TestSpeculationExecutor       — 5 tests (executor.py; BF-1071 adds one)
   F. TestPolicySeams               — 3 tests (policy.py)
   G. TestConfigAndWiring           — 2 tests (config.py + finalize.py)
   H. TestDecisionPipelineIntegration — 1 test (cognitive_agent.py hook)
@@ -36,7 +36,15 @@ from probos.cognitive.predictive_branching import (
     SpeculationRequest,
     compute_signature,
 )
+from probos.cognitive.sub_task import (
+    SubTaskChain,
+    SubTaskExecutor,
+    SubTaskResult,
+    SubTaskSpec,
+    SubTaskType,
+)
 from probos.config import PredictiveBranchingConfig, SystemConfig
+from probos.events import EventType
 
 
 # --- Helpers -----------------------------------------------------------------
@@ -469,18 +477,38 @@ class TestAccuracyTracker:
 
 
 # =============================================================================
-# Class E — TestSpeculationExecutor (4 tests)
+# Class E — TestSpeculationExecutor (5 tests)
 # =============================================================================
 
 
 class _StubSubTaskExecutor:
+    """Stands in for ``SubTaskExecutor``; ``execute`` keeps the real signature (BF-1071).
+
+    The earlier stand-in took ``(chain, context)`` only, so it accepted the call the
+    real executor refuses for want of ``agent_id``. ``calls`` records who each chain
+    ran as.
+    """
+
     def __init__(self, results: list[Any] | None = None, raises: bool = False) -> None:
         self.results = results or []
         self.raises = raises
         self.called = False
+        self.calls: list[dict[str, str]] = []
 
-    async def execute(self, chain: Any, context: dict[str, Any]) -> list[Any]:
+    async def execute(
+        self,
+        chain: Any,
+        context: dict[str, Any],
+        *,
+        agent_id: str,
+        agent_type: str = "",
+        intent: str = "",
+        intent_id: str = "",
+        journal: Any | None = None,
+        seed_results: Any = (),
+    ) -> list[Any]:
         self.called = True
+        self.calls.append({"agent_id": agent_id, "agent_type": agent_type})
         if self.raises:
             raise RuntimeError("execute boom")
         return self.results
@@ -566,6 +594,70 @@ class TestSpeculationExecutor:
         assert result is not None
         assert result["tokens_used"] == 42
         assert cache.lookup(descriptor.signature) is not None
+        # BF-1071: the chain ran as the descriptor's agent.
+        assert sub.calls == [{"agent_id": "a1", "agent_type": "t1"}]
+
+    @pytest.mark.asyncio
+    async def test_executor_dispatch_runs_a_real_sub_task_chain(self) -> None:
+        """BF-1071: dispatch through a real SubTaskExecutor runs the handler and names the agent.
+
+        Before BF-1071 the call lacked ``agent_id``: binding it raised TypeError,
+        dispatch logged a warning and returned None, and the handler never ran.
+        The completion event is read as the executor hands it to its emitter
+        callback (the envelope that test_ad632a_sub_task_foundation pins); the
+        runtime's own emitter wraps it a second time (#2143 F6).
+        """
+        seen: list[dict[str, Any]] = []
+
+        async def analyze(
+            spec: SubTaskSpec, context: dict, prior_results: list[SubTaskResult]
+        ) -> SubTaskResult:
+            seen.append(dict(context))
+            return SubTaskResult(
+                sub_task_type=spec.sub_task_type,
+                name=spec.name,
+                result={"ok": True},
+                tokens_used=7,
+            )
+
+        events: list[tuple[Any, dict[str, Any]]] = []
+        sub = SubTaskExecutor(
+            emit_event_fn=lambda event_type, payload: events.append((event_type, payload))
+        )
+        sub.register_handler(SubTaskType.ANALYZE, analyze)
+        cache = SpeculationCache(max_entries=4, ttl_seconds=60.0)
+        budget = SpeculationBudget(
+            tokens_per_window=10_000,
+            window_seconds=300.0,
+            flush_rate_threshold=0.30,
+            flush_rate_window_seconds=3600.0,
+        )
+        ex = SpeculationExecutor(
+            sub_task_executor=sub,
+            cache=cache,
+            budget=budget,
+            accuracy_tracker=AccuracyTracker(ring_size=10),
+        )
+        descriptor = _descriptor()
+        chain = SubTaskChain(
+            steps=[SubTaskSpec(sub_task_type=SubTaskType.ANALYZE, name="analyze-speculative")]
+        )
+
+        payload = await ex.dispatch(
+            SpeculationRequest(descriptor=descriptor, chain=chain),
+            context={"thread_id": "th-1"},
+        )
+
+        assert payload is not None
+        assert seen == [{"thread_id": "th-1"}]
+        assert [r.result for r in payload["results"]] == [{"ok": True}]
+        assert payload["tokens_used"] == 7
+        assert cache.lookup(descriptor.signature) is payload
+        completed = [p for et, p in events if et == EventType.SUB_TASK_CHAIN_COMPLETED]
+        assert len(completed) == 1
+        assert completed[0]["data"]["agent_id"] == "a1"
+        assert completed[0]["data"]["agent_type"] == "t1"
+        assert completed[0]["data"]["success"] is True
 
     def test_executor_record_outcome_error_emits_event(self) -> None:
         events: list[tuple[str, dict]] = []
