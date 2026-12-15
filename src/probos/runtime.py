@@ -75,6 +75,7 @@ from probos.cognitive.architect import ArchitectAgent
 from probos.cognitive.scout import ScoutAgent
 from probos.cognitive.counselor import CounselorAgent
 from probos.cognitive.self_similarity_history import SelfSimilarityHistory
+from probos.cognitive.skill_catalog import read_skill_standing  # BF-1076 (#2143 J7)
 from probos.cognitive.yeoman import YeomanAgent
 from probos.boot_camp import BootCampCoordinator
 from probos.cognitive.security_officer import SecurityAgent
@@ -4450,7 +4451,7 @@ class ProbOSRuntime:
     # --- Workforce Scheduling Engine helpers (AD-496) ---
 
     async def _register_workforce_resources(
-        self, work_item_store: Any | None = None
+        self, work_item_store: Any | None = None, ontology: Any | None = None,
     ) -> None:
         """Register all commissioned agents as BookableResources.
 
@@ -4465,14 +4466,16 @@ class ProbOSRuntime:
             return
         from probos.workforce import BookableResource, AgentCalendar, CalendarEntry
         for agent in self.registry.all():
+            dept = read_skill_standing(  # BF-1076 (#2143 J7): the passed ontology's department; "" if it names none
+                ontology=ontology, trust_network=None, agent_type=agent.agent_type, agent_id=agent.id)[0] or ""
             resource = BookableResource(
                 resource_id=getattr(agent, 'agent_uuid', '') or agent.id,
                 resource_type="crew" if hasattr(agent, 'personality') else "infrastructure",
                 agent_type=agent.agent_type,
                 callsign=getattr(agent, 'callsign', agent.agent_type),
                 capacity=self.config.workforce.default_capacity,
-                department=getattr(agent, 'department', ''),
-                characteristics=self._build_resource_characteristics(agent),
+                department=dept,
+                characteristics=self._build_resource_characteristics(agent, dept),
                 display_on_board=hasattr(agent, 'personality'),
                 active=True,
             )
@@ -4483,11 +4486,9 @@ class ProbOSRuntime:
             )
             store.register_calendar(calendar)
 
-    def _build_resource_characteristics(self, agent: Any) -> list[dict[str, Any]]:
-        """Build characteristics list from agent capabilities and trust."""
-        characteristics: list[dict[str, Any]] = []
-        characteristics.append({"skill": agent.agent_type, "proficiency": 1.0})
-        dept = getattr(agent, 'department', '')
+    def _build_resource_characteristics(self, agent: Any, dept: str = "") -> list[dict[str, Any]]:
+        """Build characteristics list from agent capabilities, ``dept`` (BF-1076: the caller's ontology read) and trust."""
+        characteristics: list[dict[str, Any]] = [{"skill": agent.agent_type, "proficiency": 1.0}]
         if dept:
             characteristics.append({"skill": dept, "proficiency": 1.0})
         if self.trust_network:

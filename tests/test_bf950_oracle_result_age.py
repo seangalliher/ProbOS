@@ -90,7 +90,7 @@ async def _self_monitoring(store: Any, callsign: str, *, pending: str | None = N
     """BF-949's harness (``tests/test_bf949_notebook_reader_identity.py``): trust 0.75, no posts, no episodes."""
     agent = SimpleNamespace(
         id=f"id-{callsign}", agent_type="engineering_agent", callsign=callsign,
-        rank=Rank.COMMANDER, department="engineering", sovereign_id=f"id-{callsign}",
+        rank=Rank.COMMANDER, sovereign_id=f"id-{callsign}",
     )
     trust = MagicMock()
     trust.get_score = MagicMock(return_value=0.75)
@@ -99,6 +99,7 @@ async def _self_monitoring(store: Any, callsign: str, *, pending: str | None = N
     runtime = SimpleNamespace(
         ward_room=ward_room, episodic_memory=None, _records_store=store, trust_network=trust,
         _lifecycle_state="warm_boot", _start_time_wall=time.time() - 7200,
+        ontology=SimpleNamespace(get_agent_department=lambda agent_type: "engineering"),  # BF-1076: the reader's department
     )
     loop = ProactiveCognitiveLoop(interval=120.0, cooldown=300.0)
     if pending is not None:

@@ -428,8 +428,10 @@ class TestSelfMonitoringContextBuilder:
             {"path": "notebooks/Bones/analysis.md", "snippet": "This is my analysis content on the topic."},
         ])
         rt = _make_runtime(ward_room=ward_room, records_store=records, trust_score=0.75)
+        # BF-1076: the department is the ontology's; the stand-in's attribute (no agent class has one) is not read.
+        rt.ontology = SimpleNamespace(get_agent_department=lambda agent_type: "medical")
         loop = _make_loop()
-        agent = _make_agent(rank=Rank.COMMANDER, department="medical")
+        agent = _make_agent(rank=Rank.COMMANDER, department="science")
         result = await loop._build_self_monitoring_context(agent, "Bones", rt)
         assert "notebook_content" in result
         assert "analysis" in result["notebook_content"]["snippet"]

@@ -48,6 +48,7 @@ from probos.cognitive.action_billets import withdrawal_reason  # BF-976
 from probos.cognitive.proposal_block import PROPOSAL_PATTERN, parse_proposal_block  # BF-934
 from probos.cognitive.orientation import OrientationContext, count_agent_episodes, derive_watch_section
 from probos.cognitive.provenance import iso_utc, record_write_time
+from probos.cognitive.skill_catalog import read_skill_standing  # BF-1076 (#2143 J7)
 from probos.knowledge.records_store import CONTENT_CHARS_KEY  # BF-1015 S2 (#1904)
 from probos.types import AnchorFrame, IntentMessage, Priority
 from probos.utils import format_duration
@@ -2895,6 +2896,8 @@ class ProactiveCognitiveLoop:
             # BF-950 Amendment 1: bound before the listing, so the read-back below
             # still runs when the index or repetition enrichment raises.
             entries: list[dict] = []
+            reader_dept = read_skill_standing(  # BF-1076 (#2143 J7): the ontology's department, read once; "" if none
+                ontology=getattr(rt, "ontology", None), trust_network=None, agent_type=agent.agent_type, agent_id=agent.id)[0] or ""
             try:
                 if hasattr(rt, '_records_store') and rt._records_store:
                     entries = await rt._records_store.list_entries(
@@ -2949,7 +2952,7 @@ class ProactiveCognitiveLoop:
                                 entry_data = await rt._records_store.read_entry(
                                     e["path"],
                                     reader_id=callsign,
-                                    reader_department=getattr(agent, 'department', ''),
+                                    reader_department=reader_dept,
                                 )
                                 if entry_data and entry_data.get("content"):
                                     preview = entry_data["content"][:150].replace("\n", " ").strip()
@@ -3002,13 +3005,12 @@ class ProactiveCognitiveLoop:
             # failure on one entry no longer skips the read-back. It still runs only
             # when the listing above returned entries.
             try:
-                dept = getattr(agent, 'department', '')
-                if dept and entries:
+                if reader_dept and entries:
                     search_results = await rt._records_store.search(
-                        dept,
+                        reader_dept,
                         scope="ship",
                         reader_id=callsign,
-                        reader_department=dept,
+                        reader_department=reader_dept,
                         directory=f"notebooks/{callsign}",
                     )
                     if search_results:
@@ -3034,7 +3036,7 @@ class ProactiveCognitiveLoop:
                         entry = await rt._records_store.read_entry(
                             f"notebooks/{callsign}/{topic_slug}.md",
                             reader_id=callsign,
-                            reader_department=getattr(agent, 'department', ''),
+                            reader_department=reader_dept,
                         )
                         if entry:
                             body = entry.get("content", "")
