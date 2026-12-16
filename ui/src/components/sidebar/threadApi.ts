@@ -22,6 +22,7 @@
  * principles stack.
  */
 import type { AD791aChatThreadView } from '../../store/useStore';
+import { callLiveChannel } from '../../store/callLiveChannel';
 import type {
   CrewSessionDetailProjection,
   CrewSessionState,
@@ -644,7 +645,12 @@ export async function setMeetingActive(
   threadId: string,
   active: boolean,
 ): Promise<AD791aChatThreadView | null> {
-  return patchThread(threadId, { meeting_active: active });
+  const updated = await patchThread(threadId, { meeting_active: active });
+  // BF-1027 (#1961, review round 1): tell this browser's other tabs before the caller shows the change, so a tab
+  // open before the call started joins the player election (and leaves it when the call ends). The server's
+  // answer is sent, not the request. Every Start and End control comes through here.
+  if (updated) callLiveChannel().publish({ threadId, live: Boolean(updated.metadata?.meeting_active) });
+  return updated;
 }
 
 export async function deleteThread(threadId: string): Promise<boolean> {

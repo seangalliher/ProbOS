@@ -25,12 +25,15 @@ import { resetLiveReadFenceForTests } from '../store/liveReadFence';
 // BF-1027: the call player election is module-scoped and importless for the same reason; a seat held in
 // one case would otherwise decide who plays the call in the next.
 import { resetCallSpeakerForTests } from '../audio/callSpeaker';
+// BF-1027 (review round 1): the call-live notice channel is module-scoped and importless for the same reason.
+import { resetCallLiveChannelForTests } from '../store/callLiveChannel';
 
 beforeEach(() => {
   resetSharedSpeechLedger();
   resetSpeechArbiterForTests();
   resetLiveReadFenceForTests();
   resetCallSpeakerForTests();
+  resetCallLiveChannelForTests();
 });
 
 // AD-722b: jsdom ships a `WebSocket` global that hangs in CONNECTING and
@@ -42,3 +45,9 @@ beforeEach(() => {
 // try/catch in SelfImageTab — falling back to the existing poll path.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 delete (globalThis as any).WebSocket;
+
+// BF-1027 (review round 1): Node's own BroadcastChannel reaches every channel of that name in the test process
+// and keeps it alive while open, so no test opens one by accident. A test that needs the channel stubs the
+// fake (`store/__tests__/fakeBroadcastChannel.ts`) with `vi.stubGlobal`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+delete (globalThis as any).BroadcastChannel;

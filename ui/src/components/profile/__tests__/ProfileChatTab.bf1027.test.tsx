@@ -72,6 +72,9 @@ vi.mock('../../workspace/WorkspaceFilesRail', () => ({
 import { ProfileChatTab } from '../ProfileChatTab';
 import { callSpeaker, createCallSpeaker, type CallSpeaker } from '../../../audio/callSpeaker';
 import { fakeLockManager, type FakeLocks } from '../../../audio/__tests__/fakeLockManager';
+import { CALL_LIVE_CHANNEL_NAME, CALL_LIVE_KIND } from '../../../store/callLiveChannel';
+import { startCallLiveSync } from '../../../store/callLiveSync';
+import { FakeBroadcastChannel } from '../../../store/__tests__/fakeBroadcastChannel';
 import { useStore, type AD791aChatThreadView } from '../../../store/useStore';
 import type { Agent } from '../../../store/types';
 
@@ -282,18 +285,40 @@ afterEach(() => {
 describe('BF-1027 -- one open HXI plays a live call', () => {
   let fake: FakeLocks;
   let otherTab: CallSpeaker;
+  let stopSync: () => void;
 
   beforeEach(() => {
     fake = fakeLockManager();
     Object.defineProperty(window.navigator, 'locks', { configurable: true, value: fake.manager });
     otherTab = createCallSpeaker(fake.manager);
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+    stopSync = startCallLiveSync();
   });
 
   afterEach(() => {
     cleanup();
     otherTab.releaseAll();
+    stopSync();
+    FakeBroadcastChannel.reset();
+    vi.unstubAllGlobals();
     delete (window.navigator as { locks?: unknown }).locks;
   });
+
+  /** Another tab of this browser tells this one that the thread's call started or ended. */
+  async function peerAnnounces(live: boolean): Promise<void> {
+    const peer = new FakeBroadcastChannel(CALL_LIVE_CHANNEL_NAME);
+    await act(async () => {
+      peer.postMessage({ kind: CALL_LIVE_KIND, threadId: THREAD_ID, live });
+      await settle();
+    });
+    peer.close();
+  }
+
+  function greetingPosts(): number {
+    const calls = (globalThis.fetch as unknown as { mock: { calls: Array<[unknown, RequestInit?]> } }).mock.calls;
+    return calls.filter(([url, init]) => String(url) === `/api/agent/${AGENT_ID}/chat` && init?.method === 'POST')
+      .length;
+  }
 
   // Kills P-R1 (the output check ignoring the role): X must stay unspoken while another tab plays the call, and
   // taking the call must not replay it.
@@ -469,6 +494,30 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     expect(revealed).toEqual(['First reply.', 'Second reply.']);
   });
 
+  // Kills the chain of the started/ended notice (Z-R1, Y-R1 to Y-R4, T-R1 together). The tab is open before the
+  // call starts and has not joined the election; the notice alone makes it join, say so and stay silent, and
+  // leave again when the call ends.
+  it('a tab open before the call started learns it, says so and stays silent; when the call ends the notice goes', async () => {
+    seed({ meetingActive: false });
+    otherTab.join(THREAD_ID);
+    await settle();
+    await mount();
+    expect(screen.queryByRole('status', { name: 'Call audio status' })).toBeNull();
+
+    await peerAnnounces(true);
+    await waitUntilPlayingElsewhere();
+    expect(playHereButton()).toBeEnabled();
+
+    await serverPushes('X: said while another tab plays');
+    await act(async () => { await settle(); });
+    expect(spokenTexts()).toEqual([]);
+
+    await peerAnnounces(false);
+    await waitFor(() => {
+      expect(screen.queryByRole('status', { name: 'Call audio status' })).toBeNull();
+    });
+  });
+
   // Kills P-R10 (a tab that loses the call keeping the call audio it had admitted): the owner is the one this
   // view passed to `speakResponse` for X, and it must be the one stopped, with the reason, once.
   it('a tab that loses the call stops the call audio it had admitted', async () => {
@@ -605,6 +654,32 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
 
     expect(callSpeaker().role(THREAD_ID)).toBe('speaker');
     expect(otherTab.role(THREAD_ID)).toBe('elsewhere');
+  });
+
+  // Kills P-R14 (the greeting guard kept after the call ended elsewhere) and P-R15 (the camera left running). The
+  // call is started here, ended by another tab, and started here again.
+  it('a call ended in another tab greets again on the next Start here and stops the camera', async () => {
+    seed({ meetingActive: false });
+    chatReply = { response: 'Welcome aboard, Captain.', thread_id: THREAD_ID };
+    otherTab.join(THREAD_ID);
+    await settle();
+    await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(greetingPosts()).toBe(1); });
+    await waitFor(() => { expect(callSpeaker().role(THREAD_ID)).toBe('speaker'); });
+    expect(mocks.stopCameraStream).not.toHaveBeenCalled();
+
+    await peerAnnounces(false);
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(false);
+    });
+    expect(mocks.stopCameraStream).toHaveBeenCalledTimes(1);
+
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(greetingPosts()).toBe(2); });
   });
 });
 

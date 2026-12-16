@@ -1208,6 +1208,18 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // Captain has already spoken is dropped (no double-greeting / no talking over).
   const greetedThreadsRef = useRef<Set<string>>(new Set());
   const greetTokenRef = useRef(0);
+  // BF-1027 (#1961, review round 1): a call can now end in another tab (the started/ended notice), so a view that
+  // sees the call it shows end does what its own End does: the next call greets again, and the camera stops.
+  const liveCallThreadRef = useRef<string | null>(null);
+  useEffect(() => {
+    const ended = !meetingActive && liveCallThreadRef.current !== null && liveCallThreadRef.current === activeThreadId
+      ? liveCallThreadRef.current
+      : null;
+    liveCallThreadRef.current = meetingActive && activeThreadId ? activeThreadId : null;
+    if (ended === null) return;
+    greetedThreadsRef.current.delete(ended); // BF-1027 R1: the next Start of this call greets again
+    void stopCameraStream(); // BF-1027 R1: as this view's own End stops it
+  }, [meetingActive, activeThreadId]);
   const triggerCallGreeting = useCallback(async (tid: string) => {
     if (!tid || greetedThreadsRef.current.has(tid)) return;
     const requestAgentId = agentId;

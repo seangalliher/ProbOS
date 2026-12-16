@@ -8,6 +8,7 @@ import { registerServiceWorker } from './pwa/register';
 import { resolveEntryTarget } from './entryRoute';
 import { isPadDevice } from './hooks/usePadDevice';
 import { acquireApprovalPolling } from './store/approvalPolling';
+import { startCallLiveSync } from './store/callLiveSync';
 
 export function ApprovalPollingBoundary({ target, children }: {
   target: 'desktop' | 'compact' | 'mobile'; children: ReactNode;
@@ -55,3 +56,7 @@ createRoot(document.getElementById('root')!).render(
 // AD-473c: register PWA service worker after first paint. Tier-2 log-and-degrade
 // inside `registerServiceWorker` — failure does not block the HXI.
 void registerServiceWorker();
+
+// BF-1027 (#1961, review round 1): a call started or ended in another tab of this browser reaches this tab's
+// copy of the thread, so the tab joins (or leaves) the call's player election.
+startCallLiveSync();
