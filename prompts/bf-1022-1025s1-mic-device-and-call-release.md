@@ -1259,7 +1259,7 @@ Run from `ui/`.
    `### BF-1025 slice 1 -- conversation mode waits 1.5 s before ending the Captain's turn; a call's open mic counts only the quiet after the agent's turn (<date>, #1959)`
    - **The rule.** The PCM tap ends speech after the longest hangover a subscriber asks (at least 700 ms, at most 5 s). The conversation controller asks 1500 ms; press-to-talk keeps 700 ms. In a call the release timer counts only time with no pending reply and no speech (`replyActive`), trusts that signal for at most 180 s after the Captain's last utterance, and uses the Captain's `cognitive.conversation_silence_timeout_ms`. In a 1:1 call the agent's own speech is echo for the open mic, as in a group meeting.
    - **Why.** A turn takes 15-60 s to start plus its speech, so a 30 s timer started at submit released the mic before the agent finished. Each activity source is self-bounded, and the 180 s bound covers a stuck one.
-   - **Not covered.** Slice 2 (§10.2).
+   - **Not covered.** Slice 2 (section 10.2).
    - **Rejected.** Awaiting the whole reply in the submit (sendText refuses a second send); caller edge refreshes only; a global hangover setter.
 4. **`docs/development/roadmap.md`:** no row.
 5. **The ledger pair:** `d:/ProbOS/.venv/Scripts/python.exe scripts/gen_ad_ledger.py` without `--online`.
@@ -1442,3 +1442,72 @@ HOLDS: first half yes; second half no (A1: that search looked at the config fixt
 - **Absences:** `_pending !== null` has no hit in `voiceActivity.ts`, and neither does `getSettings`.
 - `silero-vad.ts:54-74` holds the null returns of `createVadSession`.
 - `ui/e2e/meeting-avatars.spec.ts:302-310` imports `voiceActivity.ts` and calls `startVoiceActivity`.
+
+## Build notes
+
+**Candidate.** Branch `fix/bf-1022-1025s1-mic-device-and-call-release-20261216`. The batch was stacked on BF-1027's reviewed and gated head `3b26f9dee` and now sits on `origin/main` `847b510fb` (the merge of #2175, BF-1027, which also carries #2174 and #2176 of the other lane). Commits above `3b26f9dee`: the contract `e9b08b881`; M1 `13d71fafd` (#1959: the hangover, the reply hold and the call arm); amendment A1 `b857a041b`; M2 `535625ec1` (#1955: `speechMicDevice.ts` and the device follow, with A1's code); M3 `d4bb9160d` (#1955: the Bridge picker and the composer status region); the M1 test-comment commit `c4df75b08`; the merge of `origin/main` `063e683cc`; and the documents commit above it. The campaigns of record below are on the code of `c4df75b08` (tree `709c0c357d1dffbc7bb3d8fa10a76ae429ff0653`); the merge changed none of the five mutated files.
+
+**Who built what.** M1: Builder `bf1022-1025-m1` (tests first: 18 of its 21 cases red on the unchanged code, 3 guards green). M2: Builder `bf1022-1025-m2` built `speechMicDevice.ts` and the follow exactly as sections 3.4 and 3.5 wrote them and returned four findings and a set of count mismatches (departure 1). The Architect (read-only consult, 2026-12-16) ruled and wrote amendment A1; fresh Builders applied it, because each Builder phase starts as a new delegation: code and tests (`bf1022-1025-m2-a1c`), the contract's text (`bf1022-1025-m2-a1p`) and one stale header comment the amendment had made false (`bf1022-1025-m2-closeout`). M3: Builder `bf1022-1025-m3`. A comment-only Builder (`bf1022-1025-m1-comments`) rewrote M1's 21 test comments, which named section 6 rows, to carry the case id and premise only (the Architect's lesson 3 of A1). No Builder committed; the orchestrator committed each milestone by path.
+
+**Departures (each decided; none silent).**
+1. **Amendment A1 (M2's hard stop).** The M2 Builder's M2 command could not pass as the contract was written: `2 failed | 367 passed (369)`. Its findings and the Architect's rulings: (a) two old pins in `voiceActivity.guard.test.ts` asserted `getAudioTracks` not called as a stand-in for "no guard ran", and the follow now reads the audio track on every open on purpose: the pins were amended to assert the intent (`getSettings` not called, the `speech` slot null), not worked around with `getTracks()`; (b) criterion 3's `grep -c speechMicDevice` prints 2 (the header bullet and the import): the criterion now counts the import; (c) two reopens could fire from one burst when a second `devicechange` landed during a look's list read, and (d) the status stayed `open` after the stream was released: four rules I1 to I4 (section 2) and the code that meets them, cases D19 to D23, rows D-R16 to D-R21; (e) count mismatches: counts are now stated once (section 4 cases, section 6 rows, section 5 mocks, section 14 criterion 1).
+2. **Process readings.** The Architect's text said to resume the M2 Builder and that the orchestrator applies the contract's text: the orchestrator's profile starts every Builder phase, an amendment included, as a fresh delegation, so two fresh Builders applied A1 on disjoint files in parallel. The Architect's regression run for `ui/e2e/meeting-avatars.spec.ts` ("default config, port 5173") was replaced: port 5173 is held by another project's dev server, the default Playwright config reuses a server already on that port (and proxies `/api` to the live vessel), and the spec hard-codes 5173 (`:16`, `:317`) and already gives 6 passed and 2 failed on `origin/main` (the `bounds telemetry and recovers asset errors` cases, an unrelated title assertion). It runs in the Playwright lab on a port variant and is compared with the base.
+3. **A1 left stale sentences.** The header bullet of `voiceActivity.ts` said a `null` detector is always a silent no-op; it now says a first start is silent and a reopen publishes `failed` `unknown`, and section 3.5 item 1 carries the same text. Section 5's "no spec starts the loop" and section 16's "no e2e run starts the loop" were corrected the same way: `meeting-avatars.spec.ts` starts it. Section 12 item 3 asked for an ASCII DECISIONS text and held one `§`: it now reads "section 10.2".
+4. **M3's `ad1202` regression run cannot boot in the work tree.** `ui/node_modules` is a junction into another work tree, so Vite requests `/@fs/D:/ProbOS-worktrees/speech-hxi-3b/ui/node_modules/vite/dist/client/env.mjs`, which the ad1202 specs' isolation does not allow (the bf1027 spec's does): 19 of 40 tests failed in `openApp`'s connected poll, none for a reason in the change. It ran in the lab and all 40 passed (below).
+5. **Order of the last steps.** BF-1027 merged while this batch was in build, so `origin/main` was merged into the branch (clean; no tracker conflict, the batch had changed no tracker) before the documents, and the documents sit on the final base.
+
+**Campaigns of record** (section 6; the harness and the table tool are the orchestrator's, not in the repository): export of `c4df75b08`, base tree `709c0c357d1dffbc7bb3d8fa10a76ae429ff0653`; sha256 of the five mutated files: `voiceActivity.ts` `d1ac640bc07f1c48cb315416bcfa812f3f3a3914508fa98f39b088ff349c108e`; `conversationController.ts` `5d45cd9ee7407457aea430802cad514f8849f52631a80302f1d51619f22d355b`; `speechMicDevice.ts` `7ec125edab3018856f0adc33f7a6ee686acedaf3a3d5efc2ab99148b29bb1809`; `ProfileChatTab.tsx` `2968593b8431f89efb4f28ff4fe32ced4eaf18540736bf5a17c303272bb4b355`; `BridgeEnvironment.tsx` `846cb0c7c82b9db70972a84f695ba88e5e149fb7850f7b4ea28a692380858048`. **43 of 43 rows killed by their named case, 0 restore failures**; baselines: part B1022 48 passed (14.2 s), part B1025 57 passed (6.2 s); each row's named case is among the failing titles of its full log (checked by script). An earlier campaign on M2's export (39 rows: the four U rows did not exist yet) also killed every row.
+
+| Row | File | Named case | Result of its command | Other cases that also failed |
+|---|---|---|---|---|
+| V-R1 | voiceActivity.ts | H1 | 5 failed, 52 passed | 4 |
+| V-R2 | voiceActivity.ts | H1 | 5 failed, 52 passed | 4 |
+| V-R3 | voiceActivity.ts | H4 | 1 failed, 56 passed | 0 |
+| C-R1 | conversationController.ts | T3 | 3 failed, 54 passed | 2 |
+| C-R2 | conversationController.ts | T1 | 5 failed, 52 passed | 4 |
+| C-R3 | conversationController.ts | T5 | 1 failed, 56 passed | 0 |
+| C-R4 | conversationController.ts | T1 | 8 failed, 49 passed | 7 |
+| C-R5 | conversationController.ts | T6 | 1 failed, 56 passed | 0 |
+| C-R6 | conversationController.ts | T7 | 2 failed, 55 passed | 1 |
+| C-R7 | conversationController.ts | T2 | 8 failed, 49 passed | 7 |
+| C-R8 | conversationController.ts | T5 | 1 failed, 56 passed | 0 |
+| P-R1 | ProfileChatTab.tsx | R-UI1 | 1 failed, 56 passed | 0 |
+| P-R2 | ProfileChatTab.tsx | R-UI1 | 1 failed, 56 passed | 0 |
+| P-R3 | ProfileChatTab.tsx | R-UI2 | 1 failed, 56 passed | 0 |
+| P-R4 | ProfileChatTab.tsx | R-UI3 | 1 failed, 56 passed | 0 |
+| P-R5 | ProfileChatTab.tsx | R-UI4 | 1 failed, 56 passed | 0 |
+| D-R1 | voiceActivity.ts | D1 | 14 failed, 34 passed | 13 |
+| D-R2 | voiceActivity.ts | D5 | 2 failed, 46 passed | 1 |
+| D-R3 | voiceActivity.ts | D6 | 2 failed, 46 passed | 1 |
+| D-R4 | voiceActivity.ts | D8 | 3 failed, 45 passed | 2 |
+| D-R5 | voiceActivity.ts | D9 | 1 failed, 47 passed | 0 |
+| D-R6 | voiceActivity.ts | D12 | 2 failed, 46 passed | 1 |
+| D-R7 | voiceActivity.ts | D13 | 1 failed, 47 passed | 0 |
+| D-R8 | voiceActivity.ts | D3 | 5 failed, 43 passed | 4 |
+| D-R9 | voiceActivity.ts | D7 | 6 failed, 42 passed | 5 |
+| D-R10 | voiceActivity.ts | D10 | 1 failed, 47 passed | 0 |
+| D-R11 | voiceActivity.ts | D4 | 8 failed, 40 passed | 7 |
+| D-R12 | voiceActivity.ts | D8b | 1 failed, 47 passed | 0 |
+| D-R13 | voiceActivity.ts | D4 | 6 failed, 42 passed | 5 |
+| D-R14 | voiceActivity.ts | D18 | 1 failed, 47 passed | 0 |
+| D-R15 | voiceActivity.ts | D15 | 1 failed, 47 passed | 0 |
+| D-R16 | voiceActivity.ts | D16 | 1 failed, 47 passed | 0 |
+| D-R17 | voiceActivity.ts | D19 | 2 failed, 46 passed | 1 |
+| D-R18 | voiceActivity.ts | D20 | 1 failed, 47 passed | 0 |
+| D-R19 | voiceActivity.ts | D21 | 1 failed, 47 passed | 0 |
+| D-R20 | voiceActivity.ts | D22 | 1 failed, 47 passed | 0 |
+| D-R21 | voiceActivity.ts | D23 | 1 failed, 47 passed | 0 |
+| K-R1 | speechMicDevice.ts | K1 | 6 failed, 42 passed | 3 |
+| K-R2 | speechMicDevice.ts | K3 | 2 failed, 46 passed | 1 |
+| U-R1 | ProfileChatTab.tsx | S1 | 4 failed, 44 passed | 3 |
+| U-R2 | BridgeEnvironment.tsx | B2 | 2 failed, 46 passed | 1 |
+| U-R3 | BridgeEnvironment.tsx | B3 | 2 failed, 46 passed | 1 |
+| U-R4 | BridgeEnvironment.tsx | B4 | 2 failed, 46 passed | 1 |
+
+**Browser results.** Chromium 148.0.7778.96. The `bf1027` spec in the work tree: 4 passed (C1 to C4). The Playwright lab (a real `node_modules`, a proxy-less config, synced from an export and compared by file count and SHA1): `ad1202-bridge-shell` and `ad1202-bridge-stations` on `c4df75b08`: **40 of 40 passed** (four viewports; including "Environment: switches, range and select are named and operable" and "no field in the open Bridge is unnamed or placeholder-only", which count the Environment station's new select and button). `meeting-avatars` (a lab variant that differs only in its two port literals) on the base `3b26f9dee`: 6 passed and 2 failed; on `c4df75b08`: the same 6 passed and the same 2 failed (`bounds telemetry and recovers asset errors` at 1440px and 430px, `bf301-progress` expected `Loading STT model: 25%`, received `Loading STT model Xenova/whisper-tiny.en…`); the lab's own premise check read `speechMicDevice.ts` absent for the base and present for the candidate. The same two failures were already seen on `origin/main` `20678b2ef` (F232).
+
+**Counts.** On the code commit `c4df75b08` (before the merge of main): `tsc -b` exit 0; M1's command 103 files and 1230 tests (101 and 1202 at M1: the D and S files joined its filters, 24 + 4 tests); M2's command 28 files and 374 tests (369 before A1: 367 passed and 2 failed by the two pins); M3's command 105 files and 1332 tests (baseline 103 and 1322). After the merge of main (`063e683cc`), on the merged `ui/` (the other lane's gate loaded the host: M1's and M3's first attempts hit the 300 s wall limit and ran again with the 900 s allowance): `tsc -b` exit 0; M1's command 103 files and 1230 tests; M2's 28 files and 374; M3's 105 files and 1332; and `src/audio` with `voiceModulation.test.ts` (it holds BF-1083's `voice.perEmotion` tests, and three batch files import `voice.ts`) 52 files and 728 tests. Every count equals the one before the merge.
+
+**Findings the Builders recorded and the review kept open** (not repaired here): (a) seven React `act` warnings in two existing files (`BridgeEnvironment.test.tsx` 5, `BridgeEnvironmentFeed.ad1202.test.tsx` 2): the contract's mount effect resolves its list read after a synchronous render; the suite already prints hundreds of such warnings; (b) the Bridge field's first state is an empty list with names allowed, so a saved, connected device reads "(not connected)" until the first read resolves; (c) an automatic reopen publishes `opening` twice (once in `_reopenNow`, once in `_startup`), which is harmless; (d) at the limit with a working stream `_reopenNow` clears the two follow flags before `_allowAutoReopen` refuses, which changes no behaviour; (e) the first Playwright run in the work tree rewrote Vite's dependency cache inside the shared `node_modules` junction target (gitignored, regenerated).
+
+**The Builders' readings where the contract was silent.** M2: D8 means the first open plus three automatic reopens, so four `getUserMedia` calls, the fourth change refused and a change after the window tried; D7 is one `it` over the five cases with each assertion's message naming its error; D6, D9, D13, D16 and D18 carry the extra assertions section 4 now lists; the K file's `afterEach` runs the three resets although it starts no loop. A1: the holds are fake extensions (`holdNextListRead` wraps `mockImplementationOnce`, `holdNextOpen` is a gate awaited after the track and stream exist, `holdNextSession` holds `createVadSession`); D19 asserts the joined log (`gum1,start,end,gum2`) before the count; D23 uses an ended track for the null-session reopen and calls `stopVoiceActivity()` between the first start and the working one; K4's `no reason given` row was already in the K file. M3: `Button` was imported into `BridgeEnvironment.tsx` (it was not), the `speechMicDevice` block goes after the `audio/voice` import and `useSyncExternalStore` is appended to the React import; `ProfileChatTab.bf1022.test.tsx` uses real timers (the bf301 render helper uses `findBy*`), `BridgeEnvironment.mic.bf1022.test.tsx` uses fake timers; the fake `mediaDevices` is installed with `Object.defineProperty(window.navigator, ...)`; B2 and B4 install a spy through `setSpeechMicReopenHandler` and rely on `stopVoiceActivity()` to clear it; the 10 named cases carry extra assertions (S1 the mic menu hides the region, S2 the model error returns when the mic recovers, S3 loops over open, opening, refused and off, B1 a `devicechange` adds a device and the listener is removed on unmount, B3 the device returns, B5 holds the open so the pending button is visible, B6 names appear once allowed and a saved label shows without the suffix while names are hidden).
