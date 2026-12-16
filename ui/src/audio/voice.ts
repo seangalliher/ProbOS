@@ -668,11 +668,11 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
   // the browser fallback synchronously.
   if (typeof (globalThis as any).fetch !== 'function') {
     _ttsStatus = { enabled: false, backend: 'browser', sentence_pipelining_enabled: false };
-    _speakBrowserFallback(text, profile, agent_id, utterance_id);
+    _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id);
     return true;
   }
   if (_ttsStatus !== null && (!_ttsStatus.enabled || _ttsStatus.backend === 'browser')) {
-    _speakBrowserFallback(text, profile, agent_id, utterance_id);
+    _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id);
     return true;
   }
 
@@ -695,7 +695,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
         } while (clearance === 'wait');
         if (clearance === 'lost') { _fireDropped(entry, CANCELLED_BEFORE_AUDIO); return; }
       }
-      _speakBrowserFallback(text, profile, agent_id, utterance_id);
+      _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id);
       return;
     }
     // AD-1071: sentence-chunked pipelining (DEFAULT-OFF). When enabled AND the
@@ -723,7 +723,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
             (sentence) => _prepareServerSpeech(sentence, profile, emotion, agent_id),
             // The play promise is returned as it is for every sentence: wrapping it would add a microtask at the boundary.
             (prepared, sentence, index) => _playPreparedSpeech(
-              prepared, sentence, profile, agent_id, utterance_id, index === last, index === 0,
+              prepared, sentence, profile, agent_id, emotion, utterance_id, index === last, index === 0,
               index === 0 ? () => { gateCancelled = true; } : undefined,
             ) as unknown as Promise<void>,
             () => _activeUtteranceId === utterance_id,
@@ -780,7 +780,7 @@ async function _synthesizeAndPlay(
 ): Promise<boolean> {
   const prepared = await _prepareServerSpeech(text, profile, emotion, agent_id);
   if (_activeUtteranceId !== utterance_id) { _discardPreparedSpeech(prepared); return false; }
-  return await _playPreparedSpeech(prepared, text, profile, agent_id, utterance_id, undefined, true);
+  return await _playPreparedSpeech(prepared, text, profile, agent_id, emotion, utterance_id, undefined, true);
 }
 
 /** BF-918: the network half. POST the text and make (but do not play) its <audio>.
@@ -882,6 +882,7 @@ async function _playPreparedSpeech(
   text: string,
   profile: VoiceProfile | undefined,
   agent_id: string | undefined,
+  emotion: string | undefined,
   utterance_id: number,
   last?: boolean,
   first = false,
@@ -903,7 +904,7 @@ async function _playPreparedSpeech(
   }
   if (prepared === null) {
     _sentenceEndedAt = null; // a browser-spoken sentence is not a gap between two server ones
-    _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+    _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id, last);
     return true;
   }
   const { audio, visemes, deferredVisemes } = prepared;
@@ -913,7 +914,11 @@ async function _playPreparedSpeech(
     const synth = new SpeechSynthesisUtterance(text);
     _activeAudio = audio;
     const effective = _resolveEffectiveProfile(profile, agent_id);
-    audio.volume = Math.max(0, Math.min(1, effective.volume ?? 0.8));
+    // #1910 E: the intent's volume reaches server audio here. Its rate does not: the server voice
+    // owns the speed of what it synthesized (Kokoro applies the rule's rate, Piper its AD-738e-1
+    // length scale), and applying it again would double it. playbackRate stays the profile's.
+    const voiced = emotion ? _resolveEffectiveProfile(profile, agent_id, emotion) : effective;
+    audio.volume = Math.max(0, Math.min(1, voiced.volume ?? 0.8));
     audio.playbackRate = _playbackRate(effective.rate);
     try { (audio as any).preservesPitch = false; } catch { /* not supported */ }
     return await new Promise<boolean>((resolve) => {
@@ -1078,7 +1083,7 @@ async function _playPreparedSpeech(
           gateOwned = true;
           afterGate(
             () => {
-              _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+              _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id, last);
               _finish(false);
             },
             () => {
@@ -1088,7 +1093,7 @@ async function _playPreparedSpeech(
           );
           return;
         }
-        _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+        _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id, last);
         _finish(false);
       };
       startPlay();
@@ -1096,7 +1101,7 @@ async function _playPreparedSpeech(
     });
   } catch {
     _invalidateTtsStatus();
-    _speakBrowserFallback(text, profile, agent_id, utterance_id, last);
+    _speakBrowserFallback(text, profile, agent_id, emotion, utterance_id, last);
     return true;
   }
 }
@@ -1111,10 +1116,13 @@ function _discardPreparedSpeech(prepared: PreparedSpeech | null): void {
 }
 
 /** AD-738: factor out per-agent modulation resolution so both server and
- *  fallback paths apply AD-735 volume + AD-737 emotion modulation. */
+ *  fallback paths apply AD-735 volume + AD-737 emotion modulation. #1910 A: `intent`
+ *  is the reply's intent name (the queue entry's `emotion`); each caller decides which
+ *  of the modulated values its path applies. */
 function _resolveEffectiveProfile(
   profile: VoiceProfile | undefined,
   agent_id: string | undefined,
+  intent?: string,
 ): VoiceProfile {
   let effective: VoiceProfile = profile ?? {};
   if (agent_id) {
@@ -1132,6 +1140,7 @@ function _resolveEffectiveProfile(
           volume: profile?.volume ?? 0.8,
         },
         signals,
+        intent,
       );
     } catch {
       /* fall through with unmodulated profile */
@@ -1143,8 +1152,9 @@ function _resolveEffectiveProfile(
 /** AD-738: fallback path — the pre-AD-738 SpeechSynthesisUtterance flow. */
 function _speakBrowserFallback(
   text: string,
-  profile?: VoiceProfile,
-  agent_id?: string,
+  profile: VoiceProfile | undefined,
+  agent_id: string | undefined,
+  emotion: string | undefined,
   utterance_id?: number,
   last?: boolean,
 ): void {
@@ -1177,7 +1187,8 @@ function _speakBrowserFallback(
     return;
   }
   const utterance = new SpeechSynthesisUtterance(text);
-  const effective = _resolveEffectiveProfile(profile, agent_id);
+  // #1910 A: the browser speaks the reply's whole intent rule (rate, pitch and volume).
+  const effective = _resolveEffectiveProfile(profile, agent_id, emotion);
   utterance.rate = effective.rate ?? 0.95;
   utterance.pitch = effective.pitch ?? 0.9;
   utterance.volume = effective.volume ?? 0.8;

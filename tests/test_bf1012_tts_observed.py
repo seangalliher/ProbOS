@@ -579,6 +579,12 @@ def test_the_real_runtime_allocates_the_observation_slot_the_route_writes(tmp_pa
     assert runtime.tts_observations["a"].requests_ok == 1
 
 
+def test_the_route_module_binds_the_synthesis_recorder_at_load() -> None:
+    # #1910 I: the router binds record_tts_synthesis at import, beside its other audio.tts import.
+    from probos.audio.tts import delivery
+    assert avatars_router_mod.record_tts_synthesis is delivery.record_tts_synthesis
+
+
 # ── the cross-seam, through the route ────────────────────────────────────
 
 

@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from probos.audio.tts.delivery import record_tts_synthesis
 from probos.audio.tts.piper_backend import resolve_voices_dir
 from probos.routers.deps import get_runtime
 
@@ -339,7 +340,6 @@ async def _synthesize_tts_impl(req: Request, runtime: Any) -> dict[str, Any]:
     synthesized = time.perf_counter()
     if speaker_id is not None:
         # BF-1012 (#1899): what was synthesized for this speaker, for the next-turn note.
-        from probos.audio.tts.delivery import record_tts_synthesis
         record_tts_synthesis(
             runtime, speaker_id, backend=backend.name, emotion=emotion,
             speed=result.speed if result is not None else None, ok=result is not None,
