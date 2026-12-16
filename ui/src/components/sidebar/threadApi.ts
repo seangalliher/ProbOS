@@ -23,6 +23,7 @@
  */
 import type { AD791aChatThreadView } from '../../store/useStore';
 import { callLiveChannel } from '../../store/callLiveChannel';
+import { callLiveMark, fenceCallLive, recordCallLive } from '../../store/callLiveFence';
 import type {
   CrewSessionDetailProjection,
   CrewSessionState,
@@ -98,6 +99,7 @@ export async function fetchNotificationContext(
   if (typeof notificationId !== 'string' || !/^[0-9a-f]{64}$/.test(notificationId)) {
     return { kind: 'error', status: 422 };
   }
+  const mark = callLiveMark();
   try {
     const token = new URLSearchParams(window.location.search).get('token');
     const response = await fetch(`/api/notifications/${encodeURIComponent(notificationId)}/context`, {
@@ -107,7 +109,7 @@ export async function fetchNotificationContext(
     if (!response.ok || response.redirected) return { kind: 'error', status: response.status };
     const context: unknown = await response.json();
     return isNotificationContext(context, notificationId)
-      ? { kind: 'success', context }
+      ? { kind: 'success', context: { ...context, thread: fenceCallLive(context.thread, mark) } }
       : { kind: 'error', status: response.status };
   } catch {
     return { kind: 'error', status: null };
@@ -117,11 +119,12 @@ export async function fetchNotificationContext(
 export async function listThreads(opts: ListThreadsOptions = {}): Promise<AD791aChatThreadView[]> {
   const includeArchived = opts.includeArchived ?? false;
   const limit = opts.limit ?? 100;
+  const mark = callLiveMark();
   try {
     const res = await fetch(`/api/threads?include_archived=${includeArchived}&limit=${limit}`);
     if (!res.ok) return [];
     const data = (await res.json()) as { threads?: AD791aChatThreadView[] };
-    return Array.isArray(data?.threads) ? data.threads : [];
+    return Array.isArray(data?.threads) ? data.threads.map((thread) => fenceCallLive(thread, mark)) : [];
   } catch {
     return [];
   }
@@ -129,11 +132,12 @@ export async function listThreads(opts: ListThreadsOptions = {}): Promise<AD791a
 
 export async function searchThreads(query: string): Promise<AD791aChatThreadView[]> {
   if (!query.trim()) return [];
+  const mark = callLiveMark();
   try {
     const res = await fetch(`/api/threads/search?q=${encodeURIComponent(query)}`);
     if (!res.ok) return [];
     const data = (await res.json()) as { query?: string; results?: AD791aChatThreadView[] };
-    return Array.isArray(data?.results) ? data.results : [];
+    return Array.isArray(data?.results) ? data.results.map((thread) => fenceCallLive(thread, mark)) : [];
   } catch {
     return [];
   }
@@ -515,6 +519,7 @@ export interface CreateThreadBody {
 }
 
 export async function createThread(body: CreateThreadBody): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
   try {
     const res = await fetch('/api/threads', {
       method: 'POST',
@@ -525,7 +530,7 @@ export async function createThread(body: CreateThreadBody): Promise<AD791aChatTh
     // POST /api/threads returns thread.to_dict() DIRECTLY (verified
     // at routers/threads.py:117) — not wrapped under {thread: ...}.
     const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? data : null;
+    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
     return null;
   }
@@ -546,6 +551,16 @@ export interface PatchThreadBody {
 }
 
 export async function patchThread(
+  threadId: string,
+  body: PatchThreadBody,
+): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
+  const updated = await requestThreadPatch(threadId, body);
+  return updated === null ? null : fenceCallLive(updated, mark);
+}
+
+/** The PATCH itself, unfenced: `setMeetingActive` reads its own Start or End answer through it (BF-1027 R2). */
+async function requestThreadPatch(
   threadId: string,
   body: PatchThreadBody,
 ): Promise<AD791aChatThreadView | null> {
@@ -573,12 +588,13 @@ export async function getThread(
   threadId: string,
   signal?: AbortSignal,
 ): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
   try {
     const url = `/api/threads/${encodeURIComponent(threadId)}`;
     const res = signal === undefined ? await fetch(url) : await fetch(url, { signal });
     if (!res.ok) return null;
     const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? data : null;
+    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
     return null;
   }
@@ -596,6 +612,7 @@ export type ThreadPresence =
  * list is `found`; every other answer is `unavailable`. Never throws.
  */
 export async function readThreadPresence(threadId: string, signal?: AbortSignal): Promise<ThreadPresence> {
+  const mark = callLiveMark();
   try {
     const url = `/api/threads/${encodeURIComponent(threadId)}`;
     const res = signal === undefined ? await fetch(url) : await fetch(url, { signal });
@@ -603,7 +620,7 @@ export async function readThreadPresence(threadId: string, signal?: AbortSignal)
     if (res.status !== 200) return { kind: 'unavailable' };
     const data: unknown = await res.json();
     return isRecord(data) && data.id === threadId && isStringArray(data.participants)
-      ? { kind: 'found', thread: data as unknown as AD791aChatThreadView }
+      ? { kind: 'found', thread: fenceCallLive(data as unknown as AD791aChatThreadView, mark) }
       : { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
@@ -621,6 +638,7 @@ export async function getOrCreateAgentThread(
   agentId: string,
   signal?: AbortSignal,
 ): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
   try {
     const res = await fetch(`/api/agent/${encodeURIComponent(agentId)}/thread`, {
       method: 'POST',
@@ -629,7 +647,7 @@ export async function getOrCreateAgentThread(
     });
     if (!res.ok) return null;
     const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? data : null;
+    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
     return null;
   }
@@ -645,11 +663,17 @@ export async function setMeetingActive(
   threadId: string,
   active: boolean,
 ): Promise<AD791aChatThreadView | null> {
-  const updated = await patchThread(threadId, { meeting_active: active });
+  const updated = await requestThreadPatch(threadId, { meeting_active: active });
   // BF-1027 (#1961, review round 1): tell this browser's other tabs before the caller shows the change, so a tab
   // open before the call started joins the player election (and leaves it when the call ends). The server's
   // answer is sent, not the request. Every Start and End control comes through here.
-  if (updated) callLiveChannel().publish({ threadId, live: Boolean(updated.metadata?.meeting_active) });
+  if (updated) {
+    const live = Boolean(updated.metadata?.meeting_active);
+    // BF-1027 (review round 2): this tab's own answer is the newest it knows, so a thread read that left before it
+    // cannot put the older flag back. The answer itself is not fenced: it is the server's word on this press.
+    recordCallLive(threadId, live);
+    callLiveChannel().publish({ threadId, live });
+  }
   return updated;
 }
 
@@ -673,6 +697,7 @@ export async function addParticipant(
   threadId: string,
   agentId: string,
 ): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
   try {
     const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}/participants`, {
       method: 'POST',
@@ -681,7 +706,7 @@ export async function addParticipant(
     });
     if (!res.ok) return null;
     const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? data : null;
+    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
     return null;
   }
@@ -695,6 +720,7 @@ export async function removeParticipant(
   threadId: string,
   agentId: string,
 ): Promise<AD791aChatThreadView | null> {
+  const mark = callLiveMark();
   try {
     const res = await fetch(
       `/api/threads/${encodeURIComponent(threadId)}/participants/${encodeURIComponent(agentId)}`,
@@ -702,7 +728,7 @@ export async function removeParticipant(
     );
     if (!res.ok) return null;
     const data = (await res.json()) as AD791aChatThreadView;
-    return data && typeof data.id === 'string' ? data : null;
+    return data && typeof data.id === 'string' ? fenceCallLive(data, mark) : null;
   } catch {
     return null;
   }
