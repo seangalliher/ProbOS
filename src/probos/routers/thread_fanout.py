@@ -420,10 +420,11 @@ async def _maybe_force_describe_frame(runtime: Any) -> None:
     deadline, for any refresh already running on this loop when it
     dispatches, so that refresh is in working memory before the prompts are
     composed and that race cannot give the prompts and the episodes
-    different frames (review round 2, R2-F1). Two residuals stay (design B,
-    #1670): an observation that starts landing after dispatch can still
-    reach the episode's late ``latest()`` read, and a refresh, or its
-    storage write, that overruns the deadline is not waited for past it.
+    different frames (review round 2, R2-F1). One residual stays: a
+    refresh, or its storage write, that overruns the deadline is not
+    waited for past it. An observation that lands after dispatch no
+    longer reaches the episode: the episode binds the frame read as the
+    prompt was composed (BF-1085, #1876 B).
     Both waits share ``_GROUP_DESCRIBE_DEADLINE_S``; the round's own describe gets
     only the time left and is skipped when none is left.
     """
@@ -520,6 +521,20 @@ def _render_agent_scene_block(runtime: Any, agent_id: str) -> str:
     except Exception:
         logger.debug("AD-978: scene render failed for %s", agent_id, exc_info=True)
         return ""
+
+
+def _dispatch_frame(agent_id: str) -> Any:
+    """BF-1085 (#1876 B): ``agent_id``'s latest vision observation as its prompt is composed (AD-987's binding).
+
+    Tier 2: a failed read binds nothing and logs at debug; the episode is still written.
+    """
+    try:
+        from probos.perception.consumer import get_or_create_working_memory
+
+        return get_or_create_working_memory(agent_id).latest()
+    except Exception:
+        logger.debug("AD-987: visual binding skipped for %s", agent_id, exc_info=True)
+        return None
 
 
 async def _fan_one_round(
@@ -676,6 +691,12 @@ async def _fan_one_round(
                 type(exc).__name__,
             )
 
+    # BF-1085 (#1876 B): read once, before dispatch; the episode loop below uses the same value.
+    _bind_visual = bool(getattr(getattr(getattr(runtime, "config", None), "memory", None), "episode_visual_binding_enabled", False))
+    # An agent listed twice in one round (a duplicate roster, not deduplicated upstream) is dispatched twice; both
+    # replies bind its last snapshot.
+    dispatch_frames: dict[str, Any] = {}  # agent_id -> the observation read as its prompt was composed
+
     async def _send_one_impl(
         reply_index: int,
         agent_id: str,
@@ -743,6 +764,8 @@ async def _fan_one_round(
         _scene_block = _render_agent_scene_block(runtime, agent_id)
         if _scene_block:
             params["text"] = f"{_scene_block}\n\n{trigger_body}"
+        if _bind_visual:
+            dispatch_frames[agent_id] = _dispatch_frame(agent_id)  # BF-1085: after BF-617's shared append
         # AD-967: present-participant roster so the dispatched agent knows WHO is
         # in the room (the cognitive_agent group hook renders it). Fixes agents
         # addressing a peer who was never invited (the Sentinel/Vance bug). Rides
@@ -1097,7 +1120,6 @@ async def _fan_one_round(
         _mem_cfg = getattr(getattr(runtime, "config", None), "memory", None)
         _enrich = bool(getattr(_mem_cfg, "group_episode_enrichment_enabled", False))
         _refl_cap = int(getattr(_mem_cfg, "group_reflection_max_chars", 600)) if _enrich else 240
-        _bind_visual = bool(getattr(_mem_cfg, "episode_visual_binding_enabled", False))
         # AD-986a: the trigger is the Captain turn (round 0) or the prior round's
         # joined agent messages (cascade rounds, which already carry per-line
         # "callsign: text" labels). When enrichment is on, label the round-0 Captain
@@ -1113,27 +1135,19 @@ async def _fan_one_round(
             if not reply["agent_id"] or reply["text"] in _sentinels:
                 continue
             try:
-                # AD-987: bind the frame the replying agent saw at capture so the
-                # conversational episode and its visual co-occurrence become ONE
-                # memory. The ref is a content-addressable AttachmentStore SHA, so it
-                # survives the VisionWorkingMemory ring's TTL reap. Tier-2: a binding
-                # failure must never block the episode write.
+                # AD-987: bind the latest observation in the replying agent's ring, read as its prompt was composed
+                # (BF-1085: ``dispatch_frames``), not whatever landed during the reply. That observation may be stale
+                # (the prompt then shows the no-data sentinel), or perception may be off (no scene rendered);
+                # the binding is unchanged from AD-987 in both cases. The ref is a content-addressable AttachmentStore
+                # SHA, so it survives the VisionWorkingMemory ring's TTL reap. Tier-2: a failed dispatch read binds
+                # nothing and never blocks the episode write.
                 _visual_ref = ""
                 _visual_desc = ""
                 if _bind_visual:
-                    try:
-                        from probos.perception.consumer import (
-                            get_or_create_working_memory,
-                        )
-                        _obs = get_or_create_working_memory(reply["agent_id"]).latest()
-                        if _obs is not None and getattr(_obs, "attachment_ref", ""):
-                            _visual_ref = _obs.attachment_ref
-                            _visual_desc = getattr(_obs, "description", "") or ""
-                    except Exception:
-                        logger.debug(
-                            "AD-987: visual binding skipped for %s",
-                            reply["callsign"] or reply["agent_id"], exc_info=True,
-                        )
+                    _obs = dispatch_frames.get(reply["agent_id"])
+                    if _obs is not None and getattr(_obs, "attachment_ref", ""):
+                        _visual_ref = _obs.attachment_ref
+                        _visual_desc = getattr(_obs, "description", "") or ""
                 # AD-933a: ALWAYS construct the group-anchored Episode directly.
                 # NOT dream_adapter.build_episode — that helper derives
                 # outcomes/agent_ids/dag_summary from an ``execution_result["dag"]``

@@ -333,6 +333,12 @@ class PeerPerceptionProfile:
         )
 
 
+#: AD-746 Layer 2: every visual source an agent can be bound to. BF-1085 (#1876 E2): the vision consumer cannot tell
+#: which of these a forced describe's frame came from, so an agent with a concrete binding receives that frame only
+#: when its binding covers all of them.
+PERCEPTION_SOURCES: frozenset[str] = frozenset({"camera", "screen"})
+
+
 @dataclass
 class PerceptionProfile:
     """AD-733c-5 + AD-742c + AD-746: per-agent perception bindings.
@@ -371,8 +377,7 @@ class PerceptionProfile:
         # Tier-2: invalid entries are dropped silently with a logger
         # warning — operator profile JSON might be hand-edited and
         # tolerant parsing matches the rest of the dataclass.
-        _valid = {"camera", "screen"}
-        cleaned = [s for s in self.bound_sources if s in _valid]
+        cleaned = [s for s in self.bound_sources if s in PERCEPTION_SOURCES]
         # De-duplicate while preserving order.
         seen: set[str] = set()
         deduped: list[str] = []

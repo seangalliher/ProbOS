@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from types import SimpleNamespace
 
 from probos.cognitive.episodic import EpisodicMemory
-from probos.config import MemoryConfig
+from probos.config import MemoryConfig, PerceptionConfig
 from probos.mesh.intent import IntentBus
 from probos.mesh.signal import SignalManager
 from probos.perception.consumer import (
@@ -24,6 +25,7 @@ from probos.perception.consumer import (
     reset_working_memories_for_tests,
 )
 from probos.perception.working_memory import VisionObservation
+from probos.routers import thread_fanout
 from probos.routers.thread_fanout import group_chat_fanout
 from probos.threads import ChatThreadStore
 from probos.types import AnchorFrame, Episode, IntentMessage, IntentResult
@@ -85,9 +87,13 @@ def _long_reply_handler(agent_id: str):
     return _h
 
 
-def _build(tmp_path, *, mem_cfg=None):
+def _build(tmp_path, *, mem_cfg=None, handler_for=None, perception=None):
     """One-agent group room with a real store/bus + recording EM. ``mem_cfg`` is
-    attached as ``runtime.config.memory`` (None -> no config -> features off)."""
+    attached as ``runtime.config.memory`` (when both mem_cfg and perception are None, no config object is created and the
+    features are off).
+    BF-1085: ``handler_for`` is a callable ``agent_id -> handler`` for the bus
+    subscriptions (default ``_long_reply_handler``); ``perception`` is a
+    ``PerceptionConfig`` attached as ``runtime.config.perception`` beside ``memory``."""
     reset_working_memories_for_tests()
     store = ChatThreadStore(tmp_path / "threads.db", clock=_seq_clock())
     bus = IntentBus(SignalManager(reap_interval=1.0))
@@ -101,10 +107,15 @@ def _build(tmp_path, *, mem_cfg=None):
         callsign_registry=_FakeCallsigns({"scout": "Scout", "counselor": "Troi"}),
         project_store=None,
         episodic_memory=em,
-        config=SimpleNamespace(memory=mem_cfg) if mem_cfg is not None else None,
+        config=(
+            SimpleNamespace(memory=mem_cfg, perception=perception)
+            if mem_cfg is not None or perception is not None
+            else None
+        ),
     )
-    bus.subscribe(SCOUT, _long_reply_handler(SCOUT), intent_names=["direct_message"])
-    bus.subscribe("counselor1", _long_reply_handler("counselor1"), intent_names=["direct_message"])
+    _handler = handler_for or _long_reply_handler
+    bus.subscribe(SCOUT, _handler(SCOUT), intent_names=["direct_message"])
+    bus.subscribe("counselor1", _handler("counselor1"), intent_names=["direct_message"])
     return store, runtime, em
 
 
@@ -284,3 +295,164 @@ def test_anchorframe_back_compat_missing_visual_keys():
     restored = AnchorFrame(**legacy)
     assert restored.visual_attachment_ref == ""
     assert restored.visual_description == ""
+
+
+# ---------------------------------------------------------------------------
+# BF-1085 (#1876 B): the episode binds the observation read as the prompt was composed
+# ---------------------------------------------------------------------------
+
+
+async def test_bf1085_an_observation_that_lands_during_the_reply_is_not_bound_to_the_episode(tmp_path):
+    # A frame appended to SCOUT's ring while its reply is composed (the consumer's own append, ``consumer.py``
+    # ``wm.append(obs)``) is not the observation read as its prompt was composed: the episode binds the one read at dispatch.
+    def _handler_for(agent_id: str):
+        if agent_id != SCOUT:
+            return _long_reply_handler(agent_id)
+
+        async def _h(intent: IntentMessage) -> IntentResult:
+            get_or_create_working_memory(SCOUT).append(
+                VisionObservation(
+                    timestamp=124.0, attachment_ref="sha-late",
+                    description="a late frame", novelty_score=0.9,
+                )
+            )
+            return IntentResult(
+                intent_id=intent.id, agent_id=agent_id, success=True, result=_LONG_REPLY,
+            )
+
+        return _h
+
+    store, runtime, em = _build(
+        tmp_path,
+        mem_cfg=_enrich_cfg(episode_visual_binding_enabled=True),
+        handler_for=_handler_for,
+    )
+    try:
+        get_or_create_working_memory(SCOUT).append(
+            VisionObservation(
+                timestamp=123.0, attachment_ref="sha-plaid",
+                description="a plaid shirt and glasses", novelty_score=0.9,
+            )
+        )
+        t = store.create_thread(title="room", participants=[SCOUT, "counselor1"])
+        cap = store.append_message(t.id, author_id="captain", role="captain", body="what do you see")
+        await group_chat_fanout(runtime, t.id, captain_body="what do you see", captain_msg=cap)
+
+        # Premise: the late frame did land in the ring, so it was there for the episode loop to take.
+        assert get_or_create_working_memory(SCOUT).latest().attachment_ref == "sha-late"
+        ep = _scout_episode(em)
+        assert ep.anchors.visual_attachment_ref == "sha-plaid"
+        assert ep.anchors.visual_description == "a plaid shirt and glasses"
+    finally:
+        reset_working_memories_for_tests()
+
+
+class _SharedFrameConsumer:
+    """BF-1085: the vision consumer as a group round sees it: the room's one shared frame (BF-617) and a describe
+    that does nothing."""
+
+    def __init__(self, shared: VisionObservation) -> None:
+        self._shared = shared
+
+    def latest_shared_observation(self) -> VisionObservation:
+        return self._shared
+
+    async def force_describe_current_frame(self, timeout_s: float) -> None:
+        return None
+
+
+async def test_bf1085_the_dispatch_frame_includes_the_shared_observation_the_prompt_rendered(tmp_path):
+    # The scene block shares the consumer's newer frame into SCOUT's ring (BF-617) before it renders the prompt:
+    # the episode binds that frame, not the older one the ring held before the render.
+    prompts: list[str] = []
+
+    def _handler_for(agent_id: str):
+        async def _h(intent: IntentMessage) -> IntentResult:
+            if agent_id == SCOUT:
+                prompts.append(intent.params["text"])
+            return IntentResult(
+                intent_id=intent.id, agent_id=agent_id, success=True, result=_LONG_REPLY,
+            )
+
+        return _h
+
+    store, runtime, em = _build(
+        tmp_path,
+        mem_cfg=_enrich_cfg(episode_visual_binding_enabled=True),
+        handler_for=_handler_for,
+        perception=PerceptionConfig(enabled=True),
+    )
+    try:
+        now = time.time()
+        runtime.vision_consumer = _SharedFrameConsumer(
+            VisionObservation(
+                timestamp=now, attachment_ref="sha-shared",
+                description="a red mug on the desk", novelty_score=0.9,
+            )
+        )
+        get_or_create_working_memory(SCOUT).append(
+            VisionObservation(
+                timestamp=now - 30.0, attachment_ref="sha-own",
+                description="an empty chair by the window", novelty_score=0.5,
+            )
+        )
+        t = store.create_thread(title="room", participants=[SCOUT, "counselor1"])
+        cap = store.append_message(t.id, author_id="captain", role="captain", body="what do you see")
+        await group_chat_fanout(runtime, t.id, captain_body="what do you see", captain_msg=cap)
+
+        # Premise: the prompt carried the shared frame's scene, not the older own frame.
+        assert len(prompts) == 1
+        assert "a red mug on the desk" in prompts[0]
+        assert "an empty chair by the window" not in prompts[0]
+        ep = _scout_episode(em)
+        assert ep.anchors.visual_attachment_ref == "sha-shared"
+        assert ep.anchors.visual_description == "a red mug on the desk"
+    finally:
+        reset_working_memories_for_tests()
+
+
+async def test_bf1085_with_binding_off_no_frame_is_read_at_dispatch(tmp_path, monkeypatch):
+    calls: list[str] = []
+
+    def _spy(agent_id: str):
+        calls.append(agent_id)
+        return None
+
+    monkeypatch.setattr(thread_fanout, "_dispatch_frame", _spy)
+    store, runtime, em = _build(tmp_path, mem_cfg=_enrich_cfg(episode_visual_binding_enabled=False))
+    try:
+        # A frame is present, but binding is OFF: nothing reads it at dispatch and the episode binds nothing.
+        get_or_create_working_memory(SCOUT).append(
+            VisionObservation(timestamp=1.0, attachment_ref="sha-x", description="d", novelty_score=0.5)
+        )
+        t = store.create_thread(title="room", participants=[SCOUT, "counselor1"])
+        cap = store.append_message(t.id, author_id="captain", role="captain", body="hi")
+        await group_chat_fanout(runtime, t.id, captain_body="hi", captain_msg=cap)
+
+        assert em.stored, "premise: the round wrote its episodes"
+        assert calls == []
+        assert _scout_episode(em).anchors.visual_attachment_ref == ""
+    finally:
+        reset_working_memories_for_tests()
+
+
+async def test_bf1085_a_failed_dispatch_read_still_writes_the_episode(tmp_path, monkeypatch):
+    # Tier 2: a ring that cannot be read at dispatch binds nothing; every reply still gets its episode.
+    reads: list[str] = []
+
+    def _unreadable(agent_id: str, **kwargs):
+        reads.append(agent_id)
+        raise RuntimeError("working memory unavailable")
+
+    store, runtime, em = _build(tmp_path, mem_cfg=_enrich_cfg(episode_visual_binding_enabled=True))
+    monkeypatch.setattr("probos.perception.consumer.get_or_create_working_memory", _unreadable)
+    try:
+        t = store.create_thread(title="room", participants=[SCOUT, "counselor1"])
+        cap = store.append_message(t.id, author_id="captain", role="captain", body="hello")
+        await group_chat_fanout(runtime, t.id, captain_body="hello", captain_msg=cap)
+
+        assert reads, "premise: the working-memory read was attempted"
+        assert sorted(e.agent_ids[0] for e in em.stored) == sorted([SCOUT, "counselor1"])
+        assert [e.anchors.visual_attachment_ref for e in em.stored] == ["", ""]
+    finally:
+        reset_working_memories_for_tests()

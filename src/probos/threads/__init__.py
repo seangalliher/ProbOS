@@ -36,9 +36,10 @@ import re
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 
 if TYPE_CHECKING:
     from probos.cognitive.chat_facilitator import ConvergenceEvidence
@@ -243,6 +244,21 @@ class ChatThreadTombstone:
         }
 
 
+@contextmanager
+def _closing_connection(connect: Callable[[], sqlite3.Connection]) -> Iterator[sqlite3.Connection]:
+    """BF-1085 (#1876 T): one connection per scope: the old block's commit-or-rollback, then the handle is released.
+
+    ``with sqlite3.connect(...)`` commits or rolls back and never releases the handle; the connection then waits for the
+    cyclic collector, and on Windows the open handle keeps ``chat_threads.db`` from being renamed or removed (BF-849).
+    """
+    conn = connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 class ChatThreadStore:
     """SQLite-backed thread + message store.
 
@@ -262,7 +278,7 @@ class ChatThreadStore:
         self._clock = clock
         self._id_factory = id_factory
         self._message_committed_callback: Callable[[ChatThreadMessage], None] | None = None
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.executescript(_SCHEMA)
             # AD-791a: idempotent additive-column migration. SQLite has no
             # ``ADD COLUMN IF NOT EXISTS``, so we PRAGMA-introspect first.
@@ -304,7 +320,7 @@ class ChatThreadStore:
         from probos.admission.taxonomy import EFFECT_STORE_WRITE
 
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=meta.get("created_by_agent"))  # AD-1346 M3e4d3 (D299): the thread's store-write check, in shadow, before the write; it blocks nothing
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "INSERT INTO chat_threads (id, title, participants, project_id, task_id, "
                 "pinned, archived, personality_override, workspace_root, "
@@ -340,7 +356,7 @@ class ChatThreadStore:
         )
 
     def get_thread(self, thread_id: str) -> ChatThread | None:
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             row = conn.execute(
                 "SELECT * FROM chat_threads WHERE id = ?", (thread_id,)
             ).fetchone()
@@ -365,7 +381,7 @@ class ChatThreadStore:
             clauses.append("task_id = ?")
             params.append(task_id)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 f"SELECT * FROM chat_threads {where} "
                 "ORDER BY pinned DESC, last_active_at DESC LIMIT ?",
@@ -402,7 +418,7 @@ class ChatThreadStore:
         if not sets:
             return self.get_thread(thread_id)
         params.append(thread_id)
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             cur = conn.execute(
                 f"UPDATE chat_threads SET {', '.join(sets)} WHERE id = ?", params
             )
@@ -422,7 +438,7 @@ class ChatThreadStore:
         ``/personality`` slash command which has already resolved the
         thread for the current turn).
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "UPDATE chat_threads SET personality_override = ? WHERE id = ?",
                 (override, thread_id),
@@ -439,7 +455,7 @@ class ChatThreadStore:
         column uses ``BEGIN IMMEDIATE`` for race safety, matching the
         AD-791a ``get_or_create_default_for_agent`` pattern.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 if lock:
@@ -486,7 +502,7 @@ class ChatThreadStore:
 
         Returns the updated thread, or ``None`` when the row is missing.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -551,7 +567,7 @@ class ChatThreadStore:
             parse_agent_mode_record,
         )
 
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -615,7 +631,7 @@ class ChatThreadStore:
         naming will be a no-op on the next call instead of bringing
         down the chat turn.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             row = conn.execute(
                 "SELECT metadata FROM chat_threads WHERE id = ?", (thread_id,)
             ).fetchone()
@@ -637,7 +653,7 @@ class ChatThreadStore:
         JSON ``participants`` column runs under ``BEGIN IMMEDIATE`` for race
         safety, matching the ``set_title(lock=True)`` pattern.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -684,7 +700,7 @@ class ChatThreadStore:
             )
         ):
             raise ValueError("crew_session_participants_invalid")
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -750,7 +766,7 @@ class ChatThreadStore:
             )
         ):
             raise ValueError("crew_session_task_link_invalid")
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -817,7 +833,7 @@ class ChatThreadStore:
             },
         }
         now = self._clock()
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 existing = conn.execute(
@@ -895,7 +911,7 @@ class ChatThreadStore:
             or _CREW_SESSION_SHA_RE.fullmatch(provision_id) is None
         ):
             raise ValueError("crew_session_thread_delete_invalid")
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -964,7 +980,7 @@ class ChatThreadStore:
         in case a pre-existing duplicate slipped in. ``BEGIN IMMEDIATE``
         read-modify-write per ``set_title(lock=True)``.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -1030,7 +1046,7 @@ class ChatThreadStore:
             # left alone).
             if len(thread.participants) != 1:
                 return None
-            with self._connect() as conn:
+            with _closing_connection(self._connect) as conn:
                 row = conn.execute(
                     "SELECT COUNT(*) AS n FROM chat_thread_messages "
                     "WHERE thread_id = ?",
@@ -1045,7 +1061,7 @@ class ChatThreadStore:
         return self.get_thread(thread_id)
 
     def delete_thread(self, thread_id: str) -> bool:
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "DELETE FROM chat_thread_messages WHERE thread_id = ?", (thread_id,)
             )
@@ -1068,7 +1084,7 @@ class ChatThreadStore:
         if thread is None:
             return False
         now = self._clock()
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             # Tombstone first (so a crash mid-purge never deletes without a trace).
             conn.execute(
                 "INSERT OR REPLACE INTO chat_thread_tombstones "
@@ -1103,7 +1119,7 @@ class ChatThreadStore:
         params: list = [cutoff_ts]
         if exclude_pinned:
             clauses.append("pinned = 0")
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 f"SELECT id FROM chat_threads WHERE {' AND '.join(clauses)} "
                 "ORDER BY last_active_at ASC LIMIT ?",
@@ -1128,7 +1144,7 @@ class ChatThreadStore:
         ids = {a for a in (agent_ids or ()) if a}
         if not ids:
             return []
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 "SELECT * FROM chat_thread_tombstones "
                 "ORDER BY purged_at DESC LIMIT ?",
@@ -1160,7 +1176,7 @@ class ChatThreadStore:
         explicit no-create semantics.
         """
         participants_json = json.dumps([agent_id])
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             row = conn.execute(
                 "SELECT * FROM chat_threads "
                 "WHERE participants = ? AND archived = 0 AND project_id IS NULL "
@@ -1182,7 +1198,7 @@ class ChatThreadStore:
         now = self._clock()
         metadata = {"is_default": True}
         meta_json = json.dumps(metadata)
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "INSERT INTO chat_threads "
                 "(id, title, participants, project_id, task_id, pinned, archived, "
@@ -1231,7 +1247,7 @@ class ChatThreadStore:
         than the bare ``find`` + ``create`` pair.
         """
         participants_json = json.dumps([agent_id])
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -1305,7 +1321,7 @@ class ChatThreadStore:
         forward compose). ``metadata.kind="system"`` tags the row without a
         schema migration.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -1496,7 +1512,7 @@ class ChatThreadStore:
 
         inserted = False
         check_at(self._admission, effect=EFFECT_STORE_WRITE, presented_id=author_id)  # AD-1346 M3e4d3 (D299): the message's store-write check, in shadow, before the transaction; it blocks nothing
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 thread = conn.execute(
@@ -1581,7 +1597,7 @@ class ChatThreadStore:
             clauses.append("created_at < ?")
             params.append(before)
         where = " AND ".join(clauses)
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             if newest:
                 # AD-1063: return the most-recent ``limit`` rows, sorted
                 # chronologically (ASC) for display. A bare ``ORDER BY
@@ -1620,7 +1636,7 @@ class ChatThreadStore:
         if not q:
             return []
         pat = f"%{q}%"
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 "SELECT * FROM chat_threads WHERE title LIKE ? COLLATE NOCASE "
                 "ORDER BY pinned DESC, last_active_at DESC LIMIT ?",
@@ -1632,7 +1648,7 @@ class ChatThreadStore:
         """Most-recently active non-archived threads, regardless of pin
         state. Used by the sidebar's "Recents" group below the pins.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 "SELECT * FROM chat_threads WHERE archived = 0 "
                 "ORDER BY last_active_at DESC LIMIT ?",
@@ -1655,7 +1671,7 @@ class ChatThreadStore:
         ids = {a for a in (agent_ids or ()) if a}
         if not ids:
             return []
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 "SELECT * FROM chat_threads WHERE archived = 0 "
                 "ORDER BY last_active_at DESC LIMIT ?",
@@ -1733,7 +1749,7 @@ class ProjectStore:
         # again is idempotent (CREATE TABLE IF NOT EXISTS) and means
         # ProjectStore is self-sufficient even if instantiated before
         # ChatThreadStore in tests.
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -1754,7 +1770,7 @@ class ProjectStore:
         project_id = self._id_factory()
         now = self._clock()
         pins = list(pinned_attachment_ids or [])
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "INSERT INTO projects (id, name, description, "
                 "pinned_attachment_ids, archived, created_at, "
@@ -1780,7 +1796,7 @@ class ProjectStore:
         )
 
     def get_project(self, project_id: str) -> Project | None:
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             row = conn.execute(
                 "SELECT * FROM projects WHERE id = ?", (project_id,)
             ).fetchone()
@@ -1794,7 +1810,7 @@ class ProjectStore:
         if not include_archived:
             clauses.append("archived = 0")
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             rows = conn.execute(
                 f"SELECT * FROM projects {where} "
                 "ORDER BY last_active_at DESC LIMIT ?",
@@ -1823,7 +1839,7 @@ class ProjectStore:
         if not sets:
             return self.get_project(project_id)
         params.append(project_id)
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             cur = conn.execute(
                 f"UPDATE projects SET {', '.join(sets)} WHERE id = ?", params
             )
@@ -1847,7 +1863,7 @@ class ProjectStore:
         store only touches the chat_threads + chat_thread_messages +
         projects tables.
         """
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 # Confirm the project exists first so we return a clean
@@ -1897,7 +1913,7 @@ class ProjectStore:
     def pin_attachment(
         self, project_id: str, attachment_id: str
     ) -> Project | None:
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -1927,7 +1943,7 @@ class ProjectStore:
     def unpin_attachment(
         self, project_id: str, attachment_id: str
     ) -> Project | None:
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
@@ -1964,7 +1980,7 @@ class ProjectStore:
         from the projects layer. Honest-degrade: missing row no-ops.
         """
         ts = now if now is not None else self._clock()
-        with self._connect() as conn:
+        with _closing_connection(self._connect) as conn:
             conn.execute(
                 "UPDATE projects SET last_active_at = ? WHERE id = ?",
                 (ts, project_id),
