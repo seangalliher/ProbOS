@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Any, AsyncIterator
 
+from probos.crew_profile import PERCEPTION_SOURCES  # BF-1085 (#1876 E2)
 from probos.cycle_trace import issue_entry_id  # AD-1360 S2b (#1828)
 from probos.perception.working_memory import VisionObservation
 from probos.types import (
@@ -40,6 +41,9 @@ logger = logging.getLogger(__name__)
 
 
 _LatestFrameCandidate = tuple[str, float]
+
+#: BF-1085 (#1876 E2): the source a forced describe's synthetic intent carries; the frame's capture source is unknown.
+_FORCE_DESCRIBE_SOURCE = "force_describe"
 
 
 class _ForceDescribeProgress:
@@ -106,9 +110,10 @@ async def await_scene_refreshes(*, timeout_s: float) -> float:
 
     The group round calls it before its own describe, so it waits, up to its deadline, for any refresh already running
     when it dispatches (one a DM started), and that race cannot give the round's prompts and its episodes different
-    frames (review round 2, R2-F1). Two residuals stay (design B, #1670): an observation that starts landing after the
-    round has dispatched can still reach the episode's late ``latest()`` read in ``routers/thread_fanout.py``, and a
-    refresh, or its storage write, that overruns the deadline is not waited for past it. Returns all of ``timeout_s`` when no refresh is running, 0.0 when one is still running at the timeout,
+    frames (review round 2, R2-F1). One residual stays: a refresh, or its storage write, that overruns the deadline is
+    not waited for past it. An observation that lands after the round has dispatched no longer reaches the episode: the
+    episode binds the frame read as the prompt was composed (BF-1085, #1876 B). Returns all of ``timeout_s`` when no
+    refresh is running, 0.0 when one is still running at the timeout,
     otherwise the seconds left. It never cancels a refresh (each stays held until it ends) and raises nothing of its
     own; a refresh's failure is logged once by its done callback. A refresh of another loop is not waited for.
     """
@@ -757,6 +762,7 @@ class VisionConsumer:
         # (back-compat). When an agent's binding doesn't intersect the
         # frame's sources, it's dropped for THAT agent — both WM and
         # the anchor (which scopes per-agent recall).
+        # BF-1085: an agent with a concrete binding keeps a forced describe only when that binding covers every source.
         fan_out_targets = self._filter_by_bound_sources(
             fan_out_targets, sources_list,
         )
@@ -954,7 +960,7 @@ class VisionConsumer:
                     "attachment_ref": sha,
                     "mime": "image/jpeg",
                     "captured_at": captured_at,
-                    "source": "force_describe",
+                    "source": _FORCE_DESCRIBE_SOURCE,
                     "session_id": session_id or "",
                     "force": True,
                 },
@@ -1269,6 +1275,10 @@ class VisionConsumer:
         sources), an agent passes if AT LEAST ONE of the fused sources
         is in their binding (so a camera-bound Counselor still sees a
         fused camera+screen tick because the camera half is relevant).
+        A forced describe (BF-1085) has no known source: an agent with a
+        concrete binding keeps it only when that binding covers every
+        source in ``PERCEPTION_SOURCES``; an agent with no concrete
+        binding keeps the default and receives it.
 
         Honest-degrade: when no profile_store is available, the filter
         is bypassed (pre-AD-746 behavior preserved).
@@ -1277,6 +1287,9 @@ class VisionConsumer:
         if profile_store is None:
             return list(agent_ids)
         frame_sources = set(sources_list)
+        # BF-1085 (#1876 E2): a forced describe does not know which source captured its frame, so an agent with a concrete
+        # binding keeps it only when that binding covers every source; a narrower binding is dropped.
+        source_unknown = frame_sources == {_FORCE_DESCRIBE_SOURCE}
         kept: list[str] = []
         for aid in agent_ids:
             try:
@@ -1299,7 +1312,10 @@ class VisionConsumer:
             if not bound_set:
                 kept.append(aid)
                 continue
-            if frame_sources & bound_set:
+            if source_unknown:
+                if bound_set >= PERCEPTION_SOURCES:
+                    kept.append(aid)
+            elif frame_sources & bound_set:
                 kept.append(aid)
         return kept
 
