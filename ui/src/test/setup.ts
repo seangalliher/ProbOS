@@ -27,6 +27,7 @@ import { resetLiveReadFenceForTests } from '../store/liveReadFence';
 import { resetCallSpeakerForTests } from '../audio/callSpeaker';
 // BF-1027 (review round 1): the call-live notice channel is module-scoped and importless for the same reason.
 import { resetCallLiveChannelForTests } from '../store/callLiveChannel';
+import { resetCallLiveFenceForTests } from '../store/callLiveFence';
 
 beforeEach(() => {
   resetSharedSpeechLedger();
@@ -34,6 +35,7 @@ beforeEach(() => {
   resetLiveReadFenceForTests();
   resetCallSpeakerForTests();
   resetCallLiveChannelForTests();
+  resetCallLiveFenceForTests();
 });
 
 // AD-722b: jsdom ships a `WebSocket` global that hangs in CONNECTING and

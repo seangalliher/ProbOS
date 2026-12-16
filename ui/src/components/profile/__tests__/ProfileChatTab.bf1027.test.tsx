@@ -494,9 +494,9 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     expect(revealed).toEqual(['First reply.', 'Second reply.']);
   });
 
-  // Kills the chain of the started/ended notice (Z-R1, Y-R1 to Y-R4, T-R1 together). The tab is open before the
-  // call starts and has not joined the election; the notice alone makes it join, say so and stay silent, and
-  // leave again when the call ends.
+  // The chain of the started/ended notice as the view sees it: the tab is open before the call starts and has not
+  // joined the election; the notice alone makes it join, say so and stay silent, and leave again when the call
+  // ends. Not a mutation killer: the case injects the notices itself (Z-R1 is C3's, T-R1 is T1's; section 6).
   it('a tab open before the call started learns it, says so and stays silent; when the call ends the notice goes', async () => {
     seed({ meetingActive: false });
     otherTab.join(THREAD_ID);
@@ -656,8 +656,8 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     expect(otherTab.role(THREAD_ID)).toBe('elsewhere');
   });
 
-  // Kills P-R14 (the greeting guard kept after the call ended elsewhere) and P-R15 (the camera left running). The
-  // call is started here, ended by another tab, and started here again.
+  // Kills P-R15 (the camera left running). The guard's reset (P-R17) is decided at the second Start; M16 is its
+  // killer.
   it('a call ended in another tab greets again on the next Start here and stops the camera', async () => {
     seed({ meetingActive: false });
     chatReply = { response: 'Welcome aboard, Captain.', thread_id: THREAD_ID };
@@ -677,6 +677,50 @@ describe('BF-1027 -- one open HXI plays a live call', () => {
     });
     expect(mocks.stopCameraStream).toHaveBeenCalledTimes(1);
 
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(greetingPosts()).toBe(2); });
+  });
+
+  // Kills P-R17 (the greeting guard not reset at a Start pressed while the view's copy of the thread is not live).
+  // The call is started here, ends in another tab while this view shows another thread, and is started here again:
+  // this mount never saw the end, so only the second Start can know the call is new. The camera is not asserted.
+  it('a call ended in another tab while this view showed another thread greets again on the next Start', async () => {
+    seed({ meetingActive: false });
+    useStore.setState({
+      chatThreads: new Map([
+        [THREAD_ID, mkThread(THREAD_ID, ['captain', AGENT_ID])],
+        [OTHER_THREAD_ID, mkThread(OTHER_THREAD_ID, ['captain', AGENT_ID])],
+      ]),
+    });
+    chatReply = { response: 'Welcome aboard, Captain.', thread_id: THREAD_ID };
+    otherTab.join(THREAD_ID);
+    await settle();
+    const view = await mount();
+
+    await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
+    await waitFor(() => { expect(greetingPosts()).toBe(1); });
+    await waitFor(() => {
+      const shown = useStore.getState().threadMessages.get(THREAD_ID) ?? [];
+      expect(shown.some((message) => message.text === 'Welcome aboard, Captain.')).toBe(true);
+    });
+    expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(true);
+
+    await act(async () => {
+      view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId={OTHER_THREAD_ID} />);
+      await settle();
+    });
+    await peerAnnounces(false);
+    await waitFor(() => {
+      expect(useStore.getState().chatThreads.get(THREAD_ID)?.metadata?.meeting_active).toBe(false);
+    });
+
+    await act(async () => {
+      view.rerender(<ProfileChatTab agentId={AGENT_ID} threadId={THREAD_ID} />);
+      await settle();
+    });
+    await waitFor(() => { expect(screen.queryByTestId('call-start')).not.toBeNull(); });
     await act(async () => { fireEvent.click(screen.getByTestId('call-start')); });
     await act(async () => { fireEvent.click(screen.getByTestId('call-audio')); await Promise.resolve(); });
     await waitFor(() => { expect(greetingPosts()).toBe(2); });
