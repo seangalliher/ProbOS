@@ -1226,16 +1226,17 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
   // — for a video call — starts the shared camera; ``handleEndCall`` clears the
   // flag + stops the camera. Honest-degrade: a null thread aborts quietly.
   const [callBusy, setCallBusy] = useState(false);
-  // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it
-  // once-per-call — the thread id is recorded on greet and cleared on End, so
-  // reopening a call greets again but a mid-call re-render does not.
+  // AD-1062: proactive call-open greeting. ``greetedThreadsRef`` makes it once-per-call — the thread id is
+  // recorded on greet and cleared on End and, since BF-1027 review round 2, at a Start pressed while this view's
+  // copy of the thread is not live, so reopening a call greets again but a mid-call re-render does not.
   // ``greetTokenRef`` is the "yield if the Captain speaks first" guard: sendText
   // bumps it on every Captain send, so a greeting still generating when the
   // Captain has already spoken is dropped (no double-greeting / no talking over).
   const greetedThreadsRef = useRef<Set<string>>(new Set());
   const greetTokenRef = useRef(0);
   // BF-1027 (#1961, review round 1): a call can now end in another tab (the started/ended notice), so a view that
-  // sees the call it shows end does what its own End does: the next call greets again, and the camera stops.
+  // sees the call it shows end stops the camera, as its own End does. Whether the next Start greets is decided at
+  // that Start (review round 2), because this view may have shown another thread when the call ended.
   const liveCallThreadRef = useRef<string | null>(null);
   useEffect(() => {
     const ended = !meetingActive && liveCallThreadRef.current !== null && liveCallThreadRef.current === activeThreadId
@@ -1243,7 +1244,6 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
       : null;
     liveCallThreadRef.current = meetingActive && activeThreadId ? activeThreadId : null;
     if (ended === null) return;
-    greetedThreadsRef.current.delete(ended); // BF-1027 R1: the next Start of this call greets again
     void stopCameraStream(); // BF-1027 R1: as this view's own End stops it
   }, [meetingActive, activeThreadId]);
   const triggerCallGreeting = useCallback(async (tid: string) => {
@@ -1307,6 +1307,10 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
         useStore.getState().setThreadForAgent(agentId, thread.id);
         tid = thread.id;
       }
+      // BF-1027 (#1961, review round 2): a Start pressed while this view's copy of the thread is not live begins a
+      // new call, so the greeting is owed again, whatever ended the last one: this view's End, another tab's, or an
+      // End this mount never saw because it showed another thread at the time (the persistent CompactApp mount).
+      if (!isCallLiveNow(tid)) greetedThreadsRef.current.delete(tid);
       const updated = await setMeetingActive(tid, true);
       // BF-1027: starting the call here is the Captain choosing this tab to play it, while this mount still shows
       // that thread (review round 1). Before the store update, which renders the call live.
@@ -1319,7 +1323,7 @@ export function ProfileChatTab({ agentId, threadId, onArtifactOpen, composerRef,
     } finally {
       setCallBusy(false);
     }
-  }, [activeThreadId, agentId, callBusy, triggerCallGreeting, claimStartedCall]);
+  }, [activeThreadId, agentId, callBusy, triggerCallGreeting, claimStartedCall, isCallLiveNow]);
   const handleEndCall = useCallback(async () => {
     if (callBusy || !activeThreadId) return;
     setCallBusy(true);

@@ -238,6 +238,7 @@ export function _resetTtsStatusForTests(): void {
   _ttsStatusInflight = null;
   _activeAudio = null;
   _activeUtteranceId = null;
+  _activeOwner = null;
   _pendingFirstSound = null;
   _wakeFirstSoundGates();
   _dispatchStartedAt = null;
@@ -262,6 +263,11 @@ let _speakGeneration = 0;
  *  nothing is playing. Distinct from `_speakGeneration`, which now advances at
  *  ENQUEUE and so no longer answers "is this utterance still current". */
 let _activeUtteranceId: number | null = null;
+
+/** BF-1027 (#1961, review round 2): the surface (`owner`) whose utterance holds the device, set and cleared with
+ *  `_activeUtteranceId`. The queue lets go of an entry when its join timer fires while that utterance's audio or
+ *  synthesis can still be running, so `stopSpeakingFor` reads the device's owner here, not the queue. */
+let _activeOwner: string | null = null;
 
 /** BF-918 (#1626): sentences synthesized ahead of the one playing under AD-1071
  *  pipelining. BF-930 (#1668): three (was one), so a stall of one sentence's synthesis
@@ -658,6 +664,7 @@ function _playNow(entry: SpeechQueueEntry, endWait: () => void): boolean {
   // have let a merely QUEUED reply truncate the sentence queue of the one
   // actually playing.
   _activeUtteranceId = utterance_id;
+  _activeOwner = entry.owner ?? null;
   _wakeFirstSoundGates();
   // BF-918: first audio is measured from here, where the device becomes this utterance's.
   _dispatchStartedAt = { id: utterance_id, at: _voiceNow() };
@@ -1226,14 +1233,14 @@ export function stopSpeaking(): void {
 }
 
 /** BF-1027 (#1961, review round 1): stop ONE surface's speech. Its queued entries are dropped (with `reason`),
- *  and the utterance now playing is stopped only when that surface queued it. A tab that loses a live call to
+ *  and the utterance now playing is stopped only when that surface queued it, even after the queue let go of it
+ *  at its join timeout (review round 2). A tab that loses a live call to
  *  another tab calls it, so the call's audio stops here at once (a long reply is one entry of many sentences)
  *  without silencing another surface (the Ship's Computer, a sibling profile) that is queued or speaking.
  *  `stopSpeaking` stays the Captain's stop of everything. */
 export function stopSpeakingFor(owner: string, reason: string): void {
-  const active = speechQueueState().entries.find((entry) => entry.started);
   flushSpeechQueue(reason, owner);
-  if (active !== undefined && active.owner === owner) _stopActiveUtterance();
+  if (_activeOwner === owner) _stopActiveUtterance();
 }
 
 /** AD-1291 / BF-918: stop the utterance now playing and the sentence queue feeding it: the device half of
@@ -1243,6 +1250,7 @@ function _stopActiveUtterance(): void {
   // this, cancelling the current utterance would let its remaining sentences
   // keep synthesizing over the Captain.
   _activeUtteranceId = null;
+  _activeOwner = null; // BF-1027 R2: a stopped device has no owner
   _wakeFirstSoundGates();
   if ('speechSynthesis' in window) {
     speechSynthesis.cancel();
